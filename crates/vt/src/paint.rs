@@ -2,6 +2,7 @@
 //! the rows that changed are written, and the modes that decide how that
 //! terminal encodes keys, pastes and the mouse follow the program's.
 
+use crate::unicode::joins;
 use crate::{write_cell, write_sgr, Cell, CursorShape, Modes, MouseFormat, MouseTracking, Screen, Style};
 
 /// Remembers what the other terminal shows, so that each frame writes only
@@ -16,6 +17,9 @@ struct Frame {
     size: (u16, u16),
     rows: Vec<Vec<Cell>>,
     modes: Modes,
+    /// The screen's count of renumberings when the rows were taken: cells
+    /// compare by what they show only while it stays the same.
+    compactions: u64,
 }
 
 impl Painter {
@@ -32,7 +36,7 @@ impl Painter {
         // the first frame they are unknown.
         let old_modes = last.as_ref().map(|frame| frame.modes);
         let old_rows = match last {
-            Some(frame) if frame.size == (cols, rows) => frame.rows,
+            Some(frame) if frame.size == (cols, rows) && frame.compactions == screen.compactions() => frame.rows,
             _ => {
                 out.extend_from_slice(b"\x1b[H\x1b[2J");
                 vec![vec![Cell::BLANK; usize::from(cols)]; usize::from(rows)]
@@ -44,14 +48,19 @@ impl Painter {
             if row != old.as_slice() {
                 out.extend_from_slice(format!("\x1b[{};1H", i + 1).as_bytes());
                 let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
+                let (mut before, mut place) = ("", false);
                 for (col, cell) in row[..end].iter().enumerate() {
-                    write_cell(&mut out, screen.text(cell), cell, &mut style);
-                    // The other terminal may give a wide character another
-                    // width: the column after it is named, so that a
-                    // difference stays in its cells.
-                    if cell.width() == 2 && col + 2 < end {
-                        out.extend_from_slice(format!("\x1b[{}G", col + 3).as_bytes());
+                    let text = screen.text(cell);
+                    let Some(first) = text.chars().next() else { continue };
+                    // A cell that would join the cluster before it, and one
+                    // after a cluster the other terminal may give another
+                    // width, is placed by its column.
+                    if place || (!before.is_empty() && joins(before, first)) {
+                        out.extend_from_slice(format!("\x1b[{}G", col + 1).as_bytes());
                     }
+                    write_cell(&mut out, text, cell, &mut style);
+                    place = cell.width() == 2 || text.chars().nth(1).is_some();
+                    before = text;
                 }
                 if end < row.len() {
                     if style != Style::DEFAULT {
@@ -81,7 +90,7 @@ impl Painter {
             out.extend_from_slice(b"\x1b[?25h");
         }
         out.extend_from_slice(b"\x1b[?2026l");
-        self.last = Some(Frame { size: (cols, rows), rows: new_rows, modes });
+        self.last = Some(Frame { size: (cols, rows), rows: new_rows, modes, compactions: screen.compactions() });
         out
     }
 

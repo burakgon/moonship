@@ -1,52 +1,76 @@
 //! What a screen is made of: cells, each a character drawn in a style.
 
-/// One position of the grid: a character drawn in a style. A wide
-/// character takes two cells, the second of which holds no text.
+/// One position of the grid: a grapheme cluster drawn in a style. A wide
+/// cluster takes two cells, the second of which holds no text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
-    /// The character as UTF-8, padded with zeros.
+    /// The cluster as UTF-8 padded with zeros, when it fits in four bytes;
+    /// else the index of its text among its screen's clusters.
     text: [u8; 4],
     pub style: Style,
-    /// How many columns the cell's text takes: 1, 2 for the first half of
-    /// a wide character, 0 for its second half.
-    width: u8,
+    /// The columns the cluster takes, in the low two bits: 1, 2 for the
+    /// first half of a wide cluster, 0 for its second half. `INDEXED` is
+    /// set when `text` is an index.
+    shape: u8,
 }
+
+const INDEXED: u8 = 4;
 
 impl Cell {
     /// An empty cell: what a fresh screen holds and what erasing leaves.
-    pub const BLANK: Self = Self { text: [b' ', 0, 0, 0], style: Style::DEFAULT, width: 1 };
+    pub const BLANK: Self = Self { text: [b' ', 0, 0, 0], style: Style::DEFAULT, shape: 1 };
 
     /// A cell one column wide showing `c`.
     pub fn new(c: char, style: Style) -> Self {
         Self::with_width(c, style, 1)
     }
 
-    pub(crate) fn with_width(c: char, style: Style, width: u8) -> Self {
+    pub(crate) fn with_width(c: char, style: Style, width: usize) -> Self {
         let mut text = [0; 4];
         c.encode_utf8(&mut text);
-        Self { text, style, width }
+        Self { text, style, shape: width as u8 }
     }
 
-    /// The second half of a wide character drawn in `style`.
+    /// A cell holding `text` itself, if it fits.
+    pub(crate) fn inline(text: &str, style: Style, width: usize) -> Option<Self> {
+        let bytes = text.as_bytes();
+        let mut inline = [0; 4];
+        inline.get_mut(..bytes.len())?.copy_from_slice(bytes);
+        Some(Self { text: inline, style, shape: width as u8 })
+    }
+
+    /// A cell showing the cluster at `index` among its screen's clusters.
+    pub(crate) fn indexed(index: u32, style: Style, width: usize) -> Self {
+        Self { text: index.to_le_bytes(), style, shape: width as u8 | INDEXED }
+    }
+
+    /// The second half of a wide cluster drawn in `style`.
     pub(crate) fn tail(style: Style) -> Self {
-        Self { text: [0; 4], style, width: 0 }
+        Self { text: [0; 4], style, shape: 0 }
     }
 
-    /// How many columns the cell's text takes: 1, 2 for the first half of
-    /// a wide character, 0 for its second half.
+    /// How many columns the cell's cluster takes: 1, 2 for the first half
+    /// of a wide cluster, 0 for its second half.
     pub fn width(&self) -> usize {
-        usize::from(self.width)
+        usize::from(self.shape & 3)
     }
 
-    /// The cell's text; empty for the second half of a wide character.
-    pub(crate) fn as_str(&self) -> &str {
-        let len = match self.text[0] {
-            0 => 0,
-            0x00..=0x7f => 1,
-            0xc0..=0xdf => 2,
-            0xe0..=0xef => 3,
-            _ => 4,
-        };
+    /// Where the cell's text is among its screen's clusters, if it is there.
+    pub(crate) fn index(&self) -> Option<u32> {
+        (self.shape & INDEXED != 0).then(|| u32::from_le_bytes(self.text))
+    }
+
+    pub(crate) fn set_index(&mut self, index: u32) {
+        self.text = index.to_le_bytes();
+    }
+
+    /// The text the cell holds itself: empty for the second half of a wide
+    /// cluster, and for a cluster its screen holds.
+    pub(crate) fn inline_text(&self) -> &str {
+        if self.index().is_some() {
+            return "";
+        }
+        let len = self.text.iter().position(|&b| b == 0).unwrap_or(4);
         std::str::from_utf8(&self.text[..len]).unwrap_or_default()
     }
 }

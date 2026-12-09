@@ -125,9 +125,17 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     // deleted and pushed out, also in insert mode; then one repeated.
     (5, 3, "ab日本\x1b[1;2H月\x1b[2;2H\x1b[X\x1b[1;1H\x1b[@\x1b[4hx\x1b[4l\x1b[3;1H日\x1b[2b".as_bytes()),
     (4, 2, "\x1b[?7labc日d\x1b[?7h\x1b[1;4H日".as_bytes()),
+    // Clusters: a combining mark, an emoji sequence, a flag, one widened
+    // at the edge; then neighbours that would join if printed one after
+    // the other: a lone regional indicator after another, a number sign,
+    // a vowel sign after a blank, a consonant after a virama.
+    (6, 3, "e\u{301}\u{1f468}\u{200d}\u{1f469}\u{1f1f9}\u{1f1f7}\u{2764}\u{fe0f}x\u{2764}\u{fe0f}".as_bytes()),
+    (8, 2, "\u{1f1f9}\x1b[m\u{1f1f7}\u{600}\x1b[m1\x1b[1;7H\u{93f}\r\n\u{915}\u{94d}\x1b[m\u{937}".as_bytes()),
     // A wide character printed in insert mode, where a snapshot must not
     // move what follows it.
     (6, 1, "abcd\x1b[1;1H\x1b[4h日\x1b[4lx".as_bytes()),
+    // And a cluster that grows wide in insert mode.
+    (6, 1, "abcd\x1b[1;1H\x1b[4h\u{2764}\u{fe0f}\x1b[4lx".as_bytes()),
     (10, 3, b"ab\x1b[2;3Hcd"),
     // A control inside a sequence acts at once; the sequence goes on.
     (10, 3, b"x\x1b[2;\n3Hy"),
@@ -626,8 +634,11 @@ fn modes_a_program_sets_are_there_for_whoever_draws_it_or_types_into_it() {
 
 #[test]
 fn a_program_can_ask_whether_a_mode_is_set_and_which_keyboard_flags_it_has() {
-    let cases: [(&[u8], &[u8]); 7] = [
-        // DECRQM: 1 set, 2 reset, 0 unknown.
+    let cases: [(&[u8], &[u8]); 9] = [
+        // DECRQM: 1 set, 2 reset, 0 unknown, 3 always set: grapheme
+        // clusters, whatever a program asks.
+        (b"\x1b[?2027$p", b"\x1b[?2027;3$y"),
+        (b"\x1b[?2027l\x1b[?2027$p", b"\x1b[?2027;3$y"),
         (b"\x1b[?2004$p", b"\x1b[?2004;2$y"),
         (b"\x1b[?2004h\x1b[?2004$p", b"\x1b[?2004;1$y"),
         (b"\x1b[?2026$p", b"\x1b[?2026;2$y"),
@@ -811,7 +822,11 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
     match random.below(10) {
         0 | 1 => {
             for _ in 0..1 + random.below(6) {
-                out.extend_from_slice(pick(random, &["a", "b", " ", "\u{e9}", "\u{2713}", "\u{1f315}", "\u{65e5}", "\u{ff21}"]).as_bytes());
+                let text = [
+                    "a", "b", " ", "\u{e9}", "\u{2713}", "\u{1f315}", "\u{65e5}", "\u{ff21}", "\u{301}", "\u{200d}", "\u{fe0f}",
+                    "\u{1f1f9}", "\u{1f3fd}", "\u{600}", "\u{93f}", "\u{915}\u{94d}", "\u{1100}", "\u{1161}", "\u{2764}", "\u{1f468}",
+                ];
+                out.extend_from_slice(pick(random, &text).as_bytes());
             }
         }
         2 => out.push(*pick(random, b"\r\n\t\x08\x07\x0b\x0c\x0e\x0f\x00\x7f")),
@@ -1173,13 +1188,13 @@ fn records_have_ids_and_clearing_one_clears_those_beneath_it() {
     assert_eq!(all, [("".into(), Status::Working), ("a".into(), Status::Working), ("a/b".into(), Status::Blocked), ("ab".into(), Status::Done)]);
     // An invalid id is ignored, never taken for the root.
     let segment = "s".repeat(32);
-    let levels = vec!["s"; 9].join("/");
-    let total = vec![segment.as_str(); 4].join("/") + "/s";
+    let levels = ["s"; 9].join("/");
+    let total = [segment.as_str(); 4].join("/") + "/s";
     for id in ["a//b", "/a", "a/", "a,b", &(segment.clone() + "s"), &levels, &total] {
         s.feed(&report(&format!("state=error:id={id}")));
         assert_eq!(ids(&s), all, "{id:?}");
     }
-    s.feed(&report(&format!("state=error:id={}", vec![segment.as_str(); 3].join("/") + "/" + &"s".repeat(29))));
+    s.feed(&report(&format!("state=error:id={}", [segment.as_str(); 3].join("/") + "/" + &"s".repeat(29))));
     assert_eq!(s.records().len(), 5, "an id of exactly 128 bytes counts");
     s.feed(&report("state=clear:id=a"));
     assert_eq!(ids(&s)[..2], [("".into(), Status::Working), ("ab".into(), Status::Done)]);
@@ -1333,4 +1348,162 @@ fn erasing_inserting_deleting_and_resizing_never_leave_half_a_wide_character() {
 #[test]
 fn a_wide_character_is_repeated_whole() {
     assert_eq!(screen(8, 1, "日\x1b[2b".as_bytes()).rows(), ["日日日"]);
+}
+
+#[test]
+fn text_splits_into_grapheme_clusters_exactly_as_unicodes_own_test_cases_say() {
+    let data = include_str!("data/GraphemeBreakTest.txt");
+    let version = data.lines().next().and_then(|l| l.strip_prefix("# GraphemeBreakTest-")?.strip_suffix(".txt"));
+    assert_eq!(version, Some(vt::UNICODE_VERSION), "the test cases and the tables come from one version of Unicode");
+    let stated = data.lines().find_map(|l| l.strip_prefix("# Lines: ")).map(|n| n.parse::<usize>().unwrap());
+    let mut cases = 0;
+    for line in data.lines() {
+        let case = line.split('#').next().unwrap().trim();
+        if case.is_empty() {
+            continue;
+        }
+        // "÷ 0020 × 0308 ÷ 0020 ÷": a break where ÷ stands, none where × does.
+        let (mut text, mut expected, mut cluster) = (String::new(), Vec::new(), String::new());
+        for token in case.split_whitespace() {
+            match token {
+                "÷" if !cluster.is_empty() => expected.push(std::mem::take(&mut cluster)),
+                "÷" | "×" => {}
+                hex => {
+                    let c = char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap();
+                    cluster.push(c);
+                    text.push(c);
+                }
+            }
+        }
+        assert_eq!(vt::graphemes(&text).collect::<Vec<_>>(), expected, "{line}");
+        cases += 1;
+    }
+    assert_eq!(Some(cases), stated, "every case was read");
+}
+
+#[test]
+fn a_combining_mark_joins_the_character_before_it_in_its_cell() {
+    let s = screen(6, 1, "e\u{301}x".as_bytes());
+    let expected = [("e\u{301}", 1), ("x", 1)].map(|(text, width)| (text.to_owned(), width));
+    assert_eq!(cells(&s, 0)[..2], expected);
+    assert_eq!(s.rows(), ["e\u{301}x"]);
+    assert_eq!(s.cursor().col, 2);
+}
+
+#[test]
+fn an_emoji_sequence_a_flag_a_keycap_or_a_syllable_of_jamo_is_one_cluster_in_one_cell() {
+    let wide = [
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{1f1f9}\u{1f1f7}",
+        "\u{1f44d}\u{1f3fd}",
+        "\u{261d}\u{1f3fd}",
+        "1\u{fe0f}\u{20e3}",
+        "\u{2764}\u{fe0f}",
+        "\u{1100}\u{1161}\u{11ab}",
+    ];
+    for text in wide {
+        let s = screen(6, 1, format!("{text}x").as_bytes());
+        let expected = [(text, 2), ("", 0), ("x", 1)].map(|(text, width)| (text.to_owned(), width));
+        assert_eq!(cells(&s, 0)[..3], expected, "{text:?}");
+    }
+    // A conjunct with its vowel sign, and a number sign over its digit,
+    // take one column.
+    for text in ["\u{915}\u{94d}\u{937}\u{93f}", "\u{600}1"] {
+        let s = screen(6, 1, format!("{text}x").as_bytes());
+        let expected = [(text, 1), ("x", 1)].map(|(text, width)| (text.to_owned(), width));
+        assert_eq!(cells(&s, 0)[..2], expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_code_point_that_makes_a_cluster_wide_widens_its_cell_or_moves_it_to_the_next_row() {
+    // The next cell becomes its second half, and the cursor moves past it.
+    let s = screen(6, 1, "\u{2764}ab\x1b[1;2H\u{fe0f}".as_bytes());
+    assert_eq!(cells(&s, 0)[..3], [("\u{2764}\u{fe0f}", 2), ("", 0), ("b", 1)].map(|(t, w)| (t.to_owned(), w)));
+    assert_eq!(s.cursor().col, 2);
+    // In the last column, it goes whole to the next row; without autowrap,
+    // or on a screen one column wide, the code point is not taken.
+    assert_eq!(screen(3, 2, "ab\u{1f1f9}\u{1f1f7}".as_bytes()).rows(), ["ab", "\u{1f1f9}\u{1f1f7}"]);
+    assert_eq!(screen(3, 2, "\x1b[?7lab\u{2764}\u{fe0f}".as_bytes()).rows(), ["ab\u{2764}", ""]);
+    assert_eq!(screen(1, 2, "\u{2764}\u{fe0f}".as_bytes()).rows(), ["\u{2764}", ""]);
+}
+
+#[test]
+fn a_code_point_that_cannot_join_a_cluster_and_takes_no_column_changes_nothing() {
+    // With nothing before it; after a character it does not join.
+    assert_eq!(screen(4, 1, "\u{301}a".as_bytes()).rows(), ["a"]);
+    assert_eq!(cells(&screen(4, 1, "a\u{200b}\u{301}b".as_bytes()), 0)[..2], [("a\u{301}", 1), ("b", 1)].map(|(t, w)| (t.to_owned(), w)));
+    // REP still repeats the character before it.
+    assert_eq!(screen(4, 1, "a\u{200b}\x1b[b".as_bytes()).rows(), ["aa"]);
+    // A cluster takes at most 32 code points.
+    let s = screen(4, 1, format!("a{}", "\u{301}".repeat(40)).as_bytes());
+    assert_eq!(s.text(&s.line(0)[0]).chars().count(), 32);
+}
+
+#[test]
+fn a_cluster_is_repeated_whole() {
+    assert_eq!(screen(6, 1, "e\u{301}\x1b[2b".as_bytes()).rows(), ["e\u{301}e\u{301}e\u{301}"]);
+}
+
+#[test]
+fn a_cluster_goes_on_only_from_the_code_point_just_printed() {
+    // A combining mark after an escape sequence still joins the character
+    // left of the cursor; a character that takes a column starts a cell.
+    let s = screen(4, 1, "e\x1b[31m\u{301}\u{1f1f9}\x1b[m\u{1f1f7}".as_bytes());
+    let expected = [("e\u{301}", 1), ("\u{1f1f9}", 1), ("\u{1f1f7}", 1)].map(|(t, w)| (t.to_owned(), w));
+    assert_eq!(cells(&s, 0)[..3], expected);
+    assert_eq!(s.line(0)[0].style, vt::Style::default());
+}
+
+#[test]
+fn without_autowrap_a_wide_character_in_the_last_two_columns_leaves_the_cursor_in_the_last() {
+    assert_eq!(screen(5, 1, "\x1b[?7labc日x".as_bytes()).rows(), ["abc x"]);
+}
+
+#[test]
+fn clusters_stay_right_when_the_screen_renumbers_them() {
+    use vt::Painter;
+    // Clusters in history, on the main screen under the alternate one, and
+    // on the alternate screen, which then shows many others in turn.
+    let mut s = screen(3, 2, "a\u{301}\u{302}\r\n\r\nb\u{302}\u{303}\x1b[?1049h\x1b[Hc\u{303}\u{304}".as_bytes());
+    let mut outer = Screen::new(3, 2);
+    let mut painter = Painter::default();
+    let marks: Vec<char> = (0x300..0x370).filter_map(char::from_u32).collect();
+    let mut n = 0;
+    while s.compactions() < 2 {
+        let text = format!("\x1b[1;2Hx{}{}", marks[n % marks.len()], marks[n / marks.len() % marks.len()]);
+        s.feed(text.as_bytes());
+        outer.feed(&painter.paint(&s));
+        assert_eq!(visible(&outer), visible(&s), "after {n} clusters");
+        whole(&s).unwrap();
+        n += 1;
+        assert!(n < 1_000_000, "the clusters were never renumbered");
+    }
+    assert_eq!(s.rows()[0], format!("c\u{303}\u{304}x{}{}", marks[(n - 1) % marks.len()], marks[(n - 1) / marks.len() % marks.len()]));
+    s.feed(b"\x1b[?1049l");
+    assert_eq!(s.history(), ["a\u{301}\u{302}"]);
+    assert_eq!(s.rows()[1], "b\u{302}\u{303}");
+}
+
+#[test]
+fn a_painter_draws_every_row_anew_after_the_screen_renumbers_its_clusters() {
+    use vt::Painter;
+    // Clusters on the second row, and one on the first that is painted;
+    // then many others there, unpainted, until the screen renumbers them:
+    // the cluster that does it may take the number the painted one had.
+    let mut s = screen(4, 2, "\x1b[2;1Hq\u{301}\u{302}r\u{301}\u{302}\x1b[1;1Ha\u{301}\u{302}".as_bytes());
+    let mut outer = Screen::new(4, 2);
+    let mut painter = Painter::default();
+    outer.feed(&painter.paint(&s));
+    let marks: Vec<char> = (0x300..0x370).filter_map(char::from_u32).collect();
+    let before = s.compactions();
+    for n in 0.. {
+        assert!(n < 1_000_000, "the clusters were never renumbered");
+        s.feed(format!("\x1b[1;1Hx{}{}", marks[n % marks.len()], marks[n / marks.len() % marks.len()]).as_bytes());
+        if s.compactions() != before {
+            break;
+        }
+    }
+    outer.feed(&painter.paint(&s));
+    assert_eq!(visible(&outer), visible(&s));
 }

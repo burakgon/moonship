@@ -51,6 +51,37 @@ say the word and it changes.
   checkpoint took**, so checkpoints never cost more than reading the
   output did.
 
+## Text
+
+- **Unicode 18.0, from the Unicode Character Database.** A script
+  generates one table of 2439 runs (9.5 KB) holding every code point's
+  width and grapheme properties. ASCII never looks it up. Unicode's own
+  853 grapheme break test cases pass, and the vendored test file must be of
+  the same version as the table.
+- **Text is always split into grapheme clusters** (mode 2027, answered as
+  permanently set). The agents' interfaces measure text by grapheme
+  clusters: string-width in Ink (Claude Code) and unicode-width in
+  ratatui (Codex) both give an emoji ZWJ sequence, a flag, a skin tone
+  and an emoji with U+FE0F two columns. Measured against unicode-width
+  0.2.3, Moonship agrees on all of these.
+- **A cluster's width only grows.** U+FE0E does not narrow an emoji:
+  unicode-width narrows it, string-width does not, and narrowing would
+  make a cluster's beginning need more room than the whole.
+- **A cluster goes on only from the code point just printed;** any escape
+  sequence ends it. The exception is a code point that takes no column,
+  such as a combining mark: it joins the cluster left of the cursor, as
+  in xterm. A code point that can join nothing and takes no column is
+  dropped and changes nothing. So a snapshot keeps two neighbouring cells
+  apart with an escape sequence that does nothing, and the screen it
+  rebuilds is exact.
+- **A cluster keeps at most 32 code points.** Without a bound, a program
+  repeating a Prepend character grows one cluster without end, and every
+  code point costs more than the last.
+- **A cell is still 20 bytes.** It holds a cluster of up to four bytes of
+  UTF-8 itself; a longer one is named by index in a table its screen
+  keeps. The table forgets clusters no cell shows when its size doubles.
+  A painter draws every row anew after that, because numbers change.
+
 ## The App
 
 - **One binary for the App, the Core and the Keeper.** Linking AppKit,

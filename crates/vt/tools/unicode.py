@@ -16,7 +16,8 @@ cluster: 2 for East Asian Wide and Fullwidth ones, 0 for those that only
 ever extend a cluster (combining marks, joiners, variation selectors) and
 for invisible controls, 1 for the rest. Prepend characters and Hangul vowel
 and trailing jamo take 1, not 0: alone they need a cell, and in a cluster
-the widest code point decides.
+the widest code point decides. Emoji modifiers (skin tones) take 2, as
+emoji do, though they extend a cluster.
 """
 
 import os
@@ -72,9 +73,12 @@ def main(ucd):
     for first, last, fields in ranges(os.path.join(ucd, "GraphemeBreakProperty.txt")):
         gcb[first:last + 1] = [GCB.index(fields[0])] * (last - first + 1)
     pictographic = [False] * N
+    modifier = [False] * N
     for first, last, fields in ranges(os.path.join(ucd, "emoji-data.txt")):
         if fields[0] == "Extended_Pictographic":
             pictographic[first:last + 1] = [True] * (last - first + 1)
+        elif fields[0] == "Emoji_Modifier":
+            modifier[first:last + 1] = [True] * (last - first + 1)
     # Code points that U+FE0F turns into emoji: shown two columns wide.
     variation = [False] * N
     for line in open(os.path.join(ucd, "emoji-variation-sequences.txt"), encoding="utf-8"):
@@ -86,6 +90,8 @@ def main(ucd):
         kind = GCB[gcb[c]]
         if kind in ("Prepend", "V", "T"):
             return 1
+        if modifier[c]:  # Skin tones extend a cluster, and widen it.
+            return 2
         combining = category[c] in ("Mn", "Me") or kind in ("Extend", "ZWJ")
         if eaw[c] in ("W", "F") and not combining:
             return 2

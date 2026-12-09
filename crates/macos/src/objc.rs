@@ -497,9 +497,11 @@ pub struct ClassDecl {
 }
 
 impl ClassDecl {
-    /// None if a class of that name exists already.
-    pub fn new(name: &CStr, superclass: Id) -> Option<Self> {
-        // SAFETY: a live superclass and a NUL-terminated name.
+    /// A subclass of the class named `superclass`; None if there is no
+    /// such class, or a class named `name` exists already.
+    pub fn new(name: &CStr, superclass: &CStr) -> Option<Self> {
+        let superclass = class(superclass)?;
+        // SAFETY: a class the runtime gave, and a NUL-terminated name.
         let class = unsafe { objc_allocateClassPair(superclass, name.as_ptr(), 0) };
         (!class.is_null()).then_some(ClassDecl { class })
     }

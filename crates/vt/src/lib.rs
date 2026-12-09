@@ -12,9 +12,10 @@ pub use cell::{Attrs, Cell, Color, Style, Underline};
 pub use paint::Painter;
 pub use parser::STRING_MAX;
 pub use status::{Kind, RECORDS_MAX, Record, Status};
+pub use unicode::graphemes;
 pub use unicode_data::VERSION as UNICODE_VERSION;
 use parser::{Actions, Csi, Parser};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// The most rows a Screen keeps above its top. Bounded, so that memory and
 /// every snapshot stay bounded however long a program runs.
@@ -23,6 +24,15 @@ pub const HISTORY_ROWS: usize = 10_000;
 /// The longest title a program can give its terminal, in bytes of UTF-8:
 /// far more than a sidebar row shows.
 pub const TITLE_MAX: usize = 1024;
+
+/// The most code points a grapheme cluster keeps: more than the longest
+/// emoji sequence, so that a cell's text stays bounded however many
+/// combining marks a program piles on it.
+pub const CLUSTER_MAX: usize = 32;
+
+/// How many clusters a screen names before it renumbers them, forgetting
+/// those no cell shows; it does again each time their number doubles.
+const CLUSTERS_MIN: usize = 4096;
 
 /// The largest screen: more than the widest and tallest display shows at
 /// its smallest font, so that memory and snapshots stay bounded.
@@ -68,6 +78,7 @@ impl Screen {
                 title: String::new(),
                 records: Vec::new(),
                 records_version: 0,
+                clusters: Clusters::default(),
             },
         }
     }
@@ -130,9 +141,16 @@ impl Screen {
     }
 
     /// What a cell of this screen shows; empty for the second half of a
-    /// wide character.
+    /// wide cluster.
     pub fn text<'a>(&'a self, cell: &'a Cell) -> &'a str {
-        cell.as_str()
+        self.grid.text(cell)
+    }
+
+    /// How many times the screen has renumbered its clusters. While it
+    /// stays the same, two of its cells are equal exactly when they show
+    /// the same.
+    pub fn compactions(&self) -> u64 {
+        self.grid.clusters.renumbered
     }
 
     fn row_text(&self, row: &[Cell]) -> String {
@@ -247,10 +265,7 @@ impl Screen {
                 }
                 out.extend_from_slice(b"\r\n");
             }
-            let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
-            for cell in &row[..end] {
-                write_cell(&mut out, cell.as_str(), cell, &mut style);
-            }
+            g.write_row(&mut out, row, &mut style);
         }
         let default_tabs = g.tabs.iter().enumerate().all(|(col, &stop)| stop == (col % 8 == 0));
         if !default_tabs {
@@ -285,12 +300,9 @@ impl Screen {
             }
             out.extend_from_slice(b"\x1b[?1047h");
             for (i, row) in g.cells.iter().enumerate() {
-                let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
-                if end > 0 {
+                if row.iter().any(|cell| *cell != Cell::BLANK) {
                     out.extend_from_slice(format!("\x1b[{};1H", i + 1).as_bytes());
-                    for cell in &row[..end] {
-                        write_cell(&mut out, cell.as_str(), cell, &mut style);
-                    }
+                    g.write_row(&mut out, row, &mut style);
                 }
             }
         }
@@ -308,16 +320,17 @@ impl Screen {
         }
         // Last, so that none of them changed how the rows were written.
         g.write_modes(&mut out);
-        // REP repeats the character just printed: print it again, last, in
-        // place. In insert mode a deletion first makes room for it.
-        if let Some((c, col)) = g.last {
+        // REP repeats the cluster just printed, and the next code point may
+        // join it: print it again, last, in place. In insert mode a
+        // deletion first makes room for it.
+        if let Some(col) = g.last {
             let first = if g.modes.origin { g.top } else { 0 };
+            let cell = &g.cells[g.row][col];
             out.extend_from_slice(format!("\x1b[{};{}H", g.row - first + 1, col + 1).as_bytes());
             if g.modes.insert {
-                out.extend_from_slice(format!("\x1b[{}P", g.cells[g.row][col].width()).as_bytes());
+                out.extend_from_slice(format!("\x1b[{}P", cell.width()).as_bytes());
             }
-            let mut utf8 = [0; 4];
-            out.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
+            out.extend_from_slice(g.text(cell).as_bytes());
         } else if g.col == g.cols() {
             // Re-arming the pending wrap printed a character REP must not
             // repeat: an escape sequence that does nothing forgets it.
@@ -459,9 +472,10 @@ struct Grid {
     saved: Option<Saved>,
     /// The tab stops, one flag per column.
     tabs: Vec<bool>,
-    /// The character just printed and its column, which REP repeats;
-    /// anything else in between forgets it.
-    last: Option<(char, usize)>,
+    /// The column of the cluster just printed, on the cursor's row: REP
+    /// repeats it, and the next code point may join it. Anything else in
+    /// between forgets it.
+    last: Option<usize>,
     /// What happened since the events were last taken.
     events: Vec<Event>,
     /// The kitty keyboard protocol's stack of flags, newest last.
@@ -474,6 +488,20 @@ struct Grid {
     records: Vec<Record>,
     /// Counts the changes to `records`.
     records_version: u64,
+    /// The text of clusters too long for their cells.
+    clusters: Clusters,
+}
+
+/// Grapheme clusters too long to fit in a cell, which cells name by
+/// index. A cluster's text never changes; one printed again is found.
+#[derive(Debug, Default)]
+struct Clusters {
+    texts: Vec<Box<str>>,
+    index: HashMap<Box<str>, u32>,
+    /// How many clusters were kept when they were last renumbered.
+    kept: usize,
+    /// How many times they were renumbered.
+    renumbered: u64,
 }
 
 /// What the main screen keeps of its own while the alternate one is shown;
@@ -631,7 +659,7 @@ impl Grid {
         };
         out.extend_from_slice(format!("\x1b[{};{}H", row.saturating_sub(first) + 1, at + 1).as_bytes());
         if col == cols {
-            write_cell(out, line[at].as_str(), &line[at], style);
+            write_cell(out, self.text(&line[at]), &line[at], style);
         }
     }
 
@@ -681,6 +709,155 @@ impl Grid {
         }
     }
 
+    /// Writes `cell`, `width` columns wide, at `col` of the cursor's row;
+    /// when `inserting`, insert mode first pushes the rest of the row right.
+    fn place_cluster(&mut self, col: usize, cell: Cell, width: usize, inserting: bool) {
+        let (cols, blank) = (self.cols(), self.blank());
+        let line = &mut self.cells[self.row];
+        if self.modes.insert && inserting {
+            line[col..].rotate_right(width);
+            mend(line, cols, blank);
+        }
+        line[col] = cell;
+        if width == 2 {
+            line[col + 1] = Cell::tail(cell.style);
+        }
+        mend(line, col, blank);
+        mend(line, col + width, blank);
+    }
+
+    /// Where the cursor goes after a cluster `width` columns wide at `col`:
+    /// past it, or to the last column without autowrap.
+    fn after(&self, col: usize, width: usize) -> usize {
+        match col + width < self.cols() || self.modes.autowrap {
+            true => col + width,
+            false => self.cols() - 1,
+        }
+    }
+
+    /// The column of the cluster left of the cursor: the cell before it,
+    /// or the first half of a wide cluster there.
+    fn left_of_cursor(&self) -> Option<usize> {
+        let col = self.col.checked_sub(1)?;
+        match self.cells[self.row][col].width() {
+            0 => col.checked_sub(1),
+            _ => Some(col),
+        }
+    }
+
+    /// Makes the cluster at `col` of the cursor's row `text`, one code
+    /// point longer than it was. A cluster that becomes wide takes the next
+    /// column too, or moves whole to the next row from the last; a code
+    /// point it has no room for is not taken. `continuing` says whether
+    /// the cluster was the one just printed, which REP repeats.
+    fn join(&mut self, col: usize, text: &str, continuing: bool) {
+        if text.chars().count() > CLUSTER_MAX {
+            return;
+        }
+        let cols = self.cols();
+        let old = self.cells[self.row][col];
+        let width = unicode::cluster_width(text).max(old.width());
+        let mut col = col;
+        if width > old.width() && col + 1 == cols {
+            if !self.modes.autowrap || cols < 2 {
+                return;
+            }
+            let blank = self.blank();
+            let line = &mut self.cells[self.row];
+            line[col] = blank;
+            mend(line, col, blank);
+            self.line_feed();
+            col = 0;
+            let cell = self.store(text, old.style, width);
+            self.place_cluster(col, cell, width, true);
+        } else {
+            let cell = self.store(text, old.style, width);
+            if width > old.width() && self.modes.insert {
+                // Growing in insert mode pushes the rest of the row right.
+                let blank = self.blank();
+                let line = &mut self.cells[self.row];
+                line[col + 1..].rotate_right(1);
+                mend(line, cols, blank);
+            }
+            self.place_cluster(col, cell, width, false);
+        }
+        if width > old.width() {
+            self.col = self.after(col, width);
+        }
+        if continuing {
+            self.last = Some(col);
+        }
+    }
+
+    /// A cell showing `text`: holding it itself if it fits, else naming it
+    /// among the screen's clusters.
+    fn store(&mut self, text: &str, style: Style, width: usize) -> Cell {
+        if let Some(cell) = Cell::inline(text, style, width) {
+            return cell;
+        }
+        if let Some(&index) = self.clusters.index.get(text) {
+            return Cell::indexed(index, style, width);
+        }
+        if self.clusters.texts.len() >= CLUSTERS_MIN.max(2 * self.clusters.kept) {
+            self.renumber();
+        }
+        let index = self.clusters.texts.len() as u32;
+        self.clusters.texts.push(text.into());
+        self.clusters.index.insert(text.into(), index);
+        Cell::indexed(index, style, width)
+    }
+
+    /// Forgets the clusters no cell shows any more, numbering the rest
+    /// anew in every row: on the screen, under the alternate screen and in
+    /// history.
+    fn renumber(&mut self) {
+        let old = std::mem::take(&mut self.clusters);
+        let mut new = Clusters { renumbered: old.renumbered + 1, ..Clusters::default() };
+        let mut map = vec![u32::MAX; old.texts.len()];
+        let underneath = self.underneath.iter_mut().flat_map(|main| main.cells.iter_mut());
+        for row in self.cells.iter_mut().chain(self.history.iter_mut()).chain(underneath) {
+            for cell in row.iter_mut() {
+                let Some(index) = cell.index() else { continue };
+                let index = index as usize;
+                if map[index] == u32::MAX {
+                    map[index] = new.texts.len() as u32;
+                    new.index.insert(old.texts[index].clone(), map[index]);
+                    new.texts.push(old.texts[index].clone());
+                }
+                cell.set_index(map[index]);
+            }
+        }
+        new.kept = new.texts.len();
+        self.clusters = new;
+    }
+
+    /// What a cell shows; empty for the second half of a wide cluster.
+    fn text<'a>(&'a self, cell: &'a Cell) -> &'a str {
+        match cell.index() {
+            Some(index) => self.clusters.texts.get(index as usize).map_or("", |text| text),
+            None => cell.inline_text(),
+        }
+    }
+
+    /// Writes the cells of a row from its first column, as printing them
+    /// one after the other leaves them. A cell that would join the cluster
+    /// before it is set apart by an escape sequence that does nothing.
+    fn write_row(&self, out: &mut Vec<u8>, row: &[Cell], style: &mut Style) {
+        let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
+        let mut before = "";
+        for cell in &row[..end] {
+            let text = self.text(cell);
+            if text.is_empty() {
+                continue;
+            }
+            if text.chars().next().is_some_and(|first| !before.is_empty() && unicode::joins(before, first)) {
+                out.extend_from_slice(b"\x1b\\");
+            }
+            write_cell(out, text, cell, style);
+            before = text;
+        }
+    }
+
     /// What erasing leaves: a blank in the pen's background color, and no
     /// other part of its style.
     fn blank(&self) -> Cell {
@@ -712,7 +889,7 @@ impl Grid {
     fn erase_display(&mut self, how: u16) {
         let (rows, cols) = (self.cells.len(), self.cols());
         match how {
-            0 | 1 | 2 => {
+            0..=2 => {
                 let lines = match how {
                     0 => self.row + 1..rows,
                     1 => 0..self.row,
@@ -852,6 +1029,8 @@ impl Grid {
             2004 => m.bracketed_paste,
             2026 => m.synchronized,
             47 | 1047 | 1049 => self.underneath.is_some(),
+            // Text is always split into grapheme clusters.
+            2027 => return 3,
             _ => return 0,
         };
         2 - u8::from(set)
@@ -1061,7 +1240,25 @@ impl Actions for Grid {
 
     fn print(&mut self, c: char) {
         let cols = self.cols();
-        let width = unicode::width(c).max(1);
+        let width = unicode::width(c);
+        // The cluster `c` may join: the one just printed or, for a code
+        // point that takes no column, the one left of the cursor.
+        let continuing = self.last.is_some();
+        if let Some(col) = self.last.or_else(|| if width == 0 { self.left_of_cursor() } else { None }) {
+            let text = self.text(&self.cells[self.row][col]);
+            if unicode::joins(text, c) {
+                let mut joined = String::with_capacity(text.len() + c.len_utf8());
+                joined.push_str(text);
+                joined.push(c);
+                self.join(col, &joined, continuing);
+                return;
+            }
+        }
+        // A code point that joins nothing and takes no column changes
+        // nothing.
+        if width == 0 {
+            return;
+        }
         if self.col == cols {
             match self.modes.autowrap {
                 true => {
@@ -1086,22 +1283,10 @@ impl Actions for Grid {
             self.line_feed();
             self.col = 0;
         }
-        let (col, blank) = (self.col, self.blank());
-        let line = &mut self.cells[self.row];
-        if self.modes.insert {
-            line[col..].rotate_right(width);
-            mend(line, cols, blank);
-        }
-        line[col] = Cell::with_width(c, self.pen, width as u8);
-        if width == 2 {
-            line[col + 1] = Cell::tail(self.pen);
-        }
-        mend(line, col, blank);
-        mend(line, col + width, blank);
-        self.last = Some((c, col));
-        if col + width < cols || self.modes.autowrap {
-            self.col = col + width;
-        }
+        let col = self.col;
+        self.place_cluster(col, Cell::with_width(c, self.pen, width), width, true);
+        self.last = Some(col);
+        self.col = self.after(col, width);
     }
 
     fn execute(&mut self, control: u8) {
@@ -1127,9 +1312,12 @@ impl Actions for Grid {
         let last = self.last.take();
         match (seq.private, seq.intermediate, action) {
             (None, None, b'b') => {
-                if let Some((c, _)) = last {
+                if let Some(col) = last {
+                    let text = self.text(&self.cells[self.row][col]).to_owned();
                     for _ in 0..n.min(usize::from(u16::MAX)) {
-                        self.print(c);
+                        for c in text.chars() {
+                            self.print(c);
+                        }
                     }
                 }
             }
