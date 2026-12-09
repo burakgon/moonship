@@ -412,13 +412,16 @@ say the word and it changes.
 
 ## Agents
 
-- **What tells a program it runs in another terminal never reaches a
-  Terminal's**: tmux's, screen's, SSH's, Zellij's, Herdr's, Rex's,
-  WezTerm's, kitty's, Ghostty's and iTerm2's variables are dropped from
-  what a program inherits. Herdr Core's (`HC_`) too, found when the tests
-  ran inside it: by `HC_SCOPE` it ends whatever carries it once the
-  programs it started are gone, which would end a Moonship opened from a
-  Herdr pane, with every program in it, when that pane closed.
+- **Nothing of another terminal reaches Moonship or its programs**:
+  tmux's, screen's, SSH's, Zellij's, Herdr's, Rex's, WezTerm's, kitty's,
+  Ghostty's and iTerm2's variables are dropped from what a program
+  inherits, and from the Keeper's own environment when a command starts
+  it, and so from the Core's. Herdr Core's (`HC_`) too, found when the
+  tests ran inside it: by `HC_SCOPE` it ends whatever carries it once the
+  programs it started are gone, reading environments as any process of
+  the user can (`KERN_PROCARGS2`, measured on macOS 27: readable for any
+  binary not Apple's own). A Keeper started by a command typed in a Herdr
+  pane would have ended, with every Terminal, when that pane closed.
 - **A terminal keeps 64 status records**, the least the protocol allows,
   so twenty Terminals stay small.
 - **The records dropped on a program's exit or a new prompt are working,

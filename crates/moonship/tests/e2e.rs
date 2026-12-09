@@ -5354,3 +5354,38 @@ fn the_nearest_program_that_can_resume_does_the_latest_of_equals_where_it_worked
     let in_d = format!("claude {CONVERSATION} in {}/d", home.display());
     assert_eq!(after_reboot(&ms), [resumed.clone(), resumed.clone(), resumed.clone(), in_d, resumed]);
 }
+
+/// Process `pid`'s arguments and environment, as the kernel tells them to
+/// any process of the same user (`KERN_PROCARGS2`).
+fn arguments_and_environment(pid: &str) -> Vec<u8> {
+    unsafe extern "C" {
+        fn sysctl(name: *const i32, len: u32, old: *mut u8, old_len: *mut usize, new: *const u8, new_len: usize) -> i32;
+    }
+    let name = [1, 49, pid.trim().parse().unwrap()]; // CTL_KERN, KERN_PROCARGS2
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut len = buffer.len();
+    // SAFETY: the name is three numbers, and the buffer holds `len` bytes.
+    let told = unsafe { sysctl(name.as_ptr(), 3, buffer.as_mut_ptr(), &mut len, std::ptr::null(), 0) };
+    assert_eq!(told, 0, "{}", std::io::Error::last_os_error());
+    buffer.truncate(len);
+    buffer
+}
+
+#[test]
+fn moonship_carries_nothing_of_the_terminal_it_was_started_from() {
+    let ms = Moonship::new();
+    // Started from a Herdr pane, inside tmux.
+    let mut first = ms.command(&["open", "cat"]);
+    first.env("HC_SCOPE", "30946054478278-7e5689f5241b32244c837770bccba4db").env("TMUX", "/tmp/tmux-1/default,1,0");
+    assert!(first.output().unwrap().status.success());
+    // Herdr Core ends whatever carries its HC_SCOPE once that pane's
+    // programs are gone, and reads it where any process of the user can:
+    // neither the Keeper nor the Core carries it.
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    for pid in [keeper, ms.core_pid()] {
+        let seen = arguments_and_environment(&pid);
+        let has = |what: &[u8]| seen.windows(what.len()).any(|w| w == what);
+        assert!(has(b"\0PATH="), "the environment of {pid} is read at all");
+        assert!(!has(b"\0HC_SCOPE=") && !has(b"\0TMUX="), "{pid} carries another terminal's");
+    }
+}

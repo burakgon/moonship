@@ -97,6 +97,13 @@ fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     let log = std::fs::File::options().create(true).append(true).open(runtime.log())?;
     let mut command = Command::new(std::env::current_exe()?);
     command.arg("keeper").stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    // Nothing of the terminal this was typed in, whose own sweep may end
+    // whatever carries its variables (herdr-core's HC_SCOPE).
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(crate::core::foreign) {
+            command.env_remove(name);
+        }
+    }
     // SAFETY: `detach` only calls setsid, which is async-signal-safe.
     #[allow(unsafe_code)]
     unsafe {

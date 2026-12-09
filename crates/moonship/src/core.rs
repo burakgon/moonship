@@ -1486,7 +1486,9 @@ fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
 /// it (the Core's own if it sent none), minus what would make the program
 /// believe it runs inside another multiplexer or over SSH (Codex, for one,
 /// then stops reporting its Status), plus what tells it where it is.
-fn program_env(runtime: &Runtime, id: u32, opener: &[String], token: Option<&str>) -> Vec<(String, String)> {
+/// Whether the variable `name` belongs to another terminal, which neither
+/// Moonship nor its programs carry.
+pub fn foreign(name: &str) -> bool {
     const FOREIGN: [&str; 10] = [
         "TMUX", "TMUX_PANE", "STY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "WINDOWID", "TERM_SESSION_ID",
         // Another terminal's secret too: the protocol forbids passing it on.
@@ -1495,17 +1497,18 @@ fn program_env(runtime: &Runtime, id: u32, opener: &[String], token: Option<&str
     // HC_ is herdr-core's: by HC_SCOPE it ends whatever carries it, once
     // the programs it started are gone.
     const FOREIGN_PREFIXES: [&str; 8] = ["ZELLIJ", "HERDR", "HC_", "REX_", "WEZTERM", "KITTY_", "GHOSTTY", "ITERM"];
+    FOREIGN.contains(&name) || FOREIGN_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn program_env(runtime: &Runtime, id: u32, opener: &[String], token: Option<&str>) -> Vec<(String, String)> {
     const OURS: [&str; 4] = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
     let base: Vec<(String, String)> = if opener.is_empty() {
         std::env::vars().collect()
     } else {
         opener.iter().filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
     };
-    let mut env: Vec<(String, String)> = base
-        .into_iter()
-        .filter(|(k, _)| !FOREIGN.contains(&k.as_str()) && !OURS.contains(&k.as_str()))
-        .filter(|(k, _)| !FOREIGN_PREFIXES.iter().any(|p| k.starts_with(p)) && !k.starts_with("MOONSHIP_"))
-        .collect();
+    let mut env: Vec<(String, String)> =
+        base.into_iter().filter(|(k, _)| !foreign(k) && !OURS.contains(&k.as_str()) && !k.starts_with("MOONSHIP_")).collect();
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Moonship".into()));
