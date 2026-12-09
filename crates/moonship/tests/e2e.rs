@@ -24,8 +24,19 @@ impl Moonship {
         Self { dir }
     }
 
+    /// The installed binary: the one a Core is started from, and the one a
+    /// Handoff executes.
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(self.dir.join("moonship"));
+        self.command_from(&self.dir.join("moonship"), args)
+    }
+
+    /// The binary cargo built, whatever is installed at the moment.
+    fn build_command(&self, args: &[&str]) -> Command {
+        self.command_from(env!("CARGO_BIN_EXE_moonship").as_ref(), args)
+    }
+
+    fn command_from(&self, binary: &std::path::Path, args: &[&str]) -> Command {
+        let mut command = Command::new(binary);
         command.args(args).env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"));
         command
     }
@@ -61,13 +72,34 @@ impl Moonship {
     /// Puts a new copy of the binary in place the way an update must: a new
     /// file renamed over the old path (ADR-0005).
     fn install_update(&self) {
+        self.install(&std::fs::read(env!("CARGO_BIN_EXE_moonship")).unwrap());
+    }
+
+    /// Installs any executable as the next version, the same way.
+    fn install(&self, contents: &[u8]) {
+        use std::os::unix::fs::PermissionsExt;
         let new = self.dir.join("moonship.new");
-        std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &new).unwrap();
+        std::fs::write(&new, contents).unwrap();
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::rename(&new, self.dir.join("moonship")).unwrap();
     }
 
     fn core_pid(&self) -> String {
         std::fs::read_to_string(self.dir.join("run/core.pid")).unwrap()
+    }
+
+    /// A program started now must see its terminal and nothing else of the
+    /// Core: no socket, no lock, no other Terminal.
+    fn assert_programs_inherit_nothing(&self) {
+        let id = self.open(&["sh", "-c", "ls -l /dev/fd/; echo listed"]);
+        self.wait_for_screen(&id, |rows| rows.contains(&"listed"));
+        let listing = self.ok(&["read", &id]);
+        let inherited = listing.lines().any(|row| {
+            let fd = row.split_whitespace().last().and_then(|f| f.parse::<u32>().ok());
+            // Beyond 0, 1 and 2, `ls` sees only the directories it opened.
+            fd.is_some_and(|fd| fd > 2) && !row.starts_with('d')
+        });
+        assert!(!inherited, "a program inherited the Core's files:\n{listing}");
     }
 
     /// Waits until the Terminal's screen shows what `wanted` looks for.
@@ -90,7 +122,7 @@ impl Drop for Moonship {
         // End this Moonship through its own command; if that fails, end its
         // Core by the pid it recorded. Never by name: other multiplexers and
         // a real Moonship may be running on the same machine.
-        if !self.run(&["shutdown"]).status.success() {
+        if !self.build_command(&["shutdown"]).output().is_ok_and(|out| out.status.success()) {
             if let Ok(pid) = std::fs::read_to_string(self.dir.join("run/core.pid")) {
                 let _ = Command::new("kill").args(["-9", pid.trim()]).status();
             }
@@ -129,6 +161,8 @@ fn a_handoff_keeps_every_terminal_with_its_program_and_screen() {
     assert_eq!(ms.core_pid(), core, "the same Core process runs the new version");
     ms.ok(&["write", &id, "after\r"]);
     ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before", "after", "after"]));
+    // What the old version opened up for the exec, the new one closes again.
+    ms.assert_programs_inherit_nothing();
 }
 
 #[test]
@@ -156,4 +190,46 @@ fn no_output_is_lost_or_repeated_across_a_handoff() {
     let numbers: Vec<u32> = lines.iter().map(|l| l.parse().unwrap_or_else(|_| panic!("not a number: {l:?}"))).collect();
     assert_eq!(numbers.len(), N as usize, "every line arrives exactly once");
     assert!(numbers.iter().copied().eq(1..=N), "and in order");
+}
+
+#[test]
+fn a_handoff_the_new_version_refuses_leaves_the_running_core_serving() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    ms.ok(&["write", &id, "before\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before"]));
+    let core = ms.core_pid();
+
+    ms.install(b"#!/bin/sh\necho 'unknown state version' >&2\nexit 1\n");
+    let refused = ms.build_command(&["handoff"]).output().unwrap();
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "the Handoff went ahead");
+    assert!(why.contains("refused") && why.contains("unknown state version"), "it said: {why}");
+
+    ms.install_update();
+    assert_eq!(ms.core_pid(), core);
+    ms.ok(&["write", &id, "after\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before", "after", "after"]));
+}
+
+#[test]
+fn a_handoff_whose_exec_fails_leaves_the_running_core_serving_and_leaking_nothing() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let core = ms.core_pid();
+
+    // This version accepts the state, then vanishes before it can run.
+    ms.install(b"#!/bin/sh\nrm -f \"$0\"\nexit 0\n");
+    let failed = ms.build_command(&["handoff"]).output().unwrap();
+    let why = String::from_utf8_lossy(&failed.stderr);
+    assert!(!failed.status.success(), "the Handoff went ahead");
+    assert!(why.contains("could not start the new version"), "it said: {why}");
+
+    ms.install_update();
+    assert_eq!(ms.core_pid(), core);
+    ms.ok(&["write", &id, "still here\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["still here", "still here"]));
+    // Every descriptor the Core had opened up for the exec is closed to
+    // programs again.
+    ms.assert_programs_inherit_nothing();
 }
