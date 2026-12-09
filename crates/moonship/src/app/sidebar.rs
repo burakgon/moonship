@@ -232,10 +232,21 @@ impl Bar {
         }
     }
 
-    /// Starts dragging Terminal `id`, its row pressed at `press`.
-    pub fn start_drag(&mut self, id: u32, press: (f64, f64), at: (f64, f64)) {
+    /// The Pane whose header is at a pixel of the window.
+    pub fn header_at(&self, x: f64, y: f64) -> Option<u32> {
+        self.shown.iter().find(|shown| shown.header.is_some_and(|h| h.contains(x, y))).map(|shown| shown.id)
+    }
+
+    /// Starts dragging Terminal `id`, pressed at `press`: by its row, which
+    /// keeps where it was taken hold of, or by its Pane's header, its row
+    /// taken hold of in the middle.
+    pub fn start_drag(&mut self, id: u32, press: (f64, f64), at: (f64, f64), by_row: bool) {
         let Some(line) = self.lines.iter().find(|line| line.id == id) else { return };
-        let grab = (press.0 - f64::from(line.rect.x), press.1 - f64::from(line.rect.y));
+        let grab = if by_row {
+            (press.0 - f64::from(line.rect.x), press.1 - f64::from(line.rect.y))
+        } else {
+            (f64::from(line.rect.width) / 2.0, f64::from(line.rect.height) / 2.0)
+        };
         self.drag = Some(Drag { id, grab, at, drop: None });
         self.drag_to(at);
     }
@@ -583,6 +594,11 @@ impl Bar {
     /// <height>`, in pixels.
     pub fn describe(&self) -> String {
         let mut text: String = self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)).collect();
+        for shown in &self.shown {
+            if let Some(header) = shown.header {
+                text += &format!("header {} {header}\n", shown.id);
+            }
+        }
         // Where a Terminal being dragged would go: `drop <position> ...`.
         match self.drag.and_then(|drag| drag.drop) {
             Some(Drop::Row { at, line }) => text += &format!("drop {at} {line}\n"),

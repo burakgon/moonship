@@ -173,9 +173,9 @@ fn read_controls(controls: &Controls, waker: &Waker) {
 /// too.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Pressed {
-    /// The Sidebar, at a Terminal's row or not, where it was pressed; a drag
-    /// once the pointer has gone far enough from there.
-    Row { id: Option<u32>, at: (f64, f64), dragged: bool },
+    /// The Sidebar, at a Terminal's row or not, or a Pane's header: where it
+    /// was pressed; a drag once the pointer has gone far enough from there.
+    Row { id: Option<u32>, at: (f64, f64), dragged: bool, by_row: bool },
     Pane(usize),
 }
 
@@ -264,11 +264,11 @@ impl Handler for Viewer {
                 match target {
                     // A row is looked at when it is let go of where it was
                     // pressed: pressed and dragged, it is moved.
-                    Some(Pressed::Row { id, at, dragged }) => match mouse.kind {
+                    Some(Pressed::Row { id, at, dragged, by_row }) => match mouse.kind {
                         MouseKind::Dragged if !dragged && (mouse.x - at.0).hypot(mouse.y - at.1) >= DRAG * self.glyphs.scale => {
-                            self.pressed = Some(Pressed::Row { id, at, dragged: true });
+                            self.pressed = Some(Pressed::Row { id, at, dragged: true, by_row });
                             if let (Some(id), Some(bar)) = (id, &mut self.bar) {
-                                bar.start_drag(id, at, (mouse.x, mouse.y));
+                                bar.start_drag(id, at, (mouse.x, mouse.y), by_row);
                                 view.request_frame();
                             }
                         }
@@ -367,7 +367,8 @@ impl Viewer {
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
-            Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false }),
+            Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false, by_row: true }),
+            Some(bar) if let Some(id) = bar.header_at(x, y) => Some(Pressed::Row { id: Some(id), at: (x, y), dragged: false, by_row: false }),
             Some(_) => self
                 .panes
                 .iter()

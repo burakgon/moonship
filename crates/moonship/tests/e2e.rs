@@ -3202,3 +3202,20 @@ fn a_row_dragged_onto_a_half_of_a_pane_joins_it_on_that_side() {
     }
     app.settles();
 }
+
+#[test]
+fn a_pane_dragged_by_its_header_to_the_sidebar_becomes_a_tab() {
+    let ms = Moonship::new();
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("header", &b).is_some() && d.find("row", &c).is_some());
+    let [x, y, _, h] = described.find("row", &c).unwrap();
+    let dragging = app.drag(described.center("header", &b), (x + 40, y + h + 4));
+    assert!(dragging.0.iter().any(|(kind, at, _)| kind == "drop" && at == "3"), "the App shows where it will go: {:?}", dragging.0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sidebar_rows(&ms) != [a.as_str(), &c, &b] {
+        assert!(Instant::now() < deadline, "the Pane never became a Tab: {:?}", sidebar_rows(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
