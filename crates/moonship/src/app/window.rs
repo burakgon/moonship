@@ -267,8 +267,24 @@ impl Handler for Viewer {
                     Some(Pressed::Row { id, at, dragged }) => match mouse.kind {
                         MouseKind::Dragged if !dragged && (mouse.x - at.0).hypot(mouse.y - at.1) >= DRAG * self.glyphs.scale => {
                             self.pressed = Some(Pressed::Row { id, at, dragged: true });
+                            if let (Some(id), Some(bar)) = (id, &mut self.bar) {
+                                bar.start_drag(id, at, (mouse.x, mouse.y));
+                                view.request_frame();
+                            }
                         }
-                        MouseKind::Up if !dragged => {
+                        MouseKind::Dragged if dragged => {
+                            if let Some(bar) = &mut self.bar {
+                                bar.drag_to((mouse.x, mouse.y));
+                                view.request_frame();
+                            }
+                        }
+                        MouseKind::Up if dragged => {
+                            if let Some(request) = self.bar.as_mut().and_then(Bar::end_drag) {
+                                let _ = self.requests.send((request, None));
+                            }
+                            view.request_frame();
+                        }
+                        MouseKind::Up => {
                             if let Some(id) = id {
                                 self.look_at(view, id);
                             }

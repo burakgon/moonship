@@ -241,6 +241,38 @@ impl AppWindow {
         assert_eq!(self.ask(&format!("click {x} {y}")), "ok");
     }
 
+    /// Presses the left button at `from`, drags to `to` in steps, and
+    /// returns what the App describes there, before letting go.
+    fn drag(&mut self, from: (usize, usize), to: (usize, usize)) -> Described {
+        assert_eq!(self.ask(&format!("mouse down 0 {} {}", from.0, from.1)), "ok");
+        for step in 1..=8 {
+            let at = |a: usize, b: usize| (a as f64 + (b as f64 - a as f64) * f64::from(step) / 8.0).round() as usize;
+            assert_eq!(self.ask(&format!("mouse drag 0 {} {}", at(from.0, to.0), at(from.1, to.1))), "ok");
+        }
+        let described = self.describe();
+        assert_eq!(self.ask(&format!("mouse up 0 {} {}", to.0, to.1)), "ok");
+        described
+    }
+
+    /// The frames the App has drawn.
+    fn frames(&mut self) -> usize {
+        let stats = self.ask("stats");
+        stats.split(' ').nth(2).map_or(0, |drawn| drawn.split(',').filter(|time| !time.is_empty()).count())
+    }
+
+    /// Waits for the App to stop drawing: nothing it shows moves.
+    fn settles(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let before = self.frames();
+            std::thread::sleep(Duration::from_millis(300));
+            if self.frames() == before {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the App never stopped drawing");
+        }
+    }
+
     /// Waits until Terminal `id` has the size of the Pane at `rect`, a whole
     /// number of `cell`s, and the window shows it there as render draws it.
     fn shows_as_rendered(&mut self, ms: &Moonship, id: &str, [x, y, width, height]: [usize; 4], (cw, ch): (usize, usize)) {
@@ -3087,4 +3119,57 @@ fn a_terminal_that_leaves_the_screen_costs_the_app_nothing_even_after_a_crash() 
     let before = reads(&mut app);
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(reads(&mut app), before, "the App still takes in the output of a Terminal it does not show");
+}
+
+/// The Sidebar's rows as `moonship layout` tells them, a word each: the
+/// Terminal of a Tab, or a Split's parts.
+fn sidebar_rows(ms: &Moonship) -> Vec<String> {
+    ms.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ").or_else(|| line.strip_prefix("split ")).map(str::to_owned)).collect()
+}
+
+#[test]
+fn a_row_dragged_up_the_sidebar_is_moved_there() {
+    let ms = Moonship::new();
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("row", &c).is_some());
+    let [x, y, _, _] = described.find("row", &a).unwrap();
+    // Dragged above the first row: while it is dragged, the App shows where
+    // it will go; let go of, it goes there, and nothing else moves.
+    let dragging = app.drag(described.center("row", &c), (x + 40, y + 2));
+    assert!(dragging.0.iter().any(|(kind, at, _)| kind == "drop" && at == "1"), "the App shows where the row will go: {:?}", dragging.0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sidebar_rows(&ms) != [c.as_str(), &a, &b] {
+        assert!(Instant::now() < deadline, "the row never moved: {:?}", sidebar_rows(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!ms.ok(&["layout"]).contains("focus"), "a drag looks at nothing");
+    app.settles();
+    // Dragged down, between the rows that were below it.
+    let described = app.describe_until(|d| d.find("row", &c).is_some_and(|[_, y, _, _]| y < d.find("row", &a).unwrap()[1]));
+    let ([x, ya, _, ha], [_, yb, _, _]) = (described.find("row", &a).unwrap(), described.find("row", &b).unwrap());
+    app.drag(described.center("row", &c), (x + 40, (ya + ha + yb) / 2 + 1));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sidebar_rows(&ms) != [a.as_str(), &c, &b] {
+        assert!(Instant::now() < deadline, "the row never moved down: {:?}", sidebar_rows(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_panes_row_dragged_out_of_its_split_becomes_a_tab_there() {
+    let ms = Moonship::new();
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("row", &c).is_some() && d.find("row", &b).is_some());
+    let [x, y, _, h] = described.find("row", &c).unwrap();
+    // Below the last row.
+    let dragging = app.drag(described.center("row", &b), (x + 40, y + h + 4));
+    assert!(dragging.0.iter().any(|(kind, at, _)| kind == "drop" && at == "3"), "the App shows where it will go: {:?}", dragging.0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sidebar_rows(&ms) != [a.as_str(), &c, &b] {
+        assert!(Instant::now() < deadline, "the Pane never became a Tab there: {:?}", sidebar_rows(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

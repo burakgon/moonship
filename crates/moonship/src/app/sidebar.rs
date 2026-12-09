@@ -15,6 +15,24 @@ use crate::cli;
 use crate::layout::{Node, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
 
+/// Where a dragged Terminal goes if it is let go of now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drop {
+    /// To a position of the Sidebar, counted from 1: moved there if it is a
+    /// Tab, made a Tab there if it is a Pane of a Split; `line` shows where.
+    Row { at: u32, line: Rect },
+}
+
+/// A Terminal being dragged by its row: where the pointer took hold of the
+/// row, where it is now, and where the Terminal goes if let go of.
+#[derive(Debug, Clone, Copy)]
+pub struct Drag {
+    pub id: u32,
+    grab: (f64, f64),
+    at: (f64, f64),
+    drop: Option<Drop>,
+}
+
 /// The Quiet design's sizes, in points.
 mod size {
     /// The Sidebar's margin from the window's edges, its width and its
@@ -169,6 +187,7 @@ pub struct Bar {
     /// The window's size and pixels to a point, as last laid out.
     size: (usize, usize),
     scale: f64,
+    drag: Option<Drag>,
 }
 
 impl Bar {
@@ -186,7 +205,70 @@ impl Bar {
             rule: None,
             size: (0, 0),
             scale: 1.0,
+            drag: None,
         }
+    }
+
+    /// Starts dragging Terminal `id`, its row pressed at `press`.
+    pub fn start_drag(&mut self, id: u32, press: (f64, f64), at: (f64, f64)) {
+        let Some(line) = self.lines.iter().find(|line| line.id == id) else { return };
+        let grab = (press.0 - f64::from(line.rect.x), press.1 - f64::from(line.rect.y));
+        self.drag = Some(Drag { id, grab, at, drop: None });
+        self.drag_to(at);
+    }
+
+    /// The pointer dragging a Terminal is at `at` now.
+    pub fn drag_to(&mut self, at: (f64, f64)) {
+        let Some(drag) = self.drag else { return };
+        let drop = self.drop_at(drag.id, at);
+        self.drag = Some(Drag { at, drop, ..drag });
+    }
+
+    /// Lets go of the Terminal dragged: what to ask the Core, if it goes
+    /// anywhere.
+    pub fn end_drag(&mut self) -> Option<Request> {
+        let drag = self.drag.take()?;
+        let alone = self.sidebar.rows.iter().any(|row| *row == Node::Terminal(drag.id));
+        match drag.drop? {
+            Drop::Row { at, .. } if alone => Some(Request::Move { id: drag.id, at }),
+            Drop::Row { at, .. } => Some(Request::Tab { id: drag.id, at }),
+        }
+    }
+
+    /// Where Terminal `id` goes, let go of at a pixel of the window.
+    fn drop_at(&self, id: u32, (x, y): (f64, f64)) -> Option<Drop> {
+        if !self.owns(x) {
+            return None;
+        }
+        let own = self.sidebar.rows.iter().position(|row| row.contains(id))?;
+        // A Tab moves as it is, among the other rows; a Pane leaves its
+        // Split, which stays where it is.
+        let alone = self.sidebar.rows[own] == Node::Terminal(id);
+        let extents: Vec<(i32, i32)> = self
+            .sidebar
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| !(alone && i == own))
+            .filter_map(|(_, row)| {
+                let mut ids = Vec::new();
+                row.terminals(&mut ids);
+                let lines: Vec<Rect> = self.lines.iter().filter(|line| ids.contains(&line.id)).map(|line| line.rect).collect();
+                Some((lines.first()?.y, lines.last().map(|r| r.y + r.height)?))
+            })
+            .collect();
+        let slot = extents.iter().filter(|&&(top, bottom)| f64::from(top + bottom) / 2.0 < y).count();
+        if alone && slot == own {
+            return None; // where it is already
+        }
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let edge = match slot {
+            0 => extents.first().map_or(px(size::INSET + size::HEAD + size::TOP), |e| e.0),
+            _ => extents[slot - 1].1,
+        };
+        let (left, width) = (px(size::INSET + size::PAD), px(size::WIDTH - 2.0 * size::PAD));
+        let line = Rect { x: left, y: edge - px(1.0), width, height: px(2.0) };
+        Some(Drop::Row { at: slot as u32 + 1, line })
     }
 
     /// Takes what the Core told since last time: whether there was any.
@@ -408,11 +490,14 @@ impl Bar {
         marks
     }
 
-    /// What is drawn over the Terminals: the Panes keys do not go to, dimmed.
+    /// What is drawn over the Terminals: the Panes keys do not go to,
+    /// dimmed; and a Terminal being dragged, where it would go and its row
+    /// under the pointer.
     pub fn over(&self, theme: &Theme) -> Vec<Mark<'_>> {
         let focus = self.focus();
         let [r, g, b] = theme.background;
-        self.shown
+        let mut marks: Vec<Mark<'_>> = self
+            .shown
             .iter()
             .filter(|shown| self.shown.len() > 1 && focus != Some(shown.id))
             .map(|shown| {
@@ -421,13 +506,34 @@ impl Bar {
                 let height = shown.room.y + shown.room.height - top + (self.scale * size::MAIN_BOTTOM).round() as i32;
                 Mark::Rect { x, y: top, width: width.max(0) as u16, height: height.max(0) as u16, radius: 0, color: [r, g, b, theme.chrome.dim] }
             })
-            .collect()
+            .collect();
+        if let Some(drag) = self.drag {
+            let px = |points: f64| (points * self.scale).round() as i32;
+            let [r, g, b] = theme.cursor;
+            if let Some(Drop::Row { line, .. }) = drag.drop {
+                marks.push(Mark::Rect { x: line.x, y: line.y, width: line.width.max(0) as u16, height: line.height.max(0) as u16, radius: px(1.0) as u16, color: [r, g, b, 255] });
+            }
+            if let Some(row) = self.lines.iter().find(|line| line.id == drag.id) {
+                let (x, y) = ((drag.at.0 - drag.grab.0).round() as i32, (drag.at.1 - drag.grab.1).round() as i32);
+                let [h, i, j] = theme.chrome.header_focus;
+                marks.push(Mark::Rect { x, y, width: row.rect.width as u16, height: row.rect.height as u16, radius: px(size::ROW_RADIUS) as u16, color: [h, i, j, 240] });
+                let text_x = x + px(size::ROW_X + size::MARK + size::GAP);
+                let room = (x + row.rect.width - px(size::ROW_X) - text_x).max(0) as u16;
+                marks.push(Mark::Label { text: self.name(drag.id), style: Style::Title, x: text_x, y: y + px(size::ROW_Y + size::TITLE_BASE), width: room, center: false, color: theme.chrome.label });
+            }
+        }
+        marks
     }
 
     /// Where each row is drawn, a line each: `row <id> <x> <y> <width>
     /// <height>`, in pixels.
     pub fn describe(&self) -> String {
-        self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)).collect()
+        let mut text: String = self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)).collect();
+        // Where a Terminal being dragged would go: `drop <position> ...`.
+        if let Some(Drop::Row { at, line }) = self.drag.and_then(|drag| drag.drop) {
+            text += &format!("drop {at} {line}\n");
+        }
+        text
     }
 }
 
