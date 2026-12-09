@@ -165,27 +165,31 @@ impl Glyphs {
     }
 
     /// The glyph that shows a cell's text, a grapheme cluster `cols` cells
-    /// wide; None for text without ink.
-    pub fn text(&mut self, text: &str, cols: usize, bold: bool, italic: bool) -> Option<Glyph> {
+    /// wide, with `room` cells for it if it is a symbol wider than them (the
+    /// blanks after it); None for text without ink.
+    pub fn text(&mut self, text: &str, cols: usize, room: usize, bold: bool, italic: bool) -> Option<Glyph> {
         let face = usize::from(bold) | usize::from(italic) << 1;
         let mut chars = text.chars();
         if let (Some(c), None) = (chars.next(), chars.next()) {
-            if let Some(&glyph) = self.cache.get(&(c, face as u8)) {
+            // Only a symbol may take more room than its cells.
+            let room = if room > cols && vt::is_symbol(c) { room } else { cols };
+            let key = (c, (face | usize::from(room > cols) << 2) as u8);
+            if let Some(&glyph) = self.cache.get(&key) {
                 return glyph;
             }
-            let glyph = self.make(c, cols, face);
-            self.cache.insert((c, face as u8), glyph);
+            let glyph = self.make(c, cols, room, face);
+            self.cache.insert(key, glyph);
             return glyph;
         }
         if let Some(&glyph) = self.clusters[face].get(text) {
             return glyph;
         }
-        let glyph = self.shape(text, cols, face);
+        let glyph = self.shape(text, cols, cols, face);
         self.clusters[face].insert(text.into(), glyph);
         glyph
     }
 
-    fn make(&mut self, c: char, cols: usize, face: usize) -> Option<Glyph> {
+    fn make(&mut self, c: char, cols: usize, room: usize, face: usize) -> Option<Glyph> {
         let (width, height) = self.cell;
         if let Some(coverage) = sprite(c, width, height, self.light) {
             return self.store(&Bitmap { width, height, left: 0, top: 0, color: false, data: coverage }, 0, 0);
@@ -198,18 +202,19 @@ impl Glyphs {
             }
             // What the font lacks, the system's other fonts draw, as they
             // draw clusters: an emoji in color, a symbol as text.
-            None => self.shape(&c.to_string(), cols, face),
+            None => self.shape(&c.to_string(), cols, room, face),
         }
     }
 
     /// Text shaped as one line and drawn into its cells. Text keeps its
     /// size and baseline, narrowed only if it is wider than its cells; color
     /// glyphs are fitted to their cells and centered in them.
-    fn shape(&mut self, text: &str, cols: usize, face: usize) -> Option<Glyph> {
+    fn shape(&mut self, text: &str, cols: usize, room: usize, face: usize) -> Option<Glyph> {
         let line = self.faces[face].line(text)?;
         let color = line.has_color_glyphs();
         let (advance, ascent, descent) = line.bounds();
         let scale = self.scale;
+        let cols = if advance * scale > (self.cell.0 * cols) as f64 { room } else { cols };
         let (width, height) = (self.cell.0 * cols, self.cell.1);
         let (w, h) = (width as f64, height as f64);
         let (fit, pen) = if color {

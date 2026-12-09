@@ -215,7 +215,11 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             let text = screen.text(&cell);
             if !matches!(text, "" | " ") && !style.attrs.contains(Attrs::HIDDEN) {
                 let (bold, italic) = (style.attrs.contains(Attrs::BOLD), style.attrs.contains(Attrs::ITALIC));
-                if let Some(g) = glyphs.text(text, cell.width(), bold, italic) {
+                // A symbol wider than its cell may go on into a blank after it
+                // (a wide character's second half is one, so it has its two).
+                let next = (col + 1 < usize::from(cols)).then(|| line.get(col + 1).copied().unwrap_or(vt::Cell::BLANK));
+                let room = if next.is_some_and(|next| matches!(screen.text(&next), "" | " ")) { 2 } else { cell.width() };
+                if let Some(g) = glyphs.text(text, cell.width(), room, bold, italic) {
                     quads.push(Quad {
                         position: [x + i32::from(g.left), y + i32::from(g.top)],
                         size: [g.width, g.height],

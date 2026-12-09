@@ -72,13 +72,25 @@ impl Props {
     fn has_emoji_variation(self) -> bool {
         self.0 >> 9 & 1 == 1
     }
+
+    fn symbol(self) -> bool {
+        self.0 >> 10 & 1 == 1
+    }
 }
 
 /// The properties of `c`, found in the run of code points that holds it.
 fn props(c: char) -> Props {
-    let key = u32::from(c) << 10 | 0x3ff;
+    let key = u32::from(c) << 11 | 0x7ff;
     let run = RUNS.partition_point(|&run| run <= key) - 1;
-    Props(RUNS[run] & 0x3ff)
+    Props(RUNS[run] & 0x7ff)
+}
+
+/// Whether `c` is a symbol (of mathematics, currency, a modifier or any
+/// other) or a character of private use, such as an icon: one drawn wider
+/// than its cell may go on into a blank after it, where a letter keeps to
+/// its cell so that a word's letters keep one size.
+pub fn is_symbol(c: char) -> bool {
+    props(c).symbol()
 }
 
 /// Columns taken by a cluster `c` starts: 2 for wide characters, 0 for

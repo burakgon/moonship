@@ -996,11 +996,11 @@ fn render_shapes_a_cluster_of_code_points_into_one_glyph_of_its_color() {
 fn render_fits_color_glyphs_and_wide_text_into_their_cells() {
     let ms = Moonship::new();
     // Row 1: a red heart and a blue x; then a grinning face, the Turkish
-    // flag, a family, a Devanagari conjunct and the Bismillah, a character
-    // many cells wide in any font, each followed by a blank. Row 2: a man,
-    // then blanks.
+    // flag, a family and a Devanagari conjunct, each followed by a blank,
+    // and the Bismillah, a character many cells wide in any font, followed
+    // by an x. Row 2: a man, then blanks.
     let text = "\\033[38;2;250;0;0m\\342\\235\\244\\033[38;2;0;0;250mx \\360\\237\\230\\200 \\360\\237\\207\\271\\360\\237\\207\\267 \
-                \\360\\237\\221\\250\\342\\200\\215\\360\\237\\221\\251\\342\\200\\215\\360\\237\\221\\247 \\340\\244\\225\\340\\245\\215\\340\\244\\267\\340\\244\\277 \\357\\267\\275 \
+                \\360\\237\\221\\250\\342\\200\\215\\360\\237\\221\\251\\342\\200\\215\\360\\237\\221\\247 \\340\\244\\225\\340\\245\\215\\340\\244\\267\\340\\244\\277 \\357\\267\\275x\
                 \\r\\n\\360\\237\\221\\250";
     let id = ms.open(&["sh", "-c", &format!("read x; printf '\\033[?25l\\033[H{text}'; read y")]);
     ms.ok(&["resize", &id, "16", "2"]);
@@ -1026,7 +1026,7 @@ fn render_fits_color_glyphs_and_wide_text_into_their_cells() {
     assert!(height(&picture.ink(14, 0, 1, background)) < height(&picture.ink(1, 0, 1, background)), "the Bismillah is shorter than an x");
     // Every glyph stays in its cells, fitted to them: the blanks between
     // them, and the second row's, are untouched.
-    for (col, row) in [(2, 0), (5, 0), (8, 0), (11, 0), (13, 0), (15, 0)].into_iter().chain((2..16).map(|col| (col, 1))) {
+    for (col, row) in [(2, 0), (5, 0), (8, 0), (11, 0), (13, 0)].into_iter().chain((2..16).map(|col| (col, 1))) {
         assert!(picture.ink(col, row, 1, background).is_empty(), "cell {col},{row} is blank");
     }
     // An emoji is whole, shrunk to fit its two cells, and centered in them.
@@ -1034,6 +1034,33 @@ fn render_fits_color_glyphs_and_wide_text_into_their_cells() {
     let (top, bottom) = (face.iter().map(|&(_, y)| y).min().unwrap(), picture.cell.1 - 1 - face.iter().map(|&(_, y)| y).max().unwrap());
     assert!(left > 0 && right > 0 && top > 0 && bottom > 0, "{left}, {right}, {top} and {bottom} pixels from its cells' edges");
     assert!(left.abs_diff(right) <= 1 && top.abs_diff(bottom) <= 1, "{left} pixels to its left, {right} to its right, {top} above, {bottom} below");
+}
+
+#[test]
+fn render_lets_a_symbol_wider_than_its_cell_use_a_blank_after_it() {
+    let ms = Moonship::new();
+    // In orange, the corner Claude Code puts before a tool's result (a
+    // symbol half again as wide as a cell, in the font that has it) before
+    // a blank, and before a blue x; then a Devanagari conjunct and a Tamil
+    // letter, text as wide or wider, each before a blank.
+    let text = "\\033[38;2;250;160;20m\\342\\216\\277 \\342\\216\\277\\033[38;2;0;0;250mx\\033[38;2;250;160;20m \\340\\244\\225\\340\\245\\215\\340\\244\\267\\340\\244\\277 \\340\\256\\224 ";
+    let id = ms.open(&["sh", "-c", &format!("read x; printf '\\033[?25l\\033[H{text}'; read y")]);
+    ms.ok(&["resize", &id, "10", "1"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0].contains('\u{b94}'));
+    let picture = Picture::render(&ms, &id, 10, 1);
+    let background = picture.pixel((picture.width - 1, 0));
+    let (orange, blue) = ([250, 160, 20, 255], [0, 0, 250, 255]);
+    let cw = picture.cell.0;
+    let (free, tight) = (picture.ink(0, 0, 2, background), picture.ink(2, 0, 1, background));
+    let height = |ink: &[(usize, usize)]| ink.iter().map(|&(_, y)| y).max().expect("drawn") - ink.iter().map(|&(_, y)| y).min().unwrap();
+    assert!(free.iter().any(|&(x, _)| x >= cw), "a symbol wider than its cell goes on into the blank after it");
+    assert!(height(&free) > height(&tight), "drawn larger there than where it must fit its cell");
+    assert!(picture.ink(3, 0, 1, background).iter().all(|&p| between(picture.pixel(p), background, blue)), "where it must, it keeps to its cell");
+    assert!(picture.ink(2, 0, 1, background).iter().all(|&p| between(picture.pixel(p), background, orange)), "which the x after it does too");
+    for col in [5, 7] {
+        assert!(!picture.ink(col, 0, 1, background).is_empty() && picture.ink(col + 1, 0, 1, background).is_empty(), "text keeps to its cell, so a word's letters keep one size");
+    }
 }
 
 #[test]

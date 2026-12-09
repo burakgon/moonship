@@ -99,9 +99,14 @@ def main(ucd):
             return 0
         return 1
 
-    # Ten bits a code point: width (2), grapheme break (4),
-    # Extended_Pictographic (1), InCB (2), an emoji variation (1).
-    props = [width(c) | gcb[c] << 2 | pictographic[c] << 6 | incb[c] << 7 | variation[c] << 9 for c in range(N)]
+    # A symbol, or a character of private use, such as an icon: drawn
+    # wider than its cell, it may go on into a blank after it.
+    symbol = [category[c] in ("Sm", "Sc", "Sk", "So", "Co") for c in range(N)]
+
+    # Eleven bits a code point: width (2), grapheme break (4),
+    # Extended_Pictographic (1), InCB (2), an emoji variation (1), a
+    # symbol (1).
+    props = [width(c) | gcb[c] << 2 | pictographic[c] << 6 | incb[c] << 7 | variation[c] << 9 | symbol[c] << 10 for c in range(N)]
     starts = [0] + [c for c in range(1, N) if props[c] != props[c - 1]]
 
     out = sys.stdout
@@ -112,15 +117,16 @@ def main(ucd):
 /// The version of Unicode the tables follow.
 pub const VERSION: &str = "{version}";
 
-/// Runs of code points that share their properties, each `first << 10 |
-/// properties`, sorted: a run lasts until the next one starts. The ten
+/// Runs of code points that share their properties, each `first << 11 |
+/// properties`, sorted: a run lasts until the next one starts. The eleven
 /// bits of properties are the width (two bits), the grapheme cluster
-/// break (four), Extended_Pictographic (one), Indic_Conjunct_Break (two)
-/// and whether U+FE0F makes an emoji of it (one).
+/// break (four), Extended_Pictographic (one), Indic_Conjunct_Break (two),
+/// whether U+FE0F makes an emoji of it (one) and whether it is a symbol or
+/// of private use (one).
 pub(crate) static RUNS: [u32; {len(starts)}] = [
 """)
     for i in range(0, len(starts), 8):
-        out.write("    " + " ".join(f"0x{s << 10 | props[s]:08x}," for s in starts[i:i + 8]) + "\n")
+        out.write("    " + " ".join(f"0x{s << 11 | props[s]:08x}," for s in starts[i:i + 8]) + "\n")
     out.write("];\n")
 
 

@@ -115,6 +115,13 @@ say the word and it changes.
   narrowed only when it is wider than its cells, as a Devanagari conjunct
   or the Bismillah are. A cell's width, from the engine, is the only
   authority on its columns.
+- **A symbol wider than its cell may go on into a blank after it**, as
+  kitty and Ghostty allow: a symbol is a character Unicode files as one
+  (of mathematics, currency, a modifier or any other) or of private use,
+  such as an icon. Claude Code's ⎿, before every tool's result, is half
+  again as wide as a cell in the only font that has it; squeezed into one
+  cell it came out thin and grey. Letters keep to their cells, however
+  wide, so that the letters of a word keep one size.
 - **The glyph atlases hold at most 16 MiB each.** When one is full, both are
   emptied and the frame is laid out again, keeping only what it shows. A
   program printing thousands of different emoji takes 45 MiB more than a
