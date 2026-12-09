@@ -219,11 +219,11 @@ impl Keeper {
         self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         self.sources.insert(fd, Source::Core);
         self.core = Some(CoreLink { pid, stream: ours, inbox: Vec::new(), outbox: Vec::new(), started: Instant::now() });
-        self.to_core(&ToCore::Hello { next_id: self.next_id, terminals: self.terminals.len() as u32 });
+        self.send_core(&ToCore::Hello { next_id: self.next_id, terminals: self.terminals.len() as u32 });
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         for id in ids {
             let held = self.held(id);
-            self.to_core(&ToCore::Held(held));
+            self.send_core(&ToCore::Held(held));
         }
         self.refresh_all();
         self.watch_exit(pid);
@@ -293,7 +293,7 @@ impl Keeper {
         }
     }
 
-    fn to_core(&mut self, message: &ToCore) {
+    fn send_core(&mut self, message: &ToCore) {
         if let Some(core) = self.core.as_mut() {
             core.outbox.extend_from_slice(&message.encode());
             self.flush_core();
@@ -368,10 +368,10 @@ impl Keeper {
             ToKeeper::Open { id, program, argv, env, cwd, cols, rows } => {
                 match self.open(id, &program, &argv, &env, &cwd, cols, rows) {
                     Ok(pid) => {
-                        self.to_core(&ToCore::Opened { id, pid });
+                        self.send_core(&ToCore::Opened { id, pid });
                         self.watch_exit(pid);
                     }
-                    Err(e) => self.to_core(&ToCore::OpenFailed { id, reason: e.to_string() }),
+                    Err(e) => self.send_core(&ToCore::OpenFailed { id, reason: e.to_string() }),
                 }
             }
             ToKeeper::Input { id, bytes } => {
@@ -381,13 +381,13 @@ impl Keeper {
                 }
             }
             ToKeeper::Checkpoint { id, upto, screen } => {
-                if let Some(t) = self.terminals.get_mut(&id) {
-                    if let Some(covered) = upto.checked_sub(t.upto).filter(|&n| n as usize <= t.since.len()) {
-                        t.since.drain(..covered as usize);
-                        t.upto = upto;
-                        t.checkpoint = screen;
-                        self.refresh(id);
-                    }
+                if let Some(t) = self.terminals.get_mut(&id)
+                    && let Some(covered) = upto.checked_sub(t.upto).filter(|&n| n as usize <= t.since.len())
+                {
+                    t.since.drain(..covered as usize);
+                    t.upto = upto;
+                    t.checkpoint = screen;
+                    self.refresh(id);
                 }
             }
             ToKeeper::Resize { id, cols, rows, upto, screen } => {
@@ -413,7 +413,7 @@ impl Keeper {
             ToKeeper::Shutdown => self.stopping = true,
             ToKeeper::Handoff => {
                 let reason = self.hand_over();
-                self.to_core(&ToCore::HandoffFailed { reason });
+                self.send_core(&ToCore::HandoffFailed { reason });
             }
         }
     }
@@ -628,13 +628,13 @@ impl Keeper {
         }
         if !output.is_empty() {
             t.since.extend_from_slice(&output);
-            self.to_core(&ToCore::Output { id, bytes: output });
+            self.send_core(&ToCore::Output { id, bytes: output });
         }
         if ended {
             if let Some(t) = self.terminals.get_mut(&id) {
                 t.ended = true;
             }
-            self.to_core(&ToCore::Ended { id });
+            self.send_core(&ToCore::Ended { id });
         }
         self.refresh(id);
     }
@@ -667,7 +667,7 @@ impl Keeper {
             if let Some(t) = self.terminals.get_mut(&id) {
                 t.exit_status = Some(status);
             }
-            self.to_core(&ToCore::Exited { id, status });
+            self.send_core(&ToCore::Exited { id, status });
         }
     }
 

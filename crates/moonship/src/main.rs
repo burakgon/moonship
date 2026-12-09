@@ -82,7 +82,10 @@ fn open(command: &[&str]) -> Result<(), String> {
     // The program starts where this command runs, with what it has.
     let env = std::env::vars_os().filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?)));
     match cli::ask(&Request::Open { argv, cwd: cwd.display().to_string(), env: env.collect() }) {
-        Ok(Reply::Opened { id }) => Ok(println!("{id}")),
+        Ok(Reply::Opened { id }) => {
+            println!("{id}");
+            Ok(())
+        }
         other => Err(failure(other)),
     }
 }
@@ -90,7 +93,10 @@ fn open(command: &[&str]) -> Result<(), String> {
 fn read(id: &str, history: bool) -> Result<(), String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
     match cli::ask(&Request::Read { id, history }) {
-        Ok(Reply::Screen { rows }) => Ok(println!("{}", rows.join("\n"))),
+        Ok(Reply::Screen { rows }) => {
+            println!("{}", rows.join("\n"));
+            Ok(())
+        }
         other => Err(failure(other)),
     }
 }

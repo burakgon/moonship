@@ -296,7 +296,7 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
-                self.to_keeper(&ToKeeper::Input { id, bytes });
+                self.send_keeper(&ToKeeper::Input { id, bytes });
                 Reply::Done
             }
             Request::Status => {
@@ -321,7 +321,7 @@ impl Core {
                     t.checkpointed = t.received;
                     let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, t.screen.snapshot());
                     let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
-                    self.to_keeper(&ToKeeper::Resize { id, cols, rows, upto, screen });
+                    self.send_keeper(&ToKeeper::Resize { id, cols, rows, upto, screen });
                     // A resize brings rows back from the history viewers
                     // are never sent: they start over.
                     for fd in viewers {
@@ -457,11 +457,11 @@ impl Core {
             if let Some(t) = self.terminals.get_mut(&id) {
                 t.paused = false;
             }
-            self.to_keeper(&ToKeeper::Resume { id });
+            self.send_keeper(&ToKeeper::Resume { id });
         }
     }
 
-    fn to_keeper(&mut self, message: &ToKeeper) {
+    fn send_keeper(&mut self, message: &ToKeeper) {
         self.keeper.outbox.extend_from_slice(&message.encode());
         self.flush_keeper();
     }
@@ -532,7 +532,7 @@ impl Core {
         t.screen.feed(&bytes);
         for event in t.screen.take_events() {
             match event {
-                vt::Event::Reply(reply) => self.to_keeper(&ToKeeper::Input { id, bytes: reply }),
+                vt::Event::Reply(reply) => self.send_keeper(&ToKeeper::Input { id, bytes: reply }),
                 vt::Event::Bell => {}
             }
         }
@@ -562,11 +562,11 @@ impl Core {
             let behind = watchers.iter().any(|&w| self.owed(w) > PAUSE_ABOVE);
             if let Some(t) = self.terminals.get_mut(&id).filter(|t| behind && !t.paused) {
                 t.paused = true;
-                self.to_keeper(&ToKeeper::Pause { id });
+                self.send_keeper(&ToKeeper::Pause { id });
             }
         }
         if let Some(checkpoint) = checkpoint {
-            self.to_keeper(&checkpoint);
+            self.send_keeper(&checkpoint);
         }
     }
 
@@ -598,7 +598,7 @@ impl Core {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
         })?;
         let program = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is not UTF-8"))?;
-        self.to_keeper(&ToKeeper::Open {
+        self.send_keeper(&ToKeeper::Open {
             id,
             program: program.to_owned(),
             argv: argv.to_vec(),
@@ -645,7 +645,7 @@ impl Core {
             return Some(Reply::Failed { reason });
         }
         self.handoff = Some(Some(requester));
-        self.to_keeper(&ToKeeper::Handoff);
+        self.send_keeper(&ToKeeper::Handoff);
         None
     }
 

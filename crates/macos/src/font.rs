@@ -3,8 +3,8 @@
 
 use crate::cf::{self, Cf};
 use crate::frameworks::{
-    ALPHA_NONE, ALPHA_PREMULTIPLIED_FIRST, BYTE_ORDER_32_LITTLE, CFRange, CGPoint, CGRect, CGSize, TRAIT_BOLD,
-    TRAIT_COLOR_GLYPHS, TRAIT_ITALIC, os,
+    ALPHA_NONE, ALPHA_PREMULTIPLIED_FIRST, BYTE_ORDER_32_LITTLE, CFRange, CFTypeRef, CGPoint, CGRect, CGSize,
+    TRAIT_BOLD, TRAIT_COLOR_GLYPHS, TRAIT_ITALIC, os,
 };
 use crate::objc::autoreleasepool;
 
@@ -66,21 +66,6 @@ impl Font {
         };
         // SAFETY: a Create function's result is owned.
         unsafe { Cf::take(font) }.map(|font| Font { font, size: self.size })
-    }
-
-    /// The font that draws `text` best, this one if it can.
-    pub fn fallback(&self, text: &str) -> Font {
-        let made = (|| {
-            let os = os().ok()?;
-            let string = cf::string(text).ok()?;
-            let length = text.encode_utf16().count() as isize;
-            // SAFETY: a live font, a string, and its whole range in UTF-16
-            // units.
-            let font = unsafe { (os.ct.CTFontCreateForString)(self.font.as_ptr(), string.as_ptr(), CFRange { location: 0, length }) };
-            // SAFETY: a Create function's result is owned.
-            unsafe { Cf::take(font) }
-        })();
-        made.map_or_else(|| self.clone(), |font| Font { font, size: self.size })
     }
 
     pub fn size(&self) -> f64 {
@@ -149,7 +134,6 @@ impl Font {
     /// Draws a glyph into a bitmap, `scale` pixels to a point, with its pen
     /// on a pixel corner. A glyph without ink makes an empty bitmap.
     pub fn draw(&self, glyph: u16, scale: f64, color: bool) -> Bitmap {
-        let os = os_unchecked();
         let ink = self.bounds(glyph);
         if ink.size.width <= 0.0 || ink.size.height <= 0.0 {
             return Bitmap { color, ..Bitmap::default() };
@@ -160,51 +144,132 @@ impl Font {
         let bottom = (ink.origin.y * scale).floor() as i32 - 1;
         let top = ((ink.origin.y + ink.size.height) * scale).ceil() as i32 + 1;
         let (width, height) = ((right - left) as usize, (top - bottom) as usize);
-        let bytes = if color { 4 } else { 1 };
-        // SAFETY: CoreGraphics allocates the bitmap; the color spaces are
-        // released by `Cf`, the context keeps its own reference.
-        let context = unsafe {
-            let space = if color {
-                Cf::take((os.cg.CGColorSpaceCreateWithName)(os.cg.kCGColorSpaceSRGB))
-            } else {
-                Cf::take((os.cg.CGColorSpaceCreateDeviceGray)())
-            };
-            let Some(space) = space else { return Bitmap { color, ..Bitmap::default() } };
-            let info = if color { ALPHA_PREMULTIPLIED_FIRST | BYTE_ORDER_32_LITTLE } else { ALPHA_NONE };
-            Cf::take((os.cg.CGBitmapContextCreate)(std::ptr::null_mut(), width, height, 8, 0, space.as_ptr(), info))
-        };
-        let Some(context) = context else { return Bitmap { color, ..Bitmap::default() } };
-        let c = context.as_ptr();
-        // SAFETY: a live bitmap context of this size.
-        let data = unsafe {
-            let whole = CGRect { origin: CGPoint::default(), size: CGSize { width: width as f64, height: height as f64 } };
-            if color {
-                (os.cg.CGContextClearRect)(c, whole);
-            } else {
-                // Coverage is white drawn on black.
-                (os.cg.CGContextSetGrayFillColor)(c, 0.0, 1.0);
-                (os.cg.CGContextFillRect)(c, whole);
-                (os.cg.CGContextSetGrayFillColor)(c, 1.0, 1.0);
-            }
-            (os.cg.CGContextSetShouldAntialias)(c, true);
-            (os.cg.CGContextSetAllowsFontSmoothing)(c, false);
-            (os.cg.CGContextSetShouldSmoothFonts)(c, false);
-            (os.cg.CGContextSetAllowsFontSubpixelPositioning)(c, false);
-            (os.cg.CGContextSetShouldSubpixelPositionFonts)(c, false);
-            (os.cg.CGContextSetAllowsFontSubpixelQuantization)(c, false);
-            (os.cg.CGContextSetShouldSubpixelQuantizeFonts)(c, false);
-            (os.cg.CGContextScaleCTM)(c, scale, scale);
-            let pen = CGPoint { x: -f64::from(left) / scale, y: -f64::from(bottom) / scale };
-            (os.ct.CTFontDrawGlyphs)(self.font.as_ptr(), &glyph, &pen, 1, c);
-            let stride = (os.cg.CGBitmapContextGetBytesPerRow)(c);
-            let pixels = (os.cg.CGBitmapContextGetData)(c).cast::<u8>();
-            let mut data = Vec::with_capacity(width * height * bytes);
-            for row in 0..height {
-                data.extend_from_slice(std::slice::from_raw_parts(pixels.add(row * stride), width * bytes));
-            }
-            data
-        };
-        Bitmap { width, height, left, top, color, data }
+        let pen = CGPoint { x: -f64::from(left) / scale, y: -f64::from(bottom) / scale };
+        // SAFETY: a live font and context, and one glyph at one position.
+        let data = canvas(width, height, scale, color, |c| unsafe { (os_unchecked().ct.CTFontDrawGlyphs)(self.font.as_ptr(), &glyph, &pen, 1, c) });
+        match data {
+            Some(data) => Bitmap { width, height, left, top, color, data },
+            None => Bitmap { color, ..Bitmap::default() },
+        }
+    }
+
+    /// `text` shaped as one line in this font, in the color of whatever it
+    /// is drawn into.
+    pub fn line(&self, text: &str) -> Option<Line> {
+        let os = os_unchecked();
+        let string = cf::string(text).ok()?;
+        let whole = CFRange { location: 0, length: text.encode_utf16().count() as isize };
+        // SAFETY: a new attributed string is given a string, then attributes
+        // over its whole range in UTF-16 units; it retains what it is given.
+        unsafe {
+            let attributed = Cf::take((os.cf.CFAttributedStringCreateMutable)(std::ptr::null(), 0))?;
+            let a = attributed.as_ptr();
+            (os.cf.CFAttributedStringReplaceString)(a, CFRange { location: 0, length: 0 }, string.as_ptr());
+            (os.cf.CFAttributedStringSetAttribute)(a, whole, os.ct.kCTFontAttributeName, self.font.as_ptr());
+            (os.cf.CFAttributedStringSetAttribute)(a, whole, os.ct.kCTForegroundColorFromContextAttributeName, os.cf.kCFBooleanTrue);
+            Cf::take((os.ct.CTLineCreateWithAttributedString)(a)).map(|line| Line { line })
+        }
+    }
+}
+
+/// Text shaped by CoreText into one line: its glyphs, positioned, in a font
+/// and in the fonts the system falls back to for what that one lacks.
+#[derive(Debug)]
+pub struct Line {
+    line: Cf,
+}
+
+impl Line {
+    /// How far it moves the pen, and how far it reaches above and below the
+    /// baseline, in points.
+    pub fn bounds(&self) -> (f64, f64, f64) {
+        let (mut ascent, mut descent) = (0.0, 0.0);
+        // SAFETY: a live line; the leading is not asked for.
+        let advance = unsafe { (os_unchecked().ct.CTLineGetTypographicBounds)(self.line.as_ptr(), &mut ascent, &mut descent, std::ptr::null_mut()) };
+        (advance, ascent, descent)
+    }
+
+    /// Whether any of its glyphs is drawn in color, as emoji are.
+    pub fn has_color_glyphs(&self) -> bool {
+        let os = os_unchecked();
+        // SAFETY: the line owns its runs and each run its attributes, read
+        // while the line lives; a run's font is a CTFont.
+        unsafe {
+            let runs = (os.ct.CTLineGetGlyphRuns)(self.line.as_ptr());
+            (0..(os.cf.CFArrayGetCount)(runs)).any(|i| {
+                let attributes = (os.ct.CTRunGetAttributes)((os.cf.CFArrayGetValueAtIndex)(runs, i));
+                let font = (os.cf.CFDictionaryGetValue)(attributes, os.ct.kCTFontAttributeName);
+                !font.is_null() && (os.ct.CTFontGetSymbolicTraits)(font) & TRAIT_COLOR_GLYPHS != 0
+            })
+        }
+    }
+
+    /// Draws it into a bitmap `width` by `height` pixels, `scale` pixels to
+    /// a point, with its pen `pen` pixels right of the bitmap's left edge and
+    /// above its bottom edge. What falls outside the bitmap is cut off.
+    pub fn draw(&self, width: usize, height: usize, scale: f64, pen: (f64, f64), color: bool) -> Bitmap {
+        let os = os_unchecked();
+        // SAFETY: a live context and line.
+        let data = canvas(width, height, scale, color, |c| unsafe {
+            (os.cg.CGContextSetTextPosition)(c, pen.0 / scale, pen.1 / scale);
+            (os.ct.CTLineDraw)(self.line.as_ptr(), c);
+        });
+        let (left, top) = ((-pen.0).round() as i32, (height as f64 - pen.1).round() as i32);
+        match data {
+            Some(data) => Bitmap { width, height, left, top, color, data },
+            None => Bitmap { color, ..Bitmap::default() },
+        }
+    }
+}
+
+/// Draws into a new bitmap `width` by `height` pixels, `scale` pixels to a
+/// point, and returns its pixels, rows top to bottom: coverage, as white on
+/// black, or color, premultiplied over transparent.
+fn canvas(width: usize, height: usize, scale: f64, color: bool, draw: impl FnOnce(CFTypeRef)) -> Option<Vec<u8>> {
+    let os = os_unchecked();
+    let bytes = if color { 4 } else { 1 };
+    // SAFETY: CoreGraphics allocates the bitmap; the color spaces are
+    // released by `Cf`, the context keeps its own reference.
+    let context = unsafe {
+        let space = if color {
+            Cf::take((os.cg.CGColorSpaceCreateWithName)(os.cg.kCGColorSpaceSRGB))
+        } else {
+            Cf::take((os.cg.CGColorSpaceCreateDeviceGray)())
+        }?;
+        let info = if color { ALPHA_PREMULTIPLIED_FIRST | BYTE_ORDER_32_LITTLE } else { ALPHA_NONE };
+        Cf::take((os.cg.CGBitmapContextCreate)(std::ptr::null_mut(), width, height, 8, 0, space.as_ptr(), info))
+    }?;
+    let c = context.as_ptr();
+    // SAFETY: a live bitmap context of this size.
+    unsafe {
+        let whole = CGRect { origin: CGPoint::default(), size: CGSize { width: width as f64, height: height as f64 } };
+        if color {
+            (os.cg.CGContextClearRect)(c, whole);
+        } else {
+            // Coverage is white drawn on black.
+            (os.cg.CGContextSetGrayFillColor)(c, 0.0, 1.0);
+            (os.cg.CGContextFillRect)(c, whole);
+            (os.cg.CGContextSetGrayFillColor)(c, 1.0, 1.0);
+        }
+        (os.cg.CGContextSetShouldAntialias)(c, true);
+        (os.cg.CGContextSetAllowsFontSmoothing)(c, false);
+        (os.cg.CGContextSetShouldSmoothFonts)(c, false);
+        (os.cg.CGContextSetAllowsFontSubpixelPositioning)(c, false);
+        (os.cg.CGContextSetShouldSubpixelPositionFonts)(c, false);
+        (os.cg.CGContextSetAllowsFontSubpixelQuantization)(c, false);
+        (os.cg.CGContextSetShouldSubpixelQuantizeFonts)(c, false);
+        (os.cg.CGContextScaleCTM)(c, scale, scale);
+    }
+    draw(c);
+    // SAFETY: the context's pixels, `stride` bytes a row.
+    unsafe {
+        let stride = (os.cg.CGBitmapContextGetBytesPerRow)(c);
+        let pixels = (os.cg.CGBitmapContextGetData)(c).cast::<u8>();
+        let mut data = Vec::with_capacity(width * height * bytes);
+        for row in 0..height {
+            data.extend_from_slice(std::slice::from_raw_parts(pixels.add(row * stride), width * bytes));
+        }
+        Some(data)
     }
 }
 

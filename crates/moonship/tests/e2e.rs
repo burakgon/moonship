@@ -226,7 +226,7 @@ fn no_output_is_lost_or_repeated_across_a_handoff() {
     ms.install_update();
     ms.ok(&["handoff"]);
     let screen = ms.ok(&["read", &id]);
-    let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).last().unwrap_or(0);
+    let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).next_back().unwrap_or(0);
     assert!(shown < N, "the counter had already finished before the Handoff:\n{screen}");
 
     let mut out = String::new();
@@ -493,7 +493,7 @@ fn no_output_in_flight_between_the_processes_is_lost_across_a_handoff() {
     ms.install_update();
     ms.ok(&["handoff"]);
     let screen = ms.ok(&["read", &id]);
-    let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).last().unwrap_or(0);
+    let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).next_back().unwrap_or(0);
     assert!(shown < N, "the counter had already finished before the Handoff:\n{screen}");
 
     assert!(finish(watcher, Duration::from_secs(20)).success(), "the watcher failed");
@@ -924,5 +924,176 @@ fn render_draws_every_cell_of_a_terminal_exactly_into_a_png() {
         for col in (0..10).filter(|&col| row > 0 || col > 3) {
             assert!(cell(col, row).all(|(x, y)| pixel(x, y) == background), "cell {col},{row} is blank, ink stays in its cell");
         }
+    }
+}
+
+/// A terminal drawn into a PNG by `moonship render`, read back cell by cell.
+struct Picture {
+    width: usize,
+    rgba: Vec<u8>,
+    cell: (usize, usize),
+}
+
+impl Picture {
+    fn render(ms: &Moonship, id: &str, cols: usize, rows: usize) -> Picture {
+        let png = ms.dir.join("screen.png");
+        ms.ok(&["render", id, png.to_str().unwrap()]);
+        Picture::read(&png, cols, rows)
+    }
+
+    fn read(png: &std::path::Path, cols: usize, rows: usize) -> Picture {
+        let (width, height, rgba) = macos::png::read(png).unwrap();
+        assert!(width % cols == 0 && height % rows == 0, "{width}x{height} is not a whole number of cells");
+        Picture { width, rgba, cell: (width / cols, height / rows) }
+    }
+
+    fn pixel(&self, (x, y): (usize, usize)) -> [u8; 4] {
+        <[u8; 4]>::try_from(&self.rgba[(y * self.width + x) * 4..][..4]).unwrap()
+    }
+
+    /// The pixels of `cols` cells of a row, from a column on.
+    fn cells(&self, col: usize, row: usize, cols: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let (cw, ch) = self.cell;
+        (0..ch).flat_map(move |y| (0..cw * cols).map(move |x| (col * cw + x, row * ch + y)))
+    }
+
+    /// The pixels of a cell that differ from a color.
+    fn ink(&self, col: usize, row: usize, cols: usize, background: [u8; 4]) -> Vec<(usize, usize)> {
+        self.cells(col, row, cols).filter(|&p| self.pixel(p) != background).collect()
+    }
+}
+
+/// Whether a pixel blends one color over another, as text's edges do.
+fn between(p: [u8; 4], a: [u8; 4], b: [u8; 4]) -> bool {
+    (0..3).all(|c| p[c] >= a[c].min(b[c]) && p[c] <= a[c].max(b[c]))
+}
+
+#[test]
+fn render_shapes_a_cluster_of_code_points_into_one_glyph_of_its_color() {
+    let ms = Moonship::new();
+    // In orange: an e, a blank, and an e with a combining acute accent.
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[38;2;250;160;20me e\\314\\201'; read y"]);
+    ms.ok(&["resize", &id, "4", "2"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0].ends_with('\u{301}'));
+    let picture = Picture::render(&ms, &id, 4, 2);
+    let background = picture.pixel((picture.width - 1, picture.cell.1 * 2 - 1));
+    let orange = [250, 160, 20, 255];
+    let accented = picture.ink(2, 0, 1, background);
+    assert!(accented.iter().any(|&p| picture.pixel(p) == orange), "a cluster of text is its color, exactly");
+    assert!(accented.iter().all(|&p| between(picture.pixel(p), background, orange)), "and only its color");
+    let plain = picture.ink(0, 0, 1, background);
+    let top = |ink: &[(usize, usize)]| ink.iter().map(|&(_, y)| y).min().expect("drawn");
+    let bottom = |ink: &[(usize, usize)]| ink.iter().map(|&(_, y)| y).max().expect("drawn");
+    assert!(top(&accented) < top(&plain), "its accent is drawn above the e");
+    assert_eq!(bottom(&accented), bottom(&plain), "on the baseline of every other character");
+    for (col, row) in [(1, 0), (3, 0), (0, 1), (1, 1), (2, 1), (3, 1)] {
+        assert!(picture.ink(col, row, 1, background).is_empty(), "cell {col},{row} is blank");
+    }
+}
+
+#[test]
+fn render_fits_color_glyphs_and_wide_text_into_their_cells() {
+    let ms = Moonship::new();
+    // Row 1: a red heart and a blue x; then a grinning face, the Turkish
+    // flag, a family, a Devanagari conjunct and the Bismillah, a character
+    // many cells wide in any font, each followed by a blank. Row 2: a man,
+    // then blanks.
+    let text = "\\033[38;2;250;0;0m\\342\\235\\244\\033[38;2;0;0;250mx \\360\\237\\230\\200 \\360\\237\\207\\271\\360\\237\\207\\267 \
+                \\360\\237\\221\\250\\342\\200\\215\\360\\237\\221\\251\\342\\200\\215\\360\\237\\221\\247 \\340\\244\\225\\340\\245\\215\\340\\244\\267\\340\\244\\277 \\357\\267\\275 \
+                \\r\\n\\360\\237\\221\\250";
+    let id = ms.open(&["sh", "-c", &format!("read x; printf '\\033[?25l\\033[H{text}'; read y")]);
+    ms.ok(&["resize", &id, "16", "2"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.len() > 1 && rows[1].starts_with('\u{1f468}'));
+    let picture = Picture::render(&ms, &id, 16, 2);
+    let background = picture.pixel((picture.width - 1, picture.cell.1 * 2 - 1));
+    let (red, blue) = ([250, 0, 0, 255], [0, 0, 250, 255]);
+    let colored = |ink: &[(usize, usize)]| ink.iter().any(|&p| !between(picture.pixel(p), background, blue));
+    assert!(picture.ink(0, 0, 1, background).iter().all(|&p| between(picture.pixel(p), background, red)), "a heart without U+FE0F is text");
+    assert!(picture.ink(1, 0, 1, background).iter().all(|&p| between(picture.pixel(p), background, blue)), "and stays in its cell");
+    let (face, flag, family) = (picture.ink(3, 0, 2, background), picture.ink(6, 0, 2, background), picture.ink(9, 0, 2, background));
+    assert!(colored(&face) && colored(&flag) && colored(&family), "emoji are drawn in their own colors");
+    assert!(flag.iter().any(|&p| { let [r, g, b, _] = picture.pixel(p); r > 200 && g < 80 && b < 80 }), "a flag is one glyph, red");
+    let man = picture.ink(0, 1, 2, background);
+    let shape = |ink: &[(usize, usize)], col: usize, row: usize| -> Vec<(usize, usize)> {
+        ink.iter().map(|&(x, y)| (x - col * picture.cell.0, y - row * picture.cell.1)).collect()
+    };
+    assert_ne!(shape(&family, 9, 0), shape(&man, 0, 1), "a family is one glyph, not its first person");
+    assert!(!picture.ink(12, 0, 1, background).is_empty(), "the conjunct is drawn");
+    // Text wider than its cells is narrowed to fit them, not cut off.
+    let height = |ink: &[(usize, usize)]| ink.iter().map(|&(_, y)| y).max().expect("drawn") - ink.iter().map(|&(_, y)| y).min().unwrap();
+    assert!(height(&picture.ink(14, 0, 1, background)) < height(&picture.ink(1, 0, 1, background)), "the Bismillah is shorter than an x");
+    // Every glyph stays in its cells, fitted to them: the blanks between
+    // them, and the second row's, are untouched.
+    for (col, row) in [(2, 0), (5, 0), (8, 0), (11, 0), (13, 0), (15, 0)].into_iter().chain((2..16).map(|col| (col, 1))) {
+        assert!(picture.ink(col, row, 1, background).is_empty(), "cell {col},{row} is blank");
+    }
+    // An emoji is whole, shrunk to fit its two cells, and centered in them.
+    let (left, right) = (face.iter().map(|&(x, _)| x).min().unwrap() - 3 * picture.cell.0, 5 * picture.cell.0 - 1 - face.iter().map(|&(x, _)| x).max().unwrap());
+    let (top, bottom) = (face.iter().map(|&(_, y)| y).min().unwrap(), picture.cell.1 - 1 - face.iter().map(|&(_, y)| y).max().unwrap());
+    assert!(left > 0 && right > 0 && top > 0 && bottom > 0, "{left}, {right}, {top} and {bottom} pixels from its cells' edges");
+    assert!(left.abs_diff(right) <= 1 && top.abs_diff(bottom) <= 1, "{left} pixels to its left, {right} to its right, {top} above, {bottom} below");
+}
+
+#[test]
+fn render_keeps_its_glyphs_in_bounded_memory_whatever_a_program_prints() {
+    let ms = Moonship::new();
+    // Six thousand different clusters, each an emoji and a combining mark,
+    // fill a screen: drawn in color, two cells each.
+    let flood: String = (0x1f600..0x1f650u32)
+        .flat_map(|base| (0x300..0x370u32).map(move |mark| [char::from_u32(base).unwrap(), char::from_u32(mark).unwrap()]))
+        .take(6000)
+        .flatten()
+        .collect();
+    let file = ms.dir.join("flood.txt");
+    std::fs::write(&file, format!("\x1b[?25l\x1b[H{flood}")).unwrap();
+    let flooded = ms.open(&["sh", "-c", &format!("read x; cat '{}'; read y", file.display())]);
+    let plain = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[Hx'; read y"]);
+    for id in [&flooded, &plain] {
+        ms.ok(&["resize", id, "200", "60"]);
+        ms.ok(&["write", id, "\r"]);
+    }
+    ms.wait_for_screen(&flooded, |rows| rows.len() == 60 && rows[59].chars().count() >= 200);
+    ms.wait_for_screen(&plain, |rows| rows[0] == "x");
+    // The most memory a render takes, in MiB.
+    let png = ms.dir.join("screen.png");
+    let peak = |id: &str| -> u64 {
+        let out = Command::new("/usr/bin/time")
+            .arg("-l")
+            .arg(ms.dir.join("moonship"))
+            .args(["render", id, png.to_str().unwrap()])
+            .env("MOONSHIP_RUNTIME_DIR", ms.dir.join("run"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let report = String::from_utf8_lossy(&out.stderr);
+        let line = report.lines().find(|line| line.contains("peak memory footprint")).unwrap();
+        line.split_whitespace().next().unwrap().parse::<u64>().unwrap() >> 20
+    };
+    let plain = peak(&plain);
+    let flooded = (peak(&flooded), Picture::read(&png, 200, 60));
+    // The atlas for color glyphs holds at most 16 MiB, and its GPU copy as
+    // much: 6000 glyphs of 32 by 31 pixels would take 23 MiB, in an atlas
+    // grown to 64 MiB.
+    assert!(flooded.0 < plain + 64, "{} MiB at most, against {plain} MiB for a screen of one x", flooded.0);
+    // When the atlas is full it starts over: a screen needing more than it
+    // holds shows its last clusters, and never a cluster's place filled
+    // with another's glyph.
+    let picture = flooded.1;
+    let background = picture.pixel((0, 0));
+    let clusters: Vec<String> = flood.chars().collect::<Vec<_>>().chunks(2).map(|pair| pair.iter().collect()).collect();
+    for n in [0, 1500, 3000, 4500, 5999] {
+        let octal: String = clusters[n].bytes().map(|byte| format!("\\{byte:03o}")).collect();
+        let alone = ms.open(&["sh", "-c", &format!("read x; printf '\\033[?25l\\033[H{octal}'; read y")]);
+        ms.ok(&["resize", &alone, "2", "1"]);
+        ms.ok(&["write", &alone, "\r"]);
+        ms.wait_for_screen(&alone, |rows| !rows[0].is_empty());
+        let reference = Picture::render(&ms, &alone, 2, 1);
+        let (col, row) = (n * 2 % 200, n * 2 / 200);
+        let here: Vec<[u8; 4]> = picture.cells(col, row, 2).map(|p| picture.pixel(p)).collect();
+        let there: Vec<[u8; 4]> = reference.cells(0, 0, 2).map(|p| reference.pixel(p)).collect();
+        let blank = here.iter().all(|&p| p == background);
+        assert!(here == there || (blank && n < 5999), "cluster {n} is drawn as itself{}", if n == 5999 { "" } else { " or not at all" });
     }
 }

@@ -74,8 +74,16 @@ framework! {
         fn CFURLCreateFromFileSystemRepresentation(allocator: CFTypeRef, path: *const u8, length: CFIndex, directory: u8) -> CFTypeRef;
         fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
         fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
+        fn CFAttributedStringCreateMutable(allocator: CFTypeRef, max_length: CFIndex) -> CFTypeRef;
+        fn CFAttributedStringReplaceString(string: CFTypeRef, range: CFRange, replacement: CFTypeRef);
+        fn CFAttributedStringSetAttribute(string: CFTypeRef, range: CFRange, name: CFTypeRef, value: CFTypeRef);
+        fn CFArrayGetCount(array: CFTypeRef) -> CFIndex;
+        fn CFArrayGetValueAtIndex(array: CFTypeRef, index: CFIndex) -> CFTypeRef;
+        fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
     }
-    const {}
+    const {
+        kCFBooleanTrue: CFTypeRef;
+    }
 }
 
 framework! {
@@ -90,6 +98,7 @@ framework! {
         fn CGContextFillRect(context: CFTypeRef, rect: CGRect);
         fn CGContextClearRect(context: CFTypeRef, rect: CGRect);
         fn CGContextScaleCTM(context: CFTypeRef, x: f64, y: f64);
+        fn CGContextSetTextPosition(context: CFTypeRef, x: f64, y: f64);
         fn CGContextSetShouldAntialias(context: CFTypeRef, antialias: bool);
         fn CGContextSetAllowsFontSmoothing(context: CFTypeRef, allows: bool);
         fn CGContextSetShouldSmoothFonts(context: CFTypeRef, smooth: bool);
@@ -118,7 +127,6 @@ framework! {
     fn {
         fn CTFontCreateWithName(name: CFTypeRef, size: f64, matrix: *const c_void) -> CFTypeRef;
         fn CTFontCreateCopyWithSymbolicTraits(font: CFTypeRef, size: f64, matrix: *const c_void, value: u32, mask: u32) -> CFTypeRef;
-        fn CTFontCreateForString(font: CFTypeRef, string: CFTypeRef, range: CFRange) -> CFTypeRef;
         fn CTFontGetAscent(font: CFTypeRef) -> f64;
         fn CTFontGetDescent(font: CFTypeRef) -> f64;
         fn CTFontGetLeading(font: CFTypeRef) -> f64;
@@ -129,8 +137,16 @@ framework! {
         fn CTFontGetAdvancesForGlyphs(font: CFTypeRef, orientation: u32, glyphs: *const u16, advances: *mut CGSize, count: CFIndex) -> f64;
         fn CTFontGetBoundingRectsForGlyphs(font: CFTypeRef, orientation: u32, glyphs: *const u16, rects: *mut CGRect, count: CFIndex) -> CGRect;
         fn CTFontDrawGlyphs(font: CFTypeRef, glyphs: *const u16, positions: *const CGPoint, count: usize, context: CFTypeRef);
+        fn CTLineCreateWithAttributedString(string: CFTypeRef) -> CFTypeRef;
+        fn CTLineGetTypographicBounds(line: CFTypeRef, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;
+        fn CTLineGetGlyphRuns(line: CFTypeRef) -> CFTypeRef;
+        fn CTLineDraw(line: CFTypeRef, context: CFTypeRef);
+        fn CTRunGetAttributes(run: CFTypeRef) -> CFTypeRef;
     }
-    const {}
+    const {
+        kCTFontAttributeName: CFTypeRef;
+        kCTForegroundColorFromContextAttributeName: CFTypeRef;
+    }
 }
 
 framework! {

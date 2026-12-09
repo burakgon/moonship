@@ -25,6 +25,8 @@ pub struct Glyph {
 pub struct Atlas {
     /// Its width and height, in pixels.
     pub size: usize,
+    /// Its size when made, and the largest it grows to.
+    sizes: (usize, usize),
     /// Bytes a pixel: 1 for coverage, 4 for color.
     pub bytes: usize,
     pub pixels: Vec<u8>,
@@ -41,26 +43,35 @@ struct Shelf {
 }
 
 impl Atlas {
-    fn new(size: usize, bytes: usize) -> Atlas {
-        Atlas { size, bytes, pixels: vec![0; size * size * bytes], shelves: Vec::new(), changed: true }
+    fn new(size: usize, largest: usize, bytes: usize) -> Atlas {
+        Atlas { size, sizes: (size, largest), bytes, pixels: vec![0; size * size * bytes], shelves: Vec::new(), changed: true }
     }
 
-    /// Finds room for a bitmap, growing the atlas when it is full.
-    fn place(&mut self, width: usize, height: usize) -> (usize, usize) {
+    /// Finds room for a bitmap, growing the atlas when it is full; None if
+    /// it is as large as it grows.
+    fn place(&mut self, width: usize, height: usize) -> Option<(usize, usize)> {
         loop {
             let size = self.size;
             if let Some(shelf) = self.shelves.iter_mut().find(|s| s.height >= height && s.height <= height * 2 && s.used + width <= size) {
                 let x = shelf.used;
                 shelf.used += width;
-                return (x, shelf.y);
+                return Some((x, shelf.y));
             }
             let top = self.shelves.last().map_or(0, |s| s.y + s.height);
             if top + height <= size && width <= size {
                 self.shelves.push(Shelf { y: top, height, used: width });
-                return (0, top);
+                return Some((0, top));
+            }
+            if size * 2 > self.sizes.1 {
+                return None;
             }
             self.grow();
         }
+    }
+
+    /// Empties the atlas, back to its first size.
+    fn empty(&mut self) {
+        *self = Atlas::new(self.sizes.0, self.sizes.1, self.bytes);
     }
 
     /// Doubles the atlas, keeping every glyph where it is.
@@ -99,6 +110,14 @@ pub struct Glyphs {
     pub mono: Atlas,
     pub color: Atlas,
     cache: HashMap<(char, u8), Option<Glyph>>,
+    /// Clusters of more than one code point, in each face.
+    clusters: [HashMap<Box<str>, Option<Glyph>>; 4],
+    /// Counts the times the atlases were emptied, each time taking every
+    /// glyph handed out before with them.
+    pub emptied: u64,
+    /// Whether they were emptied since the frame began: at most once a
+    /// frame, so that a frame needing more than they hold still ends.
+    emptied_this_frame: bool,
 }
 
 impl Glyphs {
@@ -123,60 +142,122 @@ impl Glyphs {
             baseline,
             underline,
             strike: (strike_top, thick.min(height)),
-            mono: Atlas::new(512, 1),
-            color: Atlas::new(256, 4),
+            // At most 16 MiB each: as many glyphs as an emoji a cell on a
+            // 6K display, and a bound on what a program's output can take.
+            mono: Atlas::new(512, 4096, 1),
+            color: Atlas::new(256, 2048, 4),
             cache: HashMap::new(),
+            clusters: Default::default(),
+            emptied: 0,
+            emptied_this_frame: false,
         }
     }
 
-    /// The glyph that shows `c` in a face, None for a character without
-    /// ink or one no font has.
-    pub fn get(&mut self, c: char, bold: bool, italic: bool) -> Option<Glyph> {
-        let face = u8::from(bold) | u8::from(italic) << 1;
-        if let Some(&glyph) = self.cache.get(&(c, face)) {
+    /// Starts a frame: the glyphs it asks for are drawn into the atlases if
+    /// they are not there, and the atlases are emptied if they are full.
+    pub fn begin_frame(&mut self) {
+        self.emptied_this_frame = false;
+    }
+
+    /// The glyph that shows a cell's text, a grapheme cluster `cols` cells
+    /// wide; None for text without ink.
+    pub fn text(&mut self, text: &str, cols: usize, bold: bool, italic: bool) -> Option<Glyph> {
+        let face = usize::from(bold) | usize::from(italic) << 1;
+        let mut chars = text.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            if let Some(&glyph) = self.cache.get(&(c, face as u8)) {
+                return glyph;
+            }
+            let glyph = self.make(c, cols, face);
+            self.cache.insert((c, face as u8), glyph);
             return glyph;
         }
-        let glyph = self.make(c, face);
-        self.cache.insert((c, face), glyph);
+        if let Some(&glyph) = self.clusters[face].get(text) {
+            return glyph;
+        }
+        let glyph = self.shape(text, cols, face);
+        self.clusters[face].insert(text.into(), glyph);
         glyph
     }
 
-    fn make(&mut self, c: char, face: u8) -> Option<Glyph> {
+    fn make(&mut self, c: char, cols: usize, face: usize) -> Option<Glyph> {
         let (width, height) = self.cell;
         if let Some(coverage) = sprite(c, width, height) {
-            let (x, y) = self.mono.place(width, height);
-            self.mono.put(x, y, width, &coverage);
-            return Some(Glyph { x: x as u16, y: y as u16, width: width as u16, height: height as u16, left: 0, top: 0, color: false });
+            return self.store(&Bitmap { width, height, left: 0, top: 0, color: false, data: coverage }, 0, 0);
         }
-        let font = &self.faces[usize::from(face)];
-        let bitmap = match font.glyph(c) {
-            Some(glyph) => font.draw(glyph, self.scale, font.has_color_glyphs()),
-            None => {
-                let fallback = font.fallback(&c.to_string());
-                let glyph = fallback.glyph(c)?;
-                fallback.draw(glyph, self.scale, fallback.has_color_glyphs())
+        let font = &self.faces[face];
+        match font.glyph(c) {
+            Some(glyph) => {
+                let bitmap = font.draw(glyph, self.scale, font.has_color_glyphs());
+                self.store(&bitmap, bitmap.left, self.baseline as i32 - bitmap.top)
             }
-        };
-        self.store(&bitmap)
+            // What the font lacks, the system's other fonts draw, as they
+            // draw clusters: an emoji in color, a symbol as text.
+            None => self.shape(&c.to_string(), cols, face),
+        }
     }
 
-    fn store(&mut self, bitmap: &Bitmap) -> Option<Glyph> {
+    /// Text shaped as one line and drawn into its cells. Text keeps its
+    /// size and baseline, narrowed only if it is wider than its cells; color
+    /// glyphs are fitted to their cells and centered in them.
+    fn shape(&mut self, text: &str, cols: usize, face: usize) -> Option<Glyph> {
+        let line = self.faces[face].line(text)?;
+        let color = line.has_color_glyphs();
+        let (advance, ascent, descent) = line.bounds();
+        let scale = self.scale;
+        let (width, height) = (self.cell.0 * cols, self.cell.1);
+        let (w, h) = (width as f64, height as f64);
+        let (fit, pen) = if color {
+            let fit = fit(w, advance * scale).min(fit(h, (ascent + descent) * scale));
+            (fit, ((w - advance * scale * fit) / 2.0, (h - (ascent + descent) * scale * fit) / 2.0 + descent * scale * fit))
+        } else {
+            (fit(w, advance * scale), (0.0, h - self.baseline as f64))
+        };
+        let bitmap = line.draw(width, height, scale * fit, pen, color);
+        if bitmap.data.iter().all(|&byte| byte == 0) {
+            return None;
+        }
+        self.store(&bitmap, 0, 0)
+    }
+
+    /// Puts a bitmap in its atlas, to be drawn `left` and `top` pixels from
+    /// its cell's top left corner.
+    fn store(&mut self, bitmap: &Bitmap, left: i32, top: i32) -> Option<Glyph> {
         if bitmap.width == 0 || bitmap.height == 0 {
             return None;
         }
         let atlas = if bitmap.color { &mut self.color } else { &mut self.mono };
-        let (x, y) = atlas.place(bitmap.width, bitmap.height);
+        let (x, y) = match atlas.place(bitmap.width, bitmap.height) {
+            Some(place) => place,
+            None if !self.emptied_this_frame => {
+                // Full: start over, keeping only what is drawn from now on.
+                self.mono.empty();
+                self.color.empty();
+                self.cache.clear();
+                self.clusters.iter_mut().for_each(HashMap::clear);
+                (self.emptied, self.emptied_this_frame) = (self.emptied + 1, true);
+                let atlas = if bitmap.color { &mut self.color } else { &mut self.mono };
+                atlas.place(bitmap.width, bitmap.height)?
+            }
+            None => return None,
+        };
+        let atlas = if bitmap.color { &mut self.color } else { &mut self.mono };
         atlas.put(x, y, bitmap.width, &bitmap.data);
         Some(Glyph {
             x: x as u16,
             y: y as u16,
             width: bitmap.width as u16,
             height: bitmap.height as u16,
-            left: bitmap.left as i16,
-            top: (self.baseline as i32 - bitmap.top) as i16,
+            left: left as i16,
+            top: top as i16,
             color: bitmap.color,
         })
     }
+}
+
+/// How much something `need` long must shrink to fit in `room`.
+fn fit(room: f64, need: f64) -> f64 {
+    if need > room { room / need } else { 1.0 }
 }
 
 /// The coverage of a character Moonship draws itself so that it fills its

@@ -98,6 +98,20 @@ say the word and it changes.
 - **Block elements (U+2580 to U+259F) are drawn by Moonship**, not taken
   from the font, so they fill their cells exactly and join without seams.
   Box drawing will follow.
+- **A cluster, and anything the font lacks, is shaped by CoreText as one
+  line**, in the font and the fonts macOS falls back to. A heart without
+  U+FE0F is text, as Unicode presents it; with U+FE0F it is an emoji.
+  The font's own characters keep the faster path of one glyph.
+- **Emoji are fitted to their cells and centered.** At 13 points an emoji's
+  line is 19.0 points wide (measured), two cells 16.1: drawn as it comes,
+  it would cover its neighbors. Text keeps its size and baseline, and is
+  narrowed only when it is wider than its cells, as a Devanagari conjunct
+  or the Bismillah are. A cell's width, from the engine, is the only
+  authority on its columns.
+- **The glyph atlases hold at most 16 MiB each.** When one is full, both are
+  emptied and the frame is laid out again, keeping only what it shows. A
+  program printing thousands of different emoji takes 45 MiB more than a
+  screen of one letter (measured), not 156 MiB.
 - **The themes' colors are Apple's system colors**, as in the Quiet
   design: light, dark (#1c1c1e) and OLED (#000000).
 - **`moonship render <id> <file.png>`** draws a Terminal as the App shows

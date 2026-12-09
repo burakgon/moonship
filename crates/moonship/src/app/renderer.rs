@@ -104,9 +104,21 @@ impl Renderer {
         let mut colors: Vec<u32> = Vec::new();
         let mut grids = Vec::new();
         let mut quads: Vec<Quad> = Vec::new();
-        for view in views {
-            grids.push((colors.len(), view_grid(view, glyphs)));
-            layout(view, theme, glyphs, &mut colors, &mut quads);
+        glyphs.begin_frame();
+        let emptied = glyphs.emptied;
+        for pass in 0..2 {
+            if pass == 1 {
+                if glyphs.emptied == emptied {
+                    break;
+                }
+                // The atlases filled up and were emptied: lay out again,
+                // drawing into them only what this frame shows.
+                (colors, grids, quads) = (Vec::new(), Vec::new(), Vec::new());
+            }
+            for view in views {
+                grids.push((colors.len(), view_grid(view, glyphs)));
+                layout(view, theme, glyphs, &mut colors, &mut quads);
+            }
         }
         upload(&self.device, &mut self.mono, &mut glyphs.mono, PixelFormat::R8)?;
         upload(&self.device, &mut self.color, &mut glyphs.color, PixelFormat::Bgra8)?;
@@ -198,16 +210,12 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             }
             colors.push(pack(bg));
             let (x, y) = (view.x as i32 + col as i32 * cw, view.y as i32 + row as i32 * ch);
+            // The second half of a wide character has no text: its first
+            // half draws it.
             let text = screen.text(&cell);
-            let mut chars = text.chars();
-            // One character: the second half of a wide one draws nothing.
-            let single = match (chars.next(), chars.next()) {
-                (Some(c), None) if c != ' ' => Some(c),
-                _ => None,
-            };
-            if let Some(c) = single.filter(|_| !style.attrs.contains(Attrs::HIDDEN)) {
+            if !matches!(text, "" | " ") && !style.attrs.contains(Attrs::HIDDEN) {
                 let (bold, italic) = (style.attrs.contains(Attrs::BOLD), style.attrs.contains(Attrs::ITALIC));
-                if let Some(g) = glyphs.get(c, bold, italic) {
+                if let Some(g) = glyphs.text(text, cell.width(), bold, italic) {
                     quads.push(Quad {
                         position: [x + i32::from(g.left), y + i32::from(g.top)],
                         size: [g.width, g.height],
