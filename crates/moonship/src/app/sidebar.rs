@@ -228,7 +228,7 @@ impl Bar {
     /// anywhere.
     pub fn end_drag(&mut self) -> Option<Request> {
         let drag = self.drag.take()?;
-        let alone = self.sidebar.rows.iter().any(|row| *row == Node::Terminal(drag.id));
+        let alone = self.sidebar.rows.contains(&Node::Terminal(drag.id));
         match drag.drop? {
             Drop::Row { at, .. } if alone => Some(Request::Move { id: drag.id, at }),
             Drop::Row { at, .. } => Some(Request::Tab { id: drag.id, at }),
