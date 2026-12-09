@@ -943,19 +943,23 @@ fn a_program_starts_with_the_environment_of_the_command_that_opened_it() {
     let ms = Moonship::new();
     // This starts the Core, from an environment without the variable.
     let _first = ms.open(&["cat"]);
-    let script = "echo \"[$GREETING_FROM_CLIENT] [$TERM] [$TMUX]\"; read x";
+    let script = "echo \"[$GREETING_FROM_CLIENT] [$TERM] [$TMUX] [$HC_SCOPE$HC_TERMINAL_ID]\"; read x";
     let out = ms
         .command(&["open", "--", "sh", "-c", script])
         .env("GREETING_FROM_CLIENT", "from the client")
         .env("TERM", "vt52")
         .env("TMUX", "/tmp/tmux-1/default,1,0")
+        // Herdr Core's: by the first, it ends whatever carries it once
+        // its own programs are gone.
+        .env("HC_SCOPE", "30946054478278-7e5689f5241b32244c837770bccba4db")
+        .env("HC_TERMINAL_ID", "t1n")
         .output()
         .unwrap();
     assert!(out.status.success());
     let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
     // What describes another terminal never reaches it; Moonship's own
     // TERM replaces the client's.
-    ms.wait_for_screen(&id, |rows| rows.contains(&"[from the client] [xterm-256color] []"));
+    ms.wait_for_screen(&id, |rows| rows.contains(&"[from the client] [xterm-256color] [] []"));
 }
 
 /// Reads one frame of the Core's protocol: its tag and the rest.

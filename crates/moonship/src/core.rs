@@ -1492,7 +1492,9 @@ fn program_env(runtime: &Runtime, id: u32, opener: &[String], token: Option<&str
         // Another terminal's secret too: the protocol forbids passing it on.
         "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN",
     ];
-    const FOREIGN_PREFIXES: [&str; 7] = ["ZELLIJ", "HERDR", "REX_", "WEZTERM", "KITTY_", "GHOSTTY", "ITERM"];
+    // HC_ is herdr-core's: by HC_SCOPE it ends whatever carries it, once
+    // the programs it started are gone.
+    const FOREIGN_PREFIXES: [&str; 8] = ["ZELLIJ", "HERDR", "HC_", "REX_", "WEZTERM", "KITTY_", "GHOSTTY", "ITERM"];
     const OURS: [&str; 4] = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
     let base: Vec<(String, String)> = if opener.is_empty() {
         std::env::vars().collect()
