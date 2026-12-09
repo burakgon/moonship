@@ -22,16 +22,17 @@ use macos::metal::Target;
 use super::alerts::{self, Alert, Alerts};
 use super::settings_screen::{Control, SettingsScreen};
 use super::sounds::Player;
-use super::glyphs::Glyphs;
+use super::glyphs::{Glyphs, Style};
 use super::keys::Keyboard;
-use super::pane::{self, Ask, Pane, lock};
-use super::renderer::Renderer;
-use super::sidebar::{self, Bar, Divider};
+use super::menus::{self, Command};
+use super::pane::{self, Ask, Asker, Pane, lock};
+use super::renderer::{Align, Mark, Renderer};
+use super::sidebar::{self, Bar, Divider, Rect};
 use super::theme::{DARK, Theme};
 use super::SCALE;
 use crate::settings::{self, Settings};
 use crate::cli;
-use crate::wire::{self, Request};
+use crate::wire::{self, Reply, Request};
 
 /// Control lines not yet obeyed.
 type Controls = Arc<Mutex<VecDeque<String>>>;
@@ -126,6 +127,7 @@ fn open(
     let (requests, queue) = mpsc::channel();
     let controls = Controls::default();
     let reload = Arc::new(AtomicBool::new(false));
+    let with_bar = bar.is_some();
     let remembered = SettingsScreen::remembered(&settings, DARK);
     let viewer = Viewer {
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
@@ -149,6 +151,7 @@ fn open(
         problems,
         remembered,
         screen: None,
+        told: false,
         opened: None,
         app,
         control,
@@ -161,6 +164,7 @@ fn open(
     };
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
     window.set_appearance(fixed)?;
+    window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
     if control {
         // Tests must never touch the user's clipboard.
         window.view().use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}", std::process::id()))?;
@@ -227,9 +231,18 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 }
             }
         };
-        if let Some(live) = asker {
-            pane::answered(&live, &reply);
-            waker.wake();
+        match asker {
+            Some(Asker::Pane(live)) => {
+                pane::answered(&live, &reply);
+                waker.wake();
+            }
+            // A Terminal opened to be shown is shown next.
+            Some(Asker::Show) => {
+                if let Some(Reply::Opened { id }) = Reply::decode(&reply) {
+                    waiting.push_front((Request::Focus { id }, None));
+                }
+            }
+            None => {}
         }
     }
 }
@@ -285,6 +298,17 @@ enum Pressed {
 /// The escape key's code (`kVK_Escape`).
 const ESCAPE: u16 = 0x35;
 
+/// What the Main area says when there is no Terminal.
+const HINT: &str = "⌘T opens a Terminal";
+
+/// Tab's key, and the brackets', in their places on a U.S. keyboard.
+const TAB: u16 = 0x30;
+const RIGHT_BRACKET: u16 = 0x1e;
+const LEFT_BRACKET: u16 = 0x21;
+
+/// The keys of the digits 1 to 9, in their places on a U.S. keyboard.
+const DIGITS: [u16; 9] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19];
+
 /// How far the pointer goes, in points, before a press is a drag.
 const DRAG: f64 = 4.0;
 
@@ -327,6 +351,8 @@ struct Viewer {
     /// The settings file, opened in the text editor: in control mode, only
     /// told.
     opened: Option<PathBuf>,
+    /// Whether the Core has told the Sidebar yet.
+    told: bool,
     app: App,
     control: bool,
     controls: Controls,
@@ -368,7 +394,24 @@ impl Viewer {
         match event {
             Event::Wake => self.woken(view),
             Event::Appearance => self.apply(view, self.settings.clone()),
-            Event::Settings => self.toggle_settings(view),
+            Event::Command(number) => match Command::numbered(number) {
+                Some(Command::Settings) => self.toggle_settings(view),
+                Some(command) => {
+                    // Every other command puts the settings screen away.
+                    if self.screen.is_some() {
+                        self.toggle_settings(view);
+                    }
+                    match command {
+                        Command::NewTerminal => self.new_terminal(),
+                        Command::NextTerminal => self.step_terminal(view, 1),
+                        Command::PreviousTerminal => self.step_terminal(view, -1),
+                        Command::NextPane => self.step_pane(view, 1),
+                        Command::PreviousPane => self.step_pane(view, -1),
+                        Command::Settings => {}
+                    }
+                }
+                None => {}
+            },
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
@@ -377,6 +420,9 @@ impl Viewer {
                     if key.kind == Some(KeyKind::Down) && key.code == ESCAPE {
                         self.toggle_settings(view);
                     }
+                    return;
+                }
+                if key.kind == Some(KeyKind::Down) && self.shortcut(view, &key) {
                     return;
                 }
                 // A modifier key goes to the input method while it composes.
@@ -618,6 +664,10 @@ impl Viewer {
             self.obey(view, &line);
         }
         if self.bar.as_mut().is_some_and(Bar::take) {
+            // Opened with no Terminal at all, the App opens one.
+            if !std::mem::replace(&mut self.told, true) && self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
+                self.new_terminal();
+            }
             self.show(view);
             self.hear(view);
         }
@@ -698,6 +748,66 @@ impl Viewer {
 
     /// Shows a Terminal's row, its keys going to it; the Core keeps where
     /// the user looked.
+    /// Does what a key the App keeps for itself does, whatever the program
+    /// asked for, by the key's place on a U.S. keyboard, whatever the
+    /// layout: ⌘1 to ⌘8 show the Sidebar's Terminals by their places, ⌘9
+    /// its last; and the keys of the menus' commands, for a layout whose
+    /// characters the menus do not know them by. Whether it was such a key.
+    fn shortcut(&mut self, view: View, key: &appkit::Key) -> bool {
+        use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+        let Some(bar) = &self.bar else { return false };
+        let command = match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
+            (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => {
+                let ids = bar.ids();
+                if let Some(&id) = if place == DIGITS.len() - 1 { ids.last() } else { ids.get(place) } {
+                    self.look_at(view, id);
+                }
+                return true;
+            }
+            (CONTROL, TAB) => Command::NextTerminal,
+            (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
+            (COMMAND, RIGHT_BRACKET) => Command::NextPane,
+            (COMMAND, LEFT_BRACKET) => Command::PreviousPane,
+            _ => return false,
+        };
+        self.handle(view, Event::Command(command as isize));
+        true
+    }
+
+    /// Opens a shell in the home folder, the user's, as a login shell, at
+    /// the end of the Sidebar; and shows it once it is open.
+    fn new_terminal(&self) {
+        let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| "/bin/zsh".to_owned());
+        let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
+        // The App's environment, but not what was the App's own shell's:
+        // opened from a Terminal, the App must not open its Helpers.
+        let env = std::env::vars()
+            .filter(|(name, _)| !["MOONSHIP_TERMINAL", "PWD", "OLDPWD", "SHLVL"].contains(&name.as_str()))
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        let _ = self.requests.send((Request::Open { argv: vec![shell, "-l".to_owned()], cwd: home, env }, Some(Asker::Show)));
+    }
+
+    /// Shows the Terminal `by` rows after the one keys go to in the Sidebar,
+    /// or before it, coming round at either end.
+    fn step_terminal(&mut self, view: View, by: isize) {
+        let Some(bar) = &self.bar else { return };
+        let ids = bar.ids();
+        let Some(at) = bar.focus().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
+        let id = ids[(at as isize + by).rem_euclid(ids.len() as isize) as usize];
+        self.look_at(view, id);
+    }
+
+    /// Gives keys to the Pane `by` Panes after the one that has them, or
+    /// before it, coming round at either end.
+    fn step_pane(&mut self, view: View, by: isize) {
+        if self.panes.len() < 2 {
+            return;
+        }
+        let id = self.panes[(self.focused as isize + by).rem_euclid(self.panes.len() as isize) as usize].id;
+        self.look_at(view, id);
+    }
+
     fn look_at(&mut self, view: View, id: u32) {
         let Some(bar) = &mut self.bar else { return };
         bar.look_at(id);
@@ -784,7 +894,16 @@ impl Viewer {
         let rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         let panes: String = self.panes.iter().map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)).collect();
         let screen = self.screen.as_ref().map(SettingsScreen::describe).unwrap_or_default();
-        rows + &panes + &screen
+        let hint = self.hint().map(|hint| format!("hint new-terminal {hint}\n")).unwrap_or_default();
+        rows + &panes + &hint + &screen
+    }
+
+    /// Where the Main area says how to open a Terminal: when there is none.
+    fn hint(&self) -> Option<Rect> {
+        let bar = self.bar.as_ref().filter(|bar| self.told && bar.ids().is_empty())?;
+        let main = bar.main_area();
+        let line = (20.0 * self.glyphs.scale).round() as i32;
+        Some(Rect { x: main.x, y: main.y + (main.height - line) / 2, width: main.width, height: line })
     }
 
     fn draw(&mut self, view: View) {
@@ -822,6 +941,11 @@ impl Viewer {
         let gliding = self.bar.as_mut().is_some_and(|bar| bar.glide(started));
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
         let mut over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
+        if let Some(hint) = self.hint() {
+            let baseline = (14.0 * self.glyphs.scale).round() as i32;
+            let text = std::borrow::Cow::Borrowed(HINT);
+            over.push(Mark::Label { text, style: Style::Entry, x: hint.x, y: hint.y + baseline, width: hint.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
+        }
         if let Some(screen) = &self.screen {
             screen.marks(&self.theme, &mut over);
         }

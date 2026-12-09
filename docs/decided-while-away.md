@@ -284,6 +284,23 @@ say the word and it changes.
   links to if it is a link, so dotfiles stay linked. Escape, a click
   beside the card, or ⌘, again puts it away. The dark theme last chosen
   is remembered while the light theme alone is, so Auto comes back to it.
+- **Opened with no Terminal at all, the App opens a shell**, as a terminal
+  app does: a first launch is never an empty window. Once all are closed,
+  the Main area says "⌘T opens a Terminal" instead.
+- **⌘T opens the user's shell (`$SHELL`, else zsh) as a login shell in the
+  home folder**, as decided ("always the home folder"), at the end of the
+  Sidebar, and shows it. A login shell, so that a Moonship opened from the
+  Dock, whose environment is launchd's, still has the user's PATH. The
+  shell gets the App's environment, less what belonged to a shell the App
+  was opened from (its Terminal, PWD, SHLVL).
+- **Keys to go through Terminals**: ⌃⇥ and ⌃⇧⇥ show the next and the
+  previous Terminal of the Sidebar, coming round; ⌘1 to ⌘8 show a row by
+  its place and ⌘9 the last, as in browsers; ⌘] and ⌘[ give keys to the
+  next and the previous Pane of the Split shown. These are the App's
+  whatever a program asked for: like Ghostty's own bindings, they never
+  reach a program. They are known by their places on a U.S. keyboard, as
+  Control keys are, so they work on any layout, the Turkish ones included;
+  the menus show them too (File, Window).
 - **`moonship render` draws as the App would**: in the settings' font and
   size, and in their theme for a dark appearance unless `--theme` names
   one (a command has no appearance of its own to follow).

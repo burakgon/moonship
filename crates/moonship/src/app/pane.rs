@@ -74,7 +74,15 @@ struct Back {
 }
 
 /// A request for the Core, and the Pane its reply is for, if it brings one.
-pub type Ask = (Request, Option<Shared>);
+pub type Ask = (Request, Option<Asker>);
+
+/// Who waits on a request's reply.
+pub enum Asker {
+    /// A Pane, told what the Core answered.
+    Pane(Shared),
+    /// The window, which shows the Terminal a request opened.
+    Show,
+}
 
 /// A screen kept in step with the Core's. It keeps no history: that stays
 /// in the Core.
@@ -465,7 +473,7 @@ impl Pane {
 
     fn want(&mut self, top: u64) {
         self.wanted = Some(top);
-        let _ = self.requests.send((Request::Scrollback { id: self.id, top }, Some(self.live.clone())));
+        let _ = self.requests.send((Request::Scrollback { id: self.id, top }, Some(Asker::Pane(self.live.clone()))));
     }
 
     /// Shows the screen again.

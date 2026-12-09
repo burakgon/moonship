@@ -151,8 +151,9 @@ pub enum Event {
     /// The view's appearance changed: its window's, the application's or
     /// the system's, whichever it follows.
     Appearance,
-    /// Settings… was chosen.
-    Settings,
+    /// One of the application's commands was chosen, from a menu or by its
+    /// key.
+    Command(isize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,6 +293,11 @@ methods! {
     fn separator_item() -> Id = Class c"NSMenuItem" c"separatorItem";
     fn set_submenu(menu: Id) = Instance c"NSMenuItem" c"setSubmenu:";
     fn set_key_equivalent_modifier_mask(mask: usize) = Instance c"NSMenuItem" c"setKeyEquivalentModifierMask:";
+    fn set_tag(tag: isize) = Instance c"NSMenuItem" c"setTag:";
+    fn tag() -> isize = Instance c"NSMenuItem" c"tag";
+    fn set_target(target: Id) = Instance c"NSMenuItem" c"setTarget:";
+    fn main_menu() -> Id = Instance c"NSApplication" c"mainMenu";
+    fn perform_key_equivalent(event: Id) -> bool = Instance c"NSMenu" c"performKeyEquivalent:";
     fn set_main_menu(menu: Id) = Instance c"NSApplication" c"setMainMenu:";
     fn mouse_down_message(event: Id) = Instance c"NSResponder" c"mouseDown:";
     fn mouse_up_message(event: Id) = Instance c"NSResponder" c"mouseUp:";
@@ -360,9 +366,6 @@ impl App {
         if unsafe { !set_activation_policy(app, policy as isize) && activation_policy(app) != policy as isize } {
             return Err("cannot set the application's activation policy".into());
         }
-        if policy == Policy::Regular {
-            menus(app)?;
-        }
         Ok(App(app))
     }
 
@@ -428,52 +431,22 @@ fn appearance(dark: Option<bool>) -> Result<Id, String> {
     if appearance.is_null() { Err("no such appearance".into()) } else { Ok(appearance) }
 }
 
-/// Gives the application its menus, whose items' keys AppKit handles:
-/// Quit and Hide; Copy and Paste, sent to the view; Minimize.
-fn menus(app: Id) -> Result<(), String> {
-    use modifiers::{COMMAND, OPTION};
-    type Item = (&'static str, &'static CStr, &'static str, usize);
-    let groups: [(&str, &[Item]); 3] = [
-        ("Moonship", &[
-            ("Settings…", c"showSettings:", ",", COMMAND),
-            ("", c"", "", 0),
-            ("Hide Moonship", c"hide:", "h", COMMAND),
-            ("Hide Others", c"hideOtherApplications:", "h", COMMAND | OPTION),
-            ("Show All", c"unhideAllApplications:", "", COMMAND),
-            ("", c"", "", 0),
-            ("Quit Moonship", c"terminate:", "q", COMMAND),
-        ]),
-        ("Edit", &[("Copy", c"copy:", "c", COMMAND), ("Paste", c"paste:", "v", COMMAND)]),
-        ("Window", &[("Minimize", c"performMiniaturize:", "m", COMMAND)]),
-    ];
-    let menu_class = objc::class(c"NSMenu").ok_or("no NSMenu")?;
-    let item_class = objc::class(c"NSMenuItem").ok_or("no NSMenuItem")?;
-    objc::autoreleasepool(|| {
-        // SAFETY: alloc and init (or new) make objects this side owns,
-        // which the menus they are added to retain; items a menu makes
-        // belong to it.
-        unsafe {
-            let bar = Retained::take(init_menu(cf::alloc(menu_class), cf::string("")?.as_id())).ok_or("no menu")?;
-            for (title, items) in groups {
-                let menu = Retained::take(init_menu(cf::alloc(menu_class), cf::string(title)?.as_id())).ok_or("no menu")?;
-                for &(title, action, key, mask) in items {
-                    if title.is_empty() {
-                        add_item(menu.id(), separator_item(item_class));
-                        continue;
-                    }
-                    let item = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string(key)?.as_id());
-                    if mask != COMMAND {
-                        set_key_equivalent_modifier_mask(item, mask);
-                    }
-                }
-                let holder = Retained::take(new_object(item_class)).ok_or("no menu item")?;
-                set_submenu(holder.id(), menu.id());
-                add_item(bar.id(), holder.id());
-            }
-            set_main_menu(app, bar.id());
-            Ok(())
-        }
-    })
+/// A menu of the menu bar: its title and its items.
+#[derive(Debug)]
+pub struct Menu {
+    pub title: &'static str,
+    pub items: &'static [MenuItem],
+}
+
+/// An item of a menu, with its key and the modifier keys held with it.
+#[derive(Debug)]
+pub enum MenuItem {
+    /// One of AppKit's actions, sent to whatever responds to it.
+    Action(&'static str, &'static CStr, &'static str, usize),
+    /// One of the application's commands, told to the view as
+    /// `Event::Command` with its number.
+    Command(&'static str, isize, &'static str, usize),
+    Separator,
 }
 
 /// The window, holding the one view Moonship draws into.
@@ -662,6 +635,7 @@ impl View {
         let unmodified = if key.modifiers & modifiers::SHIFT != 0 { &key.shifted } else { &key.base };
         let (characters, unmodified) = (cf::string(&key.characters)?, cf::string(unmodified)?);
         let class = objc::class(c"NSEvent").ok_or("no NSEvent")?;
+        let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
         let (event_kind, message): (usize, unsafe fn(Id, Id)) = match kind {
             KeyKind::Down => (KEY_DOWN, key_down_message),
             KeyKind::Up => (KEY_UP, key_up_message),
@@ -677,12 +651,61 @@ impl View {
                 if event.is_null() {
                     return Err("no event".to_string());
                 }
+                // As AppKit does, the menus have a pressed key first.
+                let menu = main_menu(shared_application(app));
+                if kind == KeyKind::Down && !menu.is_null() && perform_key_equivalent(menu, event) {
+                    return Ok(());
+                }
                 message(self.0, event);
                 Ok(())
             }
         });
         state.pretended.borrow_mut().take();
         sent
+    }
+
+    /// Gives the application its menu bar. AppKit handles the keys of its
+    /// items before the view sees them; a command is told to this view,
+    /// whatever has focus.
+    pub fn set_menus(self, menus: &[Menu]) -> Result<(), String> {
+        let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
+        let menu_class = objc::class(c"NSMenu").ok_or("no NSMenu")?;
+        let item_class = objc::class(c"NSMenuItem").ok_or("no NSMenuItem")?;
+        objc::autoreleasepool(|| {
+            // SAFETY: alloc and init (or new) make objects this side owns,
+            // which the menus they are added to retain; items a menu makes
+            // belong to it. A menu item does not retain its target, the
+            // view, which its window keeps while the application runs.
+            unsafe {
+                let bar = Retained::take(init_menu(cf::alloc(menu_class), cf::string("")?.as_id())).ok_or("no menu")?;
+                for group in menus {
+                    let menu = Retained::take(init_menu(cf::alloc(menu_class), cf::string(group.title)?.as_id())).ok_or("no menu")?;
+                    for item in group.items {
+                        let (title, action, key, mask) = match *item {
+                            MenuItem::Separator => {
+                                add_item(menu.id(), separator_item(item_class));
+                                continue;
+                            }
+                            MenuItem::Action(title, action, key, mask) => (title, action, key, mask),
+                            MenuItem::Command(title, _, key, mask) => (title, c"command:", key, mask),
+                        };
+                        let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string(key)?.as_id());
+                        if mask != modifiers::COMMAND {
+                            set_key_equivalent_modifier_mask(added, mask);
+                        }
+                        if let MenuItem::Command(_, command, _, _) = *item {
+                            set_tag(added, command);
+                            set_target(added, self.0);
+                        }
+                    }
+                    let holder = Retained::take(new_object(item_class)).ok_or("no menu item")?;
+                    set_submenu(holder.id(), menu.id());
+                    add_item(bar.id(), holder.id());
+                }
+                set_main_menu(shared_application(app), bar.id());
+                Ok(())
+            }
+        })
     }
 
     /// Says what Option does to the keys pressed with it from now on.
@@ -1143,13 +1166,13 @@ fn view_class() -> Result<Id, String> {
             // The display link's target method, and Settings…'s action,
             // which no class declares.
             let step: extern "C" fn(Id, Sel, Id) = step;
-            let show_settings: extern "C" fn(Id, Sel, Id) = show_settings;
+            let command: extern "C" fn(Id, Sel, Id) = command;
             if !(decl.pointer(c"state")
                 && decl.protocol(c"NSTextInputClient")
                 && decl.protocol(c"NSWindowDelegate")
                 && add_callbacks(&mut decl)
                 && decl.method(c"step:", step)
-                && decl.method(c"showSettings:", show_settings))
+                && decl.method(c"command:", command))
             {
                 return Err("cannot define MoonshipView's methods".into());
             }
@@ -1329,8 +1352,10 @@ extern "C" fn window_will_close(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Close);
 }
 
-extern "C" fn show_settings(this: Id, _: Sel, _: Id) {
-    deliver(this, Event::Settings);
+extern "C" fn command(this: Id, _: Sel, sender: Id) {
+    // SAFETY: a menu item, the only sender of the action.
+    let command = unsafe { tag(sender) };
+    deliver(this, Event::Command(command));
 }
 
 extern "C" fn view_did_change_effective_appearance(this: Id, _: Sel) {

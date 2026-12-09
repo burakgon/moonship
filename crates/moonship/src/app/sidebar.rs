@@ -460,6 +460,13 @@ impl Bar {
         self.focus.filter(|&id| self.sidebar.rows.iter().any(|row| row.contains(id))).or(first.first().copied())
     }
 
+    /// The Main area: beside the Sidebar, under the title bar.
+    pub fn main_area(&self) -> Rect {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let (x, y) = (px(SIDE), px(size::TITLE_BAR));
+        Rect { x, y, width: (self.size.0 as i32 - x).max(0), height: (self.size.1 as i32 - y).max(0) }
+    }
+
     /// Every Terminal in the Sidebar, in its order.
     pub fn ids(&self) -> Vec<u32> {
         let mut ids = Vec::new();

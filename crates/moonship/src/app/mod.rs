@@ -6,6 +6,7 @@ pub mod glyphs;
 mod keys;
 mod pane;
 pub mod renderer;
+mod menus;
 mod settings_screen;
 mod sidebar;
 pub mod sounds;

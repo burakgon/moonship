@@ -39,10 +39,16 @@ impl Moonship {
         let mut command = Command::new(binary);
         // Run inside a Moonship Terminal, the suite must not open its
         // Terminals as that Terminal's Helpers.
+        // A home of its own, and a shell that reads nothing of the user's:
+        // the shells the App opens must leave the user's home alone.
+        let home = self.dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
         command
             .args(args)
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
+            .env("HOME", &home)
+            .env("SHELL", "/bin/sh")
             .env_remove("MOONSHIP_TERMINAL");
         command
     }
@@ -4159,4 +4165,82 @@ fn the_settings_screen_fits_its_window_however_many_problems_the_file_has() {
     assert!(y + h <= height, "the card ends at {} of {height}", y + h);
     let problems: Vec<&str> = shown.0.iter().filter(|(kind, _, _)| kind == "problem").map(|(_, line, _)| line.as_str()).collect();
     assert_eq!(problems, ["1", "2", "more"]);
+}
+
+/// The rows of the Sidebar, by Terminal, in their order.
+fn rows(described: &Described) -> Vec<String> {
+    described.0.iter().filter(|(kind, _, _)| kind == "row").map(|(_, id, _)| id.clone()).collect()
+}
+
+#[test]
+fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t() {
+    let ms = Moonship::new();
+    let mut app = AppWindow::open_app(&ms);
+    // Opened with no Terminal, the App opens a shell and shows it.
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "pane"));
+    let first = rows(&shown);
+    assert_eq!(first.len(), 1, "{:?}", shown.0);
+    assert!(shown.find("pane", &first[0]).is_some(), "{:?}", shown.0);
+    assert!(shown.find("hint", "new-terminal").is_none());
+    // The user's shell, in the home folder.
+    assert_eq!(app.ask("commit pwd"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    let home = ms.dir.join("home");
+    let real = std::fs::canonicalize(&home).unwrap();
+    ms.wait_for_screen(&first[0], |rows| rows.iter().any(|row| row.trim() == home.to_str().unwrap() || row.trim() == real.to_str().unwrap()));
+    // ⌘T opens another at the end of the Sidebar, and shows it.
+    key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
+    let shown = app.describe_until(|d| rows(d).len() == 2 && d.find("pane", &rows(d)[1]).is_some());
+    assert_eq!(rows(&shown)[0], first[0]);
+    // With none left, the Main area says how to open one.
+    for id in rows(&shown) {
+        ms.ok(&["close", &id]);
+    }
+    app.describe_until(|d| d.find("hint", "new-terminal").is_some() && rows(d).is_empty());
+}
+
+#[test]
+fn keys_go_through_the_sidebars_terminals_and_a_splits_panes() {
+    let ms = Moonship::new();
+    // Programs that ask for keys as kitty sends them, which tell Command
+    // and Control keys apart, and show whatever they are sent.
+    let ids: Vec<String> = (0..4).map(|_| ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
+    // The second and third side by side.
+    ms.ok(&["join", &ids[2], &ids[1], "right"]);
+    ms.ok(&["focus", &ids[0]]);
+    let mut app = AppWindow::open_app(&ms);
+    let focused = |app: &mut AppWindow, id: &str| {
+        app.describe_until(|d| d.find("pane", id).is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ms.ok(&["layout"]).lines().any(|line| line.starts_with("focus") && line.split_whitespace().nth(1) == Some(id)) {
+            assert!(Instant::now() < deadline, "{id} never had the keys:\n{}", ms.ok(&["layout"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    focused(&mut app, &ids[0]);
+    // ⌃⇥ shows the next Terminal, ⌃⇧⇥ the one before, coming round.
+    key(&mut app, "down", 0x30, CONTROL, ["\t"; 3]);
+    focused(&mut app, &ids[1]);
+    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
+    focused(&mut app, &ids[0]);
+    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
+    focused(&mut app, &ids[3]);
+    // ⌘1 shows the first row, ⌘9 the last.
+    key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
+    focused(&mut app, &ids[0]);
+    key(&mut app, "down", 0x19, COMMAND, ["9", "9", "("]);
+    focused(&mut app, &ids[3]);
+    // ⌘] and ⌘[ go through the Panes of the Split shown.
+    key(&mut app, "down", 0x13, COMMAND, ["2", "2", "@"]);
+    focused(&mut app, &ids[1]);
+    key(&mut app, "down", 0x1e, COMMAND, ["]", "]", "}"]);
+    focused(&mut app, &ids[2]);
+    key(&mut app, "down", 0x1e, COMMAND, ["]", "]", "}"]);
+    focused(&mut app, &ids[1]);
+    key(&mut app, "down", 0x21, COMMAND, ["[", "[", "{"]);
+    focused(&mut app, &ids[2]);
+    // None of these keys reached a program.
+    for id in &ids {
+        assert_eq!(ms.ok(&["read", id]).trim(), "", "{id} heard a key");
+    }
 }
