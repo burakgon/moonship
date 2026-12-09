@@ -306,7 +306,7 @@ impl Handler for Viewer {
                             }
                         }
                         MouseKind::Up if dragged => {
-                            if let Some(request) = self.bar.as_mut().and_then(Bar::end_drag) {
+                            for request in self.bar.as_mut().map(Bar::end_drag).unwrap_or_default() {
                                 let _ = self.requests.send((request, None));
                             }
                             view.request_frame();
@@ -507,6 +507,8 @@ impl Viewer {
             let (cw, ch) = self.glyphs.cell;
             view.set_text_cursor(pane.at.0 + cursor.col * cw, pane.at.1 + cursor.row * ch, cw, ch);
         }
+        // Rows that move glide to their places, a step each frame.
+        let gliding = self.bar.as_mut().is_some_and(|bar| bar.glide(started));
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
         let over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
         let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views, &over) {
@@ -523,6 +525,9 @@ impl Viewer {
         let copy = self.capture.is_some().then(|| drawable.copy(frame));
         drawable.present(frame);
         frame.commit();
+        if gliding {
+            view.request_frame();
+        }
         if self.control {
             let stats = &mut self.stats;
             stats.first.get_or_insert_with(SystemTime::now);

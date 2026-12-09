@@ -48,10 +48,12 @@ struct Ink {
     float2 atlas;
     float4 color;
     uint kind [[flat]];
-    // Where in the quad, and its size and corners, for kind 3.
+    // Where in the quad, and its size and corners, for kind 3; and how
+    // many pixels its edge fades over, the quad that much bigger each way.
     float2 local;
     float2 size [[flat]];
     float radius [[flat]];
+    float soft [[flat]];
 };
 
 vertex Ink place(uint id [[vertex_id]],
@@ -69,6 +71,7 @@ vertex Ink place(uint id [[vertex_id]],
     out.local = corner * float2(q.size);
     out.size = float2(q.size);
     out.radius = float(q.atlas.x);
+    out.soft = float(q.atlas.y);
     return out;
 }
 
@@ -84,9 +87,9 @@ fragment float4 ink(Ink in [[stage_in]],
     if (in.kind == 3) {
         // How far outside the rounded rectangle, in pixels.
         float2 half_size = in.size * 0.5;
-        float2 p = abs(in.local - half_size) - (half_size - in.radius);
+        float2 p = abs(in.local - half_size) - (half_size - in.soft - in.radius);
         float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - in.radius;
-        coverage = clamp(0.5 - d, 0.0, 1.0);
+        coverage = in.soft > 0.0 ? 1.0 - smoothstep(-in.soft, in.soft, d) : clamp(0.5 - d, 0.0, 1.0);
     } else {
         coverage = in.kind == 2 ? 1.0 : mono.sample(nearest, in.atlas).r;
     }

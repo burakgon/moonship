@@ -219,9 +219,20 @@ say the word and it changes.
   and drive it with real mouse events there; the Core is the oracle for
   what a click did, and pixels for what it drew.
 - **Dragging asks the Core once, when let go of.** While a row is dragged,
-  the App alone shows it: the row follows the pointer, and a line where it
-  would go, or the half of a Pane it would take. A press let go of where it
-  was pressed (within 4 points) is a click, which looks at the row.
+  the App alone shows it: the row, taken up with a soft shadow, follows the
+  pointer; it leaves its place, and the rows open room where it would go,
+  or a Pane shows the half it would take. A press let go of where it was
+  pressed (within 4 points) is a click, which looks at the row.
+- **A row gives way to a row dragged over half of it**, as in macOS's and
+  iOS's lists, and a dragged row stays among the pinned rows or the
+  others, as it is: the Core keeps the pinned rows first.
+- **Rows glide to their places** whenever they move, whoever moved them:
+  a row let go of glides from where it was dropped, and the rows a new
+  message makes taller push the others down smoothly. The Main area does
+  not glide: a Terminal resized each frame would make its program redraw
+  each frame.
+- **What is dragged beside a Pane is looked at**, as iTerm2 and VS Code
+  do; reordering the Sidebar looks at nothing.
 - **Where a dragged Terminal goes**: among the Sidebar's rows, a Tab moves
   and a Pane leaves its Split to be a Tab there, the Split staying where it
   is; over a Pane, it joins it on the side whose edge the pointer is

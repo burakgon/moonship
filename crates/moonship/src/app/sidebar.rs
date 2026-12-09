@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use macos::appkit::Waker;
 
@@ -19,8 +20,8 @@ use crate::wire::{self, Facts, Reply, Request};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drop {
     /// To a position of the Sidebar, counted from 1: moved there if it is a
-    /// Tab, made a Tab there if it is a Pane of a Split; `line` shows where.
-    Row { at: u32, line: Rect },
+    /// Tab, made a Tab there if it is a Pane of a Split.
+    Row { at: u32 },
     /// Beside a Pane the Main area shows, on a side: `zone` is that half.
     Pane { target: u32, side: Side, zone: Rect },
 }
@@ -85,15 +86,26 @@ fn side_code(side: Side) -> u32 {
     }
 }
 
-/// A Terminal being dragged by its row: where the pointer took hold of the
-/// row, where it is now, and where the Terminal goes if let go of.
+/// A Terminal being dragged by its row: where the pointer holds the row,
+/// from its top left, how big the row is, where the pointer is now, and
+/// where the Terminal goes if let go of.
 #[derive(Debug, Clone, Copy)]
 pub struct Drag {
     pub id: u32,
     grab: (f64, f64),
+    size: (i32, i32),
     at: (f64, f64),
     drop: Option<Drop>,
+    /// Where its row was among the rows without it, if it is a Tab: let go
+    /// of where it goes nowhere, it goes back there.
+    home: Option<usize>,
+    /// It is pinned, so it goes among the pinned rows.
+    pinned: bool,
 }
+
+/// How quickly a row glides to where it goes: it covers 95% of the way in
+/// three of these seconds.
+const GLIDE: f64 = 0.06;
 
 /// The Quiet design's sizes, in points.
 mod size {
@@ -222,13 +234,13 @@ pub struct Shown {
     part: Rect,
 }
 
-/// A Terminal's row, where it is drawn.
+/// A Terminal's row, where it is laid out.
 #[derive(Debug, Clone, Copy)]
 struct Line {
     id: u32,
     rect: Rect,
-    /// It is one of a Split's rows.
-    split: bool,
+    /// It is one of a Split's rows: the Split's place among the Sidebar's.
+    split: Option<usize>,
 }
 
 /// The Sidebar as the window has it: what the Core last told, where each
@@ -244,8 +256,6 @@ pub struct Bar {
     /// The Terminal keys go to, the Core told it or not yet.
     focus: Option<u32>,
     lines: Vec<Line>,
-    /// Each Split, and where its rows are drawn.
-    splits: Vec<Rect>,
     /// What the Main area shows, and the dividers between them.
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
@@ -254,6 +264,14 @@ pub struct Bar {
     size: (usize, usize),
     scale: f64,
     drag: Option<Drag>,
+    /// Where each row is drawn, gliding to where it is laid out, and when
+    /// they last moved.
+    drawn: HashMap<u32, (f64, f64)>,
+    glided: Option<Instant>,
+    /// The rows as they lie without a Terminal being dragged: the middle of
+    /// each, and whether it is pinned. The room left where it would go.
+    slots: Vec<(f64, bool)>,
+    room: Option<Rect>,
 }
 
 impl Bar {
@@ -265,13 +283,16 @@ impl Bar {
             told_focus: None,
             focus: None,
             lines: Vec::new(),
-            splits: Vec::new(),
             shown: Vec::new(),
             dividers: Vec::new(),
             rule: None,
             size: (0, 0),
             scale: 1.0,
             drag: None,
+            drawn: HashMap::new(),
+            glided: None,
+            slots: Vec::new(),
+            room: None,
         }
     }
 
@@ -296,32 +317,46 @@ impl Bar {
     /// keeps where it was taken hold of, or by its Pane's header, its row
     /// taken hold of in the middle.
     pub fn start_drag(&mut self, id: u32, press: (f64, f64), at: (f64, f64), by_row: bool) {
-        let Some(line) = self.lines.iter().find(|line| line.id == id) else { return };
+        let Some(line) = self.lines.iter().find(|line| line.id == id).copied() else { return };
         let grab = if by_row {
             (press.0 - f64::from(line.rect.x), press.1 - f64::from(line.rect.y))
         } else {
             (f64::from(line.rect.width) / 2.0, f64::from(line.rect.height) / 2.0)
         };
-        self.drag = Some(Drag { id, grab, at, drop: None });
+        let home = self.sidebar.rows.iter().position(|row| *row == Node::Terminal(id));
+        let pinned = self.sidebar.pinned.contains(&id);
+        self.drag = Some(Drag { id, grab, size: (line.rect.width, line.rect.height), at, drop: None, home, pinned });
+        // Its row leaves its place: where the others lie without it.
+        self.lay_out(self.size, self.scale);
         self.drag_to(at);
     }
 
     /// The pointer dragging a Terminal is at `at` now.
     pub fn drag_to(&mut self, at: (f64, f64)) {
         let Some(drag) = self.drag else { return };
-        let drop = self.drop_at(drag.id, at);
+        let drop = self.drop_at(&drag, at);
         self.drag = Some(Drag { at, drop, ..drag });
+        self.lay_out(self.size, self.scale);
     }
 
     /// Lets go of the Terminal dragged: what to ask the Core, if it goes
     /// anywhere.
-    pub fn end_drag(&mut self) -> Option<Request> {
-        let drag = self.drag.take()?;
+    pub fn end_drag(&mut self) -> Vec<Request> {
+        let Some(drag) = self.drag.take() else { return Vec::new() };
+        // Let go of over the Sidebar, its row glides from where it is drawn
+        // to its place.
+        if self.owns(drag.at.0) && !matches!(drag.drop, Some(Drop::Pane { .. })) {
+            self.drawn.insert(drag.id, (drag.at.0 - drag.grab.0, drag.at.1 - drag.grab.1));
+        }
+        self.lay_out(self.size, self.scale);
         let alone = self.sidebar.rows.contains(&Node::Terminal(drag.id));
-        match drag.drop? {
-            Drop::Row { at, .. } if alone => Some(Request::Move { id: drag.id, at }),
-            Drop::Row { at, .. } => Some(Request::Tab { id: drag.id, at }),
-            Drop::Pane { target, side, .. } => Some(Request::Join { id: drag.id, target, side: side_code(side) }),
+        match drag.drop {
+            Some(Drop::Row { at }) if alone => vec![Request::Move { id: drag.id, at }],
+            Some(Drop::Row { at }) => vec![Request::Tab { id: drag.id, at }],
+            // What is dragged beside a Pane is looked at, once it is there:
+            // the Core tells it, with the Split it joined.
+            Some(Drop::Pane { target, side, .. }) => vec![Request::Join { id: drag.id, target, side: side_code(side) }, Request::Focus { id: drag.id }],
+            None => Vec::new(),
         }
     }
 
@@ -349,40 +384,24 @@ impl Bar {
         Some(Drop::Pane { target: shown.id, side, zone })
     }
 
-    /// Where Terminal `id` goes, let go of at a pixel of the window.
-    fn drop_at(&self, id: u32, (x, y): (f64, f64)) -> Option<Drop> {
+    /// Where a Terminal dragged goes, let go of at a pixel of the window.
+    fn drop_at(&self, drag: &Drag, (x, y): (f64, f64)) -> Option<Drop> {
         if !self.owns(x) {
-            return self.drop_on_pane(id, (x, y));
+            return self.drop_on_pane(drag.id, (x, y));
         }
-        let own = self.sidebar.rows.iter().position(|row| row.contains(id))?;
-        // A Tab moves as it is, among the other rows; a Pane leaves its
-        // Split, which stays where it is.
-        let alone = self.sidebar.rows[own] == Node::Terminal(id);
-        let extents: Vec<(i32, i32)> = self
-            .sidebar
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| !(alone && i == own))
-            .filter_map(|(_, row)| {
-                let mut ids = Vec::new();
-                row.terminals(&mut ids);
-                let lines: Vec<Rect> = self.lines.iter().filter(|line| ids.contains(&line.id)).map(|line| line.rect).collect();
-                Some((lines.first()?.y, lines.last().map(|r| r.y + r.height)?))
-            })
-            .collect();
-        let slot = extents.iter().filter(|&&(top, bottom)| f64::from(top + bottom) / 2.0 < y).count();
-        if alone && slot == own {
+        // A row gives way to a row dragged over half of it: the middle of
+        // the row dragged is weighed against the others' as they lie
+        // without it, half its height further down.
+        let half = f64::from(drag.size.1) / 2.0;
+        let middle = y - drag.grab.1 + half;
+        let slot = self.slots.iter().filter(|&&(at, _)| at + half < middle).count();
+        // It stays among the pinned rows, or among the others, as it is.
+        let pinned = self.slots.iter().filter(|&&(_, pinned)| pinned).count();
+        let slot = if drag.pinned { slot.min(pinned) } else { slot.clamp(pinned, self.slots.len()) };
+        if drag.home == Some(slot) {
             return None; // where it is already
         }
-        let px = |points: f64| (points * self.scale).round() as i32;
-        let edge = match slot {
-            0 => extents.first().map_or(px(size::INSET + size::HEAD + size::TOP), |e| e.0),
-            _ => extents[slot - 1].1,
-        };
-        let (left, width) = (px(size::INSET + size::PAD), px(size::WIDTH - 2.0 * size::PAD));
-        let line = Rect { x: left, y: edge - px(1.0), width, height: px(2.0) };
-        Some(Drop::Row { at: slot as u32 + 1, line })
+        Some(Drop::Row { at: slot as u32 + 1 })
     }
 
     /// Takes what the Core told since last time: whether there was any.
@@ -453,36 +472,134 @@ impl Bar {
     pub fn lay_out(&mut self, size: (usize, usize), scale: f64) {
         (self.size, self.scale) = (size, scale);
         let px = |points: f64| (points * scale).round() as i32;
-        let (mut lines, mut splits, mut rule) = (Vec::new(), Vec::new(), None);
+        let (mut lines, mut slots, mut rule, mut room) = (Vec::new(), Vec::new(), None, None);
         let left = px(size::INSET + size::PAD);
         let width = px(size::WIDTH - 2.0 * size::PAD);
         let mut y = px(size::INSET + size::HEAD + size::TOP);
         let pinned = |row: &Node| self.sidebar.pinned.iter().any(|&id| row.contains(id));
-        for (i, row) in self.sidebar.rows.iter().enumerate() {
-            if i > 0 && pinned(&self.sidebar.rows[i - 1]) && !pinned(row) {
+        // A Terminal dragged leaves its row, and room is left where it would
+        // go: none over a Pane, which it would join.
+        let dragged = self.drag.map(|drag| drag.id);
+        let wanted = self.drag.and_then(|drag| match drag.drop {
+            Some(Drop::Row { at }) => Some((at as usize - 1, drag)),
+            Some(Drop::Pane { .. }) => None,
+            None => drag.home.map(|home| (home, drag)),
+        });
+        let rows: Vec<(usize, bool, Vec<u32>)> = self
+            .sidebar
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                let mut ids = Vec::new();
+                row.terminals(&mut ids);
+                ids.retain(|&id| Some(id) != dragged);
+                (!ids.is_empty()).then(|| (i, pinned(row), ids))
+            })
+            .collect();
+        // How far the room has moved the rows after it down.
+        let mut shift = 0;
+        let leave_room = |y: &mut i32, shift: &mut i32, room: &mut Option<Rect>, drag: &Drag| {
+            *room = Some(Rect { x: left, y: *y, width, height: drag.size.1 });
+            *y += drag.size.1;
+            *shift += drag.size.1;
+        };
+        let mut last_pinned = None;
+        for k in 0..=rows.len() {
+            let here = rows.get(k);
+            let wanted_here = wanted.filter(|&(slot, _)| slot == k).map(|(_, drag)| drag);
+            // Room for a pinned row is left above the rule, for another below.
+            if let Some(drag) = wanted_here.filter(|drag| drag.pinned) {
+                leave_room(&mut y, &mut shift, &mut room, &drag);
+            }
+            if last_pinned == Some(true) && here.is_some_and(|row| !row.1) {
                 rule = Some(Rect { x: left + px(10.0), y: y + px(6.0), width: width - px(20.0), height: px(1.0).max(1) });
                 y += px(size::RULE);
             }
-            let mut ids = Vec::new();
-            row.terminals(&mut ids);
+            if let Some(drag) = wanted_here.filter(|drag| !drag.pinned) {
+                leave_room(&mut y, &mut shift, &mut room, &drag);
+            }
+            let Some((i, row_pinned, ids)) = here else { break };
             let split = ids.len() > 1;
             if split {
                 y += px(size::SPLIT_GAP);
             }
             let top = y;
             let (x, w) = if split { (left + px(size::INDENT), width - px(size::INDENT)) } else { (left, width) };
-            for id in ids {
+            for &id in ids {
                 let height = px(size::ROW_Y * 2.0 + size::TITLE) + if self.message(id).is_empty() { 0 } else { px(size::MESSAGE) };
-                lines.push(Line { id, rect: Rect { x, y, width: w, height }, split });
+                lines.push(Line { id, rect: Rect { x, y, width: w, height }, split: split.then_some(*i) });
                 y += height;
             }
+            slots.push((f64::from(top + y) / 2.0 - f64::from(shift), *row_pinned));
             if split {
-                splits.push(Rect { x: left, y: top, width, height: y - top });
                 y += px(size::SPLIT_GAP);
             }
+            last_pinned = Some(*row_pinned);
         }
-        (self.lines, self.splits, self.rule) = (lines, splits, rule);
+        (self.lines, self.slots, self.rule, self.room) = (lines, slots, rule, room);
         self.lay_out_main();
+    }
+
+    /// Moves each row a step nearer where it is laid out, for a frame drawn
+    /// `now`: whether any is still on its way.
+    pub fn glide(&mut self, now: Instant) -> bool {
+        let step = self.glided.map_or(1.0 / 120.0, |then| now.saturating_duration_since(then).as_secs_f64()).min(1.0 / 30.0);
+        let pull = 1.0 - (-step / GLIDE).exp();
+        let lines = &self.lines;
+        self.drawn.retain(|id, _| lines.iter().any(|line| line.id == *id));
+        let mut moving = false;
+        for line in &self.lines {
+            let to = (f64::from(line.rect.x), f64::from(line.rect.y));
+            let drawn = self.drawn.entry(line.id).or_insert(to);
+            let (dx, dy) = (to.0 - drawn.0, to.1 - drawn.1);
+            if dx.abs() < 0.5 && dy.abs() < 0.5 {
+                *drawn = to;
+            } else {
+                *drawn = (drawn.0 + dx * pull, drawn.1 + dy * pull);
+                moving = true;
+            }
+        }
+        self.glided = moving.then_some(now);
+        moving
+    }
+
+    /// Where a row is drawn now.
+    fn drawn(&self, line: &Line) -> Rect {
+        let (x, y) = self.drawn.get(&line.id).copied().unwrap_or((f64::from(line.rect.x), f64::from(line.rect.y)));
+        Rect { x: x.round() as i32, y: y.round() as i32, ..line.rect }
+    }
+
+    /// What a Terminal's row shows, drawn at `rect`: over the row keys go
+    /// to, or an unseen Agent's, a tint; an Agent's Status and message.
+    fn row<'a>(&'a self, id: u32, rect: Rect, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let chrome = &theme.chrome;
+        let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
+        let unseen = self.sidebar.unseen.contains(&id);
+        let hue = self.status(id).map(|s| chrome.status[s]);
+        if self.focus() == Some(id) {
+            marks.push(filled(rect, size::ROW_RADIUS, chrome.focus));
+        } else if unseen && let Some([r, g, b]) = hue {
+            marks.push(filled(rect, size::ROW_RADIUS, [r, g, b, 26]));
+        }
+        let (x, y) = (rect.x + px(size::ROW_X), rect.y + px(size::ROW_Y));
+        if let Some([r, g, b]) = hue {
+            let dot = Rect { x: x + px((size::MARK - size::DOT) / 2.0), y: y + px(4.0), width: px(size::DOT), height: px(size::DOT) };
+            if unseen {
+                let halo = Rect { x: dot.x - px(3.0), y: dot.y - px(3.0), width: dot.width + px(6.0), height: dot.height + px(6.0) };
+                marks.push(filled(halo, size::DOT / 2.0 + 3.0, [r, g, b, 61]));
+            }
+            marks.push(filled(dot, size::DOT / 2.0, [r, g, b, 255]));
+        }
+        let text_x = x + px(size::MARK + size::GAP);
+        let room = (rect.x + rect.width - px(size::ROW_X) - text_x).max(0) as u16;
+        marks.push(Mark::Label { text: self.name(id), style: Style::Title, x: text_x, y: y + px(size::TITLE_BASE), width: room, center: false, color: chrome.label });
+        let message = self.message(id);
+        if !message.is_empty() {
+            let color = if unseen { chrome.label } else { chrome.secondary };
+            marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: y + px(size::TITLE + size::MESSAGE_BASE), width: room, center: false, color });
+        }
     }
 
     /// The Terminal whose row is at a pixel of the window.
@@ -536,44 +653,25 @@ impl Bar {
             marks.push(rect(rule, 0.0, chrome.rule));
         }
         let focus = self.focus();
-        for split in &self.splits {
-            // The bracket that joins a Split's rows.
-            let rows: Vec<&Line> = self.lines.iter().filter(|line| line.split && split.contains(f64::from(line.rect.x), f64::from(line.rect.y))).collect();
-            if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
-                let x = split.x + px(size::BRACKET);
-                let (top, bottom) = (first.rect.y + px(size::TICK), last.rect.y + px(size::TICK));
-                marks.push(rect(Rect { x, y: top, width: px(1.5), height: bottom - top + px(1.5) }, 0.0, chrome.bracket));
-                for row in &rows {
-                    marks.push(rect(Rect { x, y: row.rect.y + px(size::TICK), width: px(6.0), height: px(1.5) }, 0.0, chrome.bracket));
-                }
+        // The bracket that joins a Split's rows, where they are drawn.
+        let mut i = 0;
+        while i < self.lines.len() {
+            let Some(split) = self.lines[i].split else {
+                i += 1;
+                continue;
+            };
+            let rows: Vec<Rect> = self.lines[i..].iter().take_while(|line| line.split == Some(split)).map(|line| self.drawn(line)).collect();
+            i += rows.len();
+            let (first, last) = (rows[0], rows[rows.len() - 1]);
+            let x = first.x - px(size::INDENT) + px(size::BRACKET);
+            let (top, bottom) = (first.y + px(size::TICK), last.y + px(size::TICK));
+            marks.push(rect(Rect { x, y: top, width: px(1.5), height: bottom - top + px(1.5) }, 0.0, chrome.bracket));
+            for row in &rows {
+                marks.push(rect(Rect { x, y: row.y + px(size::TICK), width: px(6.0), height: px(1.5) }, 0.0, chrome.bracket));
             }
         }
         for line in &self.lines {
-            let unseen = self.sidebar.unseen.contains(&line.id);
-            let status = self.status(line.id);
-            let hue = status.map(|s| chrome.status[s]);
-            if focus == Some(line.id) {
-                marks.push(rect(line.rect, size::ROW_RADIUS, chrome.focus));
-            } else if unseen && let Some([r, g, b]) = hue {
-                marks.push(rect(line.rect, size::ROW_RADIUS, [r, g, b, 26]));
-            }
-            let (x, y) = (line.rect.x + px(size::ROW_X), line.rect.y + px(size::ROW_Y));
-            if let Some([r, g, b]) = hue {
-                let dot = Rect { x: x + px((size::MARK - size::DOT) / 2.0), y: y + px(4.0), width: px(size::DOT), height: px(size::DOT) };
-                if unseen {
-                    let halo = Rect { x: dot.x - px(3.0), y: dot.y - px(3.0), width: dot.width + px(6.0), height: dot.height + px(6.0) };
-                    marks.push(rect(halo, size::DOT / 2.0 + 3.0, [r, g, b, 61]));
-                }
-                marks.push(rect(dot, size::DOT / 2.0, [r, g, b, 255]));
-            }
-            let text_x = x + px(size::MARK + size::GAP);
-            let room = (line.rect.x + line.rect.width - px(size::ROW_X) - text_x).max(0) as u16;
-            marks.push(Mark::Label { text: self.name(line.id), style: Style::Title, x: text_x, y: y + px(size::TITLE_BASE), width: room, center: false, color: chrome.label });
-            let message = self.message(line.id);
-            if !message.is_empty() {
-                let color = if unseen { chrome.label } else { chrome.secondary };
-                marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: y + px(size::TITLE + size::MESSAGE_BASE), width: room, center: false, color });
-            }
+            self.row(line.id, self.drawn(line), theme, &mut marks);
         }
         // Between a Split's Panes, and above each, its name.
         for divider in &self.dividers {
@@ -623,24 +721,17 @@ impl Bar {
             .collect();
         if let Some(drag) = self.drag {
             let px = |points: f64| (points * self.scale).round() as i32;
-            let [r, g, b] = theme.cursor;
-            match drag.drop {
-                Some(Drop::Row { line, .. }) => {
-                    marks.push(Mark::Rect { x: line.x, y: line.y, width: line.width.max(0) as u16, height: line.height.max(0) as u16, radius: px(1.0) as u16, color: [r, g, b, 255] });
-                }
-                Some(Drop::Pane { zone, .. }) => {
-                    marks.push(Mark::Rect { x: zone.x, y: zone.y, width: zone.width.max(0) as u16, height: zone.height.max(0) as u16, radius: px(10.0) as u16, color: [r, g, b, 0x33] });
-                }
-                None => {}
+            if let Some(Drop::Pane { zone, .. }) = drag.drop {
+                let [r, g, b] = theme.cursor;
+                marks.push(Mark::Rect { x: zone.x, y: zone.y, width: zone.width.max(0) as u16, height: zone.height.max(0) as u16, radius: px(10.0) as u16, color: [r, g, b, 0x33] });
             }
-            if let Some(row) = self.lines.iter().find(|line| line.id == drag.id) {
-                let (x, y) = ((drag.at.0 - drag.grab.0).round() as i32, (drag.at.1 - drag.grab.1).round() as i32);
-                let [h, i, j] = theme.chrome.header_focus;
-                marks.push(Mark::Rect { x, y, width: row.rect.width as u16, height: row.rect.height as u16, radius: px(size::ROW_RADIUS) as u16, color: [h, i, j, 240] });
-                let text_x = x + px(size::ROW_X + size::MARK + size::GAP);
-                let room = (x + row.rect.width - px(size::ROW_X) - text_x).max(0) as u16;
-                marks.push(Mark::Label { text: self.name(drag.id), style: Style::Title, x: text_x, y: y + px(size::ROW_Y + size::TITLE_BASE), width: room, center: false, color: theme.chrome.label });
-            }
+            // The row taken up, under the pointer, casting a shadow.
+            let rect = Rect { x: (drag.at.0 - drag.grab.0).round() as i32, y: (drag.at.1 - drag.grab.1).round() as i32, width: drag.size.0, height: drag.size.1 };
+            let (width, height, radius) = (rect.width.max(0) as u16, rect.height.max(0) as u16, px(size::ROW_RADIUS) as u16);
+            marks.push(Mark::Shadow { x: rect.x, y: rect.y + px(6.0), width, height, radius, soft: px(14.0) as u16, color: theme.chrome.shadow });
+            let [r, g, b] = theme.chrome.lifted;
+            marks.push(Mark::Rect { x: rect.x, y: rect.y, width, height, radius, color: [r, g, b, 255] });
+            self.row(drag.id, rect, theme, &mut marks);
         }
         marks
     }
@@ -661,7 +752,7 @@ impl Bar {
         }
         // Where a Terminal being dragged would go: `drop <position> ...`.
         match self.drag.and_then(|drag| drag.drop) {
-            Some(Drop::Row { at, line }) => text += &format!("drop {at} {line}\n"),
+            Some(Drop::Row { at }) => text += &format!("drop {at} {}\n", self.room.unwrap_or_default()),
             // Beside a Pane: `drop <id>.<side> ...`.
             Some(Drop::Pane { target, side, zone }) => text += &format!("drop {target}.{} {zone}\n", side_name(side)),
             None => {}

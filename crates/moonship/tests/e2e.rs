@@ -3143,11 +3143,18 @@ fn a_row_dragged_up_the_sidebar_is_moved_there() {
     let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
     let mut app = AppWindow::open_app(&ms);
     let described = app.describe_until(|d| d.find("row", &c).is_some());
-    let [x, y, _, _] = described.find("row", &a).unwrap();
-    // Dragged above the first row: while it is dragged, the App shows where
-    // it will go; let go of, it goes there, and nothing else moves.
-    let dragging = app.drag(described.center("row", &c), (x + 40, y + 2));
-    assert!(dragging.0.iter().any(|(kind, at, _)| kind == "drop" && at == "1"), "the App shows where the row will go: {:?}", dragging.0);
+    let [x, y, _, h] = described.find("row", &a).unwrap();
+    // Dragged above the first row: while it is dragged, it leaves its place
+    // and the rows make room where it would go; let go of, it goes there,
+    // the rows gliding to their places, and nothing else moves.
+    app.drag_holding(described.center("row", &c), (x + 40, y + 2));
+    let dragging = app.describe();
+    let room = dragging.find("drop", "1").unwrap_or_else(|| panic!("the App shows where the row will go: {:?}", dragging.0));
+    assert_eq!((room[1], room[3]), (y, h), "room at the top, as tall as the row: {:?}", dragging.0);
+    assert_eq!(dragging.find("row", &a).map(|r| r[1]), Some(y + h), "the first row makes room: {:?}", dragging.0);
+    assert!(dragging.find("row", &c).is_none(), "the row dragged leaves its place: {:?}", dragging.0);
+    let before = app.frames();
+    app.let_go((x + 40, y + 2));
     let deadline = Instant::now() + Duration::from_secs(5);
     while sidebar_rows(&ms) != [c.as_str(), &a, &b] {
         assert!(Instant::now() < deadline, "the row never moved: {:?}", sidebar_rows(&ms));
@@ -3155,10 +3162,12 @@ fn a_row_dragged_up_the_sidebar_is_moved_there() {
     }
     assert!(!ms.ok(&["layout"]).contains("focus"), "a drag looks at nothing");
     app.settles();
-    // Dragged down, between the rows that were below it.
+    assert!(app.frames() >= before + 6, "the rows glide to their places, frame by frame: {} frames", app.frames() - before);
+    // Dragged down onto the place of the row below it, it takes that place:
+    // a row gives way to a row dragged over half of it.
     let described = app.describe_until(|d| d.find("row", &c).is_some_and(|[_, y, _, _]| y < d.find("row", &a).unwrap()[1]));
-    let ([x, ya, _, ha], [_, yb, _, _]) = (described.find("row", &a).unwrap(), described.find("row", &b).unwrap());
-    app.drag(described.center("row", &c), (x + 40, (ya + ha + yb) / 2 + 1));
+    let [x, ya, _, ha] = described.find("row", &a).unwrap();
+    app.drag(described.center("row", &c), (x + 40, ya + ha * 3 / 4));
     let deadline = Instant::now() + Duration::from_secs(5);
     while sidebar_rows(&ms) != [a.as_str(), &c, &b] {
         assert!(Instant::now() < deadline, "the row never moved down: {:?}", sidebar_rows(&ms));
@@ -3199,6 +3208,11 @@ fn a_row_dragged_onto_a_half_of_a_pane_joins_it_on_that_side() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while sidebar_rows(&ms) != [format!("row({a}:1,{b}:1)"), c.clone()] {
         assert!(Instant::now() < deadline, "it never joined: {:?}", sidebar_rows(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // What was dragged there is looked at.
+    while !ms.ok(&["layout"]).lines().any(|line| line == format!("focus {b}")) {
+        assert!(Instant::now() < deadline, "the Terminal joined is not looked at: {}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(10));
     }
     let described = app.describe_until(|d| d.find("pane", &b).is_some());
@@ -3306,5 +3320,24 @@ fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
     let [x_cd, y_cd, w_cd, h_cd] = app.describe().find("divider", &cd).unwrap();
     app.drag((x_cd + w_cd / 2, y_cd + h_cd / 2), (x_cd + w_cd / 2, height + 50));
     app.describe_until(|described| described.find("header", &d).is_some_and(|h| h[1] == height - 80 * scale));
+    app.settles();
+}
+
+#[test]
+fn a_row_dragged_above_the_pinned_rows_goes_first_of_the_others() {
+    let ms = Moonship::new();
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    ms.ok(&["pin", &a]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("row", &c).is_some());
+    let [x, y, _, h] = described.find("row", &a).unwrap();
+    let dragging = app.drag(described.center("row", &c), (x + 40, y));
+    let room = dragging.find("drop", "2").unwrap_or_else(|| panic!("the App shows where the row will go: {:?}", dragging.0));
+    assert!(room[1] >= y + h, "the room is below the pinned row: {room:?} {:?}", dragging.0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sidebar_rows(&ms) != [a.as_str(), &c, &b] {
+        assert!(Instant::now() < deadline, "the row never moved: {:?}", sidebar_rows(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
     app.settles();
 }

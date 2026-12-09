@@ -35,6 +35,8 @@ pub struct View<'a> {
 pub enum Mark<'a> {
     /// A rectangle, its corners rounded `radius` pixels.
     Rect { x: i32, y: i32, width: u16, height: u16, radius: u16, color: Rgba },
+    /// A rectangle's shadow: its edge fades over `soft` pixels each way.
+    Shadow { x: i32, y: i32, width: u16, height: u16, radius: u16, soft: u16, color: Rgba },
     /// Text in one of the App's styles, cut off with an ellipsis to fit
     /// `width` pixels from `x`, or centered in them; its baseline at `y`.
     Label { text: std::borrow::Cow<'a, str>, style: Style, x: i32, y: i32, width: u16, center: bool, color: Rgb },
@@ -323,6 +325,10 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
     match mark {
         &Mark::Rect { x, y, width, height, radius, color } => {
             quads.push(Quad { position: [x, y], size: [width, height], atlas: [radius, 0], color: u32::from_le_bytes(color), kind: ROUNDED });
+        }
+        &Mark::Shadow { x, y, width, height, radius, soft, color } => {
+            let (w, h) = (width.saturating_add(2 * soft), height.saturating_add(2 * soft));
+            quads.push(Quad { position: [x - i32::from(soft), y - i32::from(soft)], size: [w, h], atlas: [radius, soft], color: u32::from_le_bytes(color), kind: ROUNDED });
         }
         Mark::Label { text, style, x, y, width, center, color } => {
             if let Some(g) = glyphs.label(text, *style, usize::from(*width), *color) {
