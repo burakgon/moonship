@@ -37,6 +37,17 @@ pub enum Request {
     /// The rows of a Terminal from row `top` on, as many as its screen
     /// has, history rows numbered as `vt::Screen::history_total` says.
     Scrollback { id: u32, top: u64 },
+    /// Where every Terminal sits.
+    Layout,
+    /// Make Terminal `id` a Pane on a side of `target`: 0 left, 1 right,
+    /// 2 up, 3 down.
+    Join { id: u32, target: u32, side: u32 },
+    /// Make Terminal `id` a Tab at position `at` of the Sidebar, counted
+    /// from 1, or with 0 right after the Split it leaves.
+    Tab { id: u32, at: u32 },
+    /// Move the Tab or the Split Terminal `id` is in to position `at`.
+    Move { id: u32, at: u32 },
+    Pin { id: u32, pinned: bool },
 }
 
 #[derive(Debug, PartialEq)]
@@ -63,6 +74,8 @@ pub enum Reply {
     /// Follows `Attached`: the number the screen's first row has, as the
     /// history counts rows. Viewers that do not know it ignore it.
     Numbered { first: u64 },
+    /// Where every Terminal sits, as `layout::Layout::encode` writes it.
+    Layout { bytes: Vec<u8> },
 }
 
 /// What an Agent reports, as words, so that an older command reads what a
@@ -93,6 +106,11 @@ impl Request {
             Request::Attach { id } => w.tag(9).u32(*id),
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
+            Request::Layout => w.tag(12),
+            Request::Join { id, target, side } => w.tag(13).u32(*id).u32(*target).u32(*side),
+            Request::Tab { id, at } => w.tag(14).u32(*id).u32(*at),
+            Request::Move { id, at } => w.tag(15).u32(*id).u32(*at),
+            Request::Pin { id, pinned } => w.tag(16).u32(*id).u32(u32::from(*pinned)),
         };
         w.finish()
     }
@@ -115,6 +133,11 @@ impl Request {
             9 => Request::Attach { id: r.u32()? },
             10 => Request::Status,
             11 => Request::Scrollback { id: r.u32()?, top: r.u64()? },
+            12 => Request::Layout,
+            13 => Request::Join { id: r.u32()?, target: r.u32()?, side: r.u32()? },
+            14 => Request::Tab { id: r.u32()?, at: r.u32()? },
+            15 => Request::Move { id: r.u32()?, at: r.u32()? },
+            16 => Request::Pin { id: r.u32()?, pinned: r.u32()? != 0 },
             _ => return None,
         };
         r.end(request)
@@ -144,6 +167,7 @@ impl Reply {
             }
             Reply::Scrollback { top, start, end, bytes } => w.tag(11).u64(*top).u64(*start).u64(*end).bytes(bytes),
             Reply::Numbered { first } => w.tag(12).u64(*first),
+            Reply::Layout { bytes } => w.tag(13).bytes(bytes),
         };
         w.finish()
     }
@@ -175,6 +199,7 @@ impl Reply {
             }
             11 => Reply::Scrollback { top: r.u64()?, start: r.u64()?, end: r.u64()?, bytes: r.bytes()?.to_vec() },
             12 => Reply::Numbered { first: r.u64()? },
+            13 => Reply::Layout { bytes: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.end(reply)

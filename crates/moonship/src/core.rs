@@ -5,6 +5,7 @@
 
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
+use crate::layout::{self, Layout};
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
@@ -151,6 +152,7 @@ struct Core {
     /// the client that asked for the Handoff, while it is still connected.
     handoff: Option<Option<RawFd>>,
     stopping: bool,
+    layout: Layout,
 }
 
 impl Core {
@@ -194,6 +196,7 @@ impl Core {
             next_id,
             handoff: None,
             stopping: false,
+            layout: Layout::default(),
         };
         core.watch(core.listener.as_raw_fd(), Source::Listener)?;
         core.watch(core.keeper.stream.as_raw_fd(), Source::Keeper)?;
@@ -307,6 +310,14 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            Request::Layout => Reply::Layout { bytes: self.layout.encode() },
+            Request::Join { id, target, side } => {
+                let side = layout::side_from_code(side).ok_or("no such side");
+                self.change_layout(|layout| layout.join(id, target, side?))
+            }
+            Request::Tab { id, at } => self.change_layout(|layout| layout.tab(id, (at > 0).then_some(at as usize))),
+            Request::Move { id, at } => self.change_layout(|layout| layout.move_to(id, at as usize)),
+            Request::Pin { id, pinned } => self.change_layout(|layout| layout.pin(id, pinned)),
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
                 ids.sort_unstable();
@@ -602,6 +613,9 @@ impl Core {
 
     fn open(&mut self, argv: &[String], cwd: &str, env: &[String]) -> io::Result<u32> {
         let id = self.next_id;
+        // Run in a Terminal, the command that asks names it: an Agent there
+        // opens its Helpers.
+        let opener = env.iter().find_map(|pair| pair.strip_prefix("MOONSHIP_TERMINAL=")).and_then(|id| id.parse().ok());
         let env = program_env(&self.runtime, id, env);
         let path = argv.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
@@ -636,7 +650,19 @@ impl Core {
             },
         );
         self.next_id += 1;
+        match opener.filter(|&opener| self.terminals.get(&opener).is_some_and(|t| agent(opener, t.screen.records()).is_some())) {
+            Some(agent) => self.layout.add_helper(id, agent, |t| self.terminals.get(&t).map(|t| (t.cols, t.rows))),
+            None => self.layout.add(id),
+        }
         Ok(id)
+    }
+
+    /// Changes the layout as a client asked, answering whether it could.
+    fn change_layout(&mut self, change: impl FnOnce(&mut Layout) -> Result<(), String>) -> Reply {
+        match change(&mut self.layout) {
+            Ok(()) => Reply::Done,
+            Err(reason) => Reply::Failed { reason },
+        }
     }
 
     /// Starts a Handoff: checks that the binary now installed can take this

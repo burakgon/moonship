@@ -8,6 +8,7 @@ mod cli;
 mod core;
 mod handoff;
 mod keeper;
+mod layout;
 mod link;
 mod runtime;
 mod sys;
@@ -31,6 +32,13 @@ fn main() -> ExitCode {
         },
         ["resize", id, cols, rows] => resize(id, cols, rows),
         ["status"] => status(),
+        ["layout"] => layout(),
+        ["join", id, target, side] => join(id, target, side),
+        ["tab", id] => tab(id, "0"),
+        ["tab", id, at] => tab(id, at),
+        ["move", id, at] => move_to(id, at),
+        ["pin", id] => pin(id, true),
+        ["unpin", id] => pin(id, false),
         ["render", id, path] => render(id, path, "dark"),
         ["render", id, path, "--theme", theme] => render(id, path, theme),
         ["app", id] => app_window(id, false),
@@ -68,6 +76,15 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship resize <id> <cols> <rows> give the Terminal a new size
        moonship status                   the Status of every Agent, one per line:
                                          id, status, what it waits for, app, message
+       moonship layout                   where every Terminal sits: a line for each
+                                         Sidebar row, tab <id> or split <parts>, then
+                                         the Pins, the unseen, the Helpers, the focus
+       moonship join <id> <target> left|right|up|down
+                                         make the Terminal a Pane beside another
+       moonship tab <id> [<position>]    make the Terminal a Tab, at a position of the
+                                         Sidebar counted from 1 or after its Split
+       moonship move <id> <position>     move the Terminal's Tab or Split
+       moonship pin <id>, unpin <id>     keep the Terminal at the top, or not
        moonship attach <id>              show the Terminal here and type into it;
                                          Ctrl-\\ detaches
        moonship render <id> <file.png> [--theme light|dark|oled]
@@ -126,6 +143,49 @@ fn status() -> Result<(), String> {
         Ok(Some(other)) => Err(failure(Ok(other))),
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn layout() -> Result<(), String> {
+    match cli::ask(&Request::Layout) {
+        Ok(Reply::Layout { bytes }) => {
+            print!("{}", layout::Layout::decode(&bytes).ok_or("the Core sent a layout this command cannot read")?);
+            Ok(())
+        }
+        other => Err(failure(other)),
+    }
+}
+
+fn terminal_id(id: &str) -> Result<u32, String> {
+    id.parse().map_err(|_| format!("not a terminal id: {id}"))
+}
+
+fn position(at: &str) -> Result<u32, String> {
+    at.parse().map_err(|_| format!("not a position: {at}"))
+}
+
+/// Asks for a change, which the Core answers with whether it made it.
+fn change(request: &Request) -> Result<(), String> {
+    match cli::ask(request) {
+        Ok(Reply::Done) => Ok(()),
+        other => Err(failure(other)),
+    }
+}
+
+fn join(id: &str, target: &str, side: &str) -> Result<(), String> {
+    let side = layout::Side::named(side).ok_or(format!("not a side: {side}"))?;
+    change(&Request::Join { id: terminal_id(id)?, target: terminal_id(target)?, side: layout::side_code(side) })
+}
+
+fn tab(id: &str, at: &str) -> Result<(), String> {
+    change(&Request::Tab { id: terminal_id(id)?, at: position(at)? })
+}
+
+fn move_to(id: &str, at: &str) -> Result<(), String> {
+    change(&Request::Move { id: terminal_id(id)?, at: position(at)? })
+}
+
+fn pin(id: &str, pinned: bool) -> Result<(), String> {
+    change(&Request::Pin { id: terminal_id(id)?, pinned })
 }
 
 fn resize(id: &str, cols: &str, rows: &str) -> Result<(), String> {

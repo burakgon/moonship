@@ -37,7 +37,9 @@ impl Moonship {
 
     fn command_from(&self, binary: &std::path::Path, args: &[&str]) -> Command {
         let mut command = Command::new(binary);
-        command.args(args).env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"));
+        // Run inside a Moonship Terminal, the suite must not open its
+        // Terminals as that Terminal's Helpers.
+        command.args(args).env("MOONSHIP_RUNTIME_DIR", self.dir.join("run")).env_remove("MOONSHIP_TERMINAL");
         command
     }
 
@@ -125,7 +127,7 @@ impl Moonship {
     }
 
     /// Waits until the Terminal's screen shows what `wanted` looks for.
-    fn wait_for_screen(&self, id: &str, wanted: impl Fn(&[&str]) -> bool) {
+    fn wait_for_screen(&self, id: &str, mut wanted: impl FnMut(&[&str]) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let screen = self.ok(&["read", id]);
@@ -1976,4 +1978,145 @@ fn measure() {
     std::thread::sleep(Duration::from_secs(2));
     let (_, drawing, _) = stats(&mut app);
     report("a frame, scrolling text", "µs", drawing);
+}
+
+#[test]
+fn every_terminal_opened_is_a_tab_at_the_end_of_the_sidebar() {
+    let ms = Moonship::new();
+    let ids: Vec<String> = (0..3).map(|_| ms.open(&["sleep", "60"])).collect();
+    assert_eq!(ms.ok(&["layout"]), format!("tab {}\ntab {}\ntab {}\n", ids[0], ids[1], ids[2]));
+}
+
+#[test]
+fn a_terminal_joins_another_as_a_pane_of_its_split() {
+    let ms = Moonship::new();
+    let [a, b, c, d]: [String; 4] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    // B on A's right: a Split in A's place, halves each.
+    ms.ok(&["join", &b, &a, "right"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{b}:1)\ntab {c}\ntab {d}\n"));
+    // D below B: B's half is halved.
+    ms.ok(&["join", &d, &b, "down"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,column({b}:1,{d}:1):1)\ntab {c}\n"));
+    // C on A's left, in the same row: A's half is halved.
+    ms.ok(&["join", &c, &a, "left"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({c}:1,{a}:1,column({b}:1,{d}:1):2)\n"));
+    // A Pane that moves leaves its space to those beside it; a Split of one
+    // is a Tab.
+    ms.ok(&["join", &b, &c, "up"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row(column({b}:1,{c}:1):1,{a}:1,{d}:2)\n"));
+    for args in [[&a, &a, "up"], [&a, "99", "up"], [&a, &b, "sideways"]] {
+        assert!(!ms.run(&["join", args[0], args[1], args[2]]).status.success(), "join {args:?}");
+    }
+}
+
+#[test]
+fn a_pane_becomes_a_tab_again() {
+    let ms = Moonship::new();
+    let [a, b, c, d]: [String; 4] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["join", &c, &a, "right"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{c}:1,{b}:2)\ntab {d}\n"));
+    // Without a position, right after the Split it leaves.
+    ms.ok(&["tab", &c]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{b}:2)\ntab {c}\ntab {d}\n"));
+    // At a position, counted from 1; the Split of one left is a Tab.
+    ms.ok(&["tab", &a, "4"]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {b}\ntab {c}\ntab {d}\ntab {a}\n"));
+    // A Tab made a Tab again moves.
+    ms.ok(&["tab", &a, "1"]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {b}\ntab {c}\ntab {d}\n"));
+    assert!(!ms.run(&["tab", "99"]).status.success());
+}
+
+#[test]
+fn a_tab_or_a_split_moves_in_the_sidebar() {
+    let ms = Moonship::new();
+    let [a, b, c, d]: [String; 4] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["join", &c, &b, "down"]);
+    // A Split moves whole, named by any of its Panes.
+    ms.ok(&["move", &c, "1"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split column({b}:1,{c}:1)\ntab {a}\ntab {d}\n"));
+    // Past the end is the end.
+    ms.ok(&["move", &a, "9"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split column({b}:1,{c}:1)\ntab {d}\ntab {a}\n"));
+    assert!(!ms.run(&["move", "99", "1"]).status.success());
+    assert!(!ms.run(&["move", &a, "first"]).status.success());
+}
+
+#[test]
+fn pinned_terminals_stay_at_the_top_of_the_sidebar() {
+    let ms = Moonship::new();
+    let [a, b, c, d]: [String; 4] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["join", &c, &b, "right"]);
+    ms.ok(&["pin", &d]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {d}\ntab {a}\nsplit row({b}:1,{c}:1)\npinned {d}\n"));
+    // A pinned Pane keeps its whole Split on top.
+    ms.ok(&["pin", &c]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({b}:1,{c}:1)\ntab {d}\ntab {a}\npinned {c} {d}\n"));
+    // Unpinned, a row goes back to its place.
+    ms.ok(&["unpin", &d]);
+    ms.ok(&["unpin", &c]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\nsplit row({b}:1,{c}:1)\ntab {d}\n"));
+    assert!(!ms.run(&["pin", "99"]).status.success());
+}
+
+#[test]
+fn a_terminal_an_agent_opens_is_a_pane_of_its_split() {
+    let ms = Moonship::new();
+    let other = ms.open(&["sleep", "60"]);
+    // The Agent opens a Terminal for each line it reads, as an Agent opens
+    // one for a dev server, and prints its id.
+    let bin = env!("CARGO_BIN_EXE_moonship");
+    let script = format!(r"printf '\033]7501;state=working:app=test-agent\033\\'; while read x; do '{bin}' open -- sleep 60; done");
+    let agent = ms.open(&["sh", "-c", &script]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.ok(&["status"]).is_empty() {
+        assert!(Instant::now() < deadline, "the Agent never reported");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut opened = 0;
+    let mut open_helper = || {
+        ms.ok(&["write", &agent, "\r"]);
+        opened += 1;
+        let mut ids = Vec::new();
+        ms.wait_for_screen(&agent, |rows| {
+            ids = rows.iter().map(|row| row.trim()).filter(|row| row.parse::<u32>().is_ok()).map(str::to_owned).collect();
+            ids.len() == opened
+        });
+        ids.pop().unwrap()
+    };
+    // The first beside the Agent, on its right in a Terminal this wide.
+    let first = open_helper();
+    assert_eq!(ms.ok(&["layout"]), format!("tab {other}\nsplit row({agent}:1,{first}:1)\nhelper {first} {agent}\n"));
+    // The next beside the latest, below it in a Terminal this narrow.
+    ms.ok(&["resize", &first, "40", "40"]);
+    let second = open_helper();
+    assert_eq!(
+        ms.ok(&["layout"]),
+        format!("tab {other}\nsplit row({agent}:1,column({first}:1,{second}:1):1)\nhelper {first} {agent}\nhelper {second} {agent}\n")
+    );
+    // A program that is no Agent opens Tabs, and so does one that names a
+    // Terminal there is not.
+    let helpers = format!("helper {first} {agent}\nhelper {second} {agent}\n");
+    for opener in [other.as_str(), "99", "not a number"] {
+        let out = ms.command(&["open", "--", "sleep", "60"]).env("MOONSHIP_TERMINAL", opener).output().unwrap();
+        let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+        assert!(ms.ok(&["layout"]).replace(&helpers, "").ends_with(&format!("tab {id}\n")), "opened from {opener}");
+    }
+}
+
+#[test]
+fn a_split_keeps_every_share_when_a_pane_leaves_it() {
+    let ms = Moonship::new();
+    let [a, b, c, d, e, f]: [String; 6] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["join", &e, &a, "left"]);
+    ms.ok(&["join", &d, &b, "down"]);
+    ms.ok(&["join", &c, &b, "right"]);
+    ms.ok(&["join", &f, &c, "right"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({e}:1,{a}:1,column(row({b}:2,{c}:1,{f}:1):1,{d}:1):2)\n"));
+    // Without D, B, C and F are a row inside a row: one row, each keeping
+    // its width, E and A a quarter each, B another, C and F an eighth.
+    ms.ok(&["tab", &d]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({e}:2,{a}:2,{b}:2,{c}:1,{f}:1)\ntab {d}\n"));
 }
