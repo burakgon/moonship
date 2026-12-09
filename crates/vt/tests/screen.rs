@@ -477,3 +477,65 @@ fn a_bell_is_an_event() {
     assert_eq!(s.take_events(), [vt::Event::Bell]);
     assert_eq!(s.rows(), ["ab"]);
 }
+
+#[test]
+fn resizing_keeps_the_rows_around_the_cursor_and_moves_history_in_and_out() {
+    use vt::Cursor;
+    // (cols, rows, bytes, new cols, new rows) -> rows, history, cursor
+    type Case = ((u16, u16, &'static [u8], u16, u16), &'static [&'static str], &'static [&'static str], (usize, usize));
+    let cases: [Case; 6] = [
+        // Wider: a pending wrap becomes an ordinary column.
+        ((5, 2, b"abcde", 8, 2), &["abcdef", ""], &[], (0, 6)),
+        // Narrower: rows are cut, the cursor comes back inside.
+        ((8, 2, b"abcdefg", 5, 2), &["abcdf", ""], &[], (0, 4)),
+        // Shorter: blank rows below the cursor go first...
+        ((5, 4, b"a\r\nb", 5, 2), &["a", "bf"], &[], (1, 2)),
+        // ...then rows above it, into history.
+        ((5, 3, b"a\r\nb\r\nc", 5, 2), &["b", "cf"], &["a"], (1, 2)),
+        // Taller: history comes back above.
+        ((5, 2, b"a\r\nb\r\nc", 5, 3), &["a", "b", "cf"], &[], (2, 2)),
+        ((5, 2, b"a", 5, 3), &["af", "", ""], &[], (0, 2)),
+    ];
+    for ((cols, rows, bytes, new_cols, new_rows), expected, history, (row, col)) in cases {
+        let mut s = screen(cols, rows, bytes);
+        s.resize(new_cols, new_rows);
+        s.feed(b"f");
+        let input = String::from_utf8_lossy(bytes);
+        assert_eq!((s.size(), s.rows(), s.history()), ((new_cols, new_rows), expected.map_to_vec(), history.map_to_vec()), "{input:?}");
+        assert_eq!(s.cursor(), Cursor { row, col }, "{input:?}");
+    }
+    // The scroll region goes back to the whole screen.
+    let mut s = screen(5, 3, b"1\r\n2\r\n3\x1b[1;2r");
+    s.resize(6, 3);
+    s.feed(b"\x1b[3;1H\n4");
+    assert_eq!(s.rows(), ["2", "3", "4"]);
+}
+
+trait ToStrings {
+    fn map_to_vec(&self) -> Vec<String>;
+}
+
+impl ToStrings for [&str] {
+    fn map_to_vec(&self) -> Vec<String> {
+        self.iter().map(|s| s.to_string()).collect()
+    }
+}
+
+#[test]
+fn a_snapshot_taken_after_a_resize_continues_exactly_like_the_original() {
+    for &(cols, rows, bytes) in CORPUS {
+        for split in 0..=bytes.len() {
+            let (before, after) = bytes.split_at(split);
+            let mut original = Screen::new(cols, rows);
+            original.feed(before);
+            original.resize(cols + 3, rows.saturating_sub(1).max(1));
+            let (new_cols, new_rows) = original.size();
+            let mut rebuilt = Screen::new(new_cols, new_rows);
+            rebuilt.feed(&original.snapshot());
+            original.feed(after);
+            rebuilt.feed(after);
+            let input = String::from_utf8_lossy(bytes);
+            assert_eq!(observe(&rebuilt), observe(&original), "{input:?} cut after {split} bytes");
+        }
+    }
+}

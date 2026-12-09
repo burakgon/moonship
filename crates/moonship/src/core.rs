@@ -288,6 +288,17 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Write { id, .. } => Reply::Failed { reason: format!("no terminal {id}") },
+            Request::Resize { id, cols, rows } => match self.terminals.get_mut(&id) {
+                Some(t) => {
+                    t.screen.resize(cols, rows);
+                    (t.cols, t.rows) = t.screen.size();
+                    t.checkpointed = t.received;
+                    let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, t.screen.snapshot());
+                    self.to_keeper(&ToKeeper::Resize { id, cols, rows, upto, screen });
+                    Reply::Done
+                }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
             Request::Shutdown => {
                 self.stopping = true;
                 Reply::Done

@@ -26,6 +26,8 @@ pub enum Request {
     Watch { id: u32 },
     /// The way the Terminal's program exits, once it has.
     Wait { id: u32 },
+    /// A new size for a Terminal, in columns and rows.
+    Resize { id: u32, cols: u16, rows: u16 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -53,6 +55,7 @@ impl Request {
             Request::Handoff => w.tag(5),
             Request::Watch { id } => w.tag(6).u32(*id),
             Request::Wait { id } => w.tag(7).u32(*id),
+            Request::Resize { id, cols, rows } => w.tag(8).u32(*id).u32(u32::from(*cols) << 16 | u32::from(*rows)),
         };
         w.finish()
     }
@@ -67,6 +70,10 @@ impl Request {
             5 => Request::Handoff,
             6 => Request::Watch { id: r.u32()? },
             7 => Request::Wait { id: r.u32()? },
+            8 => {
+                let (id, size) = (r.u32()?, r.u32()?);
+                Request::Resize { id, cols: (size >> 16) as u16, rows: size as u16 }
+            }
             _ => return None,
         };
         r.end(request)

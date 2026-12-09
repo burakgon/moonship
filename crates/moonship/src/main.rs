@@ -27,6 +27,7 @@ fn main() -> ExitCode {
             Ok(code) => return ExitCode::from(code),
             Err(message) => Err(message),
         },
+        ["resize", id, cols, rows] => resize(id, cols, rows),
         ["handoff"] => handoff(),
         ["shutdown"] => shutdown(),
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
@@ -53,6 +54,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          from now on, until it is done
        moonship wait <id>                wait for the Terminal's program to exit, and
                                          exit the same way
+       moonship resize <id> <cols> <rows> give the Terminal a new size
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core
@@ -78,6 +80,15 @@ fn read(id: &str, history: bool) -> Result<(), String> {
 fn write(id: &str, text: &str) -> Result<(), String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
     match cli::ask(&Request::Write { id, bytes: text.as_bytes().to_vec() }) {
+        Ok(Reply::Done) => Ok(()),
+        other => Err(failure(other)),
+    }
+}
+
+fn resize(id: &str, cols: &str, rows: &str) -> Result<(), String> {
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    let size = |n: &str| n.parse::<u16>().ok().filter(|&n| n > 0).ok_or(format!("not a size: {n}"));
+    match cli::ask(&Request::Resize { id, cols: size(cols)?, rows: size(rows)? }) {
         Ok(Reply::Done) => Ok(()),
         other => Err(failure(other)),
     }

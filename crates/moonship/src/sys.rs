@@ -289,8 +289,7 @@ pub fn spawn_in_pty(
         .write(true)
         .custom_flags(O_NOCTTY)
         .open(Path::new(OsStr::from_bytes(path.to_bytes())))?;
-    // SAFETY: TIOCSWINSZ reads one `struct winsize`.
-    check(unsafe { ioctl(slave.as_raw_fd(), TIOCSWINSZ, &size as *const Winsize) })?;
+    set_size(slave.as_raw_fd(), &size)?;
 
     // Everything the child needs is prepared here: after `fork` it may only
     // make async-signal-safe calls, so it must not allocate.
@@ -342,4 +341,10 @@ unsafe fn run_child(
         write(2, msg.as_ptr().cast(), msg.len());
         _exit(127)
     }
+}
+
+/// Sets a terminal's size; its foreground process group gets SIGWINCH.
+pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
+    // SAFETY: TIOCSWINSZ reads one `struct winsize`.
+    check(unsafe { ioctl(fd, TIOCSWINSZ, size as *const Winsize) }).map(drop)
 }

@@ -56,6 +56,56 @@ impl Screen {
         }
     }
 
+    /// Gives the screen a new size, as when its window is resized. Rows are
+    /// cut or extended; rows leave for history from the top when the screen
+    /// gets shorter, after blank rows below the cursor, and come back from
+    /// history when it gets taller. The scroll region becomes the whole
+    /// screen again, as in xterm.
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        let g = &mut self.grid;
+        let (cols, rows) = (usize::from(cols.max(1)), usize::from(rows.max(1)));
+        let old_cols = g.cols();
+        if (cols, rows) == (old_cols, g.cells.len()) {
+            return;
+        }
+        if cols != old_cols {
+            for row in g.cells.iter_mut().chain(g.history.iter_mut()) {
+                row.resize(cols, Cell::BLANK);
+            }
+            g.tabs = (0..cols).map(|col| g.tabs.get(col).copied().unwrap_or(col % 8 == 0)).collect();
+            if g.col >= cols {
+                g.col = cols - 1;
+            }
+        }
+        // A resize comes between the character and any REP after it.
+        g.last = None;
+        while g.cells.len() > rows && g.row + 1 < g.cells.len() && g.cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
+            g.cells.pop();
+        }
+        while g.cells.len() > rows {
+            let gone = g.cells.remove(0);
+            if g.history.len() == HISTORY_ROWS {
+                g.history.pop_front();
+            }
+            g.history.push_back(gone);
+            g.row = g.row.saturating_sub(1);
+        }
+        while g.cells.len() < rows {
+            match g.history.pop_back() {
+                Some(row) => {
+                    g.cells.insert(0, row);
+                    g.row += 1;
+                }
+                None => g.cells.push(vec![Cell::BLANK; cols]),
+            }
+        }
+        (g.top, g.bottom) = (0, rows - 1);
+        if let Some(saved) = &mut g.saved {
+            saved.row = saved.row.min(rows - 1);
+            saved.col = saved.col.min(cols);
+        }
+    }
+
     /// The text of each visible row, without trailing blanks.
     pub fn rows(&self) -> Vec<String> {
         self.grid.cells.iter().map(|r| text(r)).collect()

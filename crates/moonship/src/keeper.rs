@@ -390,6 +390,24 @@ impl Keeper {
                     }
                 }
             }
+            ToKeeper::Resize { id, cols, rows, upto, screen } => {
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    (t.cols, t.rows) = (cols, rows);
+                    if !t.ended {
+                        // The kernel tells the program's foreground process group.
+                        let size = sys::Winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+                        if let Err(e) = sys::set_size(t.master.as_raw_fd(), &size) {
+                            eprintln!("moonship keeper: cannot resize terminal {id}: {e}");
+                        }
+                    }
+                    if let Some(covered) = upto.checked_sub(t.upto).filter(|&n| n as usize <= t.since.len()) {
+                        t.since.drain(..covered as usize);
+                        t.upto = upto;
+                        t.checkpoint = screen;
+                        self.refresh(id);
+                    }
+                }
+            }
             ToKeeper::Pause { id } => self.set_paused(id, true),
             ToKeeper::Resume { id } => self.set_paused(id, false),
             ToKeeper::Shutdown => self.stopping = true,

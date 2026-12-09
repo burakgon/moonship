@@ -592,3 +592,27 @@ fn a_query_is_answered_once_even_when_the_core_crashes_after_answering() {
     let screen = ms.ok(&["read", &id]);
     assert!(screen.lines().any(|row| row == "next:1"), "the program read more than was typed:\n{screen}");
 }
+
+#[test]
+fn a_resized_terminal_tells_its_program_and_keeps_its_size_through_a_crash_and_a_handoff() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty size; while read line; do stty size; done"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"24 80"));
+    ms.ok(&["resize", &id, "100", "30"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"30 100"));
+    let screen = ms.ok(&["read", &id]);
+    assert_eq!(screen.lines().count(), 30, "the screen has the new size:\n{screen}");
+
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    ms.wait_for_screen(&id, |rows| rows.contains(&"30 100"));
+    assert_eq!(ms.ok(&["read", &id]), screen, "rebuilt at the new size");
+
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["read", &id]), screen, "handed over at the new size");
+    ms.ok(&["resize", &id, "90", "20"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"20 90"));
+}

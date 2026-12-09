@@ -26,6 +26,11 @@ pub enum ToKeeper {
     /// Hand over to the binary now installed. The Core has checked that it
     /// can follow, and does once the Keeper has.
     Handoff,
+    /// A new size, with the Core's screen at that size as of output offset
+    /// `upto`: one message, so that the Keeper never holds a size and a
+    /// checkpoint that disagree, and the output after `upto` is replayed at
+    /// the size it was drawn at.
+    Resize { id: u32, cols: u16, rows: u16, upto: u64, screen: Vec<u8> },
 }
 
 /// A Terminal as the Keeper holds it, sent to every Core that starts.
@@ -76,6 +81,7 @@ impl ToKeeper {
             ToKeeper::Resume { id } => w.tag(5).u32(*id),
             ToKeeper::Shutdown => w.tag(6),
             ToKeeper::Handoff => w.tag(7),
+            ToKeeper::Resize { id, cols, rows, upto, screen } => w.tag(8).u32(*id).u32(size(*cols, *rows)).u64(*upto).bytes(screen),
         };
         w.finish()
     }
@@ -94,6 +100,10 @@ impl ToKeeper {
             5 => ToKeeper::Resume { id: r.u32()? },
             6 => ToKeeper::Shutdown,
             7 => ToKeeper::Handoff,
+            8 => {
+                let (id, (cols, rows)) = (r.u32()?, unsize(r.u32()?));
+                ToKeeper::Resize { id, cols, rows, upto: r.u64()?, screen: r.bytes()?.to_vec() }
+            }
             _ => return None,
         };
         r.end(m)
