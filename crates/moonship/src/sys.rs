@@ -55,6 +55,7 @@ pub const EV_ONESHOT: u16 = 0x10;
 pub const NOTE_EXIT: u32 = 0x8000_0000;
 pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 
+pub const ESRCH: c_int = 3;
 pub const SIGHUP: c_int = 1;
 pub const SIGCONT: c_int = 19;
 
@@ -68,7 +69,6 @@ const F_SETFL: c_int = 4;
 const FD_CLOEXEC: c_int = 1;
 const TIOCSWINSZ: c_ulong = 0x8008_7467;
 const TIOCSCTTY: c_ulong = 0x2000_7461;
-const WNOHANG: c_int = 1;
 const SIG_DFL: usize = 0;
 const SIG_SETMASK: c_int = 3;
 const LOCK_EX: c_int = 2;
@@ -141,12 +141,23 @@ pub fn signal_group(group: Pid, sig: c_int) -> io::Result<()> {
     check(unsafe { kill(-group, sig) }).map(drop)
 }
 
-/// Collects the exit status of a child that has exited, if it has.
-pub fn reap(pid: Pid) -> Option<c_int> {
+/// Waits for a child that is exiting or has exited, and returns its wait
+/// status; `None` if it was collected already. Only for a child known to be
+/// on its way out, which takes microseconds: a live one would block it
+/// until it exits.
+pub fn collect(pid: Pid) -> Option<c_int> {
     let mut status = 0;
-    // SAFETY: `status` is a valid place for waitpid to write.
-    let r = unsafe { waitpid(pid, &mut status, WNOHANG) };
-    (r == pid).then_some(status)
+    loop {
+        // SAFETY: `status` is a valid place for waitpid to write.
+        let r = unsafe { waitpid(pid, &mut status, 0) };
+        if r == pid {
+            return Some(status);
+        }
+        if r == -1 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return None;
+    }
 }
 
 /// Closes every descriptor above 2 this process inherited. A daemon must not

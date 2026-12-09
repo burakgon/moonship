@@ -277,3 +277,51 @@ fn waiting_for_a_terminal_returns_its_programs_exit_code() {
     let id = ms.open(&["sh", "-c", "sleep 0.2; exit 42"]);
     assert_eq!(ms.run(&["wait", &id]).status.code(), Some(42));
 }
+
+#[test]
+fn a_program_that_cannot_start_always_reports_exit_code_127() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::new();
+    // Executable, but no format the kernel runs: exec fails at once, so the
+    // program is gone within microseconds of starting.
+    let garbage = ms.dir.join("garbage");
+    std::fs::write(&garbage, [0u8; 64]).unwrap();
+    std::fs::set_permissions(&garbage, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for _ in 0..200 {
+        let id = ms.open(&[garbage.to_str().unwrap()]);
+        let mut wait = ms.command(&["wait", &id]).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = wait.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                wait.kill().unwrap();
+                panic!("the exit of terminal {id} was never reported");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(status.code(), Some(127), "terminal {id}");
+    }
+}
+
+#[test]
+fn programs_that_exit_leave_no_zombies_behind() {
+    let ms = Moonship::new();
+    let ids: Vec<String> = (0..20).map(|_| ms.open(&["true"])).collect();
+    for id in &ids {
+        assert_eq!(ms.run(&["wait", id]).status.code(), Some(0));
+    }
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let ps = Command::new("ps").args(["-A", "-o", "ppid=,stat=,pid="]).output().unwrap();
+    let zombies: Vec<String> = String::from_utf8(ps.stdout)
+        .unwrap()
+        .lines()
+        .filter(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields.len() == 3 && fields[0] == keeper.trim() && fields[1].starts_with('Z')
+        })
+        .map(str::to_owned)
+        .collect();
+    assert!(zombies.is_empty(), "the Keeper never collected: {zombies:?}");
+}

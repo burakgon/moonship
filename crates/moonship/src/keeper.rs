@@ -146,7 +146,13 @@ impl Keeper {
     fn handle(&mut self, ev: &Kevent) {
         let fd = ev.ident as RawFd;
         match ev.filter {
-            sys::EVFILT_PROC => self.exited(ev.ident as Pid, ev.data as i32),
+            sys::EVFILT_PROC => {
+                let pid = ev.ident as Pid;
+                // Whoever collects a child handles its exit, exactly once.
+                if let Some(status) = sys::collect(pid) {
+                    self.exited(pid, status);
+                }
+            }
             sys::EVFILT_TIMER if ev.ident == RESTART => self.start_core(),
             sys::EVFILT_READ => match self.sources.get(&fd).copied() {
                 Some(Source::Core) => self.read_core(),
@@ -188,7 +194,6 @@ impl Keeper {
         drop(theirs);
         let pid = spawned?.id() as Pid;
         ours.set_nonblocking(true)?;
-        self.kq.change(pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS)?;
         let fd = ours.as_raw_fd();
         self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         self.sources.insert(fd, Source::Core);
@@ -196,7 +201,23 @@ impl Keeper {
         let hello = ToCore::Hello { next_id: self.next_id, terminals: self.held() };
         self.to_core(&hello);
         self.refresh_all();
+        self.watch_exit(pid);
         Ok(())
+    }
+
+    /// Watches a child until it exits. One already on its way out cannot be
+    /// watched (ESRCH) and often cannot be collected yet either (measured:
+    /// every time, 36 of 36), so it is waited for: it is gone in microseconds.
+    fn watch_exit(&mut self, pid: Pid) {
+        match self.kq.change(pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS) {
+            Ok(()) => {}
+            Err(e) if e.raw_os_error() == Some(sys::ESRCH) => {
+                if let Some(status) = sys::collect(pid) {
+                    self.exited(pid, status);
+                }
+            }
+            Err(e) => eprintln!("moonship keeper: cannot watch process {pid} for its exit: {e}"),
+        }
     }
 
     fn held(&self) -> Vec<Held> {
@@ -317,11 +338,13 @@ impl Keeper {
     fn obey(&mut self, message: ToKeeper) {
         match message {
             ToKeeper::Open { id, program, argv, env, cwd, cols, rows } => {
-                let reply = match self.open(id, &program, &argv, &env, &cwd, cols, rows) {
-                    Ok(pid) => ToCore::Opened { id, pid },
-                    Err(e) => ToCore::OpenFailed { id, reason: e.to_string() },
-                };
-                self.to_core(&reply);
+                match self.open(id, &program, &argv, &env, &cwd, cols, rows) {
+                    Ok(pid) => {
+                        self.to_core(&ToCore::Opened { id, pid });
+                        self.watch_exit(pid);
+                    }
+                    Err(e) => self.to_core(&ToCore::OpenFailed { id, reason: e.to_string() }),
+                }
             }
             ToKeeper::Input { id, bytes } => {
                 if let Some(t) = self.terminals.get_mut(&id) {
@@ -364,7 +387,6 @@ impl Keeper {
         let spawned = sys::spawn_in_pty(&program, &argv, &envp, Some(&cwd), size)?;
         let fd = spawned.master.as_raw_fd();
         sys::set_nonblocking(fd)?;
-        self.kq.change(spawned.pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS)?;
         self.sources.insert(fd, Source::Terminal(id));
         self.by_pid.insert(spawned.pid, id);
         self.next_id = self.next_id.max(id + 1);
@@ -474,7 +496,6 @@ impl Keeper {
     }
 
     fn exited(&mut self, pid: Pid, status: i32) {
-        sys::reap(pid);
         if self.core.as_ref().is_some_and(|c| c.pid == pid) {
             return self.core_died();
         }
