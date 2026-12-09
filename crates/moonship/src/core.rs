@@ -1,16 +1,18 @@
-//! The Core: runs every Terminal, keeps its screen, and serves the `moonship`
-//! command over a Unix socket. One thread, one kernel event queue.
+//! The Core: keeps every Terminal's screen and serves the `moonship` command
+//! over a Unix socket. The Keeper holds the Terminals themselves, so a Core
+//! can die, or hand off to its next version, without any program noticing
+//! (ADR-0005). One thread, one kernel event queue.
 
 use crate::handoff::{ClientState, State, TerminalState};
+use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
+use crate::link::{Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Reply, Request};
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -21,51 +23,94 @@ use std::time::{Duration, Instant};
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
 
-/// A watcher owed more than this stops the Core reading its Terminal, so the
-/// program waits instead of anything being dropped. Reading resumes once
-/// every watcher is owed less than `RESUME_BELOW`.
+/// A watcher owed more than this pauses its Terminal, so the program waits
+/// instead of anything being dropped. The Terminal resumes once every
+/// watcher is owed less than `RESUME_BELOW`.
 const PAUSE_ABOVE: usize = 1 << 20;
 const RESUME_BELOW: usize = 256 << 10;
 
+/// How much output a Terminal receives between checkpoints. A Core that
+/// dies replays at most about this much per Terminal.
+const CHECKPOINT_EVERY: u64 = 1 << 20;
+
 /// The variable through which a Core finds the state its previous version
 /// handed down.
-const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
+pub const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
 
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
     let core = match std::env::var(HANDOFF_VAR) {
-        Ok(fd) => {
-            let fd = fd.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad handoff fd"))?;
-            Core::restore(runtime, fd)?
-        }
-        Err(_) => match Core::start(runtime)? {
-            Some(core) => core,
-            None => return Ok(()), // another Core already serves this runtime directory
-        },
+        Ok(fd) => Core::restore(runtime, parse_fd(&fd)?)?,
+        Err(_) => Core::start(runtime)?,
     };
     core.serve()
 }
 
+fn parse_fd(value: &str) -> io::Result<RawFd> {
+    value.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("not a descriptor: {value}")))
+}
+
+fn inherited(var: &str) -> io::Result<OwnedFd> {
+    let value = std::env::var(var).map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("{var} is not set")))?;
+    adopt(parse_fd(&value)?)
+}
+
 struct Terminal {
     pid: Pid,
-    master: File,
     cols: u16,
     rows: u16,
     screen: vt::Screen,
-    /// Input the program has not taken yet.
-    input: Vec<u8>,
+    received: u64,
+    checkpointed: u64,
     exit_status: Option<i32>,
     watchers: Vec<RawFd>,
-    /// Reading stopped until its watchers catch up.
+    /// The Keeper was asked to stop reading it until its watchers catch up.
     paused: bool,
-    /// Its program and every process it started have closed the terminal.
+    /// No process holds it open any more.
     ended: bool,
 }
 
-struct Client {
+/// A socket with what is half read and what is still owed.
+struct Peer {
     stream: UnixStream,
     inbox: Vec<u8>,
     outbox: Vec<u8>,
+}
+
+impl Peer {
+    fn new(stream: UnixStream) -> Self {
+        Peer { stream, inbox: Vec::new(), outbox: Vec::new() }
+    }
+
+    /// Reads all that is available; `false` once the other side has gone.
+    fn receive(&mut self) -> bool {
+        let mut buf = [0; 64 << 10];
+        loop {
+            match self.stream.read(&mut buf) {
+                Ok(0) => return false,
+                Ok(n) => self.inbox.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return true,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    /// Writes what is owed as far as the socket takes it now: `Ok(true)` if
+    /// something is left, `Err` if the other side has gone.
+    fn send(&mut self) -> io::Result<bool> {
+        while !self.outbox.is_empty() {
+            match self.stream.write(&self.outbox) {
+                Ok(n) => {
+                    self.outbox.drain(..n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(true),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// What a watched file descriptor belongs to.
@@ -73,7 +118,7 @@ struct Client {
 enum Source {
     Listener,
     Client,
-    Terminal(u32),
+    Keeper,
 }
 
 struct Core {
@@ -81,55 +126,54 @@ struct Core {
     /// The path this Core was started from. A Handoff executes whatever
     /// binary is at this path at that moment.
     exe: PathBuf,
-    lock: File,
     kq: Kqueue,
     listener: UnixListener,
+    keeper: Peer,
     sources: HashMap<RawFd, Source>,
-    clients: HashMap<RawFd, Client>,
+    clients: HashMap<RawFd, Peer>,
     terminals: BTreeMap<u32, Terminal>,
-    by_pid: HashMap<Pid, u32>,
     next_id: u32,
     stopping: bool,
 }
 
 impl Core {
-    fn start(runtime: Runtime) -> io::Result<Option<Self>> {
-        std::fs::create_dir_all(&runtime.dir)?;
-        std::fs::set_permissions(&runtime.dir, std::fs::Permissions::from_mode(0o700))?;
-        let lock = File::options().create(true).truncate(false).write(true).open(runtime.lock())?;
-        if !sys::try_lock(&lock)? {
-            return Ok(None);
-        }
-        // Holding the lock, any socket left behind belongs to a dead Core.
-        match std::fs::remove_file(runtime.socket()) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        let listener = UnixListener::bind(runtime.socket())?;
-        listener.set_nonblocking(true)?;
+    /// Starts a Core under its Keeper, rebuilding every screen from what the
+    /// Keeper holds before serving anyone, so that no client ever finds a
+    /// Terminal missing.
+    fn start(runtime: Runtime) -> io::Result<Self> {
+        let mut keeper = UnixStream::from(inherited(KEEPER_FD_VAR)?);
+        let listener = UnixListener::from(inherited(LISTENER_FD_VAR)?);
+        let hello = ToCore::decode(&wire::receive(&mut keeper)?);
+        let Some(ToCore::Hello { next_id, terminals }) = hello else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the Keeper did not say hello"));
+        };
+        keeper.set_nonblocking(true)?;
         std::fs::write(runtime.pid_file(), std::process::id().to_string())?;
-        let mut core = Core::new(runtime, lock, listener, 1)?;
-        let fd = core.listener.as_raw_fd();
-        core.watch_read(fd, Source::Listener)?;
-        Ok(Some(core))
+        let mut core = Core::new(runtime, listener, Peer::new(keeper), next_id)?;
+        for held in terminals {
+            core.terminals.insert(held.id, rebuild(held));
+        }
+        Ok(core)
     }
 
-    fn new(runtime: Runtime, lock: File, listener: UnixListener, next_id: u32) -> io::Result<Self> {
+    fn new(runtime: Runtime, listener: UnixListener, keeper: Peer, next_id: u32) -> io::Result<Self> {
         let exe = std::env::current_exe()?;
         let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
-        Ok(Core {
+        let mut core = Core {
             runtime,
             exe,
-            lock,
             kq: Kqueue::new()?,
             listener,
+            keeper,
             sources: HashMap::new(),
             clients: HashMap::new(),
             terminals: BTreeMap::new(),
-            by_pid: HashMap::new(),
             next_id,
             stopping: false,
-        })
+        };
+        core.watch(core.listener.as_raw_fd(), Source::Listener)?;
+        core.watch(core.keeper.stream.as_raw_fd(), Source::Keeper)?;
+        Ok(core)
     }
 
     fn serve(mut self) -> io::Result<()> {
@@ -145,33 +189,22 @@ impl Core {
     }
 
     fn handle(&mut self, ev: &Kevent) -> io::Result<()> {
-        match ev.filter {
-            sys::EVFILT_PROC => self.exited(ev.ident as Pid, ev.data as i32),
-            sys::EVFILT_READ => match self.sources.get(&(ev.ident as RawFd)).copied() {
-                Some(Source::Listener) => self.accept()?,
-                Some(Source::Client) => self.read_client(ev.ident as RawFd),
-                Some(Source::Terminal(id)) => self.read_terminal(id),
-                None => {}
-            },
-            sys::EVFILT_WRITE => match self.sources.get(&(ev.ident as RawFd)).copied() {
-                Some(Source::Client) => self.flush(ev.ident as RawFd),
-                Some(Source::Terminal(id)) => self.flush_input(id),
-                _ => {}
-            },
+        let fd = ev.ident as RawFd;
+        match (ev.filter, self.sources.get(&fd).copied()) {
+            (sys::EVFILT_READ, Some(Source::Listener)) => self.accept()?,
+            (sys::EVFILT_READ, Some(Source::Client)) => self.read_client(fd),
+            (sys::EVFILT_READ, Some(Source::Keeper)) => self.read_keeper(),
+            (sys::EVFILT_WRITE, Some(Source::Client)) => self.flush(fd),
+            (sys::EVFILT_WRITE, Some(Source::Keeper)) => self.flush_keeper(),
             _ => {}
         }
         Ok(())
     }
 
-    fn watch_read(&mut self, fd: RawFd, source: Source) -> io::Result<()> {
+    fn watch(&mut self, fd: RawFd, source: Source) -> io::Result<()> {
         self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         self.sources.insert(fd, source);
         Ok(())
-    }
-
-    fn unwatch_read(&mut self, fd: RawFd) {
-        let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
-        self.sources.remove(&fd);
     }
 
     fn accept(&mut self) -> io::Result<()> {
@@ -180,8 +213,8 @@ impl Core {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(true)?;
                     let fd = stream.as_raw_fd();
-                    self.watch_read(fd, Source::Client)?;
-                    self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new() });
+                    self.watch(fd, Source::Client)?;
+                    self.clients.insert(fd, Peer::new(stream));
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
@@ -192,23 +225,7 @@ impl Core {
 
     fn read_client(&mut self, fd: RawFd) {
         let Some(client) = self.clients.get_mut(&fd) else { return };
-        let mut open = true;
-        let mut buf = [0; 16 << 10];
-        loop {
-            match client.stream.read(&mut buf) {
-                Ok(0) => {
-                    open = false;
-                    break;
-                }
-                Ok(n) => client.inbox.extend_from_slice(&buf[..n]),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => {
-                    open = false;
-                    break;
-                }
-            }
-        }
+        let open = client.receive();
         self.serve_inbox(fd);
         if !open {
             self.drop_client(fd);
@@ -244,14 +261,10 @@ impl Core {
                 Some(t) => Reply::Screen { rows: t.screen.rows() },
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
-            Request::Write { id, bytes } => match self.terminals.get_mut(&id) {
-                Some(t) => {
-                    t.input.extend_from_slice(&bytes);
-                    self.flush_input(id);
-                    Reply::Done
-                }
-                None => Reply::Failed { reason: format!("no terminal {id}") },
-            },
+            Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
+                self.to_keeper(&ToKeeper::Input { id, bytes });
+                Reply::Done
+            }
             Request::Watch { id } => match self.terminals.get_mut(&id) {
                 Some(t) if t.ended => Reply::Done,
                 Some(t) => {
@@ -260,6 +273,7 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            Request::Write { id, .. } => Reply::Failed { reason: format!("no terminal {id}") },
             Request::Shutdown => {
                 self.stopping = true;
                 Reply::Done
@@ -278,27 +292,23 @@ impl Core {
     /// Writes what a client is owed, as far as its socket takes it now.
     fn flush(&mut self, fd: RawFd) {
         let Some(client) = self.clients.get_mut(&fd) else { return };
-        while !client.outbox.is_empty() {
-            match client.stream.write(&client.outbox) {
-                Ok(n) => {
-                    client.outbox.drain(..n);
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+        match client.send() {
+            Ok(left) => {
+                if left {
                     let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
-                    break;
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => return self.drop_client(fd),
+                if client.outbox.len() < RESUME_BELOW {
+                    self.resume_drained();
+                }
             }
-        }
-        if client.outbox.len() < RESUME_BELOW {
-            self.resume_drained();
+            Err(_) => self.drop_client(fd),
         }
     }
 
     fn drop_client(&mut self, fd: RawFd) {
-        self.unwatch_read(fd);
+        let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
         let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_DELETE, 0);
+        self.sources.remove(&fd);
         self.clients.remove(&fd);
         for t in self.terminals.values_mut() {
             t.watchers.retain(|&w| w != fd);
@@ -310,7 +320,7 @@ impl Core {
         self.clients.get(&fd).map_or(0, |c| c.outbox.len())
     }
 
-    /// Resumes reading every paused Terminal whose watchers have caught up.
+    /// Resumes every paused Terminal whose watchers have caught up.
     fn resume_drained(&mut self) {
         let ready: Vec<u32> = self
             .terminals
@@ -321,9 +331,106 @@ impl Core {
         for id in ready {
             if let Some(t) = self.terminals.get_mut(&id) {
                 t.paused = false;
-                let fd = t.master.as_raw_fd();
-                let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
             }
+            self.to_keeper(&ToKeeper::Resume { id });
+        }
+    }
+
+    fn to_keeper(&mut self, message: &ToKeeper) {
+        self.keeper.outbox.extend_from_slice(&message.encode());
+        self.flush_keeper();
+    }
+
+    fn flush_keeper(&mut self) {
+        match self.keeper.send() {
+            Ok(true) => {
+                let fd = self.keeper.stream.as_raw_fd() as usize;
+                let _ = self.kq.change(fd, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
+            }
+            Ok(false) => {}
+            // Without its Keeper a Core has nothing left to serve.
+            Err(_) => self.stopping = true,
+        }
+    }
+
+    fn read_keeper(&mut self) {
+        if !self.keeper.receive() {
+            self.stopping = true; // the Keeper is gone, and every Terminal with it
+        }
+        loop {
+            match wire::take_frame(&mut self.keeper.inbox) {
+                Ok(Some(message)) => match ToCore::decode(&message) {
+                    Some(message) => self.heard(message),
+                    None => eprintln!("moonship core: ignored a malformed message from the Keeper"),
+                },
+                Ok(None) => return,
+                Err(()) => {
+                    eprintln!("moonship core: the Keeper sent an oversized frame");
+                    self.stopping = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn heard(&mut self, message: ToCore) {
+        match message {
+            ToCore::Output { id, bytes } => self.output(id, bytes),
+            ToCore::Ended { id } => self.output_ended(id),
+            ToCore::Exited { id, status } => {
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    t.exit_status = Some(status);
+                }
+            }
+            ToCore::Opened { id, pid } => {
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    t.pid = pid;
+                }
+            }
+            ToCore::OpenFailed { id, reason } => {
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    t.screen.feed(format!("moonship: {reason}\r\n").as_bytes());
+                }
+                self.output_ended(id);
+            }
+            ToCore::Hello { .. } => {}
+        }
+    }
+
+    fn output(&mut self, id: u32, bytes: Vec<u8>) {
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        t.screen.feed(&bytes);
+        t.received += bytes.len() as u64;
+        let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY).then(|| {
+            t.checkpointed = t.received;
+            ToKeeper::Checkpoint { id, upto: t.received, screen: t.screen.snapshot() }
+        });
+        let watchers = t.watchers.clone();
+        if !watchers.is_empty() {
+            let frame = Reply::Output { bytes }.encode();
+            for &fd in &watchers {
+                if let Some(client) = self.clients.get_mut(&fd) {
+                    client.outbox.extend_from_slice(&frame);
+                }
+                self.flush(fd);
+            }
+            let behind = watchers.iter().any(|&w| self.owed(w) > PAUSE_ABOVE);
+            if let Some(t) = self.terminals.get_mut(&id).filter(|t| behind && !t.paused) {
+                t.paused = true;
+                self.to_keeper(&ToKeeper::Pause { id });
+            }
+        }
+        if let Some(checkpoint) = checkpoint {
+            self.to_keeper(&checkpoint);
+        }
+    }
+
+    /// The Terminal will never carry output again: tell its watchers.
+    fn output_ended(&mut self, id: u32) {
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        t.ended = true;
+        for fd in std::mem::take(&mut t.watchers) {
+            self.send(fd, &Reply::Done);
         }
     }
 
@@ -333,27 +440,25 @@ impl Core {
         let path = argv.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
         })?;
-        let program = CString::new(path.as_os_str().as_bytes())?;
-        let argv = argv.iter().map(|a| CString::new(a.as_str())).collect::<Result<Vec<_>, _>>()?;
-        let envp = env.iter().map(|(k, v)| CString::new(format!("{k}={v}"))).collect::<Result<Vec<_>, _>>()?;
-        let cwd = CString::new(cwd)?;
-        let size = sys::Winsize { ws_row: ROWS, ws_col: COLS, ws_xpixel: 0, ws_ypixel: 0 };
-        let spawned = sys::spawn_in_pty(&program, &argv, &envp, Some(&cwd), size)?;
-
-        let fd = spawned.master.as_raw_fd();
-        sys::set_nonblocking(fd)?;
-        self.kq.change(spawned.pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS)?;
-        self.watch_read(fd, Source::Terminal(id))?;
-        self.by_pid.insert(spawned.pid, id);
+        let program = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is not UTF-8"))?;
+        self.to_keeper(&ToKeeper::Open {
+            id,
+            program: program.to_owned(),
+            argv: argv.to_vec(),
+            env: env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
+            cwd: cwd.to_owned(),
+            cols: COLS,
+            rows: ROWS,
+        });
         self.terminals.insert(
             id,
             Terminal {
-                pid: spawned.pid,
-                master: spawned.master,
+                pid: 0,
                 cols: COLS,
                 rows: ROWS,
                 screen: vt::Screen::new(COLS, ROWS),
-                input: Vec::new(),
+                received: 0,
+                checkpointed: 0,
                 exit_status: None,
                 watchers: Vec::new(),
                 paused: false,
@@ -362,91 +467,6 @@ impl Core {
         );
         self.next_id += 1;
         Ok(id)
-    }
-
-    fn read_terminal(&mut self, id: u32) {
-        let mut buf = [0; 64 << 10];
-        loop {
-            let Some(t) = self.terminals.get_mut(&id) else { return };
-            if t.paused || t.ended {
-                return;
-            }
-            match t.master.read(&mut buf) {
-                Ok(0) => return self.output_ended(id),
-                Ok(n) => {
-                    t.screen.feed(&buf[..n]);
-                    if t.watchers.is_empty() {
-                        continue;
-                    }
-                    let frame = Reply::Output { bytes: buf[..n].to_vec() }.encode();
-                    let watchers = t.watchers.clone();
-                    for &fd in &watchers {
-                        if let Some(client) = self.clients.get_mut(&fd) {
-                            client.outbox.extend_from_slice(&frame);
-                        }
-                        self.flush(fd);
-                    }
-                    if watchers.iter().any(|&w| self.owed(w) > PAUSE_ABOVE) {
-                        self.pause(id);
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                // EIO: every process has closed its side of the terminal.
-                Err(_) => return self.output_ended(id),
-            }
-        }
-    }
-
-    fn pause(&mut self, id: u32) {
-        if let Some(t) = self.terminals.get_mut(&id) {
-            t.paused = true;
-            let fd = t.master.as_raw_fd();
-            let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
-        }
-    }
-
-    /// The terminal will never carry output again: tell its watchers.
-    fn output_ended(&mut self, id: u32) {
-        let Some(t) = self.terminals.get_mut(&id) else { return };
-        t.ended = true;
-        let fd = t.master.as_raw_fd();
-        let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
-        for fd in std::mem::take(&mut t.watchers) {
-            self.send(fd, &Reply::Done);
-        }
-    }
-
-    /// Gives the program as much of its pending input as it takes now.
-    fn flush_input(&mut self, id: u32) {
-        let Some(t) = self.terminals.get_mut(&id) else { return };
-        while !t.input.is_empty() {
-            match t.master.write(&t.input) {
-                Ok(n) => {
-                    t.input.drain(..n);
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    let fd = t.master.as_raw_fd();
-                    let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
-                    return;
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                // The program is gone; what it never read goes with it.
-                Err(_) => {
-                    t.input.clear();
-                    return;
-                }
-            }
-        }
-    }
-
-    fn exited(&mut self, pid: Pid, status: i32) {
-        sys::reap(pid);
-        if let Some(id) = self.by_pid.remove(&pid) {
-            if let Some(t) = self.terminals.get_mut(&id) {
-                t.exit_status = Some(status);
-            }
-        }
     }
 
     /// Hands everything to the binary now at `self.exe`, in this same
@@ -479,7 +499,9 @@ impl Core {
         State {
             next_id: self.next_id,
             listener: self.listener.as_raw_fd(),
-            lock: self.lock.as_raw_fd(),
+            keeper: self.keeper.stream.as_raw_fd(),
+            keeper_inbox: self.keeper.inbox.clone(),
+            keeper_outbox: self.keeper.outbox.clone(),
             requester,
             terminals: self
                 .terminals
@@ -487,14 +509,14 @@ impl Core {
                 .map(|(&id, t)| TerminalState {
                     id,
                     pid: t.pid,
-                    master: t.master.as_raw_fd(),
                     cols: t.cols,
                     rows: t.rows,
                     exit_status: t.exit_status,
                     paused: t.paused,
                     ended: t.ended,
                     watchers: t.watchers.clone(),
-                    input: t.input.clone(),
+                    received: t.received,
+                    checkpointed: t.checkpointed,
                     screen: t.screen.snapshot(),
                 })
                 .collect(),
@@ -552,8 +574,7 @@ impl Core {
     }
 
     fn inherited_fds(&self, state: RawFd) -> Vec<RawFd> {
-        let mut fds = vec![state, self.listener.as_raw_fd(), self.lock.as_raw_fd()];
-        fds.extend(self.terminals.values().map(|t| t.master.as_raw_fd()));
+        let mut fds = vec![state, self.listener.as_raw_fd(), self.keeper.stream.as_raw_fd()];
         fds.extend(self.clients.keys());
         fds
     }
@@ -565,58 +586,39 @@ impl Core {
         File::from(sys::adopt(fd)?).read_to_end(&mut bytes)?;
         let state = State::decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-        let lock = File::from(adopt(state.lock)?);
         let listener = UnixListener::from(adopt(state.listener)?);
-        let mut core = Core::new(runtime, lock, listener, state.next_id)?;
-        let fd = core.listener.as_raw_fd();
-        core.watch_read(fd, Source::Listener)?;
-
+        let mut keeper = Peer::new(UnixStream::from(adopt(state.keeper)?));
+        keeper.inbox = state.keeper_inbox;
+        keeper.outbox = state.keeper_outbox;
+        let mut core = Core::new(runtime, listener, keeper, state.next_id)?;
         for t in state.terminals {
-            let master = File::from(adopt(t.master)?);
             let mut screen = vt::Screen::new(t.cols, t.rows);
             screen.feed(&t.screen);
-            let mut exit_status = t.exit_status;
-            if exit_status.is_none() {
-                let watched =
-                    core.kq.change(t.pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS);
-                // A program that exited during the Handoff is still waiting
-                // to be reaped by this process, its parent.
-                match sys::reap(t.pid) {
-                    Some(status) => exit_status = Some(status),
-                    None if watched.is_ok() => {
-                        core.by_pid.insert(t.pid, t.id);
-                    }
-                    None => {}
-                }
-            }
-            let fd = master.as_raw_fd();
-            if t.paused || t.ended {
-                core.sources.insert(fd, Source::Terminal(t.id));
-            } else {
-                core.watch_read(fd, Source::Terminal(t.id))?;
-            }
             let terminal = Terminal {
                 pid: t.pid,
-                master,
                 cols: t.cols,
                 rows: t.rows,
                 screen,
-                input: t.input,
-                exit_status,
+                received: t.received,
+                checkpointed: t.checkpointed,
+                exit_status: t.exit_status,
                 watchers: t.watchers,
                 paused: t.paused,
                 ended: t.ended,
             };
             core.terminals.insert(t.id, terminal);
-            core.flush_input(t.id);
         }
         for c in state.clients {
-            let stream = UnixStream::from(adopt(c.fd)?);
-            core.watch_read(c.fd, Source::Client)?;
-            core.clients.insert(c.fd, Client { stream, inbox: c.inbox, outbox: c.outbox });
+            let mut peer = Peer::new(UnixStream::from(adopt(c.fd)?));
+            peer.inbox = c.inbox;
+            peer.outbox = c.outbox;
+            core.watch(c.fd, Source::Client)?;
+            core.clients.insert(c.fd, peer);
             core.flush(c.fd);
         }
+        core.flush_keeper();
         core.send(state.requester, &Reply::Done);
+        core.read_keeper();
         let fds: Vec<RawFd> = core.clients.keys().copied().collect();
         for fd in fds {
             core.serve_inbox(fd);
@@ -624,14 +626,37 @@ impl Core {
         Ok(core)
     }
 
-    /// Hangs up every Terminal, as closing it would, and leaves.
+    /// Asks the Keeper to hang up every Terminal, and leaves.
     fn stop(&mut self) {
-        for t in self.terminals.values().filter(|t| t.exit_status.is_none()) {
-            let _ = sys::signal_group(t.pid, sys::SIGHUP);
-            let _ = sys::signal_group(t.pid, sys::SIGCONT);
+        self.keeper.outbox.extend_from_slice(&ToKeeper::Shutdown.encode());
+        // Last words are written patiently, but never for ever.
+        for peer in self.clients.values_mut().chain([&mut self.keeper]) {
+            let _ = peer.stream.set_nonblocking(false);
+            let _ = peer.stream.set_write_timeout(Some(Duration::from_secs(1)));
+            let _ = peer.stream.write_all(&peer.outbox);
         }
-        let _ = std::fs::remove_file(self.runtime.socket());
         let _ = std::fs::remove_file(self.runtime.pid_file());
+    }
+}
+
+/// A Terminal's screen rebuilt exactly: the Keeper's checkpoint, then every
+/// byte of output since.
+fn rebuild(held: Held) -> Terminal {
+    let mut screen = vt::Screen::new(held.cols, held.rows);
+    screen.feed(&held.checkpoint);
+    screen.feed(&held.since);
+    let received = held.upto + held.since.len() as u64;
+    Terminal {
+        pid: held.pid,
+        cols: held.cols,
+        rows: held.rows,
+        screen,
+        received,
+        checkpointed: held.upto,
+        exit_status: held.exit_status,
+        watchers: Vec::new(),
+        paused: false,
+        ended: held.ended,
     }
 }
 

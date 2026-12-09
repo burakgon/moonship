@@ -48,6 +48,7 @@ struct Timespec {
 pub const EVFILT_READ: i16 = -1;
 pub const EVFILT_WRITE: i16 = -2;
 pub const EVFILT_PROC: i16 = -5;
+pub const EVFILT_TIMER: i16 = -7;
 pub const EV_ADD: u16 = 0x1;
 pub const EV_DELETE: u16 = 0x2;
 pub const EV_ONESHOT: u16 = 0x10;
@@ -84,6 +85,7 @@ unsafe extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     fn fork() -> Pid;
+    fn close(fd: c_int) -> c_int;
     fn setsid() -> Pid;
     fn dup2(from: c_int, to: c_int) -> c_int;
     fn chdir(path: *const c_char) -> c_int;
@@ -147,6 +149,23 @@ pub fn reap(pid: Pid) -> Option<c_int> {
     (r == pid).then_some(status)
 }
 
+/// Closes every descriptor above 2 this process inherited. A daemon must not
+/// hold its parent's files for the rest of its life (a pipe kept open never
+/// reaches end of file), nor pass them on to every program it starts.
+/// Call it first, before anything in this process opens a file.
+pub fn close_inherited() -> io::Result<()> {
+    let fds: Vec<RawFd> = std::fs::read_dir("/dev/fd")?
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    for fd in fds.into_iter().filter(|&fd| fd > 2) {
+        // SAFETY: nothing in this process refers to these descriptors: they
+        // were open before it started. The directory read above has closed
+        // its own descriptor already, so closing that number is a no-op.
+        unsafe { close(fd) };
+    }
+    Ok(())
+}
+
 /// Takes ownership of a file descriptor this process inherited across a
 /// Handoff, after making sure it is open.
 pub fn adopt(fd: RawFd) -> io::Result<OwnedFd> {
@@ -179,6 +198,15 @@ impl Kqueue {
     /// Applies one change to the set of watched events.
     pub fn change(&self, ident: usize, filter: i16, flags: u16, fflags: u32) -> io::Result<()> {
         let change = Kevent { ident, filter, flags, fflags, data: 0, udata: 0 };
+        // SAFETY: one valid change in, no events out.
+        check(unsafe { kevent(self.0.as_raw_fd(), &change, 1, ptr::null_mut(), 0, ptr::null()) })
+            .map(drop)
+    }
+
+    /// Delivers one EVFILT_TIMER event for `ident` after `delay`.
+    pub fn after(&self, ident: usize, delay: Duration) -> io::Result<()> {
+        let ms = isize::try_from(delay.as_millis()).unwrap_or(isize::MAX);
+        let change = Kevent { ident, filter: EVFILT_TIMER, flags: EV_ADD | EV_ONESHOT, fflags: 0, data: ms, udata: 0 };
         // SAFETY: one valid change in, no events out.
         check(unsafe { kevent(self.0.as_raw_fd(), &change, 1, ptr::null_mut(), 0, ptr::null()) })
             .map(drop)

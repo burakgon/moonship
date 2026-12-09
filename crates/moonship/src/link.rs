@@ -1,0 +1,142 @@
+//! What the Keeper and the Core say to each other over their socket pair,
+//! framed like everything else (see `wire`).
+
+use crate::wire::{Reader, Writer};
+
+#[derive(Debug)]
+pub enum ToKeeper {
+    /// Start a program in a new Terminal. The Core has already resolved the
+    /// program's path and built its environment.
+    Open { id: u32, program: String, argv: Vec<String>, env: Vec<String>, cwd: String, cols: u16, rows: u16 },
+    Input { id: u32, bytes: Vec<u8> },
+    /// The Core's screen as of output offset `upto`: the Keeper keeps it and
+    /// may forget the raw output before `upto`.
+    Checkpoint { id: u32, upto: u64, screen: Vec<u8> },
+    /// Stop reading a Terminal until `Resume`: its watchers have fallen behind.
+    Pause { id: u32 },
+    Resume { id: u32 },
+    /// Hang up every Terminal and leave.
+    Shutdown,
+}
+
+/// A Terminal as the Keeper holds it, sent to every Core that starts.
+#[derive(Debug)]
+pub struct Held {
+    pub id: u32,
+    pub pid: i32,
+    pub cols: u16,
+    pub rows: u16,
+    pub exit_status: Option<i32>,
+    pub ended: bool,
+    /// The latest checkpoint, covering output up to `upto`...
+    pub checkpoint: Vec<u8>,
+    pub upto: u64,
+    /// ...and every byte of output since.
+    pub since: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub enum ToCore {
+    /// The first message to every Core: all it needs to rebuild every screen
+    /// exactly.
+    Hello { next_id: u32, terminals: Vec<Held> },
+    Opened { id: u32, pid: i32 },
+    OpenFailed { id: u32, reason: String },
+    Output { id: u32, bytes: Vec<u8> },
+    /// No process holds the Terminal open any more.
+    Ended { id: u32 },
+    Exited { id: u32, status: i32 },
+}
+
+impl ToKeeper {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        match self {
+            ToKeeper::Open { id, program, argv, env, cwd, cols, rows } => {
+                w.tag(1).u32(*id).str(program).strs(argv).strs(env).str(cwd).u32(size(*cols, *rows))
+            }
+            ToKeeper::Input { id, bytes } => w.tag(2).u32(*id).bytes(bytes),
+            ToKeeper::Checkpoint { id, upto, screen } => w.tag(3).u32(*id).u64(*upto).bytes(screen),
+            ToKeeper::Pause { id } => w.tag(4).u32(*id),
+            ToKeeper::Resume { id } => w.tag(5).u32(*id),
+            ToKeeper::Shutdown => w.tag(6),
+        };
+        w.finish()
+    }
+
+    pub fn decode(message: &[u8]) -> Option<Self> {
+        let mut r = Reader(message);
+        let m = match r.u8()? {
+            1 => {
+                let (id, program, argv, env, cwd) = (r.u32()?, r.str()?, r.strs()?, r.strs()?, r.str()?);
+                let (cols, rows) = unsize(r.u32()?);
+                ToKeeper::Open { id, program, argv, env, cwd, cols, rows }
+            }
+            2 => ToKeeper::Input { id: r.u32()?, bytes: r.bytes()?.to_vec() },
+            3 => ToKeeper::Checkpoint { id: r.u32()?, upto: r.u64()?, screen: r.bytes()?.to_vec() },
+            4 => ToKeeper::Pause { id: r.u32()? },
+            5 => ToKeeper::Resume { id: r.u32()? },
+            6 => ToKeeper::Shutdown,
+            _ => return None,
+        };
+        r.end(m)
+    }
+}
+
+impl ToCore {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        match self {
+            ToCore::Hello { next_id, terminals } => {
+                w.tag(1).u32(*next_id).u32(terminals.len() as u32);
+                for t in terminals {
+                    w.u32(t.id).u32(t.pid as u32).u32(size(t.cols, t.rows));
+                    w.u32(t.exit_status.is_some() as u32 | (t.ended as u32) << 1);
+                    w.u32(t.exit_status.unwrap_or(0) as u32);
+                    w.bytes(&t.checkpoint).u64(t.upto).bytes(&t.since);
+                }
+                &mut w
+            }
+            ToCore::Opened { id, pid } => w.tag(2).u32(*id).u32(*pid as u32),
+            ToCore::OpenFailed { id, reason } => w.tag(3).u32(*id).str(reason),
+            ToCore::Output { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
+            ToCore::Ended { id } => w.tag(5).u32(*id),
+            ToCore::Exited { id, status } => w.tag(6).u32(*id).u32(*status as u32),
+        };
+        w.finish()
+    }
+
+    pub fn decode(message: &[u8]) -> Option<Self> {
+        let mut r = Reader(message);
+        let m = match r.u8()? {
+            1 => {
+                let next_id = r.u32()?;
+                let mut terminals = Vec::new();
+                for _ in 0..r.u32()? {
+                    let (id, pid, (cols, rows)) = (r.u32()?, r.u32()? as i32, unsize(r.u32()?));
+                    let (flags, status) = (r.u32()?, r.u32()? as i32);
+                    let exit_status = (flags & 1 != 0).then_some(status);
+                    let (checkpoint, upto, since) = (r.bytes()?.to_vec(), r.u64()?, r.bytes()?.to_vec());
+                    let ended = flags & 2 != 0;
+                    terminals.push(Held { id, pid, cols, rows, exit_status, ended, checkpoint, upto, since });
+                }
+                ToCore::Hello { next_id, terminals }
+            }
+            2 => ToCore::Opened { id: r.u32()?, pid: r.u32()? as i32 },
+            3 => ToCore::OpenFailed { id: r.u32()?, reason: r.str()? },
+            4 => ToCore::Output { id: r.u32()?, bytes: r.bytes()?.to_vec() },
+            5 => ToCore::Ended { id: r.u32()? },
+            6 => ToCore::Exited { id: r.u32()?, status: r.u32()? as i32 },
+            _ => return None,
+        };
+        r.end(m)
+    }
+}
+
+fn size(cols: u16, rows: u16) -> u32 {
+    u32::from(cols) << 16 | u32::from(rows)
+}
+
+fn unsize(v: u32) -> (u16, u16) {
+    ((v >> 16) as u16, v as u16)
+}

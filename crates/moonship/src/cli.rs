@@ -9,7 +9,8 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Asks the Core and waits for its reply, starting the Core if none runs.
+/// Asks the Core and waits for its reply, starting Moonship if it is not
+/// running.
 pub fn ask(request: &Request) -> io::Result<Reply> {
     let mut stream = connect(true)?.expect("a started Core accepts connections");
     exchange(&mut stream, request)
@@ -42,7 +43,7 @@ fn connect(start: bool) -> io::Result<Option<UnixStream>> {
         Err(_) if !start => return Ok(None),
         Err(_) => {}
     }
-    start_core(&runtime)?;
+    start_keeper(&runtime)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match UnixStream::connect(runtime.socket()) {
@@ -53,13 +54,13 @@ fn connect(start: bool) -> io::Result<Option<UnixStream>> {
     }
 }
 
-/// Starts a Core in its own session, so that it outlives this command and
-/// the terminal it was typed in.
-fn start_core(runtime: &Runtime) -> io::Result<()> {
+/// Starts a Keeper, which starts a Core, in a session of its own, so that
+/// both outlive this command and the terminal it was typed in.
+fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     std::fs::create_dir_all(&runtime.dir)?;
     let log = std::fs::File::options().create(true).append(true).open(runtime.log())?;
     let mut command = Command::new(std::env::current_exe()?);
-    command.arg("core").stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    command.arg("keeper").stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
     // SAFETY: `detach` only calls setsid, which is async-signal-safe.
     #[allow(unsafe_code)]
     unsafe {

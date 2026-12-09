@@ -1,10 +1,12 @@
 //! The `moonship` command: open Terminals, read and write them, and run the
-//! Core that keeps them.
+//! Keeper and the Core that keep them.
 #![deny(unsafe_code)]
 
 mod cli;
 mod core;
 mod handoff;
+mod keeper;
+mod link;
 mod runtime;
 mod sys;
 mod wire;
@@ -22,6 +24,7 @@ fn main() -> ExitCode {
         ["watch", id] => watch(id),
         ["handoff"] => handoff(),
         ["shutdown"] => shutdown(),
+        ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
         ["core"] => core::run().map_err(|e| format!("core: {e}")),
         ["core", "--check-handoff"] => handoff::check(),
         _ => Err(USAGE.trim().to_owned()),

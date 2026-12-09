@@ -1,0 +1,498 @@
+//! The Keeper: holds every Terminal open so that programs keep running
+//! whatever happens to the Core, and starts a new Core whenever one dies.
+//! It parses nothing; it moves bytes and remembers them (ADR-0005).
+
+use crate::link::{Held, ToCore, ToKeeper};
+use crate::runtime::Runtime;
+use crate::sys::{self, Kevent, Kqueue, Pid};
+use crate::wire;
+use std::collections::{BTreeMap, HashMap};
+use std::ffi::CString;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// How a Core finds its socket pair to the Keeper, and the listening socket.
+pub const KEEPER_FD_VAR: &str = "MOONSHIP_KEEPER_FD";
+pub const LISTENER_FD_VAR: &str = "MOONSHIP_LISTENER_FD";
+
+/// Past this much output owed to the Core, the Keeper stops reading every
+/// PTY, so programs wait instead of the Keeper's memory growing.
+const PAUSE_ABOVE: usize = 4 << 20;
+const RESUME_BELOW: usize = 1 << 20;
+/// A Terminal with this much output since its last checkpoint is not read
+/// again until the Core checkpoints it: the Keeper's memory stays bounded
+/// even if a Core stops checkpointing.
+const SINCE_LIMIT: usize = 32 << 20;
+/// The most output read from one Terminal before the others get a turn.
+const ROUND: usize = 256 << 10;
+/// The kqueue timer that restarts a Core.
+const RESTART: usize = 1;
+
+pub fn run() -> io::Result<()> {
+    sys::close_inherited()?;
+    let Some(keeper) = Keeper::start(Runtime::locate())? else {
+        return Ok(()); // another Keeper already holds this runtime directory
+    };
+    keeper.serve()
+}
+
+struct Terminal {
+    pid: Pid,
+    master: File,
+    cols: u16,
+    rows: u16,
+    exit_status: Option<i32>,
+    /// No process holds the terminal open any more.
+    ended: bool,
+    /// The Core asked to stop reading: its watchers have fallen behind.
+    paused: bool,
+    /// Whether the kqueue is watching the PTY for output right now.
+    reading: bool,
+    checkpoint: Vec<u8>,
+    /// The output offset `checkpoint` covers, where `since` starts.
+    upto: u64,
+    since: Vec<u8>,
+    /// Input the program has not taken yet.
+    input: Vec<u8>,
+}
+
+struct CoreLink {
+    pid: Pid,
+    stream: UnixStream,
+    inbox: Vec<u8>,
+    outbox: Vec<u8>,
+    started: Instant,
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Core,
+    Terminal(u32),
+}
+
+struct Keeper {
+    runtime: Runtime,
+    exe: PathBuf,
+    _lock: File,
+    kq: Kqueue,
+    listener: UnixListener,
+    core: Option<CoreLink>,
+    terminals: BTreeMap<u32, Terminal>,
+    sources: HashMap<RawFd, Source>,
+    by_pid: HashMap<Pid, u32>,
+    next_id: u32,
+    /// Reading stopped because the Core is owed too much output.
+    throttled: bool,
+    /// Cores that died soon after starting, one after another.
+    quick_deaths: u32,
+    stopping: bool,
+}
+
+impl Keeper {
+    fn start(runtime: Runtime) -> io::Result<Option<Self>> {
+        std::fs::create_dir_all(&runtime.dir)?;
+        std::fs::set_permissions(&runtime.dir, std::fs::Permissions::from_mode(0o700))?;
+        let lock = File::options().create(true).truncate(false).write(true).open(runtime.lock())?;
+        if !sys::try_lock(&lock)? {
+            return Ok(None);
+        }
+        // Holding the lock, any socket left behind belongs to a dead Keeper.
+        match std::fs::remove_file(runtime.socket()) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let listener = UnixListener::bind(runtime.socket())?;
+        listener.set_nonblocking(true)?;
+        std::fs::write(runtime.keeper_pid_file(), std::process::id().to_string())?;
+        let exe = std::env::current_exe()?;
+        let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
+        let mut keeper = Keeper {
+            runtime,
+            exe,
+            _lock: lock,
+            kq: Kqueue::new()?,
+            listener,
+            core: None,
+            terminals: BTreeMap::new(),
+            sources: HashMap::new(),
+            by_pid: HashMap::new(),
+            next_id: 1,
+            throttled: false,
+            quick_deaths: 0,
+            stopping: false,
+        };
+        keeper.start_core();
+        Ok(Some(keeper))
+    }
+
+    fn serve(mut self) -> io::Result<()> {
+        let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
+        while !self.stopping {
+            let n = self.kq.wait(&mut events, None)?;
+            for ev in &events[..n] {
+                self.handle(ev);
+            }
+        }
+        self.stop();
+        Ok(())
+    }
+
+    fn handle(&mut self, ev: &Kevent) {
+        let fd = ev.ident as RawFd;
+        match ev.filter {
+            sys::EVFILT_PROC => self.exited(ev.ident as Pid, ev.data as i32),
+            sys::EVFILT_TIMER if ev.ident == RESTART => self.start_core(),
+            sys::EVFILT_READ => match self.sources.get(&fd).copied() {
+                Some(Source::Core) => self.read_core(),
+                Some(Source::Terminal(id)) => self.read_terminal(id),
+                None => {}
+            },
+            sys::EVFILT_WRITE => match self.sources.get(&fd).copied() {
+                Some(Source::Core) => self.flush_core(),
+                Some(Source::Terminal(id)) => self.flush_input(id),
+                None => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Starts a Core and tells it everything it needs to rebuild every
+    /// screen. Never fails the Keeper: a Core that cannot start is retried.
+    fn start_core(&mut self) {
+        if let Err(e) = self.try_start_core() {
+            eprintln!("moonship keeper: could not start a Core: {e}");
+            self.quick_deaths += 1;
+            let _ = self.kq.after(RESTART, self.restart_delay().max(Duration::from_millis(50)));
+        }
+    }
+
+    fn try_start_core(&mut self) -> io::Result<()> {
+        let (ours, theirs) = UnixStream::pair()?;
+        let listener = self.listener.as_raw_fd();
+        sys::set_cloexec(theirs.as_raw_fd(), false)?;
+        sys::set_cloexec(listener, false)?;
+        let spawned = Command::new(&self.exe)
+            .arg("core")
+            .env(KEEPER_FD_VAR, theirs.as_raw_fd().to_string())
+            .env(LISTENER_FD_VAR, listener.to_string())
+            .env_remove(crate::core::HANDOFF_VAR)
+            .stdin(Stdio::null())
+            .spawn();
+        sys::set_cloexec(listener, true)?;
+        drop(theirs);
+        let pid = spawned?.id() as Pid;
+        ours.set_nonblocking(true)?;
+        self.kq.change(pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS)?;
+        let fd = ours.as_raw_fd();
+        self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
+        self.sources.insert(fd, Source::Core);
+        self.core = Some(CoreLink { pid, stream: ours, inbox: Vec::new(), outbox: Vec::new(), started: Instant::now() });
+        let hello = ToCore::Hello { next_id: self.next_id, terminals: self.held() };
+        self.to_core(&hello);
+        self.refresh_all();
+        Ok(())
+    }
+
+    fn held(&self) -> Vec<Held> {
+        self.terminals
+            .iter()
+            .map(|(&id, t)| Held {
+                id,
+                pid: t.pid,
+                cols: t.cols,
+                rows: t.rows,
+                exit_status: t.exit_status,
+                ended: t.ended,
+                checkpoint: t.checkpoint.clone(),
+                upto: t.upto,
+                since: t.since.clone(),
+            })
+            .collect()
+    }
+
+    /// A Core that keeps dying as soon as it starts is restarted ever more
+    /// slowly, rather than in a loop that burns a CPU.
+    fn restart_delay(&self) -> Duration {
+        match self.quick_deaths {
+            0 | 1 => Duration::ZERO,
+            n => Duration::from_millis(50 << (n - 2).min(7)).min(Duration::from_secs(5)),
+        }
+    }
+
+    fn core_died(&mut self) {
+        let Some(core) = self.core.take() else { return };
+        self.sources.remove(&core.stream.as_raw_fd());
+        let lived = core.started.elapsed();
+        drop(core); // closing the socket also removes its kqueue filters
+        self.throttled = false;
+        // Pauses were asked for the dead Core's watchers, which died with it.
+        for t in self.terminals.values_mut() {
+            t.paused = false;
+        }
+        if self.stopping {
+            return;
+        }
+        self.quick_deaths = if lived < Duration::from_secs(2) { self.quick_deaths + 1 } else { 0 };
+        let delay = self.restart_delay();
+        if delay.is_zero() {
+            self.start_core();
+        } else {
+            eprintln!("moonship keeper: the Core keeps dying; next start in {delay:?}");
+            self.refresh_all(); // with no Core, stop reading until one starts
+            let _ = self.kq.after(RESTART, delay);
+        }
+    }
+
+    fn to_core(&mut self, message: &ToCore) {
+        if let Some(core) = self.core.as_mut() {
+            core.outbox.extend_from_slice(&message.encode());
+            self.flush_core();
+        }
+    }
+
+    fn flush_core(&mut self) {
+        let Some(core) = self.core.as_mut() else { return };
+        while !core.outbox.is_empty() {
+            match core.stream.write(&core.outbox) {
+                Ok(n) => {
+                    core.outbox.drain(..n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let fd = core.stream.as_raw_fd() as usize;
+                    let _ = self.kq.change(fd, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                // The Core is going away; its exit is handled when it comes.
+                Err(_) => break,
+            }
+        }
+        let owed = core.outbox.len();
+        if owed > PAUSE_ABOVE && !self.throttled || owed < RESUME_BELOW && self.throttled {
+            self.throttled = !self.throttled;
+            self.refresh_all();
+        }
+    }
+
+    fn read_core(&mut self) {
+        let Some(core) = self.core.as_mut() else { return };
+        let mut buf = [0; 64 << 10];
+        loop {
+            match core.stream.read(&mut buf) {
+                Ok(0) => {
+                    // The Core closed its end and is about to exit.
+                    let fd = core.stream.as_raw_fd() as usize;
+                    let _ = self.kq.change(fd, sys::EVFILT_READ, sys::EV_DELETE, 0);
+                    break;
+                }
+                Ok(n) => core.inbox.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        loop {
+            let Some(core) = self.core.as_mut() else { return };
+            match wire::take_frame(&mut core.inbox) {
+                Ok(Some(message)) => match ToKeeper::decode(&message) {
+                    Some(message) => self.obey(message),
+                    None => eprintln!("moonship keeper: ignored a malformed message from the Core"),
+                },
+                Ok(None) => return,
+                Err(()) => {
+                    eprintln!("moonship keeper: the Core sent an oversized frame");
+                    core.inbox.clear();
+                    return;
+                }
+            }
+        }
+    }
+
+    fn obey(&mut self, message: ToKeeper) {
+        match message {
+            ToKeeper::Open { id, program, argv, env, cwd, cols, rows } => {
+                let reply = match self.open(id, &program, &argv, &env, &cwd, cols, rows) {
+                    Ok(pid) => ToCore::Opened { id, pid },
+                    Err(e) => ToCore::OpenFailed { id, reason: e.to_string() },
+                };
+                self.to_core(&reply);
+            }
+            ToKeeper::Input { id, bytes } => {
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    t.input.extend_from_slice(&bytes);
+                    self.flush_input(id);
+                }
+            }
+            ToKeeper::Checkpoint { id, upto, screen } => {
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    if let Some(covered) = upto.checked_sub(t.upto).filter(|&n| n as usize <= t.since.len()) {
+                        t.since.drain(..covered as usize);
+                        t.upto = upto;
+                        t.checkpoint = screen;
+                        self.refresh(id);
+                    }
+                }
+            }
+            ToKeeper::Pause { id } => self.set_paused(id, true),
+            ToKeeper::Resume { id } => self.set_paused(id, false),
+            ToKeeper::Shutdown => self.stopping = true,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open(
+        &mut self,
+        id: u32,
+        program: &str,
+        argv: &[String],
+        env: &[String],
+        cwd: &str,
+        cols: u16,
+        rows: u16,
+    ) -> io::Result<Pid> {
+        let program = CString::new(program)?;
+        let argv = argv.iter().map(|a| CString::new(a.as_str())).collect::<Result<Vec<_>, _>>()?;
+        let envp = env.iter().map(|e| CString::new(e.as_str())).collect::<Result<Vec<_>, _>>()?;
+        let cwd = CString::new(cwd)?;
+        let size = sys::Winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+        let spawned = sys::spawn_in_pty(&program, &argv, &envp, Some(&cwd), size)?;
+        let fd = spawned.master.as_raw_fd();
+        sys::set_nonblocking(fd)?;
+        self.kq.change(spawned.pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS)?;
+        self.sources.insert(fd, Source::Terminal(id));
+        self.by_pid.insert(spawned.pid, id);
+        self.next_id = self.next_id.max(id + 1);
+        let terminal = Terminal {
+            pid: spawned.pid,
+            master: spawned.master,
+            cols,
+            rows,
+            exit_status: None,
+            ended: false,
+            paused: false,
+            reading: false,
+            checkpoint: Vec::new(),
+            upto: 0,
+            since: Vec::new(),
+            input: Vec::new(),
+        };
+        self.terminals.insert(id, terminal);
+        self.refresh(id);
+        Ok(spawned.pid)
+    }
+
+    fn set_paused(&mut self, id: u32, paused: bool) {
+        if let Some(t) = self.terminals.get_mut(&id) {
+            t.paused = paused;
+            self.refresh(id);
+        }
+    }
+
+    /// Whether the PTY of Terminal `id` should be read now.
+    fn should_read(&self, id: u32) -> bool {
+        let Some(t) = self.terminals.get(&id) else { return false };
+        self.core.is_some() && !self.throttled && !t.ended && !t.paused && t.since.len() < SINCE_LIMIT
+    }
+
+    /// Watches the PTY of Terminal `id` for output exactly when it should.
+    fn refresh(&mut self, id: u32) {
+        let want = self.should_read(id);
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        if want != t.reading {
+            let flags = if want { sys::EV_ADD } else { sys::EV_DELETE };
+            if self.kq.change(t.master.as_raw_fd() as usize, sys::EVFILT_READ, flags, 0).is_ok() || !want {
+                t.reading = want;
+            }
+        }
+    }
+
+    fn refresh_all(&mut self) {
+        let ids: Vec<u32> = self.terminals.keys().copied().collect();
+        for id in ids {
+            self.refresh(id);
+        }
+    }
+
+    fn read_terminal(&mut self, id: u32) {
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        let mut buf = [0; 16 << 10];
+        let mut output = Vec::new();
+        let mut ended = false;
+        while output.len() < ROUND {
+            match t.master.read(&mut buf) {
+                Ok(0) => {
+                    ended = true;
+                    break;
+                }
+                Ok(n) => output.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                // EIO: every process has closed its side of the terminal.
+                Err(_) => {
+                    ended = true;
+                    break;
+                }
+            }
+        }
+        if !output.is_empty() {
+            t.since.extend_from_slice(&output);
+            self.to_core(&ToCore::Output { id, bytes: output });
+        }
+        if ended {
+            if let Some(t) = self.terminals.get_mut(&id) {
+                t.ended = true;
+            }
+            self.to_core(&ToCore::Ended { id });
+        }
+        self.refresh(id);
+    }
+
+    /// Gives the program as much of its pending input as it takes now.
+    fn flush_input(&mut self, id: u32) {
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        while !t.input.is_empty() {
+            match t.master.write(&t.input) {
+                Ok(n) => {
+                    t.input.drain(..n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let fd = t.master.as_raw_fd() as usize;
+                    let _ = self.kq.change(fd, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
+                    return;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                // The program is gone; what it never read goes with it.
+                Err(_) => return t.input.clear(),
+            }
+        }
+    }
+
+    fn exited(&mut self, pid: Pid, status: i32) {
+        sys::reap(pid);
+        if self.core.as_ref().is_some_and(|c| c.pid == pid) {
+            return self.core_died();
+        }
+        if let Some(id) = self.by_pid.remove(&pid) {
+            if let Some(t) = self.terminals.get_mut(&id) {
+                t.exit_status = Some(status);
+            }
+            self.to_core(&ToCore::Exited { id, status });
+        }
+    }
+
+    /// Hangs up every Terminal, as closing it would, and leaves.
+    fn stop(&mut self) {
+        for t in self.terminals.values().filter(|t| t.exit_status.is_none()) {
+            let _ = sys::signal_group(t.pid, sys::SIGHUP);
+            let _ = sys::signal_group(t.pid, sys::SIGCONT);
+        }
+        let _ = std::fs::remove_file(self.runtime.socket());
+        let _ = std::fs::remove_file(self.runtime.keeper_pid_file());
+    }
+}

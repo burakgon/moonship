@@ -30,6 +30,10 @@ impl Runtime {
         self.dir.join("core.pid")
     }
 
+    pub fn keeper_pid_file(&self) -> PathBuf {
+        self.dir.join("keeper.pid")
+    }
+
     pub fn log(&self) -> PathBuf {
         self.dir.join("core.log")
     }

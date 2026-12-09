@@ -16,7 +16,10 @@ const TAG: u8 = b'H';
 pub struct State {
     pub next_id: u32,
     pub listener: RawFd,
-    pub lock: RawFd,
+    /// The socket pair to the Keeper, with what was half read or unsent.
+    pub keeper: RawFd,
+    pub keeper_inbox: Vec<u8>,
+    pub keeper_outbox: Vec<u8>,
     /// The client that asked for the Handoff: the new version answers it.
     pub requester: RawFd,
     pub terminals: Vec<TerminalState>,
@@ -27,16 +30,16 @@ pub struct State {
 pub struct TerminalState {
     pub id: u32,
     pub pid: i32,
-    pub master: RawFd,
     pub cols: u16,
     pub rows: u16,
     pub exit_status: Option<i32>,
-    /// Reading stopped until its watchers catch up.
     pub paused: bool,
-    /// Its program and every process it started have closed the terminal.
     pub ended: bool,
     pub watchers: Vec<RawFd>,
-    pub input: Vec<u8>,
+    /// Bytes of output received so far, and how many the Keeper's
+    /// checkpoint covers.
+    pub received: u64,
+    pub checkpointed: u64,
     /// The screen as terminal output; see `vt::Screen::snapshot`.
     pub screen: Vec<u8>,
 }
@@ -51,22 +54,18 @@ pub struct ClientState {
 impl State {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(TAG).u32(VERSION).u32(self.next_id);
-        w.u32(self.listener as u32).u32(self.lock as u32).u32(self.requester as u32);
-        w.u32(self.terminals.len() as u32);
+        w.tag(TAG).u32(VERSION).u32(self.next_id).u32(self.listener as u32);
+        w.u32(self.keeper as u32).bytes(&self.keeper_inbox).bytes(&self.keeper_outbox);
+        w.u32(self.requester as u32).u32(self.terminals.len() as u32);
         for t in &self.terminals {
-            w.u32(t.id).u32(t.pid as u32).u32(t.master as u32);
-            w.u32(u32::from(t.cols) << 16 | u32::from(t.rows));
-            match t.exit_status {
-                Some(status) => w.u32(1).u32(status as u32),
-                None => w.u32(0),
-            };
-            w.u32(u32::from(t.paused) | u32::from(t.ended) << 1);
+            w.u32(t.id).u32(t.pid as u32).u32(u32::from(t.cols) << 16 | u32::from(t.rows));
+            w.u32(t.exit_status.is_some() as u32 | (t.paused as u32) << 1 | (t.ended as u32) << 2);
+            w.u32(t.exit_status.unwrap_or(0) as u32);
             w.u32(t.watchers.len() as u32);
             for &fd in &t.watchers {
                 w.u32(fd as u32);
             }
-            w.bytes(&t.input).bytes(&t.screen);
+            w.u64(t.received).u64(t.checkpointed).bytes(&t.screen);
         }
         w.u32(self.clients.len() as u32);
         for c in &self.clients {
@@ -94,48 +93,38 @@ impl State {
     }
 
     fn fields(r: &mut Reader) -> Option<Self> {
-        let next_id = r.u32()?;
-        let (listener, lock, requester) = (r.u32()? as RawFd, r.u32()? as RawFd, r.u32()? as RawFd);
+        let (next_id, listener) = (r.u32()?, r.u32()? as RawFd);
+        let (keeper, keeper_inbox, keeper_outbox) = (r.u32()? as RawFd, r.bytes()?.to_vec(), r.bytes()?.to_vec());
+        let requester = r.u32()? as RawFd;
         let mut terminals = Vec::new();
         for _ in 0..r.u32()? {
-            let (id, pid, master) = (r.u32()?, r.u32()? as i32, r.u32()? as RawFd);
-            let size = r.u32()?;
-            let exit_status = match r.u32()? {
-                0 => None,
-                1 => Some(r.u32()? as i32),
-                _ => return None,
-            };
-            let flags = r.u32()?;
-            let (paused, ended) = (flags & 1 != 0, flags & 2 != 0);
+            let (id, pid, size) = (r.u32()?, r.u32()? as i32, r.u32()?);
+            let (flags, status) = (r.u32()?, r.u32()? as i32);
             let mut watchers = Vec::new();
             for _ in 0..r.u32()? {
                 watchers.push(r.u32()? as RawFd);
             }
-            let input = r.bytes()?.to_vec();
-            let screen = r.bytes()?.to_vec();
-            let (cols, rows) = ((size >> 16) as u16, size as u16);
+            let (received, checkpointed, screen) = (r.u64()?, r.u64()?, r.bytes()?.to_vec());
             terminals.push(TerminalState {
                 id,
                 pid,
-                master,
-                cols,
-                rows,
-                exit_status,
-                paused,
-                ended,
+                cols: (size >> 16) as u16,
+                rows: size as u16,
+                exit_status: (flags & 1 != 0).then_some(status),
+                paused: flags & 2 != 0,
+                ended: flags & 4 != 0,
                 watchers,
-                input,
+                received,
+                checkpointed,
                 screen,
             });
         }
         let mut clients = Vec::new();
         for _ in 0..r.u32()? {
-            let fd = r.u32()? as RawFd;
-            let inbox = r.bytes()?.to_vec();
-            let outbox = r.bytes()?.to_vec();
+            let (fd, inbox, outbox) = (r.u32()? as RawFd, r.bytes()?.to_vec(), r.bytes()?.to_vec());
             clients.push(ClientState { fd, inbox, outbox });
         }
-        Some(State { next_id, listener, lock, requester, terminals, clients })
+        Some(State { next_id, listener, keeper, keeper_inbox, keeper_outbox, requester, terminals, clients })
     }
 }
 

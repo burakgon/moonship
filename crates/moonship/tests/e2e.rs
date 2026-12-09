@@ -120,11 +120,13 @@ impl Moonship {
 impl Drop for Moonship {
     fn drop(&mut self) {
         // End this Moonship through its own command; if that fails, end its
-        // Core by the pid it recorded. Never by name: other multiplexers and
-        // a real Moonship may be running on the same machine.
+        // Keeper, then its Core, by the pids they recorded. Never by name:
+        // other multiplexers and a real Moonship may be running here.
         if !self.build_command(&["shutdown"]).output().is_ok_and(|out| out.status.success()) {
-            if let Ok(pid) = std::fs::read_to_string(self.dir.join("run/core.pid")) {
-                let _ = Command::new("kill").args(["-9", pid.trim()]).status();
+            for process in ["keeper", "core"] {
+                if let Ok(pid) = std::fs::read_to_string(self.dir.join(format!("run/{process}.pid"))) {
+                    let _ = Command::new("kill").args(["-9", pid.trim()]).status();
+                }
             }
         }
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -232,4 +234,22 @@ fn a_handoff_whose_exec_fails_leaves_the_running_core_serving_and_leaking_nothin
     // Every descriptor the Core had opened up for the exec is closed to
     // programs again.
     ms.assert_programs_inherit_nothing();
+}
+
+#[test]
+fn programs_survive_a_core_crash_and_their_screens_come_back() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    ms.ok(&["write", &id, "before\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before"]));
+
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+
+    // The Keeper starts a new Core, which rebuilds the screen; the program
+    // never noticed.
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before"]));
+    assert_ne!(ms.core_pid(), crashed);
+    ms.ok(&["write", &id, "after\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before", "after", "after"]));
 }
