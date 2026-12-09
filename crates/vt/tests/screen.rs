@@ -1508,3 +1508,43 @@ fn a_painter_draws_every_row_anew_after_the_screen_renumbers_its_clusters() {
     outer.feed(&painter.paint(&s));
     assert_eq!(visible(&outer), visible(&s));
 }
+
+#[test]
+fn the_text_between_two_cells_ends_each_row_without_its_trailing_blanks() {
+    let s = screen(10, 3, b"one two\r\nthree  \r\n\xe6\x97\xa5\xe6\x9c\xac x");
+    assert_eq!(s.text_between((0, 4), (1, 9)), "two\nthree");
+    assert_eq!(s.text_between((0, 0), (0, 2)), "one");
+    // A wide character's two cells give it once.
+    assert_eq!(s.text_between((2, 0), (2, 5)), "\u{65e5}\u{672c} x");
+    assert_eq!(s.text_between((2, 1), (2, 2)), "\u{672c}", "from its second half, it is not given");
+}
+
+#[test]
+fn a_word_ends_at_blanks_and_at_brackets_quotes_and_separators() {
+    let s = screen(40, 1, b"ls -la /usr/lib (x.txt) 'q' a|b");
+    assert_eq!(s.word_at(0, 9), (7, 14), "a path is a word");
+    assert_eq!(s.word_at(0, 3), (3, 5));
+    assert_eq!(s.word_at(0, 18), (17, 21), "brackets end it");
+    assert_eq!(s.word_at(0, 25), (25, 25), "quotes too");
+    assert_eq!(s.word_at(0, 28), (28, 28), "and bars");
+    assert_eq!(s.word_at(0, 2), (2, 2), "a blank is a word of its own");
+}
+
+#[test]
+fn rows_scrolled_off_the_top_are_counted_on_either_screen() {
+    let mut s = screen(5, 2, b"1\r\n2\r\n3");
+    assert_eq!(s.scrolled(), 1);
+    s.feed(b"\x1b[?1049h\x1b[Ha\r\nb\r\nc\r\nd");
+    assert_eq!(s.scrolled(), 3, "the alternate screen's too, though it keeps no history");
+}
+
+#[test]
+fn a_screen_keeps_no_more_history_than_it_is_allowed() {
+    let mut s = Screen::new(5, 2);
+    s.set_history_rows(1);
+    s.feed(b"1\r\n2\r\n3\r\n4");
+    assert_eq!(s.history(), ["2"]);
+    s.set_history_rows(0);
+    s.feed(b"\r\n5");
+    assert_eq!((s.history().len(), s.rows()), (0, vec!["4".to_string(), "5".to_string()]));
+}

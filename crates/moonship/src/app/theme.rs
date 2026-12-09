@@ -12,6 +12,8 @@ pub struct Theme {
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Rgb,
+    /// Behind selected text.
+    pub selection: Rgb,
     /// The first sixteen indexed colors: black, red, green, yellow, blue,
     /// magenta, cyan, white, then their bright forms.
     pub palette: [Rgb; 16],
@@ -22,6 +24,7 @@ pub const LIGHT: Theme = Theme {
     background: [0xff, 0xff, 0xff],
     foreground: [0x1d, 0x1d, 0x1f],
     cursor: [0x00, 0x7a, 0xff],
+    selection: [0xb4, 0xd7, 0xff],
     palette: [
         [0x1d, 0x1d, 0x1f],
         [0xd7, 0x00, 0x15],
@@ -47,6 +50,7 @@ pub const DARK: Theme = Theme {
     background: [0x1c, 0x1c, 0x1e],
     foreground: [0xf2, 0xf2, 0xf7],
     cursor: [0x0a, 0x84, 0xff],
+    selection: [0x3f, 0x63, 0x8b],
     palette: DARK_PALETTE,
 };
 

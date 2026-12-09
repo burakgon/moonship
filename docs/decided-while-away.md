@@ -139,6 +139,15 @@ say the word and it changes.
   as in most terminals; otherwise clicks, drags (once a cell) and the
   wheel go to a program that asked for them. A trackpad's scrolling is
   counted in lines of the cells' height.
+- **Selecting**: a drag selects cells, a double click a word, a triple
+  click a line; Cmd-C copies the selection, each row without its trailing
+  blanks. A word ends at blanks and at brackets, quotes, bars and the
+  separators `:;,` (so a path or a URL is one word). A selection moves up
+  with its text as the screen scrolls. The selection is drawn behind the
+  text in the theme's selection color, the macOS one for each appearance.
+- **The App keeps no history of its own**: its copy of each screen holds
+  the screen alone, as the Core keeps the history; a full history would
+  otherwise cost the App some 40 MB more per Terminal.
 - **Tests never touch the user's clipboard**: in control mode the window
   copies and pastes through a pasteboard of its own, released when it
   quits; pasting into a window without one is refused.

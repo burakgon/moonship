@@ -25,6 +25,8 @@ pub struct View<'a> {
     /// Text an input method is composing, drawn over the cells from the
     /// cursor on, underlined, and where its own cursor is, in chars.
     pub composing: (&'a str, usize),
+    /// The first and last selected cells, as (row, column).
+    pub selection: Option<((usize, usize), (usize, usize))>,
 }
 
 /// A screen's place in the target: the shaders' `Grid`, as words.
@@ -232,6 +234,9 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             }
             if style.attrs.contains(Attrs::DIM) {
                 fg = mix(fg, bg, 0.5);
+            }
+            if view.selection.is_some_and(|(first, last)| (first..=last).contains(&(row, col))) {
+                bg = theme.selection;
             }
             let at_cursor = show_cursor && row == cursor.row && col == cursor.col;
             if at_cursor && shape == CursorShape::Block {

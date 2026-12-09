@@ -168,6 +168,20 @@ impl AppWindow {
         assert_eq!(self.ask(&format!("frame {}", png.display())), "ok");
         macos::png::read(&png).unwrap()
     }
+
+    /// The first frame whose pixels are as `wanted`: the window shows the
+    /// screen's changes as they come.
+    fn frame_until(&mut self, ms: &Moonship, wanted: impl Fn(&[u8]) -> bool) -> (usize, usize, Vec<u8>) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frame = self.frame(ms);
+            if wanted(&frame.2) {
+                return frame;
+            }
+            assert!(Instant::now() < deadline, "the window never showed it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 impl Drop for AppWindow {
@@ -1255,6 +1269,73 @@ fn the_app_pastes_and_reports_focus_as_the_program_asked() {
     assert_eq!(app.ask("focus out"), "ok");
     assert_eq!(app.ask("focus in"), "ok");
     wait_until_sent(&ms, &id, "^[[200~hi there^[[201~^[[O^[[I");
+}
+
+#[test]
+fn the_app_selects_text_with_the_mouse_and_copies_it() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf '\\033[?25lhello world foo\\r\\nsecond line'; read x"]);
+    ms.ok(&["resize", &id, "30", "3"]);
+    ms.wait_for_screen(&id, |rows| rows[1] == "second line");
+    let (cw, ch) = Picture::render(&ms, &id, 30, 3).cell;
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, before) = app.frame(&ms);
+    let drag = |app: &mut AppWindow, from: (usize, usize), to: (usize, usize)| {
+        for line in [format!("mouse down 0 {}", at(from.0, from.1)), format!("mouse drag 0 {}", at(to.0, to.1)), format!("mouse up 0 {}", at(to.0, to.1))] {
+            assert_eq!(app.ask(&line), "ok");
+        }
+    };
+    // From the w of "world" to the first o of "foo", both included.
+    drag(&mut app, (6, 0), (13, 0));
+    assert_eq!(app.ask("copy"), "ok world fo");
+    // The selected cells are drawn on the selection's background, the
+    // others as they were: a cell's top left pixel holds no ink.
+    let (_, _, selected) = app.frame(&ms);
+    let corner = |pixels: &[u8], col: usize| pixels[col * cw * 4..][..4].to_vec();
+    let background = corner(&before, 0);
+    let highlight = corner(&selected, 6);
+    assert_ne!(highlight, background);
+    for col in 0..30 {
+        let expected = if (6..=13).contains(&col) { &highlight } else { &background };
+        assert_eq!(&corner(&selected, col), expected, "cell {col}");
+    }
+    assert!(selected[ch * width * 4..] == before[ch * width * 4..], "the other rows are as they were");
+    // A double click selects a word, a triple click a line.
+    assert_eq!(app.ask(&format!("mouse down 0 {} 2", at(8, 0))), "ok");
+    assert_eq!(app.ask("copy"), "ok world");
+    assert_eq!(app.ask(&format!("mouse down 0 {} 3", at(2, 1))), "ok");
+    assert_eq!(app.ask("copy"), "ok second line");
+    // Across rows, each without its trailing blanks.
+    drag(&mut app, (12, 0), (5, 1));
+    assert_eq!(app.ask("copy"), "ok foo\\nsecond");
+    // A click alone selects nothing, and Copy leaves the pasteboard be.
+    assert_eq!(app.ask(&format!("click {}", at(1, 1))), "ok");
+    assert_eq!(app.ask("copy"), "ok foo\\nsecond");
+    let (_, _, clicked) = app.frame(&ms);
+    assert!(clicked == before, "and nothing is drawn selected");
+}
+
+#[test]
+fn a_selection_moves_up_with_its_text_as_the_screen_scrolls() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf '\\033[?25lhello world\\r\\nsecond line'; read x; printf '\\r\\nthird'; read y"]);
+    ms.ok(&["resize", &id, "30", "3"]);
+    ms.wait_for_screen(&id, |rows| rows[1] == "second line");
+    let (cw, ch) = Picture::render(&ms, &id, 30, 3).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, before) = app.frame(&ms);
+    let corner = |pixels: &[u8], col: usize, row: usize| pixels[(row * ch * width + col * cw) * 4..][..4].to_vec();
+    let background = corner(&before, 0, 0);
+    // "line", on the second row.
+    assert_eq!(app.ask(&format!("mouse down 0 {} {} 2", 8 * cw + cw / 2, ch + ch / 2)), "ok");
+    assert_eq!(app.ask("copy"), "ok line");
+    // The screen scrolls a row: "third" comes in at the bottom.
+    ms.ok(&["write", &id, "\r"]);
+    let (_, _, scrolled) = app.frame_until(&ms, |pixels| (0..ch).any(|y| (0..cw).any(|x| pixels[((2 * ch + y) * width + x) * 4..][..4] != background[..])));
+    assert_ne!(corner(&scrolled, 8, 0), background, "the selection is drawn where its text went");
+    assert_eq!(corner(&scrolled, 8, 1), background, "and no longer where it was");
+    assert_eq!(app.ask("copy"), "ok line");
 }
 
 #[test]

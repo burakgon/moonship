@@ -45,6 +45,53 @@ struct Live {
 
 type Shared = Arc<Mutex<Live>>;
 
+/// A screen kept in step with the Core's. It keeps no history: that stays
+/// in the Core.
+fn screen(cols: u16, rows: u16) -> vt::Screen {
+    let mut screen = vt::Screen::new(cols, rows);
+    screen.set_history_rows(0);
+    screen
+}
+
+/// What a press and a drag select: cells, or the words or the lines they
+/// touch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Cells,
+    Words,
+    Lines,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Selection {
+    /// Where the press was, and where the pointer is: (row, column).
+    anchor: (usize, usize),
+    head: (usize, usize),
+    unit: Unit,
+    /// The screen's count of rows scrolled when they were taken: the
+    /// selection moves up with its text.
+    at: u64,
+}
+
+impl Selection {
+    /// The first and last cells selected now; None if nothing is, or it
+    /// scrolled off the screen.
+    fn span(&self, screen: &vt::Screen) -> Option<((usize, usize), (usize, usize))> {
+        let shift = usize::try_from(screen.scrolled() - self.at).unwrap_or(usize::MAX);
+        if self.anchor.0 < shift && self.head.0 < shift {
+            return None;
+        }
+        let up = |(row, col): (usize, usize)| if row >= shift { (row - shift, col) } else { (0, 0) };
+        let (a, b) = (up(self.anchor), up(self.head));
+        let (first, last) = if a <= b { (a, b) } else { (b, a) };
+        match self.unit {
+            Unit::Cells => (first != last).then_some((first, last)),
+            Unit::Words => Some(((first.0, screen.word_at(first.0, first.1).0), (last.0, screen.word_at(last.0, last.1).1))),
+            Unit::Lines => Some(((first.0, 0), (last.0, usize::from(screen.size().0) - 1))),
+        }
+    }
+}
+
 fn lock(live: &Shared) -> std::sync::MutexGuard<'_, Live> {
     live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -61,7 +108,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         other => return Err(format!("unexpected reply: {other:?}")),
     };
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
-    let live = Arc::new(Mutex::new(Live { screen: vt::Screen::new(cols, rows), owed, changed: true, done: false, controls: VecDeque::new() }));
+    let live = Arc::new(Mutex::new(Live { screen: screen(cols, rows), owed, changed: true, done: false, controls: VecDeque::new() }));
     let app = App::new(if control { Policy::Prohibited } else { Policy::Regular })?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -82,6 +129,8 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         marked: (String::new(), 0),
         reported: None,
         scrolled: (0.0, 0.0),
+        selection: None,
+        copy_wanted: false,
     };
     let window = Window::new("Moonship", size, &device, control, Box::new(viewer))?;
     if control {
@@ -129,7 +178,7 @@ fn read(mut stream: UnixStream, live: &Shared, waker: &Waker) {
                 // The Core starts over: after a resize, or when this fell
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
-                    live.screen = vt::Screen::new(cols, rows);
+                    live.screen = screen(cols, rows);
                     live.owed = len;
                 }
                 Some(Reply::Done) => live.done = true,
@@ -188,6 +237,9 @@ struct Viewer {
     reported: Option<(u16, u16)>,
     /// Scrolling not yet a whole line, down and across.
     scrolled: (f64, f64),
+    selection: Option<Selection>,
+    /// The control channel waits for what Copy copies.
+    copy_wanted: bool,
 }
 
 impl Handler for Viewer {
@@ -203,7 +255,7 @@ impl Handler for Viewer {
                 view.request_frame();
             }
             Event::Close => self.quit(view),
-            Event::Mouse(mouse) => self.mouse(mouse),
+            Event::Mouse(mouse) => self.mouse(view, mouse),
             Event::Scroll(scroll) => self.scroll(scroll),
             Event::Focus(focused) => {
                 let bytes = lock(&self.live).screen.modes().focus(focused);
@@ -215,7 +267,20 @@ impl Handler for Viewer {
                 let bytes = lock(&self.live).screen.modes().paste(&text);
                 self.send(bytes);
             }
-            Event::Copy => {}
+            Event::Copy => {
+                let text = {
+                    let live = lock(&self.live);
+                    self.selection.and_then(|s| s.span(&live.screen)).map(|(first, last)| live.screen.text_between(first, last))
+                };
+                if let Some(text) = text
+                    && let Err(reason) = view.set_pasteboard_text(&text)
+                {
+                    eprintln!("moonship: cannot copy: {reason}");
+                }
+                if std::mem::take(&mut self.copy_wanted) {
+                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                }
+            }
         }
     }
 }
@@ -258,7 +323,8 @@ impl Viewer {
             return;
         };
         let (width, height, _) = view.size();
-        let views = [renderer::View { screen: &live.screen, x: 0, y: 0, cursor: true, composing: (&self.marked.0, self.marked.1) }];
+        let selection = self.selection.and_then(|s| s.span(&live.screen));
+        let views = [renderer::View { screen: &live.screen, x: 0, y: 0, cursor: true, composing: (&self.marked.0, self.marked.1), selection }];
         // Input methods put their candidates by the cursor.
         let cursor = live.screen.cursor();
         let (cw, ch) = self.glyphs.cell;
@@ -315,10 +381,11 @@ impl Viewer {
     }
 
     /// Gives the mouse to the program, if it tracks it and Shift is not
-    /// held: Shift keeps the mouse for selecting.
-    fn mouse(&mut self, mouse: appkit::Mouse) {
+    /// held; else it selects.
+    fn mouse(&mut self, view: View, mouse: appkit::Mouse) {
         let modes = lock(&self.live).screen.modes();
         if modes.mouse == vt::MouseTracking::None || mouse.modifiers & modifiers::SHIFT != 0 {
+            self.select(view, mouse);
             return;
         }
         let button = match mouse.button {
@@ -346,6 +413,37 @@ impl Viewer {
         if let Some(bytes) = modes.mouse(event) {
             self.send(bytes);
         }
+    }
+
+    /// A press of the left button starts a selection, of cells, or of the
+    /// words or lines it touches for a double or triple click; a drag moves
+    /// its end.
+    fn select(&mut self, view: View, mouse: appkit::Mouse) {
+        if mouse.button != 0 {
+            return;
+        }
+        let (col, row) = self.cell_at(mouse.x, mouse.y);
+        let point = (usize::from(row), usize::from(col));
+        let at = lock(&self.live).screen.scrolled();
+        match mouse.kind {
+            MouseKind::Down => {
+                let unit = match mouse.clicks {
+                    2 => Unit::Words,
+                    3.. => Unit::Lines,
+                    _ => Unit::Cells,
+                };
+                self.selection = Some(Selection { anchor: point, head: point, unit, at });
+            }
+            MouseKind::Dragged => {
+                let Some(selection) = &mut self.selection else { return };
+                // The press's cell has moved up with what scrolled since.
+                let shift = usize::try_from(at - selection.at).unwrap_or(usize::MAX);
+                selection.anchor.0 = selection.anchor.0.saturating_sub(shift);
+                (selection.head, selection.at) = (point, at);
+            }
+            MouseKind::Up | MouseKind::Moved => return,
+        }
+        view.request_frame();
     }
 
     /// Steps of the wheel for the program, a line each: a trackpad's points
@@ -398,7 +496,12 @@ impl Viewer {
             },
             ["quit"] => self.quit(view),
             ["click", x, y, rest @ ..] => reply(click(view, x, y, rest)),
-            ["mouse", kind, button, x, y] => reply(mouse_control(view, kind, button, x, y)),
+            ["mouse", kind, button, x, y, clicks @ ..] => reply(mouse_control(view, kind, button, x, y, clicks.first().copied().unwrap_or("1"))),
+            // Answered with what was copied, once Copy is handled: after this.
+            ["copy"] => {
+                self.copy_wanted = true;
+                view.copy();
+            }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
             ["focus", how @ ("in" | "out")] => {
@@ -430,7 +533,7 @@ fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
     word.parse().map_err(|_| format!("not a number: {word}"))
 }
 
-fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str) -> Result<(), String> {
+fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, clicks: &str) -> Result<(), String> {
     let kind = match kind {
         "down" => MouseKind::Down,
         "up" => MouseKind::Up,
@@ -438,7 +541,7 @@ fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str) -> Resu
         "move" => MouseKind::Moved,
         _ => return Err(format!("not a mouse event: {kind}")),
     };
-    view.mouse(kind, number(button)?, number(x)?, number(y)?, 0, 1)
+    view.mouse(kind, number(button)?, number(x)?, number(y)?, 0, number(clicks)?)
 }
 
 fn wheel_control(view: View, x: &str, y: &str, lines: &str) -> Result<(), String> {
@@ -460,6 +563,14 @@ fn key_modifiers(flags: usize) -> vt::Modifiers {
         }
     }
     held
+}
+
+/// Answers a control line with text, its line ends and backslashes
+/// escaped.
+fn reply_text(text: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "ok {}", text.replace('\\', "\\\\").replace('\n', "\\n"));
+    let _ = out.flush();
 }
 
 /// Answers a control line.

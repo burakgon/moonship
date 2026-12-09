@@ -80,6 +80,8 @@ impl Screen {
                 title: String::new(),
                 records: Vec::new(),
                 records_version: 0,
+                history_rows: HISTORY_ROWS,
+                scrolled: 0,
                 clusters: Clusters::default(),
             },
         }
@@ -117,13 +119,14 @@ impl Screen {
         }
         // A resize comes between the character and any REP after it.
         g.last = None;
+        let kept = g.history_rows;
         match g.underneath.as_deref_mut() {
-            None => fit(&mut g.cells, Some(&mut g.history), &mut g.row, cols, rows),
+            None => fit(&mut g.cells, Some((&mut g.history, kept)), &mut g.row, cols, rows),
             Some(main) => {
                 fit(&mut g.cells, None, &mut g.row, cols, rows);
                 // The main screen keeps the rows around the cursor it saved.
                 let mut row = main.saved.map_or(main.cells.len() - 1, |saved| saved.row);
-                fit(&mut main.cells, Some(&mut g.history), &mut row, cols, rows);
+                fit(&mut main.cells, Some((&mut g.history, kept)), &mut row, cols, rows);
                 if let Some(saved) = &mut main.saved {
                     saved.row = row;
                     saved.col = saved.col.min(cols);
@@ -220,6 +223,66 @@ impl Screen {
     /// The cells of a visible row, counted from 0 at the top.
     pub fn line(&self, row: usize) -> &[Cell] {
         &self.grid.cells[row]
+    }
+
+    /// Keeps at most `rows` rows of history from now on (at first,
+    /// [`HISTORY_ROWS`]), forgetting the oldest beyond them.
+    pub fn set_history_rows(&mut self, rows: usize) {
+        let g = &mut self.grid;
+        g.history_rows = rows;
+        while g.history.len() > rows {
+            g.history.pop_front();
+        }
+    }
+
+    /// How many rows have scrolled off the top of the screen shown, the
+    /// alternate one's too, since the screen began: what moves with its
+    /// text, as a selection, moves up as many.
+    pub fn scrolled(&self) -> u64 {
+        self.grid.scrolled
+    }
+
+    /// The text of the visible cells from `from` to `to`, both included, as
+    /// (row, column): each row ends without its trailing blanks, and a wide
+    /// character is given by its first cell alone.
+    pub fn text_between(&self, from: (usize, usize), to: (usize, usize)) -> String {
+        let g = &self.grid;
+        let last_row = to.0.min(g.cells.len() - 1);
+        let mut rows = Vec::new();
+        for row in from.0..=last_row {
+            let first = if row == from.0 { from.1 } else { 0 };
+            let last = if row == to.0 { to.1 } else { g.cols() - 1 };
+            let line = g.cells[row].iter().take(last + 1).skip(first);
+            rows.push(line.map(|cell| g.text(cell)).collect::<String>().trim_end().to_owned());
+        }
+        rows.join("\n")
+    }
+
+    /// The first and last columns of the word at a visible cell: a run of
+    /// text between blanks, brackets, quotes and separators. Anything else
+    /// is a word of its own.
+    pub fn word_at(&self, row: usize, col: usize) -> (usize, usize) {
+        const BREAKS: &str = "'\"`|\u{2502}:;,()[]{}<>";
+        let g = &self.grid;
+        let line = &g.cells[row.min(g.cells.len() - 1)];
+        // A wide character's second half goes with its first.
+        let head = |col: usize| if line[col].width() == 0 && col > 0 { col - 1 } else { col };
+        let in_word = |col: usize| {
+            let text = g.text(&line[head(col)]);
+            !text.trim().is_empty() && !text.chars().any(|c| BREAKS.contains(c))
+        };
+        let col = head(col.min(line.len() - 1));
+        if !in_word(col) {
+            return (col, col + usize::from(line[col].width() == 2));
+        }
+        let (mut first, mut last) = (col, col);
+        while first > 0 && in_word(first - 1) {
+            first -= 1;
+        }
+        while last + 1 < line.len() && in_word(last + 1) {
+            last += 1;
+        }
+        (head(first), last)
     }
 
     /// The text of each row that has scrolled off the top, oldest first.
@@ -343,25 +406,33 @@ impl Screen {
     }
 }
 
+/// Puts a row at the end of a history that keeps at most `kept`.
+fn keep(history: &mut VecDeque<Vec<Cell>>, row: Vec<Cell>, kept: usize) {
+    if kept == 0 {
+        return;
+    }
+    while history.len() >= kept {
+        history.pop_front();
+    }
+    history.push_back(row);
+}
+
 /// Gives rows a new height around the cursor's `row`: blank rows below it
 /// go first, then rows above it, into `history` if there is one; a taller
 /// screen takes rows back from history, or adds blank ones.
-fn fit(cells: &mut Vec<Vec<Cell>>, mut history: Option<&mut VecDeque<Vec<Cell>>>, row: &mut usize, cols: usize, rows: usize) {
+fn fit(cells: &mut Vec<Vec<Cell>>, mut history: Option<(&mut VecDeque<Vec<Cell>>, usize)>, row: &mut usize, cols: usize, rows: usize) {
     while cells.len() > rows && *row + 1 < cells.len() && cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
         cells.pop();
     }
     while cells.len() > rows {
         let gone = cells.remove(0);
-        if let Some(history) = history.as_deref_mut() {
-            if history.len() == HISTORY_ROWS {
-                history.pop_front();
-            }
-            history.push_back(gone);
+        if let Some((history, kept)) = history.as_mut() {
+            keep(history, gone, *kept);
         }
         *row = row.saturating_sub(1);
     }
     while cells.len() < rows {
-        match history.as_deref_mut().and_then(VecDeque::pop_back) {
+        match history.as_mut().and_then(|(history, _)| history.pop_back()) {
             Some(back) => {
                 cells.insert(0, back);
                 *row += 1;
@@ -492,6 +563,10 @@ struct Grid {
     records_version: u64,
     /// The text of clusters too long for their cells.
     clusters: Clusters,
+    /// The most rows the history keeps.
+    history_rows: usize,
+    /// Rows scrolled off the top of whichever screen was shown.
+    scrolled: u64,
 }
 
 /// Grapheme clusters too long to fit in a cell, which cells name by
@@ -1120,11 +1195,11 @@ impl Grid {
         let blank = vec![self.blank(); self.cols()];
         for _ in 0..n.min(bottom - top + 1) {
             let gone = self.cells.remove(top);
-            if top == 0 && self.underneath.is_none() {
-                if self.history.len() == HISTORY_ROWS {
-                    self.history.pop_front();
+            if top == 0 {
+                self.scrolled += 1;
+                if self.underneath.is_none() {
+                    keep(&mut self.history, gone, self.history_rows);
                 }
-                self.history.push_back(gone);
             }
             self.cells.insert(bottom, blank.clone());
         }

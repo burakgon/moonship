@@ -261,6 +261,7 @@ methods! {
     fn mouse_moved_message(event: Id) = Instance c"NSResponder" c"mouseMoved:";
     fn scroll_wheel_message(event: Id) = Instance c"NSResponder" c"scrollWheel:";
     fn paste_message(sender: Id) = Instance c"NSTextView" c"paste:";
+    fn copy_message(sender: Id) = Instance c"NSTextView" c"copy:";
     fn did_become_key_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidBecomeKey:";
     fn did_resign_key_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
     fn set_marked_text_message(string: Id, selected: NSRange, replacement: NSRange) = Protocol c"NSTextInputClient" c"setMarkedText:selectedRange:replacementRange:";
@@ -601,6 +602,12 @@ impl View {
         // SAFETY: a live view, which implements the method.
         unsafe { paste_message(self.0, std::ptr::null_mut()) };
         Ok(())
+    }
+
+    /// Chooses Copy, as the menu would: for tests.
+    pub fn copy(self) {
+        // SAFETY: a live view, which implements the method.
+        unsafe { copy_message(self.0, std::ptr::null_mut()) }
     }
 
     /// Tells the view its window became the key window, or stopped being
