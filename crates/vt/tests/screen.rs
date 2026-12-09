@@ -98,11 +98,14 @@ fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
     let lines: Vec<Vec<vt::Cell>> = (0..rows as usize).map(|r| s.line(r).to_vec()).collect();
     let history: Vec<Vec<vt::Cell>> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
-    (cols, lines, history, s.cursor(), s.modes(), s.title().to_owned())
+    (cols, lines, history, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec())
 }
 
 /// Bytes that exercise the engine; each is cut at every point in turn.
 const CORPUS: &[(u16, u16, &[u8])] = &[
+    // Status reports: records with ids, one replaced, some cleared, then a
+    // prompt that drops the ones still working.
+    (10, 2, b"\x1b]7501;state=working:app=claude-code:progress=40:msg=UmVhZGluZyBmaWxlcw==\x1b\\a\x1b]7501;state=done:id=u:title=Rml4IGl0\x07\x1b]7501;state=blocked:id=t:kind=permission\x07b\x1b]7501;state=clear:id=t\x07\x1b]133;A\x07c"),
     // A pen with everything set takes more parameters than one sequence of
     // a snapshot may carry.
     (10, 2, b"\x1b[1;2;3;5;7;8;9;53;4:3;38;2;1;2;3;48;2;4;5;6;58:2::7:8:9ma\x1b[1"),
@@ -814,7 +817,12 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
         }
         6 => {
             out.extend_from_slice(b"\x1b]");
-            out.extend_from_slice(pick(random, &["0;", "1;", "2;", "2", "7;file:///x", "8;;", "52;c;", "7501;", "133;A", ""]).as_bytes());
+            let commands = [
+                "0;", "1;", "2;", "2", "7;file:///x", "8;;", "52;c;", "7501;", "133;A", "",
+                "7501;state=working:id=a:progress=5", "7501;state=blocked:kind=auth", "7501;state=done:msg=YWI",
+                "7501;state=clear", "7501;state=clear:id=a", "7501;?",
+            ];
+            out.extend_from_slice(pick(random, &commands).as_bytes());
             for _ in 0..random.below(5) {
                 out.extend_from_slice(pick(random, &["t", "\u{e9}", "\u{85}", "\x01", ";"]).as_bytes());
             }
@@ -888,6 +896,7 @@ fn continues_exactly(cols: u16, rows: u16, bytes: &[u8], split: usize, resize: R
         ("cursor", format!("{:?}", original.cursor()), format!("{:?}", rebuilt.cursor())),
         ("modes", format!("{:?}", original.modes()), format!("{:?}", rebuilt.modes())),
         ("title", format!("{:?}", original.title()), format!("{:?}", rebuilt.title())),
+        ("records", format!("{:?}", original.records()), format!("{:?}", rebuilt.records())),
         ("events", format!("{:?}", original.take_events()), format!("{:?}", rebuilt.take_events())),
     ];
     for (what, a, b) in checks {
@@ -966,4 +975,163 @@ fn an_escape_sequence_with_two_intermediates_is_ignored() {
     // Were `ESC SP SP 7` taken for `ESC 7`, `ESC 8` would go back to "ab"'s end.
     let s = screen(5, 2, b"ab\x1b  7\x1b[2;2H\x1b8c");
     assert_eq!(s.rows(), ["cb", ""]);
+}
+
+fn report(pairs: &str) -> Vec<u8> {
+    format!("\x1b]7501;{pairs}\x1b\\").into_bytes()
+}
+
+#[test]
+fn a_program_asking_whether_status_reports_are_understood_hears_yes() {
+    let mut s = Screen::new(10, 2);
+    s.feed(b"\x1b]7501;?\x1b\\");
+    assert_eq!(s.take_events(), [vt::Event::Reply(b"\x1b]7501;?\x1b\\".to_vec())]);
+    // In the terminator the question came with.
+    s.feed(b"\x1b]7501;?\x07");
+    assert_eq!(s.take_events(), [vt::Event::Reply(b"\x1b]7501;?\x07".to_vec())]);
+}
+
+#[test]
+fn each_status_report_replaces_its_record_completely() {
+    use vt::{Kind, Record, Status};
+    let mut s = Screen::new(10, 2);
+    assert_eq!(s.records(), []);
+    s.feed(&report("state=working:app=claude-code:progress=40:msg=UmVhZGluZyBmaWxlcw==:title=Rml4IHRoZSBidWc"));
+    let working = Record {
+        status: Status::Working,
+        progress: Some(40),
+        app: Some("claude-code".into()),
+        title: Some("Fix the bug".into()),
+        msg: Some("Reading files".into()),
+        ..Record::default()
+    };
+    assert_eq!(s.records(), [working]);
+    s.feed(&report("state=blocked:kind=permission"));
+    assert_eq!(s.records(), [Record { status: Status::Blocked, kind: Some(Kind::Permission), ..Record::default() }]);
+    for (kind, expected) in [("question", Kind::Question), ("auth", Kind::Auth)] {
+        s.feed(&report(&format!("state=blocked:kind={kind}")));
+        assert_eq!(s.records()[0].kind, Some(expected));
+    }
+    for (state, expected) in [("idle", Status::Idle), ("done", Status::Done), ("error", Status::Error)] {
+        s.feed(&report(&format!("state={state}")));
+        assert_eq!(s.records(), [Record { status: expected, ..Record::default() }]);
+    }
+}
+
+#[test]
+fn status_reports_are_read_as_the_protocol_says() {
+    use vt::{Record, Status};
+    let status = |pairs: &str| {
+        let mut s = Screen::new(10, 2);
+        s.feed(&report("state=idle:app=before"));
+        s.feed(&report(pairs));
+        s.records().to_vec()
+    };
+    let only = |record: Record| vec![record];
+    let before = only(Record { status: Status::Idle, app: Some("before".into()), ..Record::default() });
+    let plain = |status| only(Record { status, ..Record::default() });
+    // Whitespace around keys and values is removed.
+    assert_eq!(status(" state = done : app = pi "), only(Record { status: Status::Done, app: Some("pi".into()), ..Record::default() }));
+    // A malformed pair is skipped; the rest still counts.
+    assert_eq!(status("state=working:noequals:=x:bad=@:app=codex"), only(Record { status: Status::Working, app: Some("codex".into()), ..Record::default() }));
+    // Unknown keys are ignored, and the last of a repeated key wins.
+    assert_eq!(status("state=idle:future=1"), plain(Status::Idle));
+    assert_eq!(status("state=working:state=done"), plain(Status::Done));
+    // A report with no state, or one unknown, is ignored.
+    assert_eq!(status("state=sleeping"), before);
+    assert_eq!(status("app=x"), before);
+    // A kind only with blocked, progress only with working or blocked, and
+    // each only when valid.
+    assert_eq!(status("state=working:kind=permission"), plain(Status::Working));
+    assert_eq!(status("state=blocked:kind=other"), plain(Status::Blocked));
+    assert_eq!(status("state=done:progress=50"), plain(Status::Done));
+    assert_eq!(status("state=working:progress=101"), plain(Status::Working));
+    assert_eq!(status("state=working:progress=x5"), plain(Status::Working));
+    assert_eq!(status("state=blocked:progress=0")[0].progress, Some(0));
+    assert_eq!(status("state=working:app=a,b"), plain(Status::Working));
+    // Text that is not base64, or decodes to a control character, discards
+    // the whole report; so does breaking any limit.
+    assert_eq!(status("state=error:msg=A"), before);
+    assert_eq!(status("state=error:msg=A-B_"), before);
+    assert_eq!(status("state=error:msg=YQpi"), before);
+    assert_eq!(status("state=error:title=YcKFYg=="), before);
+    assert_eq!(status("state=error:msg=eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=")[0].msg.as_deref().map(str::len), Some(2048));
+    assert_eq!(status("state=error:msg=eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4"), before);
+    assert_eq!(status("state=error:title=eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4")[0].title.as_deref().map(str::len), Some(192));
+    assert_eq!(status("state=error:title=eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="), before);
+    assert_eq!(status(&format!("state=error:app={}", "a".repeat(32)))[0].app.as_deref().map(str::len), Some(32));
+    assert_eq!(status(&format!("state=error:app={}", "a".repeat(33))), before);
+    assert_eq!(status("state=error:abcdefghijklmnop=1"), plain(Status::Error));
+    assert_eq!(status("state=error:abcdefghijklmnopq=1"), before);
+    let padding = |len: usize| format!("state=error:pad={}", "a".repeat(len));
+    // The whole sequence, from OSC to ST, at most 4096 bytes.
+    let longest = 4096 - report("").len() - padding(0).len();
+    assert_eq!(status(&padding(longest)), plain(Status::Error));
+    assert_eq!(status(&padding(longest + 1)), before);
+}
+
+#[test]
+fn records_have_ids_and_clearing_one_clears_those_beneath_it() {
+    use vt::Status;
+    let mut s = Screen::new(10, 2);
+    // The root record has no id; an empty one is not an id.
+    s.feed(&report("state=working:id="));
+    assert_eq!(s.records(), []);
+    for (id, state) in [("", "working"), ("a", "working"), ("a/b", "blocked"), ("ab", "done")] {
+        let id = if id.is_empty() { String::new() } else { format!(":id={id}") };
+        s.feed(&report(&format!("state={state}{id}")));
+    }
+    let ids = |s: &Screen| s.records().iter().map(|r| (r.id.clone(), r.status)).collect::<Vec<_>>();
+    let all = ids(&s);
+    assert_eq!(all, [("".into(), Status::Working), ("a".into(), Status::Working), ("a/b".into(), Status::Blocked), ("ab".into(), Status::Done)]);
+    // An invalid id is ignored, never taken for the root.
+    let segment = "s".repeat(32);
+    let levels = vec!["s"; 9].join("/");
+    let total = vec![segment.as_str(); 4].join("/") + "/s";
+    for id in ["a//b", "/a", "a/", "a,b", &(segment.clone() + "s"), &levels, &total] {
+        s.feed(&report(&format!("state=error:id={id}")));
+        assert_eq!(ids(&s), all, "{id:?}");
+    }
+    s.feed(&report(&format!("state=error:id={}", vec![segment.as_str(); 3].join("/") + "/" + &"s".repeat(29))));
+    assert_eq!(s.records().len(), 5, "an id of exactly 128 bytes counts");
+    s.feed(&report("state=clear:id=a"));
+    assert_eq!(ids(&s)[..2], [("".into(), Status::Working), ("ab".into(), Status::Done)]);
+    s.feed(&report("state=clear"));
+    assert_eq!(s.records(), []);
+}
+
+#[test]
+fn a_terminal_keeps_64_records_forgetting_the_least_recently_updated() {
+    let mut s = Screen::new(10, 2);
+    for i in 0..=64 {
+        s.feed(&report(&format!("state=working:id=r{i}")));
+    }
+    let ids = |s: &Screen| s.records().iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&s).len(), 64);
+    assert_eq!(ids(&s)[0], "r1");
+    s.feed(&report("state=done:id=r1"));
+    s.feed(&report("state=working:id=r65"));
+    assert_eq!(ids(&s)[0], "r3");
+    assert_eq!(ids(&s)[62..], ["r1", "r65"]);
+}
+
+#[test]
+fn a_new_prompt_or_the_programs_exit_drops_records_of_work_under_way() {
+    use vt::Status;
+    let fill = |s: &mut Screen| {
+        for (id, state) in [("w", "working"), ("b", "blocked"), ("i", "idle"), ("d", "done"), ("e", "error")] {
+            s.feed(&report(&format!("state={state}:id={id}")));
+        }
+    };
+    let left = |s: &Screen| s.records().iter().map(|r| r.status).collect::<Vec<_>>();
+    let mut s = Screen::new(10, 2);
+    fill(&mut s);
+    s.feed(b"\x1b]133;B\x07\x1b]133;C\x07");
+    assert_eq!(left(&s).len(), 5, "only the start of a prompt counts");
+    s.feed(b"\x1b]133;A;cl=m\x07");
+    assert_eq!(left(&s), [Status::Done, Status::Error]);
+    let mut s = Screen::new(10, 2);
+    fill(&mut s);
+    s.program_exited();
+    assert_eq!(left(&s), [Status::Done, Status::Error]);
 }

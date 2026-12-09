@@ -4,10 +4,12 @@
 mod cell;
 mod paint;
 mod parser;
+mod status;
 
 pub use cell::{Attrs, Cell, Color, Style, Underline};
 pub use paint::Painter;
 pub use parser::STRING_MAX;
+pub use status::{Kind, RECORDS_MAX, Record, Status};
 use parser::{Actions, Csi, Parser};
 use std::collections::VecDeque;
 
@@ -55,6 +57,8 @@ impl Screen {
                 keyboard: Vec::new(),
                 underneath: None,
                 title: String::new(),
+                records: Vec::new(),
+                records_version: 0,
             },
         }
     }
@@ -120,6 +124,23 @@ impl Screen {
         &self.grid.title
     }
 
+    /// What the program reported about its work (OSC 7501), the least
+    /// recently updated first.
+    pub fn records(&self) -> &[Record] {
+        &self.grid.records
+    }
+
+    /// A number that changes whenever the records do.
+    pub fn records_version(&self) -> u64 {
+        self.grid.records_version
+    }
+
+    /// Tells the screen its program has exited: records of work under way
+    /// are dropped, as the protocol requires; done and error stay.
+    pub fn program_exited(&mut self) {
+        self.grid.drop_unfinished_records();
+    }
+
     /// The modes the program has set.
     pub fn modes(&self) -> Modes {
         let mut modes = self.grid.modes;
@@ -177,6 +198,9 @@ impl Screen {
             out.extend_from_slice(b"\x1b]2;");
             out.extend_from_slice(g.title.as_bytes());
             out.extend_from_slice(b"\x1b\\");
+        }
+        for record in &g.records {
+            status::write(&mut out, record);
         }
         // The main screen first, whichever is shown.
         let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
@@ -397,6 +421,10 @@ struct Grid {
     underneath: Option<Box<Underneath>>,
     /// What the program calls its terminal, without control characters.
     title: String,
+    /// The program's status reports, the least recently updated first.
+    records: Vec<Record>,
+    /// Counts the changes to `records`.
+    records_version: u64,
 }
 
 /// What the main screen keeps of its own while the alternate one is shown;
@@ -888,11 +916,50 @@ impl Grid {
     }
 }
 
+impl Grid {
+    fn drop_unfinished_records(&mut self) {
+        let before = self.records.len();
+        self.records.retain(|r| matches!(r.status, Status::Done | Status::Error));
+        if self.records.len() != before {
+            self.records_version += 1;
+        }
+    }
+}
+
 impl Actions for Grid {
-    fn osc(&mut self, data: &[u8], _bell: bool) {
+    fn osc(&mut self, data: &[u8], bell: bool) {
         self.last = None;
         let Some(split) = data.iter().position(|&b| b == b';') else { return };
         let (command, text) = (&data[..split], &data[split + 1..]);
+        match command {
+            b"7501" if text == b"?" => {
+                self.reply(if bell { b"\x1b]7501;?\x07" } else { b"\x1b]7501;?\x1b\\" });
+            }
+            b"7501" => {
+                let len = 2 + data.len() + if bell { 1 } else { 2 };
+                match status::parse(text, len) {
+                    Some(status::Report::Set(record)) => {
+                        self.records.retain(|r| r.id != record.id);
+                        if self.records.len() == RECORDS_MAX {
+                            self.records.remove(0);
+                        }
+                        self.records.push(record);
+                        self.records_version += 1;
+                    }
+                    Some(status::Report::Clear(id)) => {
+                        let beneath = format!("{id}/");
+                        self.records.retain(|r| !id.is_empty() && r.id != id && !r.id.starts_with(&beneath));
+                        self.records_version += 1;
+                    }
+                    None => {}
+                }
+            }
+            // A shell's prompt begins: the program before it is gone.
+            b"133" if text.first() == Some(&b'A') && matches!(text.get(1), None | Some(b';')) => {
+                self.drop_unfinished_records();
+            }
+            _ => {}
+        }
         if let b"0" | b"2" = command {
             self.title.clear();
             for c in String::from_utf8_lossy(text).chars().filter(|c| !c.is_control()) {
