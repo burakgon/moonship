@@ -84,6 +84,23 @@ impl Moonship {
         std::fs::rename(&new, self.dir.join("moonship")).unwrap();
     }
 
+    /// `moonship wait <id>`, bounded: an exit that is never reported fails
+    /// the test instead of hanging it.
+    fn exit_code(&self, id: &str) -> Option<i32> {
+        let mut wait = self.command(&["wait", id]).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = wait.try_wait().unwrap() {
+                return status.code();
+            }
+            if Instant::now() > deadline {
+                wait.kill().unwrap();
+                panic!("the exit of terminal {id} was never reported");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn core_pid(&self) -> String {
         std::fs::read_to_string(self.dir.join("run/core.pid")).unwrap()
     }
@@ -290,19 +307,7 @@ fn a_program_that_cannot_start_always_reports_exit_code_127() {
     std::fs::set_permissions(&garbage, std::fs::Permissions::from_mode(0o755)).unwrap();
     for _ in 0..200 {
         let id = ms.open(&[garbage.to_str().unwrap()]);
-        let mut wait = ms.command(&["wait", &id]).spawn().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let status = loop {
-            if let Some(status) = wait.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() > deadline {
-                wait.kill().unwrap();
-                panic!("the exit of terminal {id} was never reported");
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        };
-        assert_eq!(status.code(), Some(127), "terminal {id}");
+        assert_eq!(ms.exit_code(&id), Some(127), "terminal {id}");
     }
 }
 
@@ -355,3 +360,58 @@ fn executable_inode(pid: &str) -> u64 {
     inode.unwrap_or_else(|| panic!("lsof shows no text for process {pid}:\n{listing}"))
 }
 
+
+#[test]
+fn a_keeper_whose_handoff_failed_outlives_the_core_it_writes_to() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "while :; do echo tick; done"]);
+    ms.install(b"#!/bin/sh\n[ \"$1\" = keeper ] && rm -f \"$0\"\nexit 0\n");
+    assert!(!ms.build_command(&["handoff"]).output().unwrap().status.success(), "the Handoff went ahead");
+    ms.install_update();
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+
+    // Output keeps coming for a Core that is gone without a word.
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    ms.wait_for_screen(&id, |rows| rows.contains(&"tick"));
+    assert_ne!(ms.core_pid(), crashed, "no new Core started");
+    let now = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    assert_eq!(now, keeper, "the Keeper died, and every Terminal with it");
+}
+
+#[test]
+fn a_core_crash_after_a_handoff_still_brings_back_all_history() {
+    let ms = Moonship::new();
+    // Over a mebibyte, so that what the Keeper hands over includes both a
+    // checkpoint and output since.
+    let id = ms.open(&["sh", "-c", "seq -f '%070g' 1 20000; read wait"]);
+    let last = format!("{:070}", 20000);
+    ms.wait_for_screen(&id, |rows| rows.contains(&last.as_str()));
+    let before = ms.ok(&["read", &id, "--all"]);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    ms.wait_for_screen(&id, |rows| rows.contains(&last.as_str()));
+    assert_eq!(ms.ok(&["read", &id, "--all"]), before, "history and screen come back exactly");
+}
+
+#[test]
+fn a_program_that_exits_while_the_keeper_hands_off_still_reports_its_exit_code() {
+    let ms = Moonship::new();
+    let flag = ms.dir.join("exit-now");
+    let id = ms.open(&["sh", "-c", &format!("while [ ! -e {} ]; do sleep 0.01; done; exit 42", flag.display())]);
+    // The next version, as seen through a wrapper: while the Keeper waits
+    // for it to check the state, the program is told to exit, and does.
+    let real = ms.dir.join("moonship.real");
+    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &real).unwrap();
+    let wrapper = format!(
+        "#!/bin/sh\nif [ \"$1 $2\" = 'keeper --check-handoff' ]; then touch '{}'; sleep 0.3; fi\nexec '{}' \"$@\"\n",
+        flag.display(),
+        real.display()
+    );
+    ms.install(wrapper.as_bytes());
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.exit_code(&id), Some(42));
+}
