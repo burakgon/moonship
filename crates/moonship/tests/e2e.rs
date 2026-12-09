@@ -45,6 +45,18 @@ impl Moonship {
         self.ok(&args).trim().to_owned()
     }
 
+    /// Puts a new copy of the binary in place the way an update must: a new
+    /// file renamed over the old path (ADR-0005).
+    fn install_update(&self) {
+        let new = self.dir.join("moonship.new");
+        std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &new).unwrap();
+        std::fs::rename(&new, self.dir.join("moonship")).unwrap();
+    }
+
+    fn core_pid(&self) -> String {
+        std::fs::read_to_string(self.dir.join("run/core.pid")).unwrap()
+    }
+
     /// Waits until the Terminal's screen shows what `wanted` looks for.
     fn wait_for_screen(&self, id: &str, wanted: impl Fn(&[&str]) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -88,4 +100,20 @@ fn what_is_written_to_a_terminal_reaches_its_program() {
     ms.ok(&["write", &id, "ping\r"]);
     // The terminal echoes the typed line, then cat prints it back.
     ms.wait_for_screen(&id, |rows| rows.starts_with(&["ping", "ping"]));
+}
+
+#[test]
+fn a_handoff_keeps_every_terminal_with_its_program_and_screen() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    ms.ok(&["write", &id, "before\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before"]));
+    let core = ms.core_pid();
+
+    ms.install_update();
+    ms.ok(&["handoff"]);
+
+    assert_eq!(ms.core_pid(), core, "the same Core process runs the new version");
+    ms.ok(&["write", &id, "after\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before", "after", "after"]));
 }

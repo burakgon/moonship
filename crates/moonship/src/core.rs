@@ -1,26 +1,41 @@
 //! The Core: runs every Terminal, keeps its screen, and serves the `moonship`
 //! command over a Unix socket. One thread, one kernel event queue.
 
+use crate::handoff::{ClientState, State, TerminalState};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Reply, Request};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::CString;
 use std::fs::File;
-use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
+use std::io::{self, Read, Seek, Write};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
 
+/// The variable through which a Core finds the state its previous version
+/// handed down.
+const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
+
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
-    let Some(core) = Core::start(runtime)? else {
-        return Ok(()); // another Core already serves this runtime directory
+    let core = match std::env::var(HANDOFF_VAR) {
+        Ok(fd) => {
+            let fd = fd.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad handoff fd"))?;
+            Core::restore(runtime, fd)?
+        }
+        Err(_) => match Core::start(runtime)? {
+            Some(core) => core,
+            None => return Ok(()), // another Core already serves this runtime directory
+        },
     };
     core.serve()
 }
@@ -28,6 +43,8 @@ pub fn run() -> io::Result<()> {
 struct Terminal {
     pid: Pid,
     master: File,
+    cols: u16,
+    rows: u16,
     screen: vt::Screen,
     /// Input the program has not taken yet.
     input: Vec<u8>,
@@ -50,7 +67,10 @@ enum Source {
 
 struct Core {
     runtime: Runtime,
-    _lock: File,
+    /// The path this Core was started from. A Handoff executes whatever
+    /// binary is at this path at that moment.
+    exe: PathBuf,
+    lock: File,
     kq: Kqueue,
     listener: UnixListener,
     sources: HashMap<RawFd, Source>,
@@ -77,23 +97,28 @@ impl Core {
         let listener = UnixListener::bind(runtime.socket())?;
         listener.set_nonblocking(true)?;
         std::fs::write(runtime.pid_file(), std::process::id().to_string())?;
+        let mut core = Core::new(runtime, lock, listener, 1)?;
+        let fd = core.listener.as_raw_fd();
+        core.watch_read(fd, Source::Listener)?;
+        Ok(Some(core))
+    }
 
-        let kq = Kqueue::new()?;
-        let mut core = Core {
+    fn new(runtime: Runtime, lock: File, listener: UnixListener, next_id: u32) -> io::Result<Self> {
+        let exe = std::env::current_exe()?;
+        let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
+        Ok(Core {
             runtime,
-            _lock: lock,
-            kq,
+            exe,
+            lock,
+            kq: Kqueue::new()?,
             listener,
             sources: HashMap::new(),
             clients: HashMap::new(),
             terminals: BTreeMap::new(),
             by_pid: HashMap::new(),
-            next_id: 1,
+            next_id,
             stopping: false,
-        };
-        let fd = core.listener.as_raw_fd();
-        core.watch_read(fd, Source::Listener)?;
-        Ok(Some(core))
+        })
     }
 
     fn serve(mut self) -> io::Result<()> {
@@ -155,45 +180,46 @@ impl Core {
     }
 
     fn read_client(&mut self, fd: RawFd) {
+        let Some(client) = self.clients.get_mut(&fd) else { return };
         let mut open = true;
-        let mut requests = Vec::new();
-        if let Some(client) = self.clients.get_mut(&fd) {
-            let mut buf = [0; 16 << 10];
-            loop {
-                match client.stream.read(&mut buf) {
-                    Ok(0) => {
-                        open = false;
-                        break;
-                    }
-                    Ok(n) => client.inbox.extend_from_slice(&buf[..n]),
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => {
-                        open = false;
-                        break;
-                    }
+        let mut buf = [0; 16 << 10];
+        loop {
+            match client.stream.read(&mut buf) {
+                Ok(0) => {
+                    open = false;
+                    break;
                 }
-            }
-            loop {
-                match wire::take_frame(&mut client.inbox) {
-                    Ok(Some(message)) => requests.push(Request::decode(&message)),
-                    Ok(None) => break,
-                    Err(()) => {
-                        open = false;
-                        break;
-                    }
+                Ok(n) => client.inbox.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => {
+                    open = false;
+                    break;
                 }
             }
         }
-        for request in requests {
+        self.serve_inbox(fd);
+        if !open {
+            self.drop_client(fd);
+        }
+    }
+
+    /// Answers a client's requests one at a time, so that a Handoff hands
+    /// over whatever requests follow it, unanswered.
+    fn serve_inbox(&mut self, fd: RawFd) {
+        loop {
+            let Some(client) = self.clients.get_mut(&fd) else { return };
+            let request = match wire::take_frame(&mut client.inbox) {
+                Ok(Some(message)) => Request::decode(&message),
+                Ok(None) => return,
+                Err(()) => return self.drop_client(fd),
+            };
             let reply = match request {
+                Some(Request::Handoff) => Reply::Failed { reason: self.handoff(fd) },
                 Some(request) => self.respond(request),
                 None => Reply::Failed { reason: "malformed request".into() },
             };
             self.send(fd, &reply);
-        }
-        if !open {
-            self.drop_client(fd);
         }
     }
 
@@ -219,6 +245,7 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
+            Request::Handoff => unreachable!("answered by serve_inbox"),
         }
     }
 
@@ -279,6 +306,8 @@ impl Core {
             Terminal {
                 pid: spawned.pid,
                 master: spawned.master,
+                cols: COLS,
+                rows: ROWS,
                 screen: vt::Screen::new(COLS, ROWS),
                 input: Vec::new(),
                 exit_status: None,
@@ -337,6 +366,162 @@ impl Core {
         }
     }
 
+    /// Hands everything to the binary now at `self.exe`, in this same
+    /// process. Returns only if the Handoff did not happen, with the reason;
+    /// the running version then simply carries on.
+    fn handoff(&mut self, requester: RawFd) -> String {
+        let state = self.state(requester).encode();
+        let mut file = match self.state_file(&state) {
+            Ok(file) => file,
+            Err(e) => return format!("could not write the handoff state: {e}"),
+        };
+        if let Err(reason) = self.check_next_version(&file) {
+            return reason;
+        }
+        if let Err(e) = file.rewind() {
+            return format!("could not rewind the handoff state: {e}");
+        }
+        let inherited = self.inherited_fds(file.as_raw_fd());
+        for &fd in &inherited {
+            let _ = sys::set_cloexec(fd, false);
+        }
+        let error = Command::new(&self.exe).arg("core").env(HANDOFF_VAR, file.as_raw_fd().to_string()).exec();
+        for &fd in &inherited {
+            let _ = sys::set_cloexec(fd, true);
+        }
+        format!("could not start the new version: {error}")
+    }
+
+    fn state(&self, requester: RawFd) -> State {
+        State {
+            next_id: self.next_id,
+            listener: self.listener.as_raw_fd(),
+            lock: self.lock.as_raw_fd(),
+            requester,
+            terminals: self
+                .terminals
+                .iter()
+                .map(|(&id, t)| TerminalState {
+                    id,
+                    pid: t.pid,
+                    master: t.master.as_raw_fd(),
+                    cols: t.cols,
+                    rows: t.rows,
+                    exit_status: t.exit_status,
+                    input: t.input.clone(),
+                    screen: t.screen.snapshot(),
+                })
+                .collect(),
+            clients: self
+                .clients
+                .iter()
+                .map(|(&fd, c)| ClientState { fd, inbox: c.inbox.clone(), outbox: c.outbox.clone() })
+                .collect(),
+        }
+    }
+
+    /// Writes the state to a file nobody else can open: it is unlinked as
+    /// soon as it exists, and lives on only through its descriptor.
+    fn state_file(&self, state: &[u8]) -> io::Result<File> {
+        let path = self.runtime.dir.join(format!("handoff-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut file = File::options().read(true).write(true).create_new(true).open(&path)?;
+        std::fs::remove_file(&path)?;
+        file.write_all(state)?;
+        file.rewind()?;
+        Ok(file)
+    }
+
+    /// Asks the next version whether it can take the state over. Once exec
+    /// succeeds there is nothing to fall back to, so this is the last moment
+    /// a Handoff can still be refused safely.
+    fn check_next_version(&self, state: &File) -> Result<(), String> {
+        let stdin = state.try_clone().map_err(|e| e.to_string())?;
+        let mut child = Command::new(&self.exe)
+            .args(["core", "--check-handoff"])
+            .stdin(stdin)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("could not run the new version: {e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(_)) => {
+                    let mut why = String::new();
+                    if let Some(mut stderr) = child.stderr.take() {
+                        let _ = stderr.read_to_string(&mut why);
+                    }
+                    return Err(format!("the new version refused the handoff: {}", why.trim()));
+                }
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("the new version did not answer in time".into());
+                }
+            }
+        }
+    }
+
+    fn inherited_fds(&self, state: RawFd) -> Vec<RawFd> {
+        let mut fds = vec![state, self.listener.as_raw_fd(), self.lock.as_raw_fd()];
+        fds.extend(self.terminals.values().map(|t| t.master.as_raw_fd()));
+        fds.extend(self.clients.keys());
+        fds
+    }
+
+    /// Starts this version from the state its previous version handed down
+    /// through `fd`, adopting every open file the state names.
+    fn restore(runtime: Runtime, fd: RawFd) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        File::from(sys::adopt(fd)?).read_to_end(&mut bytes)?;
+        let state = State::decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+        let lock = File::from(adopt(state.lock)?);
+        let listener = UnixListener::from(adopt(state.listener)?);
+        let mut core = Core::new(runtime, lock, listener, state.next_id)?;
+        let fd = core.listener.as_raw_fd();
+        core.watch_read(fd, Source::Listener)?;
+
+        for t in state.terminals {
+            let master = File::from(adopt(t.master)?);
+            let mut screen = vt::Screen::new(t.cols, t.rows);
+            screen.feed(&t.screen);
+            let mut exit_status = t.exit_status;
+            if exit_status.is_none() {
+                let watched =
+                    core.kq.change(t.pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS);
+                // A program that exited during the Handoff is still waiting
+                // to be reaped by this process, its parent.
+                match sys::reap(t.pid) {
+                    Some(status) => exit_status = Some(status),
+                    None if watched.is_ok() => {
+                        core.by_pid.insert(t.pid, t.id);
+                    }
+                    None => {}
+                }
+            }
+            core.watch_read(master.as_raw_fd(), Source::Terminal(t.id))?;
+            let terminal = Terminal { pid: t.pid, master, cols: t.cols, rows: t.rows, screen, input: t.input, exit_status };
+            core.terminals.insert(t.id, terminal);
+            core.flush_input(t.id);
+        }
+        for c in state.clients {
+            let stream = UnixStream::from(adopt(c.fd)?);
+            core.watch_read(c.fd, Source::Client)?;
+            core.clients.insert(c.fd, Client { stream, inbox: c.inbox, outbox: c.outbox });
+            core.flush(c.fd);
+        }
+        core.send(state.requester, &Reply::Done);
+        let fds: Vec<RawFd> = core.clients.keys().copied().collect();
+        for fd in fds {
+            core.serve_inbox(fd);
+        }
+        Ok(core)
+    }
+
     /// Hangs up every Terminal, as closing it would, and leaves.
     fn stop(&mut self) {
         for t in self.terminals.values().filter(|t| t.exit_status.is_none()) {
@@ -346,6 +531,14 @@ impl Core {
         let _ = std::fs::remove_file(self.runtime.socket());
         let _ = std::fs::remove_file(self.runtime.pid_file());
     }
+}
+
+/// Adopts an inherited descriptor and marks it to close on any later exec,
+/// so that programs started from now on never inherit it.
+fn adopt(fd: RawFd) -> io::Result<OwnedFd> {
+    let owned = sys::adopt(fd)?;
+    sys::set_cloexec(fd, true)?;
+    Ok(owned)
 }
 
 /// The environment a program starts with: the Core's own, minus what would

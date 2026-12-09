@@ -147,6 +147,16 @@ pub fn reap(pid: Pid) -> Option<c_int> {
     (r == pid).then_some(status)
 }
 
+/// Takes ownership of a file descriptor this process inherited across a
+/// Handoff, after making sure it is open.
+pub fn adopt(fd: RawFd) -> io::Result<OwnedFd> {
+    // SAFETY: F_GETFD takes no pointer; it fails with EBADF if `fd` is closed.
+    check(unsafe { fcntl(fd, F_GETFD) })?;
+    // SAFETY: the previous version of this very process handed `fd` down
+    // through exec and no longer exists, so nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 /// Starts a new session, so the process is no longer tied to the terminal of
 /// whoever started it. Meant for `CommandExt::pre_exec`.
 pub fn detach() -> io::Result<()> {

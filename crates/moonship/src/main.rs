@@ -4,6 +4,7 @@
 
 mod cli;
 mod core;
+mod handoff;
 mod runtime;
 mod sys;
 mod wire;
@@ -18,8 +19,10 @@ fn main() -> ExitCode {
         ["open", "--", command @ ..] | ["open", command @ ..] if !command.is_empty() => open(command),
         ["read", id] => read(id),
         ["write", id, text] => write(id, text),
+        ["handoff"] => handoff(),
         ["shutdown"] => shutdown(),
         ["core"] => core::run().map_err(|e| format!("core: {e}")),
+        ["core", "--check-handoff"] => handoff::check(),
         _ => Err(USAGE.trim().to_owned()),
     };
     match result {
@@ -35,6 +38,8 @@ const USAGE: &str = "
 usage: moonship open [--] <command>...   open a Terminal running a command; prints its id
        moonship read <id>                print the Terminal's screen
        moonship write <id> <text>        type text into the Terminal
+       moonship handoff                  move every Terminal to the moonship binary now
+                                         installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core
 ";
 
@@ -60,6 +65,15 @@ fn write(id: &str, text: &str) -> Result<(), String> {
     match cli::ask(&Request::Write { id, bytes: text.as_bytes().to_vec() }) {
         Ok(Reply::Done) => Ok(()),
         other => Err(failure(other)),
+    }
+}
+
+fn handoff() -> Result<(), String> {
+    match cli::ask_running(&Request::Handoff) {
+        Ok(Some(Reply::Done)) => Ok(()),
+        Ok(None) => Err("no Core is running".into()),
+        Ok(Some(other)) => Err(failure(Ok(other))),
+        Err(e) => Err(failure(Err(e))),
     }
 }
 

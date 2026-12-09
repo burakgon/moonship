@@ -16,6 +16,8 @@ pub enum Request {
     Write { id: u32, bytes: Vec<u8> },
     /// End every Terminal and the Core.
     Shutdown,
+    /// Hand every Terminal over to the binary now at the Core's path.
+    Handoff,
 }
 
 #[derive(Debug, PartialEq)]
@@ -34,6 +36,7 @@ impl Request {
             Request::Read { id } => w.tag(2).u32(*id),
             Request::Shutdown => w.tag(3),
             Request::Write { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
+            Request::Handoff => w.tag(5),
         };
         w.finish()
     }
@@ -45,6 +48,7 @@ impl Request {
             2 => Request::Read { id: r.u32()? },
             3 => Request::Shutdown,
             4 => Request::Write { id: r.u32()?, bytes: r.bytes()?.to_vec() },
+            5 => Request::Handoff,
             _ => return None,
         };
         r.end(request)
@@ -111,42 +115,44 @@ pub fn receive(stream: &mut impl Read) -> io::Result<Vec<u8>> {
     Ok(message)
 }
 
+/// Builds one frame: `tag` first, then fields, then `finish`.
 #[derive(Default)]
-struct Writer(Vec<u8>);
+pub struct Writer(Vec<u8>);
 
 impl Writer {
-    fn tag(&mut self, tag: u8) -> &mut Self {
+    pub fn tag(&mut self, tag: u8) -> &mut Self {
         self.0.extend_from_slice(&[0; 4]); // the length, filled in by `finish`
         self.0.push(tag);
         self
     }
-    fn u32(&mut self, v: u32) -> &mut Self {
+    pub fn u32(&mut self, v: u32) -> &mut Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    fn bytes(&mut self, b: &[u8]) -> &mut Self {
+    pub fn bytes(&mut self, b: &[u8]) -> &mut Self {
         self.u32(b.len() as u32);
         self.0.extend_from_slice(b);
         self
     }
-    fn str(&mut self, s: &str) -> &mut Self {
+    pub fn str(&mut self, s: &str) -> &mut Self {
         self.bytes(s.as_bytes())
     }
-    fn strs(&mut self, list: &[String]) -> &mut Self {
+    pub fn strs(&mut self, list: &[String]) -> &mut Self {
         self.u32(list.len() as u32);
         for s in list {
             self.str(s);
         }
         self
     }
-    fn finish(mut self) -> Vec<u8> {
+    pub fn finish(&mut self) -> Vec<u8> {
         let len = (self.0.len() - 4) as u32;
         self.0[..4].copy_from_slice(&len.to_le_bytes());
-        self.0
+        std::mem::take(&mut self.0)
     }
 }
 
-struct Reader<'a>(&'a [u8]);
+/// Reads the fields of one message, in the order they were written.
+pub struct Reader<'a>(pub &'a [u8]);
 
 impl Reader<'_> {
     fn take(&mut self, n: usize) -> Option<&[u8]> {
@@ -157,20 +163,20 @@ impl Reader<'_> {
         self.0 = tail;
         Some(head)
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub fn u8(&mut self) -> Option<u8> {
         self.take(1).map(|b| b[0])
     }
-    fn u32(&mut self) -> Option<u32> {
+    pub fn u32(&mut self) -> Option<u32> {
         self.take(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()))
     }
-    fn bytes(&mut self) -> Option<&[u8]> {
+    pub fn bytes(&mut self) -> Option<&[u8]> {
         let len = self.u32()? as usize;
         self.take(len)
     }
-    fn str(&mut self) -> Option<String> {
+    pub fn str(&mut self) -> Option<String> {
         String::from_utf8(self.bytes()?.to_vec()).ok()
     }
-    fn strs(&mut self) -> Option<Vec<String>> {
+    pub fn strs(&mut self) -> Option<Vec<String>> {
         let n = self.u32()? as usize;
         // Never trust a count to size an allocation: each string costs at
         // least four bytes, so a count beyond that is a lie.
@@ -180,7 +186,7 @@ impl Reader<'_> {
         (0..n).map(|_| self.str()).collect()
     }
     /// The message must have been read to its last byte.
-    fn end<T>(self, value: T) -> Option<T> {
+    pub fn end<T>(self, value: T) -> Option<T> {
         self.0.is_empty().then_some(value)
     }
 }

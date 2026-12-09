@@ -29,3 +29,28 @@ fn a_line_feed_on_the_last_row_scrolls_the_top_row_into_history() {
     assert_eq!(s.rows(), ["2", "3"]);
     assert_eq!(s.history(), ["1"]);
 }
+
+#[test]
+fn cursor_position_moves_where_the_next_text_appears() {
+    // CSI row ; column H, counted from 1.
+    assert_eq!(screen(10, 3, b"\x1b[2;4Hx").rows(), ["", "   x", ""]);
+}
+
+#[test]
+fn a_snapshot_fed_to_a_new_screen_restores_its_rows_history_and_cursor() {
+    let original = screen(5, 2, b"1\r\n2\r\n3x");
+    let mut restored = Screen::new(5, 2);
+    restored.feed(&original.snapshot());
+    restored.feed(b"y"); // lands where the cursor was
+    assert_eq!(restored.rows(), ["2", "3xy"]);
+    assert_eq!(restored.history(), ["1"]);
+}
+
+#[test]
+fn a_snapshot_keeps_a_pending_wrap() {
+    let original = screen(3, 2, b"abc");
+    let mut restored = Screen::new(3, 2);
+    restored.feed(&original.snapshot());
+    restored.feed(b"d"); // wraps, as it would have on the original
+    assert_eq!(restored.rows(), ["abc", "d"]);
+}
