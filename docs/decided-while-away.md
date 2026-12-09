@@ -606,10 +606,12 @@ say the word and it changes.
 - **A shell's folder is followed; any other program keeps the folder it
   opened in.** The Core asks the kernel for the shell's folder
   (`proc_pidinfo` with `PROC_PIDVNODEPATHINFO`; the layout of `struct
-  proc_vnodepathinfo` checked in C on macOS 27) whenever output comes
-  after a line was written, until the next keystroke: after `cd`, its
-  prompt. Whatever runs in front meanwhile, the shell's own folder is the
-  one asked for. A program opened directly, such as `claude`, comes back
+  proc_vnodepathinfo` checked in C on macOS 27) once a turn of the Core's
+  loop while output comes after a line was written, until the next
+  keystroke: after `cd`, its prompt. Whatever runs in front meanwhile, the
+  shell's own folder is the one asked for. Asked once a chunk of output
+  instead, 133 MB of `cat` typed at a prompt took 2 to 4% longer than the
+  same opened directly; asked once a turn, no difference shows. A program opened directly, such as `claude`, comes back
   where it opened, where its conversation can resume.
 - **`moonship shutdown` keeps the file**: Moonship quit is a reboot to
   it, and the next start finds the Terminals waiting. Closing them first

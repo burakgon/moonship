@@ -18,6 +18,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -86,7 +87,9 @@ pub fn parse_fd(value: &str) -> io::Result<RawFd> {
 fn state_file(runtime: &Runtime, state: &[u8]) -> io::Result<File> {
     let path = runtime.dir.join(format!("handoff-{}", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    let mut file = File::options().read(true).write(true).create_new(true).open(&path)?;
+    // What it carries is for nobody else to read, even for the moment it
+    // has a name.
+    let mut file = File::options().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
     std::fs::remove_file(&path)?;
     file.write_all(state)?;
     file.rewind()?;

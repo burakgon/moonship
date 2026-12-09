@@ -202,6 +202,9 @@ struct Core {
     /// Whether what comes back after a reboot may have changed since it
     /// was last kept.
     restore_changed: bool,
+    /// The Terminals whose shell may have moved to another folder since the
+    /// turn began: asked once a turn, however much output comes.
+    following: BTreeSet<u32>,
 }
 
 impl Core {
@@ -358,6 +361,7 @@ impl Core {
             restore_path: restore::path(),
             kept: Some(Vec::new()),
             restore_changed: true,
+            following: BTreeSet::new(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -378,6 +382,15 @@ impl Core {
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         while !self.stopping {
+            for id in std::mem::take(&mut self.following) {
+                if let Some(t) = self.terminals.get(&id)
+                    && let Some(folder) = sys::folder(t.pid)
+                    && self.layout.set_folder(id, folder)
+                {
+                    self.memory_changed = true;
+                    self.restore_changed = true;
+                }
+            }
             // No follower needs to hear of it.
             if std::mem::take(&mut self.memory_changed) && self.keeper_current {
                 self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
@@ -860,13 +873,8 @@ impl Core {
         // Written a line, a shell may work in another folder, which its
         // output follows. Any other program keeps the folder it opened in,
         // where it comes back to resume.
-        if t.line_written
-            && SHELLS.contains(&self.layout.program(id))
-            && let Some(folder) = sys::folder(t.pid)
-            && self.layout.set_folder(id, folder)
-        {
-            self.memory_changed = true;
-            self.restore_changed = true;
+        if t.line_written && SHELLS.contains(&self.layout.program(id)) {
+            self.following.insert(id);
         }
         // Whatever ran in front and is gone is over before what the output
         // asks for is heard.

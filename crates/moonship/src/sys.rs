@@ -204,7 +204,7 @@ pub fn process(pid: Pid) -> Option<Process> {
 /// The working folder of process `pid`, if it still runs and its path is
 /// text.
 pub fn folder(pid: Pid) -> Option<String> {
-    let mut info = vec![0u8; VNODE_PATH_INFO];
+    let mut info = [0u8; VNODE_PATH_INFO];
     // SAFETY: the buffer holds one `struct proc_vnodepathinfo`, as its size
     // says.
     let told = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, info.as_mut_ptr().cast(), VNODE_PATH_INFO as c_int) };

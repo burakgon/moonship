@@ -156,6 +156,10 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 ## Next
 
 - **Core, before the benchmarks**:
+  - Output throughput, profiled: 133 MB of base64 text (lines of 76
+    columns) through a Terminal takes about 1.9 s with the release build,
+    about 70 MB/s, whether the program was opened directly or typed at a
+    prompt.
   - Compact history: rows as text plus style runs, bounded in bytes as
     well as rows, for the memory metric (a full 10,000-row history of 200
     columns now costs about 40 MB per Terminal).
