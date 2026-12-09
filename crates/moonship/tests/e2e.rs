@@ -70,7 +70,10 @@ impl Moonship {
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
-            .env_remove("MOONSHIP_TERMINAL");
+            .env_remove("MOONSHIP_TERMINAL")
+            // Where Claude Code keeps its settings when told: the user's,
+            // which the home of its own must not lead past.
+            .env_remove("CLAUDE_CONFIG_DIR");
         // The stand-ins, and the system's own folders: never the folders
         // where the real agents are, which a resume would find and run.
         if self.agents {
@@ -951,8 +954,8 @@ fn a_program_starts_with_the_environment_of_the_command_that_opened_it() {
         .env("TMUX", "/tmp/tmux-1/default,1,0")
         // Herdr Core's: by the first, it ends whatever carries it once
         // its own programs are gone.
-        .env("HC_SCOPE", "30946054478278-7e5689f5241b32244c837770bccba4db")
-        .env("HC_TERMINAL_ID", "t1n")
+        .env("HC_SCOPE", "10000000000001-0123456789abcdef0123456789abcdef")
+        .env("HC_TERMINAL_ID", "t7q")
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -5376,7 +5379,7 @@ fn moonship_carries_nothing_of_the_terminal_it_was_started_from() {
     let ms = Moonship::new();
     // Started from a Herdr pane, inside tmux.
     let mut first = ms.command(&["open", "cat"]);
-    first.env("HC_SCOPE", "30946054478278-7e5689f5241b32244c837770bccba4db").env("TMUX", "/tmp/tmux-1/default,1,0");
+    first.env("HC_SCOPE", "10000000000001-0123456789abcdef0123456789abcdef").env("TMUX", "/tmp/tmux-1/default,1,0");
     assert!(first.output().unwrap().status.success());
     // Herdr Core ends whatever carries its HC_SCOPE once that pane's
     // programs are gone, and reads it where any process of the user can:
