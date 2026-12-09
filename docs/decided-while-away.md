@@ -17,6 +17,30 @@ say the word and it changes.
   but printing is undefined (ECMA-48); this keeps a rebuilt screen exact.
 - **The kitty keyboard protocol's stack holds 8 entries**; a push onto a
   full stack forgets the oldest, as the protocol suggests.
+- **Strings (OSC, DCS, APC) hold at most 1 MiB**; a longer one is read to
+  its end and dropped whole. Large enough for a clipboard copy of a whole
+  file, small enough that a runaway program cannot exhaust memory.
+- **Titles drop control characters and keep at most 1024 bytes**, far
+  more than a Sidebar row shows.
+- **A sequence reads up to 32 parameters**, like xterm; snapshots and
+  `attach` write at most 16 per sequence, which every terminal reads.
+- **An escape sequence with two intermediates is ignored**, as no known
+  sequence has two.
+
+## Agents
+
+- **A terminal keeps 64 status records**, the least the protocol allows,
+  so twenty Terminals stay small.
+- **The records dropped on a program's exit or a new prompt are working,
+  Blocked and idle ones**; the protocol requires dropping the first two
+  and allows dropping idle, which means nothing once its program is gone.
+- **An Agent's Status is Blocked while any of its records is**; otherwise
+  its root record speaks for it, or else its most recent one. A
+  background task asking a question should never hide behind a working
+  parent.
+- **`moonship status` prints tab-separated lines** (id, status, kind, app,
+  message, `-` for what was not said), for agents and scripts as much as
+  for people.
 
 ## Waiting for you
 

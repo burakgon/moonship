@@ -13,22 +13,31 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   no old version left running; exit codes are always reported. Proven by
   the end-to-end tests in `crates/moonship/tests/e2e.rs`, each property
   checked against a deliberately broken build.
-- **Terminal engine**: UTF-8, decoded as The Unicode Standard prescribes.
-
-## Now: the claude demo
-
-The acceptance test of the spike: `claude` runs in a Moonship Terminal,
-seen through `moonship attach` from another terminal, and a Handoff in the
-middle of a task goes unnoticed.
-
-1. Widen the terminal engine's seam: cells, styles, cursor and modes, and
-   a snapshot round trip that holds at every byte boundary.
-2. Styles (SGR), cursor movement, erasing, scroll regions.
-3. Replies to programs' queries (device attributes, cursor position),
-   delivered once, never replayed by a rebuild.
-4. Resize, carried with the checkpoint as one message.
-5. `moonship attach`: raw mode, input forwarding, painting with the same
-   serializer as the snapshot.
+- **Terminal engine**: UTF-8 as The Unicode Standard prescribes; styles,
+  cursor, erasing, scroll regions, origin mode, tabs, insert and delete,
+  REP; modes, the kitty keyboard protocol, the alternate screen; replies
+  to queries, delivered once and never replayed by a rebuild; resize;
+  OSC, DCS, APC, SOS and PM strings, bounded; titles. A snapshot taken
+  between any two bytes, after any resize, continues exactly like the
+  original: proven over the corpus and over millions of random inputs
+  (`MOONSHIP_RANDOM=seed:cases`).
+- **`moonship attach`**: a Terminal shown and typed into from any
+  terminal, painted only where it changed, its input modes mirrored;
+  Ctrl-\\ detaches.
+- **The claude demo** (2026-12-09): `claude` 2.1.340 ran in a Moonship
+  Terminal, seen through `moonship attach` from another Terminal. Midway
+  through a 250-line answer the Core and the Keeper handed off to a new
+  binary in 0.2 s; claude, the same process throughout, finished its
+  answer, and the attached view matched claude's screen exactly. Note:
+  this claude draws without line feeds and scrolls its conversation
+  itself, so its conversation never enters a terminal's history, in
+  Moonship as in any terminal.
+- **Status from OSC 7501**: Moonship answers the protocol's question, so
+  Claude Code reports its Status itself; records follow revision 0.4 in
+  full and survive crashes and Handoffs; a program's exit or a new prompt
+  ends work under way. `moonship status` lists every Agent. Seen with
+  the real claude: idle, working with its message, Blocked on a
+  permission with what it asks, idle again when declined, done.
 
 ## Next
 
@@ -37,9 +46,11 @@ middle of a task goes unnoticed.
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, links, clipboard and notifications, images (kitty graphics,
   sixel), reflow.
-- **Agents in the Core**: Status from OSC 7501, resume commands from OSC
-  7577, hooks for Claude Code and Codex, Inferred Status from attention
-  signals; `moonship status`.
+- **Agents in the Core, the rest**: Inferred Status from attention
+  signals (BEL, OSC 9, 777, 99); a stream of Status changes for the App;
+  resume commands from OSC 7577; hooks for agents that report nothing
+  themselves; an Agent run from a shell without shell integration ends
+  when the shell takes the terminal back.
 - **Layout in the Core**: Sidebar order, Pins, Splits, Helpers, the
   Attention strip, all behind CLI commands; saved for restore after reboot.
 - **The App** (AppKit + Metal through our own bindings), starting with a
