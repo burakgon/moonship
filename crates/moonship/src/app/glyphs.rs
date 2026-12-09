@@ -95,6 +95,11 @@ impl Atlas {
     }
 }
 
+/// No room in the atlases for a glyph this frame: they are full and were
+/// emptied once already.
+#[derive(Debug)]
+struct NoRoom;
+
 /// A font's glyphs at a scale, and the cell they are drawn in.
 #[derive(Debug)]
 pub struct Glyphs {
@@ -178,19 +183,20 @@ impl Glyphs {
             if let Some(&glyph) = self.cache.get(&key) {
                 return glyph;
             }
-            let glyph = self.make(c, cols, room, face);
+            // A glyph there was no room for is asked for again next frame.
+            let glyph = self.make(c, cols, room, face).ok()?;
             self.cache.insert(key, glyph);
             return glyph;
         }
         if let Some(&glyph) = self.clusters[face].get(text) {
             return glyph;
         }
-        let glyph = self.shape(text, cols, cols, face);
+        let glyph = self.shape(text, cols, cols, face).ok()?;
         self.clusters[face].insert(text.into(), glyph);
         glyph
     }
 
-    fn make(&mut self, c: char, cols: usize, room: usize, face: usize) -> Option<Glyph> {
+    fn make(&mut self, c: char, cols: usize, room: usize, face: usize) -> Result<Option<Glyph>, NoRoom> {
         let (width, height) = self.cell;
         if let Some(coverage) = sprite(c, width, height, self.light) {
             return self.store(&Bitmap { width, height, left: 0, top: 0, color: false, data: coverage }, 0, 0);
@@ -210,8 +216,8 @@ impl Glyphs {
     /// Text shaped as one line and drawn into its cells. Text keeps its
     /// size and baseline, narrowed only if it is wider than its cells; color
     /// glyphs are fitted to their cells and centered in them.
-    fn shape(&mut self, text: &str, cols: usize, room: usize, face: usize) -> Option<Glyph> {
-        let line = self.faces[face].line(text)?;
+    fn shape(&mut self, text: &str, cols: usize, room: usize, face: usize) -> Result<Option<Glyph>, NoRoom> {
+        let Some(line) = self.faces[face].line(text) else { return Ok(None) };
         let color = line.has_color_glyphs();
         let (advance, ascent, descent) = line.bounds();
         let scale = self.scale;
@@ -226,16 +232,16 @@ impl Glyphs {
         };
         let bitmap = line.draw(width, height, scale * fit, pen, color);
         if bitmap.data.iter().all(|&byte| byte == 0) {
-            return None;
+            return Ok(None);
         }
         self.store(&bitmap, 0, 0)
     }
 
     /// Puts a bitmap in its atlas, to be drawn `left` and `top` pixels from
-    /// its cell's top left corner.
-    fn store(&mut self, bitmap: &Bitmap, left: i32, top: i32) -> Option<Glyph> {
+    /// its cell's top left corner: None if it has no pixels.
+    fn store(&mut self, bitmap: &Bitmap, left: i32, top: i32) -> Result<Option<Glyph>, NoRoom> {
         if bitmap.width == 0 || bitmap.height == 0 {
-            return None;
+            return Ok(None);
         }
         let atlas = if bitmap.color { &mut self.color } else { &mut self.mono };
         let (x, y) = match atlas.place(bitmap.width, bitmap.height) {
@@ -248,13 +254,13 @@ impl Glyphs {
                 self.clusters.iter_mut().for_each(HashMap::clear);
                 (self.emptied, self.emptied_this_frame) = (self.emptied + 1, true);
                 let atlas = if bitmap.color { &mut self.color } else { &mut self.mono };
-                atlas.place(bitmap.width, bitmap.height)?
+                atlas.place(bitmap.width, bitmap.height).ok_or(NoRoom)?
             }
-            None => return None,
+            None => return Err(NoRoom),
         };
         let atlas = if bitmap.color { &mut self.color } else { &mut self.mono };
         atlas.put(x, y, bitmap.width, &bitmap.data);
-        Some(Glyph {
+        Ok(Some(Glyph {
             x: x as u16,
             y: y as u16,
             width: bitmap.width as u16,
@@ -262,7 +268,7 @@ impl Glyphs {
             left: left as i16,
             top: top as i16,
             color: bitmap.color,
-        })
+        }))
     }
 }
 

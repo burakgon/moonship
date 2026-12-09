@@ -1171,6 +1171,35 @@ fn the_app_shows_text_being_composed_at_the_cursor_and_sends_what_is_committed()
 }
 
 #[test]
+fn the_app_draws_what_an_earlier_frame_had_no_room_for() {
+    let ms = Moonship::new();
+    // Six thousand different clusters, each an emoji and a combining mark:
+    // more color glyphs than their atlas holds, so a frame showing them all
+    // has no room for some.
+    let clusters: Vec<String> = (0x1f600..0x1f650u32)
+        .flat_map(|base| (0x300..0x370u32).map(move |mark| [char::from_u32(base).unwrap(), char::from_u32(mark).unwrap()].iter().collect()))
+        .take(6000)
+        .collect();
+    let flood = ms.dir.join("flood.txt");
+    std::fs::write(&flood, format!("\x1b[?25l\x1b[H{}", clusters.concat())).unwrap();
+    // Then one in a hundred of them, alone on the screen.
+    let sample = ms.dir.join("sample.txt");
+    std::fs::write(&sample, format!("\x1b[2J\x1b[H{}", clusters.iter().step_by(100).cloned().collect::<String>())).unwrap();
+    let id = ms.open(&["sh", "-c", &format!("read x; cat '{}'; read y; cat '{}'; read z", flood.display(), sample.display())]);
+    ms.ok(&["resize", &id, "200", "60"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.len() == 60 && rows[59].chars().count() >= 200);
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0].chars().count() == 120 && rows.iter().skip(1).all(|row| row.is_empty()));
+    let rendered = Picture::render(&ms, &id, 200, 60);
+    let (_, _, pixels) = app.frame(&ms);
+    let cells = rendered.rgba.len();
+    assert!(pixels[..cells] == rendered.rgba[..], "the next frame shows every cluster, as render draws them");
+}
+
+#[test]
 fn render_keeps_its_glyphs_in_bounded_memory_whatever_a_program_prints() {
     let ms = Moonship::new();
     // Six thousand different clusters, each an emoji and a combining mark,

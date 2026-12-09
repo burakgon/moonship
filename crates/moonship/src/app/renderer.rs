@@ -81,6 +81,8 @@ pub struct Renderer {
     color: Texture,
     slots: Vec<Slot>,
     next: usize,
+    /// The times the atlases had been emptied when the textures were made.
+    emptied: u64,
 }
 
 impl Renderer {
@@ -94,7 +96,7 @@ impl Renderer {
         for _ in 0..IN_FLIGHT {
             slots.push(Slot { colors: device.buffer(64 << 10)?, quads: device.buffer(256 << 10)?, frame: None });
         }
-        Ok(Renderer { device, backgrounds, ink, mono, color, slots, next: 0 })
+        Ok(Renderer { device, backgrounds, ink, mono, color, slots, next: 0, emptied: 0 })
     }
 
     pub fn device(&self) -> &Device {
@@ -123,8 +125,12 @@ impl Renderer {
                 layout(view, theme, glyphs, &mut colors, &mut quads);
             }
         }
-        upload(&self.device, &mut self.mono, &mut glyphs.mono, PixelFormat::R8)?;
-        upload(&self.device, &mut self.color, &mut glyphs.color, PixelFormat::Bgra8)?;
+        // Emptied atlases put new glyphs where earlier frames, perhaps not
+        // yet drawn, find others: they go to new textures, and those frames
+        // keep the old.
+        let fresh = std::mem::replace(&mut self.emptied, glyphs.emptied) != glyphs.emptied;
+        upload(&self.device, &mut self.mono, &mut glyphs.mono, PixelFormat::R8, fresh)?;
+        upload(&self.device, &mut self.color, &mut glyphs.color, PixelFormat::Bgra8, fresh)?;
         let index = self.next;
         self.next = (self.next + 1) % IN_FLIGHT;
         let slot = &mut self.slots[index];
@@ -306,11 +312,11 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 }
 
 /// Brings the GPU's copy of an atlas up to date.
-fn upload(device: &Device, texture: &mut Texture, atlas: &mut Atlas, format: PixelFormat) -> Result<(), String> {
+fn upload(device: &Device, texture: &mut Texture, atlas: &mut Atlas, format: PixelFormat, fresh: bool) -> Result<(), String> {
     if !atlas.changed {
         return Ok(());
     }
-    if texture.width != atlas.size {
+    if fresh || texture.width != atlas.size {
         *texture = device.texture(format, atlas.size, atlas.size, false)?;
     }
     texture.write(0, 0, atlas.size, atlas.size, &atlas.pixels);
