@@ -728,3 +728,23 @@ fn an_agent_is_blocked_while_any_of_its_records_is_and_children_inherit_its_app(
     ms.ok(&["write", &agent, "\r"]);
     wait_for_status(format!("{agent}\tworking\t-\ttest-agent\t\n"));
 }
+
+#[test]
+fn a_program_starts_with_the_environment_of_the_command_that_opened_it() {
+    let ms = Moonship::new();
+    // This starts the Core, from an environment without the variable.
+    let _first = ms.open(&["cat"]);
+    let script = "echo \"[$GREETING_FROM_CLIENT] [$TERM] [$TMUX]\"; read x";
+    let out = ms
+        .command(&["open", "--", "sh", "-c", script])
+        .env("GREETING_FROM_CLIENT", "from the client")
+        .env("TERM", "vt52")
+        .env("TMUX", "/tmp/tmux-1/default,1,0")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    // What describes another terminal never reaches it; Moonship's own
+    // TERM replaces the client's.
+    ms.wait_for_screen(&id, |rows| rows.contains(&"[from the client] [xterm-256color] []"));
+}

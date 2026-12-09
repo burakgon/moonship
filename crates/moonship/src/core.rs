@@ -266,7 +266,7 @@ impl Core {
 
     fn respond(&mut self, client: RawFd, request: Request) -> Reply {
         match request {
-            Request::Open { argv, cwd } => match self.open(&argv, &cwd) {
+            Request::Open { argv, cwd, env } => match self.open(&argv, &cwd, &env) {
                 Ok(id) => Reply::Opened { id },
                 Err(e) => Reply::Failed { reason: e.to_string() },
             },
@@ -516,9 +516,9 @@ impl Core {
         }
     }
 
-    fn open(&mut self, argv: &[String], cwd: &str) -> io::Result<u32> {
+    fn open(&mut self, argv: &[String], cwd: &str, env: &[String]) -> io::Result<u32> {
         let id = self.next_id;
-        let env = program_env(&self.runtime, id);
+        let env = program_env(&self.runtime, id, env);
         let path = argv.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
         })?;
@@ -759,16 +759,22 @@ fn agent(id: u32, records: &[vt::Record]) -> Option<wire::Agent> {
     })
 }
 
-/// The environment a program starts with: the Core's own, minus what would
-/// make the program believe it runs inside another multiplexer or over SSH
-/// (Codex, for one, then stops reporting its Status), plus what tells it
-/// where it is.
-fn program_env(runtime: &Runtime, id: u32) -> Vec<(String, String)> {
+/// The environment a program starts with: that of the command that opened
+/// it (the Core's own if it sent none), minus what would make the program
+/// believe it runs inside another multiplexer or over SSH (Codex, for one,
+/// then stops reporting its Status), plus what tells it where it is.
+fn program_env(runtime: &Runtime, id: u32, opener: &[String]) -> Vec<(String, String)> {
     const FOREIGN: [&str; 8] =
         ["TMUX", "TMUX_PANE", "STY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "WINDOWID", "TERM_SESSION_ID"];
     const FOREIGN_PREFIXES: [&str; 7] = ["ZELLIJ", "HERDR", "REX_", "WEZTERM", "KITTY_", "GHOSTTY", "ITERM"];
     const OURS: [&str; 4] = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
-    let mut env: Vec<(String, String)> = std::env::vars()
+    let base: Vec<(String, String)> = if opener.is_empty() {
+        std::env::vars().collect()
+    } else {
+        opener.iter().filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+    };
+    let mut env: Vec<(String, String)> = base
+        .into_iter()
         .filter(|(k, _)| !FOREIGN.contains(&k.as_str()) && !OURS.contains(&k.as_str()))
         .filter(|(k, _)| !FOREIGN_PREFIXES.iter().any(|p| k.starts_with(p)) && !k.starts_with("MOONSHIP_"))
         .collect();

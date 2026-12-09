@@ -73,7 +73,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
 fn open(command: &[&str]) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let argv = command.iter().map(|s| s.to_string()).collect();
-    match cli::ask(&Request::Open { argv, cwd: cwd.display().to_string() }) {
+    // The program starts where this command runs, with what it has.
+    let env = std::env::vars_os().filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?)));
+    match cli::ask(&Request::Open { argv, cwd: cwd.display().to_string(), env: env.collect() }) {
         Ok(Reply::Opened { id }) => Ok(println!("{id}")),
         other => Err(failure(other)),
     }
