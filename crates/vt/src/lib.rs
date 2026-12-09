@@ -86,6 +86,12 @@ impl Screen {
         let mut style = Style::DEFAULT;
         for (i, row) in g.history.iter().chain(g.cells.iter()).enumerate() {
             if i > 0 {
+                // A row scrolled in takes the pen's background: the rebuilt
+                // screen must scroll in plain rows, as the original did.
+                if style.bg != Color::Default {
+                    style = Style::DEFAULT;
+                    out.extend_from_slice(b"\x1b[0m");
+                }
                 out.extend_from_slice(b"\r\n");
             }
             let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
@@ -194,6 +200,66 @@ impl Grid {
         self.cells[0].len()
     }
 
+    /// Moves the cursor, which always stays on the screen; any pending wrap
+    /// is dropped.
+    fn go_to(&mut self, row: usize, col: usize) {
+        self.row = row.min(self.cells.len() - 1);
+        self.col = col.min(self.cols() - 1);
+    }
+
+    /// What erasing leaves: a blank in the pen's background color, and no
+    /// other part of its style.
+    fn blank(&self) -> Cell {
+        Cell { ch: ' ', style: Style { bg: self.pen.bg, ..Style::DEFAULT } }
+    }
+
+    /// Blanks columns `from..to` of a row, and drops any pending wrap.
+    fn erase(&mut self, row: usize, from: usize, to: usize) {
+        let blank = self.blank();
+        let cols = self.cols();
+        self.cells[row][from.min(cols)..to.min(cols)].fill(blank);
+        self.col = self.col.min(cols - 1);
+    }
+
+    fn erase_line(&mut self, how: u16) {
+        let (row, col, cols) = (self.row, self.col.min(self.cols() - 1), self.cols());
+        match how {
+            0 => self.erase(row, col, cols),
+            1 => self.erase(row, 0, col + 1),
+            2 => self.erase(row, 0, cols),
+            _ => {}
+        }
+    }
+
+    fn erase_display(&mut self, how: u16) {
+        let (rows, cols) = (self.cells.len(), self.cols());
+        match how {
+            0 | 1 | 2 => {
+                let lines = match how {
+                    0 => self.row + 1..rows,
+                    1 => 0..self.row,
+                    _ => 0..rows,
+                };
+                for row in lines {
+                    self.erase(row, 0, cols);
+                }
+                if how != 2 {
+                    self.erase_line(how);
+                }
+            }
+            3 => self.history.clear(),
+            _ => {}
+        }
+    }
+
+    fn go_to_row(&mut self, row: usize) {
+        self.go_to(row, self.col.min(self.cols() - 1));
+    }
+
+    fn go_to_col(&mut self, col: usize) {
+        self.go_to(self.row, col);
+    }
+
     fn line_feed(&mut self) {
         if self.row + 1 < self.cells.len() {
             self.row += 1;
@@ -204,7 +270,8 @@ impl Grid {
                 self.history.pop_front();
             }
             self.history.push_back(top);
-            self.cells.push(vec![Cell::BLANK; cols]);
+            let blank = self.blank();
+            self.cells.push(vec![blank; cols]);
         }
     }
 }
@@ -228,10 +295,23 @@ impl Actions for Grid {
     }
 
     fn csi(&mut self, seq: &Csi, action: u8) {
+        // The count or position most sequences take: 1 when left out.
+        let n = usize::from(seq.param(0, 1));
         match (seq.private, action) {
-            (None, b'H' | b'f') => {
-                self.row = usize::from(seq.param(0, 1) - 1).min(self.cells.len() - 1);
-                self.col = usize::from(seq.param(1, 1) - 1).min(self.cols() - 1);
+            (None, b'H' | b'f') => self.go_to(usize::from(seq.param(0, 1)) - 1, usize::from(seq.param(1, 1)) - 1),
+            (None, b'A') => self.go_to_row(self.row.saturating_sub(n)),
+            (None, b'B' | b'e') => self.go_to_row(self.row + n),
+            (None, b'C' | b'a') => self.go_to_col(self.col.min(self.cols() - 1) + n),
+            (None, b'D') => self.go_to_col(self.col.min(self.cols() - 1).saturating_sub(n)),
+            (None, b'E') => self.go_to(self.row + n, 0),
+            (None, b'F') => self.go_to(self.row.saturating_sub(n), 0),
+            (None, b'G' | b'`') => self.go_to_col(n - 1),
+            (None, b'd') => self.go_to_row(n - 1),
+            (None, b'J') => self.erase_display(seq.get(0)),
+            (None, b'K') => self.erase_line(seq.get(0)),
+            (None, b'X') => {
+                let col = self.col.min(self.cols() - 1);
+                self.erase(self.row, col, col + n);
             }
             (None, b'm') => self.sgr(seq),
             _ => {}

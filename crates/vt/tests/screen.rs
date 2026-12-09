@@ -113,6 +113,9 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     // A sequence that went wrong is ignored up to its final byte.
     (10, 2, b"a\x1b[?1<2Hz"),
     // Styles, in history and on screen, and the pen left set at the end.
+    // Erasing in a background color, and rows scrolled in with it.
+    (5, 3, b"abcdefghijklmno\x1b[2;3H\x1b[44m\x1b[K\x1b[1J\x1b[0mz\x1b[45m\r\n\r\n\r\ny"),
+    (4, 2, b"a\r\nb\x1b[41mc\x1b[0m\r\nd"),
     (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
 ];
 
@@ -197,4 +200,80 @@ fn sgr_understands_every_attribute_color_form_and_reset() {
         let s = screen(4, 1, format!("\x1b[{params}mx").as_bytes());
         assert_eq!(s.line(0)[0].style, expected, "CSI {params} m");
     }
+}
+
+#[test]
+fn cursor_movement_goes_where_xterm_goes_and_stops_at_the_edges() {
+    use vt::Cursor;
+    // From row 3, column 4 (counted from 1) of a 10 x 5 screen; xterm's
+    // control sequences, columns and rows counted from 0 in the results.
+    let cases: [(&str, (usize, usize)); 21] = [
+        ("\x1b[2A", (0, 3)),
+        ("\x1b[9A", (0, 3)),
+        ("\x1b[A", (1, 3)),
+        ("\x1b[B", (3, 3)),
+        ("\x1b[9B", (4, 3)),
+        ("\x1b[2C", (2, 5)),
+        ("\x1b[99C", (2, 9)),
+        ("\x1b[2D", (2, 1)),
+        ("\x1b[9D", (2, 0)),
+        ("\x1b[0D", (2, 2)),
+        ("\x1b[E", (3, 0)),
+        ("\x1b[2F", (0, 0)),
+        ("\x1b[7G", (2, 6)),
+        ("\x1b[7`", (2, 6)),
+        ("\x1b[5d", (4, 3)),
+        ("\x1b[2a", (2, 5)),
+        ("\x1b[e", (3, 3)),
+        ("\x1b[0;0H", (0, 0)),
+        ("\x1b[99;99H", (4, 9)),
+        ("\x1b[4f", (3, 0)),
+        // From a pending wrap, left counts from the last column.
+        ("\x1b[1;1Habcdefghij\x1b[D", (0, 8)),
+    ];
+    for (bytes, (row, col)) in cases {
+        let s = screen(10, 5, format!("\x1b[3;4H{bytes}").as_bytes());
+        assert_eq!(s.cursor(), Cursor { row, col }, "{bytes:?}");
+    }
+}
+
+#[test]
+fn erasing_blanks_cells_in_the_current_background_and_keeps_the_cursor() {
+    use vt::{Cell, Color, Cursor, Style};
+    // A full 5 x 3 screen with the cursor on the "h" (row 1, column 2).
+    let full = "abcdefghijklmno\x1b[2;3H";
+    let cases: [(&str, [&str; 3]); 11] = [
+        ("\x1b[J", ["abcde", "fg", ""]),
+        ("\x1b[1J", ["", "   ij", "klmno"]),
+        ("\x1b[2J", ["", "", ""]),
+        ("\x1b[K", ["abcde", "fg", "klmno"]),
+        ("\x1b[1K", ["abcde", "   ij", "klmno"]),
+        ("\x1b[2K", ["abcde", "", "klmno"]),
+        ("\x1b[X", ["abcde", "fg ij", "klmno"]),
+        ("\x1b[2X", ["abcde", "fg  j", "klmno"]),
+        ("\x1b[9X", ["abcde", "fg", "klmno"]),
+        // Erasing drops a pending wrap: the next character stays on its row.
+        ("\x1b[1;1Habcde\x1b[Kx", ["abcdx", "fghij", "klmno"]),
+        ("\x1b[1;1Habcde\x1b[Xx", ["abcdx", "fghij", "klmno"]),
+    ];
+    for (bytes, rows) in cases {
+        let s = screen(5, 3, format!("{full}{bytes}").as_bytes());
+        assert_eq!(s.rows(), rows, "{bytes:?}");
+    }
+    let s = screen(5, 3, format!("{full}\x1b[1;41m\x1b[K").as_bytes());
+    assert_eq!(s.cursor(), Cursor { row: 1, col: 2 });
+    let background = Cell { ch: ' ', style: Style { bg: Color::Indexed(1), ..Style::default() } };
+    assert_eq!(s.line(1)[2..], [background; 3], "only the background is kept");
+
+    let s = screen(5, 2, b"1\r\n2\r\n3\x1b[3J");
+    assert_eq!((s.history(), s.rows()), (vec![], vec!["2".to_owned(), "3".to_owned()]), "ED 3 clears history only");
+}
+
+#[test]
+fn a_line_feed_that_scrolls_brings_in_a_row_of_the_current_background() {
+    use vt::{Cell, Color, Style};
+    // Background color erase, which xterm-256color's terminfo promises.
+    let s = screen(3, 2, b"a\r\nb\x1b[44m\r\n\x1b[0mc");
+    let blue = Cell { ch: ' ', style: Style { bg: Color::Indexed(4), ..Style::default() } };
+    assert_eq!(s.line(1), [Cell { ch: 'c', style: Style::default() }, blue, blue]);
 }
