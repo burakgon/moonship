@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -118,6 +118,56 @@ pub enum Event {
     Wake,
     /// The window is closing.
     Close,
+    /// A mouse button went down or came up, or the pointer moved.
+    Mouse(Mouse),
+    /// The wheel or the trackpad scrolled.
+    Scroll(Scroll),
+    /// The window became the key window, or stopped being it.
+    Focus(bool),
+    /// Paste was chosen: the text on the pasteboard.
+    Paste(String),
+    /// Copy was chosen.
+    Copy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseKind {
+    Down,
+    Up,
+    /// Moved with a button held.
+    Dragged,
+    /// Moved with none held.
+    Moved,
+}
+
+/// What the mouse did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mouse {
+    pub kind: MouseKind,
+    /// 0 for the left button, 1 the right, 2 the middle, then the others.
+    pub button: usize,
+    /// Where, in pixels from the view's top left.
+    pub x: f64,
+    pub y: f64,
+    /// [`modifiers`] held.
+    pub modifiers: usize,
+    /// 1 for a single click, 2 for a double: for presses and releases.
+    pub clicks: usize,
+}
+
+/// A scroll of the wheel or the trackpad.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scroll {
+    /// Positive toward the top and the left of what is scrolled: in lines,
+    /// or in points when `precise`.
+    pub dx: f64,
+    pub dy: f64,
+    /// A trackpad's (or a precise mouse's) scroll, in points.
+    pub precise: bool,
+    /// Where, in pixels from the view's top left.
+    pub x: f64,
+    pub y: f64,
+    pub modifiers: usize,
 }
 
 /// Where the view's events go, one at a time.
@@ -175,6 +225,44 @@ methods! {
     fn is_a_repeat() -> bool = Instance c"NSEvent" c"isARepeat";
     fn key_event(kind: usize, location: CGPoint, modifiers: usize, timestamp: f64, window: isize, context: Id, characters: Id, unmodified: Id, repeat: bool, code: u16) -> Id = Class c"NSEvent" c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:";
     fn key_down_message(event: Id) = Instance c"NSResponder" c"keyDown:";
+    fn location_in_window() -> CGPoint = Instance c"NSEvent" c"locationInWindow";
+    fn button_number() -> isize = Instance c"NSEvent" c"buttonNumber";
+    fn click_count() -> isize = Instance c"NSEvent" c"clickCount";
+    fn scrolling_delta_x() -> f64 = Instance c"NSEvent" c"scrollingDeltaX";
+    fn scrolling_delta_y() -> f64 = Instance c"NSEvent" c"scrollingDeltaY";
+    fn has_precise_scrolling_deltas() -> bool = Instance c"NSEvent" c"hasPreciseScrollingDeltas";
+    fn event_with_cg_event(event: *const c_void) -> Id = Class c"NSEvent" c"eventWithCGEvent:";
+    fn convert_point_from_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:fromView:";
+    fn convert_point_to_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:toView:";
+    fn set_accepts_mouse_moved_events(accepts: bool) = Instance c"NSWindow" c"setAcceptsMouseMovedEvents:";
+    fn general_pasteboard() -> Id = Class c"NSPasteboard" c"generalPasteboard";
+    fn pasteboard_with_name(name: Id) -> Id = Class c"NSPasteboard" c"pasteboardWithName:";
+    fn string_for_type(kind: Id) -> Id = Instance c"NSPasteboard" c"stringForType:";
+    fn clear_contents() -> isize = Instance c"NSPasteboard" c"clearContents";
+    fn set_string_for_type(string: Id, kind: Id) -> bool = Instance c"NSPasteboard" c"setString:forType:";
+    fn release_globally() = Instance c"NSPasteboard" c"releaseGlobally";
+    fn new_object() -> Id = Class c"NSObject" c"new";
+    fn init_menu(title: Id) -> Id = Instance c"NSMenu" c"initWithTitle:";
+    fn add_item(item: Id) = Instance c"NSMenu" c"addItem:";
+    fn add_item_with_title(title: Id, action: Sel, key: Id) -> Id = Instance c"NSMenu" c"addItemWithTitle:action:keyEquivalent:";
+    fn separator_item() -> Id = Class c"NSMenuItem" c"separatorItem";
+    fn set_submenu(menu: Id) = Instance c"NSMenuItem" c"setSubmenu:";
+    fn set_key_equivalent_modifier_mask(mask: usize) = Instance c"NSMenuItem" c"setKeyEquivalentModifierMask:";
+    fn set_main_menu(menu: Id) = Instance c"NSApplication" c"setMainMenu:";
+    fn mouse_down_message(event: Id) = Instance c"NSResponder" c"mouseDown:";
+    fn mouse_up_message(event: Id) = Instance c"NSResponder" c"mouseUp:";
+    fn mouse_dragged_message(event: Id) = Instance c"NSResponder" c"mouseDragged:";
+    fn right_mouse_down_message(event: Id) = Instance c"NSResponder" c"rightMouseDown:";
+    fn right_mouse_up_message(event: Id) = Instance c"NSResponder" c"rightMouseUp:";
+    fn right_mouse_dragged_message(event: Id) = Instance c"NSResponder" c"rightMouseDragged:";
+    fn other_mouse_down_message(event: Id) = Instance c"NSResponder" c"otherMouseDown:";
+    fn other_mouse_up_message(event: Id) = Instance c"NSResponder" c"otherMouseUp:";
+    fn other_mouse_dragged_message(event: Id) = Instance c"NSResponder" c"otherMouseDragged:";
+    fn mouse_moved_message(event: Id) = Instance c"NSResponder" c"mouseMoved:";
+    fn scroll_wheel_message(event: Id) = Instance c"NSResponder" c"scrollWheel:";
+    fn paste_message(sender: Id) = Instance c"NSTextView" c"paste:";
+    fn did_become_key_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidBecomeKey:";
+    fn did_resign_key_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
     fn set_marked_text_message(string: Id, selected: NSRange, replacement: NSRange) = Protocol c"NSTextInputClient" c"setMarkedText:selectedRange:replacementRange:";
     fn insert_text_message(string: Id, replacement: NSRange) = Protocol c"NSTextInputClient" c"insertText:replacementRange:";
 }
@@ -198,6 +286,9 @@ impl App {
         if unsafe { !set_activation_policy(app, policy as isize) && activation_policy(app) != policy as isize } {
             return Err("cannot set the application's activation policy".into());
         }
+        if policy == Policy::Regular {
+            menus(app)?;
+        }
         Ok(App(app))
     }
 
@@ -212,6 +303,52 @@ impl App {
         // SAFETY: as above.
         unsafe { terminate(self.0, std::ptr::null_mut()) }
     }
+}
+
+/// Gives the application its menus, whose items' keys AppKit handles:
+/// Quit and Hide; Copy and Paste, sent to the view; Minimize.
+fn menus(app: Id) -> Result<(), String> {
+    use modifiers::{COMMAND, OPTION};
+    type Item = (&'static str, &'static CStr, &'static str, usize);
+    let groups: [(&str, &[Item]); 3] = [
+        ("Moonship", &[
+            ("Hide Moonship", c"hide:", "h", COMMAND),
+            ("Hide Others", c"hideOtherApplications:", "h", COMMAND | OPTION),
+            ("Show All", c"unhideAllApplications:", "", COMMAND),
+            ("", c"", "", 0),
+            ("Quit Moonship", c"terminate:", "q", COMMAND),
+        ]),
+        ("Edit", &[("Copy", c"copy:", "c", COMMAND), ("Paste", c"paste:", "v", COMMAND)]),
+        ("Window", &[("Minimize", c"performMiniaturize:", "m", COMMAND)]),
+    ];
+    let menu_class = objc::class(c"NSMenu").ok_or("no NSMenu")?;
+    let item_class = objc::class(c"NSMenuItem").ok_or("no NSMenuItem")?;
+    objc::autoreleasepool(|| {
+        // SAFETY: alloc and init (or new) make objects this side owns,
+        // which the menus they are added to retain; items a menu makes
+        // belong to it.
+        unsafe {
+            let bar = Retained::take(init_menu(cf::alloc(menu_class), cf::string("")?.as_id())).ok_or("no menu")?;
+            for (title, items) in groups {
+                let menu = Retained::take(init_menu(cf::alloc(menu_class), cf::string(title)?.as_id())).ok_or("no menu")?;
+                for &(title, action, key, mask) in items {
+                    if title.is_empty() {
+                        add_item(menu.id(), separator_item(item_class));
+                        continue;
+                    }
+                    let item = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string(key)?.as_id());
+                    if mask != COMMAND {
+                        set_key_equivalent_modifier_mask(item, mask);
+                    }
+                }
+                let holder = Retained::take(new_object(item_class)).ok_or("no menu item")?;
+                set_submenu(holder.id(), menu.id());
+                add_item(bar.id(), holder.id());
+            }
+            set_main_menu(app, bar.id());
+            Ok(())
+        }
+    })
 }
 
 /// The window, holding the one view Moonship draws into.
@@ -260,6 +397,7 @@ impl Window {
                     cursor: Cell::new(CGRect::default()),
                     size: Cell::new((0, 0, 1.0)),
                     wake: Arc::new(Wake { view: view.id() as usize, pending: AtomicBool::new(false) }),
+                    pasteboard: RefCell::new(None),
                 });
                 *objc::pointer_of(view.id(), class, c"state") = Box::into_raw(state).cast();
                 set_layer(view.id(), state_of(view.id()).layer.id());
@@ -267,6 +405,7 @@ impl Window {
                 set_content_view(window.id(), view.id());
                 set_window_delegate(window.id(), view.id());
                 make_first_responder(window.id(), view.id());
+                set_accepts_mouse_moved_events(window.id(), true);
                 let link = Retained::retain(display_link(view.id(), view.id(), objc::sel(c"step:"))).ok_or("no display link")?;
                 let run_loop = main_run_loop(objc::class(c"NSRunLoop").ok_or("no NSRunLoop")?);
                 add_to_run_loop(link.id(), run_loop, loaded().cf.kCFRunLoopCommonModes.cast_mut().cast());
@@ -399,6 +538,156 @@ impl View {
         unsafe { insert_text_message(self.0, string.as_id(), NSRange { location: NOT_FOUND, length: 0 }) };
         Ok(())
     }
+
+    /// Gives the view a pasteboard of its own for Copy and Paste, named
+    /// `name`, so that tests never touch the user's.
+    pub fn use_private_pasteboard(self, name: &str) -> Result<(), String> {
+        let class = objc::class(c"NSPasteboard").ok_or("no NSPasteboard")?;
+        let name = cf::string(name)?;
+        objc::autoreleasepool(|| {
+            // SAFETY: a pasteboard made for the name, retained.
+            let pasteboard = unsafe { Retained::retain(pasteboard_with_name(class, name.as_id())) }.ok_or("no pasteboard")?;
+            *state_of(self.0).pasteboard.borrow_mut() = Some(pasteboard);
+            Ok(())
+        })
+    }
+
+    /// Gives back the view's own pasteboard, if it has one.
+    pub fn release_private_pasteboard(self) {
+        if let Some(pasteboard) = state_of(self.0).pasteboard.borrow_mut().take() {
+            // SAFETY: a live pasteboard.
+            unsafe { release_globally(pasteboard.id()) }
+        }
+    }
+
+    /// The text on the pasteboard Paste uses.
+    pub fn pasteboard_text(self) -> Option<String> {
+        let kind = cf::string(PLAIN_TEXT).ok()?;
+        let general = objc::class(c"NSPasteboard")?;
+        let own = state_of(self.0).pasteboard.borrow();
+        objc::autoreleasepool(|| {
+            // SAFETY: a live pasteboard; the string it returns is
+            // autoreleased, read within the pool.
+            unsafe {
+                let pasteboard = own.as_ref().map_or_else(|| general_pasteboard(general), Retained::id);
+                let text = string_for_type(pasteboard, kind.as_id());
+                (!text.is_null()).then(|| cf::text(text))
+            }
+        })
+    }
+
+    /// Puts text on the pasteboard Copy uses, as plain text.
+    pub fn set_pasteboard_text(self, text: &str) -> Result<(), String> {
+        let (kind, string) = (cf::string(PLAIN_TEXT)?, cf::string(text)?);
+        let general = objc::class(c"NSPasteboard").ok_or("no NSPasteboard")?;
+        let own = state_of(self.0).pasteboard.borrow();
+        objc::autoreleasepool(|| {
+            // SAFETY: a live pasteboard and strings.
+            unsafe {
+                let pasteboard = own.as_ref().map_or_else(|| general_pasteboard(general), Retained::id);
+                clear_contents(pasteboard);
+                if set_string_for_type(pasteboard, string.as_id(), kind.as_id()) { Ok(()) } else { Err("the pasteboard refused the text".into()) }
+            }
+        })
+    }
+
+    /// Puts text on the view's own pasteboard and chooses Paste, as the
+    /// menu would: for tests. Refused without a pasteboard of its own.
+    pub fn paste(self, text: &str) -> Result<(), String> {
+        if state_of(self.0).pasteboard.borrow().is_none() {
+            return Err("no pasteboard of its own".into());
+        }
+        self.set_pasteboard_text(text)?;
+        // SAFETY: a live view, which implements the method.
+        unsafe { paste_message(self.0, std::ptr::null_mut()) };
+        Ok(())
+    }
+
+    /// Tells the view its window became the key window, or stopped being
+    /// it, as AppKit would: for tests.
+    pub fn focus(self, focused: bool) {
+        // SAFETY: a live view, which implements the methods.
+        unsafe {
+            if focused {
+                did_become_key_message(self.0, std::ptr::null_mut());
+            } else {
+                did_resign_key_message(self.0, std::ptr::null_mut());
+            }
+        }
+    }
+
+    /// Hands the view a mouse event as the window server would: for tests.
+    /// `x` and `y` are pixels from the view's top left; `button` is 0 for
+    /// the left button, 1 the right, 2 the middle.
+    pub fn mouse(self, kind: MouseKind, button: usize, x: f64, y: f64, modifiers: usize, clicks: usize) -> Result<(), String> {
+        let os = os()?;
+        let global = self.global_point(x, y)?;
+        // CGEventType: a press, release or drag of the left button, of the
+        // right one, or of another; or a move.
+        let (code, message): (u32, unsafe fn(Id, Id)) = match (kind, button) {
+            (MouseKind::Down, 0) => (1, mouse_down_message),
+            (MouseKind::Up, 0) => (2, mouse_up_message),
+            (MouseKind::Dragged, 0) => (6, mouse_dragged_message),
+            (MouseKind::Down, 1) => (3, right_mouse_down_message),
+            (MouseKind::Up, 1) => (4, right_mouse_up_message),
+            (MouseKind::Dragged, 1) => (7, right_mouse_dragged_message),
+            (MouseKind::Down, _) => (25, other_mouse_down_message),
+            (MouseKind::Up, _) => (26, other_mouse_up_message),
+            (MouseKind::Dragged, _) => (27, other_mouse_dragged_message),
+            (MouseKind::Moved, _) => (5, mouse_moved_message),
+        };
+        // SAFETY: a mouse event this side owns; its NSEvent is autoreleased
+        // and used within the pool, sent to a live view.
+        unsafe {
+            let event = Cf::take((os.cg.CGEventCreateMouseEvent)(std::ptr::null(), code, global, button as u32)).ok_or("no event")?;
+            (os.cg.CGEventSetFlags)(event.as_ptr(), modifiers as u64);
+            // kCGMouseEventClickState.
+            (os.cg.CGEventSetIntegerValueField)(event.as_ptr(), 1, clicks as i64);
+            objc::autoreleasepool(|| {
+                let event = event_with_cg_event(objc::class(c"NSEvent").ok_or("no NSEvent")?, event.as_ptr());
+                if event.is_null() {
+                    return Err("no event".to_string());
+                }
+                message(self.0, event);
+                Ok(())
+            })
+        }
+    }
+
+    /// Hands the view a scroll as the window server would: for tests. `dy`
+    /// is lines up (negative down), or points when `precise`.
+    pub fn scroll(self, dx: i32, dy: i32, precise: bool, x: f64, y: f64) -> Result<(), String> {
+        let os = os()?;
+        let global = self.global_point(x, y)?;
+        // SAFETY: as above.
+        unsafe {
+            // kCGScrollEventUnitPixel or kCGScrollEventUnitLine.
+            let event = Cf::take((os.cg.CGEventCreateScrollWheelEvent2)(std::ptr::null(), u32::from(!precise), 2, dy, dx, 0)).ok_or("no event")?;
+            (os.cg.CGEventSetLocation)(event.as_ptr(), global);
+            objc::autoreleasepool(|| {
+                let event = event_with_cg_event(objc::class(c"NSEvent").ok_or("no NSEvent")?, event.as_ptr());
+                if event.is_null() {
+                    return Err("no event".to_string());
+                }
+                scroll_wheel_message(self.0, event);
+                Ok(())
+            })
+        }
+    }
+
+    /// The global display point at which an event without a window has
+    /// the location in the window that pixel (`x`, `y`) of the view has:
+    /// AppKit gives such an event's location in the window from the top of
+    /// the main display.
+    fn global_point(self, x: f64, y: f64) -> Result<CGPoint, String> {
+        let os = os()?;
+        let scale = state_of(self.0).size.get().2;
+        // SAFETY: a live view.
+        let point = unsafe { convert_point_to_view(self.0, CGPoint { x: x / scale, y: y / scale }, std::ptr::null_mut()) };
+        // SAFETY: plain functions of the display.
+        let main = unsafe { (os.cg.CGDisplayBounds)((os.cg.CGMainDisplayID)()) };
+        Ok(CGPoint { x: point.x, y: main.size.height - point.y })
+    }
 }
 
 /// A drawable of the window's layer: a texture to draw a frame into, then
@@ -490,6 +779,9 @@ struct State {
     cursor: Cell<CGRect>,
     size: Cell<(usize, usize, f64)>,
     wake: Arc<Wake>,
+    /// A pasteboard of the view's own, for tests: Copy and Paste use the
+    /// user's otherwise.
+    pasteboard: RefCell<Option<Retained>>,
 }
 
 fn state_of<'a>(view: Id) -> &'a State {
@@ -617,6 +909,21 @@ callbacks! {
     fn window_did_resize(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResize:";
     fn window_did_change_backing(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidChangeBackingProperties:";
     fn window_will_close(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillClose:";
+    fn window_did_become_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidBecomeKey:";
+    fn window_did_resign_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
+    fn mouse_down(event: Id) = Instance c"NSResponder" c"mouseDown:";
+    fn mouse_up(event: Id) = Instance c"NSResponder" c"mouseUp:";
+    fn mouse_dragged(event: Id) = Instance c"NSResponder" c"mouseDragged:";
+    fn right_mouse_down(event: Id) = Instance c"NSResponder" c"rightMouseDown:";
+    fn right_mouse_up(event: Id) = Instance c"NSResponder" c"rightMouseUp:";
+    fn right_mouse_dragged(event: Id) = Instance c"NSResponder" c"rightMouseDragged:";
+    fn other_mouse_down(event: Id) = Instance c"NSResponder" c"otherMouseDown:";
+    fn other_mouse_up(event: Id) = Instance c"NSResponder" c"otherMouseUp:";
+    fn other_mouse_dragged(event: Id) = Instance c"NSResponder" c"otherMouseDragged:";
+    fn mouse_moved(event: Id) = Instance c"NSResponder" c"mouseMoved:";
+    fn scroll_wheel(event: Id) = Instance c"NSResponder" c"scrollWheel:";
+    fn paste(sender: Id) = Instance c"NSTextView" c"paste:";
+    fn copy(sender: Id) = Instance c"NSTextView" c"copy:";
 }
 
 /// The view's class, defined the first time it is asked for.
@@ -770,6 +1077,97 @@ extern "C" fn window_did_change_backing(this: Id, _: Sel, _: Id) {
 extern "C" fn window_will_close(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Close);
 }
+
+extern "C" fn window_did_become_key(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::Focus(true));
+}
+
+extern "C" fn window_did_resign_key(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::Focus(false));
+}
+
+extern "C" fn mouse_down(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Down);
+}
+
+extern "C" fn mouse_up(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Up);
+}
+
+extern "C" fn mouse_dragged(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Dragged);
+}
+
+extern "C" fn right_mouse_down(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Down);
+}
+
+extern "C" fn right_mouse_up(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Up);
+}
+
+extern "C" fn right_mouse_dragged(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Dragged);
+}
+
+extern "C" fn other_mouse_down(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Down);
+}
+
+extern "C" fn other_mouse_up(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Up);
+}
+
+extern "C" fn other_mouse_dragged(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Dragged);
+}
+
+extern "C" fn mouse_moved(this: Id, _: Sel, event: Id) {
+    mouse(this, event, MouseKind::Moved);
+}
+
+/// A mouse event's fields, as the view's pixels.
+fn mouse(view: Id, event: Id, kind: MouseKind) {
+    let scale = state_of(view).size.get().2;
+    // SAFETY: a live mouse event sent to a live view; only presses and
+    // releases are asked their clicks.
+    let mouse = unsafe {
+        let point = convert_point_from_view(view, location_in_window(event), std::ptr::null_mut());
+        let clicks = if matches!(kind, MouseKind::Down | MouseKind::Up) { click_count(event).max(0) as usize } else { 0 };
+        Mouse { kind, button: button_number(event).max(0) as usize, x: point.x * scale, y: point.y * scale, modifiers: modifier_flags(event), clicks }
+    };
+    deliver(view, Event::Mouse(mouse));
+}
+
+extern "C" fn scroll_wheel(this: Id, _: Sel, event: Id) {
+    let scale = state_of(this).size.get().2;
+    // SAFETY: a live scroll event sent to a live view.
+    let scroll = unsafe {
+        let point = convert_point_from_view(this, location_in_window(event), std::ptr::null_mut());
+        Scroll {
+            dx: scrolling_delta_x(event),
+            dy: scrolling_delta_y(event),
+            precise: has_precise_scrolling_deltas(event),
+            x: point.x * scale,
+            y: point.y * scale,
+            modifiers: modifier_flags(event),
+        }
+    };
+    deliver(this, Event::Scroll(scroll));
+}
+
+extern "C" fn paste(this: Id, _: Sel, _: Id) {
+    if let Some(text) = View(this).pasteboard_text() {
+        deliver(this, Event::Paste(text));
+    }
+}
+
+extern "C" fn copy(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::Copy);
+}
+
+/// The pasteboard's type for plain text, `NSPasteboardTypeString`.
+const PLAIN_TEXT: &str = "public.utf8-plain-text";
 
 /// A frame for a window not on the screen.
 extern "C" fn frame_now(view: *mut c_void) {

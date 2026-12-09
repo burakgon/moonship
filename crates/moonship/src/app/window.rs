@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use macos::appkit::{App, Event, Handler, Policy, View, Waker, Window};
+use macos::appkit::{self, App, Event, Handler, MouseKind, Policy, View, Waker, Window, modifiers};
 use macos::font::Font;
 use macos::metal::Target;
 
@@ -80,8 +80,14 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         capture: None,
         synchronized: None,
         marked: (String::new(), 0),
+        reported: None,
+        scrolled: (0.0, 0.0),
     };
     let window = Window::new("Moonship", size, &device, control, Box::new(viewer))?;
+    if control {
+        // Tests must never touch the user's clipboard.
+        window.view().use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}", std::process::id()))?;
+    }
     let waker = window.view().waker();
     let reader = (live.clone(), waker.clone());
     std::thread::spawn(move || read(stream, &reader.0, &reader.1));
@@ -177,6 +183,11 @@ struct Viewer {
     synchronized: Option<Instant>,
     /// Text an input method is composing, and where its cursor is in it.
     marked: (String, usize),
+    /// The cell the pointer was last reported in: motion is reported once
+    /// a cell.
+    reported: Option<(u16, u16)>,
+    /// Scrolling not yet a whole line, down and across.
+    scrolled: (f64, f64),
 }
 
 impl Handler for Viewer {
@@ -191,7 +202,20 @@ impl Handler for Viewer {
                 self.marked = (text, selected);
                 view.request_frame();
             }
-            Event::Close => self.app.terminate(),
+            Event::Close => self.quit(view),
+            Event::Mouse(mouse) => self.mouse(mouse),
+            Event::Scroll(scroll) => self.scroll(scroll),
+            Event::Focus(focused) => {
+                let bytes = lock(&self.live).screen.modes().focus(focused);
+                if let Some(bytes) = bytes {
+                    self.send(bytes.to_vec());
+                }
+            }
+            Event::Paste(text) => {
+                let bytes = lock(&self.live).screen.modes().paste(&text);
+                self.send(bytes);
+            }
+            Event::Copy => {}
         }
     }
 }
@@ -276,6 +300,80 @@ impl Viewer {
         view.request_frame();
     }
 
+    fn quit(&self, view: View) {
+        view.release_private_pasteboard();
+        self.app.terminate();
+    }
+
+    /// The cell at a pixel of the view, on the screen.
+    fn cell_at(&self, x: f64, y: f64) -> (u16, u16) {
+        let (cols, rows) = lock(&self.live).screen.size();
+        let (cw, ch) = self.glyphs.cell;
+        let col = (x.max(0.0) as usize / cw).min(usize::from(cols) - 1);
+        let row = (y.max(0.0) as usize / ch).min(usize::from(rows) - 1);
+        (col as u16, row as u16)
+    }
+
+    /// Gives the mouse to the program, if it tracks it and Shift is not
+    /// held: Shift keeps the mouse for selecting.
+    fn mouse(&mut self, mouse: appkit::Mouse) {
+        let modes = lock(&self.live).screen.modes();
+        if modes.mouse == vt::MouseTracking::None || mouse.modifiers & modifiers::SHIFT != 0 {
+            return;
+        }
+        let button = match mouse.button {
+            0 => vt::MouseButton::Left,
+            1 => vt::MouseButton::Right,
+            2 => vt::MouseButton::Middle,
+            3 => vt::MouseButton::Back,
+            4 => vt::MouseButton::Forward,
+            _ => return,
+        };
+        let (col, row) = self.cell_at(mouse.x, mouse.y);
+        let event = match mouse.kind {
+            MouseKind::Down => vt::MouseEvent::Press(button),
+            MouseKind::Up => vt::MouseEvent::Release(button),
+            kind => {
+                let pixels = modes.mouse_format == vt::MouseFormat::SgrPixels;
+                if !pixels && self.reported == Some((col, row)) {
+                    return;
+                }
+                vt::MouseEvent::Motion { held: (kind == MouseKind::Dragged).then_some(button) }
+            }
+        };
+        self.reported = Some((col, row));
+        let event = vt::Mouse { event, col, row, x: mouse.x as u32, y: mouse.y as u32, modifiers: key_modifiers(mouse.modifiers) };
+        if let Some(bytes) = modes.mouse(event) {
+            self.send(bytes);
+        }
+    }
+
+    /// Steps of the wheel for the program, a line each: a trackpad's points
+    /// are counted in lines of the cells' height.
+    fn scroll(&mut self, scroll: appkit::Scroll) {
+        let modes = lock(&self.live).screen.modes();
+        let lines = |delta: f64| if scroll.precise { delta * self.glyphs.scale / self.glyphs.cell.1 as f64 } else { delta };
+        self.scrolled = (self.scrolled.0 + lines(scroll.dy), self.scrolled.1 + lines(scroll.dx));
+        let (down, across) = (self.scrolled.0.trunc(), self.scrolled.1.trunc());
+        self.scrolled = (self.scrolled.0 - down, self.scrolled.1 - across);
+        let (col, row) = self.cell_at(scroll.x, scroll.y);
+        // Positive toward the top and the left of what is scrolled.
+        let steps = [
+            (if down > 0.0 { vt::Wheel::Up } else { vt::Wheel::Down }, down.abs() as usize),
+            (if across > 0.0 { vt::Wheel::Left } else { vt::Wheel::Right }, across.abs() as usize),
+        ];
+        for (wheel, count) in steps {
+            let event = vt::Mouse { event: vt::MouseEvent::Wheel(wheel), col, row, x: scroll.x as u32, y: scroll.y as u32, modifiers: key_modifiers(scroll.modifiers) };
+            for _ in 0..count {
+                match modes.mouse(event) {
+                    Some(bytes) => self.send(bytes),
+                    // The main screen's history scrolls instead.
+                    None => break,
+                }
+            }
+        }
+    }
+
     fn send(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
             let _ = self.requests.send(Request::Write { id: self.id, bytes });
@@ -298,7 +396,15 @@ impl Viewer {
                 }
                 _ => reply(Err(format!("not a size: {width} {height}"))),
             },
-            ["quit"] => self.app.terminate(),
+            ["quit"] => self.quit(view),
+            ["click", x, y, rest @ ..] => reply(click(view, x, y, rest)),
+            ["mouse", kind, button, x, y] => reply(mouse_control(view, kind, button, x, y)),
+            ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
+            ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
+            ["focus", how @ ("in" | "out")] => {
+                view.focus(*how == "in");
+                reply(Ok(()));
+            }
             ["mark", selected, ..] => match selected.parse() {
                 Ok(selected) => reply(view.compose(line.splitn(3, ' ').nth(2).unwrap_or(""), selected)),
                 Err(_) => reply(Err(format!("not a position: {selected}"))),
@@ -307,6 +413,53 @@ impl Viewer {
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }
+}
+
+/// A press and a release of a button: `button` 0 (the default) for the
+/// left one, 1 the right, 2 the middle; then `shift` to hold Shift.
+fn click(view: View, x: &str, y: &str, rest: &[&str]) -> Result<(), String> {
+    let button = rest.first().map_or(Ok(0), |b| number(b))?;
+    let held = if rest.get(1) == Some(&"shift") { modifiers::SHIFT } else { 0 };
+    for kind in [MouseKind::Down, MouseKind::Up] {
+        view.mouse(kind, button, number(x)?, number(y)?, held, 1)?;
+    }
+    Ok(())
+}
+
+fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
+    word.parse().map_err(|_| format!("not a number: {word}"))
+}
+
+fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str) -> Result<(), String> {
+    let kind = match kind {
+        "down" => MouseKind::Down,
+        "up" => MouseKind::Up,
+        "drag" => MouseKind::Dragged,
+        "move" => MouseKind::Moved,
+        _ => return Err(format!("not a mouse event: {kind}")),
+    };
+    view.mouse(kind, number(button)?, number(x)?, number(y)?, 0, 1)
+}
+
+fn wheel_control(view: View, x: &str, y: &str, lines: &str) -> Result<(), String> {
+    view.scroll(0, number(lines)?, false, number(x)?, number(y)?)
+}
+
+/// The modifiers of an AppKit event, as the engine numbers them.
+fn key_modifiers(flags: usize) -> vt::Modifiers {
+    let mut held = vt::Modifiers::NONE;
+    for (flag, modifier) in [
+        (modifiers::SHIFT, vt::Modifiers::SHIFT),
+        (modifiers::OPTION, vt::Modifiers::ALT),
+        (modifiers::CONTROL, vt::Modifiers::CONTROL),
+        (modifiers::COMMAND, vt::Modifiers::SUPER),
+        (modifiers::CAPS_LOCK, vt::Modifiers::CAPS_LOCK),
+    ] {
+        if flags & flag != 0 {
+            held = held | modifier;
+        }
+    }
+    held
 }
 
 /// Answers a control line.

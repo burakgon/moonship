@@ -117,6 +117,13 @@ framework! {
         fn CGImageGetBitmapInfo(image: CFTypeRef) -> u32;
         fn CGImageGetDataProvider(image: CFTypeRef) -> CFTypeRef;
         fn CGDataProviderCopyData(provider: CFTypeRef) -> CFTypeRef;
+        fn CGEventCreateMouseEvent(source: CFTypeRef, kind: u32, position: CGPoint, button: u32) -> CFTypeRef;
+        fn CGEventCreateScrollWheelEvent2(source: CFTypeRef, units: u32, count: u32, wheel1: i32, wheel2: i32, wheel3: i32) -> CFTypeRef;
+        fn CGEventSetLocation(event: CFTypeRef, location: CGPoint);
+        fn CGEventSetFlags(event: CFTypeRef, flags: u64);
+        fn CGEventSetIntegerValueField(event: CFTypeRef, field: u32, value: i64);
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayBounds(display: u32) -> CGRect;
     }
     const {
         kCGColorSpaceSRGB: CFTypeRef;

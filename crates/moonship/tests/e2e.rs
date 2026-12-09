@@ -1199,6 +1199,64 @@ fn the_app_draws_what_an_earlier_frame_had_no_room_for() {
     assert!(pixels[..cells] == rendered.rgba[..], "the next frame shows every cluster, as render draws them");
 }
 
+/// What a program in raw mode running `cat -v` has been sent since it
+/// printed "ready": its rows after that one, joined.
+fn sent(ms: &Moonship, id: &str) -> String {
+    let screen = ms.ok(&["read", id]);
+    screen.lines().skip_while(|row| *row != "ready").skip(1).collect()
+}
+
+/// Waits until a raw `cat -v` has been sent `wanted`.
+fn wait_until_sent(ms: &Moonship, id: &str, wanted: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sent(ms, id) != wanted {
+        assert!(Instant::now() < deadline, "sent {:?}, not {wanted:?}", sent(ms, id));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_app_gives_the_mouse_to_a_program_that_tracks_it() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf '\\033[?1002h\\033[?1006h'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.ok(&["resize", &id, "60", "6"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let (cw, ch) = Picture::render(&ms, &id, 60, 6).cell;
+    // The middle of a cell, in pixels.
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // A click on the cell at column 2 of row 1, positions counted from 1.
+    assert_eq!(app.ask(&format!("click {}", at(2, 1))), "ok");
+    wait_until_sent(&ms, &id, "^[[<0;3;2M^[[<0;3;2m");
+    // A drag, reported once a cell.
+    for line in [format!("mouse down 0 {}", at(2, 1)), format!("mouse drag 0 {}", at(5, 1)), format!("mouse drag 0 {} ", at(5, 1)).trim_end().to_owned(), format!("mouse up 0 {}", at(5, 1))] {
+        assert_eq!(app.ask(&line), "ok");
+    }
+    wait_until_sent(&ms, &id, "^[[<0;3;2M^[[<0;3;2m^[[<0;3;2M^[[<32;6;2M^[[<0;6;2m");
+    // With Shift held the mouse is not the program's: it selects.
+    assert_eq!(app.ask(&format!("click {} 0 shift", at(4, 2))), "ok");
+    // The right button; then two steps of the wheel up and one down.
+    assert_eq!(app.ask(&format!("click {} 1", at(0, 0))), "ok");
+    assert_eq!(app.ask(&format!("wheel {} 2", at(1, 0))), "ok");
+    assert_eq!(app.ask(&format!("wheel {} -1", at(1, 0))), "ok");
+    wait_until_sent(&ms, &id, "^[[<0;3;2M^[[<0;3;2m^[[<0;3;2M^[[<32;6;2M^[[<0;6;2m^[[<2;1;1M^[[<2;1;1m^[[<64;2;1M^[[<64;2;1M^[[<65;2;1M");
+}
+
+#[test]
+fn the_app_pastes_and_reports_focus_as_the_program_asked() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf '\\033[?2004h\\033[?1004h'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.ok(&["resize", &id, "60", "4"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    assert_eq!(app.ask("paste hi there"), "ok");
+    assert_eq!(app.ask("focus out"), "ok");
+    assert_eq!(app.ask("focus in"), "ok");
+    wait_until_sent(&ms, &id, "^[[200~hi there^[[201~^[[O^[[I");
+}
+
 #[test]
 fn render_keeps_its_glyphs_in_bounded_memory_whatever_a_program_prints() {
     let ms = Moonship::new();

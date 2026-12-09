@@ -135,6 +135,13 @@ say the word and it changes.
   tracking the mouse (mode 1007 on by default, as in Ghostty, kitty,
   Alacritty and iTerm2, unlike xterm), so it scrolls less and man; a
   program can turn it off.
+- **Shift keeps the mouse for selecting** even when a program tracks it,
+  as in most terminals; otherwise clicks, drags (once a cell) and the
+  wheel go to a program that asked for them. A trackpad's scrolling is
+  counted in lines of the cells' height.
+- **Tests never touch the user's clipboard**: in control mode the window
+  copies and pastes through a pasteboard of its own, released when it
+  quits; pasting into a window without one is refused.
 - **Tests drive the App through a window it never shows.** With
   `--control`, the App's activation policy is Prohibited, so it can never
   become active or take focus, and its window is never put on the screen;
