@@ -1,0 +1,10 @@
+[package]
+name = "vt"
+description = "Moonship's terminal engine: bytes in, screen out."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "moonship"
+description = "A home for terminals and the coding agents that run in them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vt = { path = "../vt" }
+
+[lints]
+workspace = true

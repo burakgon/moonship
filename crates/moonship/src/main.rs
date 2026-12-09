@@ -1,0 +1,80 @@
+//! The `moonship` command: open Terminals, read and write them, and run the
+//! Core that keeps them.
+#![deny(unsafe_code)]
+
+mod cli;
+mod core;
+mod runtime;
+mod sys;
+mod wire;
+
+use std::process::ExitCode;
+use wire::{Reply, Request};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        ["open", "--", command @ ..] | ["open", command @ ..] if !command.is_empty() => open(command),
+        ["read", id] => read(id),
+        ["write", id, text] => write(id, text),
+        ["shutdown"] => shutdown(),
+        ["core"] => core::run().map_err(|e| format!("core: {e}")),
+        _ => Err(USAGE.trim().to_owned()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("moonship: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+const USAGE: &str = "
+usage: moonship open [--] <command>...   open a Terminal running a command; prints its id
+       moonship read <id>                print the Terminal's screen
+       moonship write <id> <text>        type text into the Terminal
+       moonship shutdown                 end every Terminal and the Core
+";
+
+fn open(command: &[&str]) -> Result<(), String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let argv = command.iter().map(|s| s.to_string()).collect();
+    match cli::ask(&Request::Open { argv, cwd: cwd.display().to_string() }) {
+        Ok(Reply::Opened { id }) => Ok(println!("{id}")),
+        other => Err(failure(other)),
+    }
+}
+
+fn read(id: &str) -> Result<(), String> {
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    match cli::ask(&Request::Read { id }) {
+        Ok(Reply::Screen { rows }) => Ok(println!("{}", rows.join("\n"))),
+        other => Err(failure(other)),
+    }
+}
+
+fn write(id: &str, text: &str) -> Result<(), String> {
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    match cli::ask(&Request::Write { id, bytes: text.as_bytes().to_vec() }) {
+        Ok(Reply::Done) => Ok(()),
+        other => Err(failure(other)),
+    }
+}
+
+fn shutdown() -> Result<(), String> {
+    match cli::ask_running(&Request::Shutdown) {
+        Ok(None | Some(Reply::Done)) => Ok(()),
+        Ok(Some(other)) => Err(failure(Ok(other))),
+        Err(e) => Err(failure(Err(e))),
+    }
+}
+
+fn failure(reply: std::io::Result<Reply>) -> String {
+    match reply {
+        Ok(Reply::Failed { reason }) => reason,
+        Ok(other) => format!("unexpected reply: {other:?}"),
+        Err(e) => e.to_string(),
+    }
+}

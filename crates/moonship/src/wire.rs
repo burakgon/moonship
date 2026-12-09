@@ -1,0 +1,186 @@
+//! What the `moonship` command and the Core say to each other. Every message
+//! travels as one frame: a little-endian `u32` length, then the message.
+
+use std::io::{self, Read, Write};
+
+/// Frames larger than this are refused rather than buffered.
+pub const MAX_FRAME: usize = 16 << 20;
+
+#[derive(Debug, PartialEq)]
+pub enum Request {
+    /// Open a Terminal running `argv` in `cwd`.
+    Open { argv: Vec<String>, cwd: String },
+    /// The visible rows of a Terminal's screen.
+    Read { id: u32 },
+    /// Input for a Terminal's program, as if typed.
+    Write { id: u32, bytes: Vec<u8> },
+    /// End every Terminal and the Core.
+    Shutdown,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Reply {
+    Opened { id: u32 },
+    Screen { rows: Vec<String> },
+    Done,
+    Failed { reason: String },
+}
+
+impl Request {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        match self {
+            Request::Open { argv, cwd } => w.tag(1).strs(argv).str(cwd),
+            Request::Read { id } => w.tag(2).u32(*id),
+            Request::Shutdown => w.tag(3),
+            Request::Write { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
+        };
+        w.finish()
+    }
+
+    pub fn decode(message: &[u8]) -> Option<Self> {
+        let mut r = Reader(message);
+        let request = match r.u8()? {
+            1 => Request::Open { argv: r.strs()?, cwd: r.str()? },
+            2 => Request::Read { id: r.u32()? },
+            3 => Request::Shutdown,
+            4 => Request::Write { id: r.u32()?, bytes: r.bytes()?.to_vec() },
+            _ => return None,
+        };
+        r.end(request)
+    }
+}
+
+impl Reply {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        match self {
+            Reply::Opened { id } => w.tag(1).u32(*id),
+            Reply::Screen { rows } => w.tag(2).strs(rows),
+            Reply::Done => w.tag(3),
+            Reply::Failed { reason } => w.tag(4).str(reason),
+        };
+        w.finish()
+    }
+
+    pub fn decode(message: &[u8]) -> Option<Self> {
+        let mut r = Reader(message);
+        let reply = match r.u8()? {
+            1 => Reply::Opened { id: r.u32()? },
+            2 => Reply::Screen { rows: r.strs()? },
+            3 => Reply::Done,
+            4 => Reply::Failed { reason: r.str()? },
+            _ => return None,
+        };
+        r.end(reply)
+    }
+}
+
+/// Takes the first complete frame off the front of `buf`, if there is one.
+/// `Err` means the peer sent a frame too large to accept.
+pub fn take_frame(buf: &mut Vec<u8>) -> Result<Option<Vec<u8>>, ()> {
+    let Some(len) = buf.first_chunk::<4>().map(|b| u32::from_le_bytes(*b) as usize) else {
+        return Ok(None);
+    };
+    if len > MAX_FRAME {
+        return Err(());
+    }
+    if buf.len() < 4 + len {
+        return Ok(None);
+    }
+    let message = buf[4..4 + len].to_vec();
+    buf.drain(..4 + len);
+    Ok(Some(message))
+}
+
+/// Writes one frame to a blocking stream.
+pub fn send(stream: &mut impl Write, frame: &[u8]) -> io::Result<()> {
+    stream.write_all(frame)
+}
+
+/// Reads one frame from a blocking stream.
+pub fn receive(stream: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut len = [0; 4];
+    stream.read_exact(&mut len)?;
+    let len = u32::from_le_bytes(len) as usize;
+    if len > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+    }
+    let mut message = vec![0; len];
+    stream.read_exact(&mut message)?;
+    Ok(message)
+}
+
+#[derive(Default)]
+struct Writer(Vec<u8>);
+
+impl Writer {
+    fn tag(&mut self, tag: u8) -> &mut Self {
+        self.0.extend_from_slice(&[0; 4]); // the length, filled in by `finish`
+        self.0.push(tag);
+        self
+    }
+    fn u32(&mut self, v: u32) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    fn bytes(&mut self, b: &[u8]) -> &mut Self {
+        self.u32(b.len() as u32);
+        self.0.extend_from_slice(b);
+        self
+    }
+    fn str(&mut self, s: &str) -> &mut Self {
+        self.bytes(s.as_bytes())
+    }
+    fn strs(&mut self, list: &[String]) -> &mut Self {
+        self.u32(list.len() as u32);
+        for s in list {
+            self.str(s);
+        }
+        self
+    }
+    fn finish(mut self) -> Vec<u8> {
+        let len = (self.0.len() - 4) as u32;
+        self.0[..4].copy_from_slice(&len.to_le_bytes());
+        self.0
+    }
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take(&mut self, n: usize) -> Option<&[u8]> {
+        if self.0.len() < n {
+            return None;
+        }
+        let (head, tail) = self.0.split_at(n);
+        self.0 = tail;
+        Some(head)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.take(1).map(|b| b[0])
+    }
+    fn u32(&mut self) -> Option<u32> {
+        self.take(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    }
+    fn bytes(&mut self) -> Option<&[u8]> {
+        let len = self.u32()? as usize;
+        self.take(len)
+    }
+    fn str(&mut self) -> Option<String> {
+        String::from_utf8(self.bytes()?.to_vec()).ok()
+    }
+    fn strs(&mut self) -> Option<Vec<String>> {
+        let n = self.u32()? as usize;
+        // Never trust a count to size an allocation: each string costs at
+        // least four bytes, so a count beyond that is a lie.
+        if n > self.0.len() / 4 {
+            return None;
+        }
+        (0..n).map(|_| self.str()).collect()
+    }
+    /// The message must have been read to its last byte.
+    fn end<T>(self, value: T) -> Option<T> {
+        self.0.is_empty().then_some(value)
+    }
+}

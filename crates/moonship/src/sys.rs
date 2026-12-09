@@ -1,0 +1,277 @@
+//! The few libSystem calls that Rust's standard library does not offer,
+//! declared by hand instead of through the `libc` crate (see
+//! docs/dependencies.md). Every layout and constant below was checked against
+//! the macOS SDK headers. This is the only module allowed to use `unsafe`.
+#![allow(unsafe_code)]
+
+use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_ulong, c_void};
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::ptr;
+use std::time::Duration;
+
+pub type Pid = i32;
+
+/// `struct winsize`: a terminal's size in cells and pixels.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct Winsize {
+    pub ws_row: u16,
+    pub ws_col: u16,
+    pub ws_xpixel: u16,
+    pub ws_ypixel: u16,
+}
+
+/// `struct kevent`. `udata` is a `void *` in C; Moonship never stores a
+/// pointer there.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct Kevent {
+    pub ident: usize,
+    pub filter: i16,
+    pub flags: u16,
+    pub fflags: u32,
+    pub data: isize,
+    pub udata: usize,
+}
+
+#[repr(C)]
+struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+pub const EVFILT_READ: i16 = -1;
+pub const EVFILT_WRITE: i16 = -2;
+pub const EVFILT_PROC: i16 = -5;
+pub const EV_ADD: u16 = 0x1;
+pub const EV_DELETE: u16 = 0x2;
+pub const EV_ONESHOT: u16 = 0x10;
+pub const NOTE_EXIT: u32 = 0x8000_0000;
+pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
+
+pub const SIGHUP: c_int = 1;
+pub const SIGCONT: c_int = 19;
+
+const O_RDWR: c_int = 0x2;
+const O_NONBLOCK: c_int = 0x4;
+const O_NOCTTY: c_int = 0x2_0000;
+const F_GETFD: c_int = 1;
+const F_SETFD: c_int = 2;
+const F_GETFL: c_int = 3;
+const F_SETFL: c_int = 4;
+const FD_CLOEXEC: c_int = 1;
+const TIOCSWINSZ: c_ulong = 0x8008_7467;
+const TIOCSCTTY: c_ulong = 0x2000_7461;
+const WNOHANG: c_int = 1;
+const SIG_DFL: usize = 0;
+const SIG_SETMASK: c_int = 3;
+const LOCK_EX: c_int = 2;
+const LOCK_NB: c_int = 4;
+const NSIG: c_int = 32;
+
+unsafe extern "C" {
+    fn posix_openpt(oflag: c_int) -> c_int;
+    fn grantpt(fd: c_int) -> c_int;
+    fn unlockpt(fd: c_int) -> c_int;
+    fn ptsname_r(fd: c_int, buf: *mut c_char, buflen: usize) -> c_int;
+    // `ioctl` and `fcntl` are variadic, and Apple's arm64 ABI passes variadic
+    // arguments differently from fixed ones, so they must be declared so.
+    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    fn fork() -> Pid;
+    fn setsid() -> Pid;
+    fn dup2(from: c_int, to: c_int) -> c_int;
+    fn chdir(path: *const c_char) -> c_int;
+    fn execve(path: *const c_char, argv: *const *const c_char, envp: *const *const c_char) -> c_int;
+    fn write(fd: c_int, buf: *const c_void, len: usize) -> isize;
+    fn _exit(status: c_int) -> !;
+    fn signal(sig: c_int, handler: usize) -> usize;
+    fn sigprocmask(how: c_int, set: *const u32, old: *mut u32) -> c_int;
+    fn kqueue() -> c_int;
+    fn kevent(
+        kq: c_int,
+        changes: *const Kevent,
+        nchanges: c_int,
+        events: *mut Kevent,
+        nevents: c_int,
+        timeout: *const Timespec,
+    ) -> c_int;
+    fn waitpid(pid: Pid, status: *mut c_int, options: c_int) -> Pid;
+    fn kill(pid: Pid, sig: c_int) -> c_int;
+    fn flock(fd: c_int, operation: c_int) -> c_int;
+}
+
+fn check(ret: c_int) -> io::Result<c_int> {
+    if ret == -1 { Err(io::Error::last_os_error()) } else { Ok(ret) }
+}
+
+/// Whether `fd` is closed when this process executes another program.
+pub fn set_cloexec(fd: RawFd, on: bool) -> io::Result<()> {
+    // SAFETY: F_GETFD and F_SETFD take no pointer; a bad fd is reported as EBADF.
+    let flags = check(unsafe { fcntl(fd, F_GETFD) })?;
+    let flags = if on { flags | FD_CLOEXEC } else { flags & !FD_CLOEXEC };
+    check(unsafe { fcntl(fd, F_SETFD, flags) }).map(drop)
+}
+
+pub fn set_nonblocking(fd: RawFd) -> io::Result<()> {
+    // SAFETY: as in `set_cloexec`.
+    let flags = check(unsafe { fcntl(fd, F_GETFL) })?;
+    check(unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) }).map(drop)
+}
+
+/// Takes an exclusive lock on `file`; `false` if another process holds it.
+pub fn try_lock(file: &File) -> io::Result<bool> {
+    // SAFETY: flock takes no pointer.
+    match check(unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) }) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn signal_group(group: Pid, sig: c_int) -> io::Result<()> {
+    // SAFETY: kill takes no pointer. A negative pid names a process group.
+    check(unsafe { kill(-group, sig) }).map(drop)
+}
+
+/// Collects the exit status of a child that has exited, if it has.
+pub fn reap(pid: Pid) -> Option<c_int> {
+    let mut status = 0;
+    // SAFETY: `status` is a valid place for waitpid to write.
+    let r = unsafe { waitpid(pid, &mut status, WNOHANG) };
+    (r == pid).then_some(status)
+}
+
+/// Starts a new session, so the process is no longer tied to the terminal of
+/// whoever started it. Meant for `CommandExt::pre_exec`.
+pub fn detach() -> io::Result<()> {
+    // SAFETY: setsid takes no arguments and is async-signal-safe.
+    check(unsafe { setsid() }).map(drop)
+}
+
+/// A kernel event queue.
+#[derive(Debug)]
+pub struct Kqueue(OwnedFd);
+
+impl Kqueue {
+    pub fn new() -> io::Result<Self> {
+        // SAFETY: kqueue takes no arguments; the fd it returns is ours alone.
+        let fd = unsafe { OwnedFd::from_raw_fd(check(kqueue())?) };
+        set_cloexec(fd.as_raw_fd(), true)?;
+        Ok(Self(fd))
+    }
+
+    /// Applies one change to the set of watched events.
+    pub fn change(&self, ident: usize, filter: i16, flags: u16, fflags: u32) -> io::Result<()> {
+        let change = Kevent { ident, filter, flags, fflags, data: 0, udata: 0 };
+        // SAFETY: one valid change in, no events out.
+        check(unsafe { kevent(self.0.as_raw_fd(), &change, 1, ptr::null_mut(), 0, ptr::null()) })
+            .map(drop)
+    }
+
+    /// Waits for events; an interrupted wait returns none.
+    pub fn wait(&self, events: &mut [Kevent], timeout: Option<Duration>) -> io::Result<usize> {
+        let ts = timeout.map(|t| Timespec { tv_sec: t.as_secs() as i64, tv_nsec: t.subsec_nanos() as i64 });
+        let ts_ptr = ts.as_ref().map_or(ptr::null(), |t| t as *const Timespec);
+        let len = c_int::try_from(events.len()).unwrap_or(c_int::MAX);
+        // SAFETY: `events` has room for `len` entries; `ts_ptr` is null or valid.
+        match check(unsafe { kevent(self.0.as_raw_fd(), ptr::null(), 0, events.as_mut_ptr(), len, ts_ptr) }) {
+            Ok(n) => Ok(n as usize),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// A program started in a new pseudo-terminal. Moonship keeps the `master`
+/// side; the program has the other side as its controlling terminal.
+#[derive(Debug)]
+pub struct Spawned {
+    pub master: File,
+    pub pid: Pid,
+}
+
+/// Starts `program` in a new pseudo-terminal of the given size.
+pub fn spawn_in_pty(
+    program: &CStr,
+    argv: &[CString],
+    envp: &[CString],
+    cwd: Option<&CStr>,
+    size: Winsize,
+) -> io::Result<Spawned> {
+    // SAFETY: posix_openpt takes no pointer; the fd it returns is ours alone.
+    let master = unsafe { OwnedFd::from_raw_fd(check(posix_openpt(O_RDWR | O_NOCTTY))?) };
+    let m = master.as_raw_fd();
+    set_cloexec(m, true)?;
+    // SAFETY: grantpt and unlockpt take no pointer.
+    check(unsafe { grantpt(m) })?;
+    check(unsafe { unlockpt(m) })?;
+    let mut name = [0 as c_char; 128];
+    // SAFETY: `name` has room for `name.len()` bytes, NUL included.
+    check(unsafe { ptsname_r(m, name.as_mut_ptr(), name.len()) })?;
+    // SAFETY: on success ptsname_r wrote a NUL-terminated string into `name`.
+    let path = unsafe { CStr::from_ptr(name.as_ptr()) };
+    let slave = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(O_NOCTTY)
+        .open(Path::new(OsStr::from_bytes(path.to_bytes())))?;
+    // SAFETY: TIOCSWINSZ reads one `struct winsize`.
+    check(unsafe { ioctl(slave.as_raw_fd(), TIOCSWINSZ, &size as *const Winsize) })?;
+
+    // Everything the child needs is prepared here: after `fork` it may only
+    // make async-signal-safe calls, so it must not allocate.
+    let argv: Vec<*const c_char> = argv.iter().map(|a| a.as_ptr()).chain([ptr::null()]).collect();
+    let envp: Vec<*const c_char> = envp.iter().map(|e| e.as_ptr()).chain([ptr::null()]).collect();
+    let cwd = cwd.map_or(ptr::null(), CStr::as_ptr);
+
+    // SAFETY: the Core is single-threaded, and the child calls only
+    // async-signal-safe functions before it executes the program or exits.
+    match check(unsafe { fork() })? {
+        0 => unsafe { run_child(slave.as_raw_fd(), program.as_ptr(), &argv, &envp, cwd) },
+        pid => Ok(Spawned { master: File::from(master), pid }),
+    }
+}
+
+/// The forked child: make the pseudo-terminal its controlling terminal and
+/// its standard input, output and error, then become the program.
+unsafe fn run_child(
+    slave: RawFd,
+    program: *const c_char,
+    argv: &[*const c_char],
+    envp: &[*const c_char],
+    cwd: *const c_char,
+) -> ! {
+    // SAFETY: every call below is async-signal-safe, and every pointer was
+    // prepared by the parent before `fork` and outlives this function.
+    unsafe {
+        setsid();
+        ioctl(slave, TIOCSCTTY, 0 as c_int);
+        for fd in 0..3 {
+            dup2(slave, fd);
+        }
+        if slave < 3 {
+            // dup2 onto itself keeps the close-on-exec flag; clear it.
+            fcntl(slave, F_SETFD, 0 as c_int);
+        }
+        // Start the program the way a fresh login would: default signal
+        // handling (Rust ignores SIGPIPE), and no signal blocked.
+        for sig in 1..NSIG {
+            signal(sig, SIG_DFL);
+        }
+        let none: u32 = 0;
+        sigprocmask(SIG_SETMASK, &none, ptr::null_mut());
+        if !cwd.is_null() {
+            chdir(cwd);
+        }
+        execve(program, argv.as_ptr(), envp.as_ptr());
+        let msg = b"moonship: the program could not be started\r\n";
+        write(2, msg.as_ptr().cast(), msg.len());
+        _exit(127)
+    }
+}
