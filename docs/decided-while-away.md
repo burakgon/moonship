@@ -137,10 +137,36 @@ say the word and it changes.
 ## Text
 
 - **Unicode 18.0, from the Unicode Character Database.** A script
-  generates one table of 2439 runs (9.5 KB) holding every code point's
+  generates one table of 2779 runs (11 KB) holding every code point's
   width and grapheme properties. ASCII never looks it up. Unicode's own
   853 grapheme break test cases pass, and the vendored test file must be of
   the same version as the table.
+- **Text other than ASCII goes faster, still far from what the PTY
+  gives.** 135 MB of box-drawing lines (76 to a line, three bytes each)
+  went through at about 60 MB/s, where the PTY gives 176. Sampled, the
+  Core spent its time finding each code point's run in the table, by a
+  binary search, three times a code point; then running the cluster
+  rules over the cluster before; then checking text it had made itself
+  was UTF-8. Now the run last found is kept, per thread, so that text in
+  one script or block finds its runs at once; most code points decide
+  whether they join the cluster before by its last code point alone (a
+  mark joins any cluster, a letter or symbol that is neither pictographic
+  nor a consonant joins only a Prepend character, as Unicode's rules
+  give); valid UTF-8 is decoded a run at a time rather than a byte at a
+  time through the parser; and a row written to the history keeps the text
+  of the cell before it. On the same machine, loaded as it was, 80 to 90
+  MB/s; ASCII is as fast as it was. What is left: rows written to the
+  history still ask whether each cell joins the one before it (a quarter
+  of the time), and a table of two levels would find a code point without
+  the thread's cache (some 10 KB more for the Basic Multilingual Plane,
+  where 30 kinds of properties make a byte enough for each code point).
+  Proven by the randomized tests (the screen the same however its output
+  is split: a byte at a time goes through the parser, the whole through
+  the new path), a test that every code point takes its own width
+  whatever was looked up before it, and against 14 deliberately broken
+  builds. Two only change code that could never matter, now gone; three
+  others only take another way to the same screen, and stay as measured
+  choices.
 - **Text is always split into grapheme clusters** (mode 2027, answered as
   permanently set). The agents' interfaces measure text by grapheme
   clusters: string-width in Ink (Claude Code) and unicode-width in

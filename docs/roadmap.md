@@ -70,6 +70,9 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **Text other than ASCII a third faster** (2026-12-10): box-drawing lines
+  from about 60 MB/s to 80 or 90, the PTY giving 176; what is left is in
+  `docs/decided-while-away.md`.
 - **The Keeper holds a checkpoint and little more once output stops**
   (2026-12-10): a Terminal that goes quiet owing 64 KiB is checkpointed,
   and the Keeper gives back what held the output before. After 23 MB of

@@ -4,6 +4,7 @@
 //! grapheme clusters. The data is generated from one version of Unicode.
 
 use crate::unicode_data::RUNS;
+use std::cell::Cell;
 
 /// The properties of a code point, as the generated table packs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,9 +81,25 @@ impl Props {
 
 /// The properties of `c`, found in the run of code points that holds it.
 fn props(c: char) -> Props {
-    let key = u32::from(c) << 11 | 0x7ff;
-    let run = RUNS.partition_point(|&run| run <= key) - 1;
-    Props(RUNS[run] & 0x7ff)
+    let c = u32::from(c);
+    LAST_RUN.with(|last| {
+        let (first, end, props) = last.get();
+        if (first..end).contains(&c) {
+            return props;
+        }
+        let run = RUNS.partition_point(|&run| run <= (c << 11 | 0x7ff)) - 1;
+        let end = RUNS.get(run + 1).map_or(0x11_0000, |next| next >> 11);
+        let found = (RUNS[run] >> 11, end, Props(RUNS[run] & 0x7ff));
+        last.set(found);
+        found.2
+    })
+}
+
+thread_local! {
+    /// The run of code points the last one looked up is in, as first, end
+    /// and properties: text keeps to a few runs at a time, box drawing or
+    /// a script's letters, and its code points are found again here.
+    static LAST_RUN: Cell<(u32, u32, Props)> = const { Cell::new((0, 0, Props(0))) };
 }
 
 /// Whether `c` is a symbol (of mathematics, currency, a modifier or any
@@ -125,6 +142,16 @@ pub(crate) fn joins(text: &str, c: char) -> bool {
     // is ASCII itself.
     if c.is_ascii() && text.as_bytes().last().is_some_and(u8::is_ascii) {
         return false;
+    }
+    // Most code points decide by the last one before them alone: a mark
+    // joins any cluster on a screen, none of which ends in a control, and a
+    // letter or symbol that is neither pictographic nor a consonant joins
+    // only a Prepend character.
+    let (p, last) = (props(c), text.chars().next_back().map(props));
+    match (p.kind(), last.map(Props::kind)) {
+        (Kind::Extend | Kind::Zwj | Kind::SpacingMark, Some(_)) => return true,
+        (Kind::Other, Some(last)) if !p.pictographic() && p.conjunct() != CONSONANT => return last == Kind::Prepend,
+        _ => {}
     }
     let mut cluster = Cluster::default();
     for c in text.chars() {

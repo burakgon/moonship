@@ -22,6 +22,10 @@ use std::collections::{HashMap, VecDeque};
 /// The bytes that are printable ASCII: text that takes one column each.
 const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7e;
 
+/// Every printable ASCII character, in order: a cell's text, taken by its
+/// byte.
+const PRINTABLE_TEXT: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
 /// The most rows a Screen keeps above its top. Bounded, so that memory and
 /// every snapshot stay bounded however long a program runs.
 pub const HISTORY_ROWS: usize = 10_000;
@@ -114,13 +118,26 @@ impl Screen {
     pub fn feed(&mut self, bytes: &[u8]) {
         let mut rest = bytes;
         while let Some((&byte, after)) = rest.split_first() {
-            // Printable ASCII, most of what programs write, is printed a run
-            // at a time; the parser reads everything else.
-            if PRINTABLE.contains(&byte) && self.parser.in_ground() {
-                let run = rest.iter().position(|b| !PRINTABLE.contains(b)).unwrap_or(rest.len());
-                self.grid.print_ascii(&rest[..run]);
-                rest = &rest[run..];
-                continue;
+            if self.parser.in_ground() {
+                // Printable ASCII, most of what programs write, is printed a
+                // run at a time.
+                if PRINTABLE.contains(&byte) {
+                    let run = rest.iter().position(|b| !PRINTABLE.contains(b)).unwrap_or(rest.len());
+                    self.grid.print_ascii(&rest[..run]);
+                    rest = &rest[run..];
+                    continue;
+                }
+                // Other text a code point at a time, as far as it is valid
+                // UTF-8; the parser reads the rest, and everything else.
+                if byte >= 0x80 {
+                    let run = &rest[..rest.iter().position(|&b| b < 0x80).unwrap_or(rest.len())];
+                    let valid = std::str::from_utf8(run).or_else(|e| std::str::from_utf8(&run[..e.valid_up_to()])).unwrap_or_default();
+                    if !valid.is_empty() {
+                        valid.chars().for_each(|c| self.grid.print(c));
+                        rest = &rest[valid.len()..];
+                        continue;
+                    }
+                }
             }
             self.parser.advance(byte, &mut self.grid);
             rest = after;
@@ -1211,16 +1228,17 @@ impl Grid {
     /// nothing.
     fn write_row(&self, out: &mut Vec<u8>, row: &[Cell], style: &mut Style) -> usize {
         let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
-        let mut before: Option<&Cell> = None;
+        let mut before: Option<&str> = None;
         for cell in &row[..end] {
             // Printable ASCII in the pen set already, after ASCII or nothing:
             // the byte alone, which joins nothing.
             if let Some(byte) = cell.as_ascii()
-                && before.is_none_or(|before| before.as_ascii().is_some())
+                && before.is_none_or(|before| before.len() == 1)
                 && cell.style == *style
             {
                 out.push(byte);
-                before = Some(cell);
+                let at = usize::from(byte - b' ');
+                before = Some(&PRINTABLE_TEXT[at..at + 1]);
                 continue;
             }
             let text = self.text(cell);
@@ -1228,12 +1246,12 @@ impl Grid {
                 continue;
             }
             if let (Some(first), Some(before)) = (text.chars().next(), before)
-                && unicode::joins(self.text(before), first)
+                && unicode::joins(before, first)
             {
                 out.extend_from_slice(b"\x1b\\");
             }
             write_cell(out, text, cell, style);
-            before = Some(cell);
+            before = Some(text);
         }
         end
     }

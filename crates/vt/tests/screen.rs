@@ -1879,6 +1879,18 @@ fn the_screen_is_the_same_however_its_output_is_split() {
 }
 
 #[test]
+fn a_code_point_takes_its_own_width_whatever_came_before_it() {
+    // Text keeps to a few code points at a time, and the code points a
+    // screen looks up are found again quickly: never in place of another.
+    let width = |c: u32| char::from_u32(c).map(|c| vt::cluster_width(c.encode_utf8(&mut [0; 4])));
+    for c in 1..0x11_0000 {
+        let alone = (width(u32::from(b'a')), width(c)).1;
+        let after = (width(c - 1), width(c)).1;
+        assert_eq!(after, alone, "U+{c:04X} after U+{:04X}", c - 1);
+    }
+}
+
+#[test]
 fn a_snapshot_rebuilds_every_long_cluster_however_many_there_are() {
     // A cluster too long to sit in its cell is kept aside, by a number:
     // a hundred and twenty of them, each a letter and two marks.
