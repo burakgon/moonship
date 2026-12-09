@@ -1,0 +1,119 @@
+//! Core Foundation objects, and the Foundation and AppKit methods the App
+//! sends.
+
+use std::ffi::{CStr, c_char};
+use std::path::Path;
+use std::ptr::NonNull;
+
+use crate::frameworks::{CFTypeRef, UTF8, loaded, os};
+use crate::objc::{Id, methods};
+
+/// A Core Foundation object this side owns, released when dropped. Many
+/// are also Objective-C objects ("toll-free bridged").
+#[derive(Debug)]
+pub struct Cf(NonNull<std::ffi::c_void>);
+
+impl Cf {
+    /// Takes over an object the caller owns, as Create and Copy functions
+    /// return; None for null.
+    ///
+    /// # Safety
+    /// The caller must own a reference to `object`, which this takes over.
+    pub unsafe fn take(object: CFTypeRef) -> Option<Cf> {
+        NonNull::new(object.cast_mut()).map(Cf)
+    }
+
+    /// Retains an object the caller does not own; None for null.
+    ///
+    /// # Safety
+    /// `object` must be null or a live Core Foundation object.
+    pub unsafe fn retain(object: CFTypeRef) -> Option<Cf> {
+        if object.is_null() {
+            return None;
+        }
+        // SAFETY: a live object; the frameworks are loaded, since it exists.
+        NonNull::new(unsafe { (loaded().cf.CFRetain)(object) }.cast_mut()).map(Cf)
+    }
+
+    pub fn as_ptr(&self) -> CFTypeRef {
+        self.0.as_ptr()
+    }
+
+    /// The object as an Objective-C object, for those bridged.
+    pub fn as_id(&self) -> Id {
+        self.0.as_ptr().cast()
+    }
+}
+
+impl Clone for Cf {
+    fn clone(&self) -> Self {
+        // SAFETY: this holds a reference, so the object is alive.
+        unsafe { (loaded().cf.CFRetain)(self.as_ptr()) };
+        Cf(self.0)
+    }
+}
+
+impl Drop for Cf {
+    fn drop(&mut self) {
+        // SAFETY: this holds a reference, which it gives up.
+        unsafe { (loaded().cf.CFRelease)(self.as_ptr()) }
+    }
+}
+
+/// A string, which is also an `NSString`.
+pub fn string(text: &str) -> Result<Cf, String> {
+    let os = os()?;
+    // SAFETY: UTF-8 bytes of the given length.
+    let s = unsafe { (os.cf.CFStringCreateWithBytes)(std::ptr::null(), text.as_ptr(), text.len() as isize, UTF8, 0) };
+    // SAFETY: a Create function's result is owned.
+    unsafe { Cf::take(s) }.ok_or_else(|| "cannot make a string".into())
+}
+
+/// A file URL, which is also an `NSURL`.
+pub fn url(path: &Path) -> Result<Cf, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let os = os()?;
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: the path's bytes and their length.
+    let url = unsafe { (os.cf.CFURLCreateFromFileSystemRepresentation)(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize, 0) };
+    // SAFETY: a Create function's result is owned.
+    unsafe { Cf::take(url) }.ok_or_else(|| format!("cannot make a URL of {}", path.display()))
+}
+
+/// The text of an `NSString`.
+///
+/// # Safety
+/// `string` must be nil or a live `NSString`.
+pub unsafe fn text(string: Id) -> String {
+    if string.is_null() {
+        return String::new();
+    }
+    // SAFETY: a live NSString.
+    let utf8 = unsafe { utf8_string(string) };
+    if utf8.is_null() {
+        return String::new();
+    }
+    // SAFETY: UTF8String returns a NUL-terminated string.
+    unsafe { CStr::from_ptr(utf8) }.to_string_lossy().into_owned()
+}
+
+/// What an `NSError` says.
+///
+/// # Safety
+/// `error` must be nil or a live `NSError`.
+pub unsafe fn error_text(error: Id) -> String {
+    if error.is_null() {
+        return "unknown error".into();
+    }
+    // SAFETY: a live NSError, and the string it returns.
+    unsafe { text(localized_description(error)) }
+}
+
+methods! {
+    pub fn alloc() -> Id = Class c"NSObject" c"alloc";
+    pub fn init() -> Id = Instance c"NSObject" c"init";
+    fn utf8_string() -> *const c_char = Instance c"NSString" c"UTF8String";
+    fn localized_description() -> Id = Instance c"NSError" c"localizedDescription";
+    /// `+[NSFont monospacedSystemFontOfSize:weight:]`: SF Mono.
+    pub fn monospaced_system_font(size: f64, weight: f64) -> Id = Class c"NSFont" c"monospacedSystemFontOfSize:weight:";
+}

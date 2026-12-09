@@ -896,3 +896,33 @@ fn a_program_is_told_the_size_its_screen_has_however_large_the_size_asked_for() 
     }
     assert_eq!(std::fs::read_to_string(&sizes).unwrap(), format!("{} {}\n1 1\n24 80\n", vt::MAX_ROWS, vt::MAX_COLS));
 }
+
+#[test]
+fn render_draws_every_cell_of_a_terminal_exactly_into_a_png() {
+    let ms = Moonship::new();
+    // A red background, a green full block, a blank, an orange H; no cursor.
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[48;2;200;30;40m \\033[0m\\033[38;2;10;200;90m\\342\\226\\210\\033[0m \\033[38;2;250;160;20mH'; read y"]);
+    ms.ok(&["resize", &id, "10", "3"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0].ends_with('H'));
+    let png = ms.dir.join("screen.png");
+    ms.ok(&["render", &id, png.to_str().unwrap()]);
+    let (width, height, rgba) = macos::png::read(&png).unwrap();
+    assert!(width % 10 == 0 && height % 3 == 0, "{width}x{height} is not a whole number of cells");
+    let (cw, ch) = (width / 10, height / 3);
+    let pixel = |x: usize, y: usize| <[u8; 4]>::try_from(&rgba[(y * width + x) * 4..][..4]).unwrap();
+    let cell = |col: usize, row: usize| (0..ch).flat_map(move |y| (0..cw).map(move |x| (col * cw + x, row * ch + y)));
+    let background = pixel(width - 1, height - 1);
+    assert!(cell(0, 0).all(|(x, y)| pixel(x, y) == [200, 30, 40, 255]), "the first cell is its background, exactly");
+    assert!(cell(1, 0).all(|(x, y)| pixel(x, y) == [10, 200, 90, 255]), "a full block fills its cell, exactly");
+    assert!(cell(2, 0).all(|(x, y)| pixel(x, y) == background), "a blank cell is the background");
+    let orange = [250, 160, 20, 255];
+    assert!(cell(3, 0).any(|(x, y)| pixel(x, y) == orange), "where an H covers a pixel, the pixel is its color, exactly");
+    let between = |p: [u8; 4]| (0..3).all(|c| p[c] >= background[c].min(orange[c]) && p[c] <= background[c].max(orange[c]));
+    assert!(cell(3, 0).all(|(x, y)| between(pixel(x, y))), "an H's edges blend its color over the background");
+    for row in 0..3 {
+        for col in (0..10).filter(|&col| row > 0 || col > 3) {
+            assert!(cell(col, row).all(|(x, y)| pixel(x, y) == background), "cell {col},{row} is blank, ink stays in its cell");
+        }
+    }
+}

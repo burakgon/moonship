@@ -1,0 +1,32 @@
+//! The App: Moonship's window onto its Terminals, drawn with Metal.
+
+pub mod glyphs;
+pub mod renderer;
+pub mod theme;
+
+use std::path::Path;
+
+use glyphs::Glyphs;
+use macos::font::Font;
+use macos::metal::Target;
+use renderer::{Renderer, View};
+use theme::Theme;
+
+/// The font size, in points, and pixels to a point, as on a Retina display.
+pub const FONT_SIZE: f64 = 13.0;
+pub const SCALE: f64 = 2.0;
+
+/// Draws a screen into a PNG, a pixel for each of its cells' pixels.
+pub fn render_png(screen: &vt::Screen, theme: &Theme, path: &Path) -> Result<(), String> {
+    let font = Font::monospaced(FONT_SIZE)?;
+    let mut glyphs = Glyphs::new(font, SCALE);
+    let mut renderer = Renderer::new()?;
+    let (cols, rows) = screen.size();
+    let size = (usize::from(cols) * glyphs.cell.0, usize::from(rows) * glyphs.cell.1);
+    let texture = renderer.device().texture(macos::metal::PixelFormat::Bgra8, size.0, size.1, true)?;
+    let view = View { screen, x: 0, y: 0, cursor: true };
+    let frame = renderer.draw(Target::Texture(&texture), size, theme, &mut glyphs, &[view])?;
+    frame.commit();
+    frame.wait();
+    macos::png::write(path, size.0, size.1, &texture.read())
+}

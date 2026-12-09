@@ -51,6 +51,27 @@ say the word and it changes.
   checkpoint took**, so checkpoints never cost more than reading the
   output did.
 
+## The App
+
+- **One binary for the App, the Core and the Keeper.** Linking AppKit,
+  Metal, CoreText and QuartzCore costs every process 4.8 MB of memory
+  (measured on an empty process), so the frameworks are loaded only when
+  the App or `render` runs. The Core and the Keeper link libSystem and
+  libobjc alone; libobjc costs nothing measurable.
+- **A third test seam: the Objective-C declarations against the runtime.**
+  A message sent with a wrong type is undefined behavior that nothing
+  reports, so every method the App sends is declared once and its types
+  are checked against the encoding the runtime keeps for it. Metal's
+  descriptor classes keep their methods on private subclasses: those are
+  checked on the class of a real instance.
+- **Block elements (U+2580 to U+259F) are drawn by Moonship**, not taken
+  from the font, so they fill their cells exactly and join without seams.
+  Box drawing will follow.
+- **The themes' colors are Apple's system colors**, as in the Quiet
+  design: light, dark (#1c1c1e) and OLED (#000000).
+- **`moonship render <id> <file.png>`** draws a Terminal as the App shows
+  it, for tests, bug reports and screenshots.
+
 ## Agents
 
 - **A terminal keeps 64 status records**, the least the protocol allows,

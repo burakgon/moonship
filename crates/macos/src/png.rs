@@ -1,0 +1,95 @@
+//! PNG files, through ImageIO.
+
+use std::path::Path;
+
+use crate::cf::{self, Cf};
+use crate::frameworks::{ALPHA_INFO_MASK, ALPHA_NONE_SKIP_FIRST, BYTE_ORDER_32_LITTLE, BYTE_ORDER_MASK, os};
+
+/// Writes an opaque image, its pixels blue, green, red and one ignored
+/// byte, rows top to bottom, as an sRGB PNG.
+pub fn write(path: &Path, width: usize, height: usize, bgrx: &[u8]) -> Result<(), String> {
+    assert_eq!(bgrx.len(), width * height * 4, "one pixel of four bytes for each");
+    let os = os()?;
+    let url = cf::url(path)?;
+    let kind = cf::string("public.png")?;
+    // SAFETY: the provider reads `bgrx`, which outlives the image: the
+    // image is written before this returns, and released with its provider.
+    unsafe {
+        let space = Cf::take((os.cg.CGColorSpaceCreateWithName)(os.cg.kCGColorSpaceSRGB)).ok_or("no sRGB")?;
+        let provider = Cf::take((os.cg.CGDataProviderCreateWithData)(
+            std::ptr::null_mut(),
+            bgrx.as_ptr().cast(),
+            bgrx.len(),
+            std::ptr::null(),
+        ))
+        .ok_or("cannot read the pixels")?;
+        let info = ALPHA_NONE_SKIP_FIRST | BYTE_ORDER_32_LITTLE;
+        let image = Cf::take((os.cg.CGImageCreate)(
+            width,
+            height,
+            8,
+            32,
+            width * 4,
+            space.as_ptr(),
+            info,
+            provider.as_ptr(),
+            std::ptr::null(),
+            false,
+            0,
+        ))
+        .ok_or("cannot make the image")?;
+        let destination = Cf::take((os.io.CGImageDestinationCreateWithURL)(url.as_ptr(), kind.as_ptr(), 1, std::ptr::null()))
+            .ok_or_else(|| format!("cannot write {}", path.display()))?;
+        (os.io.CGImageDestinationAddImage)(destination.as_ptr(), image.as_ptr(), std::ptr::null());
+        if !(os.io.CGImageDestinationFinalize)(destination.as_ptr()) {
+            return Err(format!("cannot write {}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Reads an 8-bit image: its width, height and pixels, red, green, blue
+/// and alpha, rows top to bottom, as stored, with no color conversion.
+pub fn read(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
+    let os = os()?;
+    let url = cf::url(path)?;
+    // SAFETY: owned results of Create and Copy functions, read within
+    // their lengths.
+    unsafe {
+        let source = Cf::take((os.io.CGImageSourceCreateWithURL)(url.as_ptr(), std::ptr::null()))
+            .ok_or_else(|| format!("cannot read {}", path.display()))?;
+        let image = Cf::take((os.io.CGImageSourceCreateImageAtIndex)(source.as_ptr(), 0, std::ptr::null()))
+            .ok_or_else(|| format!("no image in {}", path.display()))?;
+        let i = image.as_ptr();
+        let (width, height) = ((os.cg.CGImageGetWidth)(i), (os.cg.CGImageGetHeight)(i));
+        let (bits, component, stride) = ((os.cg.CGImageGetBitsPerPixel)(i), (os.cg.CGImageGetBitsPerComponent)(i), (os.cg.CGImageGetBytesPerRow)(i));
+        let info = (os.cg.CGImageGetBitmapInfo)(i);
+        if component != 8 || (bits != 24 && bits != 32) {
+            return Err(format!("{} has {bits} bits a pixel, {component} a component", path.display()));
+        }
+        let data = Cf::take((os.cg.CGDataProviderCopyData)((os.cg.CGImageGetDataProvider)(i))).ok_or("no pixels")?;
+        let bytes = std::slice::from_raw_parts((os.cf.CFDataGetBytePtr)(data.as_ptr()), (os.cf.CFDataGetLength)(data.as_ptr()) as usize);
+        let alpha = info & ALPHA_INFO_MASK;
+        let little = info & BYTE_ORDER_MASK == BYTE_ORDER_32_LITTLE;
+        // Where red, green, blue and alpha are among a pixel's bytes.
+        let order: [usize; 4] = match (bits, alpha, little) {
+            (24, ..) => [0, 1, 2, 3],
+            // Alpha, or a byte skipped, first.
+            (_, 2 | 4 | 6, false) => [1, 2, 3, 0],
+            (_, 2 | 4 | 6, true) => [2, 1, 0, 3],
+            // Alpha, or a byte skipped, last.
+            (_, _, false) => [0, 1, 2, 3],
+            (_, _, true) => [3, 2, 1, 0],
+        };
+        let opaque = matches!(alpha, 0 | 5 | 6);
+        let size = bits / 8;
+        let mut rgba = Vec::with_capacity(width * height * 4);
+        for row in 0..height {
+            for col in 0..width {
+                let p = &bytes[row * stride + col * size..][..size];
+                rgba.extend_from_slice(&[p[order[0]], p[order[1]], p[order[2]], if opaque || size == 3 { 255 } else { p[order[3]] }]);
+            }
+        }
+        Ok((width, height, rgba))
+    }
+}

@@ -1,0 +1,265 @@
+//! Draws screens with Metal: every cell's background in one pass, then
+//! every glyph, line and cursor as a quad over it, with nothing between a
+//! cell's color and the pixel's.
+
+use macos::metal::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
+use vt::{Attrs, CursorShape, Underline};
+
+use super::glyphs::{Atlas, Glyphs};
+use super::theme::{Rgb, Theme};
+
+const SHADERS: &str = include_str!("shaders.metal");
+
+/// How many frames may be drawn at once: the CPU fills one while the GPU
+/// draws another and the display shows a third.
+const IN_FLIGHT: usize = 3;
+
+/// A screen to draw, with its top-left corner at a pixel of the target.
+#[derive(Debug, Clone, Copy)]
+pub struct View<'a> {
+    pub screen: &'a vt::Screen,
+    pub x: usize,
+    pub y: usize,
+    /// Whether to draw its cursor.
+    pub cursor: bool,
+}
+
+/// A screen's place in the target: the shaders' `Grid`, as words.
+#[derive(Debug, Clone, Copy)]
+struct GridUniforms {
+    origin: [f32; 2],
+    cell: [f32; 2],
+    cols: u32,
+    rows: u32,
+}
+
+impl GridUniforms {
+    fn words(&self) -> [u32; 6] {
+        [self.origin[0].to_bits(), self.origin[1].to_bits(), self.cell[0].to_bits(), self.cell[1].to_bits(), self.cols, self.rows]
+    }
+}
+
+/// A glyph or a rectangle at a pixel: the shaders' `Quad`.
+#[derive(Debug, Clone, Copy)]
+struct Quad {
+    position: [i32; 2],
+    size: [u16; 2],
+    atlas: [u16; 2],
+    color: u32,
+    kind: u32,
+}
+
+impl Quad {
+    /// Its six words, laid out as the shaders' `Quad`: two ints, two
+    /// pairs of shorts, two uints.
+    fn push(&self, words: &mut Vec<u32>) {
+        let pair = |[a, b]: [u16; 2]| u32::from(a) | u32::from(b) << 16;
+        words.extend([self.position[0] as u32, self.position[1] as u32, pair(self.size), pair(self.atlas), self.color, self.kind]);
+    }
+}
+
+const COVERAGE: u32 = 0;
+const COLOR: u32 = 1;
+const SOLID: u32 = 2;
+
+#[derive(Debug)]
+struct Slot {
+    colors: Buffer,
+    quads: Buffer,
+    frame: Option<Frame>,
+}
+
+#[derive(Debug)]
+pub struct Renderer {
+    device: Device,
+    backgrounds: Pipeline,
+    ink: Pipeline,
+    mono: Texture,
+    color: Texture,
+    slots: Vec<Slot>,
+    next: usize,
+}
+
+impl Renderer {
+    pub fn new() -> Result<Renderer, String> {
+        let device = Device::new()?;
+        let library = device.library(SHADERS)?;
+        let backgrounds = device.pipeline(&library, "whole", "backgrounds", PixelFormat::Bgra8, false)?;
+        let ink = device.pipeline(&library, "place", "ink", PixelFormat::Bgra8, true)?;
+        let (mono, color) = (device.texture(PixelFormat::R8, 1, 1, false)?, device.texture(PixelFormat::Bgra8, 1, 1, false)?);
+        let mut slots = Vec::new();
+        for _ in 0..IN_FLIGHT {
+            slots.push(Slot { colors: device.buffer(64 << 10)?, quads: device.buffer(256 << 10)?, frame: None });
+        }
+        Ok(Renderer { device, backgrounds, ink, mono, color, slots, next: 0 })
+    }
+
+    pub fn device(&self) -> &Device {
+        &self.device
+    }
+
+    /// Records a frame that draws `views` into `target`, `size` pixels,
+    /// cleared to the theme's background. Commit it to draw it.
+    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), theme: &Theme, glyphs: &mut Glyphs, views: &[View<'_>]) -> Result<&Frame, String> {
+        let mut colors: Vec<u32> = Vec::new();
+        let mut grids = Vec::new();
+        let mut quads: Vec<Quad> = Vec::new();
+        for view in views {
+            grids.push((colors.len(), view_grid(view, glyphs)));
+            layout(view, theme, glyphs, &mut colors, &mut quads);
+        }
+        upload(&self.device, &mut self.mono, &mut glyphs.mono, PixelFormat::R8)?;
+        upload(&self.device, &mut self.color, &mut glyphs.color, PixelFormat::Bgra8)?;
+        let index = self.next;
+        self.next = (self.next + 1) % IN_FLIGHT;
+        let slot = &mut self.slots[index];
+        if let Some(frame) = slot.frame.take() {
+            frame.wait();
+        }
+        let mut quad_words = Vec::with_capacity(quads.len() * 6);
+        for quad in &quads {
+            quad.push(&mut quad_words);
+        }
+        let color_bytes = bytes_of(&colors);
+        let quad_bytes = bytes_of(&quad_words);
+        if slot.colors.len() < color_bytes.len() {
+            slot.colors = self.device.buffer(color_bytes.len().next_power_of_two())?;
+        }
+        if slot.quads.len() < quad_bytes.len() {
+            slot.quads = self.device.buffer(quad_bytes.len().next_power_of_two())?;
+        }
+        slot.colors.write(color_bytes);
+        slot.quads.write(quad_bytes);
+        let background = theme.background.map(|c| f64::from(c) / 255.0);
+        let (backgrounds, ink, mono, color) = (&self.backgrounds, &self.ink, &self.mono, &self.color);
+        let (slot_colors, slot_quads) = (&slot.colors, &slot.quads);
+        let frame = self.device.frame(target, [background[0], background[1], background[2], 1.0], |e| {
+            e.pipeline(backgrounds);
+            for &(offset, grid) in &grids {
+                let (x, y) = (grid.origin[0] as usize, grid.origin[1] as usize);
+                if x >= size.0 || y >= size.1 {
+                    continue;
+                }
+                let width = (grid.cell[0] as usize * grid.cols as usize).min(size.0 - x);
+                let height = (grid.cell[1] as usize * grid.rows as usize).min(size.1 - y);
+                e.scissor(x, y, width, height);
+                e.fragment_bytes(0, bytes_of(&grid.words()));
+                e.fragment_buffer(1, slot_colors, offset * 4);
+                e.triangles(3, 1);
+            }
+            e.scissor(0, 0, size.0, size.1);
+            e.pipeline(ink);
+            let viewport = [(size.0 as f32).to_bits(), (size.1 as f32).to_bits()];
+            e.vertex_bytes(0, bytes_of(&viewport));
+            e.vertex_buffer(1, slot_quads, 0);
+            e.fragment_texture(0, mono);
+            e.fragment_texture(1, color);
+            e.strips(4, quads.len());
+        })?;
+        Ok(slot.frame.insert(frame))
+    }
+}
+
+fn view_grid(view: &View<'_>, glyphs: &Glyphs) -> GridUniforms {
+    let (cols, rows) = view.screen.size();
+    GridUniforms {
+        origin: [view.x as f32, view.y as f32],
+        cell: [glyphs.cell.0 as f32, glyphs.cell.1 as f32],
+        cols: u32::from(cols),
+        rows: u32::from(rows),
+    }
+}
+
+/// Every cell's background, and the quads drawn over them.
+fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<u32>, quads: &mut Vec<Quad>) {
+    let screen = view.screen;
+    let (cols, rows) = screen.size();
+    let modes = screen.modes();
+    let cursor = screen.cursor();
+    let shape = modes.cursor_shape.unwrap_or(CursorShape::Block);
+    let show_cursor = view.cursor && modes.cursor_visible;
+    let (cw, ch) = (glyphs.cell.0 as i32, glyphs.cell.1 as i32);
+    for row in 0..usize::from(rows) {
+        let line = screen.line(row);
+        for col in 0..usize::from(cols) {
+            let cell = line.get(col).copied().unwrap_or(vt::Cell::BLANK);
+            let style = cell.style;
+            let mut fg = theme.color(style.fg, theme.foreground);
+            let mut bg = theme.color(style.bg, theme.background);
+            if style.attrs.contains(Attrs::INVERSE) != modes.reverse_video {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if style.attrs.contains(Attrs::DIM) {
+                fg = mix(fg, bg, 0.5);
+            }
+            let at_cursor = show_cursor && row == cursor.row && col == cursor.col;
+            if at_cursor && shape == CursorShape::Block {
+                (fg, bg) = (theme.background, theme.cursor);
+            }
+            colors.push(pack(bg));
+            let (x, y) = (view.x as i32 + col as i32 * cw, view.y as i32 + row as i32 * ch);
+            if cell.ch != ' ' && !style.attrs.contains(Attrs::HIDDEN) {
+                let (bold, italic) = (style.attrs.contains(Attrs::BOLD), style.attrs.contains(Attrs::ITALIC));
+                if let Some(g) = glyphs.get(cell.ch, bold, italic) {
+                    quads.push(Quad {
+                        position: [x + i32::from(g.left), y + i32::from(g.top)],
+                        size: [g.width, g.height],
+                        atlas: [g.x, g.y],
+                        color: pack(fg),
+                        kind: if g.color { COLOR } else { COVERAGE },
+                    });
+                }
+            }
+            let line_color = pack(theme.color(style.underline_color, fg));
+            let (top, thick) = (glyphs.underline.0 as i32, glyphs.underline.1 as u16);
+            match style.underline {
+                Underline::None => {}
+                Underline::Double => {
+                    quads.push(solid(x, y + top, cw as u16, thick, line_color));
+                    quads.push(solid(x, (y + top + 2 * i32::from(thick)).min(y + ch - i32::from(thick)), cw as u16, thick, line_color));
+                }
+                _ => quads.push(solid(x, y + top, cw as u16, thick, line_color)),
+            }
+            if style.attrs.contains(Attrs::STRIKE) {
+                quads.push(solid(x, y + glyphs.strike.0 as i32, cw as u16, glyphs.strike.1 as u16, pack(fg)));
+            }
+            if style.attrs.contains(Attrs::OVERLINE) {
+                quads.push(solid(x, y, cw as u16, thick, pack(fg)));
+            }
+            if at_cursor {
+                let bar = (glyphs.cell.0 / 8).max(2) as u16;
+                match shape {
+                    CursorShape::Block => {}
+                    CursorShape::Bar => quads.push(solid(x, y, bar, ch as u16, pack(theme.cursor))),
+                    CursorShape::Underline => quads.push(solid(x, y + ch - i32::from(bar), cw as u16, bar, pack(theme.cursor))),
+                }
+            }
+        }
+    }
+}
+
+fn solid(x: i32, y: i32, width: u16, height: u16, color: u32) -> Quad {
+    Quad { position: [x, y], size: [width, height], atlas: [0, 0], color, kind: SOLID }
+}
+
+/// Red, green, blue and alpha bytes, in that order in memory.
+fn pack([r, g, b]: Rgb) -> u32 {
+    u32::from_le_bytes([r, g, b, 255])
+}
+
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    std::array::from_fn(|i| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t).round() as u8)
+}
+
+/// Brings the GPU's copy of an atlas up to date.
+fn upload(device: &Device, texture: &mut Texture, atlas: &mut Atlas, format: PixelFormat) -> Result<(), String> {
+    if !atlas.changed {
+        return Ok(());
+    }
+    if texture.width != atlas.size {
+        *texture = device.texture(format, atlas.size, atlas.size, false)?;
+    }
+    texture.write(0, 0, atlas.size, atlas.size, &atlas.pixels);
+    atlas.changed = false;
+    Ok(())
+}

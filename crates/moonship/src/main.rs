@@ -2,6 +2,7 @@
 //! Keeper and the Core that keep them.
 #![deny(unsafe_code)]
 
+mod app;
 mod attach;
 mod cli;
 mod core;
@@ -30,6 +31,8 @@ fn main() -> ExitCode {
         },
         ["resize", id, cols, rows] => resize(id, cols, rows),
         ["status"] => status(),
+        ["render", id, path] => render(id, path, "dark"),
+        ["render", id, path, "--theme", theme] => render(id, path, theme),
         ["attach", id] => match id.parse() {
             Ok(id) => attach::run(id),
             Err(_) => Err(format!("not a terminal id: {id}")),
@@ -65,6 +68,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          id, status, what it waits for, app, message
        moonship attach <id>              show the Terminal here and type into it;
                                          Ctrl-\\ detaches
+       moonship render <id> <file.png> [--theme light|dark|oled]
+                                         draw the Terminal's screen into a PNG,
+                                         as the App shows it
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core
@@ -144,6 +150,41 @@ fn watch(id: &str) -> Result<(), String> {
             _ => {}
         }
     }
+}
+
+/// Draws a Terminal's screen into a PNG, as the App shows it.
+fn render(id: &str, path: &str, theme: &str) -> Result<(), String> {
+    let theme = app::theme::Theme::named(theme).ok_or_else(|| format!("no theme {theme}: light, dark or oled"))?;
+    let screen = screen_of(id)?;
+    app::render_png(&screen, &theme, std::path::Path::new(path))
+}
+
+/// A Terminal's screen as it is now, shown to a viewer.
+fn screen_of(id: &str) -> Result<vt::Screen, String> {
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
+    let receive = |stream: &mut std::os::unix::net::UnixStream| -> Result<Option<Reply>, String> {
+        let message = wire::receive(stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
+        Ok(Reply::decode(&message))
+    };
+    let (mut screen, mut owed) = match receive(&mut stream)? {
+        Some(Reply::Attached { cols, rows, len }) => (vt::Screen::new(cols, rows), len),
+        Some(Reply::Failed { reason }) => return Err(reason),
+        other => return Err(format!("unexpected reply: {other:?}")),
+    };
+    while owed > 0 {
+        match receive(&mut stream)? {
+            Some(Reply::Output { bytes }) => {
+                screen.feed(&bytes);
+                owed = owed.saturating_sub(bytes.len() as u64);
+            }
+            Some(Reply::Done) => break,
+            Some(Reply::Failed { reason }) => return Err(reason),
+            _ => {}
+        }
+    }
+    Ok(screen)
 }
 
 /// Waits for the Terminal's program to exit, and returns the exit code a

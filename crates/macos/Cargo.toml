@@ -1,0 +1,10 @@
+[package]
+name = "macos"
+description = "The parts of macOS Moonship's App uses, declared by hand: the only unsafe code of the App."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+//! The parts of macOS that Moonship's App uses, declared by hand: the
+//! Objective-C runtime, Core Foundation, CoreGraphics, CoreText, ImageIO,
+//! Metal and AppKit (ADR-0001). The App's only unsafe code lives here.
+//!
+//! The frameworks are loaded the first time they are needed, never by the
+//! Core or the Keeper. Every Objective-C method is declared once and
+//! checked against the runtime by the tests (`tests/signatures.rs`); the C
+//! functions are copied from the SDK's headers.
+
+pub mod cf;
+mod dl;
+pub mod font;
+pub mod frameworks;
+pub mod metal;
+pub mod objc;
+pub mod png;
+
+pub use frameworks::os;
+
+/// Every Objective-C method this crate sends, for the tests to check.
+pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
+    [cf::SIGNATURES, metal::SIGNATURES].into_iter().flatten()
+}

@@ -1,0 +1,78 @@
+// Moonship's shaders: every cell's background in one pass, then every
+// glyph, line and cursor as a quad laid over it.
+
+#include <metal_stdlib>
+using namespace metal;
+
+// A screen's place in the target, in pixels.
+struct Grid {
+    float2 origin;
+    float2 cell;
+    uint cols;
+    uint rows;
+};
+
+struct Position {
+    float4 position [[position]];
+};
+
+// One triangle that covers the whole target; a scissor keeps it to a grid.
+vertex Position whole(uint id [[vertex_id]]) {
+    float2 p = float2((id << 1) & 2, id & 2);
+    return { float4(p * float2(2, -2) + float2(-1, 1), 0, 1) };
+}
+
+// Each pixel takes its cell's background, packed as red, green, blue and
+// alpha bytes: the bytes come out exactly as they went in.
+fragment float4 backgrounds(Position in [[stage_in]],
+                            constant Grid &grid [[buffer(0)]],
+                            const device uint *colors [[buffer(1)]]) {
+    uint2 cell = uint2(max(in.position.xy - grid.origin, 0.0) / grid.cell);
+    cell = min(cell, uint2(grid.cols - 1, grid.rows - 1));
+    return unpack_unorm4x8_to_float(colors[cell.y * grid.cols + cell.x]);
+}
+
+// A glyph from an atlas (kind 0: coverage, 1: color), or a solid rectangle
+// (kind 2), at a whole pixel.
+struct Quad {
+    int2 position;
+    ushort2 size;
+    ushort2 atlas;
+    uint color;
+    uint kind;
+};
+
+struct Ink {
+    float4 position [[position]];
+    float2 atlas;
+    float4 color;
+    uint kind [[flat]];
+};
+
+vertex Ink place(uint id [[vertex_id]],
+                uint instance [[instance_id]],
+                constant float2 &viewport [[buffer(0)]],
+                const device Quad *quads [[buffer(1)]]) {
+    Quad q = quads[instance];
+    float2 corner = float2(id & 1, id >> 1);
+    float2 pixel = float2(q.position) + corner * float2(q.size);
+    Ink out;
+    out.position = float4(pixel / viewport * float2(2, -2) + float2(-1, 1), 0, 1);
+    out.atlas = float2(q.atlas) + corner * float2(q.size);
+    out.color = unpack_unorm4x8_to_float(q.color);
+    out.kind = q.kind;
+    return out;
+}
+
+// Premultiplied, laid over what is drawn already.
+fragment float4 ink(Ink in [[stage_in]],
+                    texture2d<float> mono [[texture(0)]],
+                    texture2d<float> color [[texture(1)]]) {
+    constexpr sampler nearest(coord::pixel, filter::nearest);
+    if (in.kind == 1) {
+        return color.sample(nearest, in.atlas);
+    }
+    float coverage = in.kind == 2 ? 1.0 : mono.sample(nearest, in.atlas).r;
+    float alpha = coverage * in.color.a;
+    return float4(in.color.rgb * alpha, alpha);
+}

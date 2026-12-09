@@ -45,17 +45,21 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 The riskiest part left: AppKit, Metal and CoreText through our own
 bindings, with no crate between Moonship and the OS (ADR-0001).
 
-1. `crates/macos`: the Objective-C runtime, Foundation, CoreGraphics,
-   CoreText, Metal and ImageIO, declared by hand; the only `unsafe` of
-   the App.
-2. A renderer: a glyph atlas rasterized by CoreText (monochrome and color
-   glyphs, bold and italic, fallback fonts for emoji and CJK), cells drawn
-   by Metal as instanced quads in one pass.
-3. `moonship render <id> <file.png>`: a Terminal's screen drawn offscreen
-   to a PNG, so that rendering is tested without a window or focus.
-4. Then the window: NSApplication, NSWindow, a CAMetalLayer, frames paced
+1. Done: `crates/macos`, the Objective-C runtime, Core Foundation,
+   CoreGraphics, CoreText, ImageIO and Metal, declared by hand and loaded
+   only when needed; every method checked against the runtime.
+2. Done: a renderer. Glyphs are rasterized by CoreText into atlases
+   (coverage and color, bold and italic, fallback fonts); block elements
+   are drawn by Moonship. Backgrounds take one pass, glyphs and lines one
+   instanced pass.
+3. Done: `moonship render <id> <file.png>`, tested end to end on pixel
+   facts: a background exact over its cell, a full block filling its
+   cell, ink inside its cell, edges blended between the two colors.
+4. Next: wide characters and graphemes in the engine, then box drawing
+   and color emoji across two cells.
+5. Then the window: NSApplication, NSWindow, a CAMetalLayer, frames paced
    by the display, keys to bytes (legacy and kitty encodings), IME.
-5. Measured: binary size, time to first frame, frame time, key latency.
+6. Measured: binary size, time to first frame, frame time, key latency.
 
 ## Next
 

@@ -1,0 +1,199 @@
+//! The C functions and constants of the frameworks, from the SDK's headers:
+//! CoreFoundation (`CFBase.h`, `CFString.h`, `CFURL.h`, `CFData.h`),
+//! CoreGraphics (`CGBitmapContext.h`, `CGContext.h`, `CGColorSpace.h`,
+//! `CGImage.h`, `CGDataProvider.h`), CoreText (`CTFont.h`), ImageIO
+//! (`CGImageDestination.h`, `CGImageSource.h`) and Metal (`MTLDevice.h`).
+
+use std::ffi::c_void;
+use std::sync::OnceLock;
+
+use crate::dl::framework;
+use crate::objc::{Encode, Id};
+
+pub type CFTypeRef = *const c_void;
+pub type CFIndex = isize;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CFRange {
+    pub location: CFIndex,
+    pub length: CFIndex,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CGPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CGSize {
+    pub width: f64,
+    pub height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CGRect {
+    pub origin: CGPoint,
+    pub size: CGSize,
+}
+
+// SAFETY: the encodings `@encode` gives these structs.
+unsafe impl Encode for CGPoint {
+    const ENCODING: &'static str = "{CGPoint=dd}";
+}
+// SAFETY: as above.
+unsafe impl Encode for CGSize {
+    const ENCODING: &'static str = "{CGSize=dd}";
+}
+// SAFETY: as above.
+unsafe impl Encode for CGRect {
+    const ENCODING: &'static str = "{CGRect={CGPoint=dd}{CGSize=dd}}";
+}
+
+pub const UTF8: u32 = 0x0800_0100;
+pub const ALPHA_NONE: u32 = 0;
+pub const ALPHA_PREMULTIPLIED_FIRST: u32 = 2;
+pub const ALPHA_NONE_SKIP_FIRST: u32 = 6;
+pub const ALPHA_INFO_MASK: u32 = 0x1f;
+pub const BYTE_ORDER_32_LITTLE: u32 = 2 << 12;
+pub const BYTE_ORDER_MASK: u32 = 0x7000;
+pub const TRAIT_ITALIC: u32 = 1 << 0;
+pub const TRAIT_BOLD: u32 = 1 << 1;
+pub const TRAIT_COLOR_GLYPHS: u32 = 1 << 13;
+
+framework! {
+    pub struct CoreFoundation = c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+    fn {
+        fn CFRelease(object: CFTypeRef);
+        fn CFRetain(object: CFTypeRef) -> CFTypeRef;
+        fn CFStringCreateWithBytes(allocator: CFTypeRef, bytes: *const u8, length: CFIndex, encoding: u32, external: u8) -> CFTypeRef;
+        fn CFURLCreateFromFileSystemRepresentation(allocator: CFTypeRef, path: *const u8, length: CFIndex, directory: u8) -> CFTypeRef;
+        fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
+        fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
+    }
+    const {}
+}
+
+framework! {
+    pub struct CoreGraphics = c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
+    fn {
+        fn CGColorSpaceCreateDeviceGray() -> CFTypeRef;
+        fn CGColorSpaceCreateWithName(name: CFTypeRef) -> CFTypeRef;
+        fn CGBitmapContextCreate(data: *mut c_void, width: usize, height: usize, bits_per_component: usize, bytes_per_row: usize, space: CFTypeRef, info: u32) -> CFTypeRef;
+        fn CGBitmapContextGetData(context: CFTypeRef) -> *mut c_void;
+        fn CGBitmapContextGetBytesPerRow(context: CFTypeRef) -> usize;
+        fn CGContextSetGrayFillColor(context: CFTypeRef, gray: f64, alpha: f64);
+        fn CGContextFillRect(context: CFTypeRef, rect: CGRect);
+        fn CGContextClearRect(context: CFTypeRef, rect: CGRect);
+        fn CGContextScaleCTM(context: CFTypeRef, x: f64, y: f64);
+        fn CGContextSetShouldAntialias(context: CFTypeRef, antialias: bool);
+        fn CGContextSetAllowsFontSmoothing(context: CFTypeRef, allows: bool);
+        fn CGContextSetShouldSmoothFonts(context: CFTypeRef, smooth: bool);
+        fn CGContextSetAllowsFontSubpixelPositioning(context: CFTypeRef, allows: bool);
+        fn CGContextSetShouldSubpixelPositionFonts(context: CFTypeRef, position: bool);
+        fn CGContextSetAllowsFontSubpixelQuantization(context: CFTypeRef, allows: bool);
+        fn CGContextSetShouldSubpixelQuantizeFonts(context: CFTypeRef, quantize: bool);
+        fn CGImageCreate(width: usize, height: usize, bits_per_component: usize, bits_per_pixel: usize, bytes_per_row: usize, space: CFTypeRef, info: u32, provider: CFTypeRef, decode: *const f64, interpolate: bool, intent: i32) -> CFTypeRef;
+        fn CGDataProviderCreateWithData(info: *mut c_void, data: *const c_void, size: usize, release: *const c_void) -> CFTypeRef;
+        fn CGImageGetWidth(image: CFTypeRef) -> usize;
+        fn CGImageGetHeight(image: CFTypeRef) -> usize;
+        fn CGImageGetBitsPerPixel(image: CFTypeRef) -> usize;
+        fn CGImageGetBitsPerComponent(image: CFTypeRef) -> usize;
+        fn CGImageGetBytesPerRow(image: CFTypeRef) -> usize;
+        fn CGImageGetBitmapInfo(image: CFTypeRef) -> u32;
+        fn CGImageGetDataProvider(image: CFTypeRef) -> CFTypeRef;
+        fn CGDataProviderCopyData(provider: CFTypeRef) -> CFTypeRef;
+    }
+    const {
+        kCGColorSpaceSRGB: CFTypeRef;
+    }
+}
+
+framework! {
+    pub struct CoreText = c"/System/Library/Frameworks/CoreText.framework/CoreText";
+    fn {
+        fn CTFontCreateWithName(name: CFTypeRef, size: f64, matrix: *const c_void) -> CFTypeRef;
+        fn CTFontCreateCopyWithSymbolicTraits(font: CFTypeRef, size: f64, matrix: *const c_void, value: u32, mask: u32) -> CFTypeRef;
+        fn CTFontCreateForString(font: CFTypeRef, string: CFTypeRef, range: CFRange) -> CFTypeRef;
+        fn CTFontGetAscent(font: CFTypeRef) -> f64;
+        fn CTFontGetDescent(font: CFTypeRef) -> f64;
+        fn CTFontGetLeading(font: CFTypeRef) -> f64;
+        fn CTFontGetUnderlinePosition(font: CFTypeRef) -> f64;
+        fn CTFontGetUnderlineThickness(font: CFTypeRef) -> f64;
+        fn CTFontGetSymbolicTraits(font: CFTypeRef) -> u32;
+        fn CTFontGetGlyphsForCharacters(font: CFTypeRef, characters: *const u16, glyphs: *mut u16, count: CFIndex) -> bool;
+        fn CTFontGetAdvancesForGlyphs(font: CFTypeRef, orientation: u32, glyphs: *const u16, advances: *mut CGSize, count: CFIndex) -> f64;
+        fn CTFontGetBoundingRectsForGlyphs(font: CFTypeRef, orientation: u32, glyphs: *const u16, rects: *mut CGRect, count: CFIndex) -> CGRect;
+        fn CTFontDrawGlyphs(font: CFTypeRef, glyphs: *const u16, positions: *const CGPoint, count: usize, context: CFTypeRef);
+    }
+    const {}
+}
+
+framework! {
+    pub struct ImageIO = c"/System/Library/Frameworks/ImageIO.framework/ImageIO";
+    fn {
+        fn CGImageDestinationCreateWithURL(url: CFTypeRef, kind: CFTypeRef, count: usize, options: CFTypeRef) -> CFTypeRef;
+        fn CGImageDestinationAddImage(destination: CFTypeRef, image: CFTypeRef, properties: CFTypeRef);
+        fn CGImageDestinationFinalize(destination: CFTypeRef) -> bool;
+        fn CGImageSourceCreateWithURL(url: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
+        fn CGImageSourceCreateImageAtIndex(source: CFTypeRef, index: usize, options: CFTypeRef) -> CFTypeRef;
+    }
+    const {}
+}
+
+framework! {
+    pub struct Metal = c"/System/Library/Frameworks/Metal.framework/Metal";
+    fn {
+        fn MTLCreateSystemDefaultDevice() -> Id;
+    }
+    const {}
+}
+
+/// Every framework the App uses, loaded once.
+#[derive(Debug)]
+pub struct Os {
+    pub cf: CoreFoundation,
+    pub cg: CoreGraphics,
+    pub ct: CoreText,
+    pub io: ImageIO,
+    pub metal: Metal,
+}
+
+// SAFETY: the tables hold functions, which any thread may call, and
+// constant objects that never change.
+unsafe impl Send for Os {}
+// SAFETY: as above.
+unsafe impl Sync for Os {}
+
+static OS: OnceLock<Result<Os, String>> = OnceLock::new();
+
+/// The frameworks, loaded the first time they are asked for.
+pub fn os() -> Result<&'static Os, String> {
+    OS.get_or_init(|| {
+        // Opened for their classes, which the runtime then knows.
+        crate::dl::open(c"/System/Library/Frameworks/Foundation.framework/Foundation")?;
+        crate::dl::open(c"/System/Library/Frameworks/AppKit.framework/AppKit")?;
+        crate::dl::open(c"/System/Library/Frameworks/QuartzCore.framework/QuartzCore")?;
+        Ok(Os {
+            cf: CoreFoundation::load()?,
+            cg: CoreGraphics::load()?,
+            ct: CoreText::load()?,
+            io: ImageIO::load()?,
+            metal: Metal::load()?,
+        })
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+/// The frameworks, which must have been loaded.
+pub(crate) fn loaded() -> &'static Os {
+    match OS.get() {
+        Some(Ok(os)) => os,
+        _ => panic!("the frameworks are used before they are loaded"),
+    }
+}
