@@ -153,6 +153,8 @@ struct Core {
     handoff: Option<Option<RawFd>>,
     stopping: bool,
     layout: Layout,
+    /// Whether the Keeper keeps the layout: one older than layouts does not.
+    layout_kept: bool,
 }
 
 impl Core {
@@ -164,7 +166,7 @@ impl Core {
         let listener = UnixListener::from(inherited(LISTENER_FD_VAR)?);
         let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("the Keeper did not {what}"));
         let hello = ToCore::decode(&wire::receive(&mut keeper, link::MAX_FRAME)?);
-        let Some(ToCore::Hello { next_id, terminals: count }) = hello else {
+        let Some(ToCore::Hello { next_id, terminals: count, layout }) = hello else {
             return Err(invalid("say hello"));
         };
         let mut terminals = BTreeMap::new();
@@ -178,7 +180,42 @@ impl Core {
         std::fs::write(runtime.pid_file(), std::process::id().to_string())?;
         let mut core = Core::new(runtime, listener, Peer::new(keeper), next_id)?;
         core.terminals = terminals;
+        // An older Keeper keeps no layout: this Core keeps it to itself.
+        core.layout_kept = layout.is_some();
+        core.take_layout(&layout.unwrap_or_default());
         Ok(core)
+    }
+
+    /// Takes the layout a previous Core kept, as it holds now: Terminals
+    /// it does not know become Tabs, those gone leave it; one it cannot
+    /// read is no layout. Then judges every Status, as the rebuilt screens
+    /// report it: what was judged before marks nothing again.
+    fn take_layout(&mut self, bytes: &[u8]) {
+        self.layout = Layout::decode(bytes).unwrap_or_default();
+        let ids: Vec<u32> = self.terminals.keys().copied().collect();
+        self.layout.reconcile(&ids);
+        for (&id, t) in &self.terminals {
+            self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
+        }
+        self.keep_layout();
+    }
+
+    /// Hands the layout to the Keeper, which keeps it for the next Core.
+    fn keep_layout(&mut self) {
+        if self.layout_kept {
+            self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
+        }
+    }
+
+    /// Hands the layout to the Keeper before going on, as far as its
+    /// socket takes it: a client told of a change finds it after any crash.
+    fn keep_layout_now(&mut self) {
+        self.keep_layout();
+        if !self.keeper.outbox.is_empty() {
+            let _ = self.keeper.stream.set_nonblocking(false);
+            self.flush_keeper();
+            let _ = self.keeper.stream.set_nonblocking(true);
+        }
     }
 
     fn new(runtime: Runtime, listener: UnixListener, keeper: Peer, next_id: u32) -> io::Result<Self> {
@@ -197,7 +234,10 @@ impl Core {
             handoff: None,
             stopping: false,
             layout: Layout::default(),
+            layout_kept: true,
         };
+        // A Keeper that does not read for this long is not coming back.
+        core.keeper.stream.set_write_timeout(Some(Duration::from_secs(1)))?;
         core.watch(core.listener.as_raw_fd(), Source::Listener)?;
         core.watch(core.keeper.stream.as_raw_fd(), Source::Keeper)?;
         Ok(core)
@@ -290,7 +330,10 @@ impl Core {
     fn respond(&mut self, client: RawFd, request: Request) -> Reply {
         match request {
             Request::Open { argv, cwd, env } => match self.open(&argv, &cwd, &env) {
-                Ok(id) => Reply::Opened { id },
+                Ok(id) => {
+                    self.keep_layout_now();
+                    Reply::Opened { id }
+                }
                 Err(e) => Reply::Failed { reason: e.to_string() },
             },
             Request::Read { id, history } => match self.terminals.get(&id) {
@@ -318,12 +361,14 @@ impl Core {
             Request::Tab { id, at } => self.change_layout(|layout| layout.tab(id, (at > 0).then_some(at as usize))),
             Request::Move { id, at } => self.change_layout(|layout| layout.move_to(id, at as usize)),
             Request::Pin { id, pinned } => self.change_layout(|layout| layout.pin(id, pinned)),
+            Request::Focus { id } => self.change_layout(|layout| layout.focus(id)),
             Request::Close { id, .. } if !self.terminals.contains_key(&id) => Reply::Failed { reason: format!("no terminal {id}") },
             Request::Close { id, helpers } => {
                 let helpers = if helpers { self.layout.helpers_of(id) } else { Vec::new() };
                 for id in std::iter::once(id).chain(helpers) {
                     self.close(id);
                 }
+                self.keep_layout_now();
                 Reply::Done
             }
             Request::Status => {
@@ -537,6 +582,7 @@ impl Core {
                 for fd in std::mem::take(&mut t.waiters) {
                     self.send(fd, &Reply::Exited { status });
                 }
+                self.judge(id);
             }
             ToCore::Opened { id, pid } => {
                 if let Some(t) = self.terminals.get_mut(&id) {
@@ -596,6 +642,17 @@ impl Core {
         if let Some(checkpoint) = checkpoint {
             self.send_keeper(&checkpoint);
         }
+        self.judge(id);
+    }
+
+    /// Judges the Status of the Agent in a Terminal, if it is one, after
+    /// anything that may have changed it: one that comes to need the user
+    /// waits in the Attention strip.
+    fn judge(&mut self, id: u32) {
+        let status = self.terminals.get(&id).and_then(|t| speaking(t.screen.records())).map(|r| r.status);
+        if self.layout.judge(id, status) {
+            self.keep_layout();
+        }
     }
 
     /// Closes a Terminal: it leaves at once, whoever watched it or waited
@@ -617,7 +674,9 @@ impl Core {
         // Output read after the exit may have reported work under way.
         if t.exit_status.is_some() {
             t.screen.program_exited();
+            self.judge(id);
         }
+        let Some(t) = self.terminals.get_mut(&id) else { return };
         let (viewers, stale) = (std::mem::take(&mut t.viewers), std::mem::take(&mut t.stale));
         for fd in std::mem::take(&mut t.watchers) {
             self.send(fd, &Reply::Done);
@@ -680,7 +739,10 @@ impl Core {
     /// Changes the layout as a client asked, answering whether it could.
     fn change_layout(&mut self, change: impl FnOnce(&mut Layout) -> Result<(), String>) -> Reply {
         match change(&mut self.layout) {
-            Ok(()) => Reply::Done,
+            Ok(()) => {
+                self.keep_layout_now();
+                Reply::Done
+            }
             Err(reason) => Reply::Failed { reason },
         }
     }
@@ -760,6 +822,7 @@ impl Core {
                 .iter()
                 .map(|(&fd, c)| ClientState { fd, inbox: c.inbox.clone(), outbox: c.outbox.clone(), screens: c.screens as u64 })
                 .collect(),
+            layout: self.layout.encode(),
         }
     }
 
@@ -796,6 +859,8 @@ impl Core {
             };
             core.terminals.insert(t.id, terminal);
         }
+        // This Keeper has handed off already: it is this version.
+        core.take_layout(&state.layout);
         for c in state.clients {
             let mut peer = Peer::new(UnixStream::from(sys::adopt(c.fd)?));
             peer.inbox = c.inbox;
@@ -879,15 +944,20 @@ fn rebuild(held: Held) -> Terminal {
     }
 }
 
-/// The Status of the Agent in a Terminal with these records, if it is one:
-/// any record Blocked makes it Blocked; otherwise the root record speaks
-/// for it, or else the record updated last.
-fn agent(id: u32, records: &[vt::Record]) -> Option<wire::Agent> {
-    let record = records
+/// The record that speaks for the Agent in a Terminal with these records,
+/// if it is one: any record Blocked makes it Blocked; otherwise the root
+/// record speaks for it, or else the record updated last.
+fn speaking(records: &[vt::Record]) -> Option<&vt::Record> {
+    records
         .iter()
         .rfind(|r| r.status == vt::Status::Blocked)
         .or_else(|| records.iter().find(|r| r.id.is_empty()))
-        .or_else(|| records.last())?;
+        .or_else(|| records.last())
+}
+
+/// The Status of the Agent in a Terminal with these records, if it is one.
+fn agent(id: u32, records: &[vt::Record]) -> Option<wire::Agent> {
+    let record = speaking(records)?;
     let status = match record.status {
         vt::Status::Idle => "idle",
         vt::Status::Working => "working",

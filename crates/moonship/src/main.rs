@@ -39,6 +39,7 @@ fn main() -> ExitCode {
         ["move", id, at] => move_to(id, at),
         ["close", id] => close(id, false),
         ["close", id, "--helpers"] => close(id, true),
+        ["focus", id] => focus(id),
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
         ["render", id, path] => render(id, path, "dark"),
@@ -87,6 +88,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          Sidebar counted from 1 or after its Split
        moonship move <id> <position>     move the Terminal's Tab or Split
        moonship pin <id>, unpin <id>     keep the Terminal at the top, or not
+       moonship focus <id>               show the Terminal and look at it: it leaves
+                                         the Attention strip
        moonship close <id> [--helpers]   close the Terminal, hanging its program up;
                                          with --helpers, the Terminals it opened too
        moonship attach <id>              show the Terminal here and type into it;
@@ -190,6 +193,10 @@ fn move_to(id: &str, at: &str) -> Result<(), String> {
 
 fn close(id: &str, helpers: bool) -> Result<(), String> {
     change(&Request::Close { id: terminal_id(id)?, helpers })
+}
+
+fn focus(id: &str) -> Result<(), String> {
+    change(&Request::Focus { id: terminal_id(id)? })
 }
 
 fn pin(id: &str, pinned: bool) -> Result<(), String> {

@@ -2254,3 +2254,266 @@ fn closing_hangs_up_the_whole_program_even_a_stopped_one() {
     wait_until_collected(&pid("stopped"));
     assert!(dir.join("saved").exists());
 }
+
+/// Waits until `moonship layout` says what `wanted` looks for.
+fn wait_for_layout(ms: &Moonship, wanted: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let layout = ms.ok(&["layout"]);
+        if wanted(&layout) {
+            return layout;
+        }
+        assert!(Instant::now() < deadline, "the layout never showed it:\n{layout}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn an_agent_that_needs_you_waits_in_the_attention_strip_until_you_look() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x;
+        printf '\033]7501;state=blocked:kind=permission\033\\'; read x;
+        printf '\033]7501;state=working\033\\'; read x;
+        printf '\033]7501;state=done\033\\'; read x";
+    let agent = ms.open(&["sh", "-c", script]);
+    let other = ms.open(&["sleep", "60"]);
+    let status = |wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ms.ok(&["status"]).contains(&format!("{agent}\t{wanted}\t")) {
+            assert!(Instant::now() < deadline, "never {wanted}: {}", ms.ok(&["status"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    status("working");
+    assert!(!ms.ok(&["layout"]).contains("unseen"));
+    // Blocked, it waits for you there.
+    ms.ok(&["write", &agent, "\r"]);
+    status("blocked");
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")));
+    // You look: it leaves.
+    ms.ok(&["focus", &agent]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nfocus {agent}\n"));
+    // Working, it needs nothing; Done, it waits again, also once its
+    // program has exited.
+    ms.ok(&["write", &agent, "\r"]);
+    status("working");
+    assert!(!ms.ok(&["layout"]).contains("unseen"));
+    ms.ok(&["write", &agent, "\r"]);
+    status("done");
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")));
+    ms.ok(&["focus", &other]);
+    ms.ok(&["write", &agent, "\r"]);
+    ms.ok(&["wait", &agent]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nunseen {agent}\nfocus {other}\n"));
+    ms.ok(&["focus", &agent]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nfocus {agent}\n"));
+    // One Blocked whose program exits needs nothing any more.
+    let script = r"printf '\033]7501;state=blocked:kind=question:app=test-agent\033\\'; read x";
+    let gone = ms.open(&["sh", "-c", script]);
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {gone}\n")));
+    ms.ok(&["write", &gone, "\r"]);
+    ms.ok(&["wait", &gone]);
+    wait_for_layout(&ms, |l| !l.contains("unseen"));
+    assert!(!ms.run(&["focus", "99"]).status.success());
+}
+
+#[test]
+fn closing_the_terminal_you_look_at_shows_its_neighbor() {
+    let ms = Moonship::new();
+    let [a, b, c, d, e]: [String; 5] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["join", &c, &b, "right"]);
+    ms.ok(&["join", &e, &c, "right"]);
+    let focus = || ms.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("focus ").map(str::to_owned));
+    // The next Pane of its Split, or else the one before.
+    ms.ok(&["focus", &c]);
+    ms.ok(&["close", &c]);
+    assert_eq!(focus(), Some(e.clone()));
+    ms.ok(&["close", &e]);
+    assert_eq!(focus(), Some(b.clone()));
+    // A Tab: the next Terminal of the Sidebar, or else the one before.
+    ms.ok(&["focus", &d]);
+    ms.ok(&["close", &d]);
+    assert_eq!(focus(), Some(b.clone()));
+    ms.ok(&["focus", &a]);
+    ms.ok(&["close", &a]);
+    assert_eq!(focus(), Some(b.clone()));
+    // Another Terminal closing leaves it be; the last one, nothing.
+    let f = ms.open(&["sleep", "60"]);
+    ms.ok(&["close", &f]);
+    assert_eq!(focus(), Some(b.clone()));
+    ms.ok(&["close", &b]);
+    assert_eq!(ms.ok(&["layout"]), "");
+}
+
+impl Moonship {
+    /// Kills the Core as a crash would and waits for the one its Keeper
+    /// starts in its place.
+    fn crash_core(&self) {
+        let crashed = self.core_pid();
+        assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.core_pid() == crashed {
+            assert!(Instant::now() < deadline, "no new Core");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn the_layout_outlives_crashes_of_the_core_and_every_handoff() {
+    let ms = Moonship::new();
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    let blocked = r"printf '\033]7501;state=blocked:kind=permission:app=test-agent\033\\'; read x";
+    let [looked_at, not_yet] = [ms.open(&["sh", "-c", blocked]), ms.open(&["sh", "-c", blocked])];
+    let agent = open_agent(&ms);
+    let helper = open_helper(&ms, &agent);
+    ms.ok(&["join", &b, &a, "down"]);
+    ms.ok(&["join", &c, &b, "right"]);
+    ms.ok(&["pin", &c]);
+    ms.ok(&["move", &not_yet, "1"]);
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {looked_at} {not_yet}\n")));
+    ms.ok(&["focus", &looked_at]);
+    let layout = ms.ok(&["layout"]);
+    assert_eq!(
+        layout,
+        format!(
+            "split column({a}:1,row({b}:1,{c}:1):1)\ntab {not_yet}\ntab {looked_at}\nsplit row({agent}:1,{helper}:1)\n\
+             pinned {c}\nunseen {not_yet}\nhelper {helper} {agent}\nfocus {looked_at}\n"
+        )
+    );
+    // The rebuilt screens report Blocked again: still, only the one never
+    // looked at waits in the Attention strip.
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), layout);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["layout"]), layout);
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), layout);
+    // What changes after a crash is kept as well.
+    ms.ok(&["close", &a]);
+    ms.ok(&["tab", &b]);
+    let d = ms.open(&["sleep", "60"]);
+    let layout = ms.ok(&["layout"]);
+    assert_eq!(
+        layout,
+        format!(
+            "tab {c}\ntab {b}\ntab {not_yet}\ntab {looked_at}\nsplit row({agent}:1,{helper}:1)\ntab {d}\n\
+             pinned {c}\nunseen {not_yet}\nhelper {helper} {agent}\nfocus {looked_at}\n"
+        )
+    );
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), layout);
+    // A Helper opened just before a crash comes back a Helper.
+    let late = open_helper(&ms, &agent);
+    ms.crash_core();
+    assert!(ms.ok(&["layout"]).contains(&format!("split row({agent}:2,{helper}:1,{late}:1)\n")));
+    assert!(ms.ok(&["layout"]).contains(&format!("helper {late} {agent}\n")));
+}
+
+#[test]
+fn an_agent_that_needs_you_again_after_you_looked_waits_again_after_a_crash() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]7501;state=blocked:kind=permission:app=test-agent\033\\'; read x;
+        printf '\033]7501;state=working\033\\'; read x;
+        printf '\033]7501;state=blocked:kind=permission\033\\'; read x";
+    let agent = ms.open(&["sh", "-c", script]);
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")));
+    ms.ok(&["focus", &agent]);
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")) || ms.ok(&["status"]).contains("\tworking\t"));
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")));
+    ms.crash_core();
+    assert!(ms.ok(&["layout"]).contains(&format!("unseen {agent}\n")));
+}
+
+#[test]
+fn an_agent_that_came_to_need_you_while_no_core_ran_waits_in_the_attention_strip() {
+    let ms = Moonship::new();
+    let trigger = ms.dir.join("block-now");
+    let script = format!(
+        r"printf '\033]7501;state=working:app=test-agent\033\\'; while [ ! -e '{}' ]; do sleep 0.01; done;
+          printf '\033]7501;state=blocked:kind=question\033\\'; read x",
+        trigger.display()
+    );
+    let agent = ms.open(&["sh", "-c", &script]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["status"]).contains("\tworking\t") {
+        assert!(Instant::now() < deadline, "the Agent never reported");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The Core stops; the Agent reports Blocked, which only the Keeper
+    // reads; and the Core dies.
+    let stopped = ms.core_pid();
+    assert!(Command::new("kill").args(["-STOP", stopped.trim()]).status().unwrap().success());
+    std::fs::write(&trigger, "").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    ms.crash_core();
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")));
+}
+
+#[test]
+fn the_layout_outlives_a_core_that_could_not_follow_its_keeper() {
+    let ms = Moonship::new();
+    let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["pin", &a]);
+    let layout = ms.ok(&["layout"]);
+    // The next version's Core cannot start from the state it is handed:
+    // its Keeper, which handed off first, starts one afresh.
+    let real = ms.dir.join("moonship.real");
+    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &real).unwrap();
+    let wrapper =
+        format!("#!/bin/sh\nif [ \"$1\" = core ] && [ -n \"$MOONSHIP_HANDOFF\" ]; then exit 1; fi\nexec '{}' \"$@\"\n", real.display());
+    ms.install(wrapper.as_bytes());
+    let before = ms.core_pid();
+    assert!(!ms.run(&["handoff"]).status.success());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.core_pid() == before {
+        assert!(Instant::now() < deadline, "no new Core");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(ms.ok(&["layout"]), layout);
+}
+
+#[test]
+fn a_core_reads_the_state_every_earlier_version_hands_down() {
+    let ms = Moonship::new();
+    let check = |body: Vec<u8>| -> bool {
+        let state = [(body.len() as u32).to_le_bytes().to_vec(), body].concat();
+        let mut child =
+            ms.command(&["core", "--check-handoff"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(&state).unwrap();
+        child.wait().unwrap().success()
+    };
+    let n = |v: u32| v.to_le_bytes().to_vec();
+    let q = |v: u64| v.to_le_bytes().to_vec();
+    let bytes = |b: &[u8]| [n(b.len() as u32), b.to_vec()].concat();
+    // One Terminal, watched from descriptor 9, and that one client; each
+    // version adds fields to them, and version 4 the layout at the end.
+    let state = |version: u32, tail: &[u8]| {
+        let mut terminal = [n(1), n(123), n(80 << 16 | 24), n(0), n(0), n(1), n(9), n(0)].concat();
+        if version >= 2 {
+            terminal.extend([n(0), n(0)].concat()); // viewers, those of them behind
+        }
+        terminal.extend([q(5), q(0), bytes(b"hello")].concat());
+        if version >= 3 {
+            terminal.extend(q(0)); // the number of the history's first row
+        }
+        let mut client = [n(9), bytes(b""), bytes(b"")].concat();
+        if version >= 2 {
+            client.extend(q(0)); // bytes of screens owed
+        }
+        let head = [b"H".to_vec(), n(version), n(2), n(3), n(4), bytes(b""), bytes(b""), n(u32::MAX)].concat();
+        [head, n(1), terminal, n(1), client, tail.to_vec()].concat()
+    };
+    let layout = bytes(b"any bytes: a layout the Core cannot read is none");
+    for version in 1..=3 {
+        assert!(check(state(version, b"")), "version {version}");
+        assert!(!check(state(version, &layout)), "version {version} with a layout");
+    }
+    assert!(check(state(4, &layout)));
+    assert!(!check(state(4, b"")));
+    assert!(!check(state(5, &layout)));
+}

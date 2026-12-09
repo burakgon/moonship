@@ -223,7 +223,8 @@ impl Keeper {
         self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         self.sources.insert(fd, Source::Core);
         self.core = Some(CoreLink { pid, stream: ours, inbox: Vec::new(), outbox: Vec::new(), started: Instant::now() });
-        self.send_core(&ToCore::Hello { next_id: self.next_id, terminals: self.terminals.len() as u32 });
+        let layout = Some(self.layout.clone());
+        self.send_core(&ToCore::Hello { next_id: self.next_id, terminals: self.terminals.len() as u32, layout });
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         for id in ids {
             let held = self.held(id);
@@ -413,6 +414,7 @@ impl Keeper {
                 }
             }
             ToKeeper::Close { id } => self.close(id),
+            ToKeeper::Layout { bytes } => self.layout = bytes,
             ToKeeper::Pause { id } => self.set_paused(id, true),
             ToKeeper::Resume { id } => self.set_paused(id, false),
             ToKeeper::Shutdown => self.stopping = true,

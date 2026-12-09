@@ -51,6 +51,8 @@ pub enum Request {
     /// Close Terminal `id`, hanging its program up, and with `helpers`
     /// the Terminals it opened too.
     Close { id: u32, helpers: bool },
+    /// The Main area shows Terminal `id`, and the user looks at it.
+    Focus { id: u32 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -115,6 +117,7 @@ impl Request {
             Request::Move { id, at } => w.tag(15).u32(*id).u32(*at),
             Request::Pin { id, pinned } => w.tag(16).u32(*id).u32(u32::from(*pinned)),
             Request::Close { id, helpers } => w.tag(17).u32(*id).u32(u32::from(*helpers)),
+            Request::Focus { id } => w.tag(18).u32(*id),
         };
         w.finish()
     }
@@ -143,6 +146,7 @@ impl Request {
             15 => Request::Move { id: r.u32()?, at: r.u32()? },
             16 => Request::Pin { id: r.u32()?, pinned: r.u32()? != 0 },
             17 => Request::Close { id: r.u32()?, helpers: r.u32()? != 0 },
+            18 => Request::Focus { id: r.u32()? },
             _ => return None,
         };
         r.end(request)

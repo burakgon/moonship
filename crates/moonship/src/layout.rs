@@ -104,11 +104,6 @@ impl Layout {
         all
     }
 
-    /// The Agent a Helper belongs to.
-    pub fn agent_of(&self, helper: u32) -> Option<u32> {
-        self.helpers.get(&helper).copied()
-    }
-
     /// The Helpers of an Agent.
     pub fn helpers_of(&self, agent: u32) -> Vec<u32> {
         self.helpers.iter().filter(|&(_, &a)| a == agent).map(|(&h, _)| h).collect()
@@ -179,10 +174,6 @@ impl Layout {
         Ok(())
     }
 
-    pub fn focused(&self) -> Option<u32> {
-        self.focus
-    }
-
     /// A Terminal is gone. The user then looks at its neighbor in its Split,
     /// or else in the Sidebar, if they looked at it; its Helpers stay where
     /// they are, Helpers of nothing.
@@ -199,9 +190,8 @@ impl Layout {
     }
 
     /// Judges a Terminal's Status, `None` for a program that is no Agent: a
-    /// change into Blocked, Done or error that the user is not looking at
-    /// marks it unseen; any other change unmarks it. Returns whether
-    /// anything changed.
+    /// change into Blocked, Done or error marks it unseen; any other change
+    /// unmarks it. Returns whether anything changed.
     pub fn judge(&mut self, id: u32, status: Option<vt::Status>) -> bool {
         if self.judged.get(&id).copied() == status {
             return false;
@@ -210,11 +200,10 @@ impl Layout {
             Some(status) => self.judged.insert(id, status),
             None => self.judged.remove(&id),
         };
-        let needs_you = matches!(status, Some(vt::Status::Blocked | vt::Status::Done | vt::Status::Error));
-        if !needs_you {
-            self.unseen.remove(&id);
-        } else if self.focus != Some(id) {
+        if matches!(status, Some(vt::Status::Blocked | vt::Status::Done | vt::Status::Error)) {
             self.unseen.insert(id);
+        } else {
+            self.unseen.remove(&id);
         }
         true
     }

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -171,6 +171,9 @@ pub struct State {
     pub requester: Option<RawFd>,
     pub terminals: Vec<TerminalState>,
     pub clients: Vec<ClientState>,
+    /// Where every Terminal sits, as `layout::Layout::encode` writes it.
+    /// Since version 4.
+    pub layout: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -234,6 +237,7 @@ impl State {
         for c in &self.clients {
             w.u32(c.fd as u32).bytes(&c.inbox).bytes(&c.outbox).u64(c.screens);
         }
+        w.bytes(&self.layout);
         w.finish()
     }
 
@@ -296,6 +300,7 @@ impl State {
             let screens = if version >= 2 { r.u64()? } else { 0 };
             clients.push(ClientState { fd, inbox, outbox, screens });
         }
-        Some(State { next_id, listener, keeper, keeper_inbox, keeper_outbox, requester, terminals, clients })
+        let layout = if version >= 4 { r.bytes()?.to_vec() } else { Vec::new() };
+        Some(State { next_id, listener, keeper, keeper_inbox, keeper_outbox, requester, terminals, clients, layout })
     }
 }

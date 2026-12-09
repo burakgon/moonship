@@ -33,6 +33,9 @@ pub enum ToKeeper {
     Resize { id: u32, cols: u16, rows: u16, upto: u64, screen: Vec<u8> },
     /// Hang a Terminal up and forget it; collect its program when it exits.
     Close { id: u32 },
+    /// Keep the layout, as `layout::Layout::encode` wrote it, for every
+    /// Core that starts after this one.
+    Layout { bytes: Vec<u8> },
 }
 
 /// A Terminal as the Keeper holds it, sent to every Core that starts.
@@ -55,8 +58,9 @@ pub struct Held {
 pub enum ToCore {
     /// The first message to every Core, followed by one `Held` for each of
     /// `terminals`: all it needs to rebuild every screen exactly. One message
-    /// per Terminal, so that no message grows with their number.
-    Hello { next_id: u32, terminals: u32 },
+    /// per Terminal, so that no message grows with their number. A Keeper
+    /// that keeps the layout sends it, perhaps empty; an older one does not.
+    Hello { next_id: u32, terminals: u32, layout: Option<Vec<u8>> },
     Held(Held),
     Opened { id: u32, pid: i32 },
     OpenFailed { id: u32, reason: String },
@@ -85,6 +89,7 @@ impl ToKeeper {
             ToKeeper::Handoff => w.tag(7),
             ToKeeper::Resize { id, cols, rows, upto, screen } => w.tag(8).u32(*id).u32(size(*cols, *rows)).u64(*upto).bytes(screen),
             ToKeeper::Close { id } => w.tag(9).u32(*id),
+            ToKeeper::Layout { bytes } => w.tag(10).bytes(bytes),
         };
         w.finish()
     }
@@ -108,6 +113,7 @@ impl ToKeeper {
                 ToKeeper::Resize { id, cols, rows, upto: r.u64()?, screen: r.bytes()?.to_vec() }
             }
             9 => ToKeeper::Close { id: r.u32()? },
+            10 => ToKeeper::Layout { bytes: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.end(m)
@@ -118,7 +124,13 @@ impl ToCore {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         match self {
-            ToCore::Hello { next_id, terminals } => w.tag(1).u32(*next_id).u32(*terminals),
+            ToCore::Hello { next_id, terminals, layout } => {
+                w.tag(1).u32(*next_id).u32(*terminals);
+                if let Some(layout) = layout {
+                    w.bytes(layout);
+                }
+                &mut w
+            }
             ToCore::Held(t) => {
                 w.tag(9).u32(t.id).u32(t.pid as u32).u32(size(t.cols, t.rows));
                 w.u32(t.exit_status.is_some() as u32 | (t.ended as u32) << 1);
@@ -139,7 +151,11 @@ impl ToCore {
     pub fn decode(message: &[u8]) -> Option<Self> {
         let mut r = Reader(message);
         let m = match r.u8()? {
-            1 => ToCore::Hello { next_id: r.u32()?, terminals: r.u32()? },
+            1 => {
+                let (next_id, terminals) = (r.u32()?, r.u32()?);
+                let layout = if r.0.is_empty() { None } else { Some(r.bytes()?.to_vec()) };
+                ToCore::Hello { next_id, terminals, layout }
+            }
             9 => {
                 let (id, pid, (cols, rows)) = (r.u32()?, r.u32()? as i32, unsize(r.u32()?));
                 let (flags, status) = (r.u32()?, r.u32()? as i32);
