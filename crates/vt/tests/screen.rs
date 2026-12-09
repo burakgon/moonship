@@ -1182,3 +1182,16 @@ fn a_painter_keeps_any_screen_in_step_and_letting_go_restores_the_other_terminal
         let _ = before;
     }
 }
+
+#[test]
+fn a_screen_is_at_least_one_cell_and_at_most_as_large_as_any_display_needs() {
+    let s = Screen::new(0, 0);
+    assert_eq!(s.size(), (1, 1));
+    let mut s = Screen::new(u16::MAX, u16::MAX);
+    assert_eq!(s.size(), (vt::MAX_COLS, vt::MAX_ROWS));
+    s.resize(0, 7);
+    assert_eq!(s.size(), (1, 7));
+    s.feed(b"ab\r\nc");
+    s.resize(u16::MAX, 0);
+    assert_eq!(s.size(), (vt::MAX_COLS, 1));
+}

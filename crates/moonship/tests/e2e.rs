@@ -795,3 +795,25 @@ fn a_viewer_that_stops_reading_never_stops_the_program_and_catches_up_later() {
         }
     }
 }
+
+#[test]
+fn a_full_history_of_colorful_rows_survives_a_crash_a_handoff_and_an_attach() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; awk 'BEGIN { for (i = 0; i < 10100; i++) { s = \"\"; for (j = 0; j < 200; j++) s = s sprintf(\"\\033[38;2;%d;%d;%dm#\", j, i % 256, (i * j) % 256); print s \"\\033[0m\" } print \"all printed\" }'; read y"]);
+    ms.ok(&["resize", &id, "200", "50"]);
+    ms.ok(&["write", &id, "\r"]);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !ms.ok(&["read", &id]).contains("all printed") {
+        assert!(Instant::now() < deadline, "never printed everything");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    ms.wait_for_screen(&id, |rows| rows.contains(&"all printed"));
+    assert_ne!(ms.core_pid(), crashed);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"all printed"));
+    let history = ms.ok(&["read", &id, "--all"]);
+    assert!(history.lines().count() > 10_000, "history kept {} rows", history.lines().count());
+}

@@ -21,6 +21,11 @@ pub const HISTORY_ROWS: usize = 10_000;
 /// far more than a sidebar row shows.
 pub const TITLE_MAX: usize = 1024;
 
+/// The largest screen: more than the widest and tallest display shows at
+/// its smallest font, so that memory and snapshots stay bounded.
+pub const MAX_COLS: u16 = 1024;
+pub const MAX_ROWS: u16 = 512;
+
 /// Something a program did that is not drawn: it happens once, when the
 /// program's bytes are fed, and is never part of a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +44,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(cols: u16, rows: u16) -> Self {
+        let (cols, rows) = (cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS));
         Self {
             parser: Parser::default(),
             grid: Grid {
@@ -77,7 +83,7 @@ impl Screen {
     /// screen again, as in xterm.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let g = &mut self.grid;
-        let (cols, rows) = (usize::from(cols.max(1)), usize::from(rows.max(1)));
+        let (cols, rows) = (usize::from(cols.clamp(1, MAX_COLS)), usize::from(rows.clamp(1, MAX_ROWS)));
         let old_cols = g.cols();
         if (cols, rows) == (old_cols, g.cells.len()) {
             return;

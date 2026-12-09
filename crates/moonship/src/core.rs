@@ -34,8 +34,10 @@ const VIEWER_BEHIND: usize = 1 << 20;
 /// The largest piece of a screen sent in one frame.
 const SCREEN_PIECE: usize = 1 << 20;
 
-/// How much output a Terminal receives between checkpoints. A Core that
-/// dies replays at most about this much per Terminal.
+/// How much output a Terminal receives between checkpoints, at least: a
+/// Core that dies replays about this much per Terminal. A larger screen
+/// waits for as much output as its last checkpoint took, so that writing
+/// checkpoints never costs more than reading the output did.
 const CHECKPOINT_EVERY: u64 = 1 << 20;
 
 /// The variable through which a Core finds the state its previous version
@@ -75,6 +77,8 @@ struct Terminal {
     paused: bool,
     /// No process holds it open any more.
     ended: bool,
+    /// How many bytes the last checkpoint took.
+    last_checkpoint: u64,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -524,9 +528,11 @@ impl Core {
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.received += bytes.len() as u64;
-        let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY).then(|| {
+        let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY.max(t.last_checkpoint)).then(|| {
             t.checkpointed = t.received;
-            ToKeeper::Checkpoint { id, upto: t.received, screen: t.screen.snapshot() }
+            let screen = t.screen.snapshot();
+            t.last_checkpoint = screen.len() as u64;
+            ToKeeper::Checkpoint { id, upto: t.received, screen }
         });
         let watchers = t.watchers.clone();
         let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
@@ -606,6 +612,7 @@ impl Core {
                 waiters: Vec::new(),
                 paused: false,
                 ended: false,
+                last_checkpoint: 0,
             },
         );
         self.next_id += 1;
@@ -717,6 +724,7 @@ impl Core {
                 stale: t.stale,
                 paused: t.paused,
                 ended: t.ended,
+                last_checkpoint: 0,
             };
             core.terminals.insert(t.id, terminal);
         }
@@ -780,6 +788,7 @@ fn rebuild(held: Held) -> Terminal {
         waiters: Vec::new(),
         paused: false,
         ended: held.ended,
+        last_checkpoint: held.checkpoint.len() as u64,
     }
 }
 
