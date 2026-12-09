@@ -773,6 +773,15 @@ impl Random {
     }
 }
 
+/// The seed and number of cases of a randomized test: these, or what
+/// MOONSHIP_RANDOM=seed:cases asks for, to search longer or elsewhere.
+fn search(seed: u64, cases: usize) -> (u64, usize) {
+    match std::env::var("MOONSHIP_RANDOM").ok().as_deref().and_then(|s| s.split_once(':')) {
+        Some((seed, cases)) => (seed.parse().expect("a seed"), cases.parse().expect("a number of cases")),
+        None => (seed, cases),
+    }
+}
+
 /// Bytes that make up control sequences and text, chosen so that random
 /// strings of them are full of sequences, strings, cut-off characters and
 /// controls.
@@ -932,11 +941,7 @@ fn shrink(cols: u16, rows: u16, mut bytes: Vec<u8>, mut split: usize, mut resize
 
 #[test]
 fn a_snapshot_of_any_input_continues_exactly_like_the_original() {
-    // MOONSHIP_RANDOM=seed:cases runs a longer or different search.
-    let search = std::env::var("MOONSHIP_RANDOM").unwrap_or_default();
-    let (seed, cases) = search.split_once(':').map_or((7501, 20_000), |(seed, cases)| {
-        (seed.parse().expect("a seed"), cases.parse().expect("a number of cases"))
-    });
+    let (seed, cases) = search(7501, 20_000);
     let mut random = Random(seed);
     for case in 0..cases {
         let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(6) as u16);
@@ -1134,4 +1139,46 @@ fn a_new_prompt_or_the_programs_exit_drops_records_of_work_under_way() {
     fill(&mut s);
     s.program_exited();
     assert_eq!(left(&s), [Status::Done, Status::Error]);
+}
+
+#[test]
+fn a_painter_keeps_any_screen_in_step_and_letting_go_restores_the_other_terminal() {
+    use vt::Painter;
+    let (seed, cases) = search(2026, 3_000);
+    let mut random = Random(seed);
+    for case in 0..cases {
+        let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(6) as u16);
+        let mut bytes = Vec::new();
+        for _ in 0..1 + random.below(24) {
+            token(&mut random, &mut bytes);
+        }
+        let resize_at = random.below(bytes.len() + 1);
+        let new_size = (1 + random.below(12) as u16, 1 + random.below(6) as u16);
+        let mut inner = Screen::new(cols, rows);
+        // The other terminal, as its own program had set it up.
+        let mut outer = Screen::new(cols, rows);
+        outer.feed(b"\x1b[>5u\x1b[?2004h");
+        let before = outer.modes();
+        let mut painter = Painter::default();
+        let input = String::from_utf8_lossy(&bytes).into_owned();
+        for (start, end) in [(0, resize_at), (resize_at, bytes.len())] {
+            if start == resize_at && start > 0 {
+                inner.resize(new_size.0, new_size.1);
+                outer.resize(new_size.0, new_size.1);
+            }
+            for piece in bytes[start..end].chunks(1 + random.below(8)) {
+                inner.feed(piece);
+                outer.feed(&painter.paint(&inner));
+                assert_eq!(visible(&outer), visible(&inner), "case {case}: {cols}x{rows} {input:?}, resized at {resize_at} to {new_size:?}");
+            }
+        }
+        // Letting go leaves the modes a terminal starts with, but the
+        // keyboard flags its own program pushed come back.
+        outer.feed(&painter.release());
+        let mut expected = Screen::new(1, 1);
+        expected.feed(b"\x1b[>5u");
+        let modes = |m: vt::Modes| (m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard, m.cursor_visible, m.cursor_shape, m.cursor_blink, m.reverse_video);
+        assert_eq!(modes(outer.modes()), modes(expected.modes()), "case {case}: {input:?}");
+        let _ = before;
+    }
 }

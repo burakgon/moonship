@@ -28,8 +28,9 @@ impl Painter {
         let mut out = b"\x1b[?2026h\x1b[?25l\x1b[0m".to_vec();
         let mut style = Style::DEFAULT;
         let last = self.last.take();
-        // The other terminal keeps its modes whatever its rows show.
-        let old_modes = last.as_ref().map_or(NEW, |frame| frame.modes);
+        // The other terminal keeps its modes whatever its rows show; before
+        // the first frame they are unknown.
+        let old_modes = last.as_ref().map(|frame| frame.modes);
         let old_rows = match last {
             Some(frame) if frame.size == (cols, rows) => frame.rows,
             _ => {
@@ -59,7 +60,15 @@ impl Painter {
         if style != Style::DEFAULT {
             out.extend_from_slice(b"\x1b[0m");
         }
-        write_mode_changes(&mut out, &old_modes, &modes);
+        write_mode_changes(&mut out, old_modes.as_ref(), &modes);
+        match old_modes {
+            // Pushed, so that letting go pops back to the other terminal's.
+            None => out.extend_from_slice(format!("\x1b[>{}u", modes.keyboard).as_bytes()),
+            Some(old) if old.keyboard != modes.keyboard => {
+                out.extend_from_slice(format!("\x1b[={};1u", modes.keyboard).as_bytes());
+            }
+            Some(_) => {}
+        }
         let cursor = screen.cursor();
         out.extend_from_slice(format!("\x1b[{};{}H", cursor.row + 1, cursor.col + 1).as_bytes());
         if modes.cursor_visible {
@@ -83,7 +92,8 @@ impl Painter {
     pub fn release(&mut self) -> Vec<u8> {
         let mut out = b"\x1b[0m".to_vec();
         if let Some(frame) = self.last.take() {
-            write_mode_changes(&mut out, &frame.modes, &NEW);
+            write_mode_changes(&mut out, Some(&frame.modes), &NEW);
+            out.extend_from_slice(b"\x1b[<u");
         }
         out.extend_from_slice(b"\x1b[?25h");
         out
@@ -112,9 +122,12 @@ const NEW: Modes = Modes {
     alt_screen: false,
 };
 
-/// Writes what changes the other terminal's modes from `old` to `new`, for
-/// the modes that decide how it takes input and how its cursor looks.
-fn write_mode_changes(out: &mut Vec<u8>, old: &Modes, new: &Modes) {
+/// Writes what changes the other terminal's modes from `old`, or from
+/// whatever they are when unknown, to `new`: the modes that decide how it
+/// takes input and how its cursor looks, but for the keyboard flags.
+fn write_mode_changes(out: &mut Vec<u8>, old: Option<&Modes>, new: &Modes) {
+    let unknown = old.is_none();
+    let old = old.unwrap_or(new);
     let flags = [
         (old.app_cursor_keys, new.app_cursor_keys, "?1"),
         (old.bracketed_paste, new.bracketed_paste, "?2004"),
@@ -123,14 +136,17 @@ fn write_mode_changes(out: &mut Vec<u8>, old: &Modes, new: &Modes) {
         (old.reverse_video, new.reverse_video, "?5"),
     ];
     for (was, is, mode) in flags {
-        if was != is {
+        if unknown || was != is {
             out.extend_from_slice(format!("\x1b[{mode}{}", if is { 'h' } else { 'l' }).as_bytes());
         }
     }
-    if old.app_keypad != new.app_keypad {
+    if unknown || old.app_keypad != new.app_keypad {
         out.extend_from_slice(if new.app_keypad { b"\x1b=" } else { b"\x1b>" });
     }
-    if old.mouse != new.mouse {
+    if unknown {
+        out.extend_from_slice(b"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l");
+    }
+    if unknown || old.mouse != new.mouse {
         let mode = |m: MouseTracking| match m {
             MouseTracking::None => None,
             MouseTracking::Press => Some(9),
@@ -138,14 +154,14 @@ fn write_mode_changes(out: &mut Vec<u8>, old: &Modes, new: &Modes) {
             MouseTracking::Drag => Some(1002),
             MouseTracking::Motion => Some(1003),
         };
-        if let Some(m) = mode(old.mouse) {
+        if let Some(m) = mode(old.mouse).filter(|_| !unknown) {
             out.extend_from_slice(format!("\x1b[?{m}l").as_bytes());
         }
         if let Some(m) = mode(new.mouse) {
             out.extend_from_slice(format!("\x1b[?{m}h").as_bytes());
         }
     }
-    if old.mouse_format != new.mouse_format {
+    if unknown || old.mouse_format != new.mouse_format {
         let mode = |f: MouseFormat| match f {
             MouseFormat::Default => None,
             MouseFormat::Utf8 => Some(1005),
@@ -153,14 +169,14 @@ fn write_mode_changes(out: &mut Vec<u8>, old: &Modes, new: &Modes) {
             MouseFormat::Urxvt => Some(1015),
             MouseFormat::SgrPixels => Some(1016),
         };
-        if let Some(m) = mode(old.mouse_format) {
+        if let Some(m) = mode(old.mouse_format).filter(|_| !unknown) {
             out.extend_from_slice(format!("\x1b[?{m}l").as_bytes());
         }
         if let Some(m) = mode(new.mouse_format) {
             out.extend_from_slice(format!("\x1b[?{m}h").as_bytes());
         }
     }
-    if (old.cursor_shape, old.cursor_blink) != (new.cursor_shape, new.cursor_blink) {
+    if unknown || (old.cursor_shape, old.cursor_blink) != (new.cursor_shape, new.cursor_blink) {
         match (new.cursor_shape, new.cursor_blink) {
             (Some(shape), blink) => {
                 let base = match shape {
@@ -177,8 +193,5 @@ fn write_mode_changes(out: &mut Vec<u8>, old: &Modes, new: &Modes) {
                 }
             }
         }
-    }
-    if old.keyboard != new.keyboard {
-        out.extend_from_slice(format!("\x1b[={};1u", new.keyboard).as_bytes());
     }
 }
