@@ -2650,3 +2650,186 @@ fn a_row_moved_while_another_is_pinned_keeps_its_place_once_that_is_unpinned() {
     ms.ok(&["unpin", &d]);
     assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {c}\ntab {d}\ntab {b}\n"));
 }
+
+/// `moonship sidebar`, its messages read as they come: each ends with an
+/// empty line.
+struct Follower {
+    child: Child,
+    messages: std::sync::mpsc::Receiver<String>,
+}
+
+impl Follower {
+    fn next(&self) -> String {
+        self.messages.recv_timeout(Duration::from_secs(5)).expect("no message came")
+    }
+
+    /// Nothing comes for a while.
+    fn silent(&self) {
+        if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(300)) {
+            panic!("a message came: {message:?}");
+        }
+    }
+
+    fn signal(&self, name: &str) {
+        assert!(Command::new("kill").args([name, &self.child.id().to_string()]).status().unwrap().success());
+    }
+}
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Moonship {
+    fn follow(&self) -> Follower {
+        let mut child = self.command(&["sidebar"]).stdout(Stdio::piped()).spawn().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (sender, messages) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut message = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    return;
+                }
+                if line == "\n" {
+                    if sender.send(std::mem::take(&mut message)).is_err() {
+                        return;
+                    }
+                } else {
+                    message.push_str(&line);
+                }
+            }
+        });
+        Follower { child, messages }
+    }
+}
+
+#[test]
+fn the_sidebar_is_followed_as_it_changes() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]0;first\007'; echo ready; read x; printf '\033]0;second\007'; read x; exit 3";
+    let a = ms.open(&["sh", "-c", script]);
+    let b = ms.open(&["sleep", "60"]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"ready"));
+    let sidebar = ms.follow();
+    // First everything: the layout, then each Terminal: its title, its exit
+    // code, its Agent's Status, what it waits for, app and message, and how
+    // many times it came to need the user.
+    assert_eq!(sidebar.next(), format!("tab {a}\ntab {b}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {a}\tfirst\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {b}\t-\t-\t-\t-\t-\t\t0\n"));
+    // Then what changes, and nothing while nothing does: output that
+    // changes nothing the Sidebar shows, or a request that changes nothing.
+    sidebar.silent();
+    ms.ok(&["write", &a, "typed"]);
+    ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.contains("typed")));
+    ms.ok(&["focus", &b]);
+    assert_eq!(sidebar.next(), format!("tab {a}\ntab {b}\nfocus {b}\n"));
+    ms.ok(&["focus", &b]);
+    sidebar.silent();
+    ms.ok(&["join", &b, &a, "right"]);
+    assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\nfocus {b}\n"));
+    ms.ok(&["write", &a, "\r"]);
+    assert_eq!(sidebar.next(), format!("terminal {a}\tsecond\t-\t-\t-\t-\t\t0\n"));
+    ms.ok(&["write", &a, "\r"]);
+    assert_eq!(sidebar.next(), format!("terminal {a}\tsecond\t3\t-\t-\t-\t\t0\n"));
+    let c = ms.open(&["sleep", "60"]);
+    assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\ntab {c}\nfocus {b}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {c}\t-\t-\t-\t-\t-\t\t0\n"));
+    ms.ok(&["close", &c]);
+    assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\nfocus {b}\n"));
+    sidebar.silent();
+}
+
+#[test]
+fn a_follower_that_falls_behind_hears_the_latest_not_everything() {
+    let ms = Moonship::new();
+    // Titles long enough that a few fill what a socket holds.
+    let script = r"echo ready; read x; long=$(printf '%0400d' 0); i=0;
+        while [ $i -lt 3000 ]; do printf '\033]0;%s %d\007' $long $i; i=$((i+1)); done; echo done; read x";
+    let id = ms.open(&["sh", "-c", script]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"ready"));
+    let sidebar = ms.follow();
+    sidebar.next();
+    sidebar.next();
+    sidebar.signal("-STOP");
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"done"));
+    sidebar.signal("-CONT");
+    // What was on its way when it stopped, then the latest.
+    let mut heard = 0;
+    while !sidebar.next().contains(" 2999\t") {
+        heard += 1;
+    }
+    assert!(heard < 60, "{heard} messages before the latest");
+    sidebar.silent();
+}
+
+#[test]
+fn the_sidebar_hears_each_time_an_agent_needs_the_user() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]7501;state=working:app=test-agent:msg=UmVhZGluZyBmaWxlcw\033\\'; read x;
+        printf '\033]7501;state=blocked:kind=permission:app=test-agent\033\\'; read x;
+        printf '\033]7501;state=working:app=test-agent\033\\'; read x;
+        printf '\033]7501;state=done:app=test-agent\033\\'; read x";
+    let id = ms.open(&["sh", "-c", script]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["status"]).starts_with(&format!("{id}\tworking")) {
+        assert!(Instant::now() < deadline, "the Agent never reported");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sidebar = ms.follow();
+    assert_eq!(sidebar.next(), format!("tab {id}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {id}\t-\t-\tworking\t-\ttest-agent\tReading files\t0\n"));
+    ms.ok(&["write", &id, "\r"]);
+    assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {id}\t-\t-\tblocked\tpermission\ttest-agent\t\t1\n"));
+    ms.ok(&["focus", &id]);
+    assert_eq!(sidebar.next(), format!("tab {id}\nfocus {id}\n"));
+    // Back at work, it needs nothing: the Sidebar's rows stay as they are.
+    ms.ok(&["write", &id, "\r"]);
+    assert_eq!(sidebar.next(), format!("terminal {id}\t-\t-\tworking\t-\ttest-agent\t\t1\n"));
+    sidebar.silent();
+    ms.ok(&["write", &id, "\r"]);
+    assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\nfocus {id}\n"));
+    let done = format!("terminal {id}\t-\t-\tdone\t-\ttest-agent\t\t2\n");
+    assert_eq!(sidebar.next(), done);
+    // What was counted stays counted, once: through a crash and a Handoff.
+    ms.crash_core();
+    assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\nfocus {id}\n"));
+    assert_eq!(sidebar.next(), done);
+    ms.ok(&["handoff"]);
+    assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\nfocus {id}\n"));
+    assert_eq!(sidebar.next(), done);
+    sidebar.silent();
+}
+
+#[test]
+fn a_follower_hears_everything_again_from_the_next_version_and_after_a_crash() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sleep", "60"]);
+    let sidebar = ms.follow();
+    let everything = || {
+        assert_eq!(sidebar.next(), format!("tab {a}\n"));
+        assert_eq!(sidebar.next(), format!("terminal {a}\t-\t-\t-\t-\t-\t\t0\n"));
+    };
+    everything();
+    ms.ok(&["handoff"]);
+    everything();
+    let b = ms.open(&["sleep", "60"]);
+    assert_eq!(sidebar.next(), format!("tab {a}\ntab {b}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {b}\t-\t-\t-\t-\t-\t\t0\n"));
+    ms.ok(&["close", &b]);
+    assert_eq!(sidebar.next(), format!("tab {a}\n"));
+    // A crash ends its connection: it follows the Core the Keeper starts next.
+    ms.crash_core();
+    everything();
+    let c = ms.open(&["sleep", "60"]);
+    assert_eq!(sidebar.next(), format!("tab {a}\ntab {c}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {c}\t-\t-\t-\t-\t-\t\t0\n"));
+    sidebar.silent();
+}

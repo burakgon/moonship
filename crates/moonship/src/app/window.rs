@@ -184,23 +184,6 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// How often, and how far apart, a client tries to reach the Core again
-/// once its connection broke: the Keeper starts a new Core at once, and
-/// holds its socket meanwhile, so the first try normally succeeds.
-const RECONNECT_TRIES: u32 = 40;
-const RECONNECT_PAUSE: Duration = Duration::from_millis(50);
-
-/// A new connection to the Core, once one is running again.
-fn reconnect() -> Option<UnixStream> {
-    for _ in 0..RECONNECT_TRIES {
-        if let Ok(Some(stream)) = cli::connect_running() {
-            return Some(stream);
-        }
-        std::thread::sleep(RECONNECT_PAUSE);
-    }
-    None
-}
-
 /// Takes in the screen's changes until the Terminal is gone. When the Core
 /// crashes, attaches to the one the Keeper starts next, which sends the
 /// screen afresh.
@@ -212,7 +195,7 @@ fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
             Ok(n @ 1..) => n,
             _ => {
                 inbox.clear();
-                let attached = reconnect().and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
+                let attached = cli::reconnect().and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
                 match attached {
                     Some(next) => {
                         stream = next;
@@ -273,7 +256,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Request>, live: &Shared,
         let reply = match exchange(&mut stream, &frame) {
             Ok(reply) => reply,
             Err(sent) => {
-                let Some(next) = reconnect() else { return };
+                let Some(next) = cli::reconnect() else { return };
                 stream = next;
                 if sent && matches!(request, Request::Write { .. }) {
                     continue;

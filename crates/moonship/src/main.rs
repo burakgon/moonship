@@ -33,6 +33,7 @@ fn main() -> ExitCode {
         ["resize", id, cols, rows] => resize(id, cols, rows),
         ["status"] => status(),
         ["layout"] => layout(),
+        ["sidebar"] => sidebar(),
         ["join", id, target, side] => join(id, target, side),
         ["tab", id] => tab(id, "0"),
         ["tab", id, at] => tab(id, at),
@@ -82,6 +83,11 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship layout                   where every Terminal sits: a line for each
                                          Sidebar row, tab <id> or split <parts>, then
                                          the Pins, the unseen, the Helpers, the focus
+       moonship sidebar                  what the Sidebar shows, then each change as
+                                         it comes, each followed by an empty line:
+                                         the layout, or one Terminal: terminal <id>,
+                                         title, exit code, status, what it waits for,
+                                         app, message, how many times it needed you
        moonship join <id> <target> left|right|up|down
                                          make the Terminal a Pane beside another
        moonship tab <id> [<position>]    make the Terminal a Tab, at a position of the
@@ -154,11 +160,54 @@ fn status() -> Result<(), String> {
 
 fn layout() -> Result<(), String> {
     match cli::ask(&Request::Layout) {
-        Ok(Reply::Layout { bytes }) => {
-            print!("{}", layout::Layout::decode(&bytes).ok_or("the Core sent a layout this command cannot read")?);
+        Ok(Reply::Sidebar(sidebar)) => {
+            print!("{sidebar}");
             Ok(())
         }
         other => Err(failure(other)),
+    }
+}
+
+/// Prints what the Sidebar shows, then each change as it comes, until the
+/// Core is gone for good: after a crash, follows the Core the Keeper starts
+/// next, which tells everything again.
+fn sidebar() -> Result<(), String> {
+    use std::io::Write;
+    let mut next = Some(cli::connect().map_err(|e| e.to_string())?);
+    let mut out = std::io::stdout().lock();
+    while let Some(mut stream) = next.take() {
+        if wire::send(&mut stream, &Request::Sidebar.encode()).is_ok() {
+            while let Ok(message) = wire::receive(&mut stream, wire::MAX_FRAME) {
+                let text = match Reply::decode(&message) {
+                    Some(Reply::Sidebar(sidebar)) => sidebar.to_string(),
+                    Some(Reply::Facts(facts)) => facts_line(&facts),
+                    Some(Reply::Failed { reason }) => return Err(reason),
+                    // What a newer Core says that this version does not know.
+                    _ => continue,
+                };
+                if writeln!(out, "{text}").and_then(|()| out.flush()).is_err() {
+                    return Ok(()); // whoever read it has gone
+                }
+            }
+        }
+        next = cli::reconnect();
+    }
+    Ok(())
+}
+
+/// A Terminal's Facts as `moonship sidebar` prints them.
+fn facts_line(facts: &wire::Facts) -> String {
+    let dash = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
+    let exit = facts.exited.map_or("-".to_owned(), |status| exit_code(status).to_string());
+    let wire::Facts { id, title, status, kind, app, message, marks, .. } = facts;
+    format!("terminal {id}\t{}\t{exit}\t{}\t{}\t{}\t{message}\t{marks}\n", dash(title), dash(status), dash(kind), dash(app))
+}
+
+/// A wait status as a shell says it: the exit code, or 128 and the signal.
+fn exit_code(status: i32) -> u8 {
+    match status & 0x7f {
+        0 => (status >> 8) as u8,
+        signal => 128 + signal as u8,
     }
 }
 
@@ -281,10 +330,7 @@ fn screen_of(id: &str) -> Result<vt::Screen, String> {
 fn wait(id: &str) -> Result<u8, String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
     match cli::ask_running(&Request::Wait { id }) {
-        Ok(Some(Reply::Exited { status })) => Ok(match status & 0x7f {
-            0 => (status >> 8) as u8,
-            signal => 128 + signal as u8,
-        }),
+        Ok(Some(Reply::Exited { status })) => Ok(exit_code(status)),
         Ok(None) => Err("no Core is running".into()),
         Ok(Some(other)) => Err(failure(Ok(other))),
         Err(e) => Err(failure(Err(e))),

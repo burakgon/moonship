@@ -45,6 +45,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   `tab`, `move`, `pin`, `close`, `focus`). The layout outlives crashes of
   the Core and every Handoff; the Keeper keeps it, and a Core takes what
   it is given as it holds now.
+- **The Sidebar, followed**: `moonship sidebar` tells the layout and each
+  Terminal's title, exit, Status and the times its Agent needed the user,
+  then each change; a follower that falls behind hears the latest, and
+  every follower survives Handoffs and crashes.
 - **The previous version, tested both ways**: one running hands off to
   this one, and this one starts under its Keeper and brings it up to date
   (`cargo test --test e2e -- --ignored previous_version`, which builds the

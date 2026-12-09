@@ -12,18 +12,40 @@ use std::time::{Duration, Instant};
 /// Asks the Core and waits for its reply, starting Moonship if it is not
 /// running.
 pub fn ask(request: &Request) -> io::Result<Reply> {
-    let mut stream = connect(true)?.expect("a started Core accepts connections");
-    exchange(&mut stream, request)
+    exchange(&mut connect()?, request)
+}
+
+/// A connection to the Core, starting Moonship if it is not running.
+pub fn connect() -> io::Result<UnixStream> {
+    Ok(connect_to(true)?.expect("a started Core accepts connections"))
 }
 
 /// A connection to the running Core, if there is one.
 pub fn connect_running() -> io::Result<Option<UnixStream>> {
-    connect(false)
+    connect_to(false)
+}
+
+/// How often, and how far apart, a client tries to reach the Core again
+/// once its connection broke: the Keeper starts a new Core at once, and
+/// holds its socket meanwhile, so the first try normally succeeds.
+const RECONNECT_TRIES: u32 = 40;
+const RECONNECT_PAUSE: Duration = Duration::from_millis(50);
+
+/// A connection to the Core the Keeper starts after the last one crashed,
+/// unless none comes.
+pub fn reconnect() -> Option<UnixStream> {
+    for _ in 0..RECONNECT_TRIES {
+        if let Ok(Some(stream)) = connect_running() {
+            return Some(stream);
+        }
+        std::thread::sleep(RECONNECT_PAUSE);
+    }
+    None
 }
 
 /// Asks the Core only if one is running.
 pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
-    match connect(false)? {
+    match connect_running()? {
         Some(mut stream) => exchange(&mut stream, request).map(Some),
         None => Ok(None),
     }
@@ -35,7 +57,7 @@ fn exchange(stream: &mut UnixStream, request: &Request) -> io::Result<Reply> {
     Reply::decode(&message).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed reply"))
 }
 
-fn connect(start: bool) -> io::Result<Option<UnixStream>> {
+fn connect_to(start: bool) -> io::Result<Option<UnixStream>> {
     let runtime = Runtime::locate();
     match UnixStream::connect(runtime.socket()) {
         Ok(stream) => return Ok(Some(stream)),

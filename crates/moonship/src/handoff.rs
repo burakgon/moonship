@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -174,6 +174,9 @@ pub struct State {
     /// Where every Terminal sits, as `layout::Layout::encode` writes it.
     /// Since version 4.
     pub layout: Vec<u8>,
+    /// The clients following the Sidebar: the new version tells them
+    /// everything again. Since version 5.
+    pub followers: Vec<RawFd>,
 }
 
 #[derive(Debug)]
@@ -238,6 +241,10 @@ impl State {
             w.u32(c.fd as u32).bytes(&c.inbox).bytes(&c.outbox).u64(c.screens);
         }
         w.bytes(&self.layout);
+        w.u32(self.followers.len() as u32);
+        for &fd in &self.followers {
+            w.u32(fd as u32);
+        }
         w.finish()
     }
 
@@ -301,6 +308,12 @@ impl State {
             clients.push(ClientState { fd, inbox, outbox, screens });
         }
         let layout = if version >= 4 { r.bytes()?.to_vec() } else { Vec::new() };
-        Some(State { next_id, listener, keeper, keeper_inbox, keeper_outbox, requester, terminals, clients, layout })
+        let mut followers = Vec::new();
+        if version >= 5 {
+            for _ in 0..r.u32()? {
+                followers.push(r.u32()? as RawFd);
+            }
+        }
+        Some(State { next_id, listener, keeper, keeper_inbox, keeper_outbox, requester, terminals, clients, layout, followers })
     }
 }

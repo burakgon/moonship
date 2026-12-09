@@ -61,8 +61,12 @@ pub struct Layout {
     /// The Status each Agent was last judged in, so that a Status seen
     /// again, as when a rebuilt screen replays its output, marks nothing.
     judged: BTreeMap<u32, vt::Status>,
-    /// The Terminal the user looks at.
+    /// The Terminal the Main area shows.
     focus: Option<u32>,
+    /// How many times each Agent came to need the user: it only rises, so
+    /// that the App sounds every time, however quickly the next follows,
+    /// and never twice for one time, whatever it was told twice.
+    marks: BTreeMap<u32, u64>,
 }
 
 impl Layout {
@@ -181,7 +185,8 @@ impl Layout {
         Ok(())
     }
 
-    /// The user looks at `id`: it leaves the Attention strip.
+    /// The Main area shows `id`, and the user looks at it: it leaves the
+    /// Attention strip.
     pub fn focus(&mut self, id: u32) -> Result<(), String> {
         self.check(id)?;
         self.focus = Some(id);
@@ -200,13 +205,14 @@ impl Layout {
         self.pinned.remove(&id);
         self.unseen.remove(&id);
         self.judged.remove(&id);
+        self.marks.remove(&id);
         self.helpers.remove(&id);
         self.helpers.retain(|_, agent| *agent != id);
     }
 
     /// Judges a Terminal's Status, `None` for a program that is no Agent: a
-    /// change into Blocked, Done or error marks it unseen; any other change
-    /// unmarks it. Returns whether anything changed.
+    /// change into Blocked, Done or error marks it unseen, and counts; any
+    /// other change unmarks it. Returns whether anything changed.
     pub fn judge(&mut self, id: u32, status: Option<vt::Status>) -> bool {
         if self.judged.get(&id).copied() == status {
             return false;
@@ -217,6 +223,7 @@ impl Layout {
         };
         if matches!(status, Some(vt::Status::Blocked | vt::Status::Done | vt::Status::Error)) {
             self.unseen.insert(id);
+            *self.marks.entry(id).or_default() += 1;
         } else {
             self.unseen.remove(&id);
         }
@@ -228,7 +235,7 @@ impl Layout {
     /// are gone leave it.
     pub fn reconcile(&mut self, held: &[u32]) {
         let mut named = self.terminals();
-        named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.focus.as_ref()));
+        named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.marks.keys()).chain(self.focus.as_ref()));
         named.extend(self.helpers.iter().flat_map(|(&h, &a)| [h, a]));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
@@ -237,6 +244,22 @@ impl Layout {
             if !self.contains(id) {
                 self.add(id);
             }
+        }
+    }
+
+    /// How many times an Agent came to need the user.
+    pub fn marks(&self, id: u32) -> u64 {
+        self.marks.get(&id).copied().unwrap_or(0)
+    }
+
+    /// What the Sidebar shows.
+    pub fn sidebar(&self) -> Sidebar {
+        Sidebar {
+            rows: self.shown().into_iter().cloned().collect(),
+            pinned: self.pinned.iter().copied().collect(),
+            unseen: self.unseen.iter().copied().collect(),
+            helpers: self.helpers.iter().map(|(&h, &a)| (h, a)).collect(),
+            focus: self.focus,
         }
     }
 
@@ -301,6 +324,10 @@ impl Layout {
             w.u32(id).u32(status as u32);
         }
         w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
+        w.u32(self.marks.len() as u32);
+        for (&id, &marks) in &self.marks {
+            w.u32(id).u64(marks);
+        }
         w.finish()
     }
 
@@ -309,7 +336,11 @@ impl Layout {
     pub fn decode(bytes: &[u8]) -> Option<Layout> {
         let len = u32::from_le_bytes(*bytes.first_chunk::<4>()?) as usize;
         let mut r = Reader(&bytes[4..]);
-        if len != r.0.len() || r.u8()? != VERSION {
+        if len != r.0.len() {
+            return None;
+        }
+        let version = r.u8()?;
+        if !(1..=VERSION).contains(&version) {
             return None;
         }
         let mut layout = Layout::default();
@@ -334,6 +365,11 @@ impl Layout {
             layout.judged.insert(id, status_from(status)?);
         }
         layout.focus = r.u32()?.checked_sub(1);
+        if version >= 2 {
+            for _ in 0..r.u32()? {
+                layout.marks.insert(r.u32()?, r.u64()?);
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -345,8 +381,8 @@ impl Layout {
 }
 
 /// Bumped whenever the encoding changes. A Core reads the layouts older
-/// versions wrote, and takes any other for none.
-const VERSION: u8 = 1;
+/// versions wrote, and takes any other for none. Version 2 adds the marks.
+const VERSION: u8 = 2;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.
@@ -506,19 +542,75 @@ impl fmt::Display for Node {
     }
 }
 
-/// The layout as `moonship layout` prints it: a line for each Sidebar row,
-/// in its order, `tab <id>` or `split <parts>`; then the Pins, the
-/// Terminals the user has not looked at, each Helper with its Agent, and
-/// the Terminal the user looks at.
-impl fmt::Display for Layout {
+/// What the Sidebar shows, as the Core tells it: the rows in the order it
+/// shows them, the Pins, the Terminals the user has not looked at, each
+/// Helper with its Agent, and the Terminal the Main area shows. Its
+/// encoding only ever grows at its end, and a reader leaves unread what it
+/// does not know, so that an App a Handoff left on an older version still
+/// reads the newer Core.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Sidebar {
+    pub rows: Vec<Node>,
+    pub pinned: Vec<u32>,
+    pub unseen: Vec<u32>,
+    pub helpers: Vec<(u32, u32)>,
+    pub focus: Option<u32>,
+}
+
+impl Sidebar {
+    pub fn write(&self, w: &mut Writer) {
+        w.u32(self.rows.len() as u32);
+        for row in &self.rows {
+            row.encode(w);
+        }
+        for ids in [&self.pinned, &self.unseen] {
+            w.u32(ids.len() as u32);
+            for &id in ids {
+                w.u32(id);
+            }
+        }
+        w.u32(self.helpers.len() as u32);
+        for &(helper, agent) in &self.helpers {
+            w.u32(helper).u32(agent);
+        }
+        w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
+    }
+
+    /// Reads the fields this version knows, and leaves the rest unread.
+    pub fn read(r: &mut Reader) -> Option<Sidebar> {
+        let mut budget = r.0.len();
+        let n = r.u32()?;
+        let rows = (0..n).map(|_| Node::decode(r, 0, &mut budget)).collect::<Option<_>>()?;
+        let mut ids = || -> Option<Vec<u32>> {
+            let n = r.u32()? as usize;
+            if n > r.0.len() / 4 {
+                return None;
+            }
+            (0..n).map(|_| r.u32()).collect()
+        };
+        let (pinned, unseen) = (ids()?, ids()?);
+        let n = r.u32()? as usize;
+        if n > r.0.len() / 8 {
+            return None;
+        }
+        let helpers = (0..n).map(|_| Some((r.u32()?, r.u32()?))).collect::<Option<_>>()?;
+        Some(Sidebar { rows, pinned, unseen, helpers, focus: r.u32()?.checked_sub(1) })
+    }
+}
+
+/// As `moonship layout` prints it: a line for each row, in the order the
+/// Sidebar shows them, `tab <id>` or `split <parts>`; then the Pins, the
+/// Terminals the user has not looked at, each Helper with its Agent, and the
+/// Terminal the Main area shows.
+impl fmt::Display for Sidebar {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        for row in self.shown() {
+        for row in &self.rows {
             match row {
                 Node::Terminal(id) => writeln!(f, "tab {id}")?,
                 split => writeln!(f, "split {split}")?,
             }
         }
-        let list = |ids: &BTreeSet<u32>| ids.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
+        let list = |ids: &[u32]| ids.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         if !self.pinned.is_empty() {
             writeln!(f, "pinned {}", list(&self.pinned))?;
         }

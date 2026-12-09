@@ -1,6 +1,7 @@
 //! What the `moonship` command and the Core say to each other. Every message
 //! travels as one frame: a little-endian `u32` length, then the message.
 
+use crate::layout::Sidebar;
 use std::io::{self, Read, Write};
 
 /// The largest frame a client and the Core accept from each other: the
@@ -53,6 +54,11 @@ pub enum Request {
     Close { id: u32, helpers: bool },
     /// The Main area shows Terminal `id`, and the user looks at it.
     Focus { id: u32 },
+    /// What the Sidebar shows, then each change as it comes: a `Sidebar`,
+    /// then `Facts` for each Terminal, then either again whenever it
+    /// changes. A follower that falls behind hears the latest, not every
+    /// change it missed.
+    Sidebar,
 }
 
 #[derive(Debug, PartialEq)]
@@ -79,8 +85,55 @@ pub enum Reply {
     /// Follows `Attached`: the number the screen's first row has, as the
     /// history counts rows. Viewers that do not know it ignore it.
     Numbered { first: u64 },
-    /// Where every Terminal sits, as `layout::Layout::encode` writes it.
-    Layout { bytes: Vec<u8> },
+    /// What the Sidebar shows. Its fields only ever grow at its end, so
+    /// that a reader on an older version reads what it knows.
+    Sidebar(Sidebar),
+    /// What the Sidebar shows of a Terminal, grown the same way.
+    Facts(Facts),
+}
+
+/// What the Sidebar shows of a Terminal: its title, how its program exited,
+/// what its Agent reports, as words, and how many times the Agent came to
+/// need the user.
+#[derive(Debug, Default, PartialEq)]
+pub struct Facts {
+    pub id: u32,
+    pub title: String,
+    /// The program's wait status, once it has exited.
+    pub exited: Option<i32>,
+    /// idle, working, blocked, done or error; empty for a program that is
+    /// no Agent.
+    pub status: String,
+    /// What a Blocked Agent waits for: permission, question or auth; or empty.
+    pub kind: String,
+    pub app: String,
+    pub message: String,
+    /// It only rises: the App sounds whenever it does.
+    pub marks: u64,
+}
+
+impl Facts {
+    fn write(&self, w: &mut Writer) {
+        w.u32(self.id).str(&self.title);
+        w.u32(u32::from(self.exited.is_some())).u32(self.exited.unwrap_or(0) as u32);
+        w.str(&self.status).str(&self.kind).str(&self.app).str(&self.message).u64(self.marks);
+    }
+
+    /// Reads the fields this version knows, and leaves the rest unread.
+    fn read(r: &mut Reader) -> Option<Facts> {
+        let (id, title) = (r.u32()?, r.str()?);
+        let (exited, status) = (r.u32()? != 0, r.u32()? as i32);
+        Some(Facts {
+            id,
+            title,
+            exited: exited.then_some(status),
+            status: r.str()?,
+            kind: r.str()?,
+            app: r.str()?,
+            message: r.str()?,
+            marks: r.u64()?,
+        })
+    }
 }
 
 /// What an Agent reports, as words, so that an older command reads what a
@@ -118,6 +171,7 @@ impl Request {
             Request::Pin { id, pinned } => w.tag(16).u32(*id).u32(u32::from(*pinned)),
             Request::Close { id, helpers } => w.tag(17).u32(*id).u32(u32::from(*helpers)),
             Request::Focus { id } => w.tag(18).u32(*id),
+            Request::Sidebar => w.tag(19),
         };
         w.finish()
     }
@@ -147,6 +201,7 @@ impl Request {
             16 => Request::Pin { id: r.u32()?, pinned: r.u32()? != 0 },
             17 => Request::Close { id: r.u32()?, helpers: r.u32()? != 0 },
             18 => Request::Focus { id: r.u32()? },
+            19 => Request::Sidebar,
             _ => return None,
         };
         r.end(request)
@@ -176,7 +231,16 @@ impl Reply {
             }
             Reply::Scrollback { top, start, end, bytes } => w.tag(11).u64(*top).u64(*start).u64(*end).bytes(bytes),
             Reply::Numbered { first } => w.tag(12).u64(*first),
-            Reply::Layout { bytes } => w.tag(13).bytes(bytes),
+            Reply::Sidebar(sidebar) => {
+                w.tag(13);
+                sidebar.write(&mut w);
+                &mut w
+            }
+            Reply::Facts(facts) => {
+                w.tag(14);
+                facts.write(&mut w);
+                &mut w
+            }
         };
         w.finish()
     }
@@ -208,7 +272,9 @@ impl Reply {
             }
             11 => Reply::Scrollback { top: r.u64()?, start: r.u64()?, end: r.u64()?, bytes: r.bytes()?.to_vec() },
             12 => Reply::Numbered { first: r.u64()? },
-            13 => Reply::Layout { bytes: r.bytes()?.to_vec() },
+            // What a newer Core adds at their end is left unread.
+            13 => return Sidebar::read(&mut r).map(Reply::Sidebar),
+            14 => return Facts::read(&mut r).map(Reply::Facts),
             _ => return None,
         };
         r.end(reply)

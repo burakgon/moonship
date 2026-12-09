@@ -281,9 +281,11 @@ say the word and it changes.
   the user (Blocked, Done or in error) until the user looks at it, or its
   Status changes to anything else.** Done and error outlive the program's
   exit; Blocked does not, as nothing waits once the program is gone.
-  `moonship focus` looks once; whether the user keeps looking at the
-  Terminal shown, which spares it the strip, comes with the App, which
-  knows when its window is in front.
+  `moonship focus` looks once. Whether the user keeps looking is the
+  App's to know, not the Core's: only the App knows whether its window
+  is in front. While it is, the App does not sound for the Terminal it
+  shows, and looks at it again (`focus`) the moment it comes to need the
+  user, which takes it out of the strip before the strip is drawn.
 - **A change is on its way to the Keeper before the client hears it was
   made**, and the Core waits up to a second for the Keeper to take it:
   a Keeper that has not read for that long is gone. A Keeper that learns
@@ -293,6 +295,25 @@ say the word and it changes.
 - **Moving a row moves it among the rows pinned as it is, or among those
   not pinned**: the user's order, which pinning never changes, keeps every
   other row in its place.
+- **The Sidebar is followed, not polled** (`moonship sidebar`, which the
+  App reads the same way): first everything, then each change as it
+  comes; nothing while nothing changes, not even output that changes
+  nothing shown. A follower that falls behind hears the latest once it
+  catches up, never every change it missed: stopped while one title
+  changed 3,000 times, a follower heard the 19 messages already on their
+  way, then the last title. The Core keeps, for each follower, what it
+  last told it, so it never tells the same twice.
+- **Each Agent counts the times it came to need the user**, and the App
+  sounds when the count rises: a time comes and goes within one
+  message's notice and is still heard, and no time is heard twice. The
+  count is kept with the layout, so no crash or Handoff counts a time
+  again.
+- **What the Sidebar tells only ever grows at its end**: a reader leaves
+  unread what it does not know, and skips messages it does not know, so
+  that an App a Handoff left on an older version still follows the newer
+  Core. After a Handoff the new Core tells its followers everything
+  again; after a crash, the follower follows the Core the Keeper starts
+  next, which does the same.
 - **Under a Keeper older than layouts, the Core keeps the layout to itself
   and refuses to close a Terminal**, saying to run `moonship handoff`,
   which brings the Keeper up to date: that Keeper would ignore the order

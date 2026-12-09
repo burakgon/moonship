@@ -10,7 +10,7 @@ use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Reply, Request};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
@@ -128,6 +128,20 @@ impl Peer {
     }
 }
 
+/// A client following the Sidebar: what it was last told, and what may
+/// have changed since.
+#[derive(Default)]
+struct Follower {
+    /// The Sidebar as it was last told, encoded.
+    sidebar: Option<Vec<u8>>,
+    /// Each Terminal's Facts as they were last told, encoded.
+    facts: HashMap<u32, Vec<u8>>,
+    /// The Sidebar may have changed since.
+    sidebar_due: bool,
+    /// The Terminals whose Facts may have changed since.
+    due: BTreeSet<u32>,
+}
+
 /// What a watched file descriptor belongs to.
 #[derive(Clone, Copy)]
 enum Source {
@@ -156,6 +170,11 @@ struct Core {
     /// Whether the Keeper keeps layouts and closes Terminals: one older
     /// than both does neither, until it hands off.
     keeper_current: bool,
+    followers: HashMap<RawFd, Follower>,
+    /// What may have changed since the followers were last told: the
+    /// layout, and the Facts of these Terminals.
+    layout_changed: bool,
+    changed: BTreeSet<u32>,
 }
 
 impl Core {
@@ -201,8 +220,10 @@ impl Core {
         self.keep_layout();
     }
 
-    /// Hands the layout to the Keeper, which keeps it for the next Core.
+    /// Hands the layout to the Keeper, which keeps it for the next Core:
+    /// every change to it comes here, and so do the followers' news.
     fn keep_layout(&mut self) {
+        self.layout_changed = true;
         if self.keeper_current {
             self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
         }
@@ -236,6 +257,9 @@ impl Core {
             stopping: false,
             layout: Layout::default(),
             keeper_current: true,
+            followers: HashMap::new(),
+            layout_changed: false,
+            changed: BTreeSet::new(),
         };
         // A Keeper that does not read for this long is not coming back.
         core.keeper.stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -247,6 +271,7 @@ impl Core {
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         while !self.stopping {
+            self.publish();
             let n = self.kq.wait(&mut events, None)?;
             for ev in &events[..n] {
                 self.handle(ev)?;
@@ -319,6 +344,7 @@ impl Core {
                 Some(Request::Handoff) => self.begin_handoff(fd),
                 Some(Request::Wait { id }) => self.wait(fd, id),
                 Some(Request::Attach { id }) => self.attach(fd, id),
+                Some(Request::Sidebar) => self.follow(fd),
                 Some(request) => Some(self.respond(fd, request)),
                 None => Some(Reply::Failed { reason: "malformed request".into() }),
             };
@@ -354,7 +380,7 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
-            Request::Layout => Reply::Layout { bytes: self.layout.encode() },
+            Request::Layout => Reply::Sidebar(self.layout.sidebar()),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
                 self.change_layout(|layout| layout.join(id, target, side?))
@@ -411,7 +437,9 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
-            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } => unreachable!("answered by serve_inbox"),
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar => {
+                unreachable!("answered by serve_inbox")
+            }
         }
     }
 
@@ -463,6 +491,7 @@ impl Core {
         let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_DELETE, 0);
         self.sources.remove(&fd);
         self.clients.remove(&fd);
+        self.followers.remove(&fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
         }
@@ -473,6 +502,54 @@ impl Core {
             t.stale.retain(|&w| w != fd);
         }
         self.resume_drained();
+    }
+
+    /// Starts telling a client what the Sidebar shows: everything, once it
+    /// is owed nothing else, then what changes.
+    fn follow(&mut self, client: RawFd) -> Option<Reply> {
+        let due = self.terminals.keys().copied().collect();
+        self.followers.insert(client, Follower { sidebar_due: true, due, ..Follower::default() });
+        None
+    }
+
+    /// Tells every follower owed nothing what changed since it was last
+    /// told, as it is now: one that falls behind hears the latest once it
+    /// has caught up, never every change it missed.
+    fn publish(&mut self) {
+        let layout_changed = std::mem::take(&mut self.layout_changed);
+        let changed = std::mem::take(&mut self.changed);
+        let fds: Vec<RawFd> = self.followers.keys().copied().collect();
+        for fd in fds {
+            let Some(follower) = self.followers.get_mut(&fd) else { continue };
+            follower.sidebar_due |= layout_changed;
+            follower.due.extend(&changed);
+            if !self.clients.get(&fd).is_some_and(|c| c.outbox.is_empty()) {
+                continue;
+            }
+            let mut frames = Vec::new();
+            if std::mem::take(&mut follower.sidebar_due) {
+                let frame = Reply::Sidebar(self.layout.sidebar()).encode();
+                if follower.sidebar.as_ref() != Some(&frame) {
+                    frames.extend_from_slice(&frame);
+                    follower.sidebar = Some(frame);
+                }
+            }
+            for id in std::mem::take(&mut follower.due) {
+                let Some(t) = self.terminals.get(&id) else {
+                    follower.facts.remove(&id);
+                    continue;
+                };
+                let frame = Reply::Facts(facts(id, t, &self.layout)).encode();
+                if follower.facts.get(&id) != Some(&frame) {
+                    frames.extend_from_slice(&frame);
+                    follower.facts.insert(id, frame);
+                }
+            }
+            if let Some(client) = self.clients.get_mut(&fd).filter(|_| !frames.is_empty()) {
+                client.outbox.extend_from_slice(&frames);
+                self.flush(fd);
+            }
+        }
     }
 
     /// Starts showing a Terminal to a viewer: its screen now, then its
@@ -650,9 +727,11 @@ impl Core {
     }
 
     /// Judges the Status of the Agent in a Terminal, if it is one, after
-    /// anything that may have changed it: one that comes to need the user
-    /// waits in the Attention strip.
+    /// anything that may have changed it or anything else the Sidebar shows
+    /// of the Terminal: one that comes to need the user waits in the
+    /// Attention strip.
     fn judge(&mut self, id: u32) {
+        self.changed.insert(id);
         let status = self.terminals.get(&id).and_then(|t| speaking(t.screen.records())).map(|r| r.status);
         if self.layout.judge(id, status) {
             self.keep_layout();
@@ -668,6 +747,8 @@ impl Core {
             self.send(fd, &Reply::Failed { reason: format!("terminal {id} was closed") });
         }
         self.layout.remove(id);
+        // Followers forget it.
+        self.changed.insert(id);
         self.send_keeper(&ToKeeper::Close { id });
     }
 
@@ -733,6 +814,7 @@ impl Core {
             },
         );
         self.next_id += 1;
+        self.changed.insert(id);
         match opener.filter(|&opener| self.terminals.get(&opener).is_some_and(|t| agent(opener, t.screen.records()).is_some())) {
             Some(agent) => self.layout.add_helper(id, agent, |t| self.terminals.get(&t).map(|t| (t.cols, t.rows))),
             None => self.layout.add(id),
@@ -827,6 +909,7 @@ impl Core {
                 .map(|(&fd, c)| ClientState { fd, inbox: c.inbox.clone(), outbox: c.outbox.clone(), screens: c.screens as u64 })
                 .collect(),
             layout: self.layout.encode(),
+            followers: self.followers.keys().copied().collect(),
         }
     }
 
@@ -873,6 +956,9 @@ impl Core {
             core.watch(c.fd, Source::Client)?;
             core.clients.insert(c.fd, peer);
             core.flush(c.fd);
+        }
+        for fd in state.followers {
+            core.follow(fd);
         }
         core.flush_keeper();
         if let Some(requester) = state.requester {
@@ -957,6 +1043,14 @@ fn speaking(records: &[vt::Record]) -> Option<&vt::Record> {
         .rfind(|r| r.status == vt::Status::Blocked)
         .or_else(|| records.iter().find(|r| r.id.is_empty()))
         .or_else(|| records.last())
+}
+
+/// What the Sidebar shows of a Terminal.
+fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
+    let agent = agent(id, t.screen.records());
+    let (status, kind, app, message) = agent.map(|a| (a.status, a.kind, a.app, a.message)).unwrap_or_default();
+    let title = t.screen.title().to_owned();
+    wire::Facts { id, title, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id) }
 }
 
 /// The Status of the Agent in a Terminal with these records, if it is one.
