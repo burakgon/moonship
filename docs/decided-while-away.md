@@ -233,6 +233,13 @@ say the word and it changes.
   each frame.
 - **What is dragged beside a Pane is looked at**, as iTerm2 and VS Code
   do; reordering the Sidebar looks at nothing.
+- **Programs hear when keys go to them, and when they no longer do**
+  (mode 1004), as the window comes to the front or goes to the back, and
+  as keys move between Panes and rows: the App says which Terminal keys go
+  to, and the Core, which knows what each program asked for, tells those
+  that asked. A Terminal not on screen hears it too, the moment it is
+  looked at. A window that never came to the front never had keys: it
+  tells nothing until it does.
 - **Where a dragged Terminal goes**: among the Sidebar's rows, a Tab moves
   and a Pane leaves its Split to be a Tab there, the Split staying where it
   is; over a Pane, it joins it on the side whose edge the pointer is

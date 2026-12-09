@@ -432,9 +432,10 @@ impl Bar {
         self.focus.filter(|&id| self.sidebar.rows.iter().any(|row| row.contains(id))).or(first.first().copied())
     }
 
-    /// Looks at a Terminal: the Main area shows its row.
+    /// Looks at a Terminal: the Main area shows its row, at once.
     pub fn look_at(&mut self, id: u32) {
         self.focus = Some(id);
+        self.lay_out_main();
     }
 
     /// The Terminals the Main area shows, the focused one's row, and where.

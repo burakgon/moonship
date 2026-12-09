@@ -1389,9 +1389,10 @@ fn the_app_pastes_and_reports_focus_as_the_program_asked() {
     let mut app = AppWindow::open(&ms, &id);
     app.frame(&ms);
     assert_eq!(app.ask("paste hi there"), "ok");
-    assert_eq!(app.ask("focus out"), "ok");
+    // The window comes to the front, and goes to the back.
     assert_eq!(app.ask("focus in"), "ok");
-    wait_until_sent(&ms, &id, "^[[200~hi there^[[201~^[[O^[[I");
+    assert_eq!(app.ask("focus out"), "ok");
+    wait_until_sent(&ms, &id, "^[[200~hi there^[[201~^[[I^[[O");
 }
 
 #[test]
@@ -3340,4 +3341,43 @@ fn a_row_dragged_above_the_pinned_rows_goes_first_of_the_others() {
         std::thread::sleep(Duration::from_millis(10));
     }
     app.settles();
+}
+
+#[test]
+fn programs_hear_when_keys_go_to_them_and_when_they_no_longer_do() {
+    let ms = Moonship::new();
+    let program = ["sh", "-c", "printf '\\033[?1004h'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"];
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&program));
+    // A program that did not ask to be told.
+    let d = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    for id in [&a, &b, &c, &d] {
+        ms.wait_for_screen(id, |rows| rows[0] == "ready");
+    }
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["focus", &a]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|described| described.find("pane", &b).is_some() && described.find("row", &d).is_some());
+    // The window comes to the front: the Pane keys go to hears it.
+    assert_eq!(app.ask("focus in"), "ok");
+    wait_until_sent(&ms, &a, "^[[I");
+    // Keys go to the other Pane: the one they left hears that too.
+    app.click_at(described.center("pane", &b));
+    wait_until_sent(&ms, &a, "^[[I^[[O");
+    wait_until_sent(&ms, &b, "^[[I");
+    // Another row: its Terminal hears it, though it was not on screen; a
+    // program that did not ask hears nothing.
+    app.click_at(described.center("row", &d));
+    wait_until_sent(&ms, &b, "^[[I^[[O");
+    app.click_at(described.center("row", &c));
+    wait_until_sent(&ms, &c, "^[[I");
+    assert_eq!(sent(&ms, &d), "", "a program that did not ask is told nothing");
+    // The window goes to the back; then keys go elsewhere, which no
+    // program hears until the window comes to the front again.
+    assert_eq!(app.ask("focus out"), "ok");
+    wait_until_sent(&ms, &c, "^[[I^[[O");
+    ms.ok(&["focus", &a]);
+    app.describe_until(|d| d.find("pane", &a).is_some());
+    assert_eq!(app.ask("focus in"), "ok");
+    wait_until_sent(&ms, &a, "^[[I^[[O^[[I");
+    assert_eq!((sent(&ms, &b), sent(&ms, &c)), ("^[[I^[[O".to_owned(), "^[[I^[[O".to_owned()));
 }

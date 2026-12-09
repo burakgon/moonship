@@ -393,6 +393,16 @@ impl Core {
             Request::Move { id, at } => self.change_layout(|layout| layout.move_to(id, at as usize)),
             Request::Pin { id, pinned } => self.change_layout(|layout| layout.pin(id, pinned)),
             Request::Focus { id } => self.change_layout(|layout| layout.focus(id)),
+            Request::Focused { id, focused } => match self.terminals.get(&id) {
+                Some(t) => {
+                    let told = (!t.ended).then(|| t.screen.modes().focus(focused)).flatten();
+                    if let Some(bytes) = told {
+                        self.send_keeper(&ToKeeper::Input { id, bytes: bytes.to_vec() });
+                    }
+                    Reply::Done
+                }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
             Request::Close { id, .. } if !self.terminals.contains_key(&id) => Reply::Failed { reason: format!("no terminal {id}") },
             Request::Close { .. } if !self.keeper_current => Reply::Failed {
                 reason: "the Keeper is an older version, which cannot close a Terminal: run moonship handoff first".into(),

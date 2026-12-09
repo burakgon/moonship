@@ -58,6 +58,9 @@ pub enum Request {
     /// 2 up, 3 down) `at` millionths of the way across the row or column it
     /// divides.
     Divide { id: u32, side: u32, at: u32 },
+    /// Tell Terminal `id`'s program that keys go to it, or no longer do, if
+    /// it asked to be told (mode 1004).
+    Focused { id: u32, focused: bool },
     /// What the Sidebar shows, then each change as it comes: a `Sidebar`,
     /// then `Facts` for each Terminal, then either again whenever it
     /// changes. A follower that falls behind hears the latest, not every
@@ -181,6 +184,7 @@ impl Request {
             Request::Focus { id } => w.tag(18).u32(*id),
             Request::Sidebar => w.tag(19),
             Request::Divide { id, side, at } => w.tag(20).u32(*id).u32(*side).u32(*at),
+            Request::Focused { id, focused } => w.tag(21).u32(*id).u32(u32::from(*focused)),
         };
         w.finish()
     }
@@ -212,6 +216,7 @@ impl Request {
             18 => Request::Focus { id: r.u32()? },
             19 => Request::Sidebar,
             20 => Request::Divide { id: r.u32()?, side: r.u32()?, at: r.u32()? },
+            21 => Request::Focused { id: r.u32()?, focused: r.u32()? != 0 },
             _ => return None,
         };
         r.end(request)

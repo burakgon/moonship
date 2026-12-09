@@ -99,6 +99,8 @@ fn open(
         requests,
         size: (0, 0),
         pressed: None,
+        key: false,
+        heard: None,
         renderer,
         glyphs,
         theme: Theme::named("dark").ok_or("no dark theme")?,
@@ -220,6 +222,10 @@ struct Viewer {
     /// The window's size, in pixels.
     size: (usize, usize),
     pressed: Option<Pressed>,
+    /// The window is at the front, taking keys; and the Terminal last told
+    /// that keys go to it.
+    key: bool,
+    heard: Option<u32>,
     renderer: Renderer,
     glyphs: Glyphs,
     theme: Theme,
@@ -346,11 +352,8 @@ impl Handler for Viewer {
                 }
             }
             Event::Focus(focused) => {
-                let Some(pane) = self.panes.get(self.focused) else { return };
-                let bytes = lock(&pane.live).screen.modes().focus(focused);
-                if let Some(bytes) = bytes {
-                    pane.send(bytes.to_vec());
-                }
+                self.key = focused;
+                self.tell_focus();
             }
             Event::Paste(text) => {
                 let Some(pane) = self.panes.get(self.focused) else { return };
@@ -445,7 +448,22 @@ impl Viewer {
         self.panes.sort_by_key(|pane| wanted.iter().position(|&id| id == pane.id));
         self.focused = bar.focus().and_then(|id| self.panes.iter().position(|pane| pane.id == id)).unwrap_or(0);
         self.place();
+        self.tell_focus();
         view.request_frame();
+    }
+
+    /// Tells the programs that keys go to them, or no longer do, as the
+    /// window comes to the front or goes to the back, or keys go to another
+    /// Pane; the Core tells those that asked.
+    fn tell_focus(&mut self) {
+        let now = self.panes.get(self.focused).map(|pane| pane.id).filter(|_| self.key);
+        if now == self.heard {
+            return;
+        }
+        for (id, focused) in self.heard.map(|id| (id, false)).into_iter().chain(now.map(|id| (id, true))) {
+            let _ = self.requests.send((Request::Focused { id, focused }, None));
+        }
+        self.heard = now;
     }
 
     /// Puts each Pane where it goes, fitting its Terminal to it.
