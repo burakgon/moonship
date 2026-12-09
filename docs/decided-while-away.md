@@ -233,6 +233,18 @@ say the word and it changes.
   each frame.
 - **What is dragged beside a Pane is looked at**, as iTerm2 and VS Code
   do; reordering the Sidebar looks at nothing.
+- **Atlases send the GPU only the rows glyphs were put in**: a new label
+  sent the whole atlas, up to 16 MB at its largest; now it sends the rows
+  it is drawn in, a few kilobytes. A texture made new (the atlas grew, or
+  was emptied) gets every row, since a new texture holds nothing defined.
+- **Nothing on screen animates for ever by drawing frames.** Measured on
+  this Mac: the moment any process has the GPU draw, even a 256-pixel
+  clear, the graphics driver holds about 175 MB for it (130 MB for a
+  compute pass), and frees it about a second after the GPU goes idle. The
+  App at rest is 46 MB; while drawing, 220 MB. So the cursor does not
+  blink, and the breathing dot of a working Agent, when it comes, will be
+  a Core Animation layer that the window server animates, the App drawing
+  nothing for it.
 - **The pointer shows what it is over**: a resize pointer over a divider
   (macOS 15's column and row resize pointers), and while one is dragged;
   a text pointer over a Terminal's text, unless its program takes the

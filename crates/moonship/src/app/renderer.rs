@@ -99,6 +99,8 @@ pub struct Renderer {
     next: usize,
     /// The times the atlases had been emptied when the textures were made.
     emptied: u64,
+    /// Bytes of the atlases sent to their textures.
+    uploaded: u64,
 }
 
 impl Renderer {
@@ -112,7 +114,12 @@ impl Renderer {
         for _ in 0..IN_FLIGHT {
             slots.push(Slot { colors: device.buffer(64 << 10)?, quads: device.buffer(256 << 10)?, frame: None });
         }
-        Ok(Renderer { device, backgrounds, ink, mono, color, slots, next: 0, emptied: 0 })
+        Ok(Renderer { device, backgrounds, ink, mono, color, slots, next: 0, emptied: 0, uploaded: 0 })
+    }
+
+    /// Bytes of the atlases sent to the GPU so far.
+    pub fn uploaded(&self) -> u64 {
+        self.uploaded
     }
 
     pub fn device(&self) -> &Device {
@@ -154,8 +161,8 @@ impl Renderer {
         // yet drawn, find others: they go to new textures, and those frames
         // keep the old.
         let fresh = std::mem::replace(&mut self.emptied, glyphs.emptied) != glyphs.emptied;
-        upload(&self.device, &mut self.mono, &mut glyphs.mono, PixelFormat::R8, fresh)?;
-        upload(&self.device, &mut self.color, &mut glyphs.color, PixelFormat::Bgra8, fresh)?;
+        self.uploaded += upload(&self.device, &mut self.mono, &mut glyphs.mono, PixelFormat::R8, fresh)?;
+        self.uploaded += upload(&self.device, &mut self.color, &mut glyphs.color, PixelFormat::Bgra8, fresh)?;
         let index = self.next;
         self.next = (self.next + 1) % IN_FLIGHT;
         let slot = &mut self.slots[index];
@@ -357,15 +364,20 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     std::array::from_fn(|i| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t).round() as u8)
 }
 
-/// Brings the GPU's copy of an atlas up to date.
-fn upload(device: &Device, texture: &mut Texture, atlas: &mut Atlas, format: PixelFormat, fresh: bool) -> Result<(), String> {
-    if !atlas.changed {
-        return Ok(());
-    }
-    if fresh || texture.width != atlas.size {
+/// Brings the GPU's copy of an atlas up to date: a texture that has the
+/// atlas's other rows gets the rows glyphs were put in, a new one every
+/// row. Returns the bytes sent.
+fn upload(device: &Device, texture: &mut Texture, atlas: &mut Atlas, format: PixelFormat, fresh: bool) -> Result<u64, String> {
+    let Some(rows) = atlas.changed.clone() else { return Ok(0) };
+    let rows = if fresh || texture.width != atlas.size {
         *texture = device.texture(format, atlas.size, atlas.size, false)?;
-    }
-    texture.write(0, 0, atlas.size, atlas.size, &atlas.pixels);
-    atlas.changed = false;
-    Ok(())
+        0..atlas.size
+    } else {
+        rows
+    };
+    let row_bytes = atlas.size * atlas.bytes;
+    let pixels = &atlas.pixels[rows.start * row_bytes..rows.end * row_bytes];
+    texture.write(0, rows.start, atlas.size, rows.len(), pixels);
+    atlas.changed = None;
+    Ok(pixels.len() as u64)
 }

@@ -654,7 +654,7 @@ impl Viewer {
                 let micros = |times: &[Duration]| times.iter().map(|t| t.as_micros().to_string()).collect::<Vec<_>>().join(",");
                 let first = self.stats.first.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
                 let reads = pane::READS.load(std::sync::atomic::Ordering::Relaxed);
-                reply_text(&format!("{first} {} {} {reads}", micros(&self.stats.drawing), micros(&self.stats.echoes)));
+                reply_text(&format!("{first} {} {} {reads} {}", micros(&self.stats.drawing), micros(&self.stats.echoes), self.renderer.uploaded()));
             }
             ["layout", layout] => {
                 view.pretend_layout(layout);

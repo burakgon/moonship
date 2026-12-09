@@ -3410,3 +3410,49 @@ fn the_pointer_shows_what_it_is_over() {
     assert_eq!(pointer(&mut app), "resize-across", "while a divider is dragged");
     app.let_go(to);
 }
+
+#[test]
+fn a_new_label_sends_the_gpu_only_the_rows_it_is_drawn_in() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]7501;state=working:app=test-agent:msg=UmVhZGluZyBmaWxlcw\033\\'; read x;
+        printf '\033]7501;state=working:msg=V3JpdGluZyB0ZXN0cw\033\\'; read x";
+    let agent = ms.open(&["sh", "-c", script]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("row", &agent).is_some());
+    app.settles();
+    let uploaded = |app: &mut AppWindow| -> u64 {
+        let stats = app.ask("stats");
+        stats.split(' ').nth(5).and_then(|word| word.parse().ok()).unwrap_or_else(|| panic!("no bytes uploaded in {stats}"))
+    };
+    let (before, frames) = (uploaded(&mut app), app.frames());
+    ms.ok(&["write", &agent, "\r"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.frames() == frames {
+        assert!(Instant::now() < deadline, "the new message is never drawn");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.settles();
+    let sent = uploaded(&mut app) - before;
+    // The smallest atlas is 512 pixels square, a byte each; a label a few
+    // dozen pixels tall is a small part of it.
+    assert!(sent > 0, "the new label is sent");
+    assert!(sent < 512 * 512 / 4, "{sent} bytes sent for one label");
+}
+
+#[test]
+fn text_drawn_before_the_glyphs_outgrow_their_atlas_still_shows_after() {
+    let ms = Moonship::new();
+    // Then, on a key, more different characters than the smallest atlas
+    // holds: 600 ideographs, each two cells wide.
+    let ideographs: String = (0x4e00..0x4e00 + 600).filter_map(char::from_u32).collect();
+    let script = r#"printf '\033[?25lThe quick brown fox'; read x; printf '%s' "$1"; read x"#;
+    let id = ms.open(&["sh", "-c", script, "sh", &ideographs]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "The quick brown fox");
+    let cell = Picture::render(&ms, &id, 80, 24).cell;
+    let mut app = AppWindow::open_app(&ms);
+    let pane = app.describe_until(|d| d.find("pane", &id).is_some()).find("pane", &id).unwrap();
+    app.shows_as_rendered(&ms, &id, pane, cell);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains('\u{4e00}')));
+    app.shows_as_rendered(&ms, &id, pane, cell);
+}

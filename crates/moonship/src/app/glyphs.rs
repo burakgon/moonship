@@ -33,8 +33,9 @@ pub struct Atlas {
     pub bytes: usize,
     pub pixels: Vec<u8>,
     shelves: Vec<Shelf>,
-    /// Changed since the GPU's copy was made.
-    pub changed: bool,
+    /// The rows glyphs were put in since the GPU's copy was brought up to
+    /// date; None when none was.
+    pub changed: Option<std::ops::Range<usize>>,
 }
 
 #[derive(Debug)]
@@ -46,7 +47,7 @@ struct Shelf {
 
 impl Atlas {
     fn new(size: usize, largest: usize, bytes: usize) -> Atlas {
-        Atlas { size, sizes: (size, largest), bytes, pixels: vec![0; size * size * bytes], shelves: Vec::new(), changed: true }
+        Atlas { size, sizes: (size, largest), bytes, pixels: vec![0; size * size * bytes], shelves: Vec::new(), changed: None }
     }
 
     /// Finds room for a bitmap, growing the atlas when it is full; None if
@@ -83,7 +84,7 @@ impl Atlas {
         for row in 0..old {
             pixels[row * size * self.bytes..][..old * self.bytes].copy_from_slice(&self.pixels[row * old * self.bytes..][..old * self.bytes]);
         }
-        (self.size, self.pixels, self.changed) = (size, pixels, true);
+        (self.size, self.pixels) = (size, pixels);
     }
 
     fn put(&mut self, x: usize, y: usize, width: usize, data: &[u8]) {
@@ -91,7 +92,8 @@ impl Atlas {
         for (row, line) in data.chunks(row_bytes).enumerate() {
             self.pixels[((y + row) * self.size + x) * self.bytes..][..row_bytes].copy_from_slice(line);
         }
-        self.changed = true;
+        let end = y + data.len() / row_bytes.max(1);
+        self.changed = Some(self.changed.take().map_or(y..end, |rows| rows.start.min(y)..rows.end.max(end)));
     }
 }
 
