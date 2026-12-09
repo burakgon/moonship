@@ -62,7 +62,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let cell = Glyphs::new(Font::monospaced(FONT_SIZE)?, SCALE).cell;
     let size = (f64::from(cols) * cell.0 as f64 / SCALE, f64::from(rows) * cell.1 as f64 / SCALE);
     let reading = live.clone();
-    let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale).reading(&stream)];
+    let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
     let (window, app, waker, controls) = open(control, size, false, writer, None, panes)?;
     let reader = waker.clone();
     std::thread::spawn(move || pane::read(stream, id, &reading, &reader));
@@ -171,11 +171,16 @@ fn read_controls(controls: &Controls, waker: &Waker) {
 
 /// What a press of the mouse went to: its drags and its release go there
 /// too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Pressed {
-    Row,
+    /// The Sidebar, at a Terminal's row or not, where it was pressed; a drag
+    /// once the pointer has gone far enough from there.
+    Row { id: Option<u32>, at: (f64, f64), dragged: bool },
     Pane(usize),
 }
+
+/// How far the pointer goes, in points, before a press is a drag.
+const DRAG: f64 = 4.0;
 
 struct Viewer {
     /// The Terminals shown, in the order they are drawn.
@@ -257,14 +262,19 @@ impl Handler for Viewer {
                     self.pressed = None;
                 }
                 match target {
-                    Some(Pressed::Row) => {
-                        let row = self.bar.as_ref().and_then(|bar| bar.hit(mouse.x, mouse.y));
-                        if mouse.kind == MouseKind::Down
-                            && let Some(id) = row
-                        {
-                            self.look_at(view, id);
+                    // A row is looked at when it is let go of where it was
+                    // pressed: pressed and dragged, it is moved.
+                    Some(Pressed::Row { id, at, dragged }) => match mouse.kind {
+                        MouseKind::Dragged if !dragged && (mouse.x - at.0).hypot(mouse.y - at.1) >= DRAG * self.glyphs.scale => {
+                            self.pressed = Some(Pressed::Row { id, at, dragged: true });
                         }
-                    }
+                        MouseKind::Up if !dragged => {
+                            if let Some(id) = id {
+                                self.look_at(view, id);
+                            }
+                        }
+                        _ => {}
+                    },
                     Some(Pressed::Pane(i)) => {
                         // A press on a Pane looks at it, and goes to it too.
                         if mouse.kind == MouseKind::Down
@@ -341,7 +351,7 @@ impl Viewer {
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
-            Some(bar) if bar.owns(x) => Some(Pressed::Row),
+            Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false }),
             Some(_) => self
                 .panes
                 .iter()
@@ -374,7 +384,7 @@ impl Viewer {
             }
             match pane::attach(id) {
                 Ok((stream, live)) => {
-                    let pane = Pane::new(id, live.clone(), self.requests.clone(), self.glyphs.cell, self.glyphs.scale).reading(&stream);
+                    let pane = Pane::new(id, live.clone(), self.requests.clone(), self.glyphs.cell, self.glyphs.scale);
                     let waker = view.waker();
                     std::thread::spawn(move || pane::read(stream, id, &live, &waker));
                     self.panes.push(pane);
@@ -547,17 +557,27 @@ impl Viewer {
             ["commit", ..] => reply(view.commit(line.split_once(' ').map_or("", |(_, text)| text))),
             ["key", kind, code, held, characters, base, shifted] => reply(key_control(view, kind, code, held, [characters, base, shifted])),
             // When the first frame was committed, in nanoseconds since 1970;
-            // then the time each frame took and each echo, in microseconds.
+            // then the time each frame took and each echo, in microseconds;
+            // then the times the Panes' threads took in what the Core sent.
             ["stats"] => {
                 let micros = |times: &[Duration]| times.iter().map(|t| t.as_micros().to_string()).collect::<Vec<_>>().join(",");
                 let first = self.stats.first.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
-                reply_text(&format!("{first} {} {}", micros(&self.stats.drawing), micros(&self.stats.echoes)));
+                let reads = pane::READS.load(std::sync::atomic::Ordering::Relaxed);
+                reply_text(&format!("{first} {} {} {reads}", micros(&self.stats.drawing), micros(&self.stats.echoes)));
             }
             ["layout", layout] => {
                 view.pretend_layout(layout);
                 reply(Ok(()));
             }
             ["describe"] => reply_text(&self.describe()),
+            ["theme", name] => match Theme::named(name) {
+                Some(theme) => {
+                    self.theme = theme;
+                    view.request_frame();
+                    reply(Ok(()));
+                }
+                None => reply(Err(format!("no theme {name}: light, dark or oled"))),
+            },
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }

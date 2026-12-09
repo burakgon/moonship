@@ -14,6 +14,10 @@ use super::renderer;
 use crate::cli;
 use crate::wire::{self, Reply, Request};
 
+/// The times the Panes' threads took in what the Core sent, for the control
+/// channel's `stats`.
+pub static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// How long a program drawing a synchronized frame keeps the screen as it
 /// was before it is drawn anyway.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
@@ -31,6 +35,9 @@ pub struct Live {
     pub done: bool,
     /// The window no longer shows it: its thread stops.
     detached: bool,
+    /// The stream its thread reads now, to end when it is no longer shown:
+    /// the thread puts each new one here when it attaches again.
+    stream: Option<UnixStream>,
     /// The number the screen's first row had when the Core sent it: the
     /// history counts rows from there.
     first: u64,
@@ -125,8 +132,6 @@ pub struct Pane {
     /// room it has there.
     pub at: (usize, usize),
     pub room: (usize, usize),
-    /// The stream its thread reads, to stop it when it is no longer shown.
-    stream: Option<UnixStream>,
     /// A cell's size in pixels, and pixels to a point.
     cell: (usize, usize),
     scale: f64,
@@ -155,7 +160,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, detached: false, first: 0, viewport: None };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None };
     Ok((stream, Arc::new(Mutex::new(live))))
 }
 
@@ -176,6 +181,12 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                 let attached = cli::reconnect().and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
                 match attached {
                     Some(next) => {
+                        let mut shared = lock(live);
+                        if shared.detached {
+                            return;
+                        }
+                        shared.stream = next.try_clone().ok();
+                        drop(shared);
                         stream = next;
                         continue;
                     }
@@ -184,6 +195,7 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
             }
         };
         inbox.extend_from_slice(&buf[..n]);
+        READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut live = lock(live);
         loop {
             let frame = match wire::take_frame(&mut inbox, wire::MAX_FRAME) {
@@ -239,7 +251,6 @@ impl Pane {
             requests,
             at: (0, 0),
             room: (0, 0),
-            stream: None,
             cell,
             scale,
             synchronized: None,
@@ -249,13 +260,6 @@ impl Pane {
             back: None,
             wanted: None,
         }
-    }
-
-    /// Shows the Terminal whose changes come on `stream`, read by a thread
-    /// of its own, until the Pane is dropped.
-    pub fn reading(mut self, stream: &UnixStream) -> Pane {
-        self.stream = stream.try_clone().ok();
-        self
     }
 
     /// Takes in what its threads brought, showing history that came; then
@@ -483,8 +487,9 @@ impl Pane {
 impl Drop for Pane {
     /// Stops the thread that reads its changes: it is shown no more.
     fn drop(&mut self) {
-        if let Some(stream) = &self.stream {
-            lock(&self.live).detached = true;
+        let mut live = lock(&self.live);
+        live.detached = true;
+        if let Some(stream) = live.stream.take() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
     }

@@ -3058,3 +3058,33 @@ fn a_terminal_not_on_screen_costs_the_app_nothing() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(frames(&mut app), before, "the App drew frames for a Terminal it does not show");
 }
+
+#[test]
+fn a_terminal_that_leaves_the_screen_costs_the_app_nothing_even_after_a_crash() {
+    let ms = Moonship::new();
+    let busy = ms.open(&["sh", "-c", "while :; do echo busy; sleep 0.01; done"]);
+    let idle = ms.open(&["sh", "-c", "exec cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let reads = |app: &mut AppWindow| -> u64 { app.ask("stats").split(' ').nth(4).unwrap().parse().unwrap() };
+    let rising = |app: &mut AppWindow| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let start = reads(app);
+        while reads(app) == start {
+            assert!(Instant::now() < deadline, "the busy Terminal's output never came");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    app.describe_until(|d| d.find("pane", &busy).is_some());
+    rising(&mut app);
+    // The App attaches again to the Core the Keeper starts next.
+    ms.crash_core();
+    rising(&mut app);
+    // Then the busy Terminal leaves the screen.
+    let row = app.describe().center("row", &idle);
+    app.click_at(row);
+    app.describe_until(|d| d.find("pane", &idle).is_some() && d.find("pane", &busy).is_none());
+    std::thread::sleep(Duration::from_millis(200));
+    let before = reads(&mut app);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(reads(&mut app), before, "the App still takes in the output of a Terminal it does not show");
+}
