@@ -67,6 +67,9 @@ pub struct Layout {
     /// that the App sounds every time, however quickly the next follows,
     /// and never twice for one time, whatever it was told twice.
     marks: BTreeMap<u32, u64>,
+    /// The program each Terminal was opened to run, which names it in the
+    /// Sidebar until its program gives it a title.
+    programs: BTreeMap<u32, String>,
 }
 
 impl Layout {
@@ -206,6 +209,7 @@ impl Layout {
         self.unseen.remove(&id);
         self.judged.remove(&id);
         self.marks.remove(&id);
+        self.programs.remove(&id);
         self.helpers.remove(&id);
         self.helpers.retain(|_, agent| *agent != id);
     }
@@ -235,7 +239,7 @@ impl Layout {
     /// are gone leave it.
     pub fn reconcile(&mut self, held: &[u32]) {
         let mut named = self.terminals();
-        named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.marks.keys()).chain(self.focus.as_ref()));
+        named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.marks.keys()).chain(self.programs.keys()).chain(self.focus.as_ref()));
         named.extend(self.helpers.iter().flat_map(|(&h, &a)| [h, a]));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
@@ -250,6 +254,15 @@ impl Layout {
     /// How many times an Agent came to need the user.
     pub fn marks(&self, id: u32) -> u64 {
         self.marks.get(&id).copied().unwrap_or(0)
+    }
+
+    pub fn set_program(&mut self, id: u32, program: String) {
+        self.programs.insert(id, program);
+    }
+
+    /// The program a Terminal was opened to run; empty if not known.
+    pub fn program(&self, id: u32) -> &str {
+        self.programs.get(&id).map_or("", String::as_str)
     }
 
     /// What the Sidebar shows.
@@ -328,6 +341,10 @@ impl Layout {
         for (&id, &marks) in &self.marks {
             w.u32(id).u64(marks);
         }
+        w.u32(self.programs.len() as u32);
+        for (&id, program) in &self.programs {
+            w.u32(id).str(program);
+        }
         w.finish()
     }
 
@@ -370,6 +387,11 @@ impl Layout {
                 layout.marks.insert(r.u32()?, r.u64()?);
             }
         }
+        if version >= 3 {
+            for _ in 0..r.u32()? {
+                layout.programs.insert(r.u32()?, r.str()?);
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -381,8 +403,9 @@ impl Layout {
 }
 
 /// Bumped whenever the encoding changes. A Core reads the layouts older
-/// versions wrote, and takes any other for none. Version 2 adds the marks.
-const VERSION: u8 = 2;
+/// versions wrote, and takes any other for none. Version 2 adds the marks,
+/// 3 the programs.
+const VERSION: u8 = 3;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.

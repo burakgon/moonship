@@ -815,6 +815,8 @@ impl Core {
         );
         self.next_id += 1;
         self.changed.insert(id);
+        let program = argv.first().and_then(|name| Path::new(name).file_name());
+        self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
         match opener.filter(|&opener| self.terminals.get(&opener).is_some_and(|t| agent(opener, t.screen.records()).is_some())) {
             Some(agent) => self.layout.add_helper(id, agent, |t| self.terminals.get(&t).map(|t| (t.cols, t.rows))),
             None => self.layout.add(id),
@@ -1049,8 +1051,8 @@ fn speaking(records: &[vt::Record]) -> Option<&vt::Record> {
 fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let agent = agent(id, t.screen.records());
     let (status, kind, app, message) = agent.map(|a| (a.status, a.kind, a.app, a.message)).unwrap_or_default();
-    let title = t.screen.title().to_owned();
-    wire::Facts { id, title, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id) }
+    let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
+    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id) }
 }
 
 /// The Status of the Agent in a Terminal with these records, if it is one.

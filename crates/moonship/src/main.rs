@@ -86,8 +86,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship sidebar                  what the Sidebar shows, then each change as
                                          it comes, each followed by an empty line:
                                          the layout, or one Terminal: terminal <id>,
-                                         title, exit code, status, what it waits for,
-                                         app, message, how many times it needed you
+                                         title, program, exit code, status, what it
+                                         waits for, app, message, how many times it
+                                         needed you
        moonship join <id> <target> left|right|up|down
                                          make the Terminal a Pane beside another
        moonship tab <id> [<position>]    make the Terminal a Tab, at a position of the
@@ -199,8 +200,10 @@ fn sidebar() -> Result<(), String> {
 fn facts_line(facts: &wire::Facts) -> String {
     let dash = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
     let exit = facts.exited.map_or("-".to_owned(), |status| exit_code(status).to_string());
-    let wire::Facts { id, title, status, kind, app, message, marks, .. } = facts;
-    format!("terminal {id}\t{}\t{exit}\t{}\t{}\t{}\t{message}\t{marks}\n", dash(title), dash(status), dash(kind), dash(app))
+    let wire::Facts { id, title, program, status, kind, app, message, marks, .. } = facts;
+    let words = [title, program].map(|s| dash(s));
+    let [title, program] = &words;
+    format!("terminal {id}\t{title}\t{program}\t{exit}\t{}\t{}\t{}\t{message}\t{marks}\n", dash(status), dash(kind), dash(app))
 }
 
 /// A wait status as a shell says it: the exit code, or 128 and the signal.

@@ -92,13 +92,16 @@ pub enum Reply {
     Facts(Facts),
 }
 
-/// What the Sidebar shows of a Terminal: its title, how its program exited,
-/// what its Agent reports, as words, and how many times the Agent came to
-/// need the user.
+/// What the Sidebar shows of a Terminal: its title, the program it was
+/// opened to run, how that exited, what its Agent reports, as words, and how
+/// many times the Agent came to need the user.
 #[derive(Debug, Default, PartialEq)]
 pub struct Facts {
     pub id: u32,
     pub title: String,
+    /// Names the Terminal until its program gives it a title; empty if not
+    /// known.
+    pub program: String,
     /// The program's wait status, once it has exited.
     pub exited: Option<i32>,
     /// idle, working, blocked, done or error; empty for a program that is
@@ -114,18 +117,19 @@ pub struct Facts {
 
 impl Facts {
     fn write(&self, w: &mut Writer) {
-        w.u32(self.id).str(&self.title);
+        w.u32(self.id).str(&self.title).str(&self.program);
         w.u32(u32::from(self.exited.is_some())).u32(self.exited.unwrap_or(0) as u32);
         w.str(&self.status).str(&self.kind).str(&self.app).str(&self.message).u64(self.marks);
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
     fn read(r: &mut Reader) -> Option<Facts> {
-        let (id, title) = (r.u32()?, r.str()?);
+        let (id, title, program) = (r.u32()?, r.str()?, r.str()?);
         let (exited, status) = (r.u32()? != 0, r.u32()? as i32);
         Some(Facts {
             id,
             title,
+            program,
             exited: exited.then_some(status),
             status: r.str()?,
             kind: r.str()?,

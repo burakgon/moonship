@@ -283,9 +283,10 @@ say the word and it changes.
   exit; Blocked does not, as nothing waits once the program is gone.
   `moonship focus` looks once. Whether the user keeps looking is the
   App's to know, not the Core's: only the App knows whether its window
-  is in front. While it is, the App does not sound for the Terminal it
-  shows, and looks at it again (`focus`) the moment it comes to need the
-  user, which takes it out of the strip before the strip is drawn.
+  is in front. While it is, the Terminal the App shows is in neither the
+  strip, the Dock badge nor any sound, by the App's own reckoning; the
+  App tells the Core (`focus`) only so that this is kept, and again
+  whenever its window comes to the front.
 - **A change is on its way to the Keeper before the client hears it was
   made**, and the Core waits up to a second for the Keeper to take it:
   a Keeper that has not read for that long is gone. A Keeper that learns

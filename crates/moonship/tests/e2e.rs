@@ -2716,12 +2716,13 @@ fn the_sidebar_is_followed_as_it_changes() {
     let b = ms.open(&["sleep", "60"]);
     ms.wait_for_screen(&a, |rows| rows.contains(&"ready"));
     let sidebar = ms.follow();
-    // First everything: the layout, then each Terminal: its title, its exit
-    // code, its Agent's Status, what it waits for, app and message, and how
-    // many times it came to need the user.
+    // First everything: the layout, then each Terminal: its title, the
+    // program it was opened to run, its exit code, its Agent's Status, what
+    // it waits for, app and message, and how many times it came to need the
+    // user.
     assert_eq!(sidebar.next(), format!("tab {a}\ntab {b}\n"));
-    assert_eq!(sidebar.next(), format!("terminal {a}\tfirst\t-\t-\t-\t-\t\t0\n"));
-    assert_eq!(sidebar.next(), format!("terminal {b}\t-\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {a}\tfirst\tsh\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {b}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
     // Then what changes, and nothing while nothing does: output that
     // changes nothing the Sidebar shows, or a request that changes nothing.
     sidebar.silent();
@@ -2734,12 +2735,12 @@ fn the_sidebar_is_followed_as_it_changes() {
     ms.ok(&["join", &b, &a, "right"]);
     assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\nfocus {b}\n"));
     ms.ok(&["write", &a, "\r"]);
-    assert_eq!(sidebar.next(), format!("terminal {a}\tsecond\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {a}\tsecond\tsh\t-\t-\t-\t-\t\t0\n"));
     ms.ok(&["write", &a, "\r"]);
-    assert_eq!(sidebar.next(), format!("terminal {a}\tsecond\t3\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {a}\tsecond\tsh\t3\t-\t-\t-\t\t0\n"));
     let c = ms.open(&["sleep", "60"]);
     assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\ntab {c}\nfocus {b}\n"));
-    assert_eq!(sidebar.next(), format!("terminal {c}\t-\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {c}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
     ms.ok(&["close", &c]);
     assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\nfocus {b}\n"));
     sidebar.silent();
@@ -2784,19 +2785,19 @@ fn the_sidebar_hears_each_time_an_agent_needs_the_user() {
     }
     let sidebar = ms.follow();
     assert_eq!(sidebar.next(), format!("tab {id}\n"));
-    assert_eq!(sidebar.next(), format!("terminal {id}\t-\t-\tworking\t-\ttest-agent\tReading files\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {id}\t-\tsh\t-\tworking\t-\ttest-agent\tReading files\t0\n"));
     ms.ok(&["write", &id, "\r"]);
     assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\n"));
-    assert_eq!(sidebar.next(), format!("terminal {id}\t-\t-\tblocked\tpermission\ttest-agent\t\t1\n"));
+    assert_eq!(sidebar.next(), format!("terminal {id}\t-\tsh\t-\tblocked\tpermission\ttest-agent\t\t1\n"));
     ms.ok(&["focus", &id]);
     assert_eq!(sidebar.next(), format!("tab {id}\nfocus {id}\n"));
     // Back at work, it needs nothing: the Sidebar's rows stay as they are.
     ms.ok(&["write", &id, "\r"]);
-    assert_eq!(sidebar.next(), format!("terminal {id}\t-\t-\tworking\t-\ttest-agent\t\t1\n"));
+    assert_eq!(sidebar.next(), format!("terminal {id}\t-\tsh\t-\tworking\t-\ttest-agent\t\t1\n"));
     sidebar.silent();
     ms.ok(&["write", &id, "\r"]);
     assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\nfocus {id}\n"));
-    let done = format!("terminal {id}\t-\t-\tdone\t-\ttest-agent\t\t2\n");
+    let done = format!("terminal {id}\t-\tsh\t-\tdone\t-\ttest-agent\t\t2\n");
     assert_eq!(sidebar.next(), done);
     // What was counted stays counted, once: through a crash and a Handoff.
     ms.crash_core();
@@ -2815,14 +2816,14 @@ fn a_follower_hears_everything_again_from_the_next_version_and_after_a_crash() {
     let sidebar = ms.follow();
     let everything = || {
         assert_eq!(sidebar.next(), format!("tab {a}\n"));
-        assert_eq!(sidebar.next(), format!("terminal {a}\t-\t-\t-\t-\t-\t\t0\n"));
+        assert_eq!(sidebar.next(), format!("terminal {a}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
     };
     everything();
     ms.ok(&["handoff"]);
     everything();
     let b = ms.open(&["sleep", "60"]);
     assert_eq!(sidebar.next(), format!("tab {a}\ntab {b}\n"));
-    assert_eq!(sidebar.next(), format!("terminal {b}\t-\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {b}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
     ms.ok(&["close", &b]);
     assert_eq!(sidebar.next(), format!("tab {a}\n"));
     // A crash ends its connection: it follows the Core the Keeper starts next.
@@ -2830,6 +2831,6 @@ fn a_follower_hears_everything_again_from_the_next_version_and_after_a_crash() {
     everything();
     let c = ms.open(&["sleep", "60"]);
     assert_eq!(sidebar.next(), format!("tab {a}\ntab {c}\n"));
-    assert_eq!(sidebar.next(), format!("terminal {c}\t-\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next(), format!("terminal {c}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
     sidebar.silent();
 }
