@@ -14,7 +14,6 @@ use crate::settings::{self, Settings};
 mod size {
     pub const WIDTH: f64 = 400.0;
     pub const PAD: f64 = 20.0;
-    pub const RADIUS: f64 = 14.0;
     /// The title's band, and its baseline.
     pub const TITLE: f64 = 44.0;
     pub const TITLE_BASE: f64 = 28.0;
@@ -38,8 +37,6 @@ mod size {
     /// The footer, and its baseline.
     pub const FOOT: f64 = 44.0;
     pub const FOOT_BASE: f64 = 26.0;
-    /// The card's shadow.
-    pub const SHADOW: f64 = 24.0;
 }
 
 /// How the App looks: as macOS does, or always light, or always dark.
@@ -287,11 +284,7 @@ impl SettingsScreen {
         let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius).max(0) as u16, color };
         let label = |text: Cow<'a, str>, style: Style, x: i32, y: i32, width: i32, align: Align, color| Mark::Label { text, style, x, y, width: width.max(0) as u16, align, color };
         let card = self.card;
-        marks.push(Mark::Shadow { x: card.x, y: card.y + px(4.0), width: card.width as u16, height: card.height as u16, radius: px(size::RADIUS) as u16, soft: px(size::SHADOW) as u16, color: [0, 0, 0, 0x40] });
-        let ring = px(0.5).max(1);
-        marks.push(filled(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, size::RADIUS + 0.5, chrome.rule));
-        let [r, g, b] = chrome.card;
-        marks.push(filled(card, size::RADIUS, [r, g, b, 255]));
+        super::card::frame(card, self.scale, theme, marks);
         let left = card.x + px(size::PAD);
         marks.push(label(Cow::Borrowed("Settings"), Style::Heading, left, card.y + px(size::TITLE_BASE), card.width - 2 * px(size::PAD), Align::Start, chrome.label));
         let [r, g, b] = chrome.chosen;

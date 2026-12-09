@@ -61,6 +61,9 @@ pub enum Request {
     /// Tell Terminal `id`'s program that keys go to it, or no longer do, if
     /// it asked to be told (mode 1004).
     Focused { id: u32, focused: bool },
+    /// The program in the foreground of Terminal `id`, and whether closing
+    /// the Terminal would end work.
+    Foreground { id: u32 },
     /// What the Sidebar shows, then each change as it comes: a `Sidebar`,
     /// then `Facts` for each Terminal, then either again whenever it
     /// changes. A follower that falls behind hears the latest, not every
@@ -97,6 +100,10 @@ pub enum Reply {
     Sidebar(Sidebar),
     /// What the Sidebar shows of a Terminal, grown the same way.
     Facts(Facts),
+    /// The program in a Terminal's foreground, by name (empty once the
+    /// Terminal's program has exited); and whether closing the Terminal
+    /// would end work: anything but its shell waiting at its prompt.
+    Foreground { name: String, busy: bool },
 }
 
 /// What the Sidebar shows of a Terminal: its title, the program it was
@@ -185,6 +192,7 @@ impl Request {
             Request::Sidebar => w.tag(19),
             Request::Divide { id, side, at } => w.tag(20).u32(*id).u32(*side).u32(*at),
             Request::Focused { id, focused } => w.tag(21).u32(*id).u32(u32::from(*focused)),
+            Request::Foreground { id } => w.tag(22).u32(*id),
         };
         w.finish()
     }
@@ -217,6 +225,7 @@ impl Request {
             19 => Request::Sidebar,
             20 => Request::Divide { id: r.u32()?, side: r.u32()?, at: r.u32()? },
             21 => Request::Focused { id: r.u32()?, focused: r.u32()? != 0 },
+            22 => Request::Foreground { id: r.u32()? },
             _ => return None,
         };
         r.end(request)
@@ -256,6 +265,7 @@ impl Reply {
                 facts.write(&mut w);
                 &mut w
             }
+            Reply::Foreground { name, busy } => w.tag(15).str(name).u32(u32::from(*busy)),
         };
         w.finish()
     }
@@ -290,6 +300,7 @@ impl Reply {
             // What a newer Core adds at their end is left unread.
             13 => return Sidebar::read(&mut r).map(Reply::Sidebar),
             14 => return Facts::read(&mut r).map(Reply::Facts),
+            15 => Reply::Foreground { name: r.str()?, busy: r.u32()? != 0 },
             _ => return None,
         };
         r.end(reply)

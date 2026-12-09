@@ -4244,3 +4244,104 @@ fn keys_go_through_the_sidebars_terminals_and_a_splits_panes() {
         assert_eq!(ms.ok(&["read", id]).trim(), "", "{id} heard a key");
     }
 }
+
+#[test]
+fn command_w_closes_a_terminal_at_once_unless_that_would_end_a_programs_work() {
+    let ms = Moonship::new();
+    let mut app = AppWindow::open_app(&ms);
+    let close = |app: &mut AppWindow| key(app, "down", 0x0d, COMMAND, ["w"; 3]);
+    // The shell the App opened, waiting at its prompt, closes at once.
+    let shown = app.describe_until(|d| rows(d).len() == 1 && d.find("pane", &rows(d)[0]).is_some());
+    let shell = rows(&shown)[0].clone();
+    assert_eq!(app.ask("commit echo ready"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.trim() == "ready"));
+    close(&mut app);
+    let shown = app.describe_until(|d| rows(d).is_empty());
+    assert!(shown.find("close", "card").is_none());
+    // A program at work: the App asks first. Escape keeps it; return
+    // closes it.
+    let sleeper = ms.open(&["sleep", "60"]);
+    ms.ok(&["focus", &sleeper]);
+    app.describe_until(|d| d.find("pane", &sleeper).is_some());
+    close(&mut app);
+    let shown = app.describe_until(|d| d.find("close", "card").is_some());
+    assert!(shown.find("close", "helpers-on").is_none() && shown.find("close", "helpers-off").is_none());
+    // Nothing pasted goes past the card to the Terminal.
+    assert_eq!(app.ask("paste pasted"), "ok");
+    key(&mut app, "down", 0x35, 0, ["\u{1b}"; 3]);
+    let shown = app.describe_until(|d| d.find("close", "card").is_none());
+    assert_eq!(rows(&shown), std::slice::from_ref(&sleeper));
+    assert_eq!(app.ask("paste after"), "ok");
+    ms.wait_for_screen(&sleeper, |rows| rows.iter().any(|row| row.contains("after")));
+    assert_eq!(ms.ok(&["read", &sleeper]).trim(), "after");
+    close(&mut app);
+    app.describe_until(|d| d.find("close", "card").is_some());
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| rows(d).is_empty() && d.find("close", "card").is_none());
+    // A shell running something it was given: the App asks too, and its
+    // Close button closes it.
+    let shell = ms.open(&["sh"]);
+    ms.ok(&["focus", &shell]);
+    app.describe_until(|d| d.find("pane", &shell).is_some());
+    ms.ok(&["write", &shell, "sh -c 'echo started; exec sleep 60'\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.trim() == "started"));
+    close(&mut app);
+    let shown = app.describe_until(|d| d.find("close", "confirm").is_some());
+    app.click_at(shown.center("close", "confirm"));
+    app.describe_until(|d| rows(d).is_empty() && d.find("close", "card").is_none());
+}
+
+#[test]
+fn closing_an_agent_asks_whether_its_helpers_close_too() {
+    let ms = Moonship::new();
+    // An Agent that opens a Helper when told to, then runs `then`.
+    let agent_with_helper = |then: &str| {
+        let script = format!(
+            r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; '{}' open sleep 60 >/dev/null; exec {then}",
+            ms.dir.join("moonship").display()
+        );
+        let agent = ms.open(&["sh", "-c", &script]);
+        wait_for_status(&ms, &agent, "working");
+        ms.ok(&["write", &agent, "\r"]);
+        let layout = wait_for_layout(&ms, |layout| layout.lines().any(|line| line.starts_with("helper ") && line.ends_with(&format!(" {agent}"))));
+        let helper = layout.lines().find_map(|line| line.strip_prefix("helper ").and_then(|rest| rest.strip_suffix(&format!(" {agent}")))).unwrap().to_owned();
+        ms.ok(&["focus", &agent]);
+        (agent, helper)
+    };
+    let (agent, helper) = agent_with_helper("sleep 60");
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &agent).is_some());
+    let close = |app: &mut AppWindow| key(app, "down", 0x0d, COMMAND, ["w"; 3]);
+    // Its Helpers close with it, unless the user says otherwise.
+    close(&mut app);
+    let shown = app.describe_until(|d| d.find("close", "helpers-on").is_some());
+    app.click_at(shown.center("close", "helpers-on"));
+    let shown = app.describe_until(|d| d.find("close", "helpers-off").is_some());
+    app.click_at(shown.center("close", "confirm"));
+    let shown = app.describe_until(|d| rows(d) == [helper.clone()]);
+    assert!(shown.find("close", "card").is_none());
+    ms.ok(&["close", &helper]);
+    // A click beside the card closes nothing; then return closes both.
+    let (agent, helper) = agent_with_helper("sleep 60");
+    app.describe_until(|d| d.find("pane", &agent).is_some());
+    close(&mut app);
+    let shown = app.describe_until(|d| d.find("close", "card").is_some());
+    let [x, y, _, _] = shown.find("close", "card").unwrap();
+    app.click_at((x / 2, y / 2));
+    let shown = app.describe_until(|d| d.find("close", "card").is_none());
+    assert_eq!(rows(&shown).len(), 2);
+    close(&mut app);
+    app.describe_until(|d| d.find("close", "helpers-on").is_some());
+    key(&mut app, "down", 0x24, 0, RETURN);
+    let shown = app.describe_until(|d| rows(d).is_empty());
+    assert!(!rows(&shown).contains(&helper));
+    // With nothing at work in it but Helpers, the App still asks.
+    let (agent, _) = agent_with_helper("sh");
+    app.describe_until(|d| d.find("pane", &agent).is_some());
+    ms.wait_for_screen(&agent, |rows| rows.iter().any(|row| row.trim_end().ends_with('$')));
+    close(&mut app);
+    app.describe_until(|d| d.find("close", "helpers-on").is_some());
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| rows(d).is_empty());
+}

@@ -20,6 +20,7 @@ use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Pointer, Poli
 use macos::metal::Target;
 
 use super::alerts::{self, Alert, Alerts};
+use super::close_card::{CloseCard, CloseControl};
 use super::settings_screen::{Control, SettingsScreen};
 use super::sounds::Player;
 use super::glyphs::{Glyphs, Style};
@@ -152,6 +153,8 @@ fn open(
         remembered,
         screen: None,
         told: false,
+        closing: None,
+        foregrounds: Arc::default(),
         opened: None,
         app,
         control,
@@ -242,6 +245,14 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                     waiting.push_front((Request::Focus { id }, None));
                 }
             }
+            Some(Asker::Closing(id, answers)) => {
+                let answer = match Reply::decode(&reply) {
+                    Some(Reply::Foreground { name, busy }) => Some((name, busy)),
+                    _ => None,
+                };
+                answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((id, answer));
+                waker.wake();
+            }
             None => {}
         }
     }
@@ -290,13 +301,18 @@ enum Pressed {
     /// go of.
     Entry(u32),
     /// The settings screen's card, at a control or not; or the window
-    /// around it, which puts it away when let go of.
+    /// around a card, which puts it away when let go of.
     Setting(Option<Control>),
     Backdrop,
+    /// The card that asks before a Terminal closes, at a control or not.
+    Closing(Option<CloseControl>),
 }
 
 /// The escape key's code (`kVK_Escape`).
 const ESCAPE: u16 = 0x35;
+/// Return's, and the keypad's Enter (`kVK_Return`, `kVK_ANSI_KeypadEnter`).
+const RETURN: u16 = 0x24;
+const ENTER: u16 = 0x4c;
 
 /// What the Main area says when there is no Terminal.
 const HINT: &str = "⌘T opens a Terminal";
@@ -353,6 +369,10 @@ struct Viewer {
     opened: Option<PathBuf>,
     /// Whether the Core has told the Sidebar yet.
     told: bool,
+    /// The card that asks before a Terminal closes, while it shows; and
+    /// what the Core tells of the programs in Terminals to close.
+    closing: Option<CloseCard>,
+    foregrounds: pane::Foregrounds,
     app: App,
     control: bool,
     controls: Controls,
@@ -395,13 +415,20 @@ impl Viewer {
             Event::Wake => self.woken(view),
             Event::Appearance => self.apply(view, self.settings.clone()),
             Event::Command(number) => match Command::numbered(number) {
-                Some(Command::Settings) => self.toggle_settings(view),
+                // Asked already.
+                Some(Command::CloseTerminal) if self.closing.is_some() => {}
+                Some(Command::Settings) => {
+                    self.put_away_closing(view);
+                    self.toggle_settings(view);
+                }
                 Some(command) => {
-                    // Every other command puts the settings screen away.
+                    // Every other command puts the cards away.
+                    self.put_away_closing(view);
                     if self.screen.is_some() {
                         self.toggle_settings(view);
                     }
                     match command {
+                        Command::CloseTerminal => self.ask_to_close(),
                         Command::NewTerminal => self.new_terminal(),
                         Command::NextTerminal => self.step_terminal(view, 1),
                         Command::PreviousTerminal => self.step_terminal(view, -1),
@@ -415,6 +442,18 @@ impl Viewer {
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
+                // The card that asks before closing takes every key: return
+                // closes, escape does not.
+                if self.closing.is_some() {
+                    if key.kind == Some(KeyKind::Down) {
+                        match key.code {
+                            RETURN | ENTER => self.close_asked(view),
+                            ESCAPE => self.put_away_closing(view),
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
                 // The settings screen takes every key: escape puts it away.
                 if self.screen.is_some() {
                     if key.kind == Some(KeyKind::Down) && key.code == ESCAPE {
@@ -437,7 +476,7 @@ impl Viewer {
                 }
             }
             // Nothing typed or pasted goes past the settings screen.
-            Event::Text(_) | Event::Paste(_) if self.screen.is_some() => {}
+            Event::Text(_) | Event::Paste(_) if self.screen.is_some() || self.closing.is_some() => {}
             Event::Text(text) => self.type_in(view, text.into_bytes()),
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
@@ -500,10 +539,28 @@ impl Viewer {
                     }
                     Some(Pressed::Backdrop) => {
                         if mouse.kind == MouseKind::Up {
-                            self.toggle_settings(view);
+                            if self.closing.is_some() {
+                                self.put_away_closing(view);
+                            } else {
+                                self.toggle_settings(view);
+                            }
                         }
                     }
-                    Some(Pressed::Setting(None)) => {}
+                    Some(Pressed::Setting(None) | Pressed::Closing(None)) => {}
+                    Some(Pressed::Closing(Some(control))) => {
+                        if mouse.kind == MouseKind::Up && self.closing.as_ref().and_then(|card| card.control_at(mouse.x, mouse.y)) == Some(control) {
+                            match control {
+                                CloseControl::Close => self.close_asked(view),
+                                CloseControl::Cancel => self.put_away_closing(view),
+                                CloseControl::Helpers => {
+                                    if let Some(card) = &mut self.closing {
+                                        card.with_helpers = !card.with_helpers;
+                                    }
+                                    view.request_frame();
+                                }
+                            }
+                        }
+                    }
                     Some(Pressed::Divider(divider)) => {
                         if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) {
                             let _ = self.requests.send((divider.to((mouse.x, mouse.y)), None));
@@ -568,6 +625,49 @@ impl Viewer {
             && let Err(reason) = self.app.set_badge((count > 0).then(|| count.to_string()).as_deref())
         {
             eprintln!("moonship: cannot show {count} on the Dock: {reason}");
+        }
+    }
+
+    /// Asks the Core what runs in the Terminal keys go to, to close it.
+    fn ask_to_close(&self) {
+        let Some(id) = self.bar.as_ref().and_then(Bar::focus) else { return };
+        let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, self.foregrounds.clone()))));
+    }
+
+    /// Closes Terminal `id` as asked, now that the Core has told what runs
+    /// in it: at once, unless that would end a program's work or leave
+    /// Helpers behind; then the user is asked first.
+    fn close_or_ask(&mut self, view: View, id: u32, answer: Option<(String, bool)>) {
+        let Some(bar) = self.bar.as_ref().filter(|bar| bar.ids().contains(&id)) else { return };
+        let helpers = bar.helpers_of(id).len();
+        let running = match answer {
+            Some((_, false)) => None,
+            Some((name, true)) if !name.is_empty() => Some(name),
+            // Not knowing what runs, the App says so.
+            _ => Some("A program".to_owned()),
+        };
+        if running.is_none() && helpers == 0 {
+            let _ = self.requests.send((Request::Close { id, helpers: false }, None));
+            return;
+        }
+        self.closing = Some(CloseCard::new(id, bar.name(id).into_owned(), running, helpers));
+        self.place();
+        view.request_frame();
+    }
+
+    /// Closes the Terminal the card asked about, and its Helpers if the
+    /// user left them to close too.
+    fn close_asked(&mut self, view: View) {
+        if let Some(card) = self.closing.take() {
+            let _ = self.requests.send((Request::Close { id: card.id, helpers: card.with_helpers }, None));
+            view.request_frame();
+        }
+    }
+
+    /// Puts away the card that asks before closing, closing nothing.
+    fn put_away_closing(&mut self, view: View) {
+        if self.closing.take().is_some() {
+            view.request_frame();
         }
     }
 
@@ -663,7 +763,17 @@ impl Viewer {
         for line in controls {
             self.obey(view, &line);
         }
+        let answers = std::mem::take(&mut *self.foregrounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for (id, answer) in answers {
+            self.close_or_ask(view, id, answer);
+        }
         if self.bar.as_mut().is_some_and(Bar::take) {
+            // A Terminal gone while the card asked about it needs no asking.
+            if let Some(card) = &self.closing
+                && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&card.id))
+            {
+                self.closing = None;
+            }
             // Opened with no Terminal at all, the App opens one.
             if !std::mem::replace(&mut self.told, true) && self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
                 self.new_terminal();
@@ -709,6 +819,12 @@ impl Viewer {
 
     /// What a pixel of the window is: a row of the Sidebar, or a Pane.
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
+        if let Some(card) = &self.closing {
+            return Some(match card.control_at(x, y) {
+                None if !card.inside(x, y) => Pressed::Backdrop,
+                control => Pressed::Closing(control),
+            });
+        }
         if let Some(screen) = &self.screen {
             return Some(match screen.control_at(x, y) {
                 None if !screen.inside(x, y) => Pressed::Backdrop,
@@ -872,6 +988,9 @@ impl Viewer {
         if let Some(screen) = &mut self.screen {
             screen.lay_out(self.size, scale, &self.settings, &self.problems);
         }
+        if let Some(card) = &mut self.closing {
+            card.lay_out(self.size, scale);
+        }
         let Some(bar) = &mut self.bar else {
             for pane in &mut self.panes {
                 pane.at = (0, 0);
@@ -895,7 +1014,8 @@ impl Viewer {
         let panes: String = self.panes.iter().map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)).collect();
         let screen = self.screen.as_ref().map(SettingsScreen::describe).unwrap_or_default();
         let hint = self.hint().map(|hint| format!("hint new-terminal {hint}\n")).unwrap_or_default();
-        rows + &panes + &hint + &screen
+        let closing = self.closing.as_ref().map(CloseCard::describe).unwrap_or_default();
+        rows + &panes + &hint + &screen + &closing
     }
 
     /// Where the Main area says how to open a Terminal: when there is none.
@@ -948,6 +1068,9 @@ impl Viewer {
         }
         if let Some(screen) = &self.screen {
             screen.marks(&self.theme, &mut over);
+        }
+        if let Some(card) = &self.closing {
+            card.marks(&self.theme, &mut over);
         }
         let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views, &over) {
             Ok(frame) => frame,

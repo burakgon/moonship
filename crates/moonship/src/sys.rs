@@ -124,6 +124,65 @@ unsafe extern "C" {
     fn tcgetattr(fd: c_int, termios: *mut Termios) -> c_int;
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
+    fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+}
+
+/// `PROC_PIDTBSDINFO`: a process's `struct proc_bsdinfo`.
+const PROC_PIDTBSDINFO: c_int = 3;
+
+/// `struct proc_bsdinfo`, from `<sys/proc_info.h>`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct ProcBsdInfo {
+    flags: u32,
+    status: u32,
+    xstatus: u32,
+    pid: u32,
+    ppid: u32,
+    uid: u32,
+    gid: u32,
+    ruid: u32,
+    rgid: u32,
+    svuid: u32,
+    svgid: u32,
+    rfu_1: u32,
+    comm: [u8; 16],
+    name: [u8; 32],
+    nfiles: u32,
+    pgid: u32,
+    pjobc: u32,
+    tdev: u32,
+    tpgid: u32,
+    nice: i32,
+    start_tvsec: u64,
+    start_tvusec: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<ProcBsdInfo>() == 136);
+
+/// What the kernel tells of a process: its name, and the process group in
+/// the foreground of its controlling terminal (0 if it has none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Process {
+    pub name: String,
+    pub foreground: Pid,
+}
+
+/// What the kernel tells of process `pid`, if it is still running.
+pub fn process(pid: Pid) -> Option<Process> {
+    let mut info = std::mem::MaybeUninit::<ProcBsdInfo>::zeroed();
+    let size = std::mem::size_of::<ProcBsdInfo>() as c_int;
+    // SAFETY: the buffer holds one `struct proc_bsdinfo`, as `size` says.
+    let told = unsafe { proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) };
+    if told != size {
+        return None;
+    }
+    // SAFETY: the kernel filled all of it, and zeroed bytes were valid.
+    let info = unsafe { info.assume_init() };
+    let text = |bytes: &[u8]| String::from_utf8_lossy(&bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]).into_owned();
+    // The longer name, when the process has one; else the command's.
+    let name = Some(text(&info.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&info.comm));
+    Some(Process { name, foreground: info.tpgid as Pid })
 }
 
 /// `struct termios`.

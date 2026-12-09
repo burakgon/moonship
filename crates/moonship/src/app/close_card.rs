@@ -1,0 +1,156 @@
+//! The card that asks before a Terminal is closed: when closing it would
+//! end the work of a program in it, or leave Helpers it opened behind.
+
+use std::borrow::Cow;
+
+use super::card;
+use super::glyphs::Style;
+use super::renderer::{Align, Mark};
+use super::sidebar::Rect;
+use super::theme::Theme;
+
+/// Sizes, in points.
+mod size {
+    pub const WIDTH: f64 = 360.0;
+    pub const PAD: f64 = 20.0;
+    /// The title's band, and its baseline.
+    pub const TITLE: f64 = 44.0;
+    pub const TITLE_BASE: f64 = 28.0;
+    /// A line of text, and its baseline.
+    pub const LINE: f64 = 22.0;
+    pub const LINE_BASE: f64 = 15.0;
+    /// The Helpers' box, its corners, and the gap after it.
+    pub const BOX: f64 = 16.0;
+    pub const BOX_RADIUS: f64 = 4.0;
+    pub const BOX_GAP: f64 = 8.0;
+    /// The buttons: the gap above them, their size, corners and text's
+    /// baseline, and the gap between them.
+    pub const BUTTONS_GAP: f64 = 16.0;
+    pub const BUTTON: (f64, f64) = (88.0, 28.0);
+    pub const BUTTON_RADIUS: f64 = 7.0;
+    pub const BUTTON_BASE: f64 = 18.5;
+    pub const BUTTON_GAP: f64 = 10.0;
+}
+
+/// What a control on the card does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseControl {
+    Cancel,
+    Close,
+    /// Whether the Helpers close too.
+    Helpers,
+}
+
+/// The card, asking whether to close Terminal `id`.
+pub struct CloseCard {
+    pub id: u32,
+    title: String,
+    /// The program whose work closing ends, if any.
+    running: Option<String>,
+    /// How many Helpers the Terminal opened, and whether they close too.
+    helpers: usize,
+    pub with_helpers: bool,
+    scale: f64,
+    card: Rect,
+    controls: Vec<(CloseControl, Rect)>,
+}
+
+impl CloseCard {
+    /// Asks about Terminal `id`, called `title`. As decided, its Helpers
+    /// close with it unless the user says otherwise.
+    pub fn new(id: u32, title: String, running: Option<String>, helpers: usize) -> CloseCard {
+        CloseCard { id, title, running, helpers, with_helpers: helpers > 0, scale: 1.0, card: Rect::default(), controls: Vec::new() }
+    }
+
+    /// Lays the card out in the middle of a window `size` pixels, `scale`
+    /// to a point.
+    pub fn lay_out(&mut self, size: (usize, usize), scale: f64) {
+        let px = |points: f64| (points * scale).round() as i32;
+        self.scale = scale;
+        let (width, height) = (size.0 as i32, size.1 as i32);
+        let card_width = px(size::WIDTH).min(width - 2 * px(size::PAD)).max(0);
+        let lines = i32::from(self.running.is_some()) + i32::from(self.helpers > 0);
+        let card_height = px(size::TITLE) + px(size::LINE) * lines + px(size::BUTTONS_GAP) + px(size::BUTTON.1) + px(size::PAD);
+        self.card = Rect { x: (width - card_width) / 2, y: ((height - card_height) / 2).max(0), width: card_width, height: card_height };
+        let left = self.card.x + px(size::PAD);
+        let mut y = self.card.y + px(size::TITLE) + px(size::LINE) * i32::from(self.running.is_some());
+        self.controls.clear();
+        if self.helpers > 0 {
+            self.controls.push((CloseControl::Helpers, Rect { x: left, y, width: card_width - 2 * px(size::PAD), height: px(size::LINE) }));
+            y += px(size::LINE);
+        }
+        y += px(size::BUTTONS_GAP);
+        let (button, gap) = (px(size::BUTTON.0), px(size::BUTTON_GAP));
+        let right = self.card.x + card_width - px(size::PAD);
+        self.controls.push((CloseControl::Close, Rect { x: right - button, y, width: button, height: px(size::BUTTON.1) }));
+        self.controls.push((CloseControl::Cancel, Rect { x: right - 2 * button - gap, y, width: button, height: px(size::BUTTON.1) }));
+    }
+
+    /// The control at a pixel of the window, if there is one.
+    pub fn control_at(&self, x: f64, y: f64) -> Option<CloseControl> {
+        self.controls.iter().find(|(_, place)| place.contains(x, y)).map(|&(control, _)| control)
+    }
+
+    /// Whether a pixel of the window is the card's.
+    pub fn inside(&self, x: f64, y: f64) -> bool {
+        self.card.contains(x, y)
+    }
+
+    /// Where the card is, a line each: the card, then its controls, the
+    /// Helpers' box saying whether they close too.
+    pub fn describe(&self) -> String {
+        let mut text = format!("close card {}\n", self.card);
+        for (control, place) in &self.controls {
+            let name = match control {
+                CloseControl::Cancel => "cancel",
+                CloseControl::Close => "confirm",
+                CloseControl::Helpers if self.with_helpers => "helpers-on",
+                CloseControl::Helpers => "helpers-off",
+            };
+            text += &format!("close {name} {place}\n");
+        }
+        text
+    }
+
+    /// What the card draws.
+    pub fn marks<'a>(&'a self, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let scale = self.scale;
+        let px = |points: f64| (points * scale).round() as i32;
+        let chrome = &theme.chrome;
+        let [r, g, b] = chrome.status[1];
+        let (blue, white) = ([r, g, b, 0xff], [0xff; 3]);
+        let label = |text: Cow<'a, str>, style: Style, x: i32, y: i32, width: i32, align: Align, color| Mark::Label { text, style, x, y, width: width.max(0) as u16, align, color };
+        card::frame(self.card, scale, theme, marks);
+        let (left, width) = (self.card.x + px(size::PAD), self.card.width - 2 * px(size::PAD));
+        marks.push(label(Cow::Owned(format!("Close “{}”?", self.title)), Style::Heading, left, self.card.y + px(size::TITLE_BASE), width, Align::Start, chrome.label));
+        if let Some(program) = &self.running {
+            let y = self.card.y + px(size::TITLE) + px(size::LINE_BASE);
+            marks.push(label(Cow::Owned(format!("{program} is still running; closing ends it.")), Style::Entry, left, y, width, Align::Start, chrome.secondary));
+        }
+        for &(control, place) in &self.controls {
+            match control {
+                CloseControl::Helpers => {
+                    let side = px(size::BOX);
+                    let shape = Rect { x: place.x, y: place.y + (place.height - side) / 2, width: side, height: side };
+                    if self.with_helpers {
+                        marks.push(card::filled(shape, size::BOX_RADIUS, scale, blue));
+                        marks.push(label(Cow::Borrowed("✓"), Style::Entry, shape.x, place.y + px(size::LINE_BASE), side, Align::Center, white));
+                    } else {
+                        marks.push(card::filled(shape, size::BOX_RADIUS, scale, chrome.rule));
+                    }
+                    let text = if self.helpers == 1 { Cow::Borrowed("Close its Helper too") } else { Cow::Owned(format!("Close its {} Helpers too", self.helpers)) };
+                    let x = place.x + side + px(size::BOX_GAP);
+                    marks.push(label(text, Style::Entry, x, place.y + px(size::LINE_BASE), place.x + place.width - x, Align::Start, chrome.label));
+                }
+                CloseControl::Close => {
+                    marks.push(card::filled(place, size::BUTTON_RADIUS, scale, blue));
+                    marks.push(label(Cow::Borrowed("Close"), Style::Entry, place.x, place.y + px(size::BUTTON_BASE), place.width, Align::Center, white));
+                }
+                CloseControl::Cancel => {
+                    marks.push(card::filled(place, size::BUTTON_RADIUS, scale, chrome.rule));
+                    marks.push(label(Cow::Borrowed("Cancel"), Style::Entry, place.x, place.y + px(size::BUTTON_BASE), place.width, Align::Center, chrome.label));
+                }
+            }
+        }
+    }
+}

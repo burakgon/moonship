@@ -467,6 +467,12 @@ impl Bar {
         Rect { x, y, width: (self.size.0 as i32 - x).max(0), height: (self.size.1 as i32 - y).max(0) }
     }
 
+    /// The Helpers Terminal `id` opened, that are still open.
+    pub fn helpers_of(&self, id: u32) -> Vec<u32> {
+        let ids = self.ids();
+        self.sidebar.helpers.iter().filter(|&&(helper, agent)| agent == id && ids.contains(&helper)).map(|&(helper, _)| helper).collect()
+    }
+
     /// Every Terminal in the Sidebar, in its order.
     pub fn ids(&self) -> Vec<u32> {
         let mut ids = Vec::new();
@@ -747,7 +753,7 @@ impl Bar {
 
     /// What a Terminal is called: the title its program set, else the
     /// program's name.
-    fn name(&self, id: u32) -> Cow<'_, str> {
+    pub fn name(&self, id: u32) -> Cow<'_, str> {
         match self.facts.get(&id) {
             Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
             Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),

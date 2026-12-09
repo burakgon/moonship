@@ -301,6 +301,19 @@ say the word and it changes.
   reach a program. They are known by their places on a U.S. keyboard, as
   Control keys are, so they work on any layout, the Turkish ones included;
   the menus show them too (File, Window).
+- **⌘W closes the Terminal keys go to, at once, unless that would end
+  work**: then a small card asks first ("Close “api-refactor”? claude is
+  still running; closing ends it."), with Close the default (Return) and
+  Cancel (Escape, or a click beside the card). Work means anything in the
+  Terminal's foreground but its own shell waiting at its prompt: the Core
+  asks the kernel which process group holds the Terminal's foreground
+  (`proc_pidinfo`, as Terminal.app and iTerm2 look at the process tree),
+  so a shell at its prompt or an exited program closes at once, while
+  claude, vim, a dev server, or a shell running any of them asks. Not
+  knowing, it asks.
+- **An Agent with Helpers asks too, with "Close its Helpers too" checked**,
+  as decided (offer to close them, never close them unasked); unchecking
+  it leaves the Helpers open as ordinary Terminals.
 - **`moonship render` draws as the App would**: in the settings' font and
   size, and in their theme for a dark appearance unless `--theme` names
   one (a command has no appearance of its own to follow).
@@ -515,6 +528,9 @@ these are checked only in pictures of them):
 - Rows gliding while a row is dragged, at your display's refresh rate.
 - The settings screen (⌘,): its look in each theme, and Settings… in the
   app menu.
+- The menus (File, Window) and their keys on your keyboard: ⌘T, ⌘W, ⌃⇥,
+  ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
+  Terminal at work.
 
 To hear (nothing played a sound while you were away):
 

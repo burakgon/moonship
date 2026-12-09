@@ -415,6 +415,14 @@ impl Core {
                 self.keep_layout_now();
                 Reply::Done
             }
+            Request::Foreground { id } => match self.terminals.get(&id) {
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+                Some(t) if t.exit_status.is_some() => Reply::Foreground { name: String::new(), busy: false },
+                Some(t) => {
+                    let (name, busy) = foreground(t.pid);
+                    Reply::Foreground { name, busy }
+                }
+            },
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
                 ids.sort_unstable();
@@ -1131,6 +1139,22 @@ fn program_env(runtime: &Runtime, id: u32, opener: &[String]) -> Vec<(String, St
     env.push(("MOONSHIP_RUNTIME_DIR".into(), runtime.dir.display().to_string()));
     env.push(("MOONSHIP_TERMINAL".into(), id.to_string()));
     env
+}
+
+/// The shells, as the kernel names them: one in a Terminal's foreground
+/// waits at its prompt, or runs what it was given itself.
+const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
+
+/// The program in the foreground of a Terminal whose program is `pid`, and
+/// whether closing the Terminal would end work: whatever runs there but the
+/// Terminal's own shell. Not knowing, it would.
+fn foreground(pid: sys::Pid) -> (String, bool) {
+    let Some(program) = sys::process(pid) else { return (String::new(), true) };
+    if program.foreground == pid && SHELLS.contains(&program.name.as_str()) {
+        return (program.name, false);
+    }
+    let front = (program.foreground > 0).then(|| sys::process(program.foreground)).flatten();
+    (front.map_or(program.name, |front| front.name), true)
 }
 
 /// Resolves a command name the way a shell would, using the program's PATH.

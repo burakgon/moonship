@@ -13,10 +13,19 @@ pub enum Command {
     PreviousTerminal,
     NextPane,
     PreviousPane,
+    CloseTerminal,
 }
 
 impl Command {
-    const ALL: [Command; 6] = [Command::Settings, Command::NewTerminal, Command::NextTerminal, Command::PreviousTerminal, Command::NextPane, Command::PreviousPane];
+    const ALL: [Command; 7] = [
+        Command::Settings,
+        Command::NewTerminal,
+        Command::NextTerminal,
+        Command::PreviousTerminal,
+        Command::NextPane,
+        Command::PreviousPane,
+        Command::CloseTerminal,
+    ];
 
     /// The command a menu item gives by its number.
     pub fn numbered(number: isize) -> Option<Command> {
@@ -43,7 +52,10 @@ const EDIT: Menu = Menu { title: "Edit", items: &[Action("Copy", c"copy:", "c", 
 /// from them.
 pub const APP: [Menu; 4] = [
     MOONSHIP,
-    Menu { title: "File", items: &[Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND)] },
+    Menu {
+        title: "File",
+        items: &[Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND), Separator, Do("Close Terminal", Command::CloseTerminal as isize, "w", COMMAND)],
+    },
     EDIT,
     Menu {
         title: "Window",

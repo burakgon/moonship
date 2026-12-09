@@ -82,7 +82,15 @@ pub enum Asker {
     Pane(Shared),
     /// The window, which shows the Terminal a request opened.
     Show,
+    /// The window, which would close Terminal `id` once it hears what runs
+    /// in it.
+    Closing(u32, Foregrounds),
 }
+
+/// What the Core told of the programs in Terminals the window would close,
+/// by Terminal: the program's name and whether closing ends work; None
+/// when the Core could not tell.
+pub type Foregrounds = Arc<Mutex<Vec<(u32, Option<(String, bool)>)>>>;
 
 /// A screen kept in step with the Core's. It keeps no history: that stays
 /// in the Core.
