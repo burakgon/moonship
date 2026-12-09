@@ -70,6 +70,9 @@ pub struct Layout {
     /// The program each Terminal was opened to run, which names it in the
     /// Sidebar until its program gives it a title.
     programs: BTreeMap<u32, String>,
+    /// The Status guessed for each Agent that asks for attention but
+    /// reports no Status, with what it asked for.
+    inferred: BTreeMap<u32, (vt::Status, String)>,
 }
 
 impl Layout {
@@ -241,6 +244,7 @@ impl Layout {
         self.judged.remove(&id);
         self.marks.remove(&id);
         self.programs.remove(&id);
+        self.inferred.remove(&id);
         self.helpers.remove(&id);
         self.helpers.retain(|_, agent| *agent != id);
     }
@@ -270,7 +274,8 @@ impl Layout {
     /// are gone leave it.
     pub fn reconcile(&mut self, held: &[u32]) {
         let mut named = self.terminals();
-        named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.marks.keys()).chain(self.programs.keys()).chain(self.focus.as_ref()));
+        named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.marks.keys()));
+        named.extend(self.programs.keys().chain(self.inferred.keys()).chain(self.focus.as_ref()));
         named.extend(self.helpers.iter().flat_map(|(&h, &a)| [h, a]));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
@@ -283,6 +288,55 @@ impl Layout {
     }
 
     /// How many times an Agent came to need the user.
+    /// A program that reports no Status asked for attention: its Agent
+    /// waits for the user, as far as anyone can tell, for what it asked.
+    /// Each time marks it unseen and counts, unless it already waited
+    /// unseen for the same. Returns whether anything changed.
+    pub fn infer_waiting(&mut self, id: u32, asked: String) -> bool {
+        let waiting = (vt::Status::Blocked, asked);
+        if self.unseen.contains(&id) && self.inferred.get(&id) == Some(&waiting) {
+            return false;
+        }
+        self.inferred.insert(id, waiting);
+        self.unseen.insert(id);
+        *self.marks.entry(id).or_default() += 1;
+        true
+    }
+
+    /// Someone wrote to an Agent guessed to wait: it is idle, for nothing
+    /// tells whether it works. Returns whether anything changed.
+    pub fn infer_answered(&mut self, id: u32) -> bool {
+        match self.inferred.get_mut(&id) {
+            Some(inferred) if inferred.0 == vt::Status::Blocked => {
+                *inferred = (vt::Status::Idle, String::new());
+                self.unseen.remove(&id);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The Agent reports its Status itself: nothing is guessed of it any
+    /// more. Returns whether anything changed.
+    pub fn uninfer(&mut self, id: u32) -> bool {
+        self.inferred.remove(&id).is_some()
+    }
+
+    /// The program a guess was made of is gone, and nothing waits for the
+    /// user any more. Returns whether anything changed.
+    pub fn guess_over(&mut self, id: u32) -> bool {
+        let Some((status, _)) = self.inferred.remove(&id) else { return false };
+        if status == vt::Status::Blocked {
+            self.unseen.remove(&id);
+        }
+        true
+    }
+
+    /// The Status guessed for an Agent, and what it asked for.
+    pub fn inferred(&self, id: u32) -> Option<(vt::Status, &str)> {
+        self.inferred.get(&id).map(|(status, asked)| (*status, asked.as_str()))
+    }
+
     pub fn marks(&self, id: u32) -> u64 {
         self.marks.get(&id).copied().unwrap_or(0)
     }
@@ -376,6 +430,10 @@ impl Layout {
         for (&id, program) in &self.programs {
             w.u32(id).str(program);
         }
+        w.u32(self.inferred.len() as u32);
+        for (&id, (status, asked)) in &self.inferred {
+            w.u32(id).u32(*status as u32).str(asked);
+        }
         w.finish()
     }
 
@@ -423,6 +481,12 @@ impl Layout {
                 layout.programs.insert(r.u32()?, r.str()?);
             }
         }
+        if version >= 4 {
+            for _ in 0..r.u32()? {
+                let (id, status) = (r.u32()?, status_from(r.u32()?)?);
+                layout.inferred.insert(id, (status, r.str()?));
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -436,7 +500,7 @@ impl Layout {
 /// Bumped whenever the encoding changes. A Core reads the layouts older
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
 /// 3 the programs.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.

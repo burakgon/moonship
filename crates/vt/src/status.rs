@@ -118,7 +118,7 @@ pub(crate) fn parse(pairs: &[u8], len: usize) -> Option<Report> {
             .filter(|&p| p <= 100),
         app,
         title: text(title, 256, 192)?,
-        msg: text(msg, 2732, 2048)?,
+        msg: text(msg, 2732, MSG_MAX)?,
     };
     Some(Report::Set(record))
 }
@@ -135,6 +135,9 @@ fn valid_id(id: Option<&[u8]>) -> Option<String> {
     valid.then(|| String::from_utf8_lossy(id).into_owned())
 }
 
+/// The longest message a program may give, in bytes.
+pub(crate) const MSG_MAX: usize = 2048;
+
 /// Decodes base64 text within its limits: `Some(None)` when absent, `None`
 /// when the whole report must be discarded.
 fn text(encoded: Option<&[u8]>, max_encoded: usize, max_decoded: usize) -> Option<Option<String>> {
@@ -146,8 +149,15 @@ fn text(encoded: Option<&[u8]>, max_encoded: usize, max_decoded: usize) -> Optio
     (text.len() <= max_decoded && !text.chars().any(char::is_control)).then_some(Some(text))
 }
 
+/// A message as a program gave it, if it is one: UTF-8 without control
+/// characters, of at most `MSG_MAX` bytes.
+pub(crate) fn checked(text: Vec<u8>) -> Option<String> {
+    let text = String::from_utf8(text).ok()?;
+    (text.len() <= MSG_MAX && !text.chars().any(char::is_control)).then_some(text)
+}
+
 /// Standard base64, padding optional.
-fn decode(text: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn decode(text: &[u8]) -> Option<Vec<u8>> {
     let text = text.strip_suffix(b"==").or_else(|| text.strip_suffix(b"=")).unwrap_or(text);
     if text.len() % 4 == 1 {
         return None;

@@ -48,6 +48,10 @@ pub enum Event {
     /// Bytes for the program: the answers to its queries, in order.
     Reply(Vec<u8>),
     Bell,
+    /// The program asked for a desktop notification, in iTerm2's way (OSC
+    /// 9), rxvt's (OSC 777) or kitty's (OSC 99): its text, which the
+    /// program chose, checked as an OSC 7501 message is.
+    Notification(String),
 }
 
 /// The grid a program draws on by writing bytes to its terminal.
@@ -75,6 +79,7 @@ impl Screen {
                 tabs: (0..cols as usize).map(|col| col % 8 == 0).collect(),
                 last: None,
                 events: Vec::new(),
+                notifying: None,
                 keyboard: Vec::new(),
                 underneath: None,
                 title: String::new(),
@@ -612,6 +617,8 @@ struct Grid {
     last: Option<usize>,
     /// What happened since the events were last taken.
     events: Vec<Event>,
+    /// A kitty notification whose chunks are still coming.
+    notifying: Option<Notifying>,
     /// The kitty keyboard protocol's stack of flags, newest last.
     keyboard: Vec<u8>,
     /// The main screen, while the alternate screen is shown.
@@ -1308,6 +1315,91 @@ impl Grid {
     }
 }
 
+/// A kitty notification arriving in chunks (OSC 99 with `d=0`).
+#[derive(Debug)]
+struct Notifying {
+    id: Vec<u8>,
+    title: Vec<u8>,
+    body: Vec<u8>,
+}
+
+/// The bytes before the first `byte` and those after it.
+fn split_at_first(bytes: &[u8], byte: u8) -> Option<(&[u8], &[u8])> {
+    let at = bytes.iter().position(|&b| b == byte)?;
+    Some((&bytes[..at], &bytes[at + 1..]))
+}
+
+/// Whether the text of an OSC 9 is one of ConEmu's commands rather than a
+/// notification, as Ghostty tells them apart: sleep, emulation, comment,
+/// prompt, message box, tab title, progress, wait, macro, run, variable and
+/// working directory.
+fn conemu(text: &[u8]) -> bool {
+    matches!(
+        text,
+        [b'1', b'0']
+            | [b'1', b'0', b';', b'0'..=b'3', ..]
+            | [b'1', b'1', b';', ..]
+            | [b'1', b'2', ..]
+            | [b'4', b';', b'0'..=b'4', ..]
+            | [b'5', ..]
+            | [b'1' | b'2' | b'3' | b'6' | b'7' | b'8' | b'9', b';', ..]
+    )
+}
+
+impl Grid {
+    /// A notification with this title and body, either perhaps empty: its
+    /// text is both, when both are there.
+    fn notify_parts(&mut self, title: &[u8], body: &[u8]) {
+        let text = match (title.is_empty(), body.is_empty()) {
+            (false, false) => [title, b": ", body].concat(),
+            (true, _) => body.to_vec(),
+            (false, true) => title.to_vec(),
+        };
+        self.notify(&text);
+    }
+
+    fn notify(&mut self, text: &[u8]) {
+        if let Some(text) = status::checked(text.to_vec()) {
+            self.events.push(Event::Notification(text));
+        }
+    }
+
+    /// kitty's notifications: shown once done, from the chunks of title and
+    /// body sent with the same identifier; every other kind of payload is
+    /// no notification, and asks for nothing Moonship does.
+    fn kitty_notification(&mut self, text: &[u8]) {
+        let Some((metadata, payload)) = split_at_first(text, b';') else { return };
+        let (mut id, mut done, mut body, mut base64) = (&b""[..], true, false, false);
+        for pair in metadata.split(|&b| b == b':') {
+            match split_at_first(pair, b'=') {
+                Some((b"i", value)) => id = value,
+                Some((b"d", value)) => done = value != b"0",
+                Some((b"e", value)) => base64 = value == b"1",
+                Some((b"p", b"title")) => body = false,
+                Some((b"p", b"body")) => body = true,
+                Some((b"p", _)) => return,
+                _ => {}
+            }
+        }
+        let Some(payload) = (if base64 { status::decode(payload) } else { Some(payload.to_vec()) }) else { return };
+        let mut notifying = match self.notifying.take() {
+            Some(n) if n.id == id => n,
+            _ => Notifying { id: id.to_vec(), title: Vec::new(), body: Vec::new() },
+        };
+        let part = if body { &mut notifying.body } else { &mut notifying.title };
+        part.extend_from_slice(&payload);
+        // A notification too long to show is none.
+        if notifying.title.len() + notifying.body.len() > status::MSG_MAX {
+            return;
+        }
+        if !done {
+            self.notifying = Some(notifying);
+        } else if !(notifying.title.is_empty() && notifying.body.is_empty()) {
+            self.notify_parts(&notifying.title, &notifying.body);
+        }
+    }
+}
+
 impl Actions for Grid {
     fn osc(&mut self, data: &[u8], bell: bool) {
         self.last = None;
@@ -1340,6 +1432,15 @@ impl Actions for Grid {
             b"133" if text.first() == Some(&b'A') && matches!(text.get(1), None | Some(b';')) => {
                 self.drop_unfinished_records();
             }
+            b"9" if !conemu(text) => self.notify(text),
+            b"777" => {
+                if let Some((b"notify", rest)) = split_at_first(text, b';')
+                    && let Some((title, body)) = split_at_first(rest, b';')
+                {
+                    self.notify_parts(title, body);
+                }
+            }
+            b"99" => self.kitty_notification(text),
             _ => {}
         }
         if let b"0" | b"2" = command {

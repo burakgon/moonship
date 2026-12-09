@@ -424,6 +424,40 @@ say the word and it changes.
 - **`moonship status` prints tab-separated lines** (id, status, kind, app,
   message, `-` for what was not said), for agents and scripts as much as
   for people.
+- **What asks for attention** (Inferred Status): a bell, or a desktop
+  notification in iTerm2's way (OSC 9), rxvt's (OSC 777 `notify`) or
+  kitty's (OSC 99, once its chunks are done). An OSC 9 that is one of
+  ConEmu's commands, as Ghostty tells them apart (`9;4` progress, `9;9`
+  folder and the rest), asks for nothing. A notification's text is its
+  title and body, checked as a reported message is (UTF-8, no control
+  characters, 2048 bytes at most).
+- **A bell within two seconds of the Terminal being written to asks for
+  nothing**: it answers a key, as when a completion finds nothing or an
+  editor refuses a motion; two seconds leave room for a slow remote
+  shell. A notification always asks, however soon it comes, and so does
+  a bell from the shell itself (`make; printf '\a'`).
+- **A guess is Blocked, never Done**: a finished Agent heard as waiting
+  costs less than a stuck one heard as finished. Written to, it is idle,
+  not working: nothing tells whether it works.
+- **Each new request counts once**: the same request again, before the
+  user looked, is the same time and sounds nothing; once they looked, or
+  when it asks for something else, it counts again.
+- **Nothing is guessed of a program that reports a Status**: its guess
+  ends with its first report, and its bells and notifications ask for
+  nothing more than it reports.
+- **A guess ends with its program**, as work under way does; a program
+  that has exited asks for nothing. A notification printed as its program
+  exits may be read after the exit, and then sounds nothing: the Keeper
+  tells of an exit as it collects the program, not after the last output.
+- **The guess is the Core's, kept with the layout**, not rebuilt from the
+  screen: whether a bell answered a key depends on when the user typed,
+  which a rebuilt screen cannot know. A Core that dies between hearing a
+  request and handing the layout to the Keeper forgets it.
+- **`moonship status` and `moonship sidebar` end a guessed Status's line
+  with `inferred`**, so that reported lines and the scripts that match
+  `id<tab>status<tab>` stay as they were.
+- **A guessed Status is a ring of seven beads** in its color, a point
+  wider than the reported dot, as the prototype's dotted dot.
 
 ## Layout
 
@@ -531,6 +565,13 @@ these are checked only in pictures of them):
 - The menus (File, Window) and their keys on your keyboard: ⌘T, ⌘W, ⌃⇥,
   ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
   Terminal at work.
+- A guessed Status's ring of beads beside a reported dot, in each theme.
+
+To decide:
+
+- Whether an Agent that only rings a bell or sends a notification should
+  be heard as waiting for you (now), or as done; and whether two seconds
+  after typing is the right quiet for a bell.
 
 To hear (nothing played a sound while you were away):
 

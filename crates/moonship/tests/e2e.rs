@@ -4481,3 +4481,204 @@ fn a_paste_of_any_size_reaches_the_program_whole() {
     assert_eq!(app.ask(&format!("paste {}", "x".repeat(70_000_000))), "ok");
     wait_for_line(&ms, &id, "70000000", 120);
 }
+
+/// Waits until `moonship status` says exactly this.
+fn wait_until_status_is(ms: &Moonship, wanted: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.ok(&["status"]) != wanted {
+        assert!(Instant::now() < deadline, "status is {:?}, never {wanted:?}", ms.ok(&["status"]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+impl Moonship {
+    /// What the Sidebar shows of the only Terminal there is.
+    fn only_facts(&self) -> String {
+        let sidebar = self.follow();
+        sidebar.next();
+        sidebar.next()
+    }
+}
+
+#[test]
+fn a_program_that_asks_for_attention_but_reports_nothing_waits_for_you_inferred() {
+    let ms = Moonship::new();
+    // Progress asks for nothing; a notification does, and says what for.
+    let script = r"printf '\033]9;4;1;50\033\\'; sleep 0.2; printf '\033]9;Approve the plan?\033\\'; read x;
+        printf '\a'; echo rang; read x; sleep 2.5; printf '\a'; read x; printf '\033]777;notify;Agent;Your turn\033\\'; read x";
+    let agent = ms.open(&["sh", "-c", script]);
+    let waiting = format!("{agent}\tblocked\t-\t-\tApprove the plan?\tinferred\n");
+    wait_until_status_is(&ms, &waiting);
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")));
+    let facts = format!("terminal {agent}\t-\tsh\t-\tblocked\t-\t-\tApprove the plan?\t1\tinferred\n");
+    assert_eq!(ms.only_facts(), facts);
+    // What was guessed outlives a crash and a Handoff, and counts once.
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), waiting);
+    assert_eq!(ms.only_facts(), facts);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["status"]), waiting);
+    assert_eq!(ms.only_facts(), facts);
+    // An answer leaves it idle, for nothing tells whether it works; a bell
+    // that answers a key just pressed asks for nothing.
+    ms.ok(&["write", &agent, "\r"]);
+    ms.wait_for_screen(&agent, |rows| rows.contains(&"rang"));
+    let idle = format!("{agent}\tidle\t-\t-\t\tinferred\n");
+    assert_eq!(ms.ok(&["status"]), idle);
+    assert!(!ms.ok(&["layout"]).contains("unseen"));
+    // A bell when nobody just typed asks for the user again.
+    ms.ok(&["write", &agent, "\r"]);
+    std::thread::sleep(Duration::from_secs(2));
+    wait_until_status_is(&ms, &format!("{agent}\tblocked\t-\t-\t\tinferred\n"));
+    assert_eq!(ms.only_facts(), format!("terminal {agent}\t-\tsh\t-\tblocked\t-\t-\t\t2\tinferred\n"));
+    // A notification asks for the user however soon after typing it comes.
+    ms.ok(&["write", &agent, "\r"]);
+    wait_until_status_is(&ms, &format!("{agent}\tblocked\t-\t-\tAgent: Your turn\tinferred\n"));
+    assert_eq!(ms.only_facts(), format!("terminal {agent}\t-\tsh\t-\tblocked\t-\t-\tAgent: Your turn\t3\tinferred\n"));
+}
+
+#[test]
+fn a_reported_status_outweighs_any_guess_and_a_guess_ends_with_its_program() {
+    let ms = Moonship::new();
+    // Once a program reports its Status, its bells and notifications ask
+    // for nothing it does not report, and nothing guessed before is left.
+    let script = r"printf '\033]777;notify;Codex;Turn complete\033\\'; read x;
+        printf '\033]7501;state=working:app=test-agent\033\\'; sleep 2.5; printf '\a\033]99;;Look\033\\'; echo rang; read x;
+        printf '\033]7501;state=clear\033\\'; echo cleared; read x";
+    let reporting = ms.open(&["sh", "-c", script]);
+    wait_until_status_is(&ms, &format!("{reporting}\tblocked\t-\t-\tCodex: Turn complete\tinferred\n"));
+    ms.ok(&["write", &reporting, "\r"]);
+    ms.wait_for_screen(&reporting, |rows| rows.contains(&"rang"));
+    assert_eq!(ms.ok(&["status"]), format!("{reporting}\tworking\t-\ttest-agent\t\n"));
+    assert_eq!(ms.only_facts(), format!("terminal {reporting}\t-\tsh\t-\tworking\t-\ttest-agent\t\t1\n"));
+    ms.ok(&["write", &reporting, "\r"]);
+    ms.wait_for_screen(&reporting, |rows| rows.contains(&"cleared"));
+    assert_eq!(ms.ok(&["status"]), "");
+    ms.ok(&["close", &reporting]);
+    // A guess ends with the program it was made of, even one waiting.
+    let go = ms.dir.join("go");
+    let script = format!(r"printf '\033]9;Waiting\033\\'; while [ ! -e '{}' ]; do sleep 0.05; done", go.display());
+    let waiting = ms.open(&["sh", "-c", &script]);
+    wait_until_status_is(&ms, &format!("{waiting}\tblocked\t-\t-\tWaiting\tinferred\n"));
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {waiting}\n")));
+    std::fs::write(&go, "").unwrap();
+    assert_eq!(ms.exit_code(&waiting), Some(0));
+    wait_until_status_is(&ms, "");
+    assert!(!ms.ok(&["layout"]).contains("unseen"));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), "");
+}
+
+#[test]
+fn a_terminal_an_agent_guessed_to_be_one_opens_is_a_pane_of_its_split() {
+    let ms = Moonship::new();
+    let bin = env!("CARGO_BIN_EXE_moonship");
+    let script = format!(r"printf '\033]9;Ready\033\\'; while read x; do '{bin}' open -- sleep 60; done");
+    let agent = ms.open(&["sh", "-c", &script]);
+    wait_until_status_is(&ms, &format!("{agent}\tblocked\t-\t-\tReady\tinferred\n"));
+    let helper = open_helper(&ms, &agent);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({agent}:1,{helper}:1)\nhelper {helper} {agent}\n"));
+}
+
+#[test]
+fn each_new_request_for_attention_counts_once() {
+    let ms = Moonship::new();
+    let script = format!(
+        r"w() {{ while [ ! -e '{}'/$1 ]; do sleep 0.05; done; }}
+        printf '\033]9;First\033\\'; printf '\033]9;First\033\\'; echo twice; w look;
+        printf '\033]9;First\033\\'; echo again; w other; printf '\033]9;Second\033\\'; echo second; w bell;
+        printf '\a'; printf '\a'; echo bells; read x",
+        ms.dir.display()
+    );
+    let agent = ms.open(&["sh", "-c", &script]);
+    let facts = |message: &str, marks: u32| format!("terminal {agent}\t-\tsh\t-\tblocked\t-\t-\t{message}\t{marks}\tinferred\n");
+    let unseen = || ms.ok(&["layout"]).contains(&format!("unseen {agent}\n"));
+    // The same request again, before the user looked, is the same time.
+    ms.wait_for_screen(&agent, |rows| rows.contains(&"twice"));
+    assert_eq!(ms.only_facts(), facts("First", 1));
+    // Once they looked, it is another.
+    ms.ok(&["focus", &agent]);
+    assert!(!unseen());
+    std::fs::write(ms.dir.join("look"), "").unwrap();
+    ms.wait_for_screen(&agent, |rows| rows.contains(&"again"));
+    assert_eq!(ms.only_facts(), facts("First", 2));
+    assert!(unseen());
+    // Another request is another time, looked at or not; bells too.
+    std::fs::write(ms.dir.join("other"), "").unwrap();
+    ms.wait_for_screen(&agent, |rows| rows.contains(&"second"));
+    assert_eq!(ms.only_facts(), facts("Second", 3));
+    std::fs::write(ms.dir.join("bell"), "").unwrap();
+    ms.wait_for_screen(&agent, |rows| rows.contains(&"bells"));
+    assert_eq!(ms.only_facts(), facts("", 4));
+}
+
+#[test]
+fn the_sidebar_hears_at_once_that_an_agent_guessed_to_wait_was_answered() {
+    let ms = Moonship::new();
+    // It echoes nothing and says nothing back.
+    let agent = ms.open(&["sh", "-c", r"stty -echo; printf '\033]9;Ask\033\\'; read x; exec sleep 60"]);
+    wait_until_status_is(&ms, &format!("{agent}\tblocked\t-\t-\tAsk\tinferred\n"));
+    let sidebar = ms.follow();
+    assert_eq!(sidebar.next(), format!("tab {agent}\nunseen {agent}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {agent}\t-\tsh\t-\tblocked\t-\t-\tAsk\t1\tinferred\n"));
+    ms.ok(&["write", &agent, "\r"]);
+    let mut told = [sidebar.next(), sidebar.next()];
+    told.sort();
+    assert_eq!(told, [format!("tab {agent}\n"), format!("terminal {agent}\t-\tsh\t-\tidle\t-\t-\t\t1\tinferred\n")]);
+}
+
+#[test]
+fn the_app_shows_a_guessed_status_as_a_ring_of_dots_and_a_reported_one_whole() {
+    let ms = Moonship::new();
+    // Both wait for you: one says so, the other only asked for attention.
+    let reported = ms.open(&["sh", "-c", r"printf '\033]7501;state=blocked:app=test-agent\033\\'; exec cat"]);
+    let guessed = ms.open(&["sh", "-c", r"printf '\033]9;Approve?\033\\'; exec cat"]);
+    wait_for_status(&ms, &reported, "blocked");
+    wait_for_status(&ms, &guessed, "blocked");
+    let mut app = AppWindow::open_app(&ms);
+    let found = |d: &Described, kind: &str| d.find(kind, &reported).is_some() && d.find(kind, &guessed).is_some();
+    let described = app.describe_until(|d| found(d, "row") && found(d, "strip"));
+    let (width, _, pixels) = app.frame(&ms);
+    let pixel = |x: usize, y: usize| <[u8; 3]>::try_from(&pixels[(y * width + x) * 4..][..3]).unwrap();
+    // The dark theme's blocked.
+    let blocked = [0xff, 0x9f, 0x0a];
+    // The pixels at least half blocked's color over a place's own, in a
+    // square at its start: where the Status shows, before what it says.
+    let inked = |[x, y, w, h]: [usize; 4]| -> Vec<(usize, usize)> {
+        let background = pixel(x + w - 1, y);
+        let half = |p: [u8; 3]| {
+            (0..3).filter(|&c| background[c].abs_diff(blocked[c]) >= 24).all(|c| {
+                let share = (f64::from(p[c]) - f64::from(background[c])) / (f64::from(blocked[c]) - f64::from(background[c]));
+                (0.5..=1.25).contains(&share)
+            })
+        };
+        (y..y + h).flat_map(|row| (x..x + h.min(w)).map(move |col| (col, row))).filter(|&(col, row)| half(pixel(col, row))).collect()
+    };
+    // Whether the middle of the pixels is one of them, and how many groups
+    // of touching pixels they make.
+    let hollow = |points: &[(usize, usize)]| {
+        let n = points.len();
+        let middle = (points.iter().map(|p| p.0).sum::<usize>() / n, points.iter().map(|p| p.1).sum::<usize>() / n);
+        !points.contains(&middle)
+    };
+    let groups = |points: &[(usize, usize)]| {
+        let mut left: Vec<(usize, usize)> = points.to_vec();
+        let mut count = 0;
+        while let Some(first) = left.pop() {
+            count += 1;
+            let mut reach = vec![first];
+            while let Some((x, y)) = reach.pop() {
+                let (near, far): (Vec<_>, Vec<_>) = left.iter().partition(|&&(a, b)| a.abs_diff(x) <= 1 && b.abs_diff(y) <= 1);
+                left = far;
+                reach.extend(near);
+            }
+        }
+        count
+    };
+    for kind in ["row", "strip"] {
+        let (whole, ring) = (inked(described.find(kind, &reported).unwrap()), inked(described.find(kind, &guessed).unwrap()));
+        assert!(!whole.is_empty() && !hollow(&whole) && groups(&whole) == 1, "{kind}: a reported Status is one whole dot: {whole:?}");
+        assert!(!ring.is_empty() && hollow(&ring) && groups(&ring) >= 4, "{kind}: a guessed one, a ring of dots: {ring:?}");
+    }
+}

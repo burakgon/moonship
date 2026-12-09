@@ -129,6 +129,8 @@ pub struct Facts {
     pub message: String,
     /// It only rises: the App sounds whenever it does.
     pub marks: u64,
+    /// The Status was guessed, not reported.
+    pub inferred: bool,
 }
 
 impl Facts {
@@ -136,6 +138,7 @@ impl Facts {
         w.u32(self.id).str(&self.title).str(&self.program);
         w.u32(u32::from(self.exited.is_some())).u32(self.exited.unwrap_or(0) as u32);
         w.str(&self.status).str(&self.kind).str(&self.app).str(&self.message).u64(self.marks);
+        w.u32(u32::from(self.inferred));
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -152,6 +155,8 @@ impl Facts {
             app: r.str()?,
             message: r.str()?,
             marks: r.u64()?,
+            // An older Core guessed nothing.
+            inferred: r.u32().is_some_and(|inferred| inferred != 0),
         })
     }
 }
@@ -167,6 +172,8 @@ pub struct Agent {
     pub kind: String,
     pub app: String,
     pub message: String,
+    /// The Status was guessed, not reported.
+    pub inferred: bool,
 }
 
 impl Request {
@@ -253,6 +260,13 @@ impl Reply {
                 for a in agents {
                     w.u32(a.id).str(&a.status).str(&a.kind).str(&a.app).str(&a.message);
                 }
+                // After them, where an older command leaves it unread: the
+                // Agents whose Status was guessed.
+                let inferred: Vec<u32> = agents.iter().filter(|a| a.inferred).map(|a| a.id).collect();
+                w.u32(inferred.len() as u32);
+                for id in inferred {
+                    w.u32(id);
+                }
                 &mut w
             }
             Reply::Scrollback { top, start, end, bytes } => w.tag(11).u64(*top).u64(*start).u64(*end).bytes(bytes),
@@ -293,9 +307,18 @@ impl Reply {
                     return None;
                 }
                 let agents = (0..n).map(|_| {
-                    Some(Agent { id: r.u32()?, status: r.str()?, kind: r.str()?, app: r.str()?, message: r.str()? })
+                    let (id, status, kind, app, message) = (r.u32()?, r.str()?, r.str()?, r.str()?, r.str()?);
+                    Some(Agent { id, status, kind, app, message, inferred: false })
                 });
-                Reply::Agents { agents: agents.collect::<Option<_>>()? }
+                let mut agents: Vec<Agent> = agents.collect::<Option<_>>()?;
+                // An older Core guessed nothing.
+                if !r.0.is_empty() {
+                    for _ in 0..r.u32()? {
+                        let id = r.u32()?;
+                        agents.iter_mut().filter(|a| a.id == id).for_each(|a| a.inferred = true);
+                    }
+                }
+                Reply::Agents { agents }
             }
             11 => Reply::Scrollback { top: r.u64()?, start: r.u64()?, end: r.u64()?, bytes: r.bytes()?.to_vec() },
             12 => Reply::Numbered { first: r.u64()? },

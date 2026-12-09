@@ -16,7 +16,12 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// A bell this soon after the Terminal was written to answers a key, as
+/// when a completion finds nothing or an editor refuses a motion: it asks
+/// for nobody's attention.
+const BELL_AFTER_WRITING: Duration = Duration::from_secs(2);
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
@@ -82,6 +87,8 @@ struct Terminal {
     ended: bool,
     /// How many bytes the last checkpoint took.
     last_checkpoint: u64,
+    /// When the Terminal was last written to.
+    written: Option<Instant>,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -391,6 +398,13 @@ impl Core {
                 for piece in bytes.chunks(link::PIECE) {
                     self.send_keeper(&ToKeeper::Input { id, bytes: piece.to_vec() });
                 }
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    t.written = Some(Instant::now());
+                }
+                if self.layout.infer_answered(id) {
+                    self.changed.insert(id);
+                    self.keep_layout();
+                }
                 Reply::Done
             }
             Request::Scrollback { id, top } => match self.terminals.get(&id) {
@@ -447,7 +461,7 @@ impl Core {
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
                 ids.sort_unstable();
-                let agents = ids.into_iter().filter_map(|id| agent(id, self.terminals[&id].screen.records())).collect();
+                let agents = ids.into_iter().filter_map(|id| agent(id, &self.terminals[&id], &self.layout)).collect();
                 Reply::Agents { agents }
             }
             Request::Watch { id } => match self.terminals.get_mut(&id) {
@@ -720,6 +734,9 @@ impl Core {
                 for fd in std::mem::take(&mut t.waiters) {
                     self.send(fd, &Reply::Exited { status });
                 }
+                if self.layout.guess_over(id) {
+                    self.keep_layout();
+                }
                 self.judge(id);
             }
             ToCore::Opened { id, pid } => {
@@ -745,7 +762,8 @@ impl Core {
         for event in t.screen.take_events() {
             match event {
                 vt::Event::Reply(reply) => self.send_keeper(&ToKeeper::Input { id, bytes: reply }),
-                vt::Event::Bell => {}
+                vt::Event::Bell => self.attention(id, None),
+                vt::Event::Notification(text) => self.attention(id, Some(text)),
             }
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
@@ -783,6 +801,20 @@ impl Core {
         self.judge(id);
     }
 
+    /// A program asked for attention, with a notification's text or a
+    /// bell. Unless it reports its Status itself, has exited, or the bell
+    /// answers a key just pressed, as when a completion finds nothing, its
+    /// Agent waits for the user, inferred. Only its output asks: what that
+    /// changes is judged after it.
+    fn attention(&mut self, id: u32, asked: Option<String>) {
+        let Some(t) = self.terminals.get(&id) else { return };
+        let answers_a_key = asked.is_none() && t.written.is_some_and(|at| at.elapsed() < BELL_AFTER_WRITING);
+        let asks = t.screen.records().is_empty() && t.exit_status.is_none() && !answers_a_key;
+        if asks && self.layout.infer_waiting(id, asked.unwrap_or_default()) {
+            self.keep_layout();
+        }
+    }
+
     /// Judges the Status of the Agent in a Terminal, if it is one, after
     /// anything that may have changed it or anything else the Sidebar shows
     /// of the Terminal: one that comes to need the user waits in the
@@ -790,7 +822,9 @@ impl Core {
     fn judge(&mut self, id: u32) {
         self.changed.insert(id);
         let status = self.terminals.get(&id).and_then(|t| speaking(t.screen.records())).map(|r| r.status);
-        if self.layout.judge(id, status) {
+        // What an Agent reports needs no guess.
+        let uninferred = status.is_some() && self.layout.uninfer(id);
+        if self.layout.judge(id, status) || uninferred {
             self.keep_layout();
         }
     }
@@ -868,13 +902,14 @@ impl Core {
                 paused: false,
                 ended: false,
                 last_checkpoint: 0,
+                written: None,
             },
         );
         self.next_id += 1;
         self.changed.insert(id);
         let program = argv.first().and_then(|name| Path::new(name).file_name());
         self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
-        match opener.filter(|&opener| self.terminals.get(&opener).is_some_and(|t| agent(opener, t.screen.records()).is_some())) {
+        match opener.filter(|&opener| self.terminals.get(&opener).is_some_and(|t| agent(opener, t, &self.layout).is_some())) {
             Some(agent) => self.layout.add_helper(id, agent, |t| self.terminals.get(&t).map(|t| (t.cols, t.rows))),
             None => self.layout.add(id),
         }
@@ -1002,6 +1037,7 @@ impl Core {
                 paused: t.paused,
                 ended: t.ended,
                 last_checkpoint: 0,
+                written: None,
             };
             core.terminals.insert(t.id, terminal);
         }
@@ -1090,6 +1126,7 @@ fn rebuild(held: Held) -> Terminal {
         paused: false,
         ended: held.ended,
         last_checkpoint: held.checkpoint.len() as u64,
+        written: None,
     }
 }
 
@@ -1106,22 +1143,33 @@ fn speaking(records: &[vt::Record]) -> Option<&vt::Record> {
 
 /// What the Sidebar shows of a Terminal.
 fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
-    let agent = agent(id, t.screen.records());
-    let (status, kind, app, message) = agent.map(|a| (a.status, a.kind, a.app, a.message)).unwrap_or_default();
+    let agent = agent(id, t, layout);
+    let (status, kind, app, message, inferred) =
+        agent.map(|a| (a.status, a.kind, a.app, a.message, a.inferred)).unwrap_or_default();
     let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
-    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id) }
+    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred }
 }
 
-/// The Status of the Agent in a Terminal with these records, if it is one.
-fn agent(id: u32, records: &[vt::Record]) -> Option<wire::Agent> {
-    let record = speaking(records)?;
-    let status = match record.status {
+fn status_word(status: vt::Status) -> &'static str {
+    match status {
         vt::Status::Idle => "idle",
         vt::Status::Working => "working",
         vt::Status::Blocked => "blocked",
         vt::Status::Done => "done",
         vt::Status::Error => "error",
+    }
+}
+
+/// The Status of the Agent in a Terminal, if it is one: what its records
+/// report, or else what was guessed of it.
+fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
+    let records = t.screen.records();
+    let Some(record) = speaking(records) else {
+        let (status, asked) = layout.inferred(id)?;
+        let (status, message) = (status_word(status).into(), asked.to_owned());
+        return Some(wire::Agent { id, status, kind: String::new(), app: String::new(), message, inferred: true });
     };
+    let status = status_word(record.status);
     let kind = match record.kind {
         Some(vt::Kind::Permission) => "permission",
         Some(vt::Kind::Question) => "question",
@@ -1145,6 +1193,7 @@ fn agent(id: u32, records: &[vt::Record]) -> Option<wire::Agent> {
         kind: kind.into(),
         app: app.unwrap_or_default(),
         message: record.msg.clone().or_else(|| record.title.clone()).unwrap_or_default(),
+        inferred: false,
     })
 }
 

@@ -1606,3 +1606,52 @@ fn a_screen_rebuilt_from_a_snapshot_numbers_its_history_as_the_original_did() {
     rebuilt.feed(b"x\r\n");
     assert_eq!(rebuilt.history_total(), 9);
 }
+
+/// The notifications a program asks for when fed `bytes`.
+fn notifications(bytes: &[u8]) -> Vec<String> {
+    let mut s = Screen::new(80, 24);
+    s.feed(bytes);
+    s.take_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            vt::Event::Notification(text) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_program_asks_for_a_notification_in_any_of_three_ways() {
+    // iTerm2's: anything but ConEmu's commands, as Ghostty reads them.
+    assert_eq!(notifications(b"\x1b]9;Approve rm -rf build?\x07"), ["Approve rm -rf build?"]);
+    assert_eq!(notifications(b"\x1b]9;1a\x1b\\\x1b]9;4\x07\x1b]9;10;4\x07"), ["1a", "4", "10;4"]);
+    for conemu in [&b"4;1;50"[..], b"4;0", b"9;/tmp", b"1;100", b"3;title", b"2;box", b"12", b"5", b"10", b"10;1"] {
+        assert_eq!(notifications(&[b"\x1b]9;", conemu, b"\x07"].concat()), [] as [String; 0], "{}", String::from_utf8_lossy(conemu));
+    }
+    // rxvt's notify extension: a title, then a body that may hold semicolons.
+    assert_eq!(notifications(b"\x1b]777;notify;Codex;Turn complete\x1b\\"), ["Codex: Turn complete"]);
+    assert_eq!(notifications(b"\x1b]777;notify;T;a;b\x07\x1b]777;notify;;Body\x07\x1b]777;notify;Title;\x07"), ["T: a;b", "Body", "Title"]);
+    assert_eq!(notifications(b"\x1b]777;notify;T\x07\x1b]777;other;T;B\x07\x1b]777;notify\x07"), [] as [String; 0]);
+    // kitty's: shown once done, its title and body in chunks, perhaps base64.
+    assert_eq!(notifications(b"\x1b]99;;Hello world\x1b\\"), ["Hello world"]);
+    assert_eq!(notifications(b"\x1b]99;i=1:d=0;Hello\x1b\\\x1b]99;i=1:p=body;This is cool\x1b\\"), ["Hello: This is cool"]);
+    assert_eq!(notifications(b"\x1b]99;i=1:d=0;Hel\x1b\\\x1b]99;i=1:d=0;lo\x1b\\\x1b]99;i=1;\x1b\\"), ["Hello"]);
+    assert_eq!(notifications(b"\x1b]99;e=1;SGVsbG8=\x1b\\\x1b]99;p=body;Just a body\x1b\\"), ["Hello", "Just a body"]);
+    for other in [&b"i=1:p=close;"[..], b"i=1:p=?;", b"i=1:p=alive;", b"p=icon:e=1;AAAA", b";", b"i=1:p=buttons;Yes"] {
+        assert_eq!(notifications(&[b"\x1b]99;", other, b"\x1b\\"].concat()), [] as [String; 0], "{}", String::from_utf8_lossy(other));
+    }
+}
+
+#[test]
+fn a_notification_is_checked_as_a_reported_message_is() {
+    // Valid UTF-8 without control characters, at most 2048 bytes.
+    assert_eq!(notifications("\x1b]9;ünïcødé ✓\x07".as_bytes()), ["ünïcødé ✓"]);
+    assert_eq!(notifications(b"\x1b]9;\xff\xfe\x07"), [] as [String; 0]);
+    assert_eq!(notifications(b"\x1b]99;e=1;YQli\x1b\\"), [] as [String; 0], "a tab, once decoded");
+    assert_eq!(notifications(format!("\x1b]9;{}\x07", "x".repeat(2048)).as_bytes()).len(), 1);
+    assert_eq!(notifications(format!("\x1b]9;{}\x07", "x".repeat(2049)).as_bytes()), [] as [String; 0]);
+    // A bell ending a notification rings nothing.
+    let mut s = Screen::new(80, 24);
+    s.feed(b"\x1b]9;done\x07");
+    assert_eq!(s.take_events(), [vt::Event::Notification("done".into())]);
+}

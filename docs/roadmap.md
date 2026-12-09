@@ -39,6 +39,14 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   ends work under way. `moonship status` lists every Agent. Seen with
   the real claude: idle, working with its message, Blocked on a
   permission with what it asks, idle again when declined, done.
+- **Inferred Status** (2026-12-09): a program that reports no Status but
+  rings a bell or asks for a desktop notification, in iTerm2's way (OSC
+  9, told apart from ConEmu's commands as Ghostty does), rxvt's (OSC 777)
+  or kitty's (OSC 99), waits for the user, inferred, with what it asked;
+  written to, it is idle. A bell that answers a key just pressed asks for
+  nothing; nothing is guessed of a program that reports. The guess outlives
+  crashes and Handoffs, ends with its program, and shows as inferred in
+  `moonship status`, `moonship sidebar` and the App, as a ring of beads.
 - **Layout in the Core**: the Sidebar's order, Splits with integer shares,
   Pins, Helpers that open in their Agent's Split, closing, focus and the
   Attention strip, all behind CLI commands (`moonship layout`, `join`,
@@ -147,11 +155,10 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, links, clipboard and notifications, images (kitty graphics,
   sixel), reflow.
-- **Agents in the Core, the rest**: Inferred Status from attention
-  signals (BEL, OSC 9, 777, 99); a stream of Status changes for the App;
-  resume commands from OSC 7577; hooks for agents that report nothing
-  themselves; an Agent run from a shell without shell integration ends
-  when the shell takes the terminal back.
+- **Agents in the Core, the rest**: resume commands from OSC 7577; an
+  Agent run from a shell without shell integration ends when the shell
+  takes the terminal back, reported or guessed; hooks for agents that
+  report nothing themselves.
 - **Restore after a reboot**: the layout and each Terminal's folder
   written to disk; Agents that can resume (OSC 7577) resumed, when the App
   opens.

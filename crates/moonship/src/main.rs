@@ -173,7 +173,8 @@ fn status() -> Result<(), String> {
         Ok(Some(Reply::Agents { agents })) => {
             let dash = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
             for a in agents {
-                println!("{}\t{}\t{}\t{}\t{}", a.id, a.status, dash(&a.kind), dash(&a.app), a.message);
+                let inferred = if a.inferred { "\tinferred" } else { "" };
+                println!("{}\t{}\t{}\t{}\t{}{inferred}", a.id, a.status, dash(&a.kind), dash(&a.app), a.message);
             }
             Ok(())
         }
@@ -223,10 +224,11 @@ fn sidebar() -> Result<(), String> {
 fn facts_line(facts: &wire::Facts) -> String {
     let dash = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
     let exit = facts.exited.map_or("-".to_owned(), |status| exit_code(status).to_string());
-    let wire::Facts { id, title, program, status, kind, app, message, marks, .. } = facts;
+    let wire::Facts { id, title, program, status, kind, app, message, marks, inferred, .. } = facts;
     let words = [title, program].map(|s| dash(s));
     let [title, program] = &words;
-    format!("terminal {id}\t{title}\t{program}\t{exit}\t{}\t{}\t{}\t{message}\t{marks}\n", dash(status), dash(kind), dash(app))
+    let inferred = if *inferred { "\tinferred" } else { "" };
+    format!("terminal {id}\t{title}\t{program}\t{exit}\t{}\t{}\t{}\t{message}\t{marks}{inferred}\n", dash(status), dash(kind), dash(app))
 }
 
 /// A wait status as a shell says it: the exit code, or 128 and the signal.

@@ -689,13 +689,13 @@ impl Bar {
             marks.push(filled(rect, size::ROW_RADIUS, [r, g, b, 26]));
         }
         let (x, y) = (rect.x + px(size::ROW_X), rect.y + px(size::ROW_Y));
-        if let Some([r, g, b]) = hue {
+        if let Some(rgb @ [r, g, b]) = hue {
             let dot = Rect { x: x + px((size::MARK - size::DOT) / 2.0), y: y + px(4.0), width: px(size::DOT), height: px(size::DOT) };
             if unseen {
                 let halo = Rect { x: dot.x - px(3.0), y: dot.y - px(3.0), width: dot.width + px(6.0), height: dot.height + px(6.0) };
                 marks.push(filled(halo, size::DOT / 2.0 + 3.0, [r, g, b, 61]));
             }
-            marks.push(filled(dot, size::DOT / 2.0, [r, g, b, 255]));
+            status_dot(dot, rgb, self.guessed(id), self.scale, marks);
         }
         let text_x = x + px(size::MARK + size::GAP);
         let room = (rect.x + rect.width - px(size::ROW_X) - text_x).max(0) as u16;
@@ -726,9 +726,9 @@ impl Bar {
         for &(id, entry) in &self.entries {
             let x = entry.x + px(size::ENTRY_X);
             let hue = self.status(id).map(|s| chrome.status[s]);
-            if let Some([r, g, b]) = hue {
+            if let Some(rgb) = hue {
                 let dot = Rect { x: x + px((size::MARK - size::DOT) / 2.0), y: entry.y + px((size::ENTRY - size::DOT) / 2.0), width: px(size::DOT), height: px(size::DOT) };
-                marks.push(filled(dot, size::DOT / 2.0, [r, g, b, 255]));
+                status_dot(dot, rgb, self.guessed(id), self.scale, marks);
             }
             let text_x = x + px(size::MARK + size::GAP);
             let end = entry.x + entry.width - px(size::ENTRY_X);
@@ -764,6 +764,11 @@ impl Bar {
     /// What the Terminal's Agent reports, if it runs one.
     fn agent(&self, id: u32) -> Option<&Facts> {
         self.facts.get(&id).filter(|facts| !facts.status.is_empty())
+    }
+
+    /// Whether an Agent's Status was guessed, not reported.
+    fn guessed(&self, id: u32) -> bool {
+        self.agent(id).is_some_and(|facts| facts.inferred)
     }
 
     /// What an Agent last said.
@@ -935,5 +940,28 @@ fn divide(node: &Node, rect: Rect, gap: i32, least: i32, parts: &mut Vec<(u32, R
             let high = (room * (before + next) / total) as i32;
             gaps.push(Divider { rect: after, id: ids[0], side, origin, room: room as i32, index: i as i32, gap, low: start, now: end, high, least });
         }
+    }
+}
+
+/// An Agent's Status as a dot of its color at `dot`: whole when the Agent
+/// reported it; when it was guessed, a ring of beads a point wider, as a
+/// dotted border draws it.
+fn status_dot(dot: Rect, [r, g, b]: Rgb, guessed: bool, scale: f64, marks: &mut Vec<Mark<'_>>) {
+    let (color, side) = ([r, g, b, 255], dot.width.max(0) as u16);
+    if !guessed {
+        marks.push(Mark::Rect { x: dot.x, y: dot.y, width: side, height: side, radius: side / 2, color });
+        return;
+    }
+    // An even number of pixels across, so that each bead is round.
+    let bead = 2.0 * (0.8 * scale).round().max(1.0);
+    let middle = (f64::from(dot.x) + f64::from(side) / 2.0, f64::from(dot.y) + f64::from(side) / 2.0);
+    let ring = (f64::from(side) + scale - bead) / 2.0;
+    // As many as a dotted border of 1.6 points spaces, as far apart as wide.
+    let beads = (std::f64::consts::TAU * ring / (3.2 * scale)).round().max(4.0);
+    for i in 0..beads as u16 {
+        let angle = std::f64::consts::TAU * f64::from(i) / beads - std::f64::consts::FRAC_PI_2;
+        let (x, y) = (middle.0 + ring * angle.cos() - bead / 2.0, middle.1 + ring * angle.sin() - bead / 2.0);
+        let width = bead as u16;
+        marks.push(Mark::Rect { x: x.round() as i32, y: y.round() as i32, width, height: width, radius: width / 2, color });
     }
 }
