@@ -93,4 +93,14 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   drop, Alerts, notifications, the Dock badge, settings, restore, updates
   and local crash reports.
 - **Benchmarks**: the seven metrics of the README, reproducible with one
-  command.
+  command. Memory is measured as macOS counts it (the physical footprint
+  Activity Monitor shows), at rest and while drawing, for every contender
+  alike. At rest means at least 3 seconds after the last frame: any
+  process that gives the GPU work is charged about 170 MiB of the GPU
+  driver's memory from its first frame until about 2 seconds after its
+  last (measured on an M5 Max with macOS 27, and reproduced with a 30-line
+  Swift program; no setting of the command queue or command buffers
+  changes it). Moonship's own cost before that: about 5 MiB for the
+  frameworks, the GPU device and the font, in its own process (a Rust test
+  binary is charged some 38 MiB more for the same calls, so memory is
+  never measured inside one).
