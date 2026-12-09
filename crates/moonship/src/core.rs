@@ -21,6 +21,12 @@ use std::time::{Duration, Instant};
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
 
+/// A watcher owed more than this stops the Core reading its Terminal, so the
+/// program waits instead of anything being dropped. Reading resumes once
+/// every watcher is owed less than `RESUME_BELOW`.
+const PAUSE_ABOVE: usize = 1 << 20;
+const RESUME_BELOW: usize = 256 << 10;
+
 /// The variable through which a Core finds the state its previous version
 /// handed down.
 const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
@@ -49,6 +55,11 @@ struct Terminal {
     /// Input the program has not taken yet.
     input: Vec<u8>,
     exit_status: Option<i32>,
+    watchers: Vec<RawFd>,
+    /// Reading stopped until its watchers catch up.
+    paused: bool,
+    /// Its program and every process it started have closed the terminal.
+    ended: bool,
 }
 
 struct Client {
@@ -216,14 +227,14 @@ impl Core {
             };
             let reply = match request {
                 Some(Request::Handoff) => Reply::Failed { reason: self.handoff(fd) },
-                Some(request) => self.respond(request),
+                Some(request) => self.respond(fd, request),
                 None => Reply::Failed { reason: "malformed request".into() },
             };
             self.send(fd, &reply);
         }
     }
 
-    fn respond(&mut self, request: Request) -> Reply {
+    fn respond(&mut self, client: RawFd, request: Request) -> Reply {
         match request {
             Request::Open { argv, cwd } => match self.open(&argv, &cwd) {
                 Ok(id) => Reply::Opened { id },
@@ -238,6 +249,14 @@ impl Core {
                     t.input.extend_from_slice(&bytes);
                     self.flush_input(id);
                     Reply::Done
+                }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
+            Request::Watch { id } => match self.terminals.get_mut(&id) {
+                Some(t) if t.ended => Reply::Done,
+                Some(t) => {
+                    t.watchers.push(client);
+                    Reply::Watching
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
@@ -266,14 +285,14 @@ impl Core {
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
-                    return;
+                    break;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => {
-                    self.drop_client(fd);
-                    return;
-                }
+                Err(_) => return self.drop_client(fd),
             }
+        }
+        if client.outbox.len() < RESUME_BELOW {
+            self.resume_drained();
         }
     }
 
@@ -281,6 +300,31 @@ impl Core {
         self.unwatch_read(fd);
         let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_DELETE, 0);
         self.clients.remove(&fd);
+        for t in self.terminals.values_mut() {
+            t.watchers.retain(|&w| w != fd);
+        }
+        self.resume_drained();
+    }
+
+    fn owed(&self, fd: RawFd) -> usize {
+        self.clients.get(&fd).map_or(0, |c| c.outbox.len())
+    }
+
+    /// Resumes reading every paused Terminal whose watchers have caught up.
+    fn resume_drained(&mut self) {
+        let ready: Vec<u32> = self
+            .terminals
+            .iter()
+            .filter(|(_, t)| t.paused && t.watchers.iter().all(|&w| self.owed(w) < RESUME_BELOW))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ready {
+            if let Some(t) = self.terminals.get_mut(&id) {
+                t.paused = false;
+                let fd = t.master.as_raw_fd();
+                let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
+            }
+        }
     }
 
     fn open(&mut self, argv: &[String], cwd: &str) -> io::Result<u32> {
@@ -311,6 +355,9 @@ impl Core {
                 screen: vt::Screen::new(COLS, ROWS),
                 input: Vec::new(),
                 exit_status: None,
+                watchers: Vec::new(),
+                paused: false,
+                ended: false,
             },
         );
         self.next_id += 1;
@@ -318,20 +365,56 @@ impl Core {
     }
 
     fn read_terminal(&mut self, id: u32) {
-        let Some(t) = self.terminals.get_mut(&id) else { return };
         let mut buf = [0; 64 << 10];
         loop {
+            let Some(t) = self.terminals.get_mut(&id) else { return };
+            if t.paused || t.ended {
+                return;
+            }
             match t.master.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => t.screen.feed(&buf[..n]),
+                Ok(0) => return self.output_ended(id),
+                Ok(n) => {
+                    t.screen.feed(&buf[..n]);
+                    if t.watchers.is_empty() {
+                        continue;
+                    }
+                    let frame = Reply::Output { bytes: buf[..n].to_vec() }.encode();
+                    let watchers = t.watchers.clone();
+                    for &fd in &watchers {
+                        if let Some(client) = self.clients.get_mut(&fd) {
+                            client.outbox.extend_from_slice(&frame);
+                        }
+                        self.flush(fd);
+                    }
+                    if watchers.iter().any(|&w| self.owed(w) > PAUSE_ABOVE) {
+                        self.pause(id);
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 // EIO: every process has closed its side of the terminal.
-                Err(_) => break,
+                Err(_) => return self.output_ended(id),
             }
         }
+    }
+
+    fn pause(&mut self, id: u32) {
+        if let Some(t) = self.terminals.get_mut(&id) {
+            t.paused = true;
+            let fd = t.master.as_raw_fd();
+            let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
+        }
+    }
+
+    /// The terminal will never carry output again: tell its watchers.
+    fn output_ended(&mut self, id: u32) {
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        t.ended = true;
         let fd = t.master.as_raw_fd();
-        self.unwatch_read(fd);
+        let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
+        for fd in std::mem::take(&mut t.watchers) {
+            self.send(fd, &Reply::Done);
+        }
     }
 
     /// Gives the program as much of its pending input as it takes now.
@@ -408,6 +491,9 @@ impl Core {
                     cols: t.cols,
                     rows: t.rows,
                     exit_status: t.exit_status,
+                    paused: t.paused,
+                    ended: t.ended,
+                    watchers: t.watchers.clone(),
                     input: t.input.clone(),
                     screen: t.screen.snapshot(),
                 })
@@ -503,8 +589,24 @@ impl Core {
                     None => {}
                 }
             }
-            core.watch_read(master.as_raw_fd(), Source::Terminal(t.id))?;
-            let terminal = Terminal { pid: t.pid, master, cols: t.cols, rows: t.rows, screen, input: t.input, exit_status };
+            let fd = master.as_raw_fd();
+            if t.paused || t.ended {
+                core.sources.insert(fd, Source::Terminal(t.id));
+            } else {
+                core.watch_read(fd, Source::Terminal(t.id))?;
+            }
+            let terminal = Terminal {
+                pid: t.pid,
+                master,
+                cols: t.cols,
+                rows: t.rows,
+                screen,
+                input: t.input,
+                exit_status,
+                watchers: t.watchers,
+                paused: t.paused,
+                ended: t.ended,
+            };
             core.terminals.insert(t.id, terminal);
             core.flush_input(t.id);
         }

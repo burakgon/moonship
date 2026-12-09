@@ -1,8 +1,9 @@
 //! Moonship's end-to-end seam: the `moonship` command, driven the way a person
 //! or an agent drives it, with real processes and real terminals.
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -23,12 +24,24 @@ impl Moonship {
         Self { dir }
     }
 
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(self.dir.join("moonship"));
+        command.args(args).env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"));
+        command
+    }
+
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(self.dir.join("moonship"))
-            .args(args)
-            .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
-            .output()
-            .unwrap()
+        self.command(args).output().unwrap()
+    }
+
+    /// Starts `moonship watch <id>` and returns once it is watching. Its
+    /// output is left unread until the caller reads it.
+    fn watch(&self, id: &str) -> Child {
+        let mut watcher = self.command(&["watch", id]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(watcher.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        assert!(line.contains("watching"), "the watcher said: {line}");
+        watcher
     }
 
     /// Runs a command that must succeed, and returns what it printed.
@@ -116,4 +129,31 @@ fn a_handoff_keeps_every_terminal_with_its_program_and_screen() {
     assert_eq!(ms.core_pid(), core, "the same Core process runs the new version");
     ms.ok(&["write", &id, "after\r"]);
     ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before", "after", "after"]));
+}
+
+#[test]
+fn no_output_is_lost_or_repeated_across_a_handoff() {
+    const N: u32 = 300_000;
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", &format!("read go; seq 1 {N}")]);
+    let mut watcher = ms.watch(&id);
+    ms.ok(&["write", &id, "\r"]);
+
+    // Nobody reads the watcher yet, so its pipe, its socket and the Core's
+    // queue for it fill up, and the counter stalls in the middle: the
+    // Handoff happens with output held at every stage.
+    std::thread::sleep(Duration::from_millis(300));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    let screen = ms.ok(&["read", &id]);
+    let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).last().unwrap_or(0);
+    assert!(shown < N, "the counter had already finished before the Handoff:\n{screen}");
+
+    let mut out = String::new();
+    watcher.stdout.as_mut().unwrap().read_to_string(&mut out).unwrap();
+    assert!(watcher.wait().unwrap().success());
+    let lines: Vec<&str> = out.split("\r\n").filter(|l| !l.is_empty()).collect();
+    let numbers: Vec<u32> = lines.iter().map(|l| l.parse().unwrap_or_else(|_| panic!("not a number: {l:?}"))).collect();
+    assert_eq!(numbers.len(), N as usize, "every line arrives exactly once");
+    assert!(numbers.iter().copied().eq(1..=N), "and in order");
 }

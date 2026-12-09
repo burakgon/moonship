@@ -15,6 +15,11 @@ pub fn ask(request: &Request) -> io::Result<Reply> {
     exchange(&mut stream, request)
 }
 
+/// A connection to the running Core, if there is one.
+pub fn connect_running() -> io::Result<Option<UnixStream>> {
+    connect(false)
+}
+
 /// Asks the Core only if one is running.
 pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
     match connect(false)? {

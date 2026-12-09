@@ -31,6 +31,11 @@ pub struct TerminalState {
     pub cols: u16,
     pub rows: u16,
     pub exit_status: Option<i32>,
+    /// Reading stopped until its watchers catch up.
+    pub paused: bool,
+    /// Its program and every process it started have closed the terminal.
+    pub ended: bool,
+    pub watchers: Vec<RawFd>,
     pub input: Vec<u8>,
     /// The screen as terminal output; see `vt::Screen::snapshot`.
     pub screen: Vec<u8>,
@@ -56,6 +61,11 @@ impl State {
                 Some(status) => w.u32(1).u32(status as u32),
                 None => w.u32(0),
             };
+            w.u32(u32::from(t.paused) | u32::from(t.ended) << 1);
+            w.u32(t.watchers.len() as u32);
+            for &fd in &t.watchers {
+                w.u32(fd as u32);
+            }
             w.bytes(&t.input).bytes(&t.screen);
         }
         w.u32(self.clients.len() as u32);
@@ -95,10 +105,28 @@ impl State {
                 1 => Some(r.u32()? as i32),
                 _ => return None,
             };
+            let flags = r.u32()?;
+            let (paused, ended) = (flags & 1 != 0, flags & 2 != 0);
+            let mut watchers = Vec::new();
+            for _ in 0..r.u32()? {
+                watchers.push(r.u32()? as RawFd);
+            }
             let input = r.bytes()?.to_vec();
             let screen = r.bytes()?.to_vec();
             let (cols, rows) = ((size >> 16) as u16, size as u16);
-            terminals.push(TerminalState { id, pid, master, cols, rows, exit_status, input, screen });
+            terminals.push(TerminalState {
+                id,
+                pid,
+                master,
+                cols,
+                rows,
+                exit_status,
+                paused,
+                ended,
+                watchers,
+                input,
+                screen,
+            });
         }
         let mut clients = Vec::new();
         for _ in 0..r.u32()? {

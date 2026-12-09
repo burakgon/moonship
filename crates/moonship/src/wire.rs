@@ -18,6 +18,9 @@ pub enum Request {
     Shutdown,
     /// Hand every Terminal over to the binary now at the Core's path.
     Handoff,
+    /// Every byte the Terminal's program writes from now on, until it is
+    /// done writing.
+    Watch { id: u32 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -26,6 +29,9 @@ pub enum Reply {
     Screen { rows: Vec<String> },
     Done,
     Failed { reason: String },
+    /// A Watch has begun: no byte written from here on will be missed.
+    Watching,
+    Output { bytes: Vec<u8> },
 }
 
 impl Request {
@@ -37,6 +43,7 @@ impl Request {
             Request::Shutdown => w.tag(3),
             Request::Write { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
             Request::Handoff => w.tag(5),
+            Request::Watch { id } => w.tag(6).u32(*id),
         };
         w.finish()
     }
@@ -49,6 +56,7 @@ impl Request {
             3 => Request::Shutdown,
             4 => Request::Write { id: r.u32()?, bytes: r.bytes()?.to_vec() },
             5 => Request::Handoff,
+            6 => Request::Watch { id: r.u32()? },
             _ => return None,
         };
         r.end(request)
@@ -63,6 +71,8 @@ impl Reply {
             Reply::Screen { rows } => w.tag(2).strs(rows),
             Reply::Done => w.tag(3),
             Reply::Failed { reason } => w.tag(4).str(reason),
+            Reply::Watching => w.tag(5),
+            Reply::Output { bytes } => w.tag(6).bytes(bytes),
         };
         w.finish()
     }
@@ -74,6 +84,8 @@ impl Reply {
             2 => Reply::Screen { rows: r.strs()? },
             3 => Reply::Done,
             4 => Reply::Failed { reason: r.str()? },
+            5 => Reply::Watching,
+            6 => Reply::Output { bytes: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.end(reply)

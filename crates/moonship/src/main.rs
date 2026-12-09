@@ -19,6 +19,7 @@ fn main() -> ExitCode {
         ["open", "--", command @ ..] | ["open", command @ ..] if !command.is_empty() => open(command),
         ["read", id] => read(id),
         ["write", id, text] => write(id, text),
+        ["watch", id] => watch(id),
         ["handoff"] => handoff(),
         ["shutdown"] => shutdown(),
         ["core"] => core::run().map_err(|e| format!("core: {e}")),
@@ -38,6 +39,8 @@ const USAGE: &str = "
 usage: moonship open [--] <command>...   open a Terminal running a command; prints its id
        moonship read <id>                print the Terminal's screen
        moonship write <id> <text>        type text into the Terminal
+       moonship watch <id>               print everything the Terminal's program writes
+                                         from now on, until it is done
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core
@@ -65,6 +68,28 @@ fn write(id: &str, text: &str) -> Result<(), String> {
     match cli::ask(&Request::Write { id, bytes: text.as_bytes().to_vec() }) {
         Ok(Reply::Done) => Ok(()),
         other => Err(failure(other)),
+    }
+}
+
+fn watch(id: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    wire::send(&mut stream, &Request::Watch { id }.encode()).map_err(|e| e.to_string())?;
+    let mut stdout = std::io::stdout().lock();
+    loop {
+        let message = wire::receive(&mut stream).map_err(|e| e.to_string())?;
+        match Reply::decode(&message) {
+            Some(Reply::Watching) => eprintln!("moonship: watching terminal {id}"),
+            Some(Reply::Output { bytes }) => {
+                if stdout.write_all(&bytes).and_then(|()| stdout.flush()).is_err() {
+                    return Ok(()); // whoever read our output has gone
+                }
+            }
+            Some(Reply::Done) => return Ok(()),
+            Some(Reply::Failed { reason }) => return Err(reason),
+            other => return Err(format!("unexpected reply: {other:?}")),
+        }
     }
 }
 
