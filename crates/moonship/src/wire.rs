@@ -22,6 +22,8 @@ pub enum Request {
     /// Every byte the Terminal's program writes from now on, until it is
     /// done writing.
     Watch { id: u32 },
+    /// The way the Terminal's program exits, once it has.
+    Wait { id: u32 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -33,6 +35,9 @@ pub enum Reply {
     /// A Watch has begun: no byte written from here on will be missed.
     Watching,
     Output { bytes: Vec<u8> },
+    /// The program has exited; `status` is its wait status, as `waitpid`
+    /// reports it.
+    Exited { status: i32 },
 }
 
 impl Request {
@@ -45,6 +50,7 @@ impl Request {
             Request::Write { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
             Request::Handoff => w.tag(5),
             Request::Watch { id } => w.tag(6).u32(*id),
+            Request::Wait { id } => w.tag(7).u32(*id),
         };
         w.finish()
     }
@@ -58,6 +64,7 @@ impl Request {
             4 => Request::Write { id: r.u32()?, bytes: r.bytes()?.to_vec() },
             5 => Request::Handoff,
             6 => Request::Watch { id: r.u32()? },
+            7 => Request::Wait { id: r.u32()? },
             _ => return None,
         };
         r.end(request)
@@ -74,6 +81,7 @@ impl Reply {
             Reply::Failed { reason } => w.tag(4).str(reason),
             Reply::Watching => w.tag(5),
             Reply::Output { bytes } => w.tag(6).bytes(bytes),
+            Reply::Exited { status } => w.tag(7).u32(*status as u32),
         };
         w.finish()
     }
@@ -87,6 +95,7 @@ impl Reply {
             4 => Reply::Failed { reason: r.str()? },
             5 => Reply::Watching,
             6 => Reply::Output { bytes: r.bytes()?.to_vec() },
+            7 => Reply::Exited { status: r.u32()? as i32 },
             _ => return None,
         };
         r.end(reply)

@@ -270,3 +270,10 @@ fn a_core_crash_loses_no_history_however_much_output_came_before() {
     ms.wait_for_screen(&id, |rows| rows.contains(&last.as_str()));
     assert_eq!(ms.ok(&["read", &id, "--all"]), before, "history and screen come back exactly");
 }
+
+#[test]
+fn waiting_for_a_terminal_returns_its_programs_exit_code() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "sleep 0.2; exit 42"]);
+    assert_eq!(ms.run(&["wait", &id]).status.code(), Some(42));
+}

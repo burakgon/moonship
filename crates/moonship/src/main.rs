@@ -23,6 +23,10 @@ fn main() -> ExitCode {
         ["read", id, "--all"] => read(id, true),
         ["write", id, text] => write(id, text),
         ["watch", id] => watch(id),
+        ["wait", id] => match wait(id) {
+            Ok(code) => return ExitCode::from(code),
+            Err(message) => Err(message),
+        },
         ["handoff"] => handoff(),
         ["shutdown"] => shutdown(),
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
@@ -46,6 +50,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship write <id> <text>        type text into the Terminal
        moonship watch <id>               print everything the Terminal's program writes
                                          from now on, until it is done
+       moonship wait <id>                wait for the Terminal's program to exit, and
+                                         exit the same way
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core
@@ -95,6 +101,22 @@ fn watch(id: &str) -> Result<(), String> {
             Some(Reply::Failed { reason }) => return Err(reason),
             other => return Err(format!("unexpected reply: {other:?}")),
         }
+    }
+}
+
+/// Waits for the Terminal's program to exit, and returns the exit code a
+/// shell would report: the program's own, or 128 plus the signal that
+/// ended it.
+fn wait(id: &str) -> Result<u8, String> {
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    match cli::ask_running(&Request::Wait { id }) {
+        Ok(Some(Reply::Exited { status })) => Ok(match status & 0x7f {
+            0 => (status >> 8) as u8,
+            signal => 128 + signal as u8,
+        }),
+        Ok(None) => Err("no Core is running".into()),
+        Ok(Some(other)) => Err(failure(Ok(other))),
+        Err(e) => Err(failure(Err(e))),
     }
 }
 

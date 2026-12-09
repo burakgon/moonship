@@ -64,6 +64,8 @@ struct Terminal {
     checkpointed: u64,
     exit_status: Option<i32>,
     watchers: Vec<RawFd>,
+    /// Clients waiting for the program to exit.
+    waiters: Vec<RawFd>,
     /// The Keeper was asked to stop reading it until its watchers catch up.
     paused: bool,
     /// No process holds it open any more.
@@ -243,11 +245,14 @@ impl Core {
                 Err(()) => return self.drop_client(fd),
             };
             let reply = match request {
-                Some(Request::Handoff) => Reply::Failed { reason: self.handoff(fd) },
-                Some(request) => self.respond(fd, request),
-                None => Reply::Failed { reason: "malformed request".into() },
+                Some(Request::Handoff) => Some(Reply::Failed { reason: self.handoff(fd) }),
+                Some(Request::Wait { id }) => self.wait(fd, id),
+                Some(request) => Some(self.respond(fd, request)),
+                None => Some(Reply::Failed { reason: "malformed request".into() }),
             };
-            self.send(fd, &reply);
+            if let Some(reply) = reply {
+                self.send(fd, &reply);
+            }
         }
     }
 
@@ -279,7 +284,20 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
-            Request::Handoff => unreachable!("answered by serve_inbox"),
+            Request::Handoff | Request::Wait { .. } => unreachable!("answered by serve_inbox"),
+        }
+    }
+
+    /// Answers at once if the program has exited; otherwise answers when it
+    /// does, and `None` now.
+    fn wait(&mut self, client: RawFd, id: u32) -> Option<Reply> {
+        match self.terminals.get_mut(&id) {
+            Some(Terminal { exit_status: Some(status), .. }) => Some(Reply::Exited { status: *status }),
+            Some(t) => {
+                t.waiters.push(client);
+                None
+            }
+            None => Some(Reply::Failed { reason: format!("no terminal {id}") }),
         }
     }
 
@@ -313,6 +331,7 @@ impl Core {
         self.clients.remove(&fd);
         for t in self.terminals.values_mut() {
             t.watchers.retain(|&w| w != fd);
+            t.waiters.retain(|&w| w != fd);
         }
         self.resume_drained();
     }
@@ -379,8 +398,10 @@ impl Core {
             ToCore::Output { id, bytes } => self.output(id, bytes),
             ToCore::Ended { id } => self.output_ended(id),
             ToCore::Exited { id, status } => {
-                if let Some(t) = self.terminals.get_mut(&id) {
-                    t.exit_status = Some(status);
+                let Some(t) = self.terminals.get_mut(&id) else { return };
+                t.exit_status = Some(status);
+                for fd in std::mem::take(&mut t.waiters) {
+                    self.send(fd, &Reply::Exited { status });
                 }
             }
             ToCore::Opened { id, pid } => {
@@ -462,6 +483,7 @@ impl Core {
                 checkpointed: 0,
                 exit_status: None,
                 watchers: Vec::new(),
+                waiters: Vec::new(),
                 paused: false,
                 ended: false,
             },
@@ -516,6 +538,7 @@ impl Core {
                     paused: t.paused,
                     ended: t.ended,
                     watchers: t.watchers.clone(),
+                    waiters: t.waiters.clone(),
                     received: t.received,
                     checkpointed: t.checkpointed,
                     screen: t.screen.snapshot(),
@@ -604,6 +627,7 @@ impl Core {
                 checkpointed: t.checkpointed,
                 exit_status: t.exit_status,
                 watchers: t.watchers,
+                waiters: t.waiters,
                 paused: t.paused,
                 ended: t.ended,
             };
@@ -656,6 +680,7 @@ fn rebuild(held: Held) -> Terminal {
         checkpointed: held.upto,
         exit_status: held.exit_status,
         watchers: Vec::new(),
+        waiters: Vec::new(),
         paused: false,
         ended: held.ended,
     }

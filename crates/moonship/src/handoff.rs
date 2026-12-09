@@ -36,6 +36,8 @@ pub struct TerminalState {
     pub paused: bool,
     pub ended: bool,
     pub watchers: Vec<RawFd>,
+    /// Clients waiting for the program to exit.
+    pub waiters: Vec<RawFd>,
     /// Bytes of output received so far, and how many the Keeper's
     /// checkpoint covers.
     pub received: u64,
@@ -63,6 +65,10 @@ impl State {
             w.u32(t.exit_status.unwrap_or(0) as u32);
             w.u32(t.watchers.len() as u32);
             for &fd in &t.watchers {
+                w.u32(fd as u32);
+            }
+            w.u32(t.waiters.len() as u32);
+            for &fd in &t.waiters {
                 w.u32(fd as u32);
             }
             w.u64(t.received).u64(t.checkpointed).bytes(&t.screen);
@@ -104,6 +110,10 @@ impl State {
             for _ in 0..r.u32()? {
                 watchers.push(r.u32()? as RawFd);
             }
+            let mut waiters = Vec::new();
+            for _ in 0..r.u32()? {
+                waiters.push(r.u32()? as RawFd);
+            }
             let (received, checkpointed, screen) = (r.u64()?, r.u64()?, r.bytes()?.to_vec());
             terminals.push(TerminalState {
                 id,
@@ -114,6 +124,7 @@ impl State {
                 paused: flags & 2 != 0,
                 ended: flags & 4 != 0,
                 watchers,
+                waiters,
                 received,
                 checkpointed,
                 screen,
