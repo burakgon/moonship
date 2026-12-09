@@ -202,6 +202,12 @@ methods! {
     fn run() = Instance c"NSApplication" c"run";
     fn terminate(sender: Id) = Instance c"NSApplication" c"terminate:";
     fn dock_tile() -> Id = Instance c"NSApplication" c"dockTile";
+    fn effective_appearance() -> Id = Instance c"NSApplication" c"effectiveAppearance";
+    fn set_application_appearance(appearance: Id) = Instance c"NSApplication" c"setAppearance:";
+    fn set_window_appearance(appearance: Id) = Instance c"NSWindow" c"setAppearance:";
+    fn appearance_named(name: Id) -> Id = Class c"NSAppearance" c"appearanceNamed:";
+    fn best_match_from_appearances_with_names(names: Id) -> Id = Instance c"NSAppearance" c"bestMatchFromAppearancesWithNames:";
+    fn array_with_objects(objects: *mut Id, count: usize) -> Id = Class c"NSArray" c"arrayWithObjects:count:";
     fn set_badge_label(label: Id) = Instance c"NSDockTile" c"setBadgeLabel:";
     fn init_window(rect: CGRect, style: usize, backing: usize, defer: bool) -> Id = Instance c"NSWindow" c"initWithContentRect:styleMask:backing:defer:";
     fn set_released_when_closed(released: bool) = Instance c"NSWindow" c"setReleasedWhenClosed:";
@@ -367,6 +373,30 @@ impl App {
         unsafe { terminate(self.0, std::ptr::null_mut()) }
     }
 
+    /// Whether the application looks dark: as the system does, unless
+    /// `set_appearance` said otherwise.
+    pub fn dark(&self) -> Result<bool, String> {
+        crate::objc::autoreleasepool(|| {
+            let names = [cf::string(AQUA)?, cf::string(DARK_AQUA)?];
+            let mut ids = [names[0].as_id(), names[1].as_id()];
+            let class = objc::class(c"NSArray").ok_or("no NSArray")?;
+            // SAFETY: the shared application; an array of two names, which
+            // outlive it; the name it returns is one of them, or nil.
+            let best = unsafe { best_match_from_appearances_with_names(effective_appearance(self.0), array_with_objects(class, ids.as_mut_ptr(), 2)) };
+            // SAFETY: an NSString or nil.
+            Ok(unsafe { cf::text(best) } == DARK_AQUA)
+        })
+    }
+
+    /// Makes the application look dark or light whatever the system's
+    /// appearance, or as it, for None.
+    pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
+        let appearance = appearance(dark)?;
+        // SAFETY: the shared application, and an appearance or nil.
+        unsafe { set_application_appearance(self.0, appearance) };
+        Ok(())
+    }
+
     /// Shows `label` on the application's icon in the Dock, or nothing.
     pub fn set_badge(&self, label: Option<&str>) -> Result<(), String> {
         let label = label.map(cf::string).transpose()?;
@@ -375,6 +405,22 @@ impl App {
         unsafe { set_badge_label(dock_tile(self.0), label.as_ref().map_or(std::ptr::null_mut(), |label| label.as_id())) };
         Ok(())
     }
+}
+
+/// The names of the light and dark appearances: `NSAppearanceNameAqua`
+/// and `NSAppearanceNameDarkAqua`, whose values are their names.
+const AQUA: &str = "NSAppearanceNameAqua";
+const DARK_AQUA: &str = "NSAppearanceNameDarkAqua";
+
+/// The dark or the light appearance, or nil for None. AppKit keeps the
+/// appearances it names for the life of the process.
+fn appearance(dark: Option<bool>) -> Result<Id, String> {
+    let Some(dark) = dark else { return Ok(std::ptr::null_mut()) };
+    let class = objc::class(c"NSAppearance").ok_or("no NSAppearance")?;
+    let name = cf::string(if dark { DARK_AQUA } else { AQUA })?;
+    // SAFETY: an appearance's name.
+    let appearance = unsafe { appearance_named(class, name.as_id()) };
+    if appearance.is_null() { Err("no such appearance".into()) } else { Ok(appearance) }
 }
 
 /// Gives the application its menus, whose items' keys AppKit handles:
@@ -502,6 +548,15 @@ impl Window {
                 Ok(Window { window, view })
             }
         })
+    }
+
+    /// Makes the window, and what AppKit draws of it, look dark or light
+    /// whatever the application's appearance, or as it, for None.
+    pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
+        let appearance = appearance(dark)?;
+        // SAFETY: a live window, and an appearance or nil.
+        unsafe { set_window_appearance(self.window.id(), appearance) };
+        Ok(())
     }
 
     /// Shows the window in front, and makes it the key window.

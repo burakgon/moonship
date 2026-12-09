@@ -3775,3 +3775,55 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
         assert!(problems[line - 1].contains(&format!("settings:{line}:")) && problems[line - 1].contains(word), "{stderr}");
     }
 }
+
+/// The size a Terminal running `PRINTS_SIZE` was last given: rows, columns.
+fn last_size(ms: &Moonship, id: &str) -> Option<(usize, usize)> {
+    let screen = ms.ok(&["read", id]);
+    let line = screen.lines().rev().find(|line| !line.trim().is_empty())?;
+    let (rows, cols) = line.trim().split_once(' ')?;
+    Some((rows.parse().ok()?, cols.parse().ok()?))
+}
+
+/// A program that prints its Terminal's size each time it changes.
+const PRINTS_SIZE: &str = "trap 'stty size' WINCH; while :; do sleep 0.05; done";
+
+#[test]
+fn the_app_opens_as_its_settings_say() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
+    let agent = ms.open(&["sh", "-c", BLOCKS]);
+    ms.ok(&["focus", &shell]);
+    let fitted_until = |wanted: &dyn Fn((usize, usize)) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match last_size(&ms, &shell) {
+                Some(size) if wanted(size) => return size,
+                size => assert!(Instant::now() < deadline, "the Terminal was never fitted so: {size:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let (rows, cols) = {
+        let mut app = AppWindow::open_app(&ms);
+        app.describe_until(|d| d.find("pane", &shell).is_some());
+        fitted_until(&|(rows, cols)| rows > 10 && cols > 40)
+    };
+    write_settings(&ms, "theme = oled\nfont-size = 26\nsounds = off\n");
+    let mut app = AppWindow::open_app(&ms);
+    // Twice the size: half the columns and rows, give or take a cell.
+    let (big_rows, big_cols) = fitted_until(&|(r, c)| (r as isize * 2 - rows as isize).abs() <= 2 && (c as isize * 2 - cols as isize).abs() <= 2);
+    assert!(big_cols < cols && big_rows < rows);
+    // OLED: the Terminal's background is black.
+    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
+    let (width, _, pixels) = app.frame(&ms);
+    let at = ((y + h - 4) * width + x + w - 4) * 4;
+    assert_eq!(pixels[at..at + 4], [0, 0, 0, 255]);
+    // No sound, though the Agent waits for you as ever.
+    wait_for_status(&ms, &agent, "working");
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_status(&ms, &agent, "blocked");
+    app.describe_until(|d| d.find("strip", &agent).is_some());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(alerts(&mut app), Vec::<String>::new());
+    assert_eq!(app.ask("badge"), "ok 1");
+}

@@ -27,7 +27,8 @@ use super::pane::{self, Ask, Pane, lock};
 use super::renderer::Renderer;
 use super::sidebar::{self, Bar, Divider};
 use super::theme::Theme;
-use super::{FONT_SIZE, SCALE};
+use super::SCALE;
+use crate::settings::{self, Settings};
 use crate::cli;
 use crate::wire::{self, Request};
 
@@ -36,6 +37,25 @@ type Controls = Arc<Mutex<VecDeque<String>>>;
 
 /// The window's size when it first opens, in points.
 const APP_SIZE: (f64, f64) = (1100.0, 700.0);
+
+/// The settings as the file says them, each problem told; the defaults if
+/// there is none.
+fn read_settings() -> Settings {
+    let Some(path) = settings::path() else { return Settings::default() };
+    match settings::read(&path, &Settings::default()) {
+        Ok(Some((settings, problems))) => {
+            for problem in problems {
+                eprintln!("moonship: {problem}");
+            }
+            settings
+        }
+        Ok(None) => Settings::default(),
+        Err(reason) => {
+            eprintln!("moonship: {reason}");
+            Settings::default()
+        }
+    }
+}
 
 /// The App: the Sidebar and the Main area, until the window is closed.
 pub fn run_app(control: bool) -> Result<(), String> {
@@ -61,7 +81,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let (stream, live) = pane::attach(id)?;
     let (cols, rows) = lock(&live).screen.size();
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
-    let cell = Glyphs::new(Font::monospaced(FONT_SIZE)?, SCALE).cell;
+    let cell = Glyphs::new(Font::monospaced(read_settings().font_size)?, SCALE).cell;
     let size = (f64::from(cols) * cell.0 as f64 / SCALE, f64::from(rows) * cell.1 as f64 / SCALE);
     let reading = live.clone();
     let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
@@ -89,9 +109,16 @@ fn open(
     panes: impl FnOnce(mpsc::Sender<Ask>, (usize, usize), f64) -> Vec<Pane>,
 ) -> Result<(Window, App, Waker, Controls), String> {
     let app = App::new(if control { Policy::Prohibited } else { Policy::Regular })?;
+    if control {
+        // Tests must not hang on the user's appearance: the App's stands in
+        // for the system's, dark until told otherwise.
+        app.set_appearance(Some(true))?;
+    }
+    let settings = read_settings();
+    let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
-    let glyphs = Glyphs::new(Font::monospaced(FONT_SIZE)?, SCALE);
+    let glyphs = Glyphs::new(Font::monospaced(settings.font_size)?, SCALE);
     let (requests, queue) = mpsc::channel();
     let controls = Controls::default();
     let viewer = Viewer {
@@ -110,7 +137,8 @@ fn open(
         badge: 0,
         renderer,
         glyphs,
-        theme: Theme::named("dark").ok_or("no dark theme")?,
+        theme: if dark { settings.theme.1 } else { settings.theme.0 },
+        settings,
         app,
         control,
         controls: controls.clone(),
@@ -121,6 +149,7 @@ fn open(
         stats: Stats::default(),
     };
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
+    window.set_appearance(fixed(&settings))?;
     if control {
         // Tests must never touch the user's clipboard.
         window.view().use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}", std::process::id()))?;
@@ -129,6 +158,14 @@ fn open(
     let replies = waker.clone();
     std::thread::spawn(move || write(writer, &queue, &replies));
     Ok((window, app, waker, controls))
+}
+
+/// How the window looks to AppKit, which draws its title bar: as the
+/// themes the settings name are, if they are both dark or both light; as
+/// the system, if they follow it from one to the other.
+fn fixed(settings: &Settings) -> Option<bool> {
+    let (light, dark) = settings.theme;
+    (light.is_dark() == dark.is_dark()).then(|| dark.is_dark())
 }
 
 /// Sends requests to the Core in order, each after the last is answered,
@@ -246,7 +283,9 @@ struct Viewer {
     badge: usize,
     renderer: Renderer,
     glyphs: Glyphs,
+    /// The theme drawn, as the settings say for the appearance.
     theme: Theme,
+    settings: Settings,
     app: App,
     control: bool,
     controls: Controls,
@@ -431,7 +470,9 @@ impl Viewer {
             self.show(view);
             self.hear(view);
         }
-        if let Some(alert) = self.alerts.due(Instant::now()) {
+        if let Some(alert) = self.alerts.due(Instant::now())
+            && self.settings.sounds
+        {
             if self.control {
                 self.sounded.push((alert, SystemTime::now()));
             } else {
@@ -659,7 +700,7 @@ impl Viewer {
 
     fn resized(&mut self, view: View, width: usize, height: usize, scale: f64) {
         if scale != self.glyphs.scale
-            && let Ok(font) = Font::monospaced(FONT_SIZE)
+            && let Ok(font) = Font::monospaced(self.settings.font_size)
         {
             self.glyphs = Glyphs::new(font, scale);
         }

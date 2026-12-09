@@ -157,6 +157,11 @@ impl Theme {
         THEMES.into_iter().find(|t| t.name == name)
     }
 
+    /// Whether the theme is a dark one: its background darker than gray.
+    pub fn is_dark(&self) -> bool {
+        self.background.iter().map(|&c| u32::from(c)).sum::<u32>() < 3 * 128
+    }
+
     /// What a color looks like in this theme; `default` stands for
     /// `Color::Default`.
     pub fn color(&self, color: Color, default: Rgb) -> Rgb {
