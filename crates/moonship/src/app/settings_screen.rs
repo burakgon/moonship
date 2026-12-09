@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use super::glyphs::Style;
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
-use super::theme::{DARK, LIGHT, Rgba, THEMES, Theme};
+use super::theme::{LIGHT, Rgba, THEMES, Theme};
 use crate::settings::{self, Settings};
 
 /// Sizes, in points.
@@ -29,8 +29,10 @@ mod size {
     pub const BUTTON: f64 = 32.0;
     /// How far the chosen segment sits inside its track.
     pub const INSET: f64 = 2.0;
-    /// A problem's line, and the gap above them.
+    /// A problem's line, and the gap above them; and the most lines shown,
+    /// the last saying how many more there are when they do not all fit.
     pub const PROBLEM: f64 = 18.0;
+    pub const MOST_PROBLEMS: usize = 3;
     pub const PROBLEM_BASE: f64 = 13.0;
     pub const PROBLEMS_GAP: f64 = 6.0;
     /// The footer, and its baseline.
@@ -99,8 +101,9 @@ pub struct SettingsScreen {
     card: Rect,
     /// Each row: its label, its control's place and its control.
     rows: Vec<(&'static str, Rect, Row)>,
-    /// The file's problems: the line each is on, its place, what it says.
-    problems: Vec<(usize, Rect, String)>,
+    /// The file's problems: the line each is on (None for the line that
+    /// counts those not shown), its place, what it says.
+    problems: Vec<(Option<usize>, Rect, String)>,
     foot: Rect,
     /// Whether the dark theme can be chosen: not while the light one alone
     /// is.
@@ -108,10 +111,10 @@ pub struct SettingsScreen {
 }
 
 impl SettingsScreen {
-    pub fn new() -> SettingsScreen {
+    /// The screen, remembering `dark` as the dark theme chosen last.
+    pub fn new(dark: Theme) -> SettingsScreen {
         SettingsScreen {
-            // The settings' own, if they name one, once laid out.
-            dark: DARK,
+            dark,
             fonts: None,
             scale: 1.0,
             card: Rect::default(),
@@ -120,6 +123,11 @@ impl SettingsScreen {
             foot: Rect::default(),
             dark_shown: true,
         }
+    }
+
+    /// The dark theme chosen last, `before` these `settings`.
+    pub fn remembered(settings: &Settings, before: Theme) -> Theme {
+        if Self::look(settings) == Look::Light { before } else { settings.theme.1 }
     }
 
     /// How the settings say the App looks.
@@ -136,9 +144,7 @@ impl SettingsScreen {
     pub fn lay_out(&mut self, size: (usize, usize), scale: f64, settings: &Settings, problems: &[settings::Problem]) {
         let px = |points: f64| (points * scale).round() as i32;
         let look = Self::look(settings);
-        if look != Look::Light {
-            self.dark = settings.theme.1;
-        }
+        self.dark = Self::remembered(settings, self.dark);
         self.dark_shown = look != Look::Light;
         self.scale = scale;
         let (width, height) = (size.0 as i32, size.1 as i32);
@@ -150,7 +156,8 @@ impl SettingsScreen {
             ("Size", Row::Value(Control::SizeDown, format!("{} pt", settings.font_size), Control::SizeUp)),
             ("Sounds", Row::Segments(vec![(Control::Sounds(true), "On", settings.sounds), (Control::Sounds(false), "Off", !settings.sounds)])),
         ];
-        let problems_height = if problems.is_empty() { 0 } else { px(size::PROBLEMS_GAP) + px(size::PROBLEM) * problems.len() as i32 };
+        let shown = problems.len().min(size::MOST_PROBLEMS);
+        let problems_height = if problems.is_empty() { 0 } else { px(size::PROBLEMS_GAP) + px(size::PROBLEM) * shown as i32 };
         let card_height = px(size::TITLE) + px(size::ROW) * rows.len() as i32 + problems_height + px(size::FOOT);
         self.card = Rect { x: (width - card_width) / 2, y: ((height - card_height) / 2).max(0), width: card_width, height: card_height };
         let left = self.card.x + px(size::PAD);
@@ -168,14 +175,17 @@ impl SettingsScreen {
         if !problems.is_empty() {
             y += px(size::PROBLEMS_GAP);
         }
-        self.problems = problems
-            .iter()
-            .map(|(line, problem)| {
-                let place = Rect { x: left, y, width: card_width - 2 * px(size::PAD), height: px(size::PROBLEM) };
-                y += px(size::PROBLEM);
-                (*line, place, format!("Line {line}: {problem}"))
-            })
-            .collect();
+        let mut place = || {
+            let place = Rect { x: left, y, width: card_width - 2 * px(size::PAD), height: px(size::PROBLEM) };
+            y += px(size::PROBLEM);
+            place
+        };
+        let told = if problems.len() > size::MOST_PROBLEMS { size::MOST_PROBLEMS - 1 } else { problems.len() };
+        self.problems = problems[..told].iter().map(|(line, problem)| (Some(*line), place(), format!("Line {line}: {problem}"))).collect();
+        if told < problems.len() {
+            let more = problems.len() - told;
+            self.problems.push((None, place(), format!("And {more} more: the file tells them all.")));
+        }
         self.foot = Rect { x: left, y, width: card_width - 2 * px(size::PAD), height: px(size::FOOT) };
     }
 
@@ -261,7 +271,10 @@ impl SettingsScreen {
             text += &format!("setting {} {place}\n", control.name());
         }
         for (line, place, _) in &self.problems {
-            text += &format!("problem {line} {place}\n");
+            match line {
+                Some(line) => text += &format!("problem {line} {place}\n"),
+                None => text += &format!("problem more {place}\n"),
+            }
         }
         text
     }

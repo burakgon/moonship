@@ -27,7 +27,7 @@ use super::keys::Keyboard;
 use super::pane::{self, Ask, Pane, lock};
 use super::renderer::Renderer;
 use super::sidebar::{self, Bar, Divider};
-use super::theme::Theme;
+use super::theme::{DARK, Theme};
 use super::SCALE;
 use crate::settings::{self, Settings};
 use crate::cli;
@@ -126,6 +126,7 @@ fn open(
     let (requests, queue) = mpsc::channel();
     let controls = Controls::default();
     let reload = Arc::new(AtomicBool::new(false));
+    let remembered = SettingsScreen::remembered(&settings, DARK);
     let viewer = Viewer {
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         focused: 0,
@@ -146,6 +147,7 @@ fn open(
         settings,
         reload: reload.clone(),
         problems,
+        remembered,
         screen: None,
         opened: None,
         app,
@@ -318,8 +320,10 @@ struct Viewer {
     reload: Arc<AtomicBool>,
     /// The lines of the settings file not understood.
     problems: Vec<settings::Problem>,
-    /// The settings screen, while it shows.
+    /// The settings screen, while it shows; and the dark theme chosen last,
+    /// for it to come back to from the light theme alone.
     screen: Option<SettingsScreen>,
+    remembered: Theme,
     /// The settings file, opened in the text editor: in control mode, only
     /// told.
     opened: Option<PathBuf>,
@@ -386,6 +390,8 @@ impl Viewer {
                     self.type_in(view, bytes);
                 }
             }
+            // Nothing typed or pasted goes past the settings screen.
+            Event::Text(_) | Event::Paste(_) if self.screen.is_some() => {}
             Event::Text(text) => self.type_in(view, text.into_bytes()),
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
@@ -523,7 +529,7 @@ impl Viewer {
     fn toggle_settings(&mut self, view: View) {
         self.screen = match self.screen {
             Some(_) => None,
-            None => Some(SettingsScreen::new()),
+            None => Some(SettingsScreen::new(self.remembered)),
         };
         self.place();
         view.request_frame();
@@ -540,8 +546,12 @@ impl Viewer {
             }
             if self.control {
                 self.opened = Some(path);
-            } else if let Err(e) = std::process::Command::new("/usr/bin/open").arg("-t").arg(&path).spawn() {
-                eprintln!("moonship: cannot open {}: {e}", path.display());
+            } else {
+                match std::process::Command::new("/usr/bin/open").arg("-t").arg(&path).spawn() {
+                    // Waited for, so that it leaves nothing behind.
+                    Ok(mut open) => drop(std::thread::spawn(move || open.wait())),
+                    Err(e) => eprintln!("moonship: cannot open {}: {e}", path.display()),
+                }
             }
             return;
         }
@@ -592,6 +602,7 @@ impl Viewer {
         {
             eprintln!("moonship: cannot set the window's appearance: {reason}");
         }
+        self.remembered = SettingsScreen::remembered(&settings, self.remembered);
         self.settings = settings;
         self.theme = theme;
         self.place();

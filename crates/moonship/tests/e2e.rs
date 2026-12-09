@@ -4055,3 +4055,108 @@ fn a_settings_file_that_is_a_link_stays_one_and_a_click_beside_the_screen_puts_i
     app.click_at((x / 2, y / 2));
     app.describe_until(|d| d.find("setting", "card").is_none());
 }
+
+/// What a settings file made by Moonship begins with.
+const SETTINGS_HEADER: &str = "# Moonship's settings. Each line is a name, =, and a value; # begins a\n# comment. A change applies as it is saved; `moonship settings` tells\n# what is wrong.\n";
+
+/// Waits until the file at `path` is as `wanted` says, and gives it.
+fn file_until(path: &std::path::Path, wanted: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if wanted(&text) {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "the file never was so:\n{text}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_settings_screen_makes_the_file_when_there_is_none() {
+    let ms = Moonship::new();
+    let path = ms.dir.join("config").join("settings");
+    assert!(!path.parent().unwrap().exists());
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "open-file").is_some());
+    // Opened, a file that is not there is made with every setting.
+    app.click_at(shown.center("setting", "open-file"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("opened") != format!("ok {}", path.display()) {
+        assert!(Instant::now() < deadline, "the file was never opened");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SETTINGS_HEADER}theme = light/dark\nfont = SF Mono\nfont-size = 13\nsounds = on\n"));
+    // Changed, one that is not there is made with that setting alone.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    app.click_at(shown.center("setting", "sounds-off"));
+    file_until(&path, |text| text == format!("{SETTINGS_HEADER}sounds = off\n"));
+}
+
+#[test]
+fn nothing_typed_or_pasted_reaches_a_terminal_behind_the_settings_screen() {
+    let ms = Moonship::new();
+    // Mouse reporting on, so that a wheel would be written as input too.
+    let id = ms.open(&["sh", "-c", "printf '\\033[?1000h'; exec cat"]);
+    ms.ok(&["focus", &id]);
+    let mut app = AppWindow::open_app(&ms);
+    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &id).is_some()).find("pane", &id).unwrap();
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    assert_eq!(app.ask("paste pasted"), "ok");
+    assert_eq!(app.ask("commit typed"), "ok");
+    assert_eq!(app.ask(&format!("wheel {} {} 3", x + w - 10, y + h - 10)), "ok");
+    key(&mut app, "down", 0x00, 0, ["a"; 3]);
+    key(&mut app, "down", 0x35, 0, ["\u{1b}"; 3]);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    assert_eq!(app.ask("paste after"), "ok");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("after")));
+    let screen = ms.ok(&["read", &id]);
+    assert_eq!(screen.trim(), "after", "something went past the settings screen");
+}
+
+#[test]
+fn the_dark_theme_chosen_last_is_remembered_while_the_light_one_alone_is() {
+    let ms = Moonship::new();
+    let path = ms.dir.join("config").join("settings");
+    write_settings(&ms, "theme = light/dark\n");
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "dark-oled").is_some());
+    let click_until = |app: &mut AppWindow, control: &str, wanted: &str| {
+        app.click_at(shown.center("setting", control));
+        file_until(&path, |text| text == wanted);
+    };
+    click_until(&mut app, "dark-oled", "theme = light/oled\n");
+    click_until(&mut app, "appearance-light", "theme = light\n");
+    // While the light theme alone is chosen, the dark ones cannot be.
+    app.click_at(shown.center("setting", "dark-dark"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\n");
+    click_until(&mut app, "appearance-auto", "theme = light/oled\n");
+    click_until(&mut app, "appearance-light", "theme = light\n");
+    // Put away and shown again, the screen still knows OLED was chosen.
+    key(&mut app, "down", 0x35, 0, ["\u{1b}"; 3]);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    click_until(&mut app, "appearance-auto", "theme = light/oled\n");
+}
+
+#[test]
+fn the_settings_screen_fits_its_window_however_many_problems_the_file_has() {
+    let ms = Moonship::new();
+    write_settings(&ms, &"nonsense\n".repeat(30));
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 700 480"), "ok");
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "card").is_some());
+    let (width, height, _) = app.frame(&ms);
+    assert_eq!(width * 480, height * 700, "the window is not 700 by 480 points");
+    let [_, y, _, h] = shown.find("setting", "card").unwrap();
+    assert!(y + h <= height, "the card ends at {} of {height}", y + h);
+    let problems: Vec<&str> = shown.0.iter().filter(|(kind, _, _)| kind == "problem").map(|(_, line, _)| line.as_str()).collect();
+    assert_eq!(problems, ["1", "2", "more"]);
+}
