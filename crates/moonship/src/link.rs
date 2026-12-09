@@ -3,11 +3,25 @@
 
 use crate::wire::{Reader, Writer};
 
-/// The largest message on the link: one Terminal as the Keeper holds it, a
-/// checkpoint of at most `vt::HISTORY_ROWS` rows and the output since, which
-/// the Keeper bounds. Both ends are this program; the limit only guards
-/// against a corrupted length.
+/// The largest message on the link. A screen can be far larger, at a
+/// kilobyte a cell: it goes in `PIECE`s before the message it belongs to.
+/// Both ends are this program; the limit only guards against a corrupted
+/// length.
 pub const MAX_FRAME: usize = 64 << 20;
+
+/// The most of a screen one `Piece` carries.
+pub const PIECE: usize = 1 << 20;
+
+/// The version of this link a Keeper speaks, which it tells every Core it
+/// starts in `VERSION_VAR`: from 1 it takes screens in pieces. A Core that
+/// hands off follows a Keeper that has, which speaks its own.
+pub const VERSION: u32 = 1;
+pub const VERSION_VAR: &str = "MOONSHIP_LINK";
+
+/// A Terminal with this much output since its last checkpoint is not read
+/// again until the Core checkpoints it: the Keeper's memory stays bounded
+/// even if a Core stops checkpointing. A Core checkpoints well before.
+pub const SINCE_LIMIT: usize = 32 << 20;
 
 #[derive(Debug)]
 pub enum ToKeeper {
@@ -36,6 +50,10 @@ pub enum ToKeeper {
     /// Keep the layout, as `layout::Layout::encode` wrote it, for every
     /// Core that starts after this one.
     Layout { bytes: Vec<u8> },
+    /// More of the screen that the next `Checkpoint` or `Resize` of Terminal
+    /// `id` completes, in order: a screen larger than a `PIECE` goes in
+    /// pieces right before it, all but its last.
+    Piece { id: u32, bytes: Vec<u8> },
 }
 
 /// A Terminal as the Keeper holds it, sent to every Core that starts.
@@ -61,6 +79,11 @@ pub enum ToCore {
     /// per Terminal, so that no message grows with their number. A Keeper
     /// that keeps the layout sends it, perhaps empty; an older one does not.
     Hello { next_id: u32, terminals: u32, layout: Option<Vec<u8>> },
+    /// More of the checkpoint of Terminal `id`, in order, which the `Held`
+    /// that follows completes: sent only when the checkpoint and the output
+    /// since would not fit in one message, so that versions before pieces
+    /// still start whenever they could.
+    Piece { id: u32, bytes: Vec<u8> },
     Held(Held),
     Opened { id: u32, pid: i32 },
     OpenFailed { id: u32, reason: String },
@@ -90,6 +113,7 @@ impl ToKeeper {
             ToKeeper::Resize { id, cols, rows, upto, screen } => w.tag(8).u32(*id).u32(size(*cols, *rows)).u64(*upto).bytes(screen),
             ToKeeper::Close { id } => w.tag(9).u32(*id),
             ToKeeper::Layout { bytes } => w.tag(10).bytes(bytes),
+            ToKeeper::Piece { id, bytes } => w.tag(11).u32(*id).bytes(bytes),
         };
         w.finish()
     }
@@ -114,6 +138,7 @@ impl ToKeeper {
             }
             9 => ToKeeper::Close { id: r.u32()? },
             10 => ToKeeper::Layout { bytes: r.bytes()?.to_vec() },
+            11 => ToKeeper::Piece { id: r.u32()?, bytes: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.end(m)
@@ -144,6 +169,7 @@ impl ToCore {
             ToCore::Exited { id, status } => w.tag(6).u32(*id).u32(*status as u32),
             ToCore::HandedOff => w.tag(7),
             ToCore::HandoffFailed { reason } => w.tag(8).str(reason),
+            ToCore::Piece { id, bytes } => w.tag(10).u32(*id).bytes(bytes),
         };
         w.finish()
     }
@@ -171,6 +197,7 @@ impl ToCore {
             6 => ToCore::Exited { id: r.u32()?, status: r.u32()? as i32 },
             7 => ToCore::HandedOff,
             8 => ToCore::HandoffFailed { reason: r.str()? },
+            10 => ToCore::Piece { id: r.u32()?, bytes: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.end(m)

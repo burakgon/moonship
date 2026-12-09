@@ -2481,7 +2481,8 @@ impl Moonship {
     fn crash_core(&self) {
         let crashed = self.core_pid();
         assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        // As long as a debug build may take to rebuild the largest screens.
+        let deadline = Instant::now() + Duration::from_secs(60);
         while self.core_pid() == crashed {
             assert!(Instant::now() < deadline, "no new Core");
             std::thread::sleep(Duration::from_millis(10));
@@ -4344,4 +4345,114 @@ fn closing_an_agent_asks_whether_its_helpers_close_too() {
     app.describe_until(|d| d.find("close", "helpers-on").is_some());
     key(&mut app, "down", 0x24, 0, RETURN);
     app.describe_until(|d| rows(d).is_empty());
+}
+
+/// Output whose screen takes ten times the bytes to keep that it took to
+/// print: `rows` rows of 1024 cells, every cell styled unlike the one
+/// before it, each row its own letter.
+fn styled_rows(rows: usize) -> Vec<u8> {
+    let mut out = b"\x1b[1;2;3;5;9;53;4:5;38;2;1;2;3;48;2;4;5;6;58;2;7;8;9m".to_vec();
+    for row in 0..rows {
+        for col in 0..1024 {
+            out.extend_from_slice(if col % 2 == 0 { b"\x1b[7m" } else { b"\x1b[27m" });
+            out.push(b'a' + (row % 26) as u8);
+        }
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b"\x1b[0m");
+    out
+}
+
+/// Waits up to `seconds` for the screen of Terminal `id` to show `line`.
+fn wait_for_line(ms: &Moonship, id: &str, line: &str, seconds: u64) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while !ms.ok(&["read", id]).lines().any(|row| row.trim() == line) {
+        assert!(Instant::now() < deadline, "the screen never showed {line:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_core_crash_brings_back_a_screen_and_output_too_big_for_one_message() {
+    let ms = Moonship::new();
+    // A screen of some fifty megabytes, which the Core checkpoints whole,
+    // then more output that adds no row, which the Keeper keeps raw: more
+    // between them than one message carries.
+    let (styled, filler) = (ms.dir.join("styled"), ms.dir.join("filler"));
+    std::fs::write(&styled, styled_rows(900)).unwrap();
+    std::fs::write(&filler, b"x\r".repeat(13_000_000)).unwrap();
+    let script = r#"read go; cat "$1" "$2"; echo printed; read x; echo "got $x"; exec sleep 60"#;
+    let id = ms.open(&["sh", "-c", script, "sh", styled.to_str().unwrap(), filler.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "1024", "40"]);
+    ms.ok(&["write", &id, "go\r"]);
+    wait_for_line(&ms, &id, "printed", 120);
+    let before = ms.ok(&["read", &id, "--all"]);
+    ms.crash_core();
+    assert_eq!(ms.ok(&["read", &id, "--all"]), before, "history and screen come back exactly");
+    ms.ok(&["write", &id, "one\r"]);
+    wait_for_line(&ms, &id, "got one", 30);
+}
+
+#[test]
+fn a_screen_too_large_to_checkpoint_often_keeps_printing() {
+    let ms = Moonship::new();
+    // A screen of some fifty megabytes, then more output that adds no row
+    // than the Keeper keeps between two checkpoints.
+    let (styled, filler) = (ms.dir.join("styled"), ms.dir.join("filler"));
+    std::fs::write(&styled, styled_rows(900)).unwrap();
+    std::fs::write(&filler, b"x\r".repeat(30_000_000)).unwrap();
+    let script = r#"read go; cat "$1" "$2"; echo printed; exec sleep 60"#;
+    let id = ms.open(&["sh", "-c", script, "sh", styled.to_str().unwrap(), filler.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "1024", "40"]);
+    ms.ok(&["write", &id, "go\r"]);
+    wait_for_line(&ms, &id, "printed", 120);
+}
+
+#[test]
+fn a_screen_too_large_for_one_message_resizes_and_outlives_a_crash_and_a_handoff() {
+    let ms = Moonship::new();
+    // A screen of some hundred and fifty megabytes.
+    let styled = ms.dir.join("styled");
+    std::fs::write(&styled, styled_rows(2600)).unwrap();
+    let script = r#"read go; cat "$1"; echo printed; read x; stty size; read y; echo "got $y"; exec sleep 60"#;
+    let id = ms.open(&["sh", "-c", script, "sh", styled.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "1024", "40"]);
+    ms.ok(&["write", &id, "go\r"]);
+    wait_for_line(&ms, &id, "printed", 120);
+    // The program learns of a resize, which carries the whole screen.
+    ms.ok(&["resize", &id, "1000", "50"]);
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(&ms, &id, "50 1000", 60);
+    let before = ms.ok(&["read", &id, "--all"]);
+    ms.crash_core();
+    assert_eq!(ms.ok(&["read", &id, "--all"]), before, "history and screen come back exactly");
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["read", &id, "--all"]), before, "history and screen come back exactly");
+    ms.ok(&["write", &id, "two\r"]);
+    wait_for_line(&ms, &id, "got two", 30);
+}
+
+#[test]
+fn a_core_that_dies_sending_a_large_screen_leaves_none_of_it_behind() {
+    let ms = Moonship::new();
+    let styled = ms.dir.join("styled");
+    std::fs::write(&styled, styled_rows(2600)).unwrap();
+    let script = r#"read go; cat "$1"; echo printed; exec sleep 60"#;
+    let id = ms.open(&["sh", "-c", script, "sh", styled.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "1024", "40"]);
+    ms.ok(&["write", &id, "go\r"]);
+    wait_for_line(&ms, &id, "printed", 60);
+    // A resize sends the whole screen, in pieces: the Core dies partway.
+    ms.ok(&["resize", &id, "1000", "50"]);
+    std::thread::sleep(Duration::from_millis(100));
+    ms.crash_core();
+    // What the Keeper keeps of the next Core's screen is that screen alone,
+    // once it has it all: what is typed next reaches the Keeper after it.
+    ms.ok(&["resize", &id, "1010", "45"]);
+    ms.ok(&["write", &id, "z"]);
+    wait_for_line(&ms, &id, "z", 30);
+    let before = ms.ok(&["read", &id, "--all"]);
+    ms.crash_core();
+    assert_eq!(ms.ok(&["read", &id, "--all"]), before, "history and screen come back exactly");
 }

@@ -9,7 +9,7 @@ use crate::layout::{self, Layout};
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
-use crate::wire::{self, Reply, Request};
+use crate::wire::{self, Queue, Reply, Request};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
@@ -38,8 +38,10 @@ const SCREEN_PIECE: usize = 1 << 20;
 /// How much output a Terminal receives between checkpoints, at least: a
 /// Core that dies replays about this much per Terminal. A larger screen
 /// waits for as much output as its last checkpoint took, so that writing
-/// checkpoints never costs more than reading the output did.
+/// checkpoints costs no more than reading the output did; but never for
+/// half of what the Keeper keeps, which stops reading at that.
 const CHECKPOINT_EVERY: u64 = 1 << 20;
+const CHECKPOINT_AT_MOST: u64 = link::SINCE_LIMIT as u64 / 2;
 
 /// The variable through which a Core finds the state its previous version
 /// handed down.
@@ -85,8 +87,8 @@ struct Terminal {
 /// A socket with what is half read and what is still owed.
 struct Peer {
     stream: UnixStream,
-    inbox: Vec<u8>,
-    outbox: Vec<u8>,
+    inbox: Queue,
+    outbox: Queue,
     /// Bytes of screens queued since the outbox was last empty: a viewer
     /// is behind only when it owes more than these and `VIEWER_BEHIND`.
     screens: usize,
@@ -94,7 +96,7 @@ struct Peer {
 
 impl Peer {
     fn new(stream: UnixStream) -> Self {
-        Peer { stream, inbox: Vec::new(), outbox: Vec::new(), screens: 0 }
+        Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0 }
     }
 
     /// Reads all that is available; `false` once the other side has gone.
@@ -103,7 +105,7 @@ impl Peer {
         loop {
             match self.stream.read(&mut buf) {
                 Ok(0) => return false,
-                Ok(n) => self.inbox.extend_from_slice(&buf[..n]),
+                Ok(n) => self.inbox.push(&buf[..n]),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return true,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => return false,
@@ -115,10 +117,8 @@ impl Peer {
     /// something is left, `Err` if the other side has gone.
     fn send(&mut self) -> io::Result<bool> {
         while !self.outbox.is_empty() {
-            match self.stream.write(&self.outbox) {
-                Ok(n) => {
-                    self.outbox.drain(..n);
-                }
+            match self.stream.write(self.outbox.as_slice()) {
+                Ok(n) => self.outbox.take(n),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(true),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
@@ -170,6 +170,8 @@ struct Core {
     /// Whether the Keeper keeps layouts and closes Terminals: one older
     /// than both does neither, until it hands off.
     keeper_current: bool,
+    /// The version of the link the Keeper speaks (`link::VERSION`).
+    keeper_link: u32,
     followers: HashMap<RawFd, Follower>,
     /// What may have changed since the followers were last told: the
     /// layout, and the Facts of these Terminals.
@@ -191,10 +193,24 @@ impl Core {
         };
         let mut terminals = BTreeMap::new();
         for _ in 0..count {
-            match ToCore::decode(&wire::receive(&mut keeper, link::MAX_FRAME)?) {
-                Some(ToCore::Held(held)) => terminals.insert(held.id, rebuild(held)),
-                _ => return Err(invalid("hand over every Terminal")),
+            // A large checkpoint comes in pieces before the rest.
+            let mut pieces = Vec::new();
+            let held = loop {
+                match ToCore::decode(&wire::receive(&mut keeper, link::MAX_FRAME)?) {
+                    Some(ToCore::Piece { id, bytes }) if !terminals.contains_key(&id) => pieces.push((id, bytes)),
+                    Some(ToCore::Held(mut held)) if pieces.iter().all(|&(id, _)| id == held.id) => {
+                        if !pieces.is_empty() {
+                            let mut checkpoint = Vec::with_capacity(pieces.len() * link::PIECE + held.checkpoint.len());
+                            pieces.iter().for_each(|(_, bytes)| checkpoint.extend_from_slice(bytes));
+                            checkpoint.extend_from_slice(&held.checkpoint);
+                            held.checkpoint = checkpoint;
+                        }
+                        break held;
+                    }
+                    _ => return Err(invalid("hand over every Terminal")),
+                }
             };
+            terminals.insert(held.id, rebuild(held));
         }
         keeper.set_nonblocking(true)?;
         std::fs::write(runtime.pid_file(), std::process::id().to_string())?;
@@ -202,6 +218,7 @@ impl Core {
         core.terminals = terminals;
         // An older Keeper keeps no layout: this Core keeps it to itself.
         core.keeper_current = layout.is_some();
+        core.keeper_link = std::env::var(link::VERSION_VAR).ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         core.take_layout(&layout.unwrap_or_default());
         Ok(core)
     }
@@ -257,6 +274,7 @@ impl Core {
             stopping: false,
             layout: Layout::default(),
             keeper_current: true,
+            keeper_link: link::VERSION,
             followers: HashMap::new(),
             layout_changed: false,
             changed: BTreeSet::new(),
@@ -335,7 +353,7 @@ impl Core {
                 return;
             }
             let Some(client) = self.clients.get_mut(&fd) else { return };
-            let request = match wire::take_frame(&mut client.inbox, wire::MAX_FRAME) {
+            let request = match client.inbox.take_frame(wire::MAX_FRAME) {
                 Ok(Some(message)) => Request::decode(&message),
                 Ok(None) => return,
                 Err(()) => return self.drop_client(fd),
@@ -445,7 +463,7 @@ impl Core {
                     t.checkpointed = t.received;
                     let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, checkpoint(&t.screen));
                     let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
-                    self.send_keeper(&ToKeeper::Resize { id, cols, rows, upto, screen });
+                    self.send_keeper_screen(id, screen, |screen| ToKeeper::Resize { id, cols, rows, upto, screen });
                     // A resize brings rows back from the history viewers
                     // are never sent: they start over.
                     for fd in viewers {
@@ -480,7 +498,7 @@ impl Core {
 
     fn send(&mut self, fd: RawFd, reply: &Reply) {
         if let Some(client) = self.clients.get_mut(&fd) {
-            client.outbox.extend_from_slice(&reply.encode());
+            client.outbox.push(&reply.encode());
             self.flush(fd);
         }
     }
@@ -568,7 +586,7 @@ impl Core {
                 }
             }
             if let Some(client) = self.clients.get_mut(&fd).filter(|_| !frames.is_empty()) {
-                client.outbox.extend_from_slice(&frames);
+                client.outbox.push(&frames);
                 self.flush(fd);
             }
         }
@@ -596,10 +614,10 @@ impl Core {
         let (cols, rows, screen, first) = (t.cols, t.rows, t.screen.snapshot_without_history(), t.screen.history_total());
         let Some(peer) = self.clients.get_mut(&client) else { return };
         let before = peer.outbox.len();
-        peer.outbox.extend_from_slice(&Reply::Attached { cols, rows, len: screen.len() as u64 }.encode());
-        peer.outbox.extend_from_slice(&Reply::Numbered { first }.encode());
+        peer.outbox.push(&Reply::Attached { cols, rows, len: screen.len() as u64 }.encode());
+        peer.outbox.push(&Reply::Numbered { first }.encode());
         for piece in screen.chunks(SCREEN_PIECE) {
-            peer.outbox.extend_from_slice(&Reply::Output { bytes: piece.to_vec() }.encode());
+            peer.outbox.push(&Reply::Output { bytes: piece.to_vec() }.encode());
         }
         peer.screens += peer.outbox.len() - before;
         self.flush(client);
@@ -638,8 +656,22 @@ impl Core {
     }
 
     fn send_keeper(&mut self, message: &ToKeeper) {
-        self.keeper.outbox.extend_from_slice(&message.encode());
+        self.keeper.outbox.push(&message.encode());
         self.flush_keeper();
+    }
+
+    /// Sends a screen of Terminal `id` with the message `complete` makes of
+    /// it: one larger than a piece goes in pieces before that message, all
+    /// but its last, to a Keeper that takes pieces.
+    fn send_keeper_screen(&mut self, id: u32, mut screen: Vec<u8>, complete: impl FnOnce(Vec<u8>) -> ToKeeper) {
+        if self.keeper_link >= 1 && screen.len() > link::PIECE {
+            let last = (screen.len() - 1) / link::PIECE * link::PIECE;
+            for piece in screen[..last].chunks(link::PIECE) {
+                self.keeper.outbox.push(&ToKeeper::Piece { id, bytes: piece.to_vec() }.encode());
+            }
+            screen.drain(..last);
+        }
+        self.send_keeper(&complete(screen));
     }
 
     fn flush_keeper(&mut self) {
@@ -659,7 +691,7 @@ impl Core {
             self.stopping = true; // the Keeper is gone, and every Terminal with it
         }
         loop {
-            match wire::take_frame(&mut self.keeper.inbox, link::MAX_FRAME) {
+            match self.keeper.inbox.take_frame(link::MAX_FRAME) {
                 Ok(Some(message)) => match ToCore::decode(&message) {
                     Some(message) => self.heard(message),
                     None => eprintln!("moonship core: ignored a malformed message from the Keeper"),
@@ -700,7 +732,7 @@ impl Core {
             }
             ToCore::HandedOff => self.follow_keeper(),
             ToCore::HandoffFailed { reason } => self.handoff_failed(reason),
-            ToCore::Hello { .. } | ToCore::Held(_) => {} // only ever the first messages
+            ToCore::Hello { .. } | ToCore::Piece { .. } | ToCore::Held(_) => {} // only ever the first messages
         }
     }
 
@@ -715,11 +747,11 @@ impl Core {
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.received += bytes.len() as u64;
-        let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY.max(t.last_checkpoint)).then(|| {
+        let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY.max(t.last_checkpoint).min(CHECKPOINT_AT_MOST)).then(|| {
             t.checkpointed = t.received;
             let screen = checkpoint(&t.screen);
             t.last_checkpoint = screen.len() as u64;
-            ToKeeper::Checkpoint { id, upto: t.received, screen }
+            (t.received, screen)
         });
         let watchers = t.watchers.clone();
         let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
@@ -727,7 +759,7 @@ impl Core {
             let frame = Reply::Output { bytes }.encode();
             for &fd in viewers.iter().chain(&watchers) {
                 if let Some(client) = self.clients.get_mut(&fd) {
-                    client.outbox.extend_from_slice(&frame);
+                    client.outbox.push(&frame);
                 }
                 self.flush(fd);
             }
@@ -742,8 +774,8 @@ impl Core {
                 self.send_keeper(&ToKeeper::Pause { id });
             }
         }
-        if let Some(checkpoint) = checkpoint {
-            self.send_keeper(&checkpoint);
+        if let Some((upto, screen)) = checkpoint {
+            self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
         }
         self.judge(id);
     }
@@ -903,8 +935,8 @@ impl Core {
             next_id: self.next_id,
             listener: self.listener.as_raw_fd(),
             keeper: self.keeper.stream.as_raw_fd(),
-            keeper_inbox: self.keeper.inbox.clone(),
-            keeper_outbox: self.keeper.outbox.clone(),
+            keeper_inbox: self.keeper.inbox.as_slice().to_vec(),
+            keeper_outbox: self.keeper.outbox.as_slice().to_vec(),
             requester,
             terminals: self
                 .terminals
@@ -930,7 +962,7 @@ impl Core {
             clients: self
                 .clients
                 .iter()
-                .map(|(&fd, c)| ClientState { fd, inbox: c.inbox.clone(), outbox: c.outbox.clone(), screens: c.screens as u64 })
+                .map(|(&fd, c)| ClientState { fd, inbox: c.inbox.as_slice().to_vec(), outbox: c.outbox.as_slice().to_vec(), screens: c.screens as u64 })
                 .collect(),
             layout: self.layout.encode(),
             followers: self.followers.keys().copied().collect(),
@@ -945,8 +977,8 @@ impl Core {
 
         let listener = UnixListener::from(sys::adopt(state.listener)?);
         let mut keeper = Peer::new(UnixStream::from(sys::adopt(state.keeper)?));
-        keeper.inbox = state.keeper_inbox;
-        keeper.outbox = state.keeper_outbox;
+        keeper.inbox = Queue::from(state.keeper_inbox);
+        keeper.outbox = Queue::from(state.keeper_outbox);
         let mut core = Core::new(runtime, listener, keeper, state.next_id)?;
         for t in state.terminals {
             let mut screen = vt::Screen::new(t.cols, t.rows);
@@ -974,8 +1006,8 @@ impl Core {
         core.take_layout(&state.layout);
         for c in state.clients {
             let mut peer = Peer::new(UnixStream::from(sys::adopt(c.fd)?));
-            peer.inbox = c.inbox;
-            peer.outbox = c.outbox;
+            peer.inbox = Queue::from(c.inbox);
+            peer.outbox = Queue::from(c.outbox);
             peer.screens = c.screens as usize;
             core.watch(c.fd, Source::Client)?;
             core.clients.insert(c.fd, peer);
@@ -998,12 +1030,12 @@ impl Core {
 
     /// Asks the Keeper to hang up every Terminal, and leaves.
     fn stop(&mut self) {
-        self.keeper.outbox.extend_from_slice(&ToKeeper::Shutdown.encode());
+        self.keeper.outbox.push(&ToKeeper::Shutdown.encode());
         // Last words are written patiently, but never for ever.
         for peer in self.clients.values_mut().chain([&mut self.keeper]) {
             let _ = peer.stream.set_nonblocking(false);
             let _ = peer.stream.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = peer.stream.write_all(&peer.outbox);
+            let _ = peer.stream.write_all(peer.outbox.as_slice());
         }
         let _ = std::fs::remove_file(self.runtime.pid_file());
     }

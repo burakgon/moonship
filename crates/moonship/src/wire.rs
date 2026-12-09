@@ -307,21 +307,76 @@ impl Reply {
     }
 }
 
-/// Takes the first complete frame off the front of `buf`, if there is one.
-/// `Err` means the peer sent a frame larger than `max`.
-pub fn take_frame(buf: &mut Vec<u8>, max: usize) -> Result<Option<Vec<u8>>, ()> {
-    let Some(len) = buf.first_chunk::<4>().map(|b| u32::from_le_bytes(*b) as usize) else {
-        return Ok(None);
-    };
-    if len > max {
-        return Err(());
+/// Bytes received and not yet taken, or owed and not yet sent: added at the
+/// back, taken from the front. Taking moves nothing until more than half of
+/// what is held has been taken, so that each byte moves at most once more
+/// however large the queue grows.
+#[derive(Debug, Default)]
+pub struct Queue {
+    bytes: Vec<u8>,
+    start: usize,
+}
+
+/// A spent queue that held more than this gives its memory back.
+const SPENT: usize = 1 << 20;
+
+impl Queue {
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
     }
-    if buf.len() < 4 + len {
-        return Ok(None);
+
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[self.start..]
     }
-    let message = buf[4..4 + len].to_vec();
-    buf.drain(..4 + len);
-    Ok(Some(message))
+
+    pub fn len(&self) -> usize {
+        self.bytes.len() - self.start
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.start == self.bytes.len()
+    }
+
+    /// Forgets the first `n` bytes.
+    pub fn take(&mut self, n: usize) {
+        self.start += n;
+        if self.start == self.bytes.len() {
+            self.start = 0;
+            if self.bytes.capacity() > SPENT {
+                self.bytes = Vec::new();
+            } else {
+                self.bytes.clear();
+            }
+        } else if self.start > self.bytes.len() / 2 {
+            self.bytes.drain(..self.start);
+            self.start = 0;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.take(self.len());
+    }
+
+    /// Takes the first whole frame off the front, if there is one. `Err`
+    /// means the peer sent a frame larger than `max`.
+    pub fn take_frame(&mut self, max: usize) -> Result<Option<Vec<u8>>, ()> {
+        let held = self.as_slice();
+        let Some(len) = held.first_chunk::<4>().map(|b| u32::from_le_bytes(*b) as usize) else {
+            return Ok(None);
+        };
+        if len > max {
+            return Err(());
+        }
+        let Some(message) = held.get(4..4 + len).map(<[u8]>::to_vec) else { return Ok(None) };
+        self.take(4 + len);
+        Ok(Some(message))
+    }
+}
+
+impl From<Vec<u8>> for Queue {
+    fn from(bytes: Vec<u8>) -> Self {
+        Queue { bytes, start: 0 }
+    }
 }
 
 /// Writes one frame to a blocking stream.

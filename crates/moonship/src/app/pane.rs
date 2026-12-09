@@ -12,7 +12,7 @@ use macos::appkit::{self, MouseKind, View, Waker, modifiers};
 use super::keys;
 use super::renderer;
 use crate::cli;
-use crate::wire::{self, Reply, Request};
+use crate::wire::{self, Queue, Reply, Request};
 
 /// The times the Panes' threads took in what the Core sent, for the control
 /// channel's `stats`.
@@ -184,7 +184,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
 /// crashes, attaches to the one the Keeper starts next, which sends the
 /// screen afresh.
 pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
-    let mut inbox = Vec::new();
+    let mut inbox = Queue::default();
     let mut buf = vec![0; 64 * 1024];
     loop {
         let n = match stream.read(&mut buf) {
@@ -210,11 +210,11 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                 }
             }
         };
-        inbox.extend_from_slice(&buf[..n]);
+        inbox.push(&buf[..n]);
         READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut live = lock(live);
         loop {
-            let frame = match wire::take_frame(&mut inbox, wire::MAX_FRAME) {
+            let frame = match inbox.take_frame(wire::MAX_FRAME) {
                 Ok(Some(frame)) => frame,
                 Ok(None) => break,
                 Err(()) => {

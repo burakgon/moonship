@@ -69,6 +69,7 @@ pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 
 pub const ESRCH: c_int = 3;
 pub const SIGHUP: c_int = 1;
+pub const SIGKILL: c_int = 9;
 pub const SIGCONT: c_int = 19;
 pub const SIGWINCH: c_int = 28;
 
@@ -261,6 +262,11 @@ pub fn try_lock(file: &File) -> io::Result<bool> {
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+pub fn signal_process(pid: Pid, sig: c_int) -> io::Result<()> {
+    // SAFETY: kill takes no pointer.
+    check(unsafe { kill(pid, sig) }).map(drop)
 }
 
 pub fn signal_group(group: Pid, sig: c_int) -> io::Result<()> {

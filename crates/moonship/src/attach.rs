@@ -5,7 +5,7 @@
 
 use crate::cli;
 use crate::sys::{self, EV_ADD, EVFILT_READ, EVFILT_SIGNAL, Kevent, Kqueue};
-use crate::wire::{self, Reply, Request};
+use crate::wire::{self, Queue, Reply, Request};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::mem::ManuallyDrop;
@@ -38,7 +38,7 @@ pub fn run(id: u32) -> Result<(), String> {
     let mut session = Session {
         id,
         stream,
-        inbox: Vec::new(),
+        inbox: Queue::default(),
         writer,
         screen,
         owed,
@@ -62,7 +62,7 @@ struct Session {
     id: u32,
     /// The Attach: the screen's changes, in order.
     stream: UnixStream,
-    inbox: Vec<u8>,
+    inbox: Queue,
     /// Requests: what is typed, and resizes.
     writer: UnixStream,
     screen: vt::Screen,
@@ -158,14 +158,14 @@ impl Session {
         loop {
             match self.stream.read(&mut buf) {
                 Ok(0) => return Ok(false),
-                Ok(n) => self.inbox.extend_from_slice(&buf[..n]),
+                Ok(n) => self.inbox.push(&buf[..n]),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
             }
         }
         loop {
-            let frame = wire::take_frame(&mut self.inbox, wire::MAX_FRAME)
+            let frame = self.inbox.take_frame(wire::MAX_FRAME)
                 .map_err(|()| io::Error::new(io::ErrorKind::InvalidData, "frame too large"))?;
             let Some(frame) = frame else { return Ok(true) };
             match Reply::decode(&frame) {

@@ -22,3 +22,9 @@ strip = true
 # The Core needs no unwinding: if it dies, the Keeper restarts it and every
 # screen is rebuilt exactly (ADR-0005). Aborting keeps the binary smaller.
 panic = "abort"
+
+# The terminal engine runs optimized in every build: tests feed it hundreds
+# of megabytes, and a debug App should keep up with what it shows. Its
+# debug assertions stay on.
+[profile.dev.package.vt]
+opt-level = 3

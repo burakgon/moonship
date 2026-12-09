@@ -6,7 +6,7 @@ use crate::handoff;
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
-use crate::wire::{self, Reader, Writer};
+use crate::wire::{Queue, Reader, Writer};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::CString;
 use std::fs::File;
@@ -29,10 +29,6 @@ const HANDOFF_VAR: &str = "MOONSHIP_KEEPER_HANDOFF";
 /// PTY, so programs wait instead of the Keeper's memory growing.
 const PAUSE_ABOVE: usize = 4 << 20;
 const RESUME_BELOW: usize = 1 << 20;
-/// A Terminal with this much output since its last checkpoint is not read
-/// again until the Core checkpoints it: the Keeper's memory stays bounded
-/// even if a Core stops checkpointing.
-const SINCE_LIMIT: usize = 32 << 20;
 /// The most output read from one Terminal before the others get a turn.
 const ROUND: usize = 256 << 10;
 /// The kqueue timer that restarts a Core.
@@ -54,6 +50,16 @@ pub fn run() -> io::Result<()> {
 }
 
 /// `moonship keeper --check-handoff`
+/// The screen a Checkpoint or Resize completes: the pieces sent before it,
+/// if any, and its own.
+fn completed(pending: &mut Vec<u8>, last: Vec<u8>) -> Vec<u8> {
+    if pending.is_empty() {
+        return last;
+    }
+    pending.extend_from_slice(&last);
+    std::mem::take(pending)
+}
+
 pub fn check() -> Result<(), String> {
     handoff::check_stdin(|bytes| State::decode(bytes).map(drop))
 }
@@ -75,15 +81,21 @@ struct Terminal {
     upto: u64,
     since: Vec<u8>,
     /// Input the program has not taken yet.
-    input: Vec<u8>,
+    input: Queue,
+    /// The pieces of a screen the Core is sending, which its next
+    /// Checkpoint or Resize completes.
+    pending: Vec<u8>,
 }
 
 struct CoreLink {
     pid: Pid,
     stream: UnixStream,
-    inbox: Vec<u8>,
-    outbox: Vec<u8>,
+    inbox: Queue,
+    outbox: Queue,
     started: Instant,
+    /// The Core sent what is no message: nothing more it sends is read,
+    /// until it is gone.
+    broken: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -211,6 +223,7 @@ impl Keeper {
             .arg("core")
             .env(KEEPER_FD_VAR, theirs.as_raw_fd().to_string())
             .env(LISTENER_FD_VAR, listener.to_string())
+            .env(link::VERSION_VAR, link::VERSION.to_string())
             .env_remove(crate::core::HANDOFF_VAR)
             .env_remove(HANDOFF_VAR)
             .stdin(Stdio::null())
@@ -222,13 +235,12 @@ impl Keeper {
         let fd = ours.as_raw_fd();
         self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         self.sources.insert(fd, Source::Core);
-        self.core = Some(CoreLink { pid, stream: ours, inbox: Vec::new(), outbox: Vec::new(), started: Instant::now() });
+        self.core = Some(CoreLink { pid, stream: ours, inbox: Queue::default(), outbox: Queue::default(), started: Instant::now(), broken: false });
         let layout = Some(self.layout.clone());
         self.send_core(&ToCore::Hello { next_id: self.next_id, terminals: self.terminals.len() as u32, layout });
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         for id in ids {
-            let held = self.held(id);
-            self.send_core(&ToCore::Held(held));
+            self.send_held(id);
         }
         self.refresh_all();
         self.watch_exit(pid);
@@ -250,18 +262,33 @@ impl Keeper {
         }
     }
 
-    fn held(&self, id: u32) -> Held {
+    /// Sends a starting Core all it needs to rebuild Terminal `id`. A
+    /// checkpoint too large to go in one message with the output since goes
+    /// in pieces before it, all but its last.
+    fn send_held(&mut self, id: u32) {
         let t = &self.terminals[&id];
-        Held {
-            id,
-            pid: t.pid,
-            cols: t.cols,
-            rows: t.rows,
-            exit_status: t.exit_status,
-            ended: t.ended,
-            checkpoint: t.checkpoint.clone(),
-            upto: t.upto,
-            since: t.since.clone(),
+        // The rest of the message takes a few dozen bytes.
+        let whole = t.checkpoint.len() + t.since.len() + 64 <= link::MAX_FRAME;
+        let last = if whole { 0 } else { t.checkpoint.len().saturating_sub(1) / link::PIECE * link::PIECE };
+        let mut frames: Vec<Vec<u8>> =
+            t.checkpoint[..last].chunks(link::PIECE).map(|piece| ToCore::Piece { id, bytes: piece.to_vec() }.encode()).collect();
+        frames.push(
+            ToCore::Held(Held {
+                id,
+                pid: t.pid,
+                cols: t.cols,
+                rows: t.rows,
+                exit_status: t.exit_status,
+                ended: t.ended,
+                checkpoint: t.checkpoint[last..].to_vec(),
+                upto: t.upto,
+                since: t.since.clone(),
+            })
+            .encode(),
+        );
+        if let Some(core) = self.core.as_mut() {
+            frames.iter().for_each(|frame| core.outbox.push(frame));
+            self.flush_core();
         }
     }
 
@@ -283,9 +310,11 @@ impl Keeper {
         let lived = core.started.elapsed();
         drop(core); // closing the socket also removes its kqueue filters
         self.throttled = false;
-        // Pauses were asked for the dead Core's watchers, which died with it.
+        // Pauses were asked for the dead Core's watchers, which died with it;
+        // the screens it was sending in pieces it never completed.
         for t in self.terminals.values_mut() {
             t.paused = false;
+            t.pending = Vec::new();
         }
         if self.stopping {
             return;
@@ -303,7 +332,7 @@ impl Keeper {
 
     fn send_core(&mut self, message: &ToCore) {
         if let Some(core) = self.core.as_mut() {
-            core.outbox.extend_from_slice(&message.encode());
+            core.outbox.push(&message.encode());
             self.flush_core();
         }
     }
@@ -311,10 +340,8 @@ impl Keeper {
     fn flush_core(&mut self) {
         let Some(core) = self.core.as_mut() else { return };
         while !core.outbox.is_empty() {
-            match core.stream.write(&core.outbox) {
-                Ok(n) => {
-                    core.outbox.drain(..n);
-                }
+            match core.stream.write(core.outbox.as_slice()) {
+                Ok(n) => core.outbox.take(n),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     let fd = core.stream.as_raw_fd() as usize;
                     let _ = self.kq.change(fd, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
@@ -343,7 +370,8 @@ impl Keeper {
                     let _ = self.kq.change(fd, sys::EVFILT_READ, sys::EV_DELETE, 0);
                     break;
                 }
-                Ok(n) => core.inbox.extend_from_slice(&buf[..n]),
+                Ok(n) if !core.broken => core.inbox.push(&buf[..n]),
+                Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => break,
@@ -356,15 +384,19 @@ impl Keeper {
     fn obey_inbox(&mut self) {
         loop {
             let Some(core) = self.core.as_mut() else { return };
-            match wire::take_frame(&mut core.inbox, link::MAX_FRAME) {
+            match core.inbox.take_frame(link::MAX_FRAME) {
                 Ok(Some(message)) => match ToKeeper::decode(&message) {
                     Some(message) => self.obey(message),
                     None => eprintln!("moonship keeper: ignored a malformed message from the Core"),
                 },
                 Ok(None) => return,
                 Err(()) => {
-                    eprintln!("moonship keeper: the Core sent an oversized frame");
-                    core.inbox.clear();
+                    // Nothing it sends is that large: the link is broken, and
+                    // what follows on it is no message. A new Core starts.
+                    eprintln!("moonship keeper: the Core sent an oversized frame; it is restarted");
+                    core.inbox = Queue::default();
+                    core.broken = true;
+                    let _ = sys::signal_process(core.pid, sys::SIGKILL);
                     return;
                 }
             }
@@ -384,22 +416,29 @@ impl Keeper {
             }
             ToKeeper::Input { id, bytes } => {
                 if let Some(t) = self.terminals.get_mut(&id) {
-                    t.input.extend_from_slice(&bytes);
+                    t.input.push(&bytes);
                     self.flush_input(id);
                 }
             }
+            ToKeeper::Piece { id, bytes } => {
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    t.pending.extend_from_slice(&bytes);
+                }
+            }
             ToKeeper::Checkpoint { id, upto, screen } => {
-                if let Some(t) = self.terminals.get_mut(&id)
-                    && let Some(covered) = upto.checked_sub(t.upto).filter(|&n| n as usize <= t.since.len())
-                {
-                    t.since.drain(..covered as usize);
-                    t.upto = upto;
-                    t.checkpoint = screen;
-                    self.refresh(id);
+                if let Some(t) = self.terminals.get_mut(&id) {
+                    let screen = completed(&mut t.pending, screen);
+                    if let Some(covered) = upto.checked_sub(t.upto).filter(|&n| n as usize <= t.since.len()) {
+                        t.since.drain(..covered as usize);
+                        t.upto = upto;
+                        t.checkpoint = screen;
+                        self.refresh(id);
+                    }
                 }
             }
             ToKeeper::Resize { id, cols, rows, upto, screen } => {
                 if let Some(t) = self.terminals.get_mut(&id) {
+                    let screen = completed(&mut t.pending, screen);
                     (t.cols, t.rows) = (cols, rows);
                     if !t.ended {
                         // The kernel tells the program's foreground process group.
@@ -421,7 +460,11 @@ impl Keeper {
             ToKeeper::Pause { id } => self.set_paused(id, true),
             ToKeeper::Resume { id } => self.set_paused(id, false),
             ToKeeper::Shutdown => self.stopping = true,
+            // A Core queues a screen's pieces and the message completing them
+            // at once, so none is half sent when it asks for a Handoff: the
+            // next version needs no pieces.
             ToKeeper::Handoff => {
+                debug_assert!(self.terminals.values().all(|t| t.pending.is_empty()));
                 let reason = self.hand_over();
                 self.send_core(&ToCore::HandoffFailed { reason });
             }
@@ -447,7 +490,7 @@ impl Keeper {
         match &self.core {
             Some(c) => {
                 w.u32(1).u32(c.pid as u32).u32(c.stream.as_raw_fd() as u32);
-                w.bytes(&c.inbox).bytes(&c.outbox).u64(c.started.elapsed().as_millis() as u64);
+                w.bytes(c.inbox.as_slice()).bytes(c.outbox.as_slice()).u64(c.started.elapsed().as_millis() as u64);
             }
             None => {
                 w.u32(0);
@@ -459,7 +502,7 @@ impl Keeper {
             w.u32(u32::from(t.cols) << 16 | u32::from(t.rows));
             w.u32(t.exit_status.is_some() as u32 | (t.ended as u32) << 1 | (t.paused as u32) << 2);
             w.u32(t.exit_status.unwrap_or(0) as u32);
-            w.bytes(&t.checkpoint).u64(t.upto).bytes(&t.since).bytes(&t.input);
+            w.bytes(&t.checkpoint).u64(t.upto).bytes(&t.since).bytes(t.input.as_slice());
         }
         let closed: Vec<(&Pid, &u32)> = self.by_pid.iter().filter(|(_, id)| !self.terminals.contains_key(id)).collect();
         w.u32(closed.len() as u32);
@@ -515,7 +558,8 @@ impl Keeper {
                 checkpoint: t.checkpoint,
                 upto: t.upto,
                 since: t.since,
-                input: t.input,
+                input: Queue::from(t.input),
+                pending: Vec::new(),
             };
             keeper.terminals.insert(t.id, terminal);
         }
@@ -525,10 +569,10 @@ impl Keeper {
                 keeper.kq.change(c.fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
                 keeper.sources.insert(c.fd, Source::Core);
                 let started = Instant::now().checked_sub(c.age).unwrap_or_else(Instant::now);
-                let mut outbox = c.outbox;
+                let mut outbox = Queue::from(c.outbox);
                 // After everything the previous version still owed the Core.
-                outbox.extend_from_slice(&ToCore::HandedOff.encode());
-                keeper.core = Some(CoreLink { pid: c.pid, stream, inbox: c.inbox, outbox, started });
+                outbox.push(&ToCore::HandedOff.encode());
+                keeper.core = Some(CoreLink { pid: c.pid, stream, inbox: Queue::from(c.inbox), outbox, started, broken: false });
                 Some(c.pid)
             }
             None => None,
@@ -584,7 +628,8 @@ impl Keeper {
             checkpoint: Vec::new(),
             upto: 0,
             since: Vec::new(),
-            input: Vec::new(),
+            input: Queue::default(),
+            pending: Vec::new(),
         };
         self.terminals.insert(id, terminal);
         self.refresh(id);
@@ -601,7 +646,7 @@ impl Keeper {
     /// Whether the PTY of Terminal `id` should be read now.
     fn should_read(&self, id: u32) -> bool {
         let Some(t) = self.terminals.get(&id) else { return false };
-        self.core.is_some() && !self.throttled && !t.ended && !t.paused && t.since.len() < SINCE_LIMIT
+        self.core.is_some() && !self.throttled && !t.ended && !t.paused && t.since.len() < link::SINCE_LIMIT
     }
 
     /// Watches the PTY of Terminal `id` for output exactly when it should.
@@ -661,10 +706,8 @@ impl Keeper {
     fn flush_input(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         while !t.input.is_empty() {
-            match t.master.write(&t.input) {
-                Ok(n) => {
-                    t.input.drain(..n);
-                }
+            match t.master.write(t.input.as_slice()) {
+                Ok(n) => t.input.take(n),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     let fd = t.master.as_raw_fd() as usize;
                     let _ = self.kq.change(fd, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
@@ -815,6 +858,7 @@ impl State {
             }
             layout = r.bytes()?.to_vec();
         }
+
         Some(State { next_id, lock, listener, quick_deaths, throttled, core, terminals, closed, layout })
     }
 }
