@@ -49,6 +49,17 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   Terminal's title, exit, Status and the times its Agent needed the user,
   then each change; a follower that falls behind hears the latest, and
   every follower survives Handoffs and crashes.
+- **Screens of any size** (2026-12-09): a checkpoint, a resize or a
+  Terminal handed to a starting Core that will not fit in one message goes
+  in pieces; the Core checkpoints at least every 16 MiB of output, half of
+  what the Keeper reads without one; whatever is written reaches the
+  Keeper in pieces; a whole history reads at any size. Every inbox and
+  outbox is a queue taken from the front without moving what is left.
+  Proven with screens of 50 and 150 MB, a Core killed while sending one,
+  a 20 MB history and a 70 MB paste. One limit remains: a resize the
+  Keeper does not hold yet, sent while its screen is in transit, is lost
+  with a Core that dies meanwhile, and the Terminal keeps its size until
+  it is resized again.
 - **The previous version, tested both ways**: one running hands off to
   this one, and this one starts under its Keeper and brings it up to date
   (`cargo test --test e2e -- --ignored previous_version`, which builds the
@@ -115,6 +126,11 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    `moonship settings` to check it, applied by the App as it is saved
    (theme, or a pair following macOS's appearance; font and size; sounds),
    and a settings screen (⌘,) that writes the file as a person would.
+   The menus and their keys: ⌘T opens a shell in the home folder, ⌘W
+   closes the Terminal keys go to, asking first when that would end a
+   program's work or leave Helpers behind; ⌃⇥ and ⌃⇧⇥ step through the
+   Sidebar, ⌘1 to ⌘9 show its rows, ⌘] and ⌘[ step through a Split's
+   Panes. With no Terminal, the App opens a shell.
    Next: notifications and Focus, once bundled.
 
 ## Next
@@ -123,9 +139,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   - Compact history: rows as text plus style runs, bounded in bytes as
     well as rows, for the memory metric (a full 10,000-row history of 200
     columns now costs about 40 MB per Terminal).
-  - Checkpoints and handoff states in pieces, so that no screen, however
-    colorful, can outgrow a frame (the Keeper's link allows 64 MiB; a
-    1024-column screen of truecolor cells can exceed it).
+  - The Core's handoff state, one frame of every screen: past 4 GiB of
+    screens a Handoff is refused, with nothing lost.
 
 - **Terminal engine, long tail**, ordered by what real programs send
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
