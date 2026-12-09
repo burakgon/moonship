@@ -279,6 +279,19 @@ impl Core {
                 self.to_keeper(&ToKeeper::Input { id, bytes });
                 Reply::Done
             }
+            Request::Attach { id } => match self.terminals.get_mut(&id) {
+                Some(t) => {
+                    let attached = Reply::Attached { cols: t.cols, rows: t.rows, screen: t.screen.snapshot() };
+                    if t.ended {
+                        self.send(client, &attached);
+                        Reply::Done
+                    } else {
+                        t.watchers.push(client);
+                        attached
+                    }
+                }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
             Request::Watch { id } => match self.terminals.get_mut(&id) {
                 Some(t) if t.ended => Reply::Done,
                 Some(t) => {
@@ -294,7 +307,12 @@ impl Core {
                     (t.cols, t.rows) = t.screen.size();
                     t.checkpointed = t.received;
                     let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, t.screen.snapshot());
+                    let watchers = t.watchers.clone();
                     self.to_keeper(&ToKeeper::Resize { id, cols, rows, upto, screen });
+                    // In the same place among the output as on this screen.
+                    for fd in watchers {
+                        self.send(fd, &Reply::Resized { cols, rows });
+                    }
                     Reply::Done
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },

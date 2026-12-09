@@ -2,6 +2,7 @@
 //! Keeper and the Core that keep them.
 #![deny(unsafe_code)]
 
+mod attach;
 mod cli;
 mod core;
 mod handoff;
@@ -28,6 +29,10 @@ fn main() -> ExitCode {
             Err(message) => Err(message),
         },
         ["resize", id, cols, rows] => resize(id, cols, rows),
+        ["attach", id] => match id.parse() {
+            Ok(id) => attach::run(id),
+            Err(_) => Err(format!("not a terminal id: {id}")),
+        },
         ["handoff"] => handoff(),
         ["shutdown"] => shutdown(),
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
@@ -55,6 +60,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship wait <id>                wait for the Terminal's program to exit, and
                                          exit the same way
        moonship resize <id> <cols> <rows> give the Terminal a new size
+       moonship attach <id>              show the Terminal here and type into it;
+                                         Ctrl-\\ detaches
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core
@@ -109,6 +116,7 @@ fn watch(id: &str) -> Result<(), String> {
                     return Ok(()); // whoever read our output has gone
                 }
             }
+            Some(Reply::Resized { .. }) => {}
             Some(Reply::Done) => return Ok(()),
             Some(Reply::Failed { reason }) => return Err(reason),
             other => return Err(format!("unexpected reply: {other:?}")),

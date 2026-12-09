@@ -616,3 +616,45 @@ fn a_resized_terminal_tells_its_program_and_keeps_its_size_through_a_crash_and_a
     ms.ok(&["write", &id, "\r"]);
     ms.wait_for_screen(&id, |rows| rows.contains(&"20 90"));
 }
+
+#[test]
+fn attach_shows_a_terminal_inside_another_and_types_into_it_until_detached() {
+    let ms = Moonship::new();
+    let target = ms.open(&["cat"]);
+    ms.ok(&["write", &target, "before\r"]);
+    ms.wait_for_screen(&target, |rows| rows.starts_with(&["before", "before"]));
+    // `moonship attach`, run in a Terminal of its own whose screen shows
+    // what it draws.
+    let moonship = ms.dir.join("moonship");
+    let viewer = ms.open(&[moonship.to_str().unwrap(), "attach", &target]);
+    ms.wait_for_screen(&viewer, |rows| rows.starts_with(&["before", "before"]));
+    // What the target's program writes appears in the viewer...
+    ms.ok(&["write", &target, "from outside\r"]);
+    ms.wait_for_screen(&viewer, |rows| rows.contains(&"from outside"));
+    // ...and what is typed into the viewer reaches the target's program.
+    ms.ok(&["write", &viewer, "typed\r"]);
+    ms.wait_for_screen(&target, |rows| rows.contains(&"typed"));
+    ms.wait_for_screen(&viewer, |rows| rows.contains(&"typed"));
+    // The viewer's size becomes the target's, and both show the same.
+    ms.ok(&["resize", &viewer, "60", "10"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.ok(&["read", &target]).lines().count() != 10 {
+        assert!(Instant::now() < deadline, "the target never got the viewer's size");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Enough lines to scroll the smaller screen, and one wider than it.
+    let lines: String = (1..=8).map(|n| format!("line {n}\r")).collect();
+    ms.ok(&["write", &target, &format!("{lines}{}\rresized\r", "w".repeat(70))]);
+    ms.wait_for_screen(&viewer, |rows| rows.contains(&"resized"));
+    ms.wait_for_screen(&target, |rows| rows.contains(&"resized"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.ok(&["read", &viewer]) != ms.ok(&["read", &target]) {
+        assert!(Instant::now() < deadline, "the viewer shows:\n{}\nthe target:\n{}", ms.ok(&["read", &viewer]), ms.ok(&["read", &target]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Ctrl-\ detaches: the viewer's program ends, the target's lives on.
+    ms.ok(&["write", &viewer, "\x1c"]);
+    assert_eq!(ms.exit_code(&viewer), Some(0));
+    ms.ok(&["write", &target, "still\r"]);
+    ms.wait_for_screen(&target, |rows| rows.contains(&"still"));
+}

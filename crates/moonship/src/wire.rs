@@ -28,6 +28,9 @@ pub enum Request {
     Wait { id: u32 },
     /// A new size for a Terminal, in columns and rows.
     Resize { id: u32, cols: u16, rows: u16 },
+    /// The Terminal's screen as it is, then every byte its program writes
+    /// and every resize, in order, until it is done writing.
+    Attach { id: u32 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -42,6 +45,11 @@ pub enum Reply {
     /// The program has exited; `status` is its wait status, as `waitpid`
     /// reports it.
     Exited { status: i32 },
+    /// The screen an Attach starts from: bytes that bring a new screen of
+    /// this size to it.
+    Attached { cols: u16, rows: u16, screen: Vec<u8> },
+    /// The Terminal was resized, at this point of its output.
+    Resized { cols: u16, rows: u16 },
 }
 
 impl Request {
@@ -56,6 +64,7 @@ impl Request {
             Request::Watch { id } => w.tag(6).u32(*id),
             Request::Wait { id } => w.tag(7).u32(*id),
             Request::Resize { id, cols, rows } => w.tag(8).u32(*id).u32(u32::from(*cols) << 16 | u32::from(*rows)),
+            Request::Attach { id } => w.tag(9).u32(*id),
         };
         w.finish()
     }
@@ -74,6 +83,7 @@ impl Request {
                 let (id, size) = (r.u32()?, r.u32()?);
                 Request::Resize { id, cols: (size >> 16) as u16, rows: size as u16 }
             }
+            9 => Request::Attach { id: r.u32()? },
             _ => return None,
         };
         r.end(request)
@@ -91,6 +101,8 @@ impl Reply {
             Reply::Watching => w.tag(5),
             Reply::Output { bytes } => w.tag(6).bytes(bytes),
             Reply::Exited { status } => w.tag(7).u32(*status as u32),
+            Reply::Attached { cols, rows, screen } => w.tag(8).u32(u32::from(*cols) << 16 | u32::from(*rows)).bytes(screen),
+            Reply::Resized { cols, rows } => w.tag(9).u32(u32::from(*cols) << 16 | u32::from(*rows)),
         };
         w.finish()
     }
@@ -105,6 +117,14 @@ impl Reply {
             5 => Reply::Watching,
             6 => Reply::Output { bytes: r.bytes()?.to_vec() },
             7 => Reply::Exited { status: r.u32()? as i32 },
+            8 => {
+                let size = r.u32()?;
+                Reply::Attached { cols: (size >> 16) as u16, rows: size as u16, screen: r.bytes()?.to_vec() }
+            }
+            9 => {
+                let size = r.u32()?;
+                Reply::Resized { cols: (size >> 16) as u16, rows: size as u16 }
+            }
             _ => return None,
         };
         r.end(reply)

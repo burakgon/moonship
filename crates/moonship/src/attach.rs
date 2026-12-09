@@ -1,0 +1,216 @@
+//! `moonship attach`: a Terminal shown inside the terminal the command runs
+//! in. The Core's screen is copied once and then kept in step with the
+//! program's output; the copy is painted onto this terminal, and what is
+//! typed goes to the program.
+
+use crate::cli;
+use crate::sys::{self, EV_ADD, EVFILT_READ, EVFILT_SIGNAL, Kevent, Kqueue};
+use crate::wire::{self, Reply, Request};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::mem::ManuallyDrop;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+/// Ctrl-\ detaches, as in dtach and abduco.
+const DETACH: u8 = 0x1c;
+/// The same key as the kitty keyboard protocol writes it.
+const DETACH_KITTY: &[u8] = b"\x1b[92;5u";
+/// Frames are painted at most this often.
+const FRAME: Duration = Duration::from_millis(8);
+/// How long painting waits for a program that is drawing a synchronized
+/// frame before it paints anyway.
+const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
+
+pub fn run(id: u32) -> Result<(), String> {
+    let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
+    let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
+    let mut screen = match Reply::decode(&first) {
+        Some(Reply::Attached { cols, rows, screen: bytes }) => {
+            let mut screen = vt::Screen::new(cols, rows);
+            screen.feed(&bytes);
+            screen
+        }
+        Some(Reply::Done) => return Ok(()),
+        Some(Reply::Failed { reason }) => return Err(reason),
+        other => return Err(format!("unexpected reply: {other:?}")),
+    };
+    // Answers to the program's queries come from the Core, never from here.
+    screen.take_events();
+    let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    let raw = sys::RawMode::enter(0).map_err(|e| format!("this is not a terminal: {e}"))?;
+    let mut session = Session {
+        id,
+        stream,
+        inbox: Vec::new(),
+        writer,
+        screen,
+        painter: vt::Painter::default(),
+        out: io::stdout().lock(),
+        dirty: true,
+        painted: Instant::now() - FRAME,
+        synchronized: None,
+    };
+    let _ = session.out.write_all(b"\x1b[?1049h");
+    let result = session.serve();
+    let release = session.painter.release();
+    let _ = session.out.write_all(&release);
+    let _ = session.out.write_all(b"\x1b[?1049l");
+    let _ = session.out.flush();
+    drop(raw);
+    result.map_err(|e| e.to_string())
+}
+
+struct Session {
+    id: u32,
+    /// The Attach: the screen's changes, in order.
+    stream: UnixStream,
+    inbox: Vec<u8>,
+    /// Requests: what is typed, and resizes.
+    writer: UnixStream,
+    screen: vt::Screen,
+    painter: vt::Painter,
+    out: io::StdoutLock<'static>,
+    dirty: bool,
+    painted: Instant,
+    /// When the program began the synchronized frame it is drawing.
+    synchronized: Option<Instant>,
+}
+
+impl Session {
+    fn serve(&mut self) -> io::Result<()> {
+        let kq = Kqueue::new()?;
+        let socket = self.stream.as_raw_fd();
+        sys::set_nonblocking(socket)?;
+        kq.change(0, EVFILT_READ, EV_ADD, 0)?;
+        kq.change(socket as usize, EVFILT_READ, EV_ADD, 0)?;
+        kq.change(sys::SIGWINCH as usize, EVFILT_SIGNAL, EV_ADD, 0)?;
+        self.fit()?;
+        let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 8];
+        loop {
+            self.paint_if_due()?;
+            let timeout = self.dirty.then(|| self.wait_for_paint());
+            let n = kq.wait(&mut events, timeout)?;
+            for event in &events[..n] {
+                let more = match (event.filter, event.ident) {
+                    (EVFILT_READ, 0) => self.typed()?,
+                    (EVFILT_READ, _) => self.changed()?,
+                    _ => {
+                        self.fit()?;
+                        true
+                    }
+                };
+                if !more {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    /// How long until the next frame may be painted.
+    fn wait_for_paint(&self) -> Duration {
+        let frame = FRAME.saturating_sub(self.painted.elapsed());
+        match self.synchronized {
+            Some(since) => frame.max(SYNC_TIMEOUT.saturating_sub(since.elapsed())),
+            None => frame,
+        }
+    }
+
+    fn paint_if_due(&mut self) -> io::Result<()> {
+        let synchronized = self.screen.modes().synchronized;
+        self.synchronized = match (synchronized, self.synchronized) {
+            (true, None) => Some(Instant::now()),
+            (true, since) => since,
+            (false, _) => None,
+        };
+        let waiting = self.synchronized.is_some_and(|since| since.elapsed() < SYNC_TIMEOUT);
+        if self.dirty && !waiting && self.painted.elapsed() >= FRAME {
+            let frame = self.painter.paint(&self.screen);
+            self.out.write_all(&frame)?;
+            self.out.flush()?;
+            self.dirty = false;
+            self.painted = Instant::now();
+        }
+        Ok(())
+    }
+
+    /// Sends what was typed to the program; `false` once detached.
+    fn typed(&mut self) -> io::Result<bool> {
+        let mut buf = [0; 64 * 1024];
+        // Standard input, unbuffered and left open.
+        let mut stdin = ManuallyDrop::new(stdin_file());
+        let n = stdin.read(&mut buf)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        let typed = &buf[..n];
+        let detach = typed.iter().position(|&b| b == DETACH).into_iter().chain(find(typed, DETACH_KITTY)).min();
+        let send = &typed[..detach.unwrap_or(n)];
+        if !send.is_empty() && !self.ask(&Request::Write { id: self.id, bytes: send.to_vec() })? {
+            return Ok(false);
+        }
+        Ok(detach.is_none())
+    }
+
+    /// Takes in the screen's changes; `false` once its program is done.
+    fn changed(&mut self) -> io::Result<bool> {
+        let mut buf = [0; 64 * 1024];
+        loop {
+            match self.stream.read(&mut buf) {
+                Ok(0) => return Ok(false),
+                Ok(n) => self.inbox.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        loop {
+            let frame = wire::take_frame(&mut self.inbox, wire::MAX_FRAME)
+                .map_err(|()| io::Error::new(io::ErrorKind::InvalidData, "frame too large"))?;
+            let Some(frame) = frame else { return Ok(true) };
+            match Reply::decode(&frame) {
+                Some(Reply::Output { bytes }) => {
+                    self.screen.feed(&bytes);
+                    self.screen.take_events();
+                }
+                Some(Reply::Resized { cols, rows }) => self.screen.resize(cols, rows),
+                Some(Reply::Done) => return Ok(false),
+                _ => {}
+            }
+            self.dirty = true;
+        }
+    }
+
+    /// Gives the Terminal this terminal's size.
+    fn fit(&mut self) -> io::Result<()> {
+        let size = sys::window_size(1)?;
+        if size.ws_col > 0 && size.ws_row > 0 && (size.ws_col, size.ws_row) != self.screen.size() {
+            self.ask(&Request::Resize { id: self.id, cols: size.ws_col, rows: size.ws_row })?;
+        }
+        Ok(())
+    }
+
+    /// Asks the Core on the request connection; `false` if the Terminal is gone.
+    fn ask(&mut self, request: &Request) -> io::Result<bool> {
+        wire::send(&mut self.writer, &request.encode())?;
+        let reply = wire::receive(&mut self.writer, wire::MAX_FRAME)?;
+        Ok(matches!(Reply::decode(&reply), Some(Reply::Done)))
+    }
+}
+
+/// Where `needle` first occurs in `haystack`.
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Standard input as a file, read without std's buffering.
+fn stdin_file() -> File {
+    #[allow(unsafe_code)]
+    // SAFETY: descriptor 0 stays open for the whole process; the caller
+    // never drops the file, so it is never closed.
+    unsafe {
+        File::from_raw_fd(0)
+    }
+}

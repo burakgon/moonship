@@ -48,6 +48,7 @@ struct Timespec {
 pub const EVFILT_READ: i16 = -1;
 pub const EVFILT_WRITE: i16 = -2;
 pub const EVFILT_PROC: i16 = -5;
+pub const EVFILT_SIGNAL: i16 = -6;
 pub const EVFILT_TIMER: i16 = -7;
 pub const EV_ADD: u16 = 0x1;
 pub const EV_DELETE: u16 = 0x2;
@@ -58,6 +59,7 @@ pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 pub const ESRCH: c_int = 3;
 pub const SIGHUP: c_int = 1;
 pub const SIGCONT: c_int = 19;
+pub const SIGWINCH: c_int = 28;
 
 const O_RDWR: c_int = 0x2;
 const O_NONBLOCK: c_int = 0x4;
@@ -68,6 +70,8 @@ const F_GETFL: c_int = 3;
 const F_SETFL: c_int = 4;
 const FD_CLOEXEC: c_int = 1;
 const TIOCSWINSZ: c_ulong = 0x8008_7467;
+const TIOCGWINSZ: c_ulong = 0x4008_7468;
+const TCSADRAIN: c_int = 1;
 const TIOCSCTTY: c_ulong = 0x2000_7461;
 const SIG_DFL: usize = 0;
 const SIG_SETMASK: c_int = 3;
@@ -106,6 +110,59 @@ unsafe extern "C" {
     fn waitpid(pid: Pid, status: *mut c_int, options: c_int) -> Pid;
     fn kill(pid: Pid, sig: c_int) -> c_int;
     fn flock(fd: c_int, operation: c_int) -> c_int;
+    fn tcgetattr(fd: c_int, termios: *mut Termios) -> c_int;
+    fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
+    fn cfmakeraw(termios: *mut Termios);
+}
+
+/// `struct termios`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct Termios {
+    c_iflag: c_ulong,
+    c_oflag: c_ulong,
+    c_cflag: c_ulong,
+    c_lflag: c_ulong,
+    c_cc: [u8; 20],
+    c_ispeed: c_ulong,
+    c_ospeed: c_ulong,
+}
+
+/// A terminal in raw mode: every byte typed reaches the program at once,
+/// unechoed and uninterpreted. Dropping it restores the terminal.
+#[derive(Debug)]
+pub struct RawMode {
+    fd: RawFd,
+    saved: Termios,
+}
+
+impl RawMode {
+    pub fn enter(fd: RawFd) -> io::Result<Self> {
+        let mut saved = Termios { c_iflag: 0, c_oflag: 0, c_cflag: 0, c_lflag: 0, c_cc: [0; 20], c_ispeed: 0, c_ospeed: 0 };
+        // SAFETY: tcgetattr fills the `struct termios` it is given.
+        check(unsafe { tcgetattr(fd, &mut saved) })?;
+        let mut raw = saved;
+        // SAFETY: cfmakeraw only changes the flags of the struct it is given.
+        unsafe { cfmakeraw(&mut raw) };
+        // SAFETY: tcsetattr reads one `struct termios`.
+        check(unsafe { tcsetattr(fd, TCSADRAIN, &raw) })?;
+        Ok(Self { fd, saved })
+    }
+}
+
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        // SAFETY: as in `enter`.
+        unsafe { tcsetattr(self.fd, TCSADRAIN, &self.saved) };
+    }
+}
+
+/// The size of the terminal `fd` is.
+pub fn window_size(fd: RawFd) -> io::Result<Winsize> {
+    let mut size = Winsize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: TIOCGWINSZ fills one `struct winsize`.
+    check(unsafe { ioctl(fd, TIOCGWINSZ, &mut size as *mut Winsize) })?;
+    Ok(size)
 }
 
 fn check(ret: c_int) -> io::Result<c_int> {
