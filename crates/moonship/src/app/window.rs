@@ -63,8 +63,11 @@ fn read_settings(now: &Settings) -> Option<(Settings, Vec<settings::Problem>)> {
 
 /// The App: the Sidebar and the Main area, until the window is closed.
 pub fn run_app(control: bool) -> Result<(), String> {
-    // Opening the App starts Moonship, if it is not running.
+    // Opening the App starts Moonship, if it is not running, and brings back
+    // the Terminals of before a reboot, if they wait to be.
     let writer = cli::connect().map_err(|e| e.to_string())?;
+    let (argv, cwd, env) = cli::new_shell();
+    let _ = cli::ask(&Request::Restore { argv, cwd, env });
     let told = sidebar::Shared::default();
     let (window, app, waker, controls) = open(control, APP_SIZE, true, writer, Some(Bar::new(told.clone())), |_, _, _| Vec::new())?;
     let follower = waker.clone();
@@ -893,15 +896,8 @@ impl Viewer {
     /// Opens a shell in the home folder, the user's, as a login shell, at
     /// the end of the Sidebar; and shows it once it is open.
     fn new_terminal(&self) {
-        let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| "/bin/zsh".to_owned());
-        let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
-        // The App's environment, but not what was the App's own shell's:
-        // opened from a Terminal, the App must not open its Helpers.
-        let env = std::env::vars()
-            .filter(|(name, _)| !["MOONSHIP_TERMINAL", "PWD", "OLDPWD", "SHLVL"].contains(&name.as_str()))
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect();
-        let _ = self.requests.send((Request::Open { argv: vec![shell, "-l".to_owned()], cwd: home, env }, Some(Asker::Show)));
+        let (argv, cwd, env) = cli::new_shell();
+        let _ = self.requests.send((Request::Open { argv, cwd, env }, Some(Asker::Show)));
     }
 
     /// Shows the Terminal `by` rows after the one keys go to in the Sidebar,

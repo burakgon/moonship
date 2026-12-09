@@ -80,6 +80,9 @@ pub struct Layout {
     /// The Terminals whose records are what a program found gone left: a
     /// new request for attention supersedes them.
     gone: BTreeSet<u32>,
+    /// The folder each Terminal's program was last seen working in, which
+    /// it comes back in after a reboot.
+    folders: BTreeMap<u32, String>,
 }
 
 impl Layout {
@@ -254,6 +257,7 @@ impl Layout {
         self.inferred.remove(&id);
         self.fronts.remove(&id);
         self.gone.remove(&id);
+        self.folders.remove(&id);
         self.helpers.remove(&id);
         self.helpers.retain(|_, agent| *agent != id);
     }
@@ -285,7 +289,7 @@ impl Layout {
         let mut named = self.terminals();
         named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.marks.keys()));
         named.extend(self.programs.keys().chain(self.inferred.keys()).chain(self.focus.as_ref()));
-        named.extend(self.fronts.keys().chain(&self.gone));
+        named.extend(self.fronts.keys().chain(&self.gone).chain(self.folders.keys()));
         named.extend(self.helpers.iter().flat_map(|(&h, &a)| [h, a]));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
@@ -427,6 +431,48 @@ impl Layout {
         if gone { self.gone.insert(id) } else { self.gone.remove(&id) }
     }
 
+    /// Remembers the folder a Terminal's program works in, a path from the
+    /// root. Returns whether anything changed.
+    pub fn set_folder(&mut self, id: u32, folder: String) -> bool {
+        if !folder.starts_with('/') || self.folders.get(&id) == Some(&folder) {
+            return false;
+        }
+        self.folders.insert(id, folder);
+        true
+    }
+
+    /// The folder a Terminal's program was last seen working in.
+    pub fn folder(&self, id: u32) -> Option<&str> {
+        self.folders.get(&id).map(String::as_str)
+    }
+
+    /// What comes back after a reboot: where every Terminal sits, which are
+    /// pinned, the one the user looks at, and the folder of each.
+    pub fn restorable(&self) -> Layout {
+        let (rows, pinned, focus, folders) = (self.rows.clone(), self.pinned.clone(), self.focus, self.folders.clone());
+        Layout { rows, pinned, focus, folders, ..Layout::default() }
+    }
+
+    /// Puts Terminals just opened where those of `saved` sat, `opened`
+    /// giving the Terminal opened for each: one that could not open leaves
+    /// it. They come after every row there is, and the user looks at the
+    /// one they looked at.
+    pub fn restore(&mut self, mut saved: Layout, opened: &BTreeMap<u32, u32>) {
+        for id in saved.terminals() {
+            if !opened.contains_key(&id) {
+                saved.remove(id);
+            }
+        }
+        for &id in opened.values() {
+            self.detach(id);
+        }
+        self.rows.extend(saved.rows.into_iter().map(|row| row.renumbered(opened)));
+        self.pinned.extend(saved.pinned.iter().filter_map(|id| opened.get(id)));
+        if let Some(&focus) = saved.focus.and_then(|id| opened.get(&id)) {
+            self.focus = Some(focus);
+        }
+    }
+
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -468,6 +514,10 @@ impl Layout {
             w.u32(id).u32(front as u32);
         }
         ids(&mut w, &self.gone);
+        w.u32(self.folders.len() as u32);
+        for (&id, folder) in &self.folders {
+            w.u32(id).str(folder);
+        }
         w.finish()
     }
 
@@ -527,6 +577,15 @@ impl Layout {
             }
             layout.gone = ids(&mut r)?;
         }
+        if version >= 6 {
+            for _ in 0..r.u32()? {
+                let (id, folder) = (r.u32()?, r.str()?);
+                if !folder.starts_with('/') {
+                    return None;
+                }
+                layout.folders.insert(id, folder);
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -539,8 +598,9 @@ impl Layout {
 
 /// Bumped whenever the encoding changes. A Core reads the layouts older
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
-/// 3 the programs, 4 the guesses, 5 what runs in front of shells.
-const VERSION: u8 = 5;
+/// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
+/// folders.
+const VERSION: u8 = 6;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.
@@ -563,6 +623,16 @@ impl Node {
         match self {
             Node::Terminal(t) => all.push(*t),
             Node::Row(parts) | Node::Column(parts) => parts.iter().for_each(|(part, _)| part.terminals(all)),
+        }
+    }
+
+    /// This node with each Terminal as `ids` renames it.
+    fn renumbered(self, ids: &BTreeMap<u32, u32>) -> Node {
+        let parts = |parts: Vec<(Node, u64)>| parts.into_iter().map(|(part, weight)| (part.renumbered(ids), weight)).collect();
+        match self {
+            Node::Terminal(id) => Node::Terminal(ids.get(&id).copied().unwrap_or(id)),
+            Node::Row(row) => Node::Row(parts(row)),
+            Node::Column(column) => Node::Column(parts(column)),
         }
     }
 

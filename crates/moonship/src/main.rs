@@ -10,6 +10,7 @@ mod handoff;
 mod keeper;
 mod layout;
 mod link;
+mod restore;
 mod runtime;
 mod settings;
 mod sys;
@@ -61,6 +62,7 @@ fn main() -> ExitCode {
             Ok(id) => attach::run(id),
             Err(_) => Err(format!("not a terminal id: {id}")),
         },
+        ["restore"] => restore(),
         ["handoff"] => handoff(),
         ["shutdown"] => shutdown(),
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
@@ -127,6 +129,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship sound blocked|done|error [--wav <file>]
                                          play the sound an Alert makes; with --wav,
                                          write it to a WAVE file instead
+       moonship restore                  bring back the Terminals of before a reboot,
+                                         each a shell in its folder, as the App does
+                                         when it opens: once, and only when asked
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core
@@ -393,6 +398,17 @@ fn handoff() -> Result<(), String> {
         Ok(None) => Err("no Core is running".into()),
         Ok(Some(other)) => Err(failure(Ok(other))),
         Err(e) => Err(failure(Err(e))),
+    }
+}
+
+fn restore() -> Result<(), String> {
+    let (argv, cwd, env) = cli::new_shell();
+    match cli::ask(&Request::Restore { argv, cwd, env }) {
+        Ok(Reply::Restored { ids }) => {
+            ids.iter().for_each(|id| println!("{id}"));
+            Ok(())
+        }
+        other => Err(failure(other)),
     }
 }
 

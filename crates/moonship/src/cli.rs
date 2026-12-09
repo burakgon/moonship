@@ -9,6 +9,20 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// What a new Terminal runs, where, and with what: the user's shell, as a
+/// login shell, in their home folder, with this process's environment but
+/// for what was its own shell's, so that one opened from a Terminal is not
+/// that Terminal's Helper.
+pub fn new_shell() -> (Vec<String>, String, Vec<String>) {
+    let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| "/bin/zsh".to_owned());
+    let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
+    let env = std::env::vars()
+        .filter(|(name, _)| !["MOONSHIP_TERMINAL", "PWD", "OLDPWD", "SHLVL"].contains(&name.as_str()))
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    (vec![shell, "-l".to_owned()], home, env)
+}
+
 /// Asks the Core and waits for its reply, starting Moonship if it is not
 /// running.
 pub fn ask(request: &Request) -> io::Result<Reply> {

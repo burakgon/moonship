@@ -89,3 +89,7 @@ _Avoid_: GUI, frontend
 **Handoff**:
 The moment a running Core or Keeper passes every Terminal, intact, to a process running its next version: screen, scrollback and output produced during the switch included.
 _Avoid_: restart, reload, migration
+
+**Restore**:
+Bringing back, after a reboot, every Terminal where it sat, each in its folder: once, when the App opens. A program that can resume where it left off does; any other Terminal comes back as a shell.
+_Avoid_: session restore, reopen, recovery

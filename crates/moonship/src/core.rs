@@ -7,6 +7,7 @@ use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
 use crate::layout::{self, Layout};
 use crate::link::{self, Held, ToCore, ToKeeper};
+use crate::restore;
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Queue, Reply, Request};
@@ -89,6 +90,9 @@ struct Terminal {
     last_checkpoint: u64,
     /// When the Terminal was last written to.
     written: Option<Instant>,
+    /// Whether it was last written a line, after which its program may
+    /// work in another folder.
+    line_written: bool,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -187,6 +191,17 @@ struct Core {
     /// Whether what only the Core reads in the layout changed since the
     /// Keeper was last handed it.
     memory_changed: bool,
+    /// The Keeper this Core runs under, as the restore file names it.
+    owner: restore::Owner,
+    /// Where the restore file is, if anywhere.
+    restore_path: Option<PathBuf>,
+    /// What the restore file was last given; `None` while it tells of
+    /// another Keeper's Terminals, which wait to be restored and are never
+    /// written over until they are.
+    kept: Option<Vec<u8>>,
+    /// Whether what comes back after a reboot may have changed since it
+    /// was last kept.
+    restore_changed: bool,
 }
 
 impl Core {
@@ -258,6 +273,7 @@ impl Core {
     fn keep_layout(&mut self) {
         self.layout_changed = true;
         self.memory_changed = false;
+        self.restore_changed = true;
         if self.keeper_current {
             self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
         }
@@ -272,6 +288,48 @@ impl Core {
             self.flush_keeper();
             let _ = self.keeper.stream.set_nonblocking(true);
         }
+    }
+
+    /// Writes what comes back after a reboot, if it changed, unless the
+    /// file tells of Terminals that wait to be restored. The serve loop
+    /// does at each turn, before the turn's requests are heard.
+    fn keep_restorable(&mut self) {
+        self.restore_changed = false;
+        let (Some(path), Some(kept)) = (&self.restore_path, &self.kept) else { return };
+        let bytes = restore::encode(self.owner, &self.layout.restorable());
+        if bytes != *kept && restore::write(path, &bytes).is_ok() {
+            self.kept = Some(bytes);
+        }
+    }
+
+    /// Brings back the Terminals the restore file tells of, if they wait
+    /// to be: each running `argv` in its folder, or in `cwd` if that is
+    /// gone, with `env`. The file is taken first, before anything opens, so
+    /// that what fails to come back is never tried again.
+    fn bring_back(&mut self, argv: &[String], cwd: &str, env: Vec<String>) -> Reply {
+        if self.kept.is_some() {
+            return Reply::Restored { ids: Vec::new() };
+        }
+        let saved = self.restore_path.as_deref().and_then(restore::read);
+        let bytes = restore::encode(self.owner, &self.layout.restorable());
+        if let Some(path) = &self.restore_path
+            && let Err(e) = restore::write(path, &bytes)
+        {
+            return Reply::Failed { reason: format!("the Terminals to restore cannot be taken: {e}") };
+        }
+        self.kept = Some(bytes);
+        let Some((_, saved)) = saved else { return Reply::Restored { ids: Vec::new() } };
+        let (mut opened, mut ids) = (BTreeMap::new(), Vec::new());
+        for old in saved.terminals() {
+            let folder = saved.folder(old).filter(|folder| Path::new(folder).is_dir()).unwrap_or(cwd).to_owned();
+            if let Ok(id) = self.open(argv, &folder, &env) {
+                opened.insert(old, id);
+                ids.push(id);
+            }
+        }
+        self.layout.restore(saved, &opened);
+        self.keep_layout_now();
+        Reply::Restored { ids }
     }
 
     fn new(runtime: Runtime, listener: UnixListener, keeper: Peer, next_id: u32) -> io::Result<Self> {
@@ -296,6 +354,19 @@ impl Core {
             layout_changed: false,
             changed: BTreeSet::new(),
             memory_changed: false,
+            owner: (0, 0),
+            restore_path: restore::path(),
+            kept: Some(Vec::new()),
+            restore_changed: true,
+        };
+        let keeper = std::os::unix::process::parent_id();
+        core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
+        // A file of this Keeper's is this Core's to keep; one of another's
+        // waits to be restored.
+        core.kept = match core.restore_path.as_deref().and_then(restore::read) {
+            Some((owner, _)) if owner != core.owner => None,
+            Some((owner, layout)) => Some(restore::encode(owner, &layout)),
+            None => Some(Vec::new()),
         };
         // A Keeper that does not read for this long is not coming back.
         core.keeper.stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -310,6 +381,9 @@ impl Core {
             // No follower needs to hear of it.
             if std::mem::take(&mut self.memory_changed) && self.keeper_current {
                 self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
+            }
+            if self.restore_changed {
+                self.keep_restorable();
             }
             self.publish();
             let n = self.kq.wait(&mut events, None)?;
@@ -415,6 +489,7 @@ impl Core {
                 }
                 if let Some(t) = self.terminals.get_mut(&id) {
                     t.written = Some(Instant::now());
+                    t.line_written = bytes.iter().any(|&b| b == b'\r' || b == b'\n');
                 }
                 if self.layout.infer_answered(id) {
                     self.changed.insert(id);
@@ -465,6 +540,7 @@ impl Core {
                 self.keep_layout_now();
                 Reply::Done
             }
+            Request::Restore { argv, cwd, env } => self.bring_back(&argv, &cwd, env),
             Request::Foreground { id } => match self.terminals.get(&id) {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
                 Some(t) if t.exit_status.is_some() => Reply::Foreground { name: String::new(), busy: false },
@@ -781,6 +857,17 @@ impl Core {
         if t.screen.records_version() != before {
             self.memory_changed |= self.layout.set_gone(id, false);
         }
+        // Written a line, a shell may work in another folder, which its
+        // output follows. Any other program keeps the folder it opened in,
+        // where it comes back to resume.
+        if t.line_written
+            && SHELLS.contains(&self.layout.program(id))
+            && let Some(folder) = sys::folder(t.pid)
+            && self.layout.set_folder(id, folder)
+        {
+            self.memory_changed = true;
+            self.restore_changed = true;
+        }
         // Whatever ran in front and is gone is over before what the output
         // asks for is heard.
         self.watch_front(id);
@@ -996,12 +1083,14 @@ impl Core {
                 ended: false,
                 last_checkpoint: 0,
                 written: None,
+                line_written: false,
             },
         );
         self.next_id += 1;
         self.changed.insert(id);
         let program = argv.first().and_then(|name| Path::new(name).file_name());
         self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
+        self.layout.set_folder(id, cwd.to_owned());
         match opener.filter(|&opener| self.terminals.get(&opener).is_some_and(|t| agent(opener, t, &self.layout).is_some())) {
             Some(agent) => self.layout.add_helper(id, agent, |t| self.terminals.get(&t).map(|t| (t.cols, t.rows))),
             None => self.layout.add(id),
@@ -1131,6 +1220,7 @@ impl Core {
                 ended: t.ended,
                 last_checkpoint: 0,
                 written: None,
+                line_written: false,
             };
             core.terminals.insert(t.id, terminal);
         }
@@ -1220,6 +1310,7 @@ fn rebuild(held: Held) -> Terminal {
         ended: held.ended,
         last_checkpoint: held.checkpoint.len() as u64,
         written: None,
+        line_written: false,
     }
 }
 

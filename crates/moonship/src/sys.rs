@@ -131,6 +131,17 @@ unsafe extern "C" {
 /// `PROC_PIDTBSDINFO`: a process's `struct proc_bsdinfo`.
 const PROC_PIDTBSDINFO: c_int = 3;
 
+/// `PROC_PIDVNODEPATHINFO`: a process's `struct proc_vnodepathinfo`, its
+/// working folder and its root, each a `struct vnode_info_path`.
+const PROC_PIDVNODEPATHINFO: c_int = 9;
+
+/// The size of a `struct proc_vnodepathinfo`, and where in it the working
+/// folder's path begins: after the folder's `struct vnode_info`. The path
+/// takes `MAXPATHLEN` bytes, ended by a NUL.
+const VNODE_PATH_INFO: usize = 2352;
+const WORKING_FOLDER: usize = 152;
+const MAXPATHLEN: usize = 1024;
+
 /// `struct proc_bsdinfo`, from `<sys/proc_info.h>`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -161,12 +172,15 @@ struct ProcBsdInfo {
 
 const _: () = assert!(std::mem::size_of::<ProcBsdInfo>() == 136);
 
-/// What the kernel tells of a process: its name, and the process group in
-/// the foreground of its controlling terminal (0 if it has none).
+/// What the kernel tells of a process: its name, the process group in the
+/// foreground of its controlling terminal (0 if it has none), and when it
+/// started, in microseconds since 1970, which tells it from any later
+/// process given its number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
     pub name: String,
     pub foreground: Pid,
+    pub started: u64,
 }
 
 /// What the kernel tells of process `pid`, if it is still running.
@@ -183,7 +197,23 @@ pub fn process(pid: Pid) -> Option<Process> {
     let text = |bytes: &[u8]| String::from_utf8_lossy(&bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]).into_owned();
     // The longer name, when the process has one; else the command's.
     let name = Some(text(&info.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&info.comm));
-    Some(Process { name, foreground: info.tpgid as Pid })
+    let started = info.start_tvsec.saturating_mul(1_000_000).saturating_add(info.start_tvusec);
+    Some(Process { name, foreground: info.tpgid as Pid, started })
+}
+
+/// The working folder of process `pid`, if it still runs and its path is
+/// text.
+pub fn folder(pid: Pid) -> Option<String> {
+    let mut info = vec![0u8; VNODE_PATH_INFO];
+    // SAFETY: the buffer holds one `struct proc_vnodepathinfo`, as its size
+    // says.
+    let told = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, info.as_mut_ptr().cast(), VNODE_PATH_INFO as c_int) };
+    if told != VNODE_PATH_INFO as c_int {
+        return None;
+    }
+    let path = &info[WORKING_FOLDER..WORKING_FOLDER + MAXPATHLEN];
+    let path = &path[..path.iter().position(|&b| b == 0)?];
+    String::from_utf8(path.to_vec()).ok().filter(|path| path.starts_with('/'))
 }
 
 /// `struct termios`.

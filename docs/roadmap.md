@@ -52,6 +52,13 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   finished stays until what runs after it asks for attention. What ran in
   front is kept with the layout, so the Core after a crash or a Handoff
   ends what left while no Core ran.
+- **Restore after a reboot, the layout and folders** (2026-12-09): every
+  Terminal comes back where it sat, Splits, Pins and the focus with it,
+  each a shell in its folder (the one its shell last worked in, or the one
+  any other program opened in): once, and only when asked, as the App asks
+  when it opens (`moonship restore`). Kept in a file of the user's as it
+  changes, never by a timer; a Moonship started first, a crash or a Handoff
+  never writes over what waits to be restored.
 - **Layout in the Core**: the Sidebar's order, Splits with integer shares,
   Pins, Helpers that open in their Agent's Split, closing, focus and the
   Attention strip, all behind CLI commands (`moonship layout`, `join`,
@@ -162,9 +169,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   sixel), reflow.
 - **Agents in the Core, the rest**: resume commands from OSC 7577; hooks
   for agents that report nothing themselves.
-- **Restore after a reboot**: the layout and each Terminal's folder
-  written to disk; Agents that can resume (OSC 7577) resumed, when the App
-  opens.
+- **Restore after a reboot, the rest**: Agents that can resume (OSC 7577)
+  resumed where they left off, and titles with them.
 - **Keys, the rest**: AppKit sends Control with Return and Control with
   `/` to `performKeyEquivalent:` instead of `keyDown:`, so they need that
   path too; and whether `keyUp:` arrives while Command is held is to be

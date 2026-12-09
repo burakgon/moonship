@@ -572,6 +572,57 @@ say the word and it changes.
   which brings the Keeper up to date: that Keeper would ignore the order
   and keep the program running.
 
+## Restore
+
+- **Nothing comes back by itself.** Restore happens when the App opens, or
+  when `moonship restore` asks, its twin for scripts and tests; a stray
+  `moonship status` after a reboot, or anything else that starts
+  Moonship, runs nothing the user did not open.
+- **What comes back is kept in a file of the user's**,
+  `~/.local/state/moonship/restore` (or under `$XDG_STATE_HOME`), which
+  outlives every process: readable by the user alone, written whole or not
+  at all, and only when what it tells changed. It tells where every
+  Terminal sits, the Splits and their shares, the Pins, the Terminal looked
+  at, and each Terminal's folder; no screen and no history, which ADR-0002
+  leaves to the processes that end with a reboot. It is written as the
+  layout or a folder changes, at the start of the Core's next turn, before
+  anything asked meanwhile is heard; never by a timer. A Core that starts
+  writes nothing that has not changed.
+- **A file names the Keeper whose Terminals it tells of**, by its process
+  number and the moment it started. A Core under another Keeper (after a
+  reboot, or after the Keeper ended) finds those Terminals waiting, and
+  writes over them only once they are restored: a Terminal opened first, a
+  crash and a Handoff keep nothing over them. Restoring takes the file
+  before anything opens, so that what fails to come back is never tried
+  again; a second restore brings nothing. A file that is not one, or one
+  an older version wrote, brings nothing back and is written over.
+- **Each Terminal comes back as the user's shell, a login shell**, in the
+  Sidebar's order after any Terminal opened before; in its folder if that
+  is still a folder, at home otherwise. A shell that cannot run comes back
+  as a Terminal whose program exited, which tells why. Helpers come back
+  as plain Terminals in their Split: what an Agent opened is not run
+  again. Terminals whose program had exited come back too, as everything
+  in the Sidebar does.
+- **A shell's folder is followed; any other program keeps the folder it
+  opened in.** The Core asks the kernel for the shell's folder
+  (`proc_pidinfo` with `PROC_PIDVNODEPATHINFO`; the layout of `struct
+  proc_vnodepathinfo` checked in C on macOS 27) whenever output comes
+  after a line was written, until the next keystroke: after `cd`, its
+  prompt. Whatever runs in front meanwhile, the shell's own folder is the
+  one asked for. A program opened directly, such as `claude`, comes back
+  where it opened, where its conversation can resume.
+- **`moonship shutdown` keeps the file**: Moonship quit is a reboot to
+  it, and the next start finds the Terminals waiting. Closing them first
+  leaves nothing to bring back.
+- **Mutants that survive by design**: asking the kernel after every
+  keystroke's output instead of a line's costs more and finds the same
+  folder; dropping a Terminal that could not open is unreachable while
+  every Terminal restored runs a shell named by its full path, which
+  always opens (one that cannot run exits, as above); refusing a folder
+  that is not a full path guards the layout against a client of the socket
+  other than the CLI and the App, whose folders always are; and no other
+  version of the file exists yet to be refused.
+
 ## Waiting for you
 
 Things only you can do or decide:

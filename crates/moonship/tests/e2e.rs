@@ -47,6 +47,7 @@ impl Moonship {
             .args(args)
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
+            .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
             .env_remove("MOONSHIP_TERMINAL");
@@ -2478,6 +2479,24 @@ fn closing_the_terminal_you_look_at_shows_its_neighbor() {
 impl Moonship {
     /// Kills the Core as a crash would and waits for the one its Keeper
     /// starts in its place.
+    /// Ends everything as logging out does, all told to stop at once: the
+    /// Keeper, the Core and every program in a Terminal. Then empties what
+    /// a boot empties.
+    fn reboot(&self) {
+        let keeper = std::fs::read_to_string(self.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
+        let children = Command::new("pgrep").args(["-P", &keeper]).output().unwrap();
+        let children = String::from_utf8(children.stdout).unwrap();
+        let mut all: Vec<&str> = children.split_whitespace().collect();
+        all.push(&keeper);
+        let _ = Command::new("kill").arg("-TERM").args(&all).status();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while all.iter().any(|pid| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()) {
+            assert!(Instant::now() < deadline, "still running after a reboot: {all:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_dir_all(self.dir.join("run")).unwrap();
+    }
+
     fn crash_core(&self) {
         let crashed = self.core_pid();
         assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
@@ -4850,4 +4869,116 @@ fn what_a_gone_agent_finished_stays_until_a_new_request_for_attention_supersedes
     ms.ok(&["write", &shell, "sleep 2.5; printf '\\a'; echo rang\r"]);
     ms.wait_for_screen(&shell, |rows| rows.contains(&"rang"));
     assert_eq!(ms.ok(&["status"]), done);
+}
+
+/// The last row with anything on it ends with a shell's prompt.
+fn at_prompt(rows: &[&str]) -> bool {
+    rows.iter().rev().find(|row| !row.is_empty()).is_some_and(|row| row.ends_with('$'))
+}
+
+#[test]
+fn after_a_reboot_the_terminals_come_back_where_they_sat_each_in_its_folder_once_asked() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    for folder in ["one", "two", "elsewhere"] {
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-i"]));
+    // A program that is no shell keeps the folder it opened in, wherever it
+    // goes.
+    let d = ms.open(&["perl", "-e", "chdir \"$ENV{HOME}/elsewhere\"; while (<STDIN>) { print \"read\\n\" }"]);
+    // The Core after a crash keeps what it finds is its own to keep.
+    ms.crash_core();
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["pin", &c]);
+    ms.ok(&["focus", &b]);
+    ms.ok(&["write", &d, "line\r"]);
+    ms.wait_for_screen(&d, |rows| rows.contains(&"read"));
+    // Folders change last, with nothing asked after.
+    for (id, folder) in [(&a, "one"), (&b, "two")] {
+        ms.wait_for_screen(id, at_prompt);
+        ms.ok(&["write", id, &format!("cd ~/{folder}; echo moved\r")]);
+        ms.wait_for_screen(id, |rows| rows.contains(&"moved"));
+    }
+    let arranged = |[a, b, c, d]: [&String; 4]| format!("tab {c}\nsplit row({a}:1,{b}:1)\ntab {d}\npinned {c}\nfocus {b}\n");
+    assert_eq!(ms.ok(&["layout"]), arranged([&a, &b, &c, &d]));
+    // For the user's eyes alone.
+    let file = ms.dir.join("state/restore");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    ms.reboot();
+    std::fs::remove_dir(home.join("two")).unwrap();
+    // Nothing comes back by itself, whatever starts Moonship.
+    assert_eq!(ms.ok(&["status"]), "");
+    assert_eq!(ms.ok(&["layout"]), "");
+    let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
+    let [c, a, b, d] = <[String; 4]>::try_from(ids).unwrap();
+    assert_eq!(ms.ok(&["layout"]), arranged([&a, &b, &c, &d]));
+    // Each a shell in its folder: where it moved, or where it opened; one
+    // whose folder is gone, at home.
+    let opened_in = format!("'{}'", std::env::current_dir().unwrap().display());
+    for (id, folder) in [(&a, "~/one"), (&b, "~"), (&c, opened_in.as_str()), (&d, opened_in.as_str())] {
+        ms.wait_for_screen(id, at_prompt);
+        ms.ok(&["write", id, &format!("test . -ef {folder} && echo in-place\r")]);
+        ms.wait_for_screen(id, |rows| rows.contains(&"in-place"));
+    }
+    // Once: asked again, also after a crash, nothing more comes back.
+    assert_eq!(ms.ok(&["restore"]), "");
+    let written = std::fs::metadata(&file).unwrap().ino();
+    ms.crash_core();
+    assert_eq!(ms.ok(&["restore"]), "");
+    // Written only when what it tells changes.
+    assert_eq!(std::fs::metadata(&file).unwrap().ino(), written);
+}
+
+#[test]
+fn what_waits_to_be_restored_outlasts_whatever_runs_before_it_is() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&a, at_prompt);
+    ms.reboot();
+    // A Terminal opened first, a crash and a Handoff keep nothing over it.
+    let first = ms.open(&["sleep", "60"]);
+    ms.crash_core();
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    let restored = ms.ok(&["restore"]);
+    let restored = restored.trim();
+    assert_eq!(ms.ok(&["layout"]), format!("tab {first}\ntab {restored}\n"));
+    // From then on, what there is is kept: both come back after the next
+    // reboot.
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+}
+
+#[test]
+fn a_restore_file_that_is_not_one_brings_nothing_back_and_what_fails_to_come_back_is_not_tried_again() {
+    let ms = Moonship::new();
+    let file = ms.dir.join("state/restore");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"not what Moonship writes").unwrap();
+    assert_eq!(ms.ok(&["restore"]), "");
+    // The file is kept from then on.
+    let a = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&a, at_prompt);
+    ms.reboot();
+    // What cannot be taken is not brought back: tried again, it would come
+    // back twice.
+    use std::os::unix::fs::PermissionsExt;
+    let state = file.parent().unwrap();
+    std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let out = ms.run(&["restore"]);
+    std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be taken"), "{out:?}");
+    assert_eq!(ms.ok(&["layout"]), "");
+    // A shell that cannot run comes back as a Terminal whose program
+    // exited, which tells why; it is not tried again.
+    let out = ms.command(&["restore"]).env("SHELL", "/nowhere/sh").output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let failed = String::from_utf8(out.stdout).unwrap();
+    let failed = failed.trim();
+    assert!(!ms.run(&["wait", failed]).status.success());
+    assert_eq!(ms.ok(&["restore"]), "");
+    assert_eq!(ms.ok(&["layout"]), format!("tab {failed}\n"));
 }

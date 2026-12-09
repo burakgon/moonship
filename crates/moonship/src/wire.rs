@@ -71,6 +71,10 @@ pub enum Request {
     /// changes. A follower that falls behind hears the latest, not every
     /// change it missed.
     Sidebar,
+    /// Bring back the Terminals of before a reboot, each running `argv` in
+    /// its folder, or in `cwd` if that is gone, with `env`, the asking
+    /// command's environment: once, the first time anyone asks.
+    Restore { argv: Vec<String>, cwd: String, env: Vec<String> },
 }
 
 #[derive(Debug, PartialEq)]
@@ -106,6 +110,8 @@ pub enum Reply {
     /// Terminal's program has exited); and whether closing the Terminal
     /// would end work: anything but its shell waiting at its prompt.
     Foreground { name: String, busy: bool },
+    /// The Terminals brought back, in the order the Sidebar shows them.
+    Restored { ids: Vec<u32> },
 }
 
 /// What the Sidebar shows of a Terminal: its title, the program it was
@@ -202,6 +208,7 @@ impl Request {
             Request::Divide { id, side, at } => w.tag(20).u32(*id).u32(*side).u32(*at),
             Request::Focused { id, focused } => w.tag(21).u32(*id).u32(u32::from(*focused)),
             Request::Foreground { id } => w.tag(22).u32(*id),
+            Request::Restore { argv, cwd, env } => w.tag(23).strs(argv).str(cwd).strs(env),
         };
         w.finish()
     }
@@ -235,6 +242,7 @@ impl Request {
             20 => Request::Divide { id: r.u32()?, side: r.u32()?, at: r.u32()? },
             21 => Request::Focused { id: r.u32()?, focused: r.u32()? != 0 },
             22 => Request::Foreground { id: r.u32()? },
+            23 => Request::Restore { argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             _ => return None,
         };
         r.end(request)
@@ -282,6 +290,13 @@ impl Reply {
                 &mut w
             }
             Reply::Foreground { name, busy } => w.tag(15).str(name).u32(u32::from(*busy)),
+            Reply::Restored { ids } => {
+                w.tag(16).u32(ids.len() as u32);
+                for &id in ids {
+                    w.u32(id);
+                }
+                &mut w
+            }
         };
         w.finish()
     }
@@ -326,6 +341,13 @@ impl Reply {
             13 => return Sidebar::read(&mut r).map(Reply::Sidebar),
             14 => return Facts::read(&mut r).map(Reply::Facts),
             15 => Reply::Foreground { name: r.str()?, busy: r.u32()? != 0 },
+            16 => {
+                let n = r.u32()? as usize;
+                if n > r.0.len() / 4 {
+                    return None;
+                }
+                Reply::Restored { ids: (0..n).map(|_| r.u32()).collect::<Option<_>>()? }
+            }
             _ => return None,
         };
         r.end(reply)
