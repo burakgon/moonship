@@ -640,6 +640,13 @@ impl Core {
                 Reply::Done
             }
             Request::Restore { argv, cwd, env } => self.bring_back(&argv, &cwd, env),
+            // Heard as if the Terminal's program had written it there.
+            Request::Report { id, body } => {
+                if body.len() <= vt::RESUME_MAX {
+                    self.heard_resume(id, &body);
+                }
+                Reply::Done
+            }
             Request::Foreground { id } => match self.terminals.get(&id) {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
                 Some(t) if t.exit_status.is_some() => Reply::Foreground { name: String::new(), busy: false },
@@ -1149,7 +1156,7 @@ impl Core {
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
-        let env = program_env(&self.runtime, id, env, token.as_deref());
+        let env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
         let path = argv.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
         })?;
@@ -1500,7 +1507,7 @@ pub fn foreign(name: &str) -> bool {
     FOREIGN.contains(&name) || FOREIGN_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
-fn program_env(runtime: &Runtime, id: u32, opener: &[String], token: Option<&str>) -> Vec<(String, String)> {
+fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token: Option<&str>) -> Vec<(String, String)> {
     const OURS: [&str; 4] = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
     let base: Vec<(String, String)> = if opener.is_empty() {
         std::env::vars().collect()
@@ -1515,6 +1522,8 @@ fn program_env(runtime: &Runtime, id: u32, opener: &[String], token: Option<&str
     env.push(("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into()));
     env.push(("MOONSHIP_RUNTIME_DIR".into(), runtime.dir.display().to_string()));
     env.push(("MOONSHIP_TERMINAL".into(), id.to_string()));
+    // What an agent's hook runs to tell Moonship what the agent cannot.
+    env.push(("MOONSHIP_EXE".into(), exe.display().to_string()));
     if let Some(token) = token {
         env.push(("OSC7577_TOKEN".into(), token.to_owned()));
     }
@@ -1544,7 +1553,7 @@ const GRACE: Duration = Duration::from_secs(2);
 
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.
-const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
+pub const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
 
 /// The program in the foreground of a Terminal whose program is `pid`, and
 /// whether closing the Terminal would end work: whatever runs there but the

@@ -421,7 +421,9 @@ say the word and it changes.
   programs it started are gone, reading environments as any process of
   the user can (`KERN_PROCARGS2`, measured on macOS 27: readable for any
   binary not Apple's own). A Keeper started by a command typed in a Herdr
-  pane would have ended, with every Terminal, when that pane closed.
+  pane would have ended, with every Terminal, when that pane closed. The
+  test that reads them so calls `sysctl` itself: the one unsafe block
+  outside `sys.rs`, as a test cannot reach the binary's own modules.
 - **A terminal keeps 64 status records**, the least the protocol allows,
   so twenty Terminals stay small.
 - **The records dropped on a program's exit or a new prompt are working,
@@ -692,6 +694,64 @@ say the word and it changes.
   resume, nor what a closed Terminal's programs told, neither of which
   could ever be used: only the bytes kept differ.
 
+## Claude Code's hook
+
+- **Claude Code reports its Status itself, but not how to resume it**, so
+  Moonship adds a hook to its settings, as Rex does: run as each session
+  starts, it tells Moonship what the Program Resume Protocol has a program
+  tell its terminal. A hook runs with no terminal of its own (Claude
+  Code's documentation: hooks "can't open `/dev/tty`"), so it tells the
+  Core over its socket, which hears it exactly as if the Terminal's
+  program had written it there: the same secret, the same checks.
+- **The command is one line, the same wherever Moonship is installed**:
+  `[ -n "$MOONSHIP_EXE" ] && "$MOONSHIP_EXE" hook claude 2>/dev/null ||
+  true`, with a `timeout` of 5 seconds. Outside a Moonship Terminal it
+  runs nothing at all; inside one, it runs the binary that keeps the
+  Terminal, which Moonship gives its programs in `MOONSHIP_EXE`. Moved or
+  upgraded, Moonship leaves nothing stale in the settings.
+- **`moonship hook claude`** takes the event Claude Code gives it as soon
+  as the JSON object is whole, finds claude as the nearest of its
+  forebears that is no shell (Claude Code runs hooks through `sh -c`), and
+  tells the Core claude's process, its session and the folder Claude Code
+  gives. Whatever it finds, it takes a second at most, prints nothing
+  (Claude Code takes what a hook prints into its conversation) and never
+  starts Moonship.
+- **`moonship hooks install`** adds the hook only where Claude Code is
+  (its settings folder, `~/.claude` or `$CLAUDE_CONFIG_DIR`), only once,
+  after the user's own SessionStart hooks, indented as the hooks beside
+  it are. **`moonship hooks remove`** takes away every copy, with the lists
+  and objects it came with, and leaves the file as it was, to the byte.
+  Both refuse, changing nothing, a file that is not JSON as RFC 8259 has
+  it (a comment, a trailing comma, a byte order mark, a name given twice,
+  nesting deeper than 64) or whose hooks are not where Claude Code reads
+  them. The file is written in one step, by a rename, keeping its mode,
+  and through a link, the file it leads to. A file left holding nothing
+  is removed, as Claude Code reads none and an empty one alike, unless a
+  link leads to it. Not given back to the byte: a `"hooks": {}` or
+  `"SessionStart": []` the user had left empty goes with the hook, and so
+  does a file that held only `{}`.
+- **A claude already running when the hook is added** tells Moonship from
+  its next session start (`/clear`, `/resume`): Claude Code reads its
+  hooks again, but its session has already started.
+- **No hook for Codex**, though you answered that Claude Code and Codex
+  would both be hooked: Codex reports its Status itself, and how to resume
+  it from its next release (in the `rust-v0.176` pre-releases since
+  2026-12-08).
+- **Seen with Claude Code 2.1.341** (with none of your settings, plugins
+  or MCP servers loaded, and no reboot but its stand-in, which ends the
+  Keeper and every program): the hook ran within a second of claude
+  starting and told Moonship of claude itself; after the stand-in reboot,
+  claude came back in its conversation. A session in which nothing was
+  said yet cannot be resumed: claude says "No conversation found" in one
+  line, and the shell takes its place. Not seen: whether
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` keeps the secret from the hook.
+- **Mutants that survive by design** (31 of 34 killed): a hook with no
+  Terminal to name that names one anyway, whose report no Terminal's
+  secret signs; a report without the folder Claude Code gives, as claude
+  works in that folder, where the Core looks when told none; and a report
+  over the socket longer than the 16 KiB a report may be in a Terminal,
+  which a hook sends only for a folder longer than any path.
+
 ## Waiting for you
 
 Things only you can do or decide:
@@ -702,6 +762,10 @@ Things only you can do or decide:
 - A trademark search on "Moonship" before launch.
 - A lawyer's review of the CLA and the commercial license.
 - `/setup-matt-pocock-skills` and `/wayfinder`, which only you can run.
+- After your next restart with claude open in Moonship and the hook
+  installed (`moonship hooks install`): claude should come back in its
+  conversation. Seen with Claude Code itself, but with none of your
+  settings and with a stand-in for the restart.
 
 To look at on your screen (the tests draw in windows that never show, so
 these are checked only in pictures of them):

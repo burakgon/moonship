@@ -5389,3 +5389,411 @@ fn moonship_carries_nothing_of_the_terminal_it_was_started_from() {
         assert!(!has(b"\0HC_SCOPE=") && !has(b"\0TMUX="), "{pid} carries another terminal's");
     }
 }
+
+/// The command of the hook `moonship hooks install` adds for Claude Code.
+const CLAUDE_HOOK: &str = r#"[ -n "$MOONSHIP_EXE" ] && "$MOONSHIP_EXE" hook claude 2>/dev/null || true"#;
+
+/// Claude Code, as far as Moonship can tell: runs the command hooks its
+/// settings give for SessionStart as its documentation says, through
+/// `sh -c` in a session of their own with no terminal, the event as JSON
+/// on their input, written as JSON may write it; then waits for a line.
+/// What it started and what a hook printed, which Claude Code would take
+/// into its context, go to `~/claude-code.log`.
+const CLAUDE_CODE: &str = r#"#!/usr/bin/perl
+use strict; use warnings; use JSON::PP; use POSIX (); use Cwd (); use Encode ();
+my ($id, $source) = ('0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d', 'startup');
+($id, $source) = ($ARGV[1], 'resume') if @ARGV == 2 && $ARGV[0] eq '--resume';
+my $cwd = Encode::decode('UTF-8', Cwd::getcwd());
+open my $log, '>>:encoding(UTF-8)', "$ENV{HOME}/claude-code.log" or die; $log->autoflush(1);
+print $log "started $source $id in $cwd\n";
+my $dir = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
+my $settings = {};
+if (open my $file, '<', "$dir/settings.json") { local $/; $settings = decode_json(<$file>) }
+my $event = JSON::PP->new->ascii->canonical->encode({ session_id => $id, transcript_path => Encode::decode('UTF-8', "$dir/projects/p/$id.jsonl"),
+    cwd => $cwd, hook_event_name => 'SessionStart', source => $source, model => 'claude-opus-5-5' });
+for my $group (@{ $settings->{hooks}{SessionStart} // [] }) {
+    for my $hook (@{ $group->{hooks} }) {
+        pipe(my $in, my $to_hook) or die; pipe(my $from_hook, my $out) or die;
+        my $pid = fork // die;
+        if ($pid == 0) {
+            close $to_hook; close $from_hook; POSIX::setsid();
+            open STDIN, '<&', $in or die; open STDOUT, '>&', $out or die; open STDERR, '>', '/dev/null' or die;
+            exec '/bin/sh', '-c', $hook->{command} or POSIX::_exit(127);
+        }
+        close $in; close $out;
+        print $to_hook $event; close $to_hook;
+        my $said = do { local $/; <$from_hook> } // '';
+        waitpid $pid, 0;
+        print $log "the hook said: $said\n" if length $said;
+    }
+}
+print "reported $id as $$\n";
+my $line = <STDIN>;
+"#;
+
+/// Gives the stand-in Claude Code a settings file holding `text`.
+fn claude_settings(ms: &Moonship, text: &str) -> PathBuf {
+    let settings = ms.dir.join("home/.claude/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(&settings, text).unwrap();
+    settings
+}
+
+#[test]
+fn claude_code_comes_back_in_its_conversation_after_a_reboot_by_its_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::with_agents();
+    std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    claude_settings(&ms, &format!(r#"{{"hooks": {{"SessionStart": [{{"hooks": [{{"type": "command", "command": {CLAUDE_HOOK:?}}}]}}]}}}}"#));
+    // In a folder whose name tells a hook that reads JSON's escapes from
+    // one that does not.
+    let project = ms.dir.join("home").join("it’s\"$(touch-pwned)\"\\çalışma🚀");
+    std::fs::create_dir_all(&project).unwrap();
+    let there = std::fs::canonicalize(&project).unwrap().display().to_string();
+    let open = ms.command(&["open", "sh", "-i"]).current_dir(&project).output().unwrap();
+    let a = String::from_utf8(open.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&a, at_prompt);
+    ms.ok(&["write", &a, "claude\r"]);
+    let reported = |id: &str| ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with(&format!("reported {CONVERSATION}"))));
+    reported(&a);
+    let log = || std::fs::read_to_string(ms.dir.join("home/claude-code.log")).unwrap();
+    let mut told = vec![format!("started startup {CONVERSATION} in {there}")];
+    // Resumed after each reboot, where it worked, it tells again: twice.
+    for _ in 0..2 {
+        // What a program told is forgotten two seconds after it ends: the
+        // hook told it of claude, not of the shell it ran in, which ended
+        // with it.
+        std::thread::sleep(Duration::from_millis(2500));
+        ms.reboot();
+        let resumed = ms.ok(&["restore"]);
+        reported(resumed.trim());
+        told.push(format!("started resume {CONVERSATION} in {there}"));
+        // The hook said nothing Claude Code would take into its context.
+        assert_eq!(log().lines().collect::<Vec<_>>(), told);
+    }
+    assert!(!project.join("pwned").exists() && !ms.dir.join("home/pwned").exists());
+}
+
+#[test]
+fn claudes_hook_ends_within_a_second_says_nothing_and_starts_no_moonship() {
+    let ms = Moonship::new();
+    let a = ms.open(&["cat"]);
+    let event = r#"{"session_id":"0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d","cwd":"/","hook_event_name":"SessionStart","source":"startup"}"#;
+    let elsewhere = ms.dir.join("never-started");
+    // Runs the hook as Claude Code would, in Terminal `a` or in none,
+    // giving it `input` and then closing its input or not: how long it
+    // took, as it must say nothing, even of a failure.
+    let hook = |runtime: &std::path::Path, in_terminal: bool, input: &str, close: bool| {
+        let mut command = ms.command(&["hook", "claude"]);
+        command.env("MOONSHIP_RUNTIME_DIR", runtime).env("OSC7577_TOKEN", "A".repeat(43));
+        if in_terminal {
+            command.env("MOONSHIP_TERMINAL", &a);
+        }
+        let started = Instant::now();
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        let kept = if close { None } else { Some(stdin) };
+        // A hook that hangs is ended, after far longer than it may take.
+        while child.try_wait().unwrap().is_none() {
+            if started.elapsed() > Duration::from_secs(5) {
+                let _ = child.kill();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let took = started.elapsed();
+        drop(kept);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+        took
+    };
+    let run = ms.dir.join("run");
+    // Taken as soon as it is whole, whether or not the input ends.
+    assert!(hook(&run, true, event, false) < Duration::from_millis(500));
+    // A Core that does not answer, an event that never comes, one that is
+    // no JSON, or one that tells nothing it needs: within the second.
+    let core = ms.core_pid();
+    assert!(Command::new("kill").args(["-STOP", core.trim()]).status().unwrap().success());
+    let stalled = hook(&run, true, event, true);
+    assert!(Command::new("kill").args(["-CONT", core.trim()]).status().unwrap().success());
+    assert!(stalled < Duration::from_millis(1500), "{stalled:?}");
+    for (input, close) in [("", false), ("{\"session_id\":", false), ("not json", true), ("{\"cwd\":\"/\"}", true)] {
+        assert!(hook(&run, true, input, close) < Duration::from_millis(1500), "{input}");
+    }
+    // Outside a Moonship Terminal, or with no Moonship running: at once,
+    // and Moonship is not started.
+    assert!(hook(&elsewhere, false, event, true) < Duration::from_millis(500));
+    assert!(hook(&elsewhere, true, event, true) < Duration::from_millis(500));
+    assert!(!elsewhere.exists());
+    // The Core that was stopped goes on.
+    ms.ok(&["write", &a, "still here\r"]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"still here"));
+}
+
+/// What `moonship hooks install` writes where Claude Code had no settings.
+const FRESH: &str = r#"{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$MOONSHIP_EXE\" ] && \"$MOONSHIP_EXE\" hook claude 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
+/// A user's settings, with another multiplexer's hook among theirs.
+const USERS: &str = r#"{
+  "permissions": {
+    "allow": [
+      "Bash(git status)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo checked"
+          }
+        ]
+      }
+    ]
+  },
+  "tui": "fullscreen"
+}
+"#;
+
+const USERS_WITH_HOOK: &str = r#"{
+  "permissions": {
+    "allow": [
+      "Bash(git status)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$MOONSHIP_EXE\" ] && \"$MOONSHIP_EXE\" hook claude 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo checked"
+          }
+        ]
+      }
+    ]
+  },
+  "tui": "fullscreen"
+}
+"#;
+
+const FOUR: &str = "{\n    \"model\": \"opus\",\n    \"env\": {\n        \"A\": \"1\"\n    }\n}";
+
+const FOUR_WITH_HOOK: &str = r#"{
+    "model": "opus",
+    "env": {
+        "A": "1"
+    },
+    "hooks": {
+        "SessionStart": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "[ -n \"$MOONSHIP_EXE\" ] && \"$MOONSHIP_EXE\" hook claude 2>/dev/null || true",
+                        "timeout": 5
+                    }
+                ]
+            }
+        ]
+    }
+}"#;
+
+const TABS: &str = "{\n\t\"hooks\": {\n\t\t\"Stop\": []\n\t}\n}\n";
+
+/// Indented by two, but for the members of its hooks, by four more.
+const UNEVEN: &str = "{\n  \"hooks\": {\n      \"Stop\": []\n  }\n}\n";
+
+const UNEVEN_WITH_HOOK: &str = r#"{
+  "hooks": {
+      "Stop": [],
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "[ -n \"$MOONSHIP_EXE\" ] && \"$MOONSHIP_EXE\" hook claude 2>/dev/null || true",
+              "timeout": 5
+            }
+          ]
+        }
+      ]
+  }
+}
+"#;
+
+const TABS_WITH_HOOK: &str = "{\n\t\"hooks\": {\n\t\t\"Stop\": [],\n\t\t\"SessionStart\": [\n\t\t\t{\n\t\t\t\t\"hooks\": [\n\t\t\t\t\t{\n\t\t\t\t\t\t\"type\": \"command\",\n\t\t\t\t\t\t\"command\": \"[ -n \\\"$MOONSHIP_EXE\\\" ] && \\\"$MOONSHIP_EXE\\\" hook claude 2>/dev/null || true\",\n\t\t\t\t\t\t\"timeout\": 5\n\t\t\t\t\t}\n\t\t\t\t]\n\t\t\t}\n\t\t]\n\t}\n}\n";
+
+#[test]
+fn claude_codes_hook_is_added_once_where_it_is_read_and_taken_away_to_the_byte() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::new();
+    let dir = ms.dir.join("home/.claude");
+    let settings = dir.join("settings.json");
+    let line = |state: &str| format!("claude\t{state}\t{}\n", settings.display());
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+    // No Claude Code, nothing to add to.
+    assert_eq!(ms.ok(&["hooks"]), line("not found"));
+    let out = ms.run(&["hooks", "install"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Claude Code not found"), "{out:?}");
+    assert!(!dir.exists());
+    // No settings yet: a file holding the hook alone, and none once it goes.
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(ms.ok(&["hooks"]), line("not installed"));
+    assert_eq!(ms.ok(&["hooks", "install"]), line("installed"));
+    assert_eq!(read(&settings), FRESH);
+    assert_eq!(ms.ok(&["hooks", "install"]), line("installed"));
+    assert_eq!(read(&settings), FRESH);
+    assert_eq!(ms.ok(&["hooks"]), line("installed"));
+    assert_eq!(ms.ok(&["hooks", "remove"]), line("not installed"));
+    assert!(!settings.exists());
+    // An empty file is the same as none.
+    std::fs::write(&settings, "{}\n").unwrap();
+    ms.ok(&["hooks", "install"]);
+    assert_eq!(read(&settings), FRESH);
+    ms.ok(&["hooks", "remove"]);
+    assert!(!settings.exists());
+    // Among the user's settings, as the file is written, its mode kept.
+    for (before, after) in [(USERS, USERS_WITH_HOOK), (FOUR, FOUR_WITH_HOOK), (TABS, TABS_WITH_HOOK), (UNEVEN, UNEVEN_WITH_HOOK)] {
+        std::fs::write(&settings, before).unwrap();
+        std::fs::set_permissions(&settings, std::fs::Permissions::from_mode(0o640)).unwrap();
+        ms.ok(&["hooks", "install"]);
+        assert_eq!(read(&settings), after);
+        assert_eq!(std::fs::metadata(&settings).unwrap().permissions().mode() & 0o777, 0o640);
+        ms.ok(&["hooks", "remove"]);
+        assert_eq!(read(&settings), before);
+    }
+    // Through a link, as a dotfiles folder keeps it: the link stays one.
+    let kept = ms.dir.join("home/dotfiles/claude.json");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, USERS).unwrap();
+    std::fs::remove_file(&settings).unwrap();
+    std::os::unix::fs::symlink("../dotfiles/claude.json", &settings).unwrap();
+    assert_eq!(ms.ok(&["hooks", "install"]), line("installed"));
+    assert_eq!(read(&kept), USERS_WITH_HOOK);
+    ms.ok(&["hooks", "remove"]);
+    assert_eq!(read(&kept), USERS);
+    assert!(std::fs::symlink_metadata(&settings).unwrap().file_type().is_symlink());
+    // Where Claude Code is told to keep its settings.
+    let elsewhere = ms.dir.join("home/elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let out = ms.command(&["hooks", "install"]).env("CLAUDE_CONFIG_DIR", &elsewhere).output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("claude\tinstalled\t{}\n", elsewhere.join("settings.json").display()));
+    assert_eq!(read(&elsewhere.join("settings.json")), FRESH);
+}
+
+#[test]
+fn taking_claudes_hook_away_leaves_whatever_was_added_around_it() {
+    let ms = Moonship::new();
+    let settings = ms.dir.join("home/.claude/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let ours = r#"{"hooks": [{"type": "command", "command": "[ -n \"$MOONSHIP_EXE\" ] && \"$MOONSHIP_EXE\" hook claude 2>/dev/null || true", "timeout": 5}]}"#;
+    let theirs = |n: u32| format!(r#"{{"hooks": [{{"type": "command", "command": "echo {n}"}}]}}"#);
+    let (one, two) = (theirs(1), theirs(2));
+    let starts = |groups: &str| format!("{{\n  \"hooks\": {{\n    \"SessionStart\": [\n{groups}\n    ]\n  }}\n}}\n");
+    let shared = r#"{"hooks": [{"type": "command", "command": "echo 1"}, {"type": "command", "command": "[ -n \"$MOONSHIP_EXE\" ] && \"$MOONSHIP_EXE\" hook claude 2>/dev/null || true"}, {"type": "command", "command": "echo 2"}]}"#;
+    for (with, without) in [
+        // First, between two of the user's, or last of three.
+        (starts(&format!("      {ours},\n      {one}")), starts(&format!("      {one}"))),
+        (starts(&format!("      {one},\n      {ours},\n      {two}")), starts(&format!("      {one},\n      {two}"))),
+        (starts(&format!("      {one},\n      {two},\n      {ours}")), starts(&format!("      {one},\n      {two}"))),
+        // Twice, as two Moonships may have added it.
+        (starts(&format!("      {ours},\n      {one},\n      {ours}")), starts(&format!("      {one}"))),
+        // Among the user's in one group.
+        (starts(&format!("      {shared}")), starts(r#"      {"hooks": [{"type": "command", "command": "echo 1"}, {"type": "command", "command": "echo 2"}]}"#)),
+        // Alone, in a file on one line.
+        (format!(r#"{{"model": "opus", "hooks": {{"Stop": [], "SessionStart": [{ours}]}}}}"#), r#"{"model": "opus", "hooks": {"Stop": []}}"#.to_owned()),
+    ] {
+        std::fs::write(&settings, &with).unwrap();
+        assert_eq!(ms.ok(&["hooks"]), format!("claude\tinstalled\t{}\n", settings.display()));
+        ms.ok(&["hooks", "remove"]);
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), without);
+    }
+    // Added to a file on one line, it is taken away to the byte.
+    let one_line = r#"{"model": "opus", "hooks": {"SessionStart": [{"hooks": []}]}}"#;
+    std::fs::write(&settings, one_line).unwrap();
+    ms.ok(&["hooks", "install"]);
+    assert_eq!(ms.ok(&["hooks"]), format!("claude\tinstalled\t{}\n", settings.display()));
+    ms.ok(&["hooks", "remove"]);
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), one_line);
+}
+
+#[test]
+fn a_settings_file_that_is_not_strictly_json_is_left_as_it_is() {
+    let ms = Moonship::new();
+    let settings = ms.dir.join("home/.claude/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let deep = format!("{{\"a\": {}{}}}", "[".repeat(70), "]".repeat(70));
+    let texts: [&[u8]; 11] = [
+        b"{\n  // the user's\n  \"model\": \"opus\"\n}\n",
+        b"{\"model\": \"opus\",}\n",
+        b"{\"model\": \"op\tus\"}",
+        b"{\"effort\": 01}",
+        b"{\"hooks\": {}, \"hooks\": {}}",
+        b"{\"hooks\": []}",
+        b"{\"hooks\": {\"SessionStart\": {}}}",
+        "\u{feff}{}".as_bytes(),
+        b"[]",
+        deep.as_bytes(),
+        b"{\"model\": \"\xff\"}",
+    ];
+    for text in texts {
+        std::fs::write(&settings, text).unwrap();
+        let out = ms.run(&["hooks", "install"]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains(&format!("cannot change {}", settings.display())), "{said}");
+        assert_eq!(std::fs::read(&settings).unwrap(), text, "{}", String::from_utf8_lossy(text));
+        // Nothing of Moonship's to take away from it either, or no telling.
+        let out = ms.run(&["hooks", "remove"]);
+        assert!(!out.status.success() || String::from_utf8_lossy(&out.stdout).contains("\tnot installed\t"), "{out:?}");
+        assert_eq!(std::fs::read(&settings).unwrap(), text, "{}", String::from_utf8_lossy(text));
+    }
+}

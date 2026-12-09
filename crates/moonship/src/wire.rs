@@ -75,6 +75,9 @@ pub enum Request {
     /// its folder, or in `cwd` if that is gone, with `env`, the asking
     /// command's environment: once, the first time anyone asks.
     Restore { argv: Vec<String>, cwd: String, env: Vec<String> },
+    /// What a program in Terminal `id` would tell it by OSC 7577, from a
+    /// program that cannot write to it: the body, signature and all.
+    Report { id: u32, body: Vec<u8> },
 }
 
 #[derive(Debug, PartialEq)]
@@ -209,6 +212,7 @@ impl Request {
             Request::Focused { id, focused } => w.tag(21).u32(*id).u32(u32::from(*focused)),
             Request::Foreground { id } => w.tag(22).u32(*id),
             Request::Restore { argv, cwd, env } => w.tag(23).strs(argv).str(cwd).strs(env),
+            Request::Report { id, body } => w.tag(24).u32(*id).bytes(body),
         };
         w.finish()
     }
@@ -243,6 +247,7 @@ impl Request {
             21 => Request::Focused { id: r.u32()?, focused: r.u32()? != 0 },
             22 => Request::Foreground { id: r.u32()? },
             23 => Request::Restore { argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
+            24 => Request::Report { id: r.u32()?, body: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.end(request)

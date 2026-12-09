@@ -4,9 +4,11 @@
 
 mod app;
 mod attach;
+mod claude;
 mod cli;
 mod core;
 mod handoff;
+mod json;
 mod keeper;
 mod layout;
 mod link;
@@ -64,6 +66,13 @@ fn main() -> ExitCode {
             Err(_) => Err(format!("not a terminal id: {id}")),
         },
         ["restore"] => restore(),
+        ["hooks"] => claude::hooks(None),
+        ["hooks", "install"] => claude::hooks(Some(true)),
+        ["hooks", "remove"] => claude::hooks(Some(false)),
+        ["hook", "claude"] => {
+            claude::hook();
+            return ExitCode::SUCCESS;
+        }
         ["handoff"] => handoff(),
         ["shutdown"] => shutdown(),
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
@@ -133,6 +142,14 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship restore                  bring back the Terminals of before a reboot,
                                          each a shell in its folder, as the App does
                                          when it opens: once, and only when asked
+       moonship hooks [install|remove]   whether Claude Code runs Moonship's hook as
+                                         each session starts, so that Moonship can
+                                         resume it after a reboot: claude, installed,
+                                         not installed or not found, and its settings
+                                         file; after adding the hook there, or taking
+                                         it away and leaving the file as it was
+       moonship hook claude              what that hook runs: tells Moonship how to
+                                         resume the session
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core

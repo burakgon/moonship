@@ -97,3 +97,7 @@ _Avoid_: session restore, reopen, recovery
 **Resume**:
 An Agent coming back, at a Restore, in the conversation it left, because it told Moonship how. Only an agent's own resume command is run.
 _Avoid_: relaunch, reattach, session restore
+
+**Hook**:
+A command an agent runs at moments of its own, as its settings say. Moonship adds one to Claude Code's settings, with the user's consent, so that Claude Code tells Moonship how to Resume it.
+_Avoid_: plugin, integration

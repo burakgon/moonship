@@ -21,6 +21,20 @@ pub fn token() -> Option<String> {
     Some(token)
 }
 
+/// A report as a program sends it: that process `pid` resumes by `argv`,
+/// in `cwd` if it says where, told at `time` and signed with its
+/// Terminal's secret.
+pub fn signed(pid: i32, time: u64, argv: &[&str], cwd: Option<&str>, token: &str) -> Vec<u8> {
+    let argv: Vec<String> = argv.iter().map(|word| encoded(word.as_bytes())).collect();
+    let mut body = format!("pid={pid}:time={time}:argv={}", argv.join(","));
+    if let Some(cwd) = cwd {
+        body = format!("{body}:cwd={}", encoded(cwd.as_bytes()));
+    }
+    let digest = sys::sha256(format!("{body}:{token}").as_bytes());
+    let mac: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{body}:mac={mac}").into_bytes()
+}
+
 /// A report whose signature and time are good: who sent it and when, and
 /// what it asks, or `None` if it is no good otherwise.
 #[derive(Debug, PartialEq, Eq)]
@@ -158,6 +172,19 @@ fn number(value: &[u8]) -> Option<u64> {
 /// Text that came as base64: valid UTF-8 without a control character.
 fn text(value: &[u8]) -> Option<String> {
     String::from_utf8(base64(value)?).ok().filter(|text| !text.chars().any(char::is_control))
+}
+
+/// `bytes` in base64 as RFC 4648 has it, padded.
+fn encoded(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            text.push(if i <= chunk.len() { DIGITS[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    text
 }
 
 /// Base64 as RFC 4648 has it, padded, with no bit left over.

@@ -70,6 +70,17 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **Claude Code resumed after a reboot, by its hook** (2026-12-09):
+  `moonship hooks install` adds one line to Claude Code's settings and
+  `moonship hooks remove` takes it away, leaving the file as it was to
+  the byte; anything not strictly JSON is left alone. As each session
+  starts, the hook tells Moonship, over its socket since a hook has no
+  terminal, how to resume it, signed with its Terminal's secret: within a
+  second whatever it finds, printing nothing, never starting Moonship.
+  Proven with a stand-in that runs hooks as Claude Code's documentation
+  says, resumed after two reboots in a row, against 34 deliberately broken
+  builds; and seen with Claude Code 2.1.341, which came back in its
+  conversation after a stand-in reboot.
 - **Layout in the Core**: the Sidebar's order, Splits with integer shares,
   Pins, Helpers that open in their Agent's Split, closing, focus and the
   Attention strip, all behind CLI commands (`moonship layout`, `join`,
@@ -182,9 +193,9 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, links, clipboard and notifications, images (kitty graphics,
   sixel), reflow.
-- **Agents in the Core, the rest**: hooks for agents that report nothing
-  themselves, first Claude Code's, which tells how to resume its
-  conversation, as Claude Code does not.
+- **Agents in the Core, the rest**: the App asking once, at its first
+  launch, whether to add Claude Code's hook, showing the change; never
+  in a test's control mode.
 - **Restore after a reboot, the rest**: titles.
 - **Keys, the rest**: AppKit sends Control with Return and Control with
   `/` to `performKeyEquivalent:` instead of `keyDown:`, so they need that
