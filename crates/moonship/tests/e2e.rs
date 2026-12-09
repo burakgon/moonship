@@ -141,19 +141,37 @@ impl Moonship {
 
 impl Drop for Moonship {
     fn drop(&mut self) {
-        // End this Moonship through its own command; if that fails, end its
-        // Keeper, then its Core, by the pids they recorded. Never by name:
-        // other multiplexers and a real Moonship may be running here.
-        if !self.build_command(&["shutdown"]).output().is_ok_and(|out| out.status.success()) {
-            for process in ["keeper", "core"] {
-                let Ok(pid) = std::fs::read_to_string(self.dir.join(format!("run/{process}.pid"))) else { continue };
-                // A pid file can outlive its process, and the number be reused:
-                // kill only what still runs from this test's directory.
-                let command = Command::new("ps").args(["-o", "command=", "-p", pid.trim()]).output();
-                if command.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&*self.dir.to_string_lossy())) {
-                    let _ = Command::new("kill").args(["-9", pid.trim()]).status();
-                }
+        // End this Moonship through its own command, then make sure its
+        // Keeper is gone: a Core can answer and still fail to reach its
+        // Keeper, as when a broken test has garbled the link between them.
+        // Whatever still runs is ended by the pid it recorded, and only if
+        // it still runs from this test's directory: a pid file can outlive
+        // its process, and the number be reused. Never by name: other
+        // multiplexers and a real Moonship may be running here.
+        let pids: Vec<String> = ["keeper", "core"]
+            .iter()
+            .filter_map(|process| std::fs::read_to_string(self.dir.join(format!("run/{process}.pid"))).ok())
+            .map(|pid| pid.trim().to_owned())
+            .collect();
+        // Bounded, too: with no Core to answer, the request would wait for ever.
+        if let Ok(mut shutdown) = self.build_command(&["shutdown"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while shutdown.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
             }
+            let _ = shutdown.kill();
+            let _ = shutdown.wait();
+        }
+        let ours = |pid: &str| {
+            let command = Command::new("ps").args(["-o", "command=", "-p", pid]).output();
+            command.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&*self.dir.to_string_lossy()))
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pids.iter().any(|pid| ours(pid)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for pid in pids.iter().filter(|pid| ours(pid)) {
+            let _ = Command::new("kill").args(["-9", pid]).status();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -489,4 +507,44 @@ fn no_output_in_flight_between_the_processes_is_lost_across_a_handoff() {
         .collect();
     assert_eq!(numbers.len(), N as usize, "every line arrives exactly once");
     assert!(numbers.iter().copied().eq(1..=N), "and in order");
+}
+
+#[test]
+fn handoff_after_handoff_runs_the_installed_binary_and_leaks_nothing() {
+    use std::os::unix::fs::MetadataExt;
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    let pid = |process: &str| std::fs::read_to_string(ms.dir.join(format!("run/{process}.pid"))).unwrap();
+    let (keeper, core) = (pid("keeper"), pid("core"));
+    let open = || (open_descriptors(keeper.trim()), open_descriptors(core.trim()));
+    let after_one = open();
+
+    // Every later update starts from processes that were handed off before.
+    for _ in 0..2 {
+        ms.install_update();
+        ms.ok(&["handoff"]);
+    }
+    let installed = std::fs::metadata(ms.dir.join("moonship")).unwrap().ino();
+    assert_eq!((pid("keeper"), pid("core")), (keeper.clone(), core.clone()), "the same processes");
+    assert_eq!(executable_inode(keeper.trim()), installed, "the Keeper runs the installed binary");
+    assert_eq!(executable_inode(core.trim()), installed, "the Core runs the installed binary");
+    // A client that has just left may still be counted for a moment.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while open() != after_one && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(open(), after_one, "open descriptors of (Keeper, Core) after one Handoff and after three");
+    ms.ok(&["write", &id, "still\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["still", "still"]));
+}
+
+/// How many descriptors a process has open.
+fn open_descriptors(pid: &str) -> usize {
+    let out = Command::new("/usr/sbin/lsof").args(["-p", pid, "-F", "f"]).output().unwrap();
+    let listing = String::from_utf8(out.stdout).unwrap();
+    // Numbered descriptors only; lsof also lists the working directory and
+    // mapped files.
+    listing.lines().filter(|line| line.strip_prefix('f').is_some_and(|fd| fd.parse::<u32>().is_ok())).count()
 }
