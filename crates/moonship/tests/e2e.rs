@@ -1213,6 +1213,28 @@ fn render_draws_box_drawing_so_that_every_line_meets_the_next_exactly() {
             }
         } else if name.contains("DASH") {
             assert!(edges.iter().all(|edge| empty(edge)), "{c} {name}: a dashed line leaves half a gap at each end");
+            // As many dashes as its name says, each as thick as a line of its
+            // weight.
+            let (x, y) = place(n);
+            let dashes = ["DOUBLE", "TRIPLE", "QUADRUPLE"].iter().position(|count| name.contains(count)).unwrap() + 2;
+            let weight = if name.contains("HEAVY") { 1 } else { 0 };
+            let horizontal = name.ends_with("HORIZONTAL");
+            let (line, length) = if horizontal { (inked(&across[weight]), cw) } else { (inked(&down[weight]), ch) };
+            let at = |along: usize, across: usize| if horizontal { picture.pixel((x + along, y + across)) } else { picture.pixel((x + across, y + along)) };
+            let middle: Vec<bool> = (0..length).map(|i| at(i, line[0]) != background).collect();
+            let runs = (0..length).filter(|&i| middle[i] && (i == 0 || !middle[i - 1])).collect::<Vec<_>>();
+            assert_eq!(runs.len(), dashes, "{c} {name}: its dashes");
+            let first = runs[0];
+            let thickness: Vec<usize> = (0..if horizontal { ch } else { cw }).filter(|&i| at(first, i) != background).collect();
+            assert_eq!(thickness, line, "{c} {name}: its thickness");
+        } else {
+            // A diagonal goes from corner to corner.
+            let (x, y) = place(n);
+            let corner = |dx: usize, dy: usize| picture.pixel((x + dx, y + dy)) != background;
+            let rising = name.contains("UPPER RIGHT") || name.contains("CROSS");
+            let falling = name.contains("UPPER LEFT") || name.contains("CROSS");
+            assert_eq!([corner(cw - 1, 0), corner(0, ch - 1)], [rising; 2], "{c} {name}: rising");
+            assert_eq!([corner(0, 0), corner(cw - 1, ch - 1)], [falling; 2], "{c} {name}: falling");
         }
         let (x, y) = place(n);
         assert!(picture.cells(x / cw + 1, y / ch, 1).all(|p| picture.pixel(p) == background), "{c} {name}: stays in its cell");
@@ -1230,4 +1252,11 @@ fn render_draws_box_drawing_so_that_every_line_meets_the_next_exactly() {
     }
     let (x, y) = place(0x60);
     assert!((0..cw / 2).any(|dx| (0..ch).all(|dy| picture.pixel((x + dx, y + dy)) == orange)), "╠ keeps its left line whole");
+    // A rounded corner leaves blank the pixel a square one turns on.
+    let (columns, rows) = (inked(&down[0]), inked(&across[0]));
+    for (arc, square, dx, dy) in [(0x6d, 0x0c, columns[0], rows[0]), (0x6e, 0x10, *columns.last().unwrap(), rows[0]), (0x6f, 0x18, *columns.last().unwrap(), *rows.last().unwrap()), (0x70, 0x14, columns[0], *rows.last().unwrap())] {
+        let pixel = |n: usize| picture.pixel((place(n).0 + dx, place(n).1 + dy));
+        assert_eq!(pixel(square), orange, "{} turns there", names[square].1);
+        assert_eq!(pixel(arc), background, "{} is round", names[arc].1);
+    }
 }
