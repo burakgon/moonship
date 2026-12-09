@@ -410,3 +410,13 @@ Things only you can do or decide:
 - A trademark search on "Moonship" before launch.
 - A lawyer's review of the CLA and the commercial license.
 - `/setup-matt-pocock-skills` and `/wayfinder`, which only you can run.
+
+To look at on your screen (the tests draw in windows that never show, so
+these are checked only in pictures of them):
+
+- The window drags by its top band and zooms when it is double-clicked
+  there; AppKit's title bar sits over the top 28 points of the App's own
+  40-point band, so the lowest 12 points may not drag.
+- The traffic lights sit over the Sidebar's card, inset as in the
+  prototype.
+- Rows gliding while a row is dragged, at your display's refresh rate.
