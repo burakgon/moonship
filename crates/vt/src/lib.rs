@@ -257,6 +257,14 @@ impl Screen {
         self.grid.history_total - self.grid.history.len() as u64
     }
 
+    /// Numbers the history's rows from `start` on, as the screen a snapshot
+    /// was taken from numbered them (see [`Screen::history_start`]): for a
+    /// new screen just fed that snapshot. A snapshot is terminal output,
+    /// which has no way to say how many rows a history dropped.
+    pub fn number_history_from(&mut self, start: u64) {
+        self.grid.history_total = start + self.grid.history.len() as u64;
+    }
+
     /// Bytes that draw on a fresh screen of this one's size the rows
     /// numbered from `top` on (see [`Screen::history_total`]): history rows,
     /// then the main screen's; rows the history no longer keeps, or past

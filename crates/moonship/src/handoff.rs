@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -194,6 +194,9 @@ pub struct TerminalState {
     pub checkpointed: u64,
     /// The screen as terminal output; see `vt::Screen::snapshot`.
     pub screen: Vec<u8>,
+    /// The number of the history's first row, which terminal output cannot
+    /// carry; see `vt::Screen::history_start`.
+    pub history_start: u64,
 }
 
 #[derive(Debug)]
@@ -225,7 +228,7 @@ impl State {
                     w.u32(fd as u32);
                 }
             }
-            w.u64(t.received).u64(t.checkpointed).bytes(&t.screen);
+            w.u64(t.received).u64(t.checkpointed).bytes(&t.screen).u64(t.history_start);
         }
         w.u32(self.clients.len() as u32);
         for c in &self.clients {
@@ -241,7 +244,7 @@ impl State {
             return Err("this is not a handoff state".into());
         }
         let version = match r.u32() {
-            Some(v @ (1 | VERSION)) => v,
+            Some(v @ 1..=VERSION) => v,
             Some(v) => return Err(format!("handoff state version {v} is not supported (this version reads 1 to {VERSION})")),
             None => return Err("the handoff state is truncated".into()),
         };
@@ -268,6 +271,7 @@ impl State {
             // Version 1 kept viewers among the watchers.
             let (viewers, stale) = if version >= 2 { (fds()?, fds()?) } else { (Vec::new(), Vec::new()) };
             let (received, checkpointed, screen) = (r.u64()?, r.u64()?, r.bytes()?.to_vec());
+            let history_start = if version >= 3 { r.u64()? } else { 0 };
             terminals.push(TerminalState {
                 id,
                 pid,
@@ -283,6 +287,7 @@ impl State {
                 received,
                 checkpointed,
                 screen,
+                history_start,
             });
         }
         let mut clients = Vec::new();

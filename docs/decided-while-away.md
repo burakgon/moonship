@@ -155,6 +155,17 @@ say the word and it changes.
   history's are kept current); typing or pasting shows the screen again.
   Selecting while scrolled back selects what is shown, and scrolling
   drops the selection.
+- **Row numbers never change for the life of a Terminal**: a snapshot
+  is terminal output, which cannot say how many rows a full history
+  dropped, so Handoff states and the Keeper's checkpoints carry that
+  number beside it. Checkpoints keep the Keeper untouched: a NUL (which
+  never begins a snapshot) and the number go in front of the snapshot.
+- **The App outlives a Core crash**: it attaches to the Core the Keeper
+  starts next, keeps the history it shows, and asks again what it had
+  asked. What was typed is the exception: if the Core may have received
+  it before dying, it is dropped rather than typed twice, since a doubled
+  Enter runs a command twice. (Not pinned by a test: it takes a crash
+  between a request and its reply.)
 - **Tests never touch the user's clipboard**: in control mode the window
   copies and pastes through a pasteboard of its own, released when it
   quits; pasting into a window without one is refused.

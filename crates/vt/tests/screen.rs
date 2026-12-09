@@ -1587,3 +1587,22 @@ fn a_viewport_shows_the_rows_from_any_row_of_the_history_on() {
     assert_eq!(view(&s, 0).rows(), ["", "2", "3"]);
     assert_eq!(view(&s, 4).rows(), ["5", "", ""]);
 }
+
+#[test]
+fn a_screen_rebuilt_from_a_snapshot_numbers_its_history_as_the_original_did() {
+    let mut original = screen(5, 2, b"");
+    original.set_history_rows(3);
+    for n in 1..=9 {
+        original.feed(format!("{n}\r\n").as_bytes());
+    }
+    // Rows 1 to 8 entered the history, which kept the last three.
+    assert_eq!((original.history_start(), original.history_total()), (5, 8));
+    let mut rebuilt = Screen::new(5, 2);
+    rebuilt.feed(&original.snapshot());
+    rebuilt.number_history_from(original.history_start());
+    assert_eq!((rebuilt.history_start(), rebuilt.history_total()), (5, 8));
+    assert_eq!(rebuilt.viewport(6), original.viewport(6));
+    // And it goes on counting from there.
+    rebuilt.feed(b"x\r\n");
+    assert_eq!(rebuilt.history_total(), 9);
+}

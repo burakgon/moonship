@@ -168,7 +168,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     }
     let waker = window.view().waker();
     let reader = (live.clone(), waker.clone());
-    std::thread::spawn(move || read(stream, &reader.0, &reader.1));
+    std::thread::spawn(move || read(stream, id, &reader.0, &reader.1));
     let replies = (live.clone(), waker.clone());
     std::thread::spawn(move || write(writer, &queue, &replies.0, &replies.1));
     if control {
@@ -181,11 +181,44 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes in the screen's changes until the Terminal is gone.
-fn read(mut stream: UnixStream, live: &Shared, waker: &Waker) {
+/// How often, and how far apart, a client tries to reach the Core again
+/// once its connection broke: the Keeper starts a new Core at once, and
+/// holds its socket meanwhile, so the first try normally succeeds.
+const RECONNECT_TRIES: u32 = 40;
+const RECONNECT_PAUSE: Duration = Duration::from_millis(50);
+
+/// A new connection to the Core, once one is running again.
+fn reconnect() -> Option<UnixStream> {
+    for _ in 0..RECONNECT_TRIES {
+        if let Ok(Some(stream)) = cli::connect_running() {
+            return Some(stream);
+        }
+        std::thread::sleep(RECONNECT_PAUSE);
+    }
+    None
+}
+
+/// Takes in the screen's changes until the Terminal is gone. When the Core
+/// crashes, attaches to the one the Keeper starts next, which sends the
+/// screen afresh.
+fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
     let mut inbox = Vec::new();
     let mut buf = vec![0; 64 * 1024];
-    while let Ok(n @ 1..) = stream.read(&mut buf) {
+    loop {
+        let n = match stream.read(&mut buf) {
+            Ok(n @ 1..) => n,
+            _ => {
+                inbox.clear();
+                let attached = reconnect().and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
+                match attached {
+                    Some(next) => {
+                        stream = next;
+                        continue;
+                    }
+                    None => break,
+                }
+            }
+        };
         inbox.extend_from_slice(&buf[..n]);
         let mut live = lock(live);
         loop {
@@ -211,7 +244,7 @@ fn read(mut stream: UnixStream, live: &Shared, waker: &Waker) {
                     (live.screen, live.owed, live.first) = (screen(cols, rows), len, 0);
                 }
                 Some(Reply::Numbered { first }) => live.first = first,
-                Some(Reply::Done) => live.done = true,
+                Some(Reply::Done | Reply::Failed { .. }) => live.done = true,
                 _ => {}
             }
             live.changed = true;
@@ -228,18 +261,38 @@ fn read(mut stream: UnixStream, live: &Shared, waker: &Waker) {
 }
 
 /// Sends requests to the Core in order, each after the last is answered,
-/// and passes on the history it sends.
+/// and passes on the history it sends. When the Core crashes, asks the one
+/// the Keeper starts next; but what was typed and may have reached the
+/// Core that crashed is never typed twice.
 fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Request>, live: &Shared, waker: &Waker) {
     for request in queue {
-        if wire::send(&mut stream, &request.encode()).is_err() {
-            return;
-        }
-        let Ok(reply) = wire::receive(&mut stream, wire::MAX_FRAME) else { return };
+        let frame = request.encode();
+        let reply = match exchange(&mut stream, &frame) {
+            Ok(reply) => reply,
+            Err(sent) => {
+                let Some(next) = reconnect() else { return };
+                stream = next;
+                if sent && matches!(request, Request::Write { .. }) {
+                    continue;
+                }
+                match exchange(&mut stream, &frame) {
+                    Ok(reply) => reply,
+                    Err(_) => return,
+                }
+            }
+        };
         if let Some(Reply::Scrollback { top, start, bytes, .. }) = Reply::decode(&reply) {
             lock(live).viewport = Some(Viewport { top, start, bytes });
             waker.wake();
         }
     }
+}
+
+/// Sends a request and receives its reply; on failure, whether the request
+/// was sent.
+fn exchange(stream: &mut UnixStream, frame: &[u8]) -> Result<Vec<u8>, bool> {
+    wire::send(stream, frame).map_err(|_| false)?;
+    wire::receive(stream, wire::MAX_FRAME).map_err(|_| true)
 }
 
 /// Passes on the control lines of standard input; its end means quit.

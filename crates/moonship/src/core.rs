@@ -327,7 +327,7 @@ impl Core {
                     t.screen.resize(cols, rows);
                     (t.cols, t.rows) = t.screen.size();
                     t.checkpointed = t.received;
-                    let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, t.screen.snapshot());
+                    let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, checkpoint(&t.screen));
                     let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
                     self.send_keeper(&ToKeeper::Resize { id, cols, rows, upto, screen });
                     // A resize brings rows back from the history viewers
@@ -549,7 +549,7 @@ impl Core {
         t.received += bytes.len() as u64;
         let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY.max(t.last_checkpoint)).then(|| {
             t.checkpointed = t.received;
-            let screen = t.screen.snapshot();
+            let screen = checkpoint(&t.screen);
             t.last_checkpoint = screen.len() as u64;
             ToKeeper::Checkpoint { id, upto: t.received, screen }
         });
@@ -706,6 +706,7 @@ impl Core {
                     received: t.received,
                     checkpointed: t.checkpointed,
                     screen: t.screen.snapshot(),
+                    history_start: t.screen.history_start(),
                 })
                 .collect(),
             clients: self
@@ -730,6 +731,7 @@ impl Core {
         for t in state.terminals {
             let mut screen = vt::Screen::new(t.cols, t.rows);
             screen.feed(&t.screen);
+            screen.number_history_from(t.history_start);
             let terminal = Terminal {
                 pid: t.pid,
                 cols: t.cols,
@@ -782,11 +784,29 @@ impl Core {
     }
 }
 
+/// What the Keeper keeps of a screen: its snapshot, which is terminal
+/// output, preceded by a NUL, which never begins one, and the number of the
+/// history's first row, which no terminal output can say.
+fn checkpoint(screen: &vt::Screen) -> Vec<u8> {
+    let mut bytes = vec![0];
+    bytes.extend_from_slice(&screen.history_start().to_le_bytes());
+    bytes.extend_from_slice(&screen.snapshot());
+    bytes
+}
+
 /// A Terminal's screen rebuilt exactly: the Keeper's checkpoint, then every
 /// byte of output since.
 fn rebuild(held: Held) -> Terminal {
     let mut screen = vt::Screen::new(held.cols, held.rows);
-    screen.feed(&held.checkpoint);
+    match held.checkpoint.split_first() {
+        // Earlier versions kept the snapshot alone.
+        Some((0, rest)) if rest.len() >= 8 => {
+            let (start, snapshot) = rest.split_at(8);
+            screen.feed(snapshot);
+            screen.number_history_from(u64::from_le_bytes(start.try_into().unwrap()));
+        }
+        _ => screen.feed(&held.checkpoint),
+    }
     screen.feed(&held.since);
     // The program got its answers, its bells rang: once, when the bytes
     // first came.

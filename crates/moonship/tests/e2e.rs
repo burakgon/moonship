@@ -1449,6 +1449,50 @@ fn scrolling_back_from_past_the_oldest_row_kept_moves_at_once() {
 }
 
 #[test]
+fn the_history_keeps_its_row_numbers_across_a_handoff_and_a_crash() {
+    let ms = Moonship::new();
+    // Of lines 1 to 199996, which leave the screen, the history keeps the
+    // last 10000; more than a mebibyte of output, so that the Keeper's
+    // checkpoint is taken after rows were dropped.
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[2J'; seq 1 200000; read y"]);
+    ms.ok(&["resize", &id, "10", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[3] == "200000");
+    let picture = |first: u32| {
+        let text: Vec<String> = (first..first + 5).map(|n| n.to_string()).collect();
+        let reference = ms.open(&["sh", "-c", &format!("read x; printf '\\033[?25l\\033[H\\033[2J{}'; read y", text.join("\\r\\n"))]);
+        ms.ok(&["resize", &reference, "10", "5"]);
+        ms.ok(&["write", &reference, "\r"]);
+        ms.wait_for_screen(&reference, |shown| shown == text);
+        Picture::render(&ms, &reference, 10, 5)
+    };
+    let (ten_back, eleven_back) = (picture(199987), picture(199986));
+    let cells = ten_back.rgba.len();
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // The window numbered the rows before the Handoff; the Core after it.
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    // Ten rows back: none of the screen's rows are shown, so nothing asks
+    // for them again as the screen changes.
+    assert_eq!(app.ask("wheel 10 10 10"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] == ten_back.rgba[..]);
+    // A Core that crashes rebuilds the screen from the Keeper's checkpoint;
+    // the window attaches to the next one and goes on from the same rows.
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    ms.wait_for_screen(&id, |rows| rows[3] == "200000");
+    assert_ne!(ms.core_pid(), crashed);
+    assert_eq!(app.ask("wheel 10 10 1"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] == eleven_back.rgba[..]);
+    // And it still types into the Terminal, and shows what comes of it.
+    assert_eq!(app.ask("commit q"), "ok");
+    ms.wait_for_screen(&id, |rows| rows[4] == "q");
+    let typed = Picture::render(&ms, &id, 10, 5);
+    app.frame_until(&ms, |pixels| pixels[..cells] == typed.rgba[..]);
+}
+
+#[test]
 fn render_keeps_its_glyphs_in_bounded_memory_whatever_a_program_prints() {
     let ms = Moonship::new();
     // Six thousand different clusters, each an emoji and a combining mark,
