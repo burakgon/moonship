@@ -3,22 +3,19 @@
 //! can die, or hand off to its next version, without any program noticing
 //! (ADR-0005). One thread, one kernel event queue.
 
-use crate::handoff::{ClientState, State, TerminalState};
+use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
 use crate::link::{Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Reply, Request};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
@@ -40,19 +37,15 @@ pub const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
     let core = match std::env::var(HANDOFF_VAR) {
-        Ok(fd) => Core::restore(runtime, parse_fd(&fd)?)?,
+        Ok(fd) => Core::restore(runtime, handoff::parse_fd(&fd)?)?,
         Err(_) => Core::start(runtime)?,
     };
     core.serve()
 }
 
-fn parse_fd(value: &str) -> io::Result<RawFd> {
-    value.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("not a descriptor: {value}")))
-}
-
 fn inherited(var: &str) -> io::Result<OwnedFd> {
     let value = std::env::var(var).map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("{var} is not set")))?;
-    adopt(parse_fd(&value)?)
+    sys::adopt(handoff::parse_fd(&value)?)
 }
 
 struct Terminal {
@@ -135,6 +128,9 @@ struct Core {
     clients: HashMap<RawFd, Peer>,
     terminals: BTreeMap<u32, Terminal>,
     next_id: u32,
+    /// Set while the Keeper hands off, which it does before the Core: holds
+    /// the client that asked for the Handoff, while it is still connected.
+    handoff: Option<Option<RawFd>>,
     stopping: bool,
 }
 
@@ -171,6 +167,7 @@ impl Core {
             clients: HashMap::new(),
             terminals: BTreeMap::new(),
             next_id,
+            handoff: None,
             stopping: false,
         };
         core.watch(core.listener.as_raw_fd(), Source::Listener)?;
@@ -238,6 +235,11 @@ impl Core {
     /// over whatever requests follow it, unanswered.
     fn serve_inbox(&mut self, fd: RawFd) {
         loop {
+            // A client waiting on a Handoff is answered before anything it
+            // asked after it.
+            if self.handoff == Some(Some(fd)) {
+                return;
+            }
             let Some(client) = self.clients.get_mut(&fd) else { return };
             let request = match wire::take_frame(&mut client.inbox) {
                 Ok(Some(message)) => Request::decode(&message),
@@ -245,7 +247,7 @@ impl Core {
                 Err(()) => return self.drop_client(fd),
             };
             let reply = match request {
-                Some(Request::Handoff) => Some(Reply::Failed { reason: self.handoff(fd) }),
+                Some(Request::Handoff) => self.begin_handoff(fd),
                 Some(Request::Wait { id }) => self.wait(fd, id),
                 Some(request) => Some(self.respond(fd, request)),
                 None => Some(Reply::Failed { reason: "malformed request".into() }),
@@ -329,6 +331,9 @@ impl Core {
         let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_DELETE, 0);
         self.sources.remove(&fd);
         self.clients.remove(&fd);
+        if self.handoff == Some(Some(fd)) {
+            self.handoff = Some(None); // never answer whoever gets this number next
+        }
         for t in self.terminals.values_mut() {
             t.watchers.retain(|&w| w != fd);
             t.waiters.retain(|&w| w != fd);
@@ -415,6 +420,8 @@ impl Core {
                 }
                 self.output_ended(id);
             }
+            ToCore::HandedOff => self.follow_keeper(),
+            ToCore::HandoffFailed { reason } => self.handoff_failed(reason),
             ToCore::Hello { .. } => {}
         }
     }
@@ -492,33 +499,48 @@ impl Core {
         Ok(id)
     }
 
-    /// Hands everything to the binary now at `self.exe`, in this same
-    /// process. Returns only if the Handoff did not happen, with the reason;
-    /// the running version then simply carries on.
-    fn handoff(&mut self, requester: RawFd) -> String {
-        let state = self.state(requester).encode();
-        let mut file = match self.state_file(&state) {
-            Ok(file) => file,
-            Err(e) => return format!("could not write the handoff state: {e}"),
-        };
-        if let Err(reason) = self.check_next_version(&file) {
-            return reason;
+    /// Starts a Handoff: checks that the binary now installed can take this
+    /// Core over, then lets the Keeper go first. The Core follows once the
+    /// Keeper runs the new version, and the new Core answers the client that
+    /// asked; if anything fails, the client is told why and nothing changes.
+    fn begin_handoff(&mut self, requester: RawFd) -> Option<Reply> {
+        if self.handoff.is_some() {
+            return Some(Reply::Failed { reason: "a handoff is already under way".into() });
         }
-        if let Err(e) = file.rewind() {
-            return format!("could not rewind the handoff state: {e}");
+        // Both states are checked before either process commits: a version
+        // that refused only one would leave a new Keeper with an old Core.
+        let state = self.state(Some(requester)).encode();
+        if let Err(reason) = handoff::check(&self.runtime, &self.exe, "core", &state) {
+            return Some(Reply::Failed { reason });
         }
-        let inherited = self.inherited_fds(file.as_raw_fd());
-        for &fd in &inherited {
-            let _ = sys::set_cloexec(fd, false);
-        }
-        let error = Command::new(&self.exe).arg("core").env(HANDOFF_VAR, file.as_raw_fd().to_string()).exec();
-        for &fd in &inherited {
-            let _ = sys::set_cloexec(fd, true);
-        }
-        format!("could not start the new version: {error}")
+        self.handoff = Some(Some(requester));
+        self.to_keeper(&ToKeeper::Handoff);
+        None
     }
 
-    fn state(&self, requester: RawFd) -> State {
+    /// The Keeper runs the new version: the Core follows it there.
+    fn follow_keeper(&mut self) {
+        let Some(requester) = self.handoff.take() else { return };
+        let state = self.state(requester).encode();
+        let mut inherited = vec![self.listener.as_raw_fd(), self.keeper.stream.as_raw_fd()];
+        inherited.extend(self.clients.keys());
+        let reason = handoff::hand_over(&self.runtime, &self.exe, "core", HANDOFF_VAR, &state, &inherited);
+        if let Some(fd) = requester {
+            let reason = format!("the Keeper runs the new version, but the Core could not follow: {reason}");
+            self.send(fd, &Reply::Failed { reason });
+            self.serve_inbox(fd);
+        }
+    }
+
+    /// The Keeper stayed as it was, so the Core does too.
+    fn handoff_failed(&mut self, reason: String) {
+        if let Some(Some(fd)) = self.handoff.take() {
+            self.send(fd, &Reply::Failed { reason });
+            self.serve_inbox(fd);
+        }
+    }
+
+    fn state(&self, requester: Option<RawFd>) -> State {
         State {
             next_id: self.next_id,
             listener: self.listener.as_raw_fd(),
@@ -552,66 +574,14 @@ impl Core {
         }
     }
 
-    /// Writes the state to a file nobody else can open: it is unlinked as
-    /// soon as it exists, and lives on only through its descriptor.
-    fn state_file(&self, state: &[u8]) -> io::Result<File> {
-        let path = self.runtime.dir.join(format!("handoff-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let mut file = File::options().read(true).write(true).create_new(true).open(&path)?;
-        std::fs::remove_file(&path)?;
-        file.write_all(state)?;
-        file.rewind()?;
-        Ok(file)
-    }
-
-    /// Asks the next version whether it can take the state over. Once exec
-    /// succeeds there is nothing to fall back to, so this is the last moment
-    /// a Handoff can still be refused safely.
-    fn check_next_version(&self, state: &File) -> Result<(), String> {
-        let stdin = state.try_clone().map_err(|e| e.to_string())?;
-        let mut child = Command::new(&self.exe)
-            .args(["core", "--check-handoff"])
-            .stdin(stdin)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("could not run the new version: {e}"))?;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => return Ok(()),
-                Ok(Some(_)) => {
-                    let mut why = String::new();
-                    if let Some(mut stderr) = child.stderr.take() {
-                        let _ = stderr.read_to_string(&mut why);
-                    }
-                    return Err(format!("the new version refused the handoff: {}", why.trim()));
-                }
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("the new version did not answer in time".into());
-                }
-            }
-        }
-    }
-
-    fn inherited_fds(&self, state: RawFd) -> Vec<RawFd> {
-        let mut fds = vec![state, self.listener.as_raw_fd(), self.keeper.stream.as_raw_fd()];
-        fds.extend(self.clients.keys());
-        fds
-    }
-
     /// Starts this version from the state its previous version handed down
     /// through `fd`, adopting every open file the state names.
     fn restore(runtime: Runtime, fd: RawFd) -> io::Result<Self> {
-        let mut bytes = Vec::new();
-        File::from(sys::adopt(fd)?).read_to_end(&mut bytes)?;
+        let bytes = handoff::read_state(fd)?;
         let state = State::decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-        let listener = UnixListener::from(adopt(state.listener)?);
-        let mut keeper = Peer::new(UnixStream::from(adopt(state.keeper)?));
+        let listener = UnixListener::from(sys::adopt(state.listener)?);
+        let mut keeper = Peer::new(UnixStream::from(sys::adopt(state.keeper)?));
         keeper.inbox = state.keeper_inbox;
         keeper.outbox = state.keeper_outbox;
         let mut core = Core::new(runtime, listener, keeper, state.next_id)?;
@@ -634,7 +604,7 @@ impl Core {
             core.terminals.insert(t.id, terminal);
         }
         for c in state.clients {
-            let mut peer = Peer::new(UnixStream::from(adopt(c.fd)?));
+            let mut peer = Peer::new(UnixStream::from(sys::adopt(c.fd)?));
             peer.inbox = c.inbox;
             peer.outbox = c.outbox;
             core.watch(c.fd, Source::Client)?;
@@ -642,7 +612,9 @@ impl Core {
             core.flush(c.fd);
         }
         core.flush_keeper();
-        core.send(state.requester, &Reply::Done);
+        if let Some(requester) = state.requester {
+            core.send(requester, &Reply::Done);
+        }
         core.read_keeper();
         let fds: Vec<RawFd> = core.clients.keys().copied().collect();
         for fd in fds {
@@ -684,14 +656,6 @@ fn rebuild(held: Held) -> Terminal {
         paused: false,
         ended: held.ended,
     }
-}
-
-/// Adopts an inherited descriptor and marks it to close on any later exec,
-/// so that programs started from now on never inherit it.
-fn adopt(fd: RawFd) -> io::Result<OwnedFd> {
-    let owned = sys::adopt(fd)?;
-    sys::set_cloexec(fd, true)?;
-    Ok(owned)
 }
 
 /// The environment a program starts with: the Core's own, minus what would

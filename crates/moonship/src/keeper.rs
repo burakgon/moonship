@@ -2,10 +2,11 @@
 //! whatever happens to the Core, and starts a new Core whenever one dies.
 //! It parses nothing; it moves bytes and remembers them (ADR-0005).
 
+use crate::handoff;
 use crate::link::{Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
-use crate::wire;
+use crate::wire::{self, Reader, Writer};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::CString;
 use std::fs::File;
@@ -20,6 +21,9 @@ use std::time::{Duration, Instant};
 /// How a Core finds its socket pair to the Keeper, and the listening socket.
 pub const KEEPER_FD_VAR: &str = "MOONSHIP_KEEPER_FD";
 pub const LISTENER_FD_VAR: &str = "MOONSHIP_LISTENER_FD";
+/// The variable through which a Keeper finds the state its previous version
+/// handed down.
+const HANDOFF_VAR: &str = "MOONSHIP_KEEPER_HANDOFF";
 
 /// Past this much output owed to the Core, the Keeper stops reading every
 /// PTY, so programs wait instead of the Keeper's memory growing.
@@ -35,11 +39,23 @@ const ROUND: usize = 256 << 10;
 const RESTART: usize = 1;
 
 pub fn run() -> io::Result<()> {
-    sys::close_inherited()?;
-    let Some(keeper) = Keeper::start(Runtime::locate())? else {
-        return Ok(()); // another Keeper already holds this runtime directory
+    let runtime = Runtime::locate();
+    let keeper = match std::env::var(HANDOFF_VAR) {
+        Ok(fd) => Keeper::restore(runtime, handoff::parse_fd(&fd)?)?,
+        Err(_) => {
+            sys::close_inherited(&[])?;
+            match Keeper::start(runtime)? {
+                Some(keeper) => keeper,
+                None => return Ok(()), // another Keeper already holds this runtime directory
+            }
+        }
     };
     keeper.serve()
+}
+
+/// `moonship keeper --check-handoff`
+pub fn check() -> Result<(), String> {
+    handoff::check_stdin(|bytes| State::decode(bytes).map(drop))
 }
 
 struct Terminal {
@@ -79,7 +95,8 @@ enum Source {
 struct Keeper {
     runtime: Runtime,
     exe: PathBuf,
-    _lock: File,
+    /// Held for as long as this Keeper lives, across every Handoff.
+    lock: File,
     kq: Kqueue,
     listener: UnixListener,
     core: Option<CoreLink>,
@@ -115,7 +132,7 @@ impl Keeper {
         let mut keeper = Keeper {
             runtime,
             exe,
-            _lock: lock,
+            lock,
             kq: Kqueue::new()?,
             listener,
             core: None,
@@ -171,6 +188,9 @@ impl Keeper {
     /// Starts a Core and tells it everything it needs to rebuild every
     /// screen. Never fails the Keeper: a Core that cannot start is retried.
     fn start_core(&mut self) {
+        if self.core.is_some() {
+            return; // a restart timer that fired after a Core had started
+        }
         if let Err(e) = self.try_start_core() {
             eprintln!("moonship keeper: could not start a Core: {e}");
             self.quick_deaths += 1;
@@ -188,6 +208,7 @@ impl Keeper {
             .env(KEEPER_FD_VAR, theirs.as_raw_fd().to_string())
             .env(LISTENER_FD_VAR, listener.to_string())
             .env_remove(crate::core::HANDOFF_VAR)
+            .env_remove(HANDOFF_VAR)
             .stdin(Stdio::null())
             .spawn();
         sys::set_cloexec(listener, true)?;
@@ -318,6 +339,11 @@ impl Keeper {
                 Err(_) => break,
             }
         }
+        self.obey_inbox();
+    }
+
+    /// Carries out every whole message the Core has sent.
+    fn obey_inbox(&mut self) {
         loop {
             let Some(core) = self.core.as_mut() else { return };
             match wire::take_frame(&mut core.inbox) {
@@ -365,7 +391,125 @@ impl Keeper {
             ToKeeper::Pause { id } => self.set_paused(id, true),
             ToKeeper::Resume { id } => self.set_paused(id, false),
             ToKeeper::Shutdown => self.stopping = true,
+            ToKeeper::Handoff => {
+                let reason = self.hand_over();
+                self.to_core(&ToCore::HandoffFailed { reason });
+            }
         }
+    }
+
+    /// Hands everything to the binary now at `self.exe`, in this same
+    /// process, so that every program stays its child and every exit is
+    /// still collected. Returns only if that did not happen, with the reason.
+    fn hand_over(&mut self) -> String {
+        let state = self.state();
+        let mut inherited = vec![self.lock.as_raw_fd(), self.listener.as_raw_fd()];
+        inherited.extend(self.core.as_ref().map(|c| c.stream.as_raw_fd()));
+        inherited.extend(self.terminals.values().map(|t| t.master.as_raw_fd()));
+        handoff::hand_over(&self.runtime, &self.exe, "keeper", HANDOFF_VAR, &state, &inherited)
+    }
+
+    fn state(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.tag(STATE_TAG).u32(STATE_VERSION).u32(self.next_id);
+        w.u32(self.lock.as_raw_fd() as u32).u32(self.listener.as_raw_fd() as u32);
+        w.u32(self.quick_deaths).u32(u32::from(self.throttled));
+        match &self.core {
+            Some(c) => {
+                w.u32(1).u32(c.pid as u32).u32(c.stream.as_raw_fd() as u32);
+                w.bytes(&c.inbox).bytes(&c.outbox).u64(c.started.elapsed().as_millis() as u64);
+            }
+            None => {
+                w.u32(0);
+            }
+        }
+        w.u32(self.terminals.len() as u32);
+        for (&id, t) in &self.terminals {
+            w.u32(id).u32(t.pid as u32).u32(t.master.as_raw_fd() as u32);
+            w.u32(u32::from(t.cols) << 16 | u32::from(t.rows));
+            w.u32(t.exit_status.is_some() as u32 | (t.ended as u32) << 1 | (t.paused as u32) << 2);
+            w.u32(t.exit_status.unwrap_or(0) as u32);
+            w.bytes(&t.checkpoint).u64(t.upto).bytes(&t.since).bytes(&t.input);
+        }
+        w.finish()
+    }
+
+    /// Starts this version from the state its previous version handed down
+    /// through `fd`, adopting every open file the state names.
+    fn restore(runtime: Runtime, fd: RawFd) -> io::Result<Self> {
+        let bytes = handoff::read_state(fd)?;
+        let state = State::decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let mut keep = vec![state.lock, state.listener];
+        keep.extend(state.core.as_ref().map(|c| c.fd));
+        keep.extend(state.terminals.iter().map(|t| t.master));
+        sys::close_inherited(&keep)?;
+
+        let exe = std::env::current_exe()?;
+        let mut keeper = Keeper {
+            runtime,
+            exe: if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) },
+            lock: File::from(sys::adopt(state.lock)?),
+            kq: Kqueue::new()?,
+            listener: UnixListener::from(sys::adopt(state.listener)?),
+            core: None,
+            terminals: BTreeMap::new(),
+            sources: HashMap::new(),
+            by_pid: HashMap::new(),
+            next_id: state.next_id,
+            throttled: state.throttled,
+            quick_deaths: state.quick_deaths,
+            stopping: false,
+        };
+        for t in state.terminals {
+            keeper.sources.insert(t.master, Source::Terminal(t.id));
+            if t.exit_status.is_none() {
+                keeper.by_pid.insert(t.pid, t.id);
+            }
+            let terminal = Terminal {
+                pid: t.pid,
+                master: File::from(sys::adopt(t.master)?),
+                cols: t.cols,
+                rows: t.rows,
+                exit_status: t.exit_status,
+                ended: t.ended,
+                paused: t.paused,
+                reading: false, // the kqueue is new
+                checkpoint: t.checkpoint,
+                upto: t.upto,
+                since: t.since,
+                input: t.input,
+            };
+            keeper.terminals.insert(t.id, terminal);
+        }
+        let core_pid = match state.core {
+            Some(c) => {
+                let stream = UnixStream::from(sys::adopt(c.fd)?);
+                keeper.kq.change(c.fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
+                keeper.sources.insert(c.fd, Source::Core);
+                let started = Instant::now().checked_sub(c.age).unwrap_or_else(Instant::now);
+                let mut outbox = c.outbox;
+                // After everything the previous version still owed the Core.
+                outbox.extend_from_slice(&ToCore::HandedOff.encode());
+                keeper.core = Some(CoreLink { pid: c.pid, stream, inbox: c.inbox, outbox, started });
+                Some(c.pid)
+            }
+            None => None,
+        };
+        // Exits during the exec went to a kqueue that is gone: every live
+        // child is watched again, and one that left meanwhile is collected.
+        let live: Vec<Pid> = keeper.by_pid.keys().copied().collect();
+        for pid in live.into_iter().chain(core_pid) {
+            keeper.watch_exit(pid);
+        }
+        keeper.start_core(); // only if there is none
+        keeper.refresh_all();
+        keeper.flush_core();
+        let ids: Vec<u32> = keeper.terminals.keys().copied().collect();
+        for id in ids {
+            keeper.flush_input(id);
+        }
+        keeper.obey_inbox();
+        Ok(keeper)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -515,5 +659,98 @@ impl Keeper {
         }
         let _ = std::fs::remove_file(self.runtime.socket());
         let _ = std::fs::remove_file(self.runtime.keeper_pid_file());
+    }
+}
+
+/// Bumped whenever the Keeper's encoding changes; see `handoff`.
+const STATE_VERSION: u32 = 1;
+const STATE_TAG: u8 = b'K';
+
+/// What a Keeper hands to its next version, as read back.
+struct State {
+    next_id: u32,
+    lock: RawFd,
+    listener: RawFd,
+    quick_deaths: u32,
+    throttled: bool,
+    core: Option<LinkState>,
+    terminals: Vec<TerminalState>,
+}
+
+struct LinkState {
+    pid: Pid,
+    fd: RawFd,
+    inbox: Vec<u8>,
+    outbox: Vec<u8>,
+    age: Duration,
+}
+
+struct TerminalState {
+    id: u32,
+    pid: Pid,
+    master: RawFd,
+    cols: u16,
+    rows: u16,
+    exit_status: Option<i32>,
+    ended: bool,
+    paused: bool,
+    checkpoint: Vec<u8>,
+    upto: u64,
+    since: Vec<u8>,
+    input: Vec<u8>,
+}
+
+impl State {
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let message = handoff::whole_frame(bytes).ok_or("the Keeper's handoff state is not one whole frame")?;
+        let mut r = Reader(message);
+        if r.u8() != Some(STATE_TAG) {
+            return Err("this is not a Keeper's handoff state".into());
+        }
+        match r.u32() {
+            Some(STATE_VERSION) => {}
+            Some(v) => {
+                return Err(format!(
+                    "Keeper handoff state version {v} is not supported (this version reads {STATE_VERSION})"
+                ));
+            }
+            None => return Err("the Keeper's handoff state is truncated".into()),
+        }
+        Self::fields(&mut r).and_then(|state| r.end(state)).ok_or_else(|| "the Keeper's handoff state is malformed".into())
+    }
+
+    fn fields(r: &mut Reader) -> Option<Self> {
+        let (next_id, lock, listener) = (r.u32()?, r.u32()? as RawFd, r.u32()? as RawFd);
+        let (quick_deaths, throttled) = (r.u32()?, r.u32()? != 0);
+        let core = match r.u32()? {
+            0 => None,
+            _ => {
+                let (pid, fd) = (r.u32()? as Pid, r.u32()? as RawFd);
+                let (inbox, outbox) = (r.bytes()?.to_vec(), r.bytes()?.to_vec());
+                Some(LinkState { pid, fd, inbox, outbox, age: Duration::from_millis(r.u64()?) })
+            }
+        };
+        let mut terminals = Vec::new();
+        for _ in 0..r.u32()? {
+            let (id, pid, master, size) = (r.u32()?, r.u32()? as Pid, r.u32()? as RawFd, r.u32()?);
+            let (flags, status) = (r.u32()?, r.u32()? as i32);
+            let (checkpoint, upto) = (r.bytes()?.to_vec(), r.u64()?);
+            let (since, input) = (r.bytes()?.to_vec(), r.bytes()?.to_vec());
+            terminals.push(TerminalState {
+                id,
+                pid,
+                master,
+                cols: (size >> 16) as u16,
+                rows: size as u16,
+                exit_status: (flags & 1 != 0).then_some(status),
+                ended: flags & 2 != 0,
+                paused: flags & 4 != 0,
+                checkpoint,
+                upto,
+                since,
+                input,
+            });
+        }
+        Some(State { next_id, lock, listener, quick_deaths, throttled, core, terminals })
     }
 }

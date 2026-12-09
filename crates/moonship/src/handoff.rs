@@ -1,16 +1,162 @@
-//! What a Core hands to its next version: the number of every open file the
-//! next version must adopt, and everything the Core knows. It travels as one
-//! frame in an unlinked file, so the next version can read all of it before
-//! the running one commits to exec (ADR-0005).
+//! Handing a running process over to the binary now installed at its path,
+//! in place: the same pid, the same children, the same open files
+//! (ADR-0005). The Keeper and the Core both hand off this way. Each writes
+//! what it knows as one frame to an unlinked file; the next version checks
+//! it first, and only then does the running one commit to exec.
+//!
+//! What crosses a Handoff includes frames still in flight on the Keeper's
+//! link and on clients' sockets, and for a moment a new Keeper talks to an
+//! old Core. So the encodings in `wire` and `link` fall under the same rule
+//! as the states: a version reads every format the version before it
+//! wrote, or refuses the Handoff before anything is lost.
 
-use crate::wire::{self, Reader, Writer};
-use std::io::Read;
-use std::os::fd::RawFd;
+use crate::runtime::Runtime;
+use crate::sys;
+use crate::wire::{Reader, Writer};
+use std::ffi::CString;
+use std::fs::File;
+use std::io::{self, Read, Seek, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-/// Bumped whenever the encoding changes. A version reads every format it
-/// was released to accept, and refuses the rest before anything is lost.
+/// Bumped whenever the Core's encoding changes. A version reads every format
+/// it was released to accept, and refuses the rest before anything is lost.
 pub const VERSION: u32 = 1;
 const TAG: u8 = b'H';
+
+/// Hands this process over to `exe`, running as `role` (`core` or
+/// `keeper`), with `state` and the descriptors in `inherited`. Returns only
+/// if the Handoff did not happen, with the reason; the running version then
+/// simply carries on, exactly as it was.
+pub fn hand_over(runtime: &Runtime, exe: &Path, role: &str, var: &str, state: &[u8], inherited: &[RawFd]) -> String {
+    let mut file = match state_file(runtime, state) {
+        Ok(file) => file,
+        Err(e) => return format!("could not write the handoff state: {e}"),
+    };
+    if let Err(reason) = check_next_version(exe, role, &file) {
+        return reason;
+    }
+    // The check read the file through a duplicate, which shares its offset.
+    if let Err(e) = file.rewind() {
+        return format!("could not rewind the handoff state: {e}");
+    }
+    let fds: Vec<RawFd> = inherited.iter().copied().chain([file.as_raw_fd()]).collect();
+    for &fd in &fds {
+        let _ = sys::set_cloexec(fd, false);
+    }
+    let error = exec_as(exe, role, var, file.as_raw_fd());
+    for &fd in &fds {
+        let _ = sys::set_cloexec(fd, true);
+    }
+    format!("could not start the new version: {error}")
+}
+
+/// Asks `exe` whether it could take `state` over as `role`, committing to
+/// nothing.
+pub fn check(runtime: &Runtime, exe: &Path, role: &str, state: &[u8]) -> Result<(), String> {
+    let file = state_file(runtime, state).map_err(|e| format!("could not write the handoff state: {e}"))?;
+    check_next_version(exe, role, &file)
+}
+
+/// `moonship <role> --check-handoff`: run by the version being handed to,
+/// before the running version commits. Reads the state from standard input
+/// and succeeds only if this version can take it over.
+pub fn check_stdin(decode: impl Fn(&[u8]) -> Result<(), String>) -> Result<(), String> {
+    let mut bytes = Vec::new();
+    std::io::stdin().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    decode(&bytes)
+}
+
+/// Reads the state the previous version handed down through `fd`.
+pub fn read_state(fd: RawFd) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::from(sys::adopt(fd)?).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub fn parse_fd(value: &str) -> io::Result<RawFd> {
+    value.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("not a descriptor: {value}")))
+}
+
+/// Writes the state to a file nobody else can open: it is unlinked as soon
+/// as it exists, and lives on only through its descriptor.
+fn state_file(runtime: &Runtime, state: &[u8]) -> io::Result<File> {
+    let path = runtime.dir.join(format!("handoff-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut file = File::options().read(true).write(true).create_new(true).open(&path)?;
+    std::fs::remove_file(&path)?;
+    file.write_all(state)?;
+    file.rewind()?;
+    Ok(file)
+}
+
+/// Once exec succeeds there is nothing to fall back to, so this is the last
+/// moment a Handoff can still be refused safely.
+fn check_next_version(exe: &Path, role: &str, state: &File) -> Result<(), String> {
+    let stdin = state.try_clone().map_err(|e| e.to_string())?;
+    let mut child = Command::new(exe)
+        .args([role, "--check-handoff"])
+        .stdin(stdin)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run the new version: {e}"))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => {
+                let mut why = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    let _ = stderr.read_to_string(&mut why);
+                }
+                return Err(format!("the new version refused the handoff: {}", why.trim()));
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("the new version did not answer in time".into());
+            }
+        }
+    }
+}
+
+/// Executes `exe role` in this process, with the environment it has now
+/// plus where to find the state.
+fn exec_as(exe: &Path, role: &str, var: &str, state: RawFd) -> io::Error {
+    let nul = |_| io::Error::new(io::ErrorKind::InvalidInput, "a NUL byte in the command");
+    let path = match CString::new(exe.as_os_str().as_bytes()).map_err(nul) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
+    let role = match CString::new(role).map_err(nul) {
+        Ok(role) => role,
+        Err(e) => return e,
+    };
+    let mut envp: Vec<CString> = std::env::vars_os()
+        .filter(|(key, _)| key != var)
+        .filter_map(|(key, value)| {
+            let mut entry = key.into_vec();
+            entry.push(b'=');
+            entry.extend_from_slice(value.as_bytes());
+            CString::new(entry).ok()
+        })
+        .collect();
+    envp.push(CString::new(format!("{var}={state}")).expect("no NUL in a variable name and a number"));
+    sys::exec(&path.clone(), &[path, role], &envp)
+}
+
+/// The message inside `bytes` if they are exactly one frame, whatever its
+/// size: a state read from a file is not a peer's frame, and MAX_FRAME does
+/// not concern it.
+pub fn whole_frame(bytes: &[u8]) -> Option<&[u8]> {
+    let (len, message) = bytes.split_first_chunk::<4>()?;
+    (u32::from_le_bytes(*len) as usize == message.len()).then_some(message)
+}
 
 #[derive(Debug)]
 pub struct State {
@@ -20,8 +166,9 @@ pub struct State {
     pub keeper: RawFd,
     pub keeper_inbox: Vec<u8>,
     pub keeper_outbox: Vec<u8>,
-    /// The client that asked for the Handoff: the new version answers it.
-    pub requester: RawFd,
+    /// The client that asked for the Handoff, unless it has gone: the new
+    /// version answers it.
+    pub requester: Option<RawFd>,
     pub terminals: Vec<TerminalState>,
     pub clients: Vec<ClientState>,
 }
@@ -58,7 +205,7 @@ impl State {
         let mut w = Writer::default();
         w.tag(TAG).u32(VERSION).u32(self.next_id).u32(self.listener as u32);
         w.u32(self.keeper as u32).bytes(&self.keeper_inbox).bytes(&self.keeper_outbox);
-        w.u32(self.requester as u32).u32(self.terminals.len() as u32);
+        w.u32(self.requester.map_or(u32::MAX, |fd| fd as u32)).u32(self.terminals.len() as u32);
         for t in &self.terminals {
             w.u32(t.id).u32(t.pid as u32).u32(u32::from(t.cols) << 16 | u32::from(t.rows));
             w.u32(t.exit_status.is_some() as u32 | (t.paused as u32) << 1 | (t.ended as u32) << 2);
@@ -81,12 +228,8 @@ impl State {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let mut buf = bytes.to_vec();
-        let message = match wire::take_frame(&mut buf) {
-            Ok(Some(message)) if buf.is_empty() => message,
-            _ => return Err("the handoff state is not one whole frame".into()),
-        };
-        let mut r = Reader(&message);
+        let message = whole_frame(bytes).ok_or("the handoff state is not one whole frame")?;
+        let mut r = Reader(message);
         if r.u8() != Some(TAG) {
             return Err("this is not a handoff state".into());
         }
@@ -101,7 +244,10 @@ impl State {
     fn fields(r: &mut Reader) -> Option<Self> {
         let (next_id, listener) = (r.u32()?, r.u32()? as RawFd);
         let (keeper, keeper_inbox, keeper_outbox) = (r.u32()? as RawFd, r.bytes()?.to_vec(), r.bytes()?.to_vec());
-        let requester = r.u32()? as RawFd;
+        let requester = match r.u32()? {
+            u32::MAX => None,
+            fd => Some(fd as RawFd),
+        };
         let mut terminals = Vec::new();
         for _ in 0..r.u32()? {
             let (id, pid, size) = (r.u32()?, r.u32()? as i32, r.u32()?);
@@ -137,13 +283,4 @@ impl State {
         }
         Some(State { next_id, listener, keeper, keeper_inbox, keeper_outbox, requester, terminals, clients })
     }
-}
-
-/// `moonship core --check-handoff`: run by the version being handed to,
-/// before the running version commits. Reads the state from standard input
-/// and succeeds only if this version can take it over.
-pub fn check() -> Result<(), String> {
-    let mut bytes = Vec::new();
-    std::io::stdin().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    State::decode(&bytes).map(drop)
 }

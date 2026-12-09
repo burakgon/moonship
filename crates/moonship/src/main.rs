@@ -31,7 +31,8 @@ fn main() -> ExitCode {
         ["shutdown"] => shutdown(),
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
         ["core"] => core::run().map_err(|e| format!("core: {e}")),
-        ["core", "--check-handoff"] => handoff::check(),
+        ["core", "--check-handoff"] => handoff::check_stdin(|bytes| handoff::State::decode(bytes).map(drop)),
+        ["keeper", "--check-handoff"] => keeper::check(),
         _ => Err(USAGE.trim().to_owned()),
     };
     match result {

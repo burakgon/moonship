@@ -17,6 +17,9 @@ pub enum ToKeeper {
     Resume { id: u32 },
     /// Hang up every Terminal and leave.
     Shutdown,
+    /// Hand over to the binary now installed. The Core has checked that it
+    /// can follow, and does once the Keeper has.
+    Handoff,
 }
 
 /// A Terminal as the Keeper holds it, sent to every Core that starts.
@@ -46,6 +49,10 @@ pub enum ToCore {
     /// No process holds the Terminal open any more.
     Ended { id: u32 },
     Exited { id: u32, status: i32 },
+    /// The Keeper runs the new version now: the Core's turn.
+    HandedOff,
+    /// The Keeper did not hand over, for this reason, and runs on as it was.
+    HandoffFailed { reason: String },
 }
 
 impl ToKeeper {
@@ -60,6 +67,7 @@ impl ToKeeper {
             ToKeeper::Pause { id } => w.tag(4).u32(*id),
             ToKeeper::Resume { id } => w.tag(5).u32(*id),
             ToKeeper::Shutdown => w.tag(6),
+            ToKeeper::Handoff => w.tag(7),
         };
         w.finish()
     }
@@ -77,6 +85,7 @@ impl ToKeeper {
             4 => ToKeeper::Pause { id: r.u32()? },
             5 => ToKeeper::Resume { id: r.u32()? },
             6 => ToKeeper::Shutdown,
+            7 => ToKeeper::Handoff,
             _ => return None,
         };
         r.end(m)
@@ -102,6 +111,8 @@ impl ToCore {
             ToCore::Output { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
             ToCore::Ended { id } => w.tag(5).u32(*id),
             ToCore::Exited { id, status } => w.tag(6).u32(*id).u32(*status as u32),
+            ToCore::HandedOff => w.tag(7),
+            ToCore::HandoffFailed { reason } => w.tag(8).str(reason),
         };
         w.finish()
     }
@@ -127,6 +138,8 @@ impl ToCore {
             4 => ToCore::Output { id: r.u32()?, bytes: r.bytes()?.to_vec() },
             5 => ToCore::Ended { id: r.u32()? },
             6 => ToCore::Exited { id: r.u32()?, status: r.u32()? as i32 },
+            7 => ToCore::HandedOff,
+            8 => ToCore::HandoffFailed { reason: r.str()? },
             _ => return None,
         };
         r.end(m)

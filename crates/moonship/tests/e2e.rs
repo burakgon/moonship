@@ -220,8 +220,9 @@ fn a_handoff_whose_exec_fails_leaves_the_running_core_serving_and_leaking_nothin
     let id = ms.open(&["cat"]);
     let core = ms.core_pid();
 
-    // This version accepts the state, then vanishes before it can run.
-    ms.install(b"#!/bin/sh\nrm -f \"$0\"\nexit 0\n");
+    // This version accepts both states, then vanishes before it can run:
+    // the Keeper, which goes first, finds nothing to execute.
+    ms.install(b"#!/bin/sh\n[ \"$1\" = keeper ] && rm -f \"$0\"\nexit 0\n");
     let failed = ms.build_command(&["handoff"]).output().unwrap();
     let why = String::from_utf8_lossy(&failed.stderr);
     assert!(!failed.status.success(), "the Handoff went ahead");
@@ -325,3 +326,32 @@ fn programs_that_exit_leave_no_zombies_behind() {
         .collect();
     assert!(zombies.is_empty(), "the Keeper never collected: {zombies:?}");
 }
+
+#[test]
+fn after_a_handoff_no_process_runs_the_old_version() {
+    use std::os::unix::fs::MetadataExt;
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+
+    let installed = std::fs::metadata(ms.dir.join("moonship")).unwrap().ino();
+    for process in ["keeper", "core"] {
+        let pid = std::fs::read_to_string(ms.dir.join(format!("run/{process}.pid"))).unwrap();
+        assert_eq!(executable_inode(pid.trim()), installed, "the {process} still runs the old version");
+    }
+    ms.ok(&["write", &id, "after\r"]);
+    ms.wait_for_screen(&id, |rows| rows.starts_with(&["after", "after"]));
+}
+
+/// The inode of the binary a process is running, as the kernel sees it: an
+/// update renames a new file over the old path, so the old binary lives on
+/// under its own inode for as long as a process runs it.
+fn executable_inode(pid: &str) -> u64 {
+    let out = Command::new("/usr/sbin/lsof").args(["-a", "-p", pid, "-d", "txt", "-F", "i"]).output().unwrap();
+    let listing = String::from_utf8(out.stdout).unwrap();
+    // The program's own text comes first, before dyld and the libraries.
+    let inode = listing.lines().find_map(|line| line.strip_prefix('i')?.parse().ok());
+    inode.unwrap_or_else(|| panic!("lsof shows no text for process {pid}:\n{listing}"))
+}
+

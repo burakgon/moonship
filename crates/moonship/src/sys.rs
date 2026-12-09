@@ -160,15 +160,16 @@ pub fn collect(pid: Pid) -> Option<c_int> {
     }
 }
 
-/// Closes every descriptor above 2 this process inherited. A daemon must not
-/// hold its parent's files for the rest of its life (a pipe kept open never
-/// reaches end of file), nor pass them on to every program it starts.
-/// Call it first, before anything in this process opens a file.
-pub fn close_inherited() -> io::Result<()> {
+/// Closes every descriptor above 2 this process inherited, but those in
+/// `keep`. A daemon must not hold its parent's files for the rest of its
+/// life (a pipe kept open never reaches end of file), nor pass them on to
+/// every program it starts. Call it first, before anything in this process
+/// opens a file.
+pub fn close_inherited(keep: &[RawFd]) -> io::Result<()> {
     let fds: Vec<RawFd> = std::fs::read_dir("/dev/fd")?
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
         .collect();
-    for fd in fds.into_iter().filter(|&fd| fd > 2) {
+    for fd in fds.into_iter().filter(|fd| *fd > 2 && !keep.contains(fd)) {
         // SAFETY: nothing in this process refers to these descriptors: they
         // were open before it started. The directory read above has closed
         // its own descriptor already, so closing that number is a no-op.
@@ -179,12 +180,30 @@ pub fn close_inherited() -> io::Result<()> {
 
 /// Takes ownership of a file descriptor this process inherited across a
 /// Handoff, after making sure it is open.
+///
+/// It is marked close-on-exec again at once, so that no program started from
+/// now on inherits it.
 pub fn adopt(fd: RawFd) -> io::Result<OwnedFd> {
     // SAFETY: F_GETFD takes no pointer; it fails with EBADF if `fd` is closed.
     check(unsafe { fcntl(fd, F_GETFD) })?;
+    set_cloexec(fd, true)?;
     // SAFETY: the previous version of this very process handed `fd` down
     // through exec and no longer exists, so nothing else owns it.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Replaces this process with `path`, keeping its pid, its children and
+/// every descriptor not marked close-on-exec. Returns only if that failed,
+/// with the reason, and then nothing has changed: unlike std's
+/// `CommandExt::exec`, which first resets SIGPIPE to its default, after
+/// which a daemon dies the next time it writes to a peer that has gone.
+pub fn exec(path: &CStr, argv: &[CString], envp: &[CString]) -> io::Error {
+    let argv: Vec<*const c_char> = argv.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect();
+    let envp: Vec<*const c_char> = envp.iter().map(|e| e.as_ptr()).chain([std::ptr::null()]).collect();
+    // SAFETY: every pointer is to a NUL-terminated string, both arrays end
+    // with NULL, and all of it outlives the call.
+    unsafe { execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr()) };
+    io::Error::last_os_error()
 }
 
 /// Starts a new session, so the process is no longer tied to the terminal of
