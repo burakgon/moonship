@@ -748,3 +748,50 @@ fn a_program_starts_with_the_environment_of_the_command_that_opened_it() {
     // TERM replaces the client's.
     ms.wait_for_screen(&id, |rows| rows.contains(&"[from the client] [xterm-256color] []"));
 }
+
+/// Reads one frame of the Core's protocol: its tag and the rest.
+fn read_frame(stream: &mut std::os::unix::net::UnixStream) -> (u8, Vec<u8>) {
+    use std::io::Read as _;
+    let mut len = [0; 4];
+    stream.read_exact(&mut len).unwrap();
+    let mut frame = vec![0; u32::from_le_bytes(len) as usize];
+    stream.read_exact(&mut frame).unwrap();
+    (frame[0], frame[1..].to_vec())
+}
+
+#[test]
+fn a_viewer_that_stops_reading_never_stops_the_program_and_catches_up_later() {
+    use std::io::Write as _;
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; seq -f %.0f 1 300000; echo finished; read y"]);
+    // An attach client that asks and then reads nothing: its frame by hand.
+    let mut viewer = std::os::unix::net::UnixStream::connect(ms.dir.join("run").join("core.sock")).unwrap();
+    let mut attach = 5u32.to_le_bytes().to_vec();
+    attach.push(9);
+    attach.extend(id.parse::<u32>().unwrap().to_le_bytes());
+    viewer.write_all(&attach).unwrap();
+    let (tag, _) = read_frame(&mut viewer);
+    assert_eq!(tag, 8, "Attached");
+    // Megabytes of output, far more than the viewer's socket holds.
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"finished"));
+    // Reading at last, the viewer is brought to the screen as it is now:
+    // a fresh start, then the screen.
+    viewer.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut since_restart: Option<Vec<u8>> = None;
+    loop {
+        let (tag, body) = read_frame(&mut viewer);
+        match tag {
+            8 => since_restart = Some(Vec::new()),
+            6 => {
+                if let Some(output) = since_restart.as_mut() {
+                    output.extend_from_slice(&body[4..]);
+                    if output.windows(8).any(|w| w == b"finished") {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

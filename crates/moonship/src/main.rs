@@ -138,10 +138,10 @@ fn watch(id: &str) -> Result<(), String> {
                     return Ok(()); // whoever read our output has gone
                 }
             }
-            Some(Reply::Resized { .. }) => {}
             Some(Reply::Done) => return Ok(()),
             Some(Reply::Failed { reason }) => return Err(reason),
-            other => return Err(format!("unexpected reply: {other:?}")),
+            // A connection outlives Handoffs: a newer Core may say more.
+            _ => {}
         }
     }
 }

@@ -26,6 +26,14 @@ const ROWS: u16 = 24;
 const PAUSE_ABOVE: usize = 1 << 20;
 const RESUME_BELOW: usize = 256 << 10;
 
+/// A viewer owed more than this is sent nothing more until it has caught
+/// up; then it is sent the screen afresh. Whoever only looks never makes a
+/// program wait.
+const VIEWER_BEHIND: usize = 1 << 20;
+
+/// The largest piece of a screen sent in one frame.
+const SCREEN_PIECE: usize = 1 << 20;
+
 /// How much output a Terminal receives between checkpoints. A Core that
 /// dies replays at most about this much per Terminal.
 const CHECKPOINT_EVERY: u64 = 1 << 20;
@@ -59,6 +67,10 @@ struct Terminal {
     watchers: Vec<RawFd>,
     /// Clients waiting for the program to exit.
     waiters: Vec<RawFd>,
+    /// Attach clients: shown the screen, then its output.
+    viewers: Vec<RawFd>,
+    /// Viewers that fell behind: sent nothing until they catch up.
+    stale: Vec<RawFd>,
     /// The Keeper was asked to stop reading it until its watchers catch up.
     paused: bool,
     /// No process holds it open any more.
@@ -255,6 +267,7 @@ impl Core {
             let reply = match request {
                 Some(Request::Handoff) => self.begin_handoff(fd),
                 Some(Request::Wait { id }) => self.wait(fd, id),
+                Some(Request::Attach { id }) => self.attach(fd, id),
                 Some(request) => Some(self.respond(fd, request)),
                 None => Some(Reply::Failed { reason: "malformed request".into() }),
             };
@@ -279,19 +292,6 @@ impl Core {
                 self.to_keeper(&ToKeeper::Input { id, bytes });
                 Reply::Done
             }
-            Request::Attach { id } => match self.terminals.get_mut(&id) {
-                Some(t) => {
-                    let attached = Reply::Attached { cols: t.cols, rows: t.rows, screen: t.screen.snapshot() };
-                    if t.ended {
-                        self.send(client, &attached);
-                        Reply::Done
-                    } else {
-                        t.watchers.push(client);
-                        attached
-                    }
-                }
-                None => Reply::Failed { reason: format!("no terminal {id}") },
-            },
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
                 ids.sort_unstable();
@@ -313,10 +313,10 @@ impl Core {
                     (t.cols, t.rows) = t.screen.size();
                     t.checkpointed = t.received;
                     let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, t.screen.snapshot());
-                    let watchers = t.watchers.clone();
+                    let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
                     self.to_keeper(&ToKeeper::Resize { id, cols, rows, upto, screen });
                     // In the same place among the output as on this screen.
-                    for fd in watchers {
+                    for fd in viewers {
                         self.send(fd, &Reply::Resized { cols, rows });
                     }
                     Reply::Done
@@ -327,7 +327,7 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
-            Request::Handoff | Request::Wait { .. } => unreachable!("answered by serve_inbox"),
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } => unreachable!("answered by serve_inbox"),
         }
     }
 
@@ -359,8 +359,12 @@ impl Core {
                 if left {
                     let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
                 }
+                let drained = client.outbox.is_empty();
                 if client.outbox.len() < RESUME_BELOW {
                     self.resume_drained();
+                }
+                if drained {
+                    self.catch_up(fd);
                 }
             }
             Err(_) => self.drop_client(fd),
@@ -378,8 +382,49 @@ impl Core {
         for t in self.terminals.values_mut() {
             t.watchers.retain(|&w| w != fd);
             t.waiters.retain(|&w| w != fd);
+            t.viewers.retain(|&w| w != fd);
+            t.stale.retain(|&w| w != fd);
         }
         self.resume_drained();
+    }
+
+    /// Starts showing a Terminal to a viewer: its screen now, then its
+    /// output as it comes.
+    fn attach(&mut self, client: RawFd, id: u32) -> Option<Reply> {
+        let Some(t) = self.terminals.get_mut(&id) else {
+            return Some(Reply::Failed { reason: format!("no terminal {id}") });
+        };
+        let ended = t.ended;
+        if !ended {
+            t.viewers.push(client);
+        }
+        self.send_screen(client, id);
+        ended.then_some(Reply::Done)
+    }
+
+    /// Sends a viewer the Terminal's screen as it is now: a fresh start,
+    /// then the screen in pieces that each fit a frame.
+    fn send_screen(&mut self, client: RawFd, id: u32) {
+        let Some(t) = self.terminals.get(&id) else { return };
+        let (cols, rows, screen) = (t.cols, t.rows, t.screen.snapshot());
+        let Some(peer) = self.clients.get_mut(&client) else { return };
+        peer.outbox.extend_from_slice(&Reply::Attached { cols, rows, len: screen.len() as u64 }.encode());
+        for piece in screen.chunks(SCREEN_PIECE) {
+            peer.outbox.extend_from_slice(&Reply::Output { bytes: piece.to_vec() }.encode());
+        }
+        self.flush(client);
+    }
+
+    /// A client has been sent everything it was owed: every screen it fell
+    /// behind on starts over.
+    fn catch_up(&mut self, fd: RawFd) {
+        let behind: Vec<u32> = self.terminals.iter().filter(|(_, t)| t.stale.contains(&fd)).map(|(&id, _)| id).collect();
+        for id in behind {
+            if let Some(t) = self.terminals.get_mut(&id) {
+                t.stale.retain(|&w| w != fd);
+            }
+            self.send_screen(fd, id);
+        }
     }
 
     fn owed(&self, fd: RawFd) -> usize {
@@ -484,13 +529,18 @@ impl Core {
             ToKeeper::Checkpoint { id, upto: t.received, screen: t.screen.snapshot() }
         });
         let watchers = t.watchers.clone();
-        if !watchers.is_empty() {
+        let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
+        if !viewers.is_empty() || !watchers.is_empty() {
             let frame = Reply::Output { bytes }.encode();
-            for &fd in &watchers {
+            for &fd in viewers.iter().chain(&watchers) {
                 if let Some(client) = self.clients.get_mut(&fd) {
                     client.outbox.extend_from_slice(&frame);
                 }
                 self.flush(fd);
+            }
+            let fallen: Vec<RawFd> = viewers.into_iter().filter(|&fd| self.owed(fd) > VIEWER_BEHIND).collect();
+            if let Some(t) = self.terminals.get_mut(&id) {
+                t.stale.extend(fallen);
             }
             let behind = watchers.iter().any(|&w| self.owed(w) > PAUSE_ABOVE);
             if let Some(t) = self.terminals.get_mut(&id).filter(|t| behind && !t.paused) {
@@ -511,7 +561,15 @@ impl Core {
         if t.exit_status.is_some() {
             t.screen.program_exited();
         }
+        let (viewers, stale) = (std::mem::take(&mut t.viewers), std::mem::take(&mut t.stale));
         for fd in std::mem::take(&mut t.watchers) {
+            self.send(fd, &Reply::Done);
+        }
+        for fd in viewers {
+            // One that fell behind still sees how the screen ended.
+            if stale.contains(&fd) {
+                self.send_screen(fd, id);
+            }
             self.send(fd, &Reply::Done);
         }
     }
@@ -543,6 +601,8 @@ impl Core {
                 checkpointed: 0,
                 exit_status: None,
                 watchers: Vec::new(),
+                viewers: Vec::new(),
+                stale: Vec::new(),
                 waiters: Vec::new(),
                 paused: false,
                 ended: false,
@@ -614,6 +674,8 @@ impl Core {
                     ended: t.ended,
                     watchers: t.watchers.clone(),
                     waiters: t.waiters.clone(),
+                    viewers: t.viewers.clone(),
+                    stale: t.stale.clone(),
                     received: t.received,
                     checkpointed: t.checkpointed,
                     screen: t.screen.snapshot(),
@@ -651,6 +713,8 @@ impl Core {
                 exit_status: t.exit_status,
                 watchers: t.watchers,
                 waiters: t.waiters,
+                viewers: t.viewers,
+                stale: t.stale,
                 paused: t.paused,
                 ended: t.ended,
             };
@@ -711,6 +775,8 @@ fn rebuild(held: Held) -> Terminal {
         checkpointed: held.upto,
         exit_status: held.exit_status,
         watchers: Vec::new(),
+        viewers: Vec::new(),
+        stale: Vec::new(),
         waiters: Vec::new(),
         paused: false,
         ended: held.ended,

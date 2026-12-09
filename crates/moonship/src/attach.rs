@@ -27,18 +27,12 @@ pub fn run(id: u32) -> Result<(), String> {
     let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
     wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
     let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
-    let mut screen = match Reply::decode(&first) {
-        Some(Reply::Attached { cols, rows, screen: bytes }) => {
-            let mut screen = vt::Screen::new(cols, rows);
-            screen.feed(&bytes);
-            screen
-        }
+    let (screen, owed) = match Reply::decode(&first) {
+        Some(Reply::Attached { cols, rows, len }) => (vt::Screen::new(cols, rows), len),
         Some(Reply::Done) => return Ok(()),
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    // Answers to the program's queries come from the Core, never from here.
-    screen.take_events();
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
     let raw = sys::RawMode::enter(0).map_err(|e| format!("this is not a terminal: {e}"))?;
     let mut session = Session {
@@ -47,6 +41,7 @@ pub fn run(id: u32) -> Result<(), String> {
         inbox: Vec::new(),
         writer,
         screen,
+        owed,
         painter: vt::Painter::default(),
         out: io::stdout().lock(),
         dirty: true,
@@ -71,6 +66,9 @@ struct Session {
     /// Requests: what is typed, and resizes.
     writer: UnixStream,
     screen: vt::Screen,
+    /// Bytes of the screen the Core is still sending: nothing is painted
+    /// until they have all come.
+    owed: u64,
     painter: vt::Painter,
     out: io::StdoutLock<'static>,
     dirty: bool,
@@ -126,7 +124,7 @@ impl Session {
             (false, _) => None,
         };
         let waiting = self.synchronized.is_some_and(|since| since.elapsed() < SYNC_TIMEOUT);
-        if self.dirty && !waiting && self.painted.elapsed() >= FRAME {
+        if self.dirty && self.owed == 0 && !waiting && self.painted.elapsed() >= FRAME {
             let frame = self.painter.paint(&self.screen);
             self.out.write_all(&frame)?;
             self.out.flush()?;
@@ -173,9 +171,18 @@ impl Session {
             match Reply::decode(&frame) {
                 Some(Reply::Output { bytes }) => {
                     self.screen.feed(&bytes);
+                    // Answers to the program's queries come from the Core,
+                    // never from here.
                     self.screen.take_events();
+                    self.owed = self.owed.saturating_sub(bytes.len() as u64);
                 }
                 Some(Reply::Resized { cols, rows }) => self.screen.resize(cols, rows),
+                // The Core starts over, as when this fell behind.
+                Some(Reply::Attached { cols, rows, len }) => {
+                    self.screen = vt::Screen::new(cols, rows);
+                    self.owed = len;
+                    self.painter.forget_rows();
+                }
                 Some(Reply::Done) => return Ok(false),
                 _ => {}
             }

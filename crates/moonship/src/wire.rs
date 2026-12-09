@@ -48,9 +48,9 @@ pub enum Reply {
     /// The program has exited; `status` is its wait status, as `waitpid`
     /// reports it.
     Exited { status: i32 },
-    /// The screen an Attach starts from: bytes that bring a new screen of
-    /// this size to it.
-    Attached { cols: u16, rows: u16, screen: Vec<u8> },
+    /// An Attach starts, or starts over: a new screen of this size, brought
+    /// to the Terminal's by the `len` bytes of the `Output` that follow.
+    Attached { cols: u16, rows: u16, len: u64 },
     /// The Terminal was resized, at this point of its output.
     Resized { cols: u16, rows: u16 },
     /// Every Agent, by Terminal id.
@@ -122,7 +122,7 @@ impl Reply {
             Reply::Watching => w.tag(5),
             Reply::Output { bytes } => w.tag(6).bytes(bytes),
             Reply::Exited { status } => w.tag(7).u32(*status as u32),
-            Reply::Attached { cols, rows, screen } => w.tag(8).u32(u32::from(*cols) << 16 | u32::from(*rows)).bytes(screen),
+            Reply::Attached { cols, rows, len } => w.tag(8).u32(u32::from(*cols) << 16 | u32::from(*rows)).u64(*len),
             Reply::Resized { cols, rows } => w.tag(9).u32(u32::from(*cols) << 16 | u32::from(*rows)),
             Reply::Agents { agents } => {
                 w.tag(10).u32(agents.len() as u32);
@@ -147,7 +147,7 @@ impl Reply {
             7 => Reply::Exited { status: r.u32()? as i32 },
             8 => {
                 let size = r.u32()?;
-                Reply::Attached { cols: (size >> 16) as u16, rows: size as u16, screen: r.bytes()?.to_vec() }
+                Reply::Attached { cols: (size >> 16) as u16, rows: size as u16, len: r.u64()? }
             }
             9 => {
                 let size = r.u32()?;

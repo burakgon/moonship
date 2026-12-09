@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -185,6 +185,9 @@ pub struct TerminalState {
     pub watchers: Vec<RawFd>,
     /// Clients waiting for the program to exit.
     pub waiters: Vec<RawFd>,
+    /// Attach clients, and those of them sent nothing until they catch up.
+    pub viewers: Vec<RawFd>,
+    pub stale: Vec<RawFd>,
     /// Bytes of output received so far, and how many the Keeper's
     /// checkpoint covers.
     pub received: u64,
@@ -214,9 +217,11 @@ impl State {
             for &fd in &t.watchers {
                 w.u32(fd as u32);
             }
-            w.u32(t.waiters.len() as u32);
-            for &fd in &t.waiters {
-                w.u32(fd as u32);
+            for fds in [&t.waiters, &t.viewers, &t.stale] {
+                w.u32(fds.len() as u32);
+                for &fd in fds {
+                    w.u32(fd as u32);
+                }
             }
             w.u64(t.received).u64(t.checkpointed).bytes(&t.screen);
         }
@@ -233,15 +238,15 @@ impl State {
         if r.u8() != Some(TAG) {
             return Err("this is not a handoff state".into());
         }
-        match r.u32() {
-            Some(VERSION) => {}
-            Some(v) => return Err(format!("handoff state version {v} is not supported (this version reads {VERSION})")),
+        let version = match r.u32() {
+            Some(v @ (1 | VERSION)) => v,
+            Some(v) => return Err(format!("handoff state version {v} is not supported (this version reads 1 to {VERSION})")),
             None => return Err("the handoff state is truncated".into()),
-        }
-        Self::fields(&mut r).and_then(|state| r.end(state)).ok_or_else(|| "the handoff state is malformed".into())
+        };
+        Self::fields(&mut r, version).and_then(|state| r.end(state)).ok_or_else(|| "the handoff state is malformed".into())
     }
 
-    fn fields(r: &mut Reader) -> Option<Self> {
+    fn fields(r: &mut Reader, version: u32) -> Option<Self> {
         let (next_id, listener) = (r.u32()?, r.u32()? as RawFd);
         let (keeper, keeper_inbox, keeper_outbox) = (r.u32()? as RawFd, r.bytes()?.to_vec(), r.bytes()?.to_vec());
         let requester = match r.u32()? {
@@ -256,10 +261,10 @@ impl State {
             for _ in 0..r.u32()? {
                 watchers.push(r.u32()? as RawFd);
             }
-            let mut waiters = Vec::new();
-            for _ in 0..r.u32()? {
-                waiters.push(r.u32()? as RawFd);
-            }
+            let mut fds = || -> Option<Vec<RawFd>> { (0..r.u32()?).map(|_| r.u32().map(|fd| fd as RawFd)).collect() };
+            let waiters = fds()?;
+            // Version 1 kept viewers among the watchers.
+            let (viewers, stale) = if version >= 2 { (fds()?, fds()?) } else { (Vec::new(), Vec::new()) };
             let (received, checkpointed, screen) = (r.u64()?, r.u64()?, r.bytes()?.to_vec());
             terminals.push(TerminalState {
                 id,
@@ -271,6 +276,8 @@ impl State {
                 ended: flags & 4 != 0,
                 watchers,
                 waiters,
+                viewers,
+                stale,
                 received,
                 checkpointed,
                 screen,

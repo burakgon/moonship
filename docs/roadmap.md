@@ -29,9 +29,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   through a 250-line answer the Core and the Keeper handed off to a new
   binary in 0.2 s; claude, the same process throughout, finished its
   answer, and the attached view matched claude's screen exactly. Note:
-  this claude draws without line feeds and scrolls its conversation
-  itself, so its conversation never enters a terminal's history, in
-  Moonship as in any terminal.
+  this claude ran in its fullscreen mode (the owner's Claude Code setting
+  `tui` is `fullscreen`), which draws without line feeds and scrolls the
+  conversation itself, so its conversation never entered the terminal's
+  history; in its default mode it would have.
 - **Status from OSC 7501**: Moonship answers the protocol's question, so
   Claude Code reports its Status itself; records follow revision 0.4 in
   full and survive crashes and Handoffs; a program's exit or a new prompt

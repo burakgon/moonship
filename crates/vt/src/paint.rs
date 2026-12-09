@@ -27,12 +27,14 @@ impl Painter {
         let modes = screen.modes();
         let mut out = b"\x1b[?2026h\x1b[?25l\x1b[0m".to_vec();
         let mut style = Style::DEFAULT;
-        let last = self.last.take().filter(|frame| frame.size == (cols, rows));
-        let (old_rows, old_modes) = match last {
-            Some(frame) => (frame.rows, frame.modes),
-            None => {
+        let last = self.last.take();
+        // The other terminal keeps its modes whatever its rows show.
+        let old_modes = last.as_ref().map_or(NEW, |frame| frame.modes);
+        let old_rows = match last {
+            Some(frame) if frame.size == (cols, rows) => frame.rows,
+            _ => {
                 out.extend_from_slice(b"\x1b[H\x1b[2J");
-                (vec![vec![Cell::BLANK; usize::from(cols)]; usize::from(rows)], NEW)
+                vec![vec![Cell::BLANK; usize::from(cols)]; usize::from(rows)]
             }
         };
         let mut new_rows = Vec::with_capacity(usize::from(rows));
@@ -66,6 +68,14 @@ impl Painter {
         out.extend_from_slice(b"\x1b[?2026l");
         self.last = Some(Frame { size: (cols, rows), rows: new_rows, modes });
         out
+    }
+
+    /// Makes the next frame draw every row, as when what the other
+    /// terminal shows is unknown; its modes are still known.
+    pub fn forget_rows(&mut self) {
+        if let Some(frame) = &mut self.last {
+            frame.size = (0, 0);
+        }
     }
 
     /// Bytes that put back every mode painting changed on the other
