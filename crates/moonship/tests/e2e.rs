@@ -48,7 +48,12 @@ impl Moonship {
     /// Starts `moonship watch <id>` and returns once it is watching. Its
     /// output is left unread until the caller reads it.
     fn watch(&self, id: &str) -> Child {
-        let mut watcher = self.command(&["watch", id]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        self.watch_to(id, Stdio::piped())
+    }
+
+    /// Like `watch`, with the watcher's output going to `stdout`.
+    fn watch_to(&self, id: &str, stdout: impl Into<Stdio>) -> Child {
+        let mut watcher = self.command(&["watch", id]).stdout(stdout).stderr(Stdio::piped()).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(watcher.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
         assert!(line.contains("watching"), "the watcher said: {line}");
@@ -454,4 +459,34 @@ fn a_core_crash_brings_back_many_full_terminals() {
     for id in &ids {
         ms.wait_for_screen(id, |rows| rows.contains(&last.as_str()));
     }
+}
+
+#[test]
+fn no_output_in_flight_between_the_processes_is_lost_across_a_handoff() {
+    const N: u32 = 2_000_000;
+    let ms = Moonship::new();
+    // Whole numbers throughout: BSD seq writes a million as 1e+06.
+    let id = ms.open(&["sh", "-c", &format!("read go; seq -f %.0f 1 {N}")]);
+    // A watcher that never falls behind, so that nothing pauses the counter
+    // and output is on its way from the Keeper to the Core at the Handoff.
+    let watched = ms.dir.join("watched");
+    let mut watcher = ms.watch_to(&id, std::fs::File::create(&watched).unwrap());
+    ms.ok(&["write", &id, "\r"]);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    let screen = ms.ok(&["read", &id]);
+    let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).last().unwrap_or(0);
+    assert!(shown < N, "the counter had already finished before the Handoff:\n{screen}");
+
+    assert!(watcher.wait().unwrap().success());
+    let out = std::fs::read_to_string(&watched).unwrap();
+    // The tty's own doubled CRs aside (see the test above).
+    let numbers: Vec<u32> = out
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.is_empty())
+        .map(|l| l.parse().unwrap_or_else(|_| panic!("not a number: {l:?} {:?}", l.as_bytes())))
+        .collect();
+    assert_eq!(numbers.len(), N as usize, "every line arrives exactly once");
+    assert!(numbers.iter().copied().eq(1..=N), "and in order");
 }
