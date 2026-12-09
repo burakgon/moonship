@@ -58,8 +58,10 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 4. Done: wide characters and grapheme clusters in the engine; in the
    renderer, clusters shaped by CoreText, emoji fitted to their cells,
    bounded glyph atlases, and box drawing drawn by Moonship.
-5. Then the window: NSApplication, NSWindow, a CAMetalLayer, frames paced
-   by the display, keys to bytes (legacy and kitty encodings), IME.
+5. The window. Done: NSApplication, NSWindow, a CAMetalLayer, frames
+   drawn only when the screen changes, at the display's pace; the window
+   fits its Terminal to itself; tests drive a window never shown. Next:
+   keys to bytes (legacy and kitty encodings), IME.
 6. Measured: binary size, time to first frame, frame time, key latency.
 
 ## Next

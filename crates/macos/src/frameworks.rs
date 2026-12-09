@@ -83,6 +83,7 @@ framework! {
     }
     const {
         kCFBooleanTrue: CFTypeRef;
+        kCFRunLoopCommonModes: CFTypeRef;
     }
 }
 

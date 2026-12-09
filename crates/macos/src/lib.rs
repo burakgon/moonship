@@ -7,7 +7,9 @@
 //! checked against the runtime by the tests (`tests/signatures.rs`); the C
 //! functions are copied from the SDK's headers.
 
+pub mod appkit;
 pub mod cf;
+mod dispatch;
 mod dl;
 pub mod font;
 pub mod frameworks;
@@ -19,5 +21,5 @@ pub use frameworks::os;
 
 /// Every Objective-C method this crate sends, for the tests to check.
 pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
-    [cf::SIGNATURES, metal::SIGNATURES].into_iter().flatten()
+    [cf::SIGNATURES, metal::SIGNATURES, appkit::SIGNATURES, appkit::CALLBACKS].into_iter().flatten()
 }

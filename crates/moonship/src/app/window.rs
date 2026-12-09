@@ -1,0 +1,311 @@
+//! The App's window onto a Terminal: its screen kept in step with the Core
+//! by a thread of its own, drawn when it changes at the display's pace,
+//! and what is typed sent to its program.
+//!
+//! With `--control`, the App never shows its window and can never become
+//! active, so it never takes focus: it obeys lines on standard input
+//! instead, for tests, and answers each on standard output.
+
+use std::collections::VecDeque;
+use std::io::{self, BufRead, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use macos::appkit::{App, Event, Handler, Policy, View, Waker, Window};
+use macos::font::Font;
+use macos::metal::Target;
+
+use super::glyphs::Glyphs;
+use super::renderer::{self, Renderer};
+use super::theme::Theme;
+use super::{FONT_SIZE, SCALE};
+use crate::cli;
+use crate::wire::{self, Reply, Request};
+
+/// How long a program drawing a synchronized frame keeps the screen as it
+/// was before it is drawn anyway.
+const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
+
+/// What the thread that reads the screen's changes shares with the main
+/// thread.
+struct Live {
+    screen: vt::Screen,
+    /// Bytes of the screen the Core is still sending: nothing is drawn
+    /// until they have all come.
+    owed: u64,
+    /// The screen changed since it was last drawn.
+    changed: bool,
+    /// The Terminal is gone.
+    done: bool,
+    /// Control lines not yet obeyed.
+    controls: VecDeque<String>,
+}
+
+type Shared = Arc<Mutex<Live>>;
+
+fn lock(live: &Shared) -> std::sync::MutexGuard<'_, Live> {
+    live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Shows Terminal `id` in a window until it is closed, or the Terminal is
+/// gone.
+pub fn run(id: u32, control: bool) -> Result<(), String> {
+    let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
+    let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
+    let (cols, rows, owed) = match Reply::decode(&first) {
+        Some(Reply::Attached { cols, rows, len }) => (cols, rows, len),
+        Some(Reply::Failed { reason }) => return Err(reason),
+        other => return Err(format!("unexpected reply: {other:?}")),
+    };
+    let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    let live = Arc::new(Mutex::new(Live { screen: vt::Screen::new(cols, rows), owed, changed: true, done: false, controls: VecDeque::new() }));
+    let app = App::new(if control { Policy::Prohibited } else { Policy::Regular })?;
+    let renderer = Renderer::new()?;
+    let device = renderer.device().clone();
+    let glyphs = Glyphs::new(Font::monospaced(FONT_SIZE)?, SCALE);
+    let size = (f64::from(cols) * glyphs.cell.0 as f64 / SCALE, f64::from(rows) * glyphs.cell.1 as f64 / SCALE);
+    let (requests, queue) = mpsc::channel();
+    let viewer = Viewer {
+        id,
+        live: live.clone(),
+        requests,
+        renderer,
+        glyphs,
+        theme: Theme::named("dark").ok_or("no dark theme")?,
+        app,
+        control,
+        capture: None,
+        synchronized: None,
+        marked: String::new(),
+    };
+    let window = Window::new("Moonship", size, &device, control, Box::new(viewer))?;
+    let waker = window.view().waker();
+    let reader = (live.clone(), waker.clone());
+    std::thread::spawn(move || read(stream, &reader.0, &reader.1));
+    std::thread::spawn(move || write(writer, &queue));
+    if control {
+        std::thread::spawn(move || controls(&live, &waker));
+    } else {
+        window.show();
+    }
+    app.run();
+    drop(window);
+    Ok(())
+}
+
+/// Takes in the screen's changes until the Terminal is gone.
+fn read(mut stream: UnixStream, live: &Shared, waker: &Waker) {
+    let mut inbox = Vec::new();
+    let mut buf = vec![0; 64 * 1024];
+    while let Ok(n @ 1..) = stream.read(&mut buf) {
+        inbox.extend_from_slice(&buf[..n]);
+        let mut live = lock(live);
+        loop {
+            let frame = match wire::take_frame(&mut inbox, wire::MAX_FRAME) {
+                Ok(Some(frame)) => frame,
+                Ok(None) => break,
+                Err(()) => {
+                    live.done = true;
+                    break;
+                }
+            };
+            match Reply::decode(&frame) {
+                Some(Reply::Output { bytes }) => {
+                    live.screen.feed(&bytes);
+                    // Answers to the program's queries come from the Core,
+                    // never from here.
+                    live.screen.take_events();
+                    live.owed = live.owed.saturating_sub(bytes.len() as u64);
+                }
+                // The Core starts over: after a resize, or when this fell
+                // behind.
+                Some(Reply::Attached { cols, rows, len }) => {
+                    live.screen = vt::Screen::new(cols, rows);
+                    live.owed = len;
+                }
+                Some(Reply::Done) => live.done = true,
+                _ => {}
+            }
+            live.changed = true;
+        }
+        let done = live.done;
+        drop(live);
+        waker.wake();
+        if done {
+            return;
+        }
+    }
+    lock(live).done = true;
+    waker.wake();
+}
+
+/// Sends requests to the Core in order, each after the last is answered.
+fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Request>) {
+    for request in queue {
+        if wire::send(&mut stream, &request.encode()).is_err() || wire::receive(&mut stream, wire::MAX_FRAME).is_err() {
+            return;
+        }
+    }
+}
+
+/// Passes on the control lines of standard input; its end means quit.
+fn controls(live: &Shared, waker: &Waker) {
+    for line in io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        lock(live).controls.push_back(line);
+        waker.wake();
+    }
+    lock(live).controls.push_back("quit".into());
+    waker.wake();
+}
+
+struct Viewer {
+    id: u32,
+    live: Shared,
+    requests: mpsc::Sender<Request>,
+    renderer: Renderer,
+    glyphs: Glyphs,
+    theme: Theme,
+    app: App,
+    control: bool,
+    /// Where to write the next frame drawn, for the control channel.
+    capture: Option<PathBuf>,
+    /// When the program began the synchronized frame it is drawing.
+    synchronized: Option<Instant>,
+    /// Text an input method is composing.
+    marked: String,
+}
+
+impl Handler for Viewer {
+    fn event(&mut self, view: View, event: Event) {
+        match event {
+            Event::Wake => self.woken(view),
+            Event::Frame => self.draw(view),
+            Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
+            Event::Key(_) => {}
+            Event::Text(text) => self.send(text.into_bytes()),
+            Event::Marked { text, .. } => {
+                self.marked = text;
+                view.request_frame();
+            }
+            Event::Close => self.app.terminate(),
+        }
+    }
+}
+
+impl Viewer {
+    fn woken(&mut self, view: View) {
+        let (changed, done, controls) = {
+            let mut live = lock(&self.live);
+            (live.changed && live.owed == 0, live.done, std::mem::take(&mut live.controls))
+        };
+        for line in controls {
+            self.obey(view, &line);
+        }
+        if changed {
+            view.request_frame();
+        }
+        if done && !self.control {
+            self.app.terminate();
+        }
+    }
+
+    fn draw(&mut self, view: View) {
+        let mut live = lock(&self.live);
+        if live.owed > 0 {
+            // The reader wakes this once the rest has come.
+            return;
+        }
+        let synchronized = live.screen.modes().synchronized;
+        self.synchronized = match (synchronized, self.synchronized) {
+            (true, None) => Some(Instant::now()),
+            (true, since) => since,
+            (false, _) => None,
+        };
+        if self.synchronized.is_some_and(|since| since.elapsed() < SYNC_TIMEOUT) {
+            view.request_frame();
+            return;
+        }
+        let Some(drawable) = view.next_drawable() else {
+            view.request_frame();
+            return;
+        };
+        let (width, height, _) = view.size();
+        let views = [renderer::View { screen: &live.screen, x: 0, y: 0, cursor: true }];
+        let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &views) {
+            Ok(frame) => frame,
+            Err(reason) => {
+                eprintln!("moonship: cannot draw: {reason}");
+                return;
+            }
+        };
+        live.changed = false;
+        drop(live);
+        let copy = self.capture.is_some().then(|| drawable.copy(frame));
+        drawable.present(frame);
+        frame.commit();
+        let captured = match (self.capture.take(), copy) {
+            (Some(path), Some(copy)) => {
+                frame.wait();
+                Some(copy.and_then(|(copy, width, height)| macos::png::write(&path, width, height, &copy.read())))
+            }
+            _ => None,
+        };
+        if let Some(result) = captured {
+            reply(result);
+        }
+    }
+
+    fn resized(&mut self, view: View, width: usize, height: usize, scale: f64) {
+        if scale != self.glyphs.scale
+            && let Ok(font) = Font::monospaced(FONT_SIZE)
+        {
+            self.glyphs = Glyphs::new(font, scale);
+        }
+        let (cols, rows) = ((width / self.glyphs.cell.0).max(1) as u16, (height / self.glyphs.cell.1).max(1) as u16);
+        if (cols, rows) != lock(&self.live).screen.size() {
+            let _ = self.requests.send(Request::Resize { id: self.id, cols, rows });
+        }
+        view.request_frame();
+    }
+
+    fn send(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            let _ = self.requests.send(Request::Write { id: self.id, bytes });
+        }
+    }
+
+    /// Obeys a line of the control channel.
+    fn obey(&mut self, view: View, line: &str) {
+        let words: Vec<&str> = line.split(' ').collect();
+        match words.as_slice() {
+            // Answered once the frame is drawn.
+            ["frame", path] => {
+                self.capture = Some(PathBuf::from(path));
+                view.request_frame();
+            }
+            ["resize", width, height] => match (width.parse(), height.parse()) {
+                (Ok(width), Ok(height)) => {
+                    view.set_size(width, height);
+                    reply(Ok(()));
+                }
+                _ => reply(Err(format!("not a size: {width} {height}"))),
+            },
+            ["quit"] => self.app.terminate(),
+            _ => reply(Err(format!("unknown control: {line}"))),
+        }
+    }
+}
+
+/// Answers a control line.
+fn reply(result: Result<(), String>) {
+    let mut out = io::stdout().lock();
+    let _ = match result {
+        Ok(()) => writeln!(out, "ok"),
+        Err(reason) => writeln!(out, "error {reason}"),
+    };
+    let _ = out.flush();
+}

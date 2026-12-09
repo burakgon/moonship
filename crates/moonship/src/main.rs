@@ -33,6 +33,8 @@ fn main() -> ExitCode {
         ["status"] => status(),
         ["render", id, path] => render(id, path, "dark"),
         ["render", id, path, "--theme", theme] => render(id, path, theme),
+        ["app", id] => app_window(id, false),
+        ["app", id, "--control"] => app_window(id, true),
         ["attach", id] => match id.parse() {
             Ok(id) => attach::run(id),
             Err(_) => Err(format!("not a terminal id: {id}")),
@@ -159,6 +161,11 @@ fn watch(id: &str) -> Result<(), String> {
 }
 
 /// Draws a Terminal's screen into a PNG, as the App shows it.
+fn app_window(id: &str, control: bool) -> Result<(), String> {
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    app::window::run(id, control)
+}
+
 fn render(id: &str, path: &str, theme: &str) -> Result<(), String> {
     let theme = app::theme::Theme::named(theme).ok_or_else(|| format!("no theme {theme}: light, dark or oled"))?;
     let screen = screen_of(id)?;

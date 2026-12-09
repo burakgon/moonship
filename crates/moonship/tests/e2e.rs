@@ -139,6 +139,44 @@ impl Moonship {
     }
 }
 
+/// The App, showing a Terminal in a window it never shows, obeying the
+/// lines it is given: it never takes focus.
+struct AppWindow {
+    child: Child,
+    replies: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl AppWindow {
+    fn open(ms: &Moonship, id: &str) -> AppWindow {
+        let mut child = ms.command(&["app", id, "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+        AppWindow { child, replies }
+    }
+
+    /// Gives the App a line, and returns its answer.
+    fn ask(&mut self, line: &str) -> String {
+        use std::io::{BufRead, Write};
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+        let mut reply = String::new();
+        self.replies.read_line(&mut reply).unwrap();
+        reply.trim_end().to_owned()
+    }
+
+    /// What the window shows, as its pixels.
+    fn frame(&mut self, ms: &Moonship) -> (usize, usize, Vec<u8>) {
+        let png = ms.dir.join("window.png");
+        assert_eq!(self.ask(&format!("frame {}", png.display())), "ok");
+        macos::png::read(&png).unwrap()
+    }
+}
+
+impl Drop for AppWindow {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
 impl Drop for Moonship {
     fn drop(&mut self) {
         // End this Moonship through its own command, then make sure its
@@ -1061,6 +1099,40 @@ fn render_lets_a_symbol_wider_than_its_cell_use_a_blank_after_it() {
     for col in [5, 7] {
         assert!(!picture.ink(col, 0, 1, background).is_empty() && picture.ink(col + 1, 0, 1, background).is_empty(), "text keeps to its cell, so a word's letters keep one size");
     }
+}
+
+#[test]
+fn the_app_shows_a_terminal_as_render_draws_it() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[38;2;250;160;20mhello \\342\\224\\200\\342\\224\\200 ok'; read y"]);
+    ms.ok(&["resize", &id, "20", "3"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0].ends_with("ok"));
+    let rendered = Picture::render(&ms, &id, 20, 3);
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, height, pixels) = app.frame(&ms);
+    // A window is a whole number of points, so it may be a pixel taller
+    // than the cells: the rest is the screen's background.
+    assert_eq!(width, rendered.width, "as wide as the Terminal's cells");
+    let cells = rendered.rgba.len();
+    assert!(height * width * 4 >= cells && height - cells / width / 4 <= 1, "{height} pixels tall");
+    assert!(pixels[..cells] == rendered.rgba[..], "the window shows the screen exactly as render draws it");
+    let background = rendered.pixel((width - 1, 0));
+    assert!(pixels[cells..].chunks(4).all(|p| p == background), "and the rest is its background");
+}
+
+#[test]
+fn the_app_fits_its_terminal_to_its_window() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "trap 'stty size' WINCH; while :; do sleep 0.05; done"]);
+    ms.ok(&["resize", &id, "20", "3"]);
+    let (cw, ch) = Picture::render(&ms, &id, 20, 3).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    // Thirty cells across and four down, at two pixels to a point.
+    assert_eq!(app.ask(&format!("resize {} {}", 30 * cw / 2, 4 * ch / 2)), "ok");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.trim() == "4 30"));
+    let (width, height, _) = app.frame(&ms);
+    assert_eq!((width, height), (30 * cw, 4 * ch), "and draws the window whole");
 }
 
 #[test]

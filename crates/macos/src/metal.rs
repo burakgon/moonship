@@ -52,6 +52,14 @@ unsafe impl Encode for MTLRegion {
     const ENCODING: &'static str = "{MTLRegion={MTLOrigin=QQQ}{MTLSize=QQQ}}";
 }
 // SAFETY: as above.
+unsafe impl Encode for MTLOrigin {
+    const ENCODING: &'static str = "{MTLOrigin=QQQ}";
+}
+// SAFETY: as above.
+unsafe impl Encode for MTLSize {
+    const ENCODING: &'static str = "{MTLSize=QQQ}";
+}
+// SAFETY: as above.
 unsafe impl Encode for MTLClearColor {
     const ENCODING: &'static str = "{MTLClearColor=dddd}";
 }
@@ -109,6 +117,9 @@ methods! {
     fn commit() = Protocol c"MTLCommandBuffer" c"commit";
     fn wait_until_completed() = Protocol c"MTLCommandBuffer" c"waitUntilCompleted";
     fn present_drawable(drawable: Id) = Protocol c"MTLCommandBuffer" c"presentDrawable:";
+    fn blit_encoder() -> Id = Protocol c"MTLCommandBuffer" c"blitCommandEncoder";
+    fn command_device() -> Id = Protocol c"MTLCommandBuffer" c"device";
+    fn copy_texture_to_buffer(texture: Id, slice: usize, level: usize, origin: MTLOrigin, size: MTLSize, buffer: Id, offset: usize, bytes_per_row: usize, bytes_per_image: usize) = Protocol c"MTLBlitCommandEncoder" c"copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:";
     fn render_pass_descriptor() -> Id = Class c"MTLRenderPassDescriptor" c"renderPassDescriptor";
     fn pass_color_attachments() -> Id = Cluster c"MTLRenderPassDescriptor" c"colorAttachments";
     fn pass_color_attachment(index: usize) -> Id = Instance c"MTLRenderPassColorAttachmentDescriptorArray" c"objectAtIndexedSubscript:";
@@ -134,7 +145,7 @@ pub fn bytes_of(words: &[u32]) -> &[u8] {
 }
 
 /// The GPU, and the queue its work is sent through.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Device {
     device: Retained,
     queue: Retained,
@@ -186,6 +197,11 @@ pub enum Target<'a> {
 }
 
 impl Device {
+    /// The `id<MTLDevice>`, which a window's layer draws with.
+    pub fn id(&self) -> Id {
+        self.device.id()
+    }
+
     pub fn new() -> Result<Device, String> {
         let os = os()?;
         // SAFETY: the function returns a retained device, or nil.
@@ -372,6 +388,12 @@ impl Buffer {
         self.len == 0
     }
 
+    /// The buffer's bytes, once the GPU is done with it.
+    pub fn read(&self) -> Vec<u8> {
+        // SAFETY: shared memory of `len` bytes, which the GPU is done with.
+        unsafe { std::slice::from_raw_parts(contents(self.buffer.id()).cast::<u8>(), self.len) }.to_vec()
+    }
+
     /// Copies `bytes` to the start of the buffer.
     pub fn write(&mut self, bytes: &[u8]) {
         assert!(bytes.len() <= self.len, "within the buffer");
@@ -441,6 +463,36 @@ impl Encoder {
 }
 
 impl Frame {
+    /// Copies the pixels the frame draws into `texture`, a target four
+    /// bytes a pixel, into a buffer to be read once the frame is done.
+    ///
+    /// # Safety
+    /// `texture` must be a live `id<MTLTexture>` of `width` by `height`
+    /// pixels that the GPU may read, and the frame not yet committed.
+    pub unsafe fn copy(&self, texture: Id, width: usize, height: usize) -> Result<Buffer, String> {
+        let len = width * height * 4;
+        // SAFETY: a live command buffer's device; shared storage; a `new`
+        // method's result is owned.
+        let buffer = unsafe { Retained::take(new_buffer(command_device(self.commands.id()), len.max(16), STORAGE_SHARED)) }.ok_or("no buffer")?;
+        let buffer = Buffer { buffer, len: len.max(16) };
+        objc::autoreleasepool(|| {
+            // SAFETY: a command buffer not yet committed makes an
+            // autoreleased encoder, used and ended within the pool; the
+            // region lies within the texture and the buffer holds it.
+            unsafe {
+                let blit = blit_encoder(self.commands.id());
+                if blit.is_null() {
+                    return Err("no blit encoder".to_string());
+                }
+                let (origin, size) = (MTLOrigin { x: 0, y: 0, z: 0 }, MTLSize { width, height, depth: 1 });
+                copy_texture_to_buffer(blit, texture, 0, 0, origin, size, buffer.buffer.id(), 0, width * 4, width * height * 4);
+                end_encoding(blit);
+                Ok(())
+            }
+        })?;
+        Ok(buffer)
+    }
+
     /// Shows a window's drawable once the frame is drawn.
     ///
     /// # Safety

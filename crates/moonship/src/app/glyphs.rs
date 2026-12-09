@@ -100,7 +100,8 @@ impl Atlas {
 pub struct Glyphs {
     /// Regular, bold, italic, bold italic.
     faces: [Font; 4],
-    scale: f64,
+    /// Pixels to a point.
+    pub scale: f64,
     /// A cell's width and height, in pixels.
     pub cell: (usize, usize),
     /// The baseline, in pixels below a cell's top.

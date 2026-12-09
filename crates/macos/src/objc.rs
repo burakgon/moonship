@@ -47,6 +47,7 @@ unsafe extern "C" {
     fn objc_registerClassPair(class: Id);
     fn class_addMethod(class: Id, name: Sel, imp: *const c_void, types: *const c_char) -> bool;
     fn class_addIvar(class: Id, name: *const c_char, size: usize, alignment: u8, types: *const c_char) -> bool;
+    fn class_addProtocol(class: Id, protocol: *const c_void) -> bool;
     fn class_getInstanceVariable(class: Id, name: *const c_char) -> *const c_void;
     fn ivar_getOffset(ivar: *const c_void) -> isize;
     fn objc_autoreleasePoolPush() -> *mut c_void;
@@ -186,6 +187,10 @@ args!(A, B, C);
 args!(A, B, C, D);
 args!(A, B, C, D, E);
 args!(A, B, C, D, E, F);
+args!(A, B, C, D, E, F, G);
+args!(A, B, C, D, E, F, G, H);
+args!(A, B, C, D, E, F, G, H, I);
+args!(A, B, C, D, E, F, G, H, I, J);
 
 /// Where a method is declared.
 #[derive(Clone, Copy, Debug)]
@@ -512,6 +517,15 @@ impl ClassDecl {
         // SAFETY: the function's encoding describes its own types, and the
         // runtime copies the types.
         unsafe { class_addMethod(self.class, sel(name), imp.address(), types.as_ptr()) }
+    }
+
+    /// Declares that the class conforms to a protocol, as some frameworks
+    /// ask before they use an object; false if there is no such protocol.
+    pub fn protocol(&mut self, name: &CStr) -> bool {
+        // SAFETY: a NUL-terminated name.
+        let protocol = unsafe { objc_getProtocol(name.as_ptr()) };
+        // SAFETY: a class not yet registered, and a live protocol.
+        !protocol.is_null() && unsafe { class_addProtocol(self.class, protocol) }
     }
 
     /// Adds a pointer-sized instance variable, for the object's state.

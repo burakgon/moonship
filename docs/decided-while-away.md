@@ -115,6 +115,16 @@ say the word and it changes.
   narrowed only when it is wider than its cells, as a Devanagari conjunct
   or the Bismillah are. A cell's width, from the engine, is the only
   authority on its columns.
+- **The window draws only when its screen changes**, at the display's
+  pace: a display link wakes it at the next refresh and pauses once
+  nothing more has changed, so an idle window costs no CPU. A window not
+  on the screen draws at once, as no display paces it.
+- **Tests drive the App through a window it never shows.** With
+  `--control`, the App's activation policy is Prohibited, so it can never
+  become active or take focus, and its window is never put on the screen;
+  it obeys lines on standard input (copy the next frame to a PNG, resize,
+  press a key) and answers each. The frame it copies is the drawable the
+  window would show, so the tests see what a user would.
 - **A symbol wider than its cell may go on into a blank after it**, as
   kitty and Ghostty allow: a symbol is a character Unicode files as one
   (of mathematics, currency, a modifier or any other) or of private use,

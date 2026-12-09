@@ -5,6 +5,7 @@ pub mod glyphs;
 pub mod renderer;
 mod sprites;
 pub mod theme;
+pub mod window;
 
 use std::path::Path;
 
