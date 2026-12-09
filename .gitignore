@@ -1,0 +1,4 @@
+/target
+.DS_Store
+# Local research notes: they include observations of one developer's machine.
+/docs/research/
