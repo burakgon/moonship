@@ -191,6 +191,33 @@ say the word and it changes.
 - **`moonship render <id> <file.png>`** draws a Terminal as the App shows
   it, for tests, bug reports and screenshots.
 
+## Keys
+
+- **Keys are written as the kitty keyboard protocol's flags ask, or as
+  xterm writes them when no flag is set.** The tests are kitty's and
+  Ghostty's own assertions, generated from their sources
+  (docs/research/keyboard-encoding.md, 3.1 to 3.7); where the two
+  disagree, the rows of 3.8 decide:
+  - Escape under the flag for events alone is `CSI 27u`, as Ghostty
+    writes it, so that its release can be reported.
+  - F13 to F35 are kitty's `CSI 57376u` onward even with no flag set:
+    xterm's codes stop at F20 and collide with others.
+  - Control and Shift with a letter go out as `CSI u`: Control alone makes
+    the same control character of both cases.
+  - Every keypad key is its ordinary key when no flag is set, and the
+    keypad's application mode (DECKPAM) is not honoured: kitty ignores it
+    too, and a Mac keypad's keys are digits.
+  - The locks are reported with keys that type text only to a program
+    that asked for every key.
+- **What a key types is the App's to say, not the encoder's.** The App
+  sends no text for keys pressed with Control or Command; the encoder
+  sends text when there is some and the program did not ask for every key.
+- **A key of another layout with Control or Alt is the key in its place on
+  a US keyboard**, as kitty does: Control and С on a Russian keyboard
+  interrupts, as Control and C does.
+- **Command keys reach a program only when it asked for flags.** With none,
+  they are the App's shortcuts and send nothing.
+
 ## Agents
 
 - **A terminal keeps 64 status records**, the least the protocol allows,

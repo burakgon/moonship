@@ -10,7 +10,7 @@ mod unicode;
 mod unicode_data;
 
 pub use cell::{Attrs, Cell, Color, Style, Underline};
-pub use input::{Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
+pub use input::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
 pub use paint::Painter;
 pub use parser::STRING_MAX;
 pub use status::{Kind, RECORDS_MAX, Record, Status};

@@ -1,5 +1,5 @@
-//! What the user does, written as the bytes the program asked for: a
-//! paste, a change of focus, the mouse.
+//! What the user does, written as the bytes the program asked for: a key,
+//! a paste, a change of focus, the mouse.
 
 use crate::{Modes, MouseFormat, MouseTracking};
 
@@ -21,6 +21,13 @@ impl Modifiers {
 
     pub fn contains(self, other: Modifiers) -> bool {
         self.0 & other.0 == other.0
+    }
+}
+
+impl Modifiers {
+    /// Shift, Alt, Control and Command: the modifiers but for the locks.
+    fn held(self) -> u8 {
+        self.0 & !(Self::CAPS_LOCK.0 | Self::NUM_LOCK.0)
     }
 }
 
@@ -176,4 +183,351 @@ fn button_code(button: MouseButton) -> u32 {
 /// control.
 fn modifier_bits(m: Modifiers) -> u32 {
     u32::from(m.contains(Modifiers::SHIFT)) * 4 + u32::from(m.contains(Modifiers::ALT)) * 8 + u32::from(m.contains(Modifiers::CONTROL)) * 16
+}
+
+/// A key, as the kitty keyboard protocol names it: those a Mac keyboard has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    /// A key that types text, by what it types with no modifier on the
+    /// layout in use (a letter in lowercase).
+    Char(char),
+    Escape,
+    Enter,
+    Tab,
+    Backspace,
+    Insert,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    CapsLock,
+    /// Clear on a Mac keypad.
+    NumLock,
+    Menu,
+    /// F1 to F35.
+    F(u8),
+    Keypad(Keypad),
+    LeftShift,
+    LeftControl,
+    LeftAlt,
+    LeftSuper,
+    RightShift,
+    RightControl,
+    RightAlt,
+    RightSuper,
+}
+
+/// A key of the numeric keypad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keypad {
+    /// 0 to 9.
+    Digit(u8),
+    Decimal,
+    Divide,
+    Multiply,
+    Subtract,
+    Add,
+    Enter,
+    Equal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    Press,
+    Repeat,
+    Release,
+}
+
+/// A key pressed, held or let go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyEvent<'a> {
+    pub key: Key,
+    pub action: KeyAction,
+    /// The modifiers held once the event is over, a modifier key's own
+    /// included while it is down; but not those that went into typing the
+    /// text, as Option does when it composes a character.
+    pub modifiers: Modifiers,
+    /// What the key types with Shift, given when Shift is held.
+    pub shifted: Option<char>,
+    /// The key in the same place on a US keyboard.
+    pub base: Option<char>,
+    /// What the key types: nothing when it types nothing, as with Control
+    /// or Command held. A release keeps what its press had but the text.
+    pub text: &'a str,
+}
+
+/// How a key is written once it leaves the legacy encodings: `CSI number u`,
+/// `CSI number ~`, or `CSI 1 letter`.
+enum Form {
+    U(u32),
+    Tilde(u32),
+    Letter(u8),
+}
+
+impl Key {
+    /// Keys that only modify others, and the locks: sent only to a program
+    /// that asked for every key.
+    fn modifies(self) -> bool {
+        use Key::*;
+        matches!(self, CapsLock | NumLock | LeftShift | LeftControl | LeftAlt | LeftSuper | RightShift | RightControl | RightAlt | RightSuper)
+    }
+
+    /// The key a keypad key stands for when the program asked for nothing.
+    fn folded(self) -> Key {
+        match self {
+            Key::Keypad(Keypad::Digit(d)) => Key::Char(char::from(b'0' + d)),
+            Key::Keypad(Keypad::Decimal) => Key::Char('.'),
+            Key::Keypad(Keypad::Divide) => Key::Char('/'),
+            Key::Keypad(Keypad::Multiply) => Key::Char('*'),
+            Key::Keypad(Keypad::Subtract) => Key::Char('-'),
+            Key::Keypad(Keypad::Add) => Key::Char('+'),
+            Key::Keypad(Keypad::Enter) => Key::Enter,
+            Key::Keypad(Keypad::Equal) => Key::Char('='),
+            key => key,
+        }
+    }
+
+    fn form(self) -> Form {
+        use Form::*;
+        match self {
+            Key::Char(c) => U(u32::from(c)),
+            Key::Escape => U(27),
+            Key::Enter => U(13),
+            Key::Tab => U(9),
+            Key::Backspace => U(127),
+            Key::Insert => Tilde(2),
+            Key::Delete => Tilde(3),
+            Key::PageUp => Tilde(5),
+            Key::PageDown => Tilde(6),
+            Key::Up => Letter(b'A'),
+            Key::Down => Letter(b'B'),
+            Key::Right => Letter(b'C'),
+            Key::Left => Letter(b'D'),
+            Key::Home => Letter(b'H'),
+            Key::End => Letter(b'F'),
+            Key::CapsLock => U(57358),
+            Key::NumLock => U(57360),
+            Key::Menu => U(57363),
+            Key::F(1) => Letter(b'P'),
+            Key::F(2) => Letter(b'Q'),
+            // CSI R is the cursor position report's.
+            Key::F(3) => Tilde(13),
+            Key::F(4) => Letter(b'S'),
+            Key::F(n @ 5..=12) => Tilde([15, 17, 18, 19, 20, 21, 23, 24][usize::from(n - 5)]),
+            Key::F(n) => U(57376 + u32::from(n.saturating_sub(13))),
+            Key::Keypad(Keypad::Digit(d)) => U(57399 + u32::from(d)),
+            Key::Keypad(Keypad::Decimal) => U(57409),
+            Key::Keypad(Keypad::Divide) => U(57410),
+            Key::Keypad(Keypad::Multiply) => U(57411),
+            Key::Keypad(Keypad::Subtract) => U(57412),
+            Key::Keypad(Keypad::Add) => U(57413),
+            Key::Keypad(Keypad::Enter) => U(57414),
+            Key::Keypad(Keypad::Equal) => U(57415),
+            Key::LeftShift => U(57441),
+            Key::LeftControl => U(57442),
+            Key::LeftAlt => U(57443),
+            Key::LeftSuper => U(57444),
+            Key::RightShift => U(57447),
+            Key::RightControl => U(57448),
+            Key::RightAlt => U(57449),
+            Key::RightSuper => U(57450),
+        }
+    }
+}
+
+/// What Control makes of a key that types this, as the kitty protocol's
+/// table has it; keys not in the table are left as they are.
+fn control(c: char) -> char {
+    let code = match c {
+        ' ' | '2' | '@' => 0,
+        'a'..='z' => c as u8 - b'a' + 1,
+        '3' | '[' => 27,
+        '4' | '\\' => 28,
+        '5' | ']' => 29,
+        '6' | '^' | '~' => 30,
+        '7' | '/' | '_' => 31,
+        '8' | '?' => 127,
+        _ => return c,
+    };
+    char::from(code)
+}
+
+/// Whether the legacy encodings have room for this key with Alt or Control:
+/// space and the printable ASCII characters but the capital letters.
+fn legacy(c: char) -> bool {
+    c == ' ' || c.is_ascii_graphic() && !c.is_ascii_uppercase()
+}
+
+impl Modes {
+    /// The bytes a key sends: as the kitty keyboard protocol's flags ask,
+    /// or as xterm sends it when no flag is set.
+    pub fn key(&self, event: &KeyEvent) -> Vec<u8> {
+        let flags = self.keyboard;
+        let (disambiguate, events, alternates, all, embed) =
+            (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, flags & 16 != 0);
+        let release = event.action == KeyAction::Release;
+        if release && !events || event.key.modifies() && !all {
+            return Vec::new();
+        }
+        // Text that is a control character is the key's, not text.
+        let text = if release || event.text.starts_with(char::is_control) { "" } else { event.text };
+        if !all && !release && !text.is_empty() {
+            return text.as_bytes().to_vec();
+        }
+        let key = if disambiguate || all { event.key } else { event.key.folded() };
+        let held = event.modifiers.held();
+        let c0 = match key {
+            Key::Enter => Some(b'\r'),
+            Key::Tab => Some(b'\t'),
+            Key::Backspace => Some(0x7f),
+            _ => None,
+        };
+        // Enter, Tab and Backspace alone stay what they always were, so that
+        // `reset` can be typed after a program left a flag set; they are let
+        // go of silently.
+        if let Some(byte) = c0.filter(|_| !all) {
+            if release {
+                return Vec::new();
+            }
+            if held == 0 {
+                return vec![byte];
+            }
+        }
+        let action = match event.action {
+            KeyAction::Repeat if events => 2,
+            KeyAction::Release => 3,
+            _ => 1,
+        };
+        if let Key::Char(c) = key {
+            let shifted = event.shifted.filter(|&s| alternates && held & Modifiers::SHIFT.0 != 0 && s != c && s >= ' ');
+            let base = event.base.filter(|&b| alternates && b != c);
+            // A press with nothing more to report goes out as xterm sends it.
+            if !disambiguate && !all && action == 1 && shifted.is_none() && base.is_none() {
+                return legacy_text(c, event);
+            }
+            if held == 0 && action == 1 && shifted.is_none() && base.is_none() && !(all && embed && !text.is_empty()) {
+                return if all { format!("\x1b[{}u", u32::from(c)).into_bytes() } else { c.to_string().into_bytes() };
+            }
+            // Locks are reported with a key that types text only to a
+            // program that asked for every key.
+            let modifiers = if all { event.modifiers.0 } else { held };
+            return csi(Form::U(u32::from(c)), (shifted, base), modifiers, action, if all && embed { text } else { "" });
+        }
+        if !disambiguate && !events && !all {
+            return self.legacy_function(key, held);
+        }
+        csi(key.form(), (None, None), event.modifiers.0, action, if all && embed { text } else { "" })
+    }
+
+    /// A key that types nothing, as xterm writes it: modifiers as a
+    /// parameter, but Alt as a prefix to the keys that were control
+    /// characters already.
+    fn legacy_function(&self, key: Key, held: u8) -> Vec<u8> {
+        let alt = held & Modifiers::ALT.0 != 0;
+        let prefixed = |bytes: &[u8]| [if alt { &b"\x1b"[..] } else { b"" }, bytes].concat();
+        let (shift, ctrl) = (held & Modifiers::SHIFT.0 != 0, held & Modifiers::CONTROL.0 != 0);
+        if held & !(Modifiers::SHIFT.0 | Modifiers::ALT.0 | Modifiers::CONTROL.0) != 0 && matches!(key, Key::Enter | Key::Tab | Key::Backspace | Key::Escape) {
+            // Command keys are the App's.
+            return Vec::new();
+        }
+        match key {
+            Key::Enter => return prefixed(b"\r"),
+            Key::Escape => return prefixed(b"\x1b"),
+            Key::Backspace => return prefixed(if ctrl { b"\x08" } else { b"\x7f" }),
+            Key::Tab => return prefixed(if shift { b"\x1b[Z" } else { b"\t" }),
+            _ => {}
+        }
+        let m = held & (Modifiers::SHIFT.0 | Modifiers::ALT.0 | Modifiers::CONTROL.0 | Modifiers::SUPER.0);
+        match key.form() {
+            Form::Letter(letter) if m == 0 => {
+                let ss3 = matches!(key, Key::F(_)) || self.app_cursor_keys;
+                vec![0x1b, if ss3 { b'O' } else { b'[' }, letter]
+            }
+            Form::Letter(letter) => format!("\x1b[1;{}{}", m + 1, char::from(letter)).into_bytes(),
+            Form::Tilde(13) if m == 0 => b"\x1bOR".to_vec(),
+            Form::Tilde(n) if m == 0 => format!("\x1b[{n}~").into_bytes(),
+            Form::Tilde(n) => format!("\x1b[{n};{}~", m + 1).into_bytes(),
+            Form::U(57363) if m == 0 => b"\x1b[29~".to_vec(),
+            Form::U(57363) => format!("\x1b[29;{}~", m + 1).into_bytes(),
+            form => csi(form, (None, None), m, 1, ""),
+        }
+    }
+}
+
+/// A key that types text, with no flag set: Shift picks what it types, Alt
+/// is a prefix, Control the key's control character. Keys of other layouts
+/// are taken for the key in their place on a US keyboard, so that Control
+/// and C still interrupt on a Russian one. What the legacy encodings cannot
+/// say goes out as kitty writes it; Command keys are the App's.
+fn legacy_text(c: char, event: &KeyEvent) -> Vec<u8> {
+    let (shift, alt, ctrl) = (Modifiers::SHIFT.0, Modifiers::ALT.0, Modifiers::CONTROL.0);
+    let original = event.modifiers.held();
+    if original & !(shift | alt | ctrl) != 0 {
+        return Vec::new();
+    }
+    let as_kitty = || csi(Form::U(u32::from(c)), (None, None), original, 1, "");
+    let mut key = c;
+    if !legacy(c) && original & (alt | ctrl) != 0 {
+        match event.base.filter(|&b| legacy(b) && matches!(original, 2 | 4 | 6)) {
+            Some(base) => key = base,
+            None => return as_kitty(),
+        }
+    }
+    // Shift picks what the key types; but Control and a letter are kitty's
+    // to write, as Control alone makes the same of both cases.
+    let mut held = original;
+    if let Some(shifted) = event.shifted.filter(|_| held & shift != 0 && !(held & ctrl != 0 && key.is_ascii_lowercase())) {
+        (key, held) = (shifted, held & !shift);
+    }
+    let mut out = String::new();
+    match held {
+        0 => out.push(key),
+        2 => out.extend(['\x1b', key]),
+        4 => out.push(control(key)),
+        6 => out.extend(['\x1b', control(key)]),
+        _ => return as_kitty(),
+    }
+    out.into_bytes()
+}
+
+/// `CSI number[:shifted[:base]][;modifiers[:action]][;text]` and the form's
+/// final byte, leaving out what says nothing: the modifiers and the action
+/// when they are none and a press, and the 1 of a letter form with nothing
+/// after it.
+fn csi(form: Form, (shifted, base): (Option<char>, Option<char>), modifiers: u8, action: u8, text: &str) -> Vec<u8> {
+    let (number, last) = match form {
+        Form::U(n) => (n, 'u'),
+        Form::Tilde(n) => (n, '~'),
+        Form::Letter(letter) => (1, char::from(letter)),
+    };
+    let text: Vec<String> = text.chars().filter(|c| !c.is_control()).map(|c| u32::from(c).to_string()).collect();
+    let mut out = format!("\x1b[{number}");
+    match (shifted, base) {
+        (Some(s), Some(b)) => out.push_str(&format!(":{}:{}", u32::from(s), u32::from(b))),
+        (Some(s), None) => out.push_str(&format!(":{}", u32::from(s))),
+        (None, Some(b)) => out.push_str(&format!("::{}", u32::from(b))),
+        (None, None) => {}
+    }
+    if modifiers != 0 || action != 1 {
+        out.push_str(&format!(";{}", u32::from(modifiers) + 1));
+        if action != 1 {
+            out.push_str(&format!(":{action}"));
+        }
+    } else if !text.is_empty() {
+        out.push(';');
+    }
+    if !text.is_empty() {
+        out.push(';');
+        out.push_str(&text.join(":"));
+    }
+    if last != 'u' && last != '~' && out == "\x1b[1" {
+        out.truncate(2);
+    }
+    out.push(last);
+    out.into_bytes()
 }

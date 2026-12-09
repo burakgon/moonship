@@ -64,7 +64,9 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    being composed by an input method; the mouse, the wheel, pastes and
    focus for programs; selecting and copying; the history, scrolled back
    through by row number from the Core, as viewers are sent the screen
-   alone. Next: keys to bytes (legacy and kitty encodings).
+   alone; keys written as the program asked, in the legacy encodings or
+   the kitty keyboard protocol's, tested on kitty's and Ghostty's own
+   assertions. Next: keys from the window to the encoder.
 6. Measured: binary size, time to first frame, frame time, key latency.
 
 ## Next
