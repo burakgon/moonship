@@ -851,6 +851,20 @@ impl Waker {
             unsafe { crate::dispatch::main_async(context, woken) }
         }
     }
+
+    /// Wakes the view `delay` from now, woken in between or not.
+    pub fn wake_after(&self, delay: std::time::Duration) {
+        let context = Arc::into_raw(self.0.clone()).cast_mut().cast();
+        // SAFETY: the main queue lives forever; the context is a reference
+        // the function takes back.
+        unsafe { crate::dispatch::main_after(delay, context, woken_later) }
+    }
+}
+
+extern "C" fn woken_later(context: *mut c_void) {
+    // SAFETY: the reference `wake_after` gave.
+    let wake = unsafe { Arc::from_raw(context.cast_const().cast::<Wake>()) };
+    deliver(wake.view as Id, Event::Wake);
 }
 
 extern "C" fn woken(context: *mut c_void) {

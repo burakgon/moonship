@@ -106,10 +106,15 @@ pub enum Style {
     Message,
     /// The Main area's title.
     Heading,
+    /// The Attention strip's heading; an Agent it points to, and that
+    /// Agent's Status.
+    Caption,
+    Entry,
+    Note,
 }
 
 impl Style {
-    const ALL: [Style; 3] = [Style::Title, Style::Message, Style::Heading];
+    const ALL: [Style; 6] = [Style::Title, Style::Message, Style::Heading, Style::Caption, Style::Entry, Style::Note];
 
     /// Its size in points, and its weight.
     fn font(self) -> (f64, f64) {
@@ -117,6 +122,9 @@ impl Style {
             Style::Title => (13.0, 0.23),
             Style::Message => (12.0, 0.0),
             Style::Heading => (13.0, 0.3),
+            Style::Caption => (11.0, 0.3),
+            Style::Entry => (12.5, 0.0),
+            Style::Note => (11.5, 0.0),
         }
     }
 }

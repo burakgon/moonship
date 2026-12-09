@@ -3456,3 +3456,212 @@ fn text_drawn_before_the_glyphs_outgrow_their_atlas_still_shows_after() {
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains('\u{4e00}')));
     app.shows_as_rendered(&ms, &id, pane, cell);
 }
+
+#[test]
+fn agents_that_need_you_are_listed_in_the_attention_strip_until_you_look_at_them() {
+    let ms = Moonship::new();
+    let blocked = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=permission\033\\'; read x";
+    let done = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; read x";
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    let a = ms.open(&["sh", "-c", blocked]);
+    let b = ms.open(&["sh", "-c", done]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("row", &b).is_some());
+    assert!(!described.0.iter().any(|(kind, _, _)| kind == "strip"), "no Agent needs you yet: {:?}", described.0);
+    let first_row = described.find("row", &shell).unwrap();
+    // b comes to need you first, but the strip keeps the Sidebar's order.
+    ms.ok(&["write", &b, "\r"]);
+    ms.ok(&["write", &a, "\r"]);
+    let described = app.describe_until(|d| d.find("strip", &a).is_some() && d.find("strip", &b).is_some());
+    let (entry_a, entry_b) = (described.find("strip", &a).unwrap(), described.find("strip", &b).unwrap());
+    assert!(entry_a[1] < entry_b[1], "a above b: {:?}", described.0);
+    // The rows make room for it, below it.
+    let row = described.find("row", &shell).unwrap();
+    assert!(row[1] > entry_b[1] + entry_b[3], "the rows lie below the strip: {:?}", described.0);
+    assert!(row[1] > first_row[1]);
+    // A click on an entry looks at its Terminal, which leaves the strip.
+    app.click_at(described.center("strip", &a));
+    wait_for_layout(&ms, |l| l.contains(&format!("focus {a}\n")) && !l.contains(&format!("unseen {a}")));
+    let described = app.describe_until(|d| d.find("strip", &a).is_none());
+    assert!(described.find("strip", &b).is_some(), "b still needs you: {:?}", described.0);
+}
+
+#[test]
+fn what_you_look_at_does_not_wait_for_you() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; while read x; do printf '\033]7501;state=done\033\\'; read x; printf '\033]7501;state=working\033\\'; done";
+    let a = ms.open(&["sh", "-c", script]);
+    let b = ms.open(&["sh", "-c", script]);
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["focus", &a]);
+    let unseen = |ms: &Moonship| -> Vec<String> {
+        let layout = ms.ok(&["layout"]);
+        layout.lines().find_map(|line| line.strip_prefix("unseen ")).map(|ids| ids.split(' ').map(str::to_owned).collect()).unwrap_or_default()
+    };
+    let status = |id: &str, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ms.ok(&["status"]).contains(&format!("{id}\t{wanted}\t")) {
+            assert!(Instant::now() < deadline, "{id} never {wanted}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &b).is_some());
+    assert_eq!(app.ask("focus in"), "ok");
+    // a has the keys of the window at the front: done, it is seen.
+    ms.ok(&["write", &a, "\r"]);
+    status(&a, "done");
+    wait_for_layout(&ms, |_| !unseen(&ms).contains(&a));
+    app.settles();
+    assert!(app.describe().find("strip", &a).is_none());
+    // b is shown, but keys go to a: done, it waits.
+    ms.ok(&["write", &b, "\r"]);
+    app.describe_until(|d| d.find("strip", &b).is_some());
+    assert!(unseen(&ms).contains(&b));
+    // With the window at the back, nothing is looked at: a waits too,
+    // until the window comes to the front again.
+    assert_eq!(app.ask("focus out"), "ok");
+    ms.ok(&["write", &a, "\r"]);
+    status(&a, "working");
+    ms.ok(&["write", &a, "\r"]);
+    app.describe_until(|d| d.find("strip", &a).is_some());
+    assert_eq!(app.ask("focus in"), "ok");
+    app.describe_until(|d| d.find("strip", &a).is_none());
+    wait_for_layout(&ms, |_| !unseen(&ms).contains(&a));
+    assert!(unseen(&ms).contains(&b), "b, not looked at, still waits");
+}
+
+/// The Alerts an App in control mode would have sounded, a line each:
+/// `<sound> <id> ...`, the Terminals each was for; and when each sounded.
+fn alerts_and_times(app: &mut AppWindow) -> (Vec<String>, Vec<std::time::SystemTime>) {
+    let reply = app.ask("alerts");
+    let text = reply.strip_prefix("ok").unwrap_or_else(|| panic!("alerts: {reply}")).trim_start().replace("\\n", "\n");
+    text.lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (alert, when) = line.rsplit_once(" @").unwrap_or_else(|| panic!("no time in {line}"));
+            (alert.to_owned(), std::time::UNIX_EPOCH + Duration::from_millis(when.parse().unwrap()))
+        })
+        .unzip()
+}
+
+fn alerts(app: &mut AppWindow) -> Vec<String> {
+    alerts_and_times(app).0
+}
+
+fn alerts_until(app: &mut AppWindow, count: usize) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let heard = alerts(app);
+        if heard.len() >= count {
+            return heard;
+        }
+        assert!(Instant::now() < deadline, "only {heard:?} sounded, not {count}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_status(ms: &Moonship, id: &str, wanted: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["status"]).contains(&format!("{id}\t{wanted}\t")) {
+        assert!(Instant::now() < deadline, "{id} never {wanted}: {}", ms.ok(&["status"]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// An Agent that is working, then blocked at each line it reads, and
+/// working again at the next; or done.
+const BLOCKS: &str = r"printf '\033]7501;state=working:app=test-agent\033\\'; while read x; do printf '\033]7501;state=blocked:kind=permission\033\\'; read x; printf '\033]7501;state=working\033\\'; done";
+const DONES: &str = r"printf '\033]7501;state=working:app=test-agent\033\\'; while read x; do printf '\033]7501;state=done\033\\'; read x; printf '\033]7501;state=working\033\\'; done";
+
+#[test]
+fn an_alert_sounds_when_an_agent_comes_to_need_you_unless_you_see_it() {
+    let ms = Moonship::new();
+    // Blocked before the App opens: it waits for you, but nothing sounds.
+    let early = ms.open(&["sh", "-c", r"printf '\033]7501;state=blocked:kind=question:app=test-agent\033\\'; read x"]);
+    let [a, b, off]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", BLOCKS]));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["focus", &a]);
+    wait_for_status(&ms, &early, "blocked");
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("strip", &early).is_some() && d.find("pane", &b).is_some());
+    assert_eq!(app.ask("focus in"), "ok");
+    // Out of sight, an Agent that comes to need you sounds.
+    ms.ok(&["write", &off, "\r"]);
+    assert_eq!(alerts_until(&mut app, 1), [format!("blocked {off}")]);
+    // On screen with the window at the front, you see it: nothing sounds,
+    // though shown without keys, it waits for you in the strip.
+    ms.ok(&["write", &b, "\r"]);
+    ms.ok(&["write", &a, "\r"]);
+    app.describe_until(|d| d.find("strip", &b).is_some());
+    wait_for_status(&ms, &a, "blocked");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(alerts(&mut app).len(), 1, "{:?}", alerts(&mut app));
+    // With the window at the back, it sounds wherever it is.
+    assert_eq!(app.ask("focus out"), "ok");
+    ms.ok(&["write", &b, "\r"]);
+    wait_for_status(&ms, &b, "working");
+    ms.ok(&["write", &b, "\r"]);
+    assert_eq!(alerts_until(&mut app, 2)[1], format!("blocked {b}"));
+    // A Terminal opened after the App, its Agent needing you at once,
+    // sounds.
+    let late = ms.open(&["sh", "-c", r"printf '\033]7501;state=done:app=test-agent\033\\'; read x"]);
+    assert_eq!(alerts_until(&mut app, 3)[2], format!("done {late}"));
+}
+
+#[test]
+fn alerts_that_come_together_sound_once_as_the_most_urgent() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sh", "-c", DONES]);
+    let b = ms.open(&["sh", "-c", BLOCKS]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("row", &b).is_some());
+    for round in 1..=2 {
+        wait_for_status(&ms, &a, "working");
+        wait_for_status(&ms, &b, "working");
+        let written = std::time::SystemTime::now();
+        ms.ok(&["write", &a, "\r"]);
+        ms.ok(&["write", &b, "\r"]);
+        // Nothing asks the App anything meanwhile: it sounds of itself, as
+        // soon as it has waited for what comes with it.
+        std::thread::sleep(Duration::from_millis(700));
+        let (heard, times) = alerts_and_times(&mut app);
+        assert_eq!(heard, vec![format!("blocked {a} {b}"); round]);
+        let after = times[round - 1].duration_since(written).unwrap();
+        assert!(after >= Duration::from_millis(150) && after < Duration::from_millis(450), "sounded {after:?} after");
+        ms.ok(&["write", &a, "\r"]);
+        ms.ok(&["write", &b, "\r"]);
+    }
+}
+
+#[test]
+fn an_alert_sounds_once_across_a_handoff_and_a_core_crash() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sh", "-c", BLOCKS]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("row", &a).is_some());
+    wait_for_status(&ms, &a, "working");
+    let needs_you = |app: &mut AppWindow, count: usize| {
+        ms.ok(&["write", &a, "\r"]);
+        wait_for_status(&ms, &a, "working");
+        ms.ok(&["write", &a, "\r"]);
+        assert_eq!(alerts_until(app, count)[count - 1], format!("blocked {a}"));
+    };
+    ms.ok(&["write", &a, "\r"]);
+    assert_eq!(alerts_until(&mut app, 1), [format!("blocked {a}")]);
+    // The next Core tells the App all again: nothing sounds again, and the
+    // next time the Agent needs you, it sounds.
+    let core = ms.core_pid();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.core_pid(), core);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(alerts(&mut app).len(), 1, "{:?}", alerts(&mut app));
+    needs_you(&mut app, 2);
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    wait_for_status(&ms, &a, "blocked");
+    assert_ne!(ms.core_pid(), crashed);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(alerts(&mut app).len(), 2, "{:?}", alerts(&mut app));
+    needs_you(&mut app, 3);
+}

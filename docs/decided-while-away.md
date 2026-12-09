@@ -233,6 +233,25 @@ say the word and it changes.
   each frame.
 - **What is dragged beside a Pane is looked at**, as iTerm2 and VS Code
   do; reordering the Sidebar looks at nothing.
+- **The Attention strip** is a card at the top of the Sidebar, as in the
+  Quiet prototype: "N Agents need you", then an entry for each Agent, in
+  the Sidebar's order, with its Status's dot, its name and its Status in
+  its color. A click on an entry looks at its Terminal. The rows below
+  make room for it.
+- **What the user looks at, they have seen.** Looked at means: the window
+  is at the front and the Terminal has its keys. Such a Terminal never
+  waits in the strip, nor is tinted; the App tells the Core it is seen.
+  One shown without keys waits in the strip, silently. The prototype had
+  no window at the back: with it at the back, nothing is looked at, and
+  everything waits and sounds; coming back to the front, the Terminal
+  with keys is seen.
+- **When an Alert sounds.** When an Agent comes to need the user (the
+  Core counts each time), unless the user sees it: on screen with the
+  window at the front. What happened before the App opened sounds not;
+  a Terminal opened after it does. Alerts that come within 150 ms of the
+  first sound once, as the most urgent (blocked, then error, then done).
+  The App decides as the Core tells it, drawn or not; a Handoff or a
+  crash tells it all again, and nothing sounds twice.
 - **Atlases send the GPU only the rows glyphs were put in**: a new label
   sent the whole atlas, up to 16 MB at its largest; now it sends the rows
   it is drawn in, a few kilobytes. A texture made new (the atlas grew, or
@@ -244,7 +263,7 @@ say the word and it changes.
   App at rest is 46 MB; while drawing, 220 MB. So the cursor does not
   blink, and the breathing dot of a working Agent, when it comes, will be
   a Core Animation layer that the window server animates, the App drawing
-  nothing for it.
+  nothing for it (not measured yet: to be measured when it is built).
 - **The pointer shows what it is over**: a resize pointer over a divider
   (macOS 15's column and row resize pointers), and while one is dragged;
   a text pointer over a Terminal's text, unless its program takes the

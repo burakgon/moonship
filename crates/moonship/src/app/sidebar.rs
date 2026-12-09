@@ -10,7 +10,8 @@ use std::time::Instant;
 use macos::appkit::Waker;
 
 use super::glyphs::Style;
-use super::renderer::Mark;
+use super::alerts::Heard;
+use super::renderer::{Align, Mark};
 use super::theme::{Rgb, Rgba, Theme};
 use crate::cli;
 use crate::layout::{Node, Side, Sidebar};
@@ -140,6 +141,18 @@ mod size {
     pub const MESSAGE_BASE: f64 = 12.5;
     /// The rule after the pinned rows, with its margins above and below.
     pub const RULE: f64 = 13.0;
+    /// The Attention strip: its card's padding, corners and margin below
+    /// it; its heading's line and baseline; an entry's line, baseline and
+    /// margins, and the room kept for its Status.
+    pub const STRIP_PAD: f64 = 6.0;
+    pub const STRIP_RADIUS: f64 = 12.0;
+    pub const STRIP_GAP: f64 = 8.0;
+    pub const STRIP_HEAD: f64 = 20.0;
+    pub const STRIP_HEAD_BASE: f64 = 13.0;
+    pub const ENTRY: f64 = 26.0;
+    pub const ENTRY_BASE: f64 = 17.0;
+    pub const ENTRY_X: f64 = 6.0;
+    pub const ENTRY_STATUS: f64 = 52.0;
     /// A Split's rows, right of its bracket; the bracket's line; the room
     /// above and below the Split.
     pub const INDENT: f64 = 14.0;
@@ -260,6 +273,13 @@ pub struct Bar {
     told_focus: Option<u32>,
     /// The Terminal keys go to, the Core told it or not yet.
     focus: Option<u32>,
+    /// The Terminal the user looks at: the one keys go to, while the
+    /// window takes them.
+    looked: Option<u32>,
+    /// The Attention strip's card, and an entry for each Agent it points
+    /// to, if any needs the user.
+    strip: Option<Rect>,
+    entries: Vec<(u32, Rect)>,
     lines: Vec<Line>,
     /// What the Main area shows, and the dividers between them.
     shown: Vec<Shown>,
@@ -287,6 +307,9 @@ impl Bar {
             facts: HashMap::new(),
             told_focus: None,
             focus: None,
+            looked: None,
+            strip: None,
+            entries: Vec::new(),
             lines: Vec::new(),
             shown: Vec::new(),
             dividers: Vec::new(),
@@ -437,6 +460,48 @@ impl Bar {
         self.focus.filter(|&id| self.sidebar.rows.iter().any(|row| row.contains(id))).or(first.first().copied())
     }
 
+    /// Every Terminal in the Sidebar, in its order.
+    pub fn ids(&self) -> Vec<u32> {
+        let mut ids = Vec::new();
+        for row in &self.sidebar.rows {
+            row.terminals(&mut ids);
+        }
+        ids
+    }
+
+    /// What the Core told of each Terminal's Agent.
+    pub fn heard(&self) -> impl Iterator<Item = Heard<'_>> {
+        self.facts.values().map(|facts| Heard { id: facts.id, marks: facts.marks, status: &facts.status })
+    }
+
+    /// The user looks at Terminal `id`, or at none: whether that changes
+    /// what the Sidebar shows.
+    pub fn look(&mut self, id: Option<u32>) -> bool {
+        if self.looked == id {
+            return false;
+        }
+        self.looked = id;
+        let before = self.entries.len();
+        self.lay_out(self.size, self.scale);
+        before != self.entries.len() || id.is_some_and(|id| self.sidebar.unseen.contains(&id))
+    }
+
+    /// The Terminal the user looks at, if the Core still has it unseen: to
+    /// be told it is seen.
+    pub fn seen(&self) -> Option<u32> {
+        self.looked.filter(|id| self.sidebar.unseen.contains(id))
+    }
+
+    /// Whether an Agent waits for the user: unseen, and not looked at now.
+    fn needs(&self, id: u32) -> bool {
+        self.sidebar.unseen.contains(&id) && self.looked != Some(id)
+    }
+
+    /// The Agent whose entry in the Attention strip is at a pixel.
+    pub fn entry_at(&self, x: f64, y: f64) -> Option<u32> {
+        self.entries.iter().find(|(_, rect)| rect.contains(x, y)).map(|&(id, _)| id)
+    }
+
     /// Looks at a Terminal: the Main area shows its row, at once.
     pub fn look_at(&mut self, id: u32) {
         self.focus = Some(id);
@@ -482,6 +547,22 @@ impl Bar {
         let left = px(size::INSET + size::PAD);
         let width = px(size::WIDTH - 2.0 * size::PAD);
         let mut y = px(size::INSET + size::HEAD + size::TOP);
+        // The Attention strip, above the rows: the Agents that need the
+        // user, in the Sidebar's order.
+        let (mut strip, mut entries) = (None, Vec::new());
+        let waiting: Vec<u32> = self.ids().into_iter().filter(|&id| self.needs(id)).collect();
+        if !waiting.is_empty() {
+            let top = y;
+            y += px(size::STRIP_PAD) + px(size::STRIP_HEAD);
+            for id in waiting {
+                entries.push((id, Rect { x: left + px(size::STRIP_PAD), y, width: width - 2 * px(size::STRIP_PAD), height: px(size::ENTRY) }));
+                y += px(size::ENTRY);
+            }
+            y += px(size::STRIP_PAD);
+            strip = Some(Rect { x: left, y: top, width, height: y - top });
+            y += px(size::STRIP_GAP);
+        }
+        (self.strip, self.entries) = (strip, entries);
         let pinned = |row: &Node| self.sidebar.pinned.iter().any(|&id| row.contains(id));
         // A Terminal dragged leaves its row, and room is left where it would
         // go: none over a Pane, which it would join.
@@ -582,7 +663,7 @@ impl Bar {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
         let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
-        let unseen = self.sidebar.unseen.contains(&id);
+        let unseen = self.needs(id);
         let hue = self.status(id).map(|s| chrome.status[s]);
         if self.focus() == Some(id) {
             marks.push(filled(rect, size::ROW_RADIUS, chrome.focus));
@@ -600,11 +681,45 @@ impl Bar {
         }
         let text_x = x + px(size::MARK + size::GAP);
         let room = (rect.x + rect.width - px(size::ROW_X) - text_x).max(0) as u16;
-        marks.push(Mark::Label { text: self.name(id), style: Style::Title, x: text_x, y: y + px(size::TITLE_BASE), width: room, center: false, color: chrome.label });
+        marks.push(Mark::Label { text: self.name(id), style: Style::Title, x: text_x, y: y + px(size::TITLE_BASE), width: room, align: Align::Start, color: chrome.label });
         let message = self.message(id);
         if !message.is_empty() {
             let color = if unseen { chrome.label } else { chrome.secondary };
-            marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: y + px(size::TITLE + size::MESSAGE_BASE), width: room, center: false, color });
+            marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: y + px(size::TITLE + size::MESSAGE_BASE), width: room, align: Align::Start, color });
+        }
+    }
+
+    /// The Attention strip: a card with a heading that counts the Agents
+    /// that need the user, and an entry for each with its Status.
+    fn strip_marks<'a>(&'a self, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let Some(card) = self.strip else { return };
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let chrome = &theme.chrome;
+        let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
+        // A hairline ring around the card, then the card.
+        let ring = px(0.5).max(1);
+        marks.push(filled(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, size::STRIP_RADIUS + 0.5, chrome.rule));
+        let [r, g, b] = chrome.card;
+        marks.push(filled(card, size::STRIP_RADIUS, [r, g, b, 255]));
+        let count = self.entries.len();
+        let heading = if count == 1 { Cow::Borrowed("1 Agent needs you") } else { Cow::Owned(format!("{count} Agents need you")) };
+        let (x, room) = (card.x + px(size::STRIP_PAD + size::ENTRY_X), (card.width - 2 * px(size::STRIP_PAD + size::ENTRY_X)).max(0) as u16);
+        marks.push(Mark::Label { text: heading, style: Style::Caption, x, y: card.y + px(size::STRIP_PAD + size::STRIP_HEAD_BASE), width: room, align: Align::Start, color: chrome.secondary });
+        for &(id, entry) in &self.entries {
+            let x = entry.x + px(size::ENTRY_X);
+            let hue = self.status(id).map(|s| chrome.status[s]);
+            if let Some([r, g, b]) = hue {
+                let dot = Rect { x: x + px((size::MARK - size::DOT) / 2.0), y: entry.y + px((size::ENTRY - size::DOT) / 2.0), width: px(size::DOT), height: px(size::DOT) };
+                marks.push(filled(dot, size::DOT / 2.0, [r, g, b, 255]));
+            }
+            let text_x = x + px(size::MARK + size::GAP);
+            let end = entry.x + entry.width - px(size::ENTRY_X);
+            let status_x = end - px(size::ENTRY_STATUS);
+            let baseline = entry.y + px(size::ENTRY_BASE);
+            marks.push(Mark::Label { text: self.name(id), style: Style::Entry, x: text_x, y: baseline, width: (status_x - px(size::GAP) - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
+            if let (Some(facts), Some(color)) = (self.agent(id), hue) {
+                marks.push(Mark::Label { text: Cow::Borrowed(&facts.status), style: Style::Note, x: status_x, y: baseline, width: px(size::ENTRY_STATUS) as u16, align: Align::End, color });
+            }
         }
     }
 
@@ -658,6 +773,7 @@ impl Bar {
         if let Some(rule) = self.rule {
             marks.push(rect(rule, 0.0, chrome.rule));
         }
+        self.strip_marks(theme, &mut marks);
         let focus = self.focus();
         // The bracket that joins a Split's rows, where they are drawn.
         let mut i = 0;
@@ -691,7 +807,7 @@ impl Bar {
             marks.push(rect(Rect { y: header.y + header.height - hairline.max(1), height: hairline.max(1), ..header }, 0.0, chrome.rule));
             let room = (header.width - 2 * px(30.0)).max(0) as u16;
             let color = if focused { chrome.label } else { chrome.secondary };
-            marks.push(Mark::Label { text: self.name(shown.id), style: Style::Message, x: header.x + px(30.0), y: header.y + px(size::HEADER / 2.0 + 4.0), width: room, center: true, color });
+            marks.push(Mark::Label { text: self.name(shown.id), style: Style::Message, x: header.x + px(30.0), y: header.y + px(size::HEADER / 2.0 + 4.0), width: room, align: Align::Center, color });
         }
         // The Main area's title: what it shows.
         let main_x = px(SIDE);
@@ -700,7 +816,7 @@ impl Bar {
         if !names.is_empty() {
             let text = Cow::Owned(names.join(" \u{b7} "));
             let room = (main_width - 2 * px(20.0)).max(0) as u16;
-            marks.push(Mark::Label { text, style: Style::Heading, x: main_x + px(20.0), y: px(size::TITLE_BAR / 2.0 + 4.5), width: room, center: true, color: chrome.label });
+            marks.push(Mark::Label { text, style: Style::Heading, x: main_x + px(20.0), y: px(size::TITLE_BAR / 2.0 + 4.5), width: room, align: Align::Center, color: chrome.label });
         }
         let hairline = px(1.0).max(1) / 2;
         marks.push(rect(Rect { x: main_x, y: px(size::TITLE_BAR) - hairline.max(1), width: main_width, height: hairline.max(1) }, 0.0, chrome.rule));
@@ -745,7 +861,10 @@ impl Bar {
     /// Where each row is drawn, a line each: `row <id> <x> <y> <width>
     /// <height>`, in pixels.
     pub fn describe(&self) -> String {
-        let mut text: String = self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)).collect();
+        // `strip <id> ...`: the entry in the Attention strip that points to
+        // Terminal <id>.
+        let mut text: String = self.entries.iter().map(|(id, rect)| format!("strip {id} {rect}\n")).collect();
+        text.extend(self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)));
         for shown in &self.shown {
             if let Some(header) = shown.header {
                 text += &format!("header {} {header}\n", shown.id);

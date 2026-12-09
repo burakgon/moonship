@@ -19,6 +19,7 @@ use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Pointer, Poli
 use macos::font::Font;
 use macos::metal::Target;
 
+use super::alerts::{self, Alert, Alerts};
 use super::glyphs::Glyphs;
 use super::keys::Keyboard;
 use super::pane::{self, Ask, Pane, lock};
@@ -102,6 +103,8 @@ fn open(
         key: false,
         heard: None,
         pointer: Pointer::Arrow,
+        alerts: Alerts::default(),
+        sounded: Vec::new(),
         renderer,
         glyphs,
         theme: Theme::named("dark").ok_or("no dark theme")?,
@@ -207,6 +210,9 @@ enum Pressed {
     Pane(usize),
     /// A divider between Panes, dragged to divide its row or column anew.
     Divider(Divider),
+    /// An entry in the Attention strip, which looks at its Agent when let
+    /// go of.
+    Entry(u32),
 }
 
 /// How far the pointer goes, in points, before a press is a drag.
@@ -229,6 +235,9 @@ struct Viewer {
     heard: Option<u32>,
     /// What the pointer looks like.
     pointer: Pointer,
+    alerts: Alerts,
+    /// The Alerts sounded, and when, in control mode, which sounds none.
+    sounded: Vec<(Alert, SystemTime)>,
     renderer: Renderer,
     glyphs: Glyphs,
     theme: Theme,
@@ -328,6 +337,11 @@ impl Handler for Viewer {
                         }
                         _ => {}
                     },
+                    Some(Pressed::Entry(id)) => {
+                        if mouse.kind == MouseKind::Up {
+                            self.look_at(view, id);
+                        }
+                    }
                     Some(Pressed::Divider(divider)) => {
                         if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) {
                             let _ = self.requests.send((divider.to((mouse.x, mouse.y)), None));
@@ -357,7 +371,9 @@ impl Handler for Viewer {
             }
             Event::Focus(focused) => {
                 self.key = focused;
-                self.tell_focus();
+                if self.tell_focus() {
+                    view.request_frame();
+                }
             }
             Event::Paste(text) => {
                 let Some(pane) = self.panes.get(self.focused) else { return };
@@ -387,6 +403,12 @@ impl Viewer {
         }
         if self.bar.as_mut().is_some_and(Bar::take) {
             self.show(view);
+            self.hear(view);
+        }
+        if let Some(alert) = self.alerts.due(Instant::now())
+            && self.control
+        {
+            self.sounded.push((alert, SystemTime::now()));
         }
         let mut gone = false;
         for pane in &mut self.panes {
@@ -402,10 +424,24 @@ impl Viewer {
         }
     }
 
+    /// Hears what the Core told of the Agents: an Alert for each that came
+    /// to need the user, unless the user sees it, on screen with the window
+    /// at the front; those that come together sound once. Decided as the
+    /// Core tells it, drawn or not.
+    fn hear(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let shown: Vec<u32> = bar.panes().iter().map(|pane| pane.id).collect();
+        let key = self.key;
+        if self.alerts.hear(&bar.ids(), bar.heard(), |id| key && shown.contains(&id), Instant::now()) {
+            view.waker().wake_after(alerts::MERGE);
+        }
+    }
+
     /// What a pixel of the window is: a row of the Sidebar, or a Pane.
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
+            Some(bar) if let Some(id) = bar.entry_at(x, y) => Some(Pressed::Entry(id)),
             Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false, by_row: true }),
             Some(bar) if let Some(divider) = bar.divider_at(x, y) => Some(Pressed::Divider(divider)),
             Some(bar) if let Some(id) = bar.header_at(x, y) => Some(Pressed::Row { id: Some(id), at: (x, y), dragged: false, by_row: false }),
@@ -472,16 +508,25 @@ impl Viewer {
 
     /// Tells the programs that keys go to them, or no longer do, as the
     /// window comes to the front or goes to the back, or keys go to another
-    /// Pane; the Core tells those that asked.
-    fn tell_focus(&mut self) {
+    /// Pane; the Core tells those that asked. What the user looks at so,
+    /// they have seen: it waits in no Attention strip. Whether the Sidebar
+    /// changed.
+    fn tell_focus(&mut self) -> bool {
         let now = self.panes.get(self.focused).map(|pane| pane.id).filter(|_| self.key);
-        if now == self.heard {
-            return;
+        let mut changed = false;
+        if let Some(bar) = &mut self.bar {
+            changed = bar.look(now);
+            if let Some(id) = bar.seen() {
+                let _ = self.requests.send((Request::Focus { id }, None));
+            }
         }
-        for (id, focused) in self.heard.map(|id| (id, false)).into_iter().chain(now.map(|id| (id, true))) {
-            let _ = self.requests.send((Request::Focused { id, focused }, None));
+        if now != self.heard {
+            for (id, focused) in self.heard.map(|id| (id, false)).into_iter().chain(now.map(|id| (id, true))) {
+                let _ = self.requests.send((Request::Focused { id, focused }, None));
+            }
+            self.heard = now;
         }
-        self.heard = now;
+        changed
     }
 
     /// Puts each Pane where it goes, fitting its Terminal to it.
@@ -661,6 +706,18 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["describe"] => reply_text(&self.describe()),
+            ["alerts"] => {
+                // `<sound> <id> ... @<milliseconds since 1970>`.
+                let lines: Vec<String> = self
+                    .sounded
+                    .iter()
+                    .map(|(alert, when)| {
+                        let ms = when.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+                        format!("{} @{ms}", alert.ids.iter().fold(alert.sound.name().to_owned(), |line, id| format!("{line} {id}")))
+                    })
+                    .collect();
+                reply_text(&lines.join("\n"));
+            }
             ["pointer"] => reply_text(match self.pointer {
                 Pointer::Arrow => "arrow",
                 Pointer::Text => "text",
