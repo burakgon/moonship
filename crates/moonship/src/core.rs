@@ -257,7 +257,8 @@ impl Core {
                 Ok(id) => Reply::Opened { id },
                 Err(e) => Reply::Failed { reason: e.to_string() },
             },
-            Request::Read { id } => match self.terminals.get(&id) {
+            Request::Read { id, history } => match self.terminals.get(&id) {
+                Some(t) if history => Reply::Screen { rows: [t.screen.history(), t.screen.rows()].concat() },
                 Some(t) => Reply::Screen { rows: t.screen.rows() },
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },

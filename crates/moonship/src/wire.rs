@@ -10,8 +10,9 @@ pub const MAX_FRAME: usize = 16 << 20;
 pub enum Request {
     /// Open a Terminal running `argv` in `cwd`.
     Open { argv: Vec<String>, cwd: String },
-    /// The visible rows of a Terminal's screen.
-    Read { id: u32 },
+    /// The visible rows of a Terminal's screen, after every row that has
+    /// scrolled off its top if `history` is set.
+    Read { id: u32, history: bool },
     /// Input for a Terminal's program, as if typed.
     Write { id: u32, bytes: Vec<u8> },
     /// End every Terminal and the Core.
@@ -39,7 +40,7 @@ impl Request {
         let mut w = Writer::default();
         match self {
             Request::Open { argv, cwd } => w.tag(1).strs(argv).str(cwd),
-            Request::Read { id } => w.tag(2).u32(*id),
+            Request::Read { id, history } => w.tag(2).u32(*id).u32(u32::from(*history)),
             Request::Shutdown => w.tag(3),
             Request::Write { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
             Request::Handoff => w.tag(5),
@@ -52,7 +53,7 @@ impl Request {
         let mut r = Reader(message);
         let request = match r.u8()? {
             1 => Request::Open { argv: r.strs()?, cwd: r.str()? },
-            2 => Request::Read { id: r.u32()? },
+            2 => Request::Read { id: r.u32()?, history: r.u32()? != 0 },
             3 => Request::Shutdown,
             4 => Request::Write { id: r.u32()?, bytes: r.bytes()?.to_vec() },
             5 => Request::Handoff,

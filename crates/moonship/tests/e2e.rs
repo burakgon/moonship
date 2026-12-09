@@ -253,3 +253,20 @@ fn programs_survive_a_core_crash_and_their_screens_come_back() {
     ms.ok(&["write", &id, "after\r"]);
     ms.wait_for_screen(&id, |rows| rows.starts_with(&["before", "before", "after", "after"]));
 }
+
+#[test]
+fn a_core_crash_loses_no_history_however_much_output_came_before() {
+    let ms = Moonship::new();
+    // Over a mebibyte of numbered lines: enough for the Core to checkpoint.
+    let id = ms.open(&["sh", "-c", "seq -f '%070g' 1 20000; read wait"]);
+    let last = format!("{:070}", 20000);
+    ms.wait_for_screen(&id, |rows| rows.contains(&last.as_str()));
+    let before = ms.ok(&["read", &id, "--all"]);
+    let first = format!("{:070}", 1);
+    assert!(before.starts_with(&first), "the history starts at the first line");
+
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    ms.wait_for_screen(&id, |rows| rows.contains(&last.as_str()));
+    assert_eq!(ms.ok(&["read", &id, "--all"]), before, "history and screen come back exactly");
+}

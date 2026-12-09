@@ -19,7 +19,8 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
         ["open", "--", command @ ..] | ["open", command @ ..] if !command.is_empty() => open(command),
-        ["read", id] => read(id),
+        ["read", id] => read(id, false),
+        ["read", id, "--all"] => read(id, true),
         ["write", id, text] => write(id, text),
         ["watch", id] => watch(id),
         ["handoff"] => handoff(),
@@ -40,7 +41,8 @@ fn main() -> ExitCode {
 
 const USAGE: &str = "
 usage: moonship open [--] <command>...   open a Terminal running a command; prints its id
-       moonship read <id>                print the Terminal's screen
+       moonship read <id> [--all]        print the Terminal's screen; with --all,
+                                         everything that scrolled off it first
        moonship write <id> <text>        type text into the Terminal
        moonship watch <id>               print everything the Terminal's program writes
                                          from now on, until it is done
@@ -58,9 +60,9 @@ fn open(command: &[&str]) -> Result<(), String> {
     }
 }
 
-fn read(id: &str) -> Result<(), String> {
+fn read(id: &str, history: bool) -> Result<(), String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
-    match cli::ask(&Request::Read { id }) {
+    match cli::ask(&Request::Read { id, history }) {
         Ok(Reply::Screen { rows }) => Ok(println!("{}", rows.join("\n"))),
         other => Err(failure(other)),
     }
