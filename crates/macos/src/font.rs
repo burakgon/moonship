@@ -61,14 +61,30 @@ impl Font {
         })
     }
 
-    /// A font by its PostScript or family name, if installed.
+    /// A font by its family, full or PostScript name, if installed: CoreText
+    /// answers a name it does not know with another font.
     pub fn named(name: &str, size: f64) -> Result<Option<Font>, String> {
         let os = os()?;
-        let name = cf::string(name)?;
+        let wanted = cf::string(name)?;
         // SAFETY: a string and a size; null asks for no transform.
-        let font = unsafe { (os.ct.CTFontCreateWithName)(name.as_ptr(), size, std::ptr::null()) };
+        let font = unsafe { (os.ct.CTFontCreateWithName)(wanted.as_ptr(), size, std::ptr::null()) };
         // SAFETY: a Create function's result is owned.
-        Ok(unsafe { Cf::take(font) }.map(|font| Font { font, size }))
+        let Some(font) = (unsafe { Cf::take(font) }) else { return Ok(None) };
+        let names = [os.ct.CTFontCopyFamilyName, os.ct.CTFontCopyFullName, os.ct.CTFontCopyPostScriptName];
+        let known = names.into_iter().any(|copy| {
+            // SAFETY: a font; a Copy function's result is owned, and a
+            // CFString is an NSString.
+            let found = unsafe { Cf::take(copy(font.as_ptr())) };
+            found.is_some_and(|found| unsafe { cf::text(found.as_id()) }.eq_ignore_ascii_case(name))
+        });
+        Ok(known.then_some(Font { font, size }))
+    }
+
+    /// Whether every letter is as wide as every other: a Terminal's cells
+    /// need it.
+    pub fn is_monospaced(&self) -> bool {
+        let advances: Vec<f64> = "iMW0 .".chars().filter_map(|c| self.glyph(c)).map(|glyph| self.advance(glyph)).collect();
+        advances.len() == 6 && advances.iter().all(|&a| (a - advances[0]).abs() < 0.01)
     }
 
     /// The same font, bold or italic or both, if it has such a face.

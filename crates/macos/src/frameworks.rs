@@ -136,6 +136,9 @@ framework! {
     pub struct CoreText = c"/System/Library/Frameworks/CoreText.framework/CoreText";
     fn {
         fn CTFontCreateWithName(name: CFTypeRef, size: f64, matrix: *const c_void) -> CFTypeRef;
+        fn CTFontCopyFamilyName(font: CFTypeRef) -> CFTypeRef;
+        fn CTFontCopyPostScriptName(font: CFTypeRef) -> CFTypeRef;
+        fn CTFontCopyFullName(font: CFTypeRef) -> CFTypeRef;
         fn CTFontCreateCopyWithSymbolicTraits(font: CFTypeRef, size: f64, matrix: *const c_void, value: u32, mask: u32) -> CFTypeRef;
         fn CTFontGetAscent(font: CFTypeRef) -> f64;
         fn CTFontGetDescent(font: CFTypeRef) -> f64;

@@ -267,8 +267,13 @@ say the word and it changes.
   understood leaves its setting as it is: as by default when the App
   opens, as it was while it runs, so a slip mid-edit changes nothing.
   Nothing makes the file but the user, or the settings screen when it
-  is used. The first settings: `theme`, `font-size` (points, 6 to 72),
+  is used. The first settings: `theme`, `font` (a family, full or
+  PostScript name of a monospaced font; `SF Mono`, the default, is the
+  system's, which macOS keeps to itself), `font-size` (points, 6 to 72),
   `sounds` (on or off).
+- **`moonship render` draws as the App would**: in the settings' font and
+  size, and in their theme for a dark appearance unless `--theme` names
+  one (a command has no appearance of its own to follow).
 - **A theme is named, or two are, as macOS's appearance is light and
   dark**: `theme = oled` is always OLED; `theme = light/dark`, the
   default, follows macOS; `theme = light/oled` follows it onto OLED.

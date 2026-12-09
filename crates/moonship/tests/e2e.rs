@@ -3751,7 +3751,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     // No file: the defaults, which are themselves a settings file.
     let (ok, values, stdout, _) = settings(&ms);
     assert!(ok);
-    assert_eq!(values, ["theme = light/dark", "font-size = 13", "sounds = on"]);
+    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 13", "sounds = on"]);
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
     assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
     write_settings(&ms, &stdout);
@@ -3760,7 +3760,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(ok, "{stderr}");
-    assert_eq!(values, ["theme = oled", "font-size = 15.5", "sounds = off"]);
+    assert_eq!(values, ["theme = oled", "font = SF Mono", "font-size = 15.5", "sounds = off"]);
     write_settings(&ms, "theme = light/oled\n");
     assert_eq!(settings(&ms).1[0], "theme = light/oled");
     // Each problem is told with its line, and leaves that setting as it is
@@ -3768,7 +3768,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(!ok);
-    assert_eq!(values, ["theme = light/dark", "font-size = 14", "sounds = on"]);
+    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 14", "sounds = on"]);
     let problems: Vec<&str> = stderr.lines().collect();
     assert_eq!(problems.len(), 5, "{stderr}");
     for (line, word) in [(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words")] {
@@ -3907,4 +3907,37 @@ fn the_app_follows_the_systems_appearance_from_one_theme_to_the_other() {
     assert_eq!(app.ask("appearance light"), "ok");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(app.frame(&ms).2[at..at + 3], dark);
+}
+
+#[test]
+fn terminals_are_drawn_in_the_font_the_settings_name() {
+    let ms = Moonship::new();
+    let settings = |ms: &Moonship| {
+        let output = ms.run(&["settings"]);
+        (output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    // A font macOS has, by name; one it has not, or whose letters are not
+    // all as wide, is a problem.
+    write_settings(&ms, "font = Menlo\n");
+    let (ok, stdout, stderr) = settings(&ms);
+    assert!(ok && stdout.contains("\nfont = Menlo\n"), "{stdout}{stderr}");
+    write_settings(&ms, "font = No Such Font\nfont = Helvetica\n");
+    let (ok, stdout, stderr) = settings(&ms);
+    assert!(!ok && stdout.contains("\nfont = SF Mono\n"), "{stdout}");
+    let problems: Vec<&str> = stderr.lines().collect();
+    assert!(problems.len() == 2 && problems[0].contains("settings:1: no font called \"No Such Font\"") && problems[1].contains("settings:2: Helvetica is not monospaced"), "{stderr}");
+    // Render draws in it, and the App as render does.
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[Hhello, Menlo'; read y"]);
+    ms.ok(&["resize", &id, "20", "3"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0].ends_with("Menlo"));
+    std::fs::remove_file(ms.dir.join("config").join("settings")).unwrap();
+    let system = Picture::render(&ms, &id, 20, 3);
+    write_settings(&ms, "font = Menlo\n");
+    let menlo = Picture::render(&ms, &id, 20, 3);
+    assert!(menlo.rgba != system.rgba, "render draws in the font the settings name");
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, pixels) = app.frame(&ms);
+    assert_eq!(width, menlo.width);
+    assert!(pixels[..menlo.rgba.len()] == menlo.rgba[..], "the window shows the screen as render draws it");
 }

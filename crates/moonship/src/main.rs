@@ -51,8 +51,8 @@ fn main() -> ExitCode {
         },
         ["sound", name] => app::sounds::run(name, None),
         ["sound", name, "--wav", path] => app::sounds::run(name, Some(path)),
-        ["render", id, path] => render(id, path, "dark"),
-        ["render", id, path, "--theme", theme] => render(id, path, theme),
+        ["render", id, path] => render(id, path, None),
+        ["render", id, path, "--theme", theme] => render(id, path, Some(theme)),
         ["app"] => app::window::run_app(false),
         ["app", "--control"] => app::window::run_app(true),
         ["app", id] => app_window(id, false),
@@ -119,7 +119,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          onto that Terminal alone
        moonship render <id> <file.png> [--theme light|dark|oled]
                                          draw the Terminal's screen into a PNG,
-                                         as the App shows it
+                                         as the App shows it: in the settings'
+                                         font, and their theme for a dark
+                                         appearance unless --theme names one
        moonship settings                 print the settings the App applies, as a
                                          settings file, and tell each problem in it
        moonship sound blocked|done|error [--wav <file>]
@@ -321,10 +323,25 @@ fn app_window(id: &str, control: bool) -> Result<(), String> {
     app::window::run(id, control)
 }
 
-fn render(id: &str, path: &str, theme: &str) -> Result<(), String> {
-    let theme = app::theme::Theme::named(theme).ok_or_else(|| format!("no theme {theme}: light, dark or oled"))?;
+/// Draws a Terminal as the App would: in the settings' font, and their
+/// theme for a dark appearance unless `theme` names one.
+fn render(id: &str, path: &str, theme: Option<&str>) -> Result<(), String> {
+    let settings = match settings::path().map(|path| settings::read(&path, &settings::Settings::default())) {
+        Some(Ok(Some((settings, problems)))) => {
+            for problem in problems {
+                eprintln!("moonship: {problem}");
+            }
+            settings
+        }
+        Some(Err(reason)) => return Err(reason),
+        Some(Ok(None)) | None => settings::Settings::default(),
+    };
+    let theme = match theme {
+        Some(name) => app::theme::Theme::named(name).ok_or_else(|| format!("no theme {name}: light, dark or oled"))?,
+        None => settings.theme.1,
+    };
     let screen = screen_of(id)?;
-    app::render_png(&screen, &theme, std::path::Path::new(path))
+    app::render_png(&screen, &theme, settings.terminal_font()?, std::path::Path::new(path))
 }
 
 /// A Terminal's screen as it is now, shown to a viewer.

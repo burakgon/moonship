@@ -13,13 +13,17 @@ use crate::app::theme::{THEMES, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 3] = ["theme", "font-size", "sounds"];
+pub const NAMES: [&str; 4] = ["theme", "font", "font-size", "sounds"];
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The font by default, which is the system's: macOS keeps it to itself.
+pub const SYSTEM_FONT: &str = "SF Mono";
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// The theme while macOS's appearance is light, and while it is dark.
     pub theme: (Theme, Theme),
-    /// The Terminals' font size, in points.
+    /// The Terminals' font, by name, and its size in points.
+    pub font: String,
     pub font_size: f64,
     /// Whether Alerts sound.
     pub sounds: bool,
@@ -27,7 +31,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: (crate::app::theme::LIGHT, crate::app::theme::DARK), font_size: crate::app::FONT_SIZE, sounds: true }
+        Settings { theme: (crate::app::theme::LIGHT, crate::app::theme::DARK), font: SYSTEM_FONT.into(), font_size: crate::app::FONT_SIZE, sounds: true }
     }
 }
 
@@ -67,6 +71,16 @@ impl Settings {
                     format!("theme is {}, or two as macOS's appearance is light and dark, such as light/oled; not {value:?}", names.join(", "))
                 })?;
             }
+            "font" => {
+                if !value.eq_ignore_ascii_case(SYSTEM_FONT) {
+                    match macos::font::Font::named(value, crate::app::FONT_SIZE)? {
+                        None => return Err(format!("no font called {value:?} on this Mac")),
+                        Some(font) if !font.is_monospaced() => return Err(format!("{value} is not monospaced: a Terminal's letters must all be as wide")),
+                        Some(_) => {}
+                    }
+                }
+                self.font = value.into();
+            }
             "font-size" => {
                 self.font_size = value.parse().ok().filter(|size: &f64| (6.0..=72.0).contains(size)).ok_or_else(|| format!("font-size is a size in points from 6 to 72, not {value:?}"))?;
             }
@@ -86,6 +100,7 @@ impl Settings {
     fn keep(&mut self, name: &str, now: &Settings) {
         match name {
             "theme" => self.theme = now.theme,
+            "font" => self.font.clone_from(&now.font),
             "font-size" => self.font_size = now.font_size,
             "sounds" => self.sounds = now.sounds,
             _ => {}
@@ -102,6 +117,7 @@ impl fmt::Display for Settings {
         } else {
             writeln!(f, "theme = {}/{}", light.name, dark.name)?;
         }
+        writeln!(f, "font = {}", self.font)?;
         writeln!(f, "font-size = {}", self.font_size)?;
         writeln!(f, "sounds = {}", if self.sounds { "on" } else { "off" })
     }
@@ -125,6 +141,16 @@ pub fn read(path: &Path, now: &Settings) -> Result<Option<(Settings, Vec<String>
         Ok(bytes) => Ok(Some(Settings::parse(&String::from_utf8_lossy(&bytes), path, now))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+impl Settings {
+    /// The Terminals' font, as these settings name it.
+    pub fn terminal_font(&self) -> Result<macos::font::Font, String> {
+        if self.font.eq_ignore_ascii_case(SYSTEM_FONT) {
+            return macos::font::Font::monospaced(self.font_size);
+        }
+        macos::font::Font::named(&self.font, self.font_size)?.ok_or_else(|| format!("no font called {:?} on this Mac", self.font))
     }
 }
 

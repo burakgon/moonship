@@ -24,9 +24,9 @@ use theme::Theme;
 pub const FONT_SIZE: f64 = 13.0;
 pub const SCALE: f64 = 2.0;
 
-/// Draws a screen into a PNG, a pixel for each of its cells' pixels.
-pub fn render_png(screen: &vt::Screen, theme: &Theme, path: &Path) -> Result<(), String> {
-    let font = Font::monospaced(FONT_SIZE)?;
+/// Draws a screen into a PNG, a pixel for each of its cells' pixels, in a
+/// font.
+pub fn render_png(screen: &vt::Screen, theme: &Theme, font: Font, path: &Path) -> Result<(), String> {
     let mut glyphs = Glyphs::new(font, SCALE);
     let mut renderer = Renderer::new()?;
     let (cols, rows) = screen.size();

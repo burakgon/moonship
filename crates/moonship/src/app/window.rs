@@ -17,7 +17,6 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Pointer, Policy, View, Waker, Window, modifiers};
-use macos::font::Font;
 use macos::metal::Target;
 
 use super::alerts::{self, Alert, Alerts};
@@ -82,7 +81,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let (stream, live) = pane::attach(id)?;
     let (cols, rows) = lock(&live).screen.size();
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
-    let cell = Glyphs::new(Font::monospaced(read_settings().font_size)?, SCALE).cell;
+    let cell = Glyphs::new(read_settings().terminal_font()?, SCALE).cell;
     let size = (f64::from(cols) * cell.0 as f64 / SCALE, f64::from(rows) * cell.1 as f64 / SCALE);
     let reading = live.clone();
     let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
@@ -119,7 +118,8 @@ fn open(
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
-    let glyphs = Glyphs::new(Font::monospaced(settings.font_size)?, SCALE);
+    let glyphs = Glyphs::new(settings.terminal_font()?, SCALE);
+    let fixed = fixed(&settings);
     let (requests, queue) = mpsc::channel();
     let controls = Controls::default();
     let reload = Arc::new(AtomicBool::new(false));
@@ -152,7 +152,7 @@ fn open(
         stats: Stats::default(),
     };
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
-    window.set_appearance(fixed(&settings))?;
+    window.set_appearance(fixed)?;
     if control {
         // Tests must never touch the user's clipboard.
         window.view().use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}", std::process::id()))?;
@@ -343,7 +343,7 @@ impl Viewer {
     fn handle(&mut self, view: View, event: Event) {
         match event {
             Event::Wake => self.woken(view),
-            Event::Appearance => self.apply(view, self.settings),
+            Event::Appearance => self.apply(view, self.settings.clone()),
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
@@ -506,11 +506,12 @@ impl Viewer {
         if settings == self.settings && theme == self.theme {
             return;
         }
-        if settings.font_size != self.settings.font_size {
-            match Font::monospaced(settings.font_size) {
+        if (&settings.font, settings.font_size) != (&self.settings.font, self.settings.font_size) {
+            match settings.terminal_font() {
                 Ok(font) => self.glyphs = Glyphs::new(font, self.glyphs.scale),
                 Err(reason) => {
-                    eprintln!("moonship: cannot use the font at {} points: {reason}", settings.font_size);
+                    eprintln!("moonship: cannot use {} at {} points: {reason}", settings.font, settings.font_size);
+                    settings.font.clone_from(&self.settings.font);
                     settings.font_size = self.settings.font_size;
                 }
             }
@@ -768,7 +769,7 @@ impl Viewer {
 
     fn resized(&mut self, view: View, width: usize, height: usize, scale: f64) {
         if scale != self.glyphs.scale
-            && let Ok(font) = Font::monospaced(self.settings.font_size)
+            && let Ok(font) = self.settings.terminal_font()
         {
             self.glyphs = Glyphs::new(font, scale);
         }
