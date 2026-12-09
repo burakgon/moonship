@@ -625,6 +625,63 @@ say the word and it changes.
   other than the CLI and the App, whose folders always are; and no other
   version of the file exists yet to be refused.
 
+## Resume
+
+- **Each Terminal gives its programs a secret of its own**, the Program
+  Resume Protocol's token (revision 0.6): 32 bytes from the kernel's random
+  source (`getentropy`), as 43 characters, in `OSC7577_TOKEN` for the
+  Terminal's first program. Another terminal's secret is never passed on,
+  whether `OSC7577_TOKEN` or the older `PROGRAM_RESUME_TOKEN`; a Moonship
+  running as root gives none, so it hears no report, as the protocol asks
+  without the user's say. The secret is kept with the layout in the
+  Keeper's memory, so it outlives crashes and Handoffs (in the unlinked
+  file a Handoff passes, with every screen); never in the restore file, a
+  log or anything Moonship tells.
+- **A report is heard when the Terminal's secret signs it** (SHA-256 over
+  the body and the secret, as the protocol says, by CommonCrypto in
+  libSystem), its time is within a minute of the clock, and it is no older
+  than what the same process told last. A report rightly signed but not
+  well formed takes back what that process told; when it was told stays,
+  so an older report cannot bring it back. A key of a later version is
+  left unread unless the report says it is needed.
+- **Only a known agent's own resume command is run** (ADR-0006):
+  `claude --resume <UUID>`, `codex resume <UUID>` with or without
+  `--no-daemon`, and `pi --session <UUID>`, each run by its bare name as
+  the user's PATH finds it, never by a path a report names. Anything else
+  comes back as a shell.
+- **How it runs**: the user's shell, as a login shell, runs the command
+  once its startup files have run, each word one argument and none read as
+  the shell's own; when the agent ends, an interactive login shell takes
+  its place. Only shells whose `-c` follows POSIX (sh, bash, zsh, dash,
+  ksh, mksh): under fish or another, an Agent comes back as a shell.
+- **Which, when several told**: the nearest to the Terminal's own program
+  of those that can resume, as the protocol prefers; of programs equally
+  near, the one that told last.
+- **Where**: in the folder the report named, if it named one; if that
+  folder is gone, the program comes back as a shell, as the protocol says.
+  A report that named none resumes where its program worked when it told,
+  or, if that folder is gone, in its Terminal's.
+- **What is forgotten**: what a program told is forgotten two seconds
+  after it ends, as the protocol suggests, since a reboot ends programs a
+  moment before Moonship and must not take their word with them. A program
+  that ended while no Core ran is forgotten when the next Core starts; a
+  number the kernel has since given another process is not taken for it.
+  Closing a Terminal forgets everything its programs told. What was told
+  is used once: a resume that fails is not tried again, and a resumed
+  agent that tells again is resumed again at the next reboot.
+- **The user**: Moonship resumes what it heard only while running as the
+  user it ran as when it heard it, as the protocol requires.
+- **Mutants that survive by design** (56 of 63 killed): refusing a shell
+  not named by its full path, which login always gives, and whose name is
+  run again after the agent ends; giving no secret as root, and resuming
+  only as the user that heard the report, since no test runs as root or as
+  another user; forgetting a program whose number the kernel gave another
+  process within the grace, and at once one that ended between sending its
+  report and the Core reading it, neither of which a test can make happen
+  on purpose; and not keeping a record that says there is nothing to
+  resume, nor what a closed Terminal's programs told, neither of which
+  could ever be used: only the bytes kept differ.
+
 ## Waiting for you
 
 Things only you can do or decide:
@@ -657,6 +714,13 @@ To decide:
 - Whether an Agent that only rings a bell or sends a notification should
   be heard as waiting for you (now), or as done; and whether two seconds
   after typing is the right quiet for a bell.
+- Which agents come back resumed after a reboot: now claude, codex and pi,
+  each only by its own resume command (ADR-0006). Rex also trusts Gemini
+  CLI, OpenCode, Copilot CLI and Crush, though by Rex's own table none of
+  them tells how to resume it yet. And whether you want rules of your own,
+  as Rex has.
+- Under fish, an Agent comes back as a shell: fish reads `-c` its own way,
+  and no fish was here to test a wrapper for it.
 
 To hear (nothing played a sound while you were away):
 

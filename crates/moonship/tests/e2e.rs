@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 /// directory, so tests never touch each other or a real Moonship.
 struct Moonship {
     dir: PathBuf,
+    /// Whether its commands find the stand-in agents, and no real agent,
+    /// on their PATH.
+    agents: bool,
 }
 
 impl Moonship {
@@ -21,7 +24,24 @@ impl Moonship {
         let dir = std::env::temp_dir().join(format!("ms-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(env!("CARGO_BIN_EXE_moonship"), dir.join("moonship")).unwrap();
-        Self { dir }
+        Self { dir, agents: false }
+    }
+
+    /// A Moonship whose commands find the stand-in agents on their PATH
+    /// and no real agent, and whose user's shell reads no startup file: a
+    /// login shell that read the system's would put the system's folders
+    /// first, where the real agents may be.
+    fn with_agents() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let mut ms = Self::new();
+        ms.agents = true;
+        for (path, script) in STAND_INS {
+            let path = ms.dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        ms
     }
 
     /// The installed binary: the one a Core is started from, and the one a
@@ -51,6 +71,11 @@ impl Moonship {
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
             .env_remove("MOONSHIP_TERMINAL");
+        // The stand-ins, and the system's own folders: never the folders
+        // where the real agents are, which a resume would find and run.
+        if self.agents {
+            command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display())).env("SHELL", self.dir.join("shell/sh"));
+        }
         command
     }
 
@@ -4981,4 +5006,347 @@ fn a_restore_file_that_is_not_one_brings_nothing_back_and_what_fails_to_come_bac
     assert!(!ms.run(&["wait", failed]).status.success());
     assert_eq!(ms.ok(&["restore"]), "");
     assert_eq!(ms.ok(&["layout"]), format!("tab {failed}\n"));
+}
+
+/// The stand-ins of `Moonship::with_agents`, by where they go.
+const STAND_INS: [(&str, &str); 6] = [
+    ("shell/sh", "#!/bin/sh\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n"),
+    ("bin/b64", "#!/bin/sh\nprintf %s \"$1\" | base64\n"),
+    // Reports for process $1, at time $2, the pairs that follow, signed as
+    // the Program Resume Protocol says with the terminal's token, or with
+    // $TOKEN when there is one; in capitals, if $UPPER says so.
+    (
+        "bin/osc7577",
+        r#"#!/bin/sh
+pid=$1 time=$2
+shift 2
+body="pid=$pid:time=$time"
+for pair in "$@"; do body="$body:$pair"; done
+mac=$(printf '%s:%s' "$body" "${TOKEN-$OSC7577_TOKEN}" | shasum -a 256 | cut -c1-64)
+[ -n "$UPPER" ] && mac=$(printf %s "$mac" | tr a-f A-F)
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+"#,
+    ),
+    ("bin/claude", AGENT),
+    ("bin/codex", AGENT),
+    ("bin/pi", AGENT),
+];
+
+/// claude, codex or pi, as far as Moonship can tell: tells how to resume
+/// its conversation the way the agent does, then waits for a line.
+const AGENT: &str = r#"#!/bin/sh
+name=${0##*/}
+case $name in claude) how=--resume ;; codex) how=resume ;; *) how=--session ;; esac
+[ "$1" = "$how" ] && echo "resumed $name $2 in $(pwd -P)"
+id=${2:-0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d}
+osc7577 $$ "$(date +%s)" "argv=$(b64 "$name"),$(b64 "$how"),$(b64 "$id")"
+echo "reported $id as $$"
+read line
+"#;
+
+/// Reboots, brings the Terminals back, and tells for each, in the
+/// Sidebar's order, what came back: what a resumed stand-in said of itself
+/// (its name, its conversation and its folder), or that a shell did.
+fn after_reboot(ms: &Moonship) -> Vec<String> {
+    ms.reboot();
+    let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
+    ids.iter()
+        .map(|id| {
+            ms.wait_for_screen(id, |rows| at_prompt(rows) || rows.iter().any(|row| row.starts_with("reported")));
+            let screen: String = ms.ok(&["read", id]).lines().collect();
+            match screen.split_once("resumed ").and_then(|(_, said)| said.split_once("reported")) {
+                Some((said, _)) => said.to_owned(),
+                None => "shell".to_owned(),
+            }
+        })
+        .collect()
+}
+
+/// The conversation a stand-in tells of when it was given none.
+const CONVERSATION: &str = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+
+#[test]
+fn an_agent_that_tells_how_to_resume_it_comes_back_resumed_after_a_reboot() {
+    let ms = Moonship::with_agents();
+    // In a folder whose name a shell would run.
+    let project = ms.dir.join("home").join("it's $(touch pwned)");
+    std::fs::create_dir_all(&project).unwrap();
+    let a = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&a, at_prompt);
+    ms.ok(&["write", &a, "cd ~/\"it's \\$(touch pwned)\" && claude\r"]);
+    ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.starts_with(&format!("reported {CONVERSATION}"))));
+    ms.reboot();
+    let resumed = ms.ok(&["restore"]);
+    let resumed = resumed.trim();
+    let there = std::fs::canonicalize(&project).unwrap();
+    let said = format!("resumed claude {CONVERSATION} in {}", there.display());
+    // Wrapped as it may be, the screen's rows run on.
+    ms.wait_for_screen(resumed, |rows| rows.concat().contains(&said));
+    assert!(!there.join("pwned").exists() && !ms.dir.join("home/pwned").exists());
+    // Once the agent quits, the shell is there.
+    ms.ok(&["write", resumed, "\r"]);
+    ms.wait_for_screen(resumed, at_prompt);
+}
+
+#[test]
+fn only_a_report_signed_now_by_the_terminals_programs_and_naming_a_trusted_command_resumes_one() {
+    let ms = Moonship::with_agents();
+    let planted = ms.dir.join("planted/claude");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, format!("#!/bin/sh\ntouch {}\n", ms.dir.join("planted-ran").display())).unwrap();
+    std::fs::create_dir_all(ms.dir.join("home/elsewhere")).unwrap();
+    let (u1, u2) = (CONVERSATION, "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a");
+    let (u3, u4) = ("2e3d4c5b-6a7f-4e8d-9cab-1f2e3d4c5b6a", "3f4e5d6c-7b8a-4f9e-adbc-2a3b4c5d6e7f");
+    let claude = |id: &str| format!("\"argv=$(b64 claude),$(b64 --resume),$(b64 {id})\"");
+    // Each Terminal's shell reports for itself, as a hook would for the
+    // program it serves: what it sends, and what comes back for it.
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
+    let resumed = |what: &str| format!("{what} in {}", home.display());
+    // Rejected, rather than taken as a command Moonship does not trust:
+    // what the program told before is taken back, and a report sent after
+    // the rejected one but timed before it is heard.
+    let rejected = |bad: &str| format!("t=$(date +%s); osc7577 $$ $t {}; osc7577 $$ $((t + 2)) {bad}; osc7577 $$ $((t + 1)) {}", claude(u1), claude(u2));
+    let cases: Vec<(String, String)> = vec![
+        (format!("osc7577 $$ $(date +%s) {}", claude(u1)), resumed(&format!("claude {u1}"))),
+        // Not signed with the Terminal's secret, signed in capitals, or not
+        // sent now.
+        (format!("TOKEN=not-this-terminals-secret osc7577 $$ $(date +%s) {}", claude(u1)), "shell".into()),
+        (format!("UPPER=1 osc7577 $$ $(date +%s) {}", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(($(date +%s) - 120)) {}", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(($(date +%s) + 120)) {}", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ 0$(date +%s) {}", claude(u1)), "shell".into()),
+        // Older than what the program told last; as old is not older.
+        (format!("t=$(date +%s); osc7577 $$ $t {}; osc7577 $$ $((t - 30)) {}", claude(u1), claude(u2)), resumed(&format!("claude {u1}"))),
+        // Taken back, also by a report that is no good; and what was
+        // taken back is not told again by an older report.
+        (format!("t=$(date +%s); osc7577 $$ $t {}; osc7577 $$ $t clear=1", claude(u1)), "shell".into()),
+        (format!("t=$(date +%s); osc7577 $$ $t {}; osc7577 $$ $((t + 1)) clear=1; osc7577 $$ $t {}", claude(u1), claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {}; osc7577 $$ $(date +%s) argv=a", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {} need=future", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {} {}", claude(u1), claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {} Later=1", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {} =1", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {} later=a@b", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {} junk", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {} mac=00", claude(u1)), "shell".into()),
+        (rejected(&format!("\"argv=$(b64 bin/claude),$(b64 --resume),$(b64 {u1})\"")), resumed(&format!("claude {u2}"))),
+        (rejected(&format!("\"argv=$(b64 -claude),$(b64 --resume),$(b64 {u1})\"")), resumed(&format!("claude {u2}"))),
+        (rejected("argv="), resumed(&format!("claude {u2}"))),
+        (rejected("\"argv=$(b64 claude),$(b64 --resume),$(printf 'a\\033b' | base64)\""), resumed(&format!("claude {u2}"))),
+        (rejected(&format!("{} \"cwd=$(b64 elsewhere)\"", claude(u1))), resumed(&format!("claude {u2}"))),
+        (rejected("clear=2"), resumed(&format!("claude {u2}"))),
+        (rejected(&format!("{} clear=1", claude(u1))), resumed(&format!("claude {u2}"))),
+        // What a later version adds is left unread, unless needed.
+        (format!("osc7577 $$ $(date +%s) {} later=1", claude(u1)), resumed(&format!("claude {u1}"))),
+        (format!("osc7577 $$ $(date +%s) {} need=argv,cwd", claude(u1)), resumed(&format!("claude {u1}"))),
+        // A conversation named by anything but a UUID, which claude would
+        // read as a flag.
+        (format!("osc7577 $$ $(date +%s) {}", claude("--dangerously-skip-permissions")), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {}", claude("0b9a6c1e3f4d4a5b8c7d9e0f1a2b3c4d")), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {}", claude("zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz")), "shell".into()),
+        // --resume, its padding bits not zero, or unpadded; claude, padded
+        // midway.
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 claude),LS1yZXN1bWV=,$(b64 {u1})\""), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 claude),LS1yZXN1bWU,$(b64 {u1})\""), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) \"argv=Y2w=YXVkZQ==,$(b64 --resume),$(b64 {u1})\""), "shell".into()),
+        // Only the commands Moonship trusts, and only by their bare name.
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 claude),$(b64 --resume),$(b64 {u1}),$(b64 --dangerously-skip-permissions)\""), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 {}),$(b64 --resume),$(b64 {u1})\"", planted.display()), resumed(&format!("claude {u1}"))),
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 eval),$(b64 'touch {}/pwned')\"", home.display()), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 vim),$(b64 --resume),$(b64 {u1})\""), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 /x/notclaude),$(b64 --resume),$(b64 {u1})\""), "shell".into()),
+        (
+            format!("osc7577 $$ $(date +%s) \"argv=$(b64 /Applications/Codex.app/Contents/MacOS/codex),$(b64 resume),$(b64 {u3}),$(b64 --no-daemon)\""),
+            resumed(&format!("codex {u3}")),
+        ),
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 pi),$(b64 --session),$(b64 {u4})\""), resumed(&format!("pi {u4}"))),
+        // Where it says, if that folder is there.
+        (format!("osc7577 $$ $(date +%s) {} \"cwd=$(b64 ~/elsewhere)\"", claude(u1)), format!("claude {u1} in {}/elsewhere", home.display())),
+        (format!("osc7577 $$ $(date +%s) {} \"cwd=$(b64 ~/nowhere)\"", claude(u1)), "shell".into()),
+    ];
+    let mut core = None;
+    for (sent, _) in &cases {
+        let id = ms.open(&["sh", "-i"]);
+        core.get_or_insert_with(|| ms.core_pid());
+        ms.wait_for_screen(&id, at_prompt);
+        ms.ok(&["write", &id, &format!("cd ~ && {sent} && echo sent\r")]);
+        ms.wait_for_screen(&id, |rows| rows.contains(&"sent"));
+    }
+    // However they broke the rules, none cost the Core its life.
+    assert_eq!(Some(ms.core_pid()), core);
+    assert_eq!(after_reboot(&ms), cases.into_iter().map(|(_, back)| back).collect::<Vec<_>>());
+    assert!(!ms.dir.join("planted-ran").exists() && !home.join("pwned").exists());
+}
+
+#[test]
+fn a_program_that_ends_is_forgotten_once_a_moments_grace_is_over() {
+    let ms = Moonship::with_agents();
+    let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-i"]));
+    for id in [&a, &b] {
+        ms.wait_for_screen(id, at_prompt);
+        ms.ok(&["write", id, "cd ~ && claude\r"]);
+        ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    }
+    // One agent ends as a person ends it...
+    ms.ok(&["write", &a, "\r"]);
+    ms.wait_for_screen(&a, at_prompt);
+    std::thread::sleep(Duration::from_millis(2500));
+    // ...the other a moment before a reboot ends Moonship.
+    ms.ok(&["write", &b, "\r"]);
+    ms.wait_for_screen(&b, at_prompt);
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
+    assert_eq!(after_reboot(&ms), ["shell".to_owned(), format!("claude {CONVERSATION} in {}", home.display())]);
+}
+
+#[test]
+fn how_to_resume_a_program_outlives_crashes_and_handoffs_unless_it_ended_while_no_core_ran() {
+    let ms = Moonship::with_agents();
+    let [a, b, c, d]: [String; 4] = std::array::from_fn(|_| ms.open(&["sh", "-i"]));
+    for id in [&a, &c, &d] {
+        ms.wait_for_screen(id, at_prompt);
+        ms.ok(&["write", id, "cd ~ && claude\r"]);
+        ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    }
+    // The agent in c ends while no Core runs.
+    let screen = ms.ok(&["read", &c]);
+    let agent = screen.lines().find_map(|row| row.rsplit_once(" as ")).unwrap().1.to_owned();
+    let core = ms.core_pid();
+    assert!(Command::new("kill").args(["-STOP", core.trim()]).status().unwrap().success());
+    assert!(Command::new("kill").args(["-TERM", &agent]).status().unwrap().success());
+    while Command::new("kill").args(["-0", &agent]).stderr(Stdio::null()).status().unwrap().success() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ms.crash_core();
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    // A program started since signs with the secret its shell was given
+    // before.
+    ms.wait_for_screen(&b, at_prompt);
+    ms.ok(&["write", &b, "cd ~ && claude\r"]);
+    ms.wait_for_screen(&b, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    // One that ends after them is forgotten as ever.
+    ms.ok(&["write", &d, "\r"]);
+    ms.wait_for_screen(&d, at_prompt);
+    std::thread::sleep(Duration::from_millis(2500));
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
+    let resumed = format!("claude {CONVERSATION} in {}", home.display());
+    assert_eq!(after_reboot(&ms), [resumed.clone(), resumed, "shell".to_owned(), "shell".to_owned()]);
+}
+
+#[test]
+fn the_program_nearest_its_terminal_is_resumed_and_a_resume_that_fails_is_not_tried_again() {
+    let ms = Moonship::with_agents();
+    let codex = "2e3d4c5b-6a7f-4e8d-9cab-1f2e3d4c5b6a";
+    let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-i"]));
+    // The shell in a tells how to resume a codex conversation for itself,
+    // then runs claude, which tells its own.
+    let typed = format!("cd ~ && osc7577 $$ $(date +%s) \"argv=$(b64 codex),$(b64 resume),$(b64 {codex})\" && claude\r");
+    for (id, typed) in [(&a, typed.as_str()), (&b, "cd ~ && claude\r")] {
+        ms.wait_for_screen(id, at_prompt);
+        ms.ok(&["write", id, typed]);
+        ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    }
+    // claude cannot be found after the reboot: b comes back a shell.
+    let claude = std::fs::read(ms.dir.join("bin/claude")).unwrap();
+    std::fs::remove_file(ms.dir.join("bin/claude")).unwrap();
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
+    let codex_resumed = format!("codex {codex} in {}", home.display());
+    assert_eq!(after_reboot(&ms), [codex_resumed.clone(), "shell".to_owned()]);
+    // Found again, it is not tried again; codex, which told again once
+    // resumed, is resumed again.
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(ms.dir.join("bin/claude"), claude).unwrap();
+    std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(after_reboot(&ms), [codex_resumed, "shell".to_owned()]);
+}
+
+#[test]
+fn each_terminal_gives_its_programs_a_secret_of_its_own_which_moonship_shows_nowhere() {
+    let ms = Moonship::with_agents();
+    // Opened from inside another terminal that speaks the protocol.
+    let [a, b]: [String; 2] = std::array::from_fn(|_| {
+        let mut open = ms.command(&["open", "sh", "-i"]);
+        open.env("OSC7577_TOKEN", "the-outer-terminals-secret").env("PROGRAM_RESUME_TOKEN", "an-older-drafts-secret");
+        String::from_utf8(open.output().unwrap().stdout).unwrap().trim().to_owned()
+    });
+    for (id, file) in [(&a, "a"), (&b, "b")] {
+        ms.wait_for_screen(id, at_prompt);
+        ms.ok(&["write", id, &format!("printf %s \"$OSC7577_TOKEN\" > ~/{file}; printf %s \"$PROGRAM_RESUME_TOKEN\" >> ~/{file}; echo kept\r")]);
+        ms.wait_for_screen(id, |rows| rows.contains(&"kept"));
+    }
+    let [secret_a, secret_b] = ["a", "b"].map(|file| std::fs::read_to_string(ms.dir.join("home").join(file)).unwrap());
+    for secret in [&secret_a, &secret_b] {
+        assert_eq!(secret.len(), 43, "{secret:?}");
+        assert!(secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'), "{secret:?}");
+    }
+    assert_ne!(secret_a, secret_b);
+    // A program that is not a shell, which may read the first of two names
+    // alike where a shell reads the last, finds only its Terminal's.
+    let mut open = ms.command(&["open", "env"]);
+    open.env("OSC7577_TOKEN", "the-outer-terminals-secret").env("PROGRAM_RESUME_TOKEN", "an-older-drafts-secret");
+    let env = String::from_utf8(open.output().unwrap().stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&env, |rows| rows.iter().any(|row| row.starts_with("OSC7577_TOKEN=") && row.len() == 57));
+    let shown = ms.ok(&["read", &env, "--all"]);
+    let secrets: Vec<&str> = shown.lines().filter(|row| row.starts_with("OSC7577_TOKEN=") || row.starts_with("PROGRAM_RESUME_TOKEN=")).collect();
+    assert!(secrets.len() == 1 && secrets[0].starts_with("OSC7577_TOKEN=") && secrets[0].len() == 57, "{shown}");
+    // Not in anything Moonship tells, nor in what it keeps on disk.
+    let told = [ms.ok(&["status"]), ms.ok(&["layout"]), ms.ok(&["read", &a]), ms.ok(&["read", &b, "--all"])].concat();
+    let kept = String::from_utf8_lossy(&std::fs::read(ms.dir.join("state/restore")).unwrap()).into_owned();
+    let log = std::fs::read_to_string(ms.dir.join("run/core.log")).unwrap();
+    for secret in [&secret_a, &secret_b] {
+        assert!(!told.contains(secret.as_str()) && !kept.contains(secret.as_str()) && !log.contains(secret.as_str()));
+    }
+}
+
+#[test]
+fn under_a_shell_whose_words_moonship_does_not_know_an_agent_comes_back_as_a_shell() {
+    let ms = Moonship::with_agents();
+    // fish, say: its -c reads its arguments its own way.
+    std::fs::copy(ms.dir.join("shell/sh"), ms.dir.join("shell/fish")).unwrap();
+    let a = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&a, at_prompt);
+    ms.ok(&["write", &a, "cd ~ && claude\r"]);
+    ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    ms.reboot();
+    let out = ms.command(&["restore"]).env("SHELL", ms.dir.join("shell/fish")).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap();
+    ms.wait_for_screen(id.trim(), at_prompt);
+    assert!(!ms.ok(&["read", id.trim()]).contains("resumed"));
+}
+
+#[test]
+fn the_nearest_program_that_can_resume_does_the_latest_of_equals_where_it_worked_or_else_where_its_terminal_did() {
+    let ms = Moonship::with_agents();
+    for folder in ["home/b", "home/d"] {
+        std::fs::create_dir_all(ms.dir.join(folder)).unwrap();
+    }
+    let [a, b, c, d, e]: [String; 5] = std::array::from_fn(|_| ms.open(&["sh", "-i"]));
+    // a's shell tells how to resume it with a program Moonship does not
+    // trust, then runs claude. b's claude works in a folder gone by the
+    // reboot, which its report did not name; d's in one still there. In c,
+    // a codex conversation is told of by a program beside claude, before
+    // claude tells of its own; in e, after claude's, by a program claude
+    // ran.
+    let codex = "2e3d4c5b-6a7f-4e8d-9cab-1f2e3d4c5b6a";
+    let tell_codex = format!("osc7577 $$ $(date +%s) \"argv=$(b64 codex),$(b64 resume),$(b64 {codex})\"");
+    let beside = format!("cd ~; sh -c '{tell_codex}; exec sleep 600' & sleep 1; claude\r");
+    let tell_claude = format!("osc7577 $$ $(date +%s) \"argv=$(b64 claude),$(b64 --resume),$(b64 {CONVERSATION})\"");
+    let below = format!("cd ~ && sh -c '{tell_claude}; sh -c \"sleep 1; {}; echo reported; exec sleep 600\"; true'\r", tell_codex.replace('"', "\\\"").replace('$', "\\$"));
+    let typed = [
+        (&a, "cd ~ && osc7577 $$ $(date +%s) \"argv=$(b64 vim)\" && claude\r"),
+        (&b, "cd ~ && (cd ~/b && exec claude)\r"),
+        (&c, beside.as_str()),
+        (&d, "cd ~ && (cd ~/d && exec claude)\r"),
+        (&e, below.as_str()),
+    ];
+    for (id, typed) in typed {
+        ms.wait_for_screen(id, at_prompt);
+        ms.ok(&["write", id, typed]);
+        ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    }
+    std::fs::remove_dir(ms.dir.join("home/b")).unwrap();
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
+    let resumed = format!("claude {CONVERSATION} in {}", home.display());
+    let in_d = format!("claude {CONVERSATION} in {}/d", home.display());
+    assert_eq!(after_reboot(&ms), [resumed.clone(), resumed.clone(), resumed.clone(), in_d, resumed]);
 }

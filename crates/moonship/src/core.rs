@@ -5,9 +5,10 @@
 
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
-use crate::layout::{self, Layout};
+use crate::layout::{self, Layout, Resume};
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::restore;
+use crate::resume;
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Queue, Reply, Request};
@@ -17,7 +18,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A bell this soon after the Terminal was written to answers a key, as
 /// when a completion finds nothing or an editor refuses a motion: it asks
@@ -264,6 +265,14 @@ impl Core {
         for &id in &ids {
             self.watch_front(id);
         }
+        // What told how to resume it and ended while no Core ran is
+        // forgotten; the end of the rest is heard.
+        for (pid, started) in self.layout.resume_owners() {
+            let running = sys::process(pid).is_some_and(|process| process.started == started);
+            if !running || !self.hear_end(pid) {
+                self.layout.forget_resumes(pid, |r| r.started == started);
+            }
+        }
         for (&id, t) in &self.terminals {
             self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
         }
@@ -305,6 +314,58 @@ impl Core {
         }
     }
 
+    /// A report of how to resume a program in Terminal `id` (OSC 7577):
+    /// heard only if signed with the Terminal's secret within a minute of
+    /// now, and no older than what the same program last told.
+    fn heard_resume(&mut self, id: u32, body: &[u8]) {
+        let (Some(t), Some(token)) = (self.terminals.get(&id), self.layout.token(id)) else { return };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let Some(heard) = resume::hear(body, token, now) else { return };
+        if self.layout.resume(id, heard.pid).is_some_and(|told| told.time > heard.time) {
+            return;
+        }
+        let top = t.pid;
+        let changed = match heard.report {
+            // A report that is no good takes back whatever its program
+            // told before.
+            None => self.layout.void_resumes(heard.pid),
+            Some(report) => {
+                let Some(owner) = sys::process(heard.pid) else { return };
+                let (argv, cwd) = match report {
+                    resume::Report::Clear => (Vec::new(), None),
+                    resume::Report::Set { argv, cwd } => (argv, cwd),
+                };
+                // Where it works now stands in for a folder it did not name.
+                let folder = if cwd.is_none() { sys::folder(heard.pid).unwrap_or_default() } else { String::new() };
+                let (started, depth, uid, time, cwd) = (owner.started, depth_below(heard.pid, top), sys::uid(), heard.time, cwd.unwrap_or_default());
+                self.layout.set_resume(id, heard.pid, Resume { started, depth, uid, time, argv, cwd, folder });
+                if !self.hear_end(heard.pid) {
+                    self.layout.forget_resumes(heard.pid, |r| r.started == started);
+                }
+                true
+            }
+        };
+        if changed {
+            self.memory_changed = true;
+            self.restore_changed = true;
+        }
+    }
+
+    /// Asks to hear when process `pid` ends; false if it has ended.
+    fn hear_end(&self, pid: Pid) -> bool {
+        self.kq.change(pid as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT).is_ok()
+    }
+
+    /// Forgets how to resume process `pid` once its grace is over, unless
+    /// that number now names a process that told since.
+    fn resume_owner_gone(&mut self, pid: Pid) {
+        let running = sys::process(pid).map(|process| process.started);
+        if self.layout.forget_resumes(pid, |r| Some(r.started) != running) {
+            self.memory_changed = true;
+            self.restore_changed = true;
+        }
+    }
+
     /// Brings back the Terminals the restore file tells of, if they wait
     /// to be: each running `argv` in its folder, or in `cwd` if that is
     /// gone, with `env`. The file is taken first, before anything opens, so
@@ -325,7 +386,26 @@ impl Core {
         let (mut opened, mut ids) = (BTreeMap::new(), Vec::new());
         for old in saved.terminals() {
             let folder = saved.folder(old).filter(|folder| Path::new(folder).is_dir()).unwrap_or(cwd).to_owned();
-            if let Ok(id) = self.open(argv, &folder, &env) {
+            // A program that told how to resume it comes back resumed, the
+            // nearest to the Terminal's own of those that can: what they told
+            // is a command Moonship trusts, heard by this user, and the
+            // folder the report named, if it named one, is there.
+            let resumed = saved
+                .resumes(old)
+                .filter(|r| r.uid == sys::uid())
+                .filter_map(|r| {
+                    let place = match (r.cwd.as_str(), r.folder.as_str()) {
+                        ("", found) if Path::new(found).is_dir() => found,
+                        ("", _) => &folder,
+                        (named, _) => Some(named).filter(|named| Path::new(named).is_dir())?,
+                    };
+                    let program = resume::wrapped(argv.first()?, resume::trusted(&r.argv)?)?;
+                    Some(((r.depth, std::cmp::Reverse(r.time)), program, place.to_owned()))
+                })
+                .min_by(|a, b| a.0.cmp(&b.0))
+                .map(|(_, program, place)| (program, place));
+            let (program, folder) = resumed.unwrap_or_else(|| (argv.to_vec(), folder));
+            if let Ok(id) = self.open(&program, &folder, &env) {
                 opened.insert(old, id);
                 ids.push(id);
             }
@@ -416,6 +496,12 @@ impl Core {
             (sys::EVFILT_READ, Some(Source::Keeper)) => self.read_keeper(),
             (sys::EVFILT_WRITE, Some(Source::Client)) => self.flush(fd),
             (sys::EVFILT_WRITE, Some(Source::Keeper)) => self.flush_keeper(),
+            // A program that told how to resume it ended; once the grace
+            // is over, it is forgotten.
+            (sys::EVFILT_PROC, _) => {
+                let _ = self.kq.after(ev.ident, GRACE);
+            }
+            (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
         Ok(())
@@ -884,6 +970,7 @@ impl Core {
                 vt::Event::Reply(reply) => self.send_keeper(&ToKeeper::Input { id, bytes: reply }),
                 vt::Event::Bell => self.attention(id, None),
                 vt::Event::Notification(text) => self.attention(id, Some(text)),
+                vt::Event::Resume(body) => self.heard_resume(id, &body),
             }
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
@@ -1059,7 +1146,10 @@ impl Core {
         // Run in a Terminal, the command that asks names it: an Agent there
         // opens its Helpers.
         let opener = env.iter().find_map(|pair| pair.strip_prefix("MOONSHIP_TERMINAL=")).and_then(|id| id.parse().ok());
-        let env = program_env(&self.runtime, id, env);
+        // A secret for its programs to sign how to resume them with; none
+        // when Moonship runs as root, where the protocol hears no report.
+        let token = (sys::uid() != 0).then(resume::token).flatten();
+        let env = program_env(&self.runtime, id, env, token.as_deref());
         let path = argv.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
         })?;
@@ -1099,6 +1189,9 @@ impl Core {
         let program = argv.first().and_then(|name| Path::new(name).file_name());
         self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
         self.layout.set_folder(id, cwd.to_owned());
+        if let Some(token) = token {
+            self.layout.set_token(id, token);
+        }
         match opener.filter(|&opener| self.terminals.get(&opener).is_some_and(|t| agent(opener, t, &self.layout).is_some())) {
             Some(agent) => self.layout.add_helper(id, agent, |t| self.terminals.get(&t).map(|t| (t.cols, t.rows))),
             None => self.layout.add(id),
@@ -1393,9 +1486,12 @@ fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
 /// it (the Core's own if it sent none), minus what would make the program
 /// believe it runs inside another multiplexer or over SSH (Codex, for one,
 /// then stops reporting its Status), plus what tells it where it is.
-fn program_env(runtime: &Runtime, id: u32, opener: &[String]) -> Vec<(String, String)> {
-    const FOREIGN: [&str; 8] =
-        ["TMUX", "TMUX_PANE", "STY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "WINDOWID", "TERM_SESSION_ID"];
+fn program_env(runtime: &Runtime, id: u32, opener: &[String], token: Option<&str>) -> Vec<(String, String)> {
+    const FOREIGN: [&str; 10] = [
+        "TMUX", "TMUX_PANE", "STY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "WINDOWID", "TERM_SESSION_ID",
+        // Another terminal's secret too: the protocol forbids passing it on.
+        "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN",
+    ];
     const FOREIGN_PREFIXES: [&str; 7] = ["ZELLIJ", "HERDR", "REX_", "WEZTERM", "KITTY_", "GHOSTTY", "ITERM"];
     const OURS: [&str; 4] = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
     let base: Vec<(String, String)> = if opener.is_empty() {
@@ -1414,8 +1510,32 @@ fn program_env(runtime: &Runtime, id: u32, opener: &[String]) -> Vec<(String, St
     env.push(("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into()));
     env.push(("MOONSHIP_RUNTIME_DIR".into(), runtime.dir.display().to_string()));
     env.push(("MOONSHIP_TERMINAL".into(), id.to_string()));
+    if let Some(token) = token {
+        env.push(("OSC7577_TOKEN".into(), token.to_owned()));
+    }
     env
 }
+
+/// How many parents up from process `pid` a Terminal's program `top` is:
+/// the most there is if it is none of them.
+fn depth_below(pid: Pid, top: Pid) -> u32 {
+    let mut at = pid;
+    for depth in 0..64 {
+        if at == top {
+            return depth;
+        }
+        match sys::process(at) {
+            Some(process) if process.parent > 1 => at = process.parent,
+            _ => break,
+        }
+    }
+    u32::MAX
+}
+
+/// How long a program that told how to resume it is remembered once it
+/// ends, as the protocol suggests: a reboot ends programs a moment before
+/// it ends the Core, and their records must outlive them.
+const GRACE: Duration = Duration::from_secs(2);
 
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.

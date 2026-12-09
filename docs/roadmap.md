@@ -59,6 +59,17 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   when it opens (`moonship restore`). Kept in a file of the user's as it
   changes, never by a timer; a Moonship started first, a crash or a Handoff
   never writes over what waits to be restored.
+- **Agents resumed after a reboot** (2026-12-09): the terminal's side of
+  the Program Resume Protocol (OSC 7577, revision 0.6). Each Terminal gives
+  its programs a secret of their own, which outlives crashes and Handoffs
+  and is shown nowhere; a report signed with it, sent within the minute and
+  newer than the last, tells which command resumes its program, and at a
+  Restore the nearest program that can resume does, in its folder, through
+  the user's login shell. Only claude's, codex's and pi's own resume
+  commands are run (ADR-0006). What a program told is forgotten two seconds
+  after it ends, so a reboot keeps it, and is used once. Proven end to end
+  with stand-ins for the agents that sign as the protocol says, against 63
+  deliberately broken builds.
 - **Layout in the Core**: the Sidebar's order, Splits with integer shares,
   Pins, Helpers that open in their Agent's Split, closing, focus and the
   Attention strip, all behind CLI commands (`moonship layout`, `join`,
@@ -171,10 +182,10 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, links, clipboard and notifications, images (kitty graphics,
   sixel), reflow.
-- **Agents in the Core, the rest**: resume commands from OSC 7577; hooks
-  for agents that report nothing themselves.
-- **Restore after a reboot, the rest**: Agents that can resume (OSC 7577)
-  resumed where they left off, and titles with them.
+- **Agents in the Core, the rest**: hooks for agents that report nothing
+  themselves, first Claude Code's, which tells how to resume its
+  conversation, as Claude Code does not.
+- **Restore after a reboot, the rest**: titles.
 - **Keys, the rest**: AppKit sends Control with Return and Control with
   `/` to `performKeyEquivalent:` instead of `keyDown:`, so they need that
   path too; and whether `keyUp:` arrives while Command is held is to be

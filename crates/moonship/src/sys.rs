@@ -126,6 +126,10 @@ unsafe extern "C" {
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+    fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
+    fn getuid() -> u32;
+    /// CommonCrypto's, in libSystem.
+    fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
 }
 
 /// `PROC_PIDTBSDINFO`: a process's `struct proc_bsdinfo`.
@@ -172,13 +176,14 @@ struct ProcBsdInfo {
 
 const _: () = assert!(std::mem::size_of::<ProcBsdInfo>() == 136);
 
-/// What the kernel tells of a process: its name, the process group in the
-/// foreground of its controlling terminal (0 if it has none), and when it
-/// started, in microseconds since 1970, which tells it from any later
-/// process given its number.
+/// What the kernel tells of a process: its name, its parent, the process
+/// group in the foreground of its controlling terminal (0 if it has none),
+/// and when it started, in microseconds since 1970, which tells it from
+/// any later process given its number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
     pub name: String,
+    pub parent: Pid,
     pub foreground: Pid,
     pub started: u64,
 }
@@ -198,7 +203,28 @@ pub fn process(pid: Pid) -> Option<Process> {
     // The longer name, when the process has one; else the command's.
     let name = Some(text(&info.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&info.comm));
     let started = info.start_tvsec.saturating_mul(1_000_000).saturating_add(info.start_tvusec);
-    Some(Process { name, foreground: info.tpgid as Pid, started })
+    Some(Process { name, parent: info.ppid as Pid, foreground: info.tpgid as Pid, started })
+}
+
+/// Fills `bytes` from the kernel's random source, at most 256 of them.
+pub fn random(bytes: &mut [u8]) -> io::Result<()> {
+    // SAFETY: the buffer holds as many bytes as it is said to.
+    check(unsafe { getentropy(bytes.as_mut_ptr().cast(), bytes.len()) }).map(drop)
+}
+
+/// The SHA-256 digest of `data`.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut digest = [0u8; 32];
+    let len = u32::try_from(data.len()).expect("less than 4 GiB to digest");
+    // SAFETY: `data` holds `len` bytes, and the digest takes its 32.
+    unsafe { CC_SHA256(data.as_ptr().cast(), len, digest.as_mut_ptr()) };
+    digest
+}
+
+/// The user this process runs as.
+pub fn uid() -> u32 {
+    // SAFETY: getuid cannot fail.
+    unsafe { getuid() }
 }
 
 /// The working folder of process `pid`, if it still runs and its path is

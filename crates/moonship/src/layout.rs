@@ -48,6 +48,42 @@ impl Side {
     }
 }
 
+/// How a program in a Terminal said it may be resumed after a reboot (OSC
+/// 7577).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    /// When the program started, in microseconds since 1970: a later
+    /// process given its number is not it.
+    pub started: u64,
+    /// How far below the Terminal's own program it ran: the protocol
+    /// prefers the nearest.
+    pub depth: u32,
+    /// The user Moonship ran as when it heard the report: Moonship running
+    /// as anyone else resumes nothing of it.
+    pub uid: u32,
+    /// When it last reported, by its own clock: anything it sent earlier
+    /// is not heard.
+    pub time: u64,
+    /// The command that resumes it; none once it said there is none.
+    pub argv: Vec<String>,
+    /// The folder the report said to run the command in, if it said: once
+    /// it is gone, the program is not resumed.
+    pub cwd: String,
+    /// The folder the program worked in when it reported, if the report
+    /// said none: once it is gone, its Terminal's stands in.
+    pub folder: String,
+}
+
+/// A Terminal's secret, which no debugging output shows.
+#[derive(Clone, PartialEq, Eq)]
+struct Secret(String);
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Secret")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
     /// The Sidebar's rows in the order the user gave them: a Terminal alone
@@ -83,6 +119,13 @@ pub struct Layout {
     /// The folder each Terminal's program was last seen working in, which
     /// it comes back in after a reboot.
     folders: BTreeMap<u32, String>,
+    /// Each Terminal's secret, which the programs in it sign their reports
+    /// of how to resume them with: kept for every Core that comes after,
+    /// and never on disk.
+    tokens: BTreeMap<u32, Secret>,
+    /// How the programs in each Terminal said they may be resumed, by
+    /// process.
+    resumes: BTreeMap<u32, BTreeMap<i32, Resume>>,
 }
 
 impl Layout {
@@ -258,6 +301,8 @@ impl Layout {
         self.fronts.remove(&id);
         self.gone.remove(&id);
         self.folders.remove(&id);
+        self.tokens.remove(&id);
+        self.resumes.remove(&id);
         self.helpers.remove(&id);
         self.helpers.retain(|_, agent| *agent != id);
     }
@@ -290,6 +335,7 @@ impl Layout {
         named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.marks.keys()));
         named.extend(self.programs.keys().chain(self.inferred.keys()).chain(self.focus.as_ref()));
         named.extend(self.fronts.keys().chain(&self.gone).chain(self.folders.keys()));
+        named.extend(self.tokens.keys().chain(self.resumes.keys()));
         named.extend(self.helpers.iter().flat_map(|(&h, &a)| [h, a]));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
@@ -447,10 +493,70 @@ impl Layout {
     }
 
     /// What comes back after a reboot: where every Terminal sits, which are
-    /// pinned, the one the user looks at, and the folder of each.
+    /// pinned, the one the user looks at, the folder of each, and how its
+    /// programs may be resumed. No secret.
     pub fn restorable(&self) -> Layout {
         let (rows, pinned, focus, folders) = (self.rows.clone(), self.pinned.clone(), self.focus, self.folders.clone());
-        Layout { rows, pinned, focus, folders, ..Layout::default() }
+        let resumes = self
+            .resumes
+            .iter()
+            .map(|(&id, by)| (id, by.iter().filter(|(_, r)| !r.argv.is_empty()).map(|(&pid, r)| (pid, r.clone())).collect::<BTreeMap<_, _>>()))
+            .filter(|(_, by)| !by.is_empty())
+            .collect();
+        Layout { rows, pinned, focus, folders, resumes, ..Layout::default() }
+    }
+
+    pub fn set_token(&mut self, id: u32, token: String) {
+        self.tokens.insert(id, Secret(token));
+    }
+
+    /// The secret of Terminal `id`'s programs, if it has one.
+    pub fn token(&self, id: u32) -> Option<&str> {
+        self.tokens.get(&id).map(|token| token.0.as_str())
+    }
+
+    /// What process `pid` last told of how to resume it in Terminal `id`.
+    pub fn resume(&self, id: u32, pid: i32) -> Option<&Resume> {
+        self.resumes.get(&id)?.get(&pid)
+    }
+
+    pub fn set_resume(&mut self, id: u32, pid: i32, resume: Resume) {
+        self.resumes.entry(id).or_default().insert(pid, resume);
+    }
+
+    /// How the programs in Terminal `id` said they may be resumed.
+    pub fn resumes(&self, id: u32) -> impl Iterator<Item = &Resume> {
+        self.resumes.get(&id).into_iter().flat_map(BTreeMap::values)
+    }
+
+    /// Every process that told of how to resume it, with when it started.
+    pub fn resume_owners(&self) -> BTreeSet<(i32, u64)> {
+        self.resumes.values().flat_map(|by| by.iter().map(|(&pid, r)| (pid, r.started))).collect()
+    }
+
+    /// Forgets what process `pid` told wherever `gone` says it is of a
+    /// process that is gone. Returns whether anything changed.
+    pub fn forget_resumes(&mut self, pid: i32, gone: impl Fn(&Resume) -> bool) -> bool {
+        let mut changed = false;
+        for by in self.resumes.values_mut() {
+            if by.get(&pid).is_some_and(&gone) {
+                by.remove(&pid);
+                changed = true;
+            }
+        }
+        self.resumes.retain(|_, by| !by.is_empty());
+        changed
+    }
+
+    /// Takes back every command process `pid` told of, keeping when it
+    /// told it. Returns whether anything changed.
+    pub fn void_resumes(&mut self, pid: i32) -> bool {
+        let mut changed = false;
+        for r in self.resumes.values_mut().filter_map(|by| by.get_mut(&pid)) {
+            changed |= !r.argv.is_empty();
+            r.argv.clear();
+        }
+        changed
     }
 
     /// Puts Terminals just opened where those of `saved` sat, `opened`
@@ -517,6 +623,17 @@ impl Layout {
         w.u32(self.folders.len() as u32);
         for (&id, folder) in &self.folders {
             w.u32(id).str(folder);
+        }
+        w.u32(self.tokens.len() as u32);
+        for (&id, token) in &self.tokens {
+            w.u32(id).str(&token.0);
+        }
+        w.u32(self.resumes.len() as u32);
+        for (&id, by) in &self.resumes {
+            w.u32(id).u32(by.len() as u32);
+            for (&pid, r) in by {
+                w.u32(pid as u32).u64(r.started).u32(r.depth).u32(r.uid).u64(r.time).strs(&r.argv).str(&r.cwd).str(&r.folder);
+            }
         }
         w.finish()
     }
@@ -586,6 +703,23 @@ impl Layout {
                 layout.folders.insert(id, folder);
             }
         }
+        if version >= 7 {
+            for _ in 0..r.u32()? {
+                let id = r.u32()?;
+                layout.tokens.insert(id, Secret(r.str()?));
+            }
+            for _ in 0..r.u32()? {
+                let id = r.u32()?;
+                let mut by = BTreeMap::new();
+                for _ in 0..r.u32()? {
+                    let pid = r.u32()? as i32;
+                    let (started, depth, uid, time) = (r.u64()?, r.u32()?, r.u32()?, r.u64()?);
+                    let resume = Resume { started, depth, uid, time, argv: r.strs()?, cwd: r.str()?, folder: r.str()? };
+                    by.insert(pid, resume);
+                }
+                layout.resumes.insert(id, by);
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -599,8 +733,8 @@ impl Layout {
 /// Bumped whenever the encoding changes. A Core reads the layouts older
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
 /// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
-/// folders.
-const VERSION: u8 = 6;
+/// folders, 7 the secrets and how programs may be resumed.
+const VERSION: u8 = 7;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.

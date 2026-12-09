@@ -91,5 +91,9 @@ The moment a running Core or Keeper passes every Terminal, intact, to a process 
 _Avoid_: restart, reload, migration
 
 **Restore**:
-Bringing back, after a reboot, every Terminal where it sat, each in its folder: once, when the App opens. A program that can resume where it left off does; any other Terminal comes back as a shell.
+Bringing back, after a reboot, every Terminal where it sat, each in its folder: once, when the App opens. An Agent that told how to Resume does; any other Terminal comes back as a shell.
 _Avoid_: session restore, reopen, recovery
+
+**Resume**:
+An Agent coming back, at a Restore, in the conversation it left, because it told Moonship how. Only an agent's own resume command is run.
+_Avoid_: relaunch, reattach, session restore

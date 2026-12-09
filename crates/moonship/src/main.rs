@@ -11,6 +11,7 @@ mod keeper;
 mod layout;
 mod link;
 mod restore;
+mod resume;
 mod runtime;
 mod settings;
 mod sys;

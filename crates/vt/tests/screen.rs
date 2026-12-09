@@ -1655,3 +1655,30 @@ fn a_notification_is_checked_as_a_reported_message_is() {
     s.feed(b"\x1b]9;done\x07");
     assert_eq!(s.take_events(), [vt::Event::Notification("done".into())]);
 }
+
+/// What programs reported of how to resume them when fed `bytes`.
+fn resume_reports(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let mut s = Screen::new(80, 24);
+    s.feed(bytes);
+    s.take_events().into_iter().filter_map(|event| if let vt::Event::Resume(body) = event { Some(body) } else { None }).collect()
+}
+
+#[test]
+fn a_report_of_how_to_resume_a_program_is_heard_as_it_was_sent() {
+    // Its body, exactly as sent and ended either way: whether it is any
+    // good is the Core's to tell (the Program Resume Protocol's vector).
+    let body = &b"pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"[..];
+    assert_eq!(resume_reports(&[b"\x1b]7577;", body, b"\x1b\\"].concat()), [body]);
+    assert_eq!(resume_reports(&[b"\x1b]7577;", body, b"\x07"].concat()), [body]);
+    // The reserved body is none, and so is one longer than any program
+    // needs: eight times what the protocol has every terminal take.
+    let none: [Vec<u8>; 0] = [];
+    assert_eq!(resume_reports(b"\x1b]7577;?\x07"), none);
+    assert_eq!(resume_reports(format!("\x1b]7577;{}\x07", "a".repeat(vt::RESUME_MAX)).as_bytes()).len(), 1);
+    assert_eq!(resume_reports(format!("\x1b]7577;{}\x07", "a".repeat(vt::RESUME_MAX + 1)).as_bytes()), none);
+    // Nothing is drawn, and the bell that ends it rings nothing.
+    let mut s = Screen::new(80, 24);
+    s.feed(b"\x1b]7577;x\x07");
+    assert_eq!(s.take_events(), [vt::Event::Resume(b"x".to_vec())]);
+    assert_eq!(s.rows()[0], "");
+}

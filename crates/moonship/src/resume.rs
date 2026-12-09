@@ -1,0 +1,208 @@
+//! The terminal's side of the Program Resume Protocol (OSC 7577, revision
+//! 0.6): a secret for each Terminal, the reports checked against it, and the
+//! commands Moonship runs again after a reboot.
+
+use crate::sys;
+
+/// A Terminal's secret, which programs in it sign their reports with: 32
+/// bytes from the kernel's random source, as the 43 characters of
+/// `[A-Za-z0-9_-]` the protocol asks for.
+pub fn token() -> Option<String> {
+    let mut bytes = [0u8; 32];
+    sys::random(&mut bytes).ok()?;
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut token = String::with_capacity(43);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..=chunk.len() {
+            token.push(DIGITS[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    Some(token)
+}
+
+/// A report whose signature and time are good: who sent it and when, and
+/// what it asks, or `None` if it is no good otherwise.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Heard {
+    pub pid: i32,
+    pub time: u64,
+    pub report: Option<Report>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Report {
+    /// Forget how to resume the program.
+    Clear,
+    /// Run `argv` to resume it, in `cwd` if it says where.
+    Set { argv: Vec<String>, cwd: Option<String> },
+}
+
+/// What a report says, if its signature is the Terminal's and it was sent
+/// within a minute of `now`; a report that fails either is to be ignored.
+pub fn hear(body: &[u8], token: &str, now: u64) -> Option<Heard> {
+    let (signed, mac) = body.split_at_checked(body.len().checked_sub(MAC.len() + 64)?)?;
+    let mac = mac.strip_prefix(MAC)?;
+    if !mac.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let digest = sys::sha256(&[signed, b":", token.as_bytes()].concat());
+    let differences = digest.iter().zip(mac.chunks(2)).fold(0, |d, (byte, hex)| d | (hex_pair(hex) ^ byte));
+    if differences != 0 {
+        return None;
+    }
+    let pairs: Vec<&[u8]> = signed.split(|&b| b == b':').collect();
+    let value = |key: &[u8]| pairs.iter().find_map(|pair| pair.strip_prefix(key)?.strip_prefix(b"="));
+    let pid = value(b"pid").and_then(number).and_then(|pid| i32::try_from(pid).ok())?;
+    let time = value(b"time").and_then(number)?;
+    if time.abs_diff(now) > WINDOW {
+        return None;
+    }
+    Some(Heard { pid, time, report: read(&pairs) })
+}
+
+/// The report the pairs make, read strictly: any pair that breaks the
+/// grammar, a key given twice, a value that does not fit its key or a
+/// missing key makes it no good.
+fn read(pairs: &[&[u8]]) -> Option<Report> {
+    let (mut argv, mut cwd, mut clear, mut seen) = (None, None, false, Vec::new());
+    for pair in pairs {
+        let at = pair.iter().position(|&b| b == b'=')?;
+        let (key, value) = (&pair[..at], &pair[at + 1..]);
+        let key_chars = !key.is_empty() && key.iter().all(u8::is_ascii_lowercase);
+        let value_chars = value.iter().all(|&b| b.is_ascii_alphanumeric() || b"_.,+/=-".contains(&b));
+        if !key_chars || !value_chars || seen.contains(&key) {
+            return None;
+        }
+        seen.push(key);
+        match key {
+            b"argv" => {
+                let elements = value.split(|&b| b == b',').map(text).collect::<Option<Vec<String>>>()?;
+                let first = elements.first()?;
+                if first.is_empty() || first.starts_with('-') || (first.contains('/') && !first.starts_with('/')) {
+                    return None;
+                }
+                argv = Some(elements);
+            }
+            b"cwd" => cwd = Some(text(value).filter(|cwd| cwd.starts_with('/'))?),
+            b"clear" if value == b"1" => clear = true,
+            b"need" => {
+                if !value.split(|&b| b == b',').all(|key| KNOWN.contains(&key)) {
+                    return None;
+                }
+            }
+            // `mac` is the last pair, and no other.
+            b"clear" | b"mac" => return None,
+            // `pid` and `time`, read already, and the keys of later
+            // versions, which are left unread.
+            _ => {}
+        }
+    }
+    match (argv, clear) {
+        (Some(argv), false) => Some(Report::Set { argv, cwd }),
+        (None, true) => Some(Report::Clear),
+        _ => None,
+    }
+}
+
+/// The command to run in place of a reported one, if it resumes a known
+/// agent's conversation in the way that agent reports it, and nothing
+/// else: the agent by its bare name, which the shell finds on its path,
+/// never a path a report names. Any program the agent runs can sign a
+/// report, as the agents that report hand the Terminal's secret on to
+/// what they run, but none can make Moonship run more than this.
+pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let named = |first: &str, name: &str| first == name || first.starts_with('/') && first.rsplit('/').next() == Some(name);
+    let command: &[&str] = match argv.as_slice() {
+        [first, "--resume", id] if named(first, "claude") && uuid(id) => &["claude", "--resume", id],
+        [first, "resume", id] if named(first, "codex") && uuid(id) => &["codex", "resume", id],
+        [first, "resume", id, "--no-daemon"] if named(first, "codex") && uuid(id) => &["codex", "resume", id, "--no-daemon"],
+        [first, "--session", id] if named(first, "pi") && uuid(id) => &["pi", "--session", id],
+        _ => return None,
+    };
+    Some(command.iter().map(|&s| s.to_owned()).collect())
+}
+
+/// The user's shell running `command` once its startup files have run, as
+/// a login shell would, each element of `command` one argument and none
+/// read as the shell's own words; when it ends, an interactive login shell
+/// takes its place. Only for the shells whose `-c` takes its arguments as
+/// POSIX says.
+pub fn wrapped(shell: &str, command: Vec<String>) -> Option<Vec<String>> {
+    const POSIX: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "mksh"];
+    let name = shell.rsplit('/').next()?;
+    if !shell.starts_with('/') || !POSIX.contains(&name) {
+        return None;
+    }
+    let script = r#""$@"; exec "$0" -l"#;
+    Some([shell, "-l", "-i", "-c", script, shell].into_iter().map(str::to_owned).chain(command).collect())
+}
+
+/// The keys this version knows: a report that needs any other is no good.
+const KNOWN: [&[u8]; 7] = [b"pid", b"time", b"mac", b"argv", b"cwd", b"clear", b"need"];
+
+const MAC: &[u8] = b":mac=";
+
+/// How far a report's time may be from the Terminal's clock, in seconds.
+const WINDOW: u64 = 60;
+
+/// A count that starts with no zero.
+fn number(value: &[u8]) -> Option<u64> {
+    if value.first().is_none_or(|&b| b == b'0') || !value.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(value).ok()?.parse().ok()
+}
+
+/// Text that came as base64: valid UTF-8 without a control character.
+fn text(value: &[u8]) -> Option<String> {
+    String::from_utf8(base64(value)?).ok().filter(|text| !text.chars().any(char::is_control))
+}
+
+/// Base64 as RFC 4648 has it, padded, with no bit left over.
+fn base64(value: &[u8]) -> Option<Vec<u8>> {
+    if !value.len().is_multiple_of(4) {
+        return None;
+    }
+    let digit = |b: u8| match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(value.len() / 4 * 3);
+    for (i, quad) in value.chunks(4).enumerate() {
+        let last = i + 1 == value.len() / 4;
+        let padding = quad.iter().rev().take_while(|&&b| b == b'=').count();
+        if padding > 2 || (padding > 0 && !last) {
+            return None;
+        }
+        let mut n = 0u32;
+        for &b in &quad[..4 - padding] {
+            n = n << 6 | u32::from(digit(b)?);
+        }
+        n <<= 6 * padding;
+        let bytes = n.to_be_bytes();
+        let kept = 3 - padding;
+        // What the padding stands for holds nothing.
+        if bytes[1 + kept..].iter().any(|&b| b != 0) {
+            return None;
+        }
+        out.extend_from_slice(&bytes[1..1 + kept]);
+    }
+    Some(out)
+}
+
+fn hex_pair(hex: &[u8]) -> u8 {
+    let digit = |b: u8| if b.is_ascii_digit() { b - b'0' } else { b - b'a' + 10 };
+    digit(hex[0]) << 4 | digit(hex[1])
+}
+
+/// A UUID as agents write them: 8, 4, 4, 4 and 12 hexadecimal digits.
+fn uuid(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
+}

@@ -52,7 +52,14 @@ pub enum Event {
     /// 9), rxvt's (OSC 777) or kitty's (OSC 99): its text, which the
     /// program chose, checked as an OSC 7501 message is.
     Notification(String),
+    /// How to resume the program after the terminal restarts (OSC 7577):
+    /// the report's body as sent, which only its terminal can check.
+    Resume(Vec<u8>),
 }
+
+/// The longest body of a report of how to resume a program: eight times
+/// the 2048 bytes the Program Resume Protocol has every terminal take.
+pub const RESUME_MAX: usize = 8 * 2048;
 
 /// The grid a program draws on by writing bytes to its terminal.
 #[derive(Debug)]
@@ -1414,6 +1421,7 @@ impl Actions for Grid {
         let Some(split) = data.iter().position(|&b| b == b';') else { return };
         let (command, text) = (&data[..split], &data[split + 1..]);
         match command {
+            b"7577" if text != b"?" && text.len() <= RESUME_MAX => self.events.push(Event::Resume(text.to_vec())),
             b"7501" if text == b"?" => {
                 self.reply(if bell { b"\x1b]7501;?\x07" } else { b"\x1b]7501;?\x1b\\" });
             }
