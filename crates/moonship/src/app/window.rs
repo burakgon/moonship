@@ -20,6 +20,7 @@ use macos::font::Font;
 use macos::metal::Target;
 
 use super::alerts::{self, Alert, Alerts};
+use super::sounds::Player;
 use super::glyphs::Glyphs;
 use super::keys::Keyboard;
 use super::pane::{self, Ask, Pane, lock};
@@ -105,6 +106,7 @@ fn open(
         pointer: Pointer::Arrow,
         alerts: Alerts::default(),
         sounded: Vec::new(),
+        player: Player::default(),
         badge: 0,
         renderer,
         glyphs,
@@ -239,6 +241,7 @@ struct Viewer {
     alerts: Alerts,
     /// The Alerts sounded, and when, in control mode, which sounds none.
     sounded: Vec<(Alert, SystemTime)>,
+    player: Player,
     /// How many Agents wait for the user, as the Dock's badge shows it.
     badge: usize,
     renderer: Renderer,
@@ -428,10 +431,12 @@ impl Viewer {
             self.show(view);
             self.hear(view);
         }
-        if let Some(alert) = self.alerts.due(Instant::now())
-            && self.control
-        {
-            self.sounded.push((alert, SystemTime::now()));
+        if let Some(alert) = self.alerts.due(Instant::now()) {
+            if self.control {
+                self.sounded.push((alert, SystemTime::now()));
+            } else {
+                self.player.play(alert.sound);
+            }
         }
         let mut gone = false;
         for pane in &mut self.panes {

@@ -72,6 +72,7 @@ framework! {
         fn CFRetain(object: CFTypeRef) -> CFTypeRef;
         fn CFStringCreateWithBytes(allocator: CFTypeRef, bytes: *const u8, length: CFIndex, encoding: u32, external: u8) -> CFTypeRef;
         fn CFURLCreateFromFileSystemRepresentation(allocator: CFTypeRef, path: *const u8, length: CFIndex, directory: u8) -> CFTypeRef;
+        fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: CFIndex) -> CFTypeRef;
         fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
         fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
         fn CFAttributedStringCreateMutable(allocator: CFTypeRef, max_length: CFIndex) -> CFTypeRef;

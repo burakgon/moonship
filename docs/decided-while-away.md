@@ -252,6 +252,13 @@ say the word and it changes.
   first sound once, as the most urgent (blocked, then error, then done).
   The App decides as the Core tells it, drawn or not; a Handoff or a
   crash tells it all again, and nothing sounds twice.
+- **The Alerts' sounds are made by Moonship**, from a few numbers each:
+  struck tones whose higher partials fade first. Blocked: two bright notes
+  rising a fourth (E5, A5), 0.45 s. Done: one soft note (G5), 0.4 s, the
+  quietest. Error: two duller, lower notes falling a tritone (A4, E♭4),
+  0.42 s. Each is a WAVE file in memory, never on disk, that AppKit plays
+  (`NSSound`). The tests read the sounds' bytes and have AppKit read them,
+  but play none: you hear them first (see Waiting for you).
 - **The Dock counts the Agents that wait for the user**: the number in
   the Attention strip, on the App's icon, and nothing when none waits. In
   control mode the App only reports it.
@@ -442,3 +449,9 @@ these are checked only in pictures of them):
 - The traffic lights sit over the Sidebar's card, inset as in the
   prototype.
 - Rows gliding while a row is dragged, at your display's refresh rate.
+
+To hear (nothing played a sound while you were away):
+
+- The three Alerts: `moonship sound blocked`, `moonship sound done`,
+  `moonship sound error`. Each recipe is five numbers in
+  `crates/moonship/src/app/sounds.rs`, quick to tune.

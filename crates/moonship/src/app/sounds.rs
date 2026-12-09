@@ -1,0 +1,141 @@
+//! The Alerts' sounds, made here from a few numbers each rather than kept
+//! as sound files: struck tones whose higher partials fade first, as a
+//! bell's or a glass's do.
+
+use std::f64::consts::{PI, TAU};
+
+use super::alerts::Sound;
+
+/// Samples a second.
+const RATE: u32 = 48_000;
+/// How long the end fades to silence over.
+const FADE: f64 = 0.015;
+
+/// A struck tone: when it starts, its pitch, and how fast it fades.
+struct Note {
+    at: f64,
+    hz: f64,
+    decay: f64,
+}
+
+/// How a sound is made: its notes; the partials each has, as multiples of
+/// its pitch and their strengths, each fading as much faster as it is
+/// higher; how fast a note comes in; how long the sound lasts; its peak.
+struct Recipe {
+    notes: &'static [Note],
+    partials: &'static [(f64, f64)],
+    attack: f64,
+    seconds: f64,
+    peak: f64,
+}
+
+fn recipe(sound: Sound) -> Recipe {
+    match sound {
+        // Two notes rising a fourth, E5 then A5, bright: come.
+        Sound::Blocked => Recipe {
+            notes: &[Note { at: 0.0, hz: 659.26, decay: 0.12 }, Note { at: 0.11, hz: 880.0, decay: 0.15 }],
+            partials: &[(1.0, 1.0), (2.0, 0.3), (3.0, 0.1), (4.2, 0.04)],
+            attack: 0.004,
+            seconds: 0.45,
+            peak: 0.5,
+        },
+        // One soft note, G5, coming in slower and fading long: finished.
+        Sound::Done => Recipe {
+            notes: &[Note { at: 0.0, hz: 783.99, decay: 0.16 }],
+            partials: &[(1.0, 1.0), (2.0, 0.12)],
+            attack: 0.008,
+            seconds: 0.4,
+            peak: 0.25,
+        },
+        // Two lower notes falling a tritone, A4 then E♭4, duller: wrong.
+        Sound::Error => Recipe {
+            notes: &[Note { at: 0.0, hz: 440.0, decay: 0.09 }, Note { at: 0.12, hz: 311.13, decay: 0.12 }],
+            partials: &[(1.0, 1.0), (2.0, 0.4), (3.0, 0.25), (5.0, 0.1)],
+            attack: 0.004,
+            seconds: 0.42,
+            peak: 0.45,
+        },
+    }
+}
+
+/// The sound as a WAVE file: one channel of 16-bit samples, from silence
+/// to silence.
+pub fn wav(sound: Sound) -> Vec<u8> {
+    let recipe = recipe(sound);
+    let count = (recipe.seconds * f64::from(RATE)) as usize;
+    let last = (count - 1) as f64 / f64::from(RATE);
+    let raw: Vec<f64> = (0..count)
+        .map(|i| {
+            let t = i as f64 / f64::from(RATE);
+            let left = (last - t).min(FADE) / FADE;
+            recipe.notes.iter().map(|note| tone(note, &recipe, t - note.at)).sum::<f64>() * rise(left)
+        })
+        .collect();
+    let scale = recipe.peak * f64::from(i16::MAX) / raw.iter().fold(0.0, |peak: f64, s| peak.max(s.abs()));
+    let data = 2 * count as u32;
+    let mut wav = Vec::with_capacity(44 + 2 * count);
+    for field in [&b"RIFF"[..], &(36 + data).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes()] {
+        wav.extend_from_slice(field);
+    }
+    // PCM, one channel, the rate, bytes a second, bytes a sample, bits.
+    for field in [&1u16.to_le_bytes()[..], &1u16.to_le_bytes(), &RATE.to_le_bytes(), &(2 * RATE).to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes()] {
+        wav.extend_from_slice(field);
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data.to_le_bytes());
+    for sample in raw {
+        wav.extend_from_slice(&((sample * scale).round() as i16).to_le_bytes());
+    }
+    wav
+}
+
+/// A note's tone, `t` after it starts.
+fn tone(note: &Note, recipe: &Recipe, t: f64) -> f64 {
+    if t < 0.0 {
+        return 0.0;
+    }
+    let attack = rise((t / recipe.attack).min(1.0));
+    recipe.partials.iter().map(|&(multiple, strength)| strength * (TAU * note.hz * multiple * t).sin() * (-t * multiple / note.decay).exp()).sum::<f64>() * attack
+}
+
+/// From 0 to 1 as `x` goes from 0 to 1, smoothly at both ends.
+fn rise(x: f64) -> f64 {
+    0.5 - 0.5 * (PI * x).cos()
+}
+
+/// Plays the Alerts' sounds, each made the first time it sounds.
+#[derive(Debug, Default)]
+pub struct Player {
+    made: [Option<macos::sound::Sound>; 3],
+}
+
+impl Player {
+    pub fn play(&mut self, sound: Sound) {
+        let made = &mut self.made[sound as usize];
+        if made.is_none() {
+            match macos::sound::Sound::new(&wav(sound)) {
+                Ok(new) => *made = Some(new),
+                Err(reason) => eprintln!("moonship: cannot make the {} sound: {reason}", sound.name()),
+            }
+        }
+        if let Some(made) = made {
+            made.play();
+        }
+    }
+}
+
+/// The `sound` command: writes a sound to a WAVE file, or plays it here
+/// and waits for it to end.
+pub fn run(name: &str, file: Option<&str>) -> Result<(), String> {
+    let sound = Sound::of(name).ok_or_else(|| format!("no sound called {name}: there are blocked, done and error"))?;
+    let wav = wav(sound);
+    match file {
+        Some(path) => std::fs::write(path, wav).map_err(|e| format!("cannot write {path}: {e}")),
+        None => macos::objc::autoreleasepool(|| {
+            let sound = macos::sound::Sound::new(&wav)?;
+            sound.play();
+            std::thread::sleep(std::time::Duration::from_secs_f64(sound.seconds() + 0.05));
+            Ok(())
+        }),
+    }
+}

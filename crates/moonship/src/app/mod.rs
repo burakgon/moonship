@@ -7,6 +7,7 @@ mod keys;
 mod pane;
 pub mod renderer;
 mod sidebar;
+pub mod sounds;
 mod sprites;
 pub mod theme;
 pub mod window;

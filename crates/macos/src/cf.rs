@@ -69,6 +69,15 @@ pub fn string(text: &str) -> Result<Cf, String> {
     unsafe { Cf::take(s) }.ok_or_else(|| "cannot make a string".into())
 }
 
+/// Bytes, copied, which are also an `NSData`.
+pub fn data(bytes: &[u8]) -> Result<Cf, String> {
+    let os = os()?;
+    // SAFETY: the bytes and their length, which CFDataCreate copies.
+    let data = unsafe { (os.cf.CFDataCreate)(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize) };
+    // SAFETY: a Create function's result is owned.
+    unsafe { Cf::take(data) }.ok_or_else(|| "cannot hold the bytes".into())
+}
+
 /// A file URL, which is also an `NSURL`.
 pub fn url(path: &Path) -> Result<Cf, String> {
     use std::os::unix::ffi::OsStrExt;

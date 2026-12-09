@@ -16,10 +16,11 @@ pub mod frameworks;
 pub mod metal;
 pub mod objc;
 pub mod png;
+pub mod sound;
 
 pub use frameworks::os;
 
 /// Every Objective-C method this crate sends, for the tests to check.
 pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
-    [cf::SIGNATURES, metal::SIGNATURES, appkit::SIGNATURES, appkit::CALLBACKS].into_iter().flatten()
+    [cf::SIGNATURES, metal::SIGNATURES, appkit::SIGNATURES, appkit::CALLBACKS, sound::SIGNATURES].into_iter().flatten()
 }

@@ -3696,3 +3696,34 @@ fn the_dock_counts_the_agents_that_need_you() {
     app.click_at(described.center("strip", &a));
     badge_until(&mut app, "1");
 }
+
+#[test]
+fn each_alert_has_a_short_sound_of_its_own_made_by_moonship() {
+    let ms = Moonship::new();
+    let mut sounds = Vec::new();
+    for name in ["blocked", "done", "error"] {
+        let path = ms.dir.join(format!("{name}.wav"));
+        ms.ok(&["sound", name, "--wav", path.to_str().unwrap()]);
+        let wav = std::fs::read(&path).unwrap();
+        let u16_at = |i: usize| u16::from_le_bytes([wav[i], wav[i + 1]]);
+        let u32_at = |i: usize| u32::from_le_bytes([wav[i], wav[i + 1], wav[i + 2], wav[i + 3]]);
+        // A WAVE file: one channel of 16-bit samples, 48 000 a second.
+        assert_eq!((&wav[0..4], &wav[8..16], &wav[36..40]), (&b"RIFF"[..], &b"WAVEfmt "[..], &b"data"[..]), "{name}");
+        assert_eq!((u16_at(20), u16_at(22), u32_at(24), u32_at(28), u16_at(32), u16_at(34)), (1, 1, 48_000, 96_000, 2, 16), "{name}");
+        assert_eq!((u32_at(4) as usize, u32_at(40) as usize), (wav.len() - 8, wav.len() - 44), "{name}");
+        let samples: Vec<i16> = wav[44..].as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
+        let seconds = samples.len() as f64 / 48_000.0;
+        assert!((0.15..=0.6).contains(&seconds), "{name} lasts {seconds} s");
+        // AppKit reads it as the App will, without playing it.
+        let read = macos::sound::Sound::new(&wav).unwrap_or_else(|reason| panic!("{name}: {reason}"));
+        assert!((read.seconds() - seconds).abs() < 0.001, "AppKit reads {name} as {} s", read.seconds());
+        // From silence to silence, never clipping.
+        assert_eq!((samples[0], samples[samples.len() - 1]), (0, 0), "{name}");
+        let peak = f64::from(samples.iter().map(|s| s.unsigned_abs()).max().unwrap()) / 32_768.0;
+        assert!(peak > 0.1 && peak < 0.9, "{name} peaks at {peak}");
+        sounds.push((samples, peak));
+    }
+    // Each its own; done the softest.
+    assert!(sounds[0].0 != sounds[1].0 && sounds[1].0 != sounds[2].0 && sounds[0].0 != sounds[2].0);
+    assert!(sounds[1].1 < sounds[0].1 && sounds[1].1 < sounds[2].1, "done is the softest");
+}

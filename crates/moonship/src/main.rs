@@ -44,6 +44,8 @@ fn main() -> ExitCode {
         ["focus", id] => focus(id),
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
+        ["sound", name] => app::sounds::run(name, None),
+        ["sound", name, "--wav", path] => app::sounds::run(name, Some(path)),
         ["render", id, path] => render(id, path, "dark"),
         ["render", id, path, "--theme", theme] => render(id, path, theme),
         ["app"] => app::window::run_app(false),
@@ -113,6 +115,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship render <id> <file.png> [--theme light|dark|oled]
                                          draw the Terminal's screen into a PNG,
                                          as the App shows it
+       moonship sound blocked|done|error [--wav <file>]
+                                         play the sound an Alert makes; with --wav,
+                                         write it to a WAVE file instead
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship shutdown                 end every Terminal and the Core
