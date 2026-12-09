@@ -201,6 +201,8 @@ methods! {
     fn activation_policy() -> isize = Instance c"NSApplication" c"activationPolicy";
     fn run() = Instance c"NSApplication" c"run";
     fn terminate(sender: Id) = Instance c"NSApplication" c"terminate:";
+    fn dock_tile() -> Id = Instance c"NSApplication" c"dockTile";
+    fn set_badge_label(label: Id) = Instance c"NSDockTile" c"setBadgeLabel:";
     fn init_window(rect: CGRect, style: usize, backing: usize, defer: bool) -> Id = Instance c"NSWindow" c"initWithContentRect:styleMask:backing:defer:";
     fn set_released_when_closed(released: bool) = Instance c"NSWindow" c"setReleasedWhenClosed:";
     fn set_title(title: Id) = Instance c"NSWindow" c"setTitle:";
@@ -363,6 +365,15 @@ impl App {
     pub fn terminate(&self) {
         // SAFETY: as above.
         unsafe { terminate(self.0, std::ptr::null_mut()) }
+    }
+
+    /// Shows `label` on the application's icon in the Dock, or nothing.
+    pub fn set_badge(&self, label: Option<&str>) -> Result<(), String> {
+        let label = label.map(cf::string).transpose()?;
+        // SAFETY: the shared application's Dock tile lives as long as it;
+        // a string or nil for the label, which the tile copies.
+        unsafe { set_badge_label(dock_tile(self.0), label.as_ref().map_or(std::ptr::null_mut(), |label| label.as_id())) };
+        Ok(())
     }
 }
 

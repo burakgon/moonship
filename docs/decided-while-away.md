@@ -252,6 +252,9 @@ say the word and it changes.
   first sound once, as the most urgent (blocked, then error, then done).
   The App decides as the Core tells it, drawn or not; a Handoff or a
   crash tells it all again, and nothing sounds twice.
+- **The Dock counts the Agents that wait for the user**: the number in
+  the Attention strip, on the App's icon, and nothing when none waits. In
+  control mode the App only reports it.
 - **Atlases send the GPU only the rows glyphs were put in**: a new label
   sent the whole atlas, up to 16 MB at its largest; now it sends the rows
   it is drawn in, a few kilobytes. A texture made new (the atlas grew, or

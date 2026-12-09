@@ -497,6 +497,11 @@ impl Bar {
         self.sidebar.unseen.contains(&id) && self.looked != Some(id)
     }
 
+    /// How many Agents wait for the user, in the Attention strip.
+    pub fn waiting(&self) -> usize {
+        self.entries.len()
+    }
+
     /// The Agent whose entry in the Attention strip is at a pixel.
     pub fn entry_at(&self, x: f64, y: f64) -> Option<u32> {
         self.entries.iter().find(|(_, rect)| rect.contains(x, y)).map(|&(id, _)| id)

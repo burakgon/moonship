@@ -105,6 +105,7 @@ fn open(
         pointer: Pointer::Arrow,
         alerts: Alerts::default(),
         sounded: Vec::new(),
+        badge: 0,
         renderer,
         glyphs,
         theme: Theme::named("dark").ok_or("no dark theme")?,
@@ -238,6 +239,8 @@ struct Viewer {
     alerts: Alerts,
     /// The Alerts sounded, and when, in control mode, which sounds none.
     sounded: Vec<(Alert, SystemTime)>,
+    /// How many Agents wait for the user, as the Dock's badge shows it.
+    badge: usize,
     renderer: Renderer,
     glyphs: Glyphs,
     theme: Theme,
@@ -272,6 +275,13 @@ struct Stats {
 
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
+        self.handle(view, event);
+        self.count_waiting();
+    }
+}
+
+impl Viewer {
+    fn handle(&mut self, view: View, event: Event) {
         match event {
             Event::Wake => self.woken(view),
             Event::Frame => self.draw(view),
@@ -393,9 +403,22 @@ impl Handler for Viewer {
             }
         }
     }
-}
 
-impl Viewer {
+    /// Shows on the Dock how many Agents wait for the user, after each
+    /// event, as it changes; in control mode, only for the control channel.
+    fn count_waiting(&mut self) {
+        let count = self.bar.as_ref().map_or(0, Bar::waiting);
+        if count == self.badge {
+            return;
+        }
+        self.badge = count;
+        if !self.control
+            && let Err(reason) = self.app.set_badge((count > 0).then(|| count.to_string()).as_deref())
+        {
+            eprintln!("moonship: cannot show {count} on the Dock: {reason}");
+        }
+    }
+
     fn woken(&mut self, view: View) {
         let controls = std::mem::take(&mut *self.controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for line in controls {
@@ -718,6 +741,7 @@ impl Viewer {
                     .collect();
                 reply_text(&lines.join("\n"));
             }
+            ["badge"] => reply_text(&if self.badge > 0 { self.badge.to_string() } else { String::new() }),
             ["pointer"] => reply_text(match self.pointer {
                 Pointer::Arrow => "arrow",
                 Pointer::Text => "text",

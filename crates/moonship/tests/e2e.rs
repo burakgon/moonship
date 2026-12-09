@@ -3665,3 +3665,34 @@ fn an_alert_sounds_once_across_a_handoff_and_a_core_crash() {
     assert_eq!(alerts(&mut app).len(), 2, "{:?}", alerts(&mut app));
     needs_you(&mut app, 3);
 }
+
+#[test]
+fn the_dock_counts_the_agents_that_need_you() {
+    let ms = Moonship::new();
+    let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-c", BLOCKS]));
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("row", &shell).is_some());
+    let badge = |app: &mut AppWindow| {
+        let reply = app.ask("badge");
+        reply.strip_prefix("ok").unwrap_or_else(|| panic!("badge: {reply}")).trim().to_owned()
+    };
+    let badge_until = |app: &mut AppWindow, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while badge(app) != wanted {
+            assert!(Instant::now() < deadline, "the badge never read {wanted:?}: {:?}", badge(app));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    assert_eq!(badge(&mut app), "", "no badge while no Agent needs you");
+    wait_for_status(&ms, &a, "working");
+    wait_for_status(&ms, &b, "working");
+    ms.ok(&["write", &a, "\r"]);
+    ms.ok(&["write", &b, "\r"]);
+    badge_until(&mut app, "2");
+    // Looked at, an Agent no longer counts.
+    let described = app.describe_until(|d| d.find("strip", &a).is_some());
+    app.click_at(described.center("strip", &a));
+    badge_until(&mut app, "1");
+}
