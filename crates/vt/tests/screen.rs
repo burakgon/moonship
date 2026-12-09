@@ -92,12 +92,18 @@ fn malformed_utf8_shows_one_replacement_for_each_maximal_subpart() {
     }
 }
 
+/// Cells as what they show, to compare screens by: their text, style and
+/// width.
+fn texts(s: &Screen, cells: &[vt::Cell]) -> Vec<(String, vt::Style, usize)> {
+    cells.iter().map(|cell| (s.text(cell).to_owned(), cell.style, cell.width())).collect()
+}
+
 /// Everything a Screen shows: every cell of its rows and its history, and
 /// its cursor.
 fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
-    let lines: Vec<Vec<vt::Cell>> = (0..rows as usize).map(|r| s.line(r).to_vec()).collect();
-    let history: Vec<Vec<vt::Cell>> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
+    let lines: Vec<_> = (0..rows as usize).map(|r| texts(s, s.line(r))).collect();
+    let history: Vec<_> = (0..s.history_len()).map(|i| texts(s, &s.history_line(i))).collect();
     (cols, lines, history, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec())
 }
 
@@ -115,6 +121,13 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (10, 2, b"a\x1bP1$qm\x1b\\b\x1bP\x07data\x1b\\c\x1b_Gi=1;AAAA\x1b\\d\x1b^pm\x1b\\e\x1bXsos\x1b\\f"),
     (10, 2, b"\x1bP<<ignored\x1b\\a\x1b]2;\x1b\\b"),
     (12, 3, "héllo ✓ wörld 🌕".as_bytes()),
+    // Wide characters: one wrapped whole, then halves overwritten, erased,
+    // deleted and pushed out, also in insert mode; then one repeated.
+    (5, 3, "ab日本\x1b[1;2H月\x1b[2;2H\x1b[X\x1b[1;1H\x1b[@\x1b[4hx\x1b[4l\x1b[3;1H日\x1b[2b".as_bytes()),
+    (4, 2, "\x1b[?7labc日d\x1b[?7h\x1b[1;4H日".as_bytes()),
+    // A wide character printed in insert mode, where a snapshot must not
+    // move what follows it.
+    (6, 1, "abcd\x1b[1;1H\x1b[4h日\x1b[4lx".as_bytes()),
     (10, 3, b"ab\x1b[2;3Hcd"),
     // A control inside a sequence acts at once; the sequence goes on.
     (10, 3, b"x\x1b[2;\n3Hy"),
@@ -302,7 +315,7 @@ fn erasing_blanks_cells_in_the_current_background_and_keeps_the_cursor() {
     }
     let s = screen(5, 3, format!("{full}\x1b[1;41m\x1b[K").as_bytes());
     assert_eq!(s.cursor(), Cursor { row: 1, col: 2 });
-    let background = Cell { ch: ' ', style: Style { bg: Color::Indexed(1), ..Style::default() } };
+    let background = Cell::new(' ', Style { bg: Color::Indexed(1), ..Style::default() });
     assert_eq!(s.line(1)[2..], [background; 3], "only the background is kept");
 
     let s = screen(5, 2, b"1\r\n2\r\n3\x1b[3J");
@@ -314,8 +327,8 @@ fn a_line_feed_that_scrolls_brings_in_a_row_of_the_current_background() {
     use vt::{Cell, Color, Style};
     // Background color erase, which xterm-256color's terminfo promises.
     let s = screen(3, 2, b"a\r\nb\x1b[44m\r\n\x1b[0mc");
-    let blue = Cell { ch: ' ', style: Style { bg: Color::Indexed(4), ..Style::default() } };
-    assert_eq!(s.line(1), [Cell { ch: 'c', style: Style::default() }, blue, blue]);
+    let blue = Cell::new(' ', Style { bg: Color::Indexed(4), ..Style::default() });
+    assert_eq!(s.line(1), [Cell::new('c', Style::default()), blue, blue]);
 }
 
 #[test]
@@ -451,7 +464,7 @@ fn characters_are_inserted_deleted_and_repeated_within_the_row() {
         assert_eq!(screen(10, 1, bytes).rows(), [row], "{:?}", String::from_utf8_lossy(bytes));
     }
     // What is inserted or pulled in is blank in the pen's background.
-    let blue = Cell { ch: ' ', style: Style { bg: Color::Indexed(4), ..Style::default() } };
+    let blue = Cell::new(' ', Style { bg: Color::Indexed(4), ..Style::default() });
     let s = screen(5, 1, b"abcde\x1b[44m\x1b[2G\x1b[@\x1b[4G\x1b[P");
     assert_eq!(s.line(0)[1], blue);
     assert_eq!(s.line(0)[4], blue);
@@ -658,7 +671,7 @@ fn the_alternate_screen_is_a_blank_screen_without_history_that_leaves_the_main_o
 /// What a terminal shows and how it takes input: what painting must carry.
 fn visible(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
-    let lines: Vec<Vec<vt::Cell>> = (0..rows as usize).map(|r| s.line(r).to_vec()).collect();
+    let lines: Vec<_> = (0..rows as usize).map(|r| texts(s, s.line(r))).collect();
     let m = s.modes();
     let input = (m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard);
     let look = (m.cursor_visible, m.cursor_shape, m.cursor_blink, m.reverse_video);
@@ -798,7 +811,7 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
     match random.below(10) {
         0 | 1 => {
             for _ in 0..1 + random.below(6) {
-                out.extend_from_slice(pick(random, &["a", "b", " ", "\u{e9}", "\u{2713}", "\u{1f315}"]).as_bytes());
+                out.extend_from_slice(pick(random, &["a", "b", " ", "\u{e9}", "\u{2713}", "\u{1f315}", "\u{65e5}", "\u{ff21}"]).as_bytes());
             }
         }
         2 => out.push(*pick(random, b"\r\n\t\x08\x07\x0b\x0c\x0e\x0f\x00\x7f")),
@@ -917,15 +930,18 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
     }
     original.feed(&bytes[from..]);
     rebuilt.feed(&bytes[from..]);
+    for screen in [&original, &rebuilt] {
+        whole(screen)?;
+    }
     let (_, rows) = original.size();
     for row in 0..usize::from(rows) {
-        let (a, b) = (original.line(row), rebuilt.line(row));
+        let (a, b) = (texts(&original, original.line(row)), texts(&rebuilt, rebuilt.line(row)));
         if let Some(col) = (0..a.len()).find(|&c| a[c] != b[c]) {
             return Err(format!("row {row} column {col}: {:?}, rebuilt {:?}", a[col], b[col]));
         }
     }
     let history = |s: &Screen| match kept {
-        Kept::Everything => (0..s.history_len()).map(|i| s.history_line(i)).collect::<Vec<_>>(),
+        Kept::Everything => (0..s.history_len()).map(|i| texts(s, &s.history_line(i))).collect::<Vec<_>>(),
         Kept::AllButHistory => Vec::new(),
     };
     let checks = [
@@ -945,6 +961,29 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
     for (what, a, b) in checks {
         if a != b {
             return Err(format!("{what}: {a}, rebuilt {b}"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether every wide character of a screen is whole: each first half
+/// followed by its second half in the same row, no second half alone, and
+/// text in every cell that is not a second half.
+fn whole(s: &Screen) -> Result<(), String> {
+    let (_, rows) = s.size();
+    let lines = (0..usize::from(rows)).map(|r| s.line(r).to_vec()).chain((0..s.history_len()).map(|i| s.history_line(i)));
+    for (row, line) in lines.enumerate() {
+        for (col, cell) in line.iter().enumerate() {
+            let next = line.get(col + 1).map(vt::Cell::width);
+            let before = col.checked_sub(1).map(|c| line[c].width());
+            let broken = match cell.width() {
+                2 => next != Some(0),
+                0 => before != Some(2),
+                _ => false,
+            };
+            if broken || (cell.width() > 0) == s.text(cell).is_empty() {
+                return Err(format!("row {row} column {col} is broken: {:?}", texts(s, &line)));
+            }
         }
     }
     Ok(())
@@ -1211,6 +1250,7 @@ fn a_painter_keeps_any_screen_in_step_and_letting_go_leaves_fresh_modes_and_the_
             for piece in bytes[start..end].chunks(1 + random.below(8)) {
                 inner.feed(piece);
                 outer.feed(&painter.paint(&inner));
+                whole(&inner).unwrap_or_else(|e| panic!("case {case}: {input:?}: {e}"));
                 assert_eq!(visible(&outer), visible(&inner), "case {case}: {cols}x{rows} {input:?}, resized at {resize_at} to {new_size:?}");
             }
         }
@@ -1235,4 +1275,62 @@ fn a_screen_is_at_least_one_cell_and_at_most_as_large_as_any_display_needs() {
     s.feed(b"ab\r\nc");
     s.resize(u16::MAX, 0);
     assert_eq!(s.size(), (vt::MAX_COLS, 1));
+}
+
+/// A row as each cell's text and width: 2 for the first half of a wide
+/// character, 0 for its second half.
+fn cells(s: &Screen, row: usize) -> Vec<(String, usize)> {
+    s.line(row).iter().map(|cell| (s.text(cell).to_owned(), cell.width())).collect()
+}
+
+#[test]
+fn a_wide_character_takes_two_cells_and_the_cursor_moves_past_both() {
+    let s = screen(6, 2, "a日b".as_bytes());
+    assert_eq!(s.rows(), ["a日b", ""]);
+    let expected = [("a", 1), ("日", 2), ("", 0), ("b", 1)].map(|(text, width)| (text.to_owned(), width));
+    assert_eq!(cells(&s, 0)[..4], expected);
+    assert_eq!((s.cursor().row, s.cursor().col), (0, 4));
+}
+
+#[test]
+fn writing_over_either_half_of_a_wide_character_blanks_the_other_half() {
+    assert_eq!(screen(6, 1, "日\x1b[1;2Hx".as_bytes()).rows(), [" x"]);
+    assert_eq!(screen(6, 1, "日\x1b[1;1Hy".as_bytes()).rows(), ["y"]);
+    // A wide character over the second half of one and the first of another.
+    assert_eq!(screen(6, 1, "日本\x1b[1;2H月".as_bytes()).rows(), [" 月"]);
+}
+
+#[test]
+fn a_wide_character_with_one_column_left_goes_whole_to_the_next_row_or_nowhere() {
+    assert_eq!(screen(5, 2, "abcdX\x1b[1;5H日".as_bytes()).rows(), ["abcd", "日"]);
+    // Without autowrap it is not printed, and the cursor stays.
+    let s = screen(5, 2, "\x1b[?7labcd日".as_bytes());
+    assert_eq!(s.rows(), ["abcd", ""]);
+    assert_eq!(s.cursor().col, 4);
+    // On a screen one column wide it never fits.
+    assert_eq!(screen(1, 2, "日a".as_bytes()).rows(), ["a", ""]);
+}
+
+#[test]
+fn erasing_inserting_deleting_and_resizing_never_leave_half_a_wide_character() {
+    // Erasing characters, or the line, from the second half; or the line
+    // up to the first half.
+    assert_eq!(screen(8, 1, "日本\x1b[1;2H\x1b[X".as_bytes()).rows(), ["  本"]);
+    assert_eq!(screen(8, 1, "a日b\x1b[1;3H\x1b[K".as_bytes()).rows(), ["a"]);
+    assert_eq!(screen(8, 1, "a日b\x1b[1;2H\x1b[1K".as_bytes()).rows(), ["   b"]);
+    // Deleting the second half; inserting inside one, or pushing a first
+    // half into the last column, also in insert mode.
+    assert_eq!(screen(8, 1, "日本\x1b[1;2H\x1b[P".as_bytes()).rows(), [" 本"]);
+    assert_eq!(screen(6, 1, "日\x1b[1;2H\x1b[@".as_bytes()).rows(), [""]);
+    assert_eq!(screen(4, 1, "ab日\x1b[1;1H\x1b[@".as_bytes()).rows(), [" ab"]);
+    assert_eq!(screen(4, 1, "ab日\x1b[1;1H\x1b[4hx".as_bytes()).rows(), ["xab"]);
+    // A narrower screen cuts it whole.
+    let mut s = screen(4, 1, "ab日".as_bytes());
+    s.resize(3, 1);
+    assert_eq!(s.rows(), ["ab"]);
+}
+
+#[test]
+fn a_wide_character_is_repeated_whole() {
+    assert_eq!(screen(8, 1, "日\x1b[2b".as_bytes()).rows(), ["日日日"]);
 }

@@ -2,7 +2,7 @@
 //! the rows that changed are written, and the modes that decide how that
 //! terminal encodes keys, pastes and the mouse follow the program's.
 
-use crate::{write_char, write_sgr, Cell, CursorShape, Modes, MouseFormat, MouseTracking, Screen, Style};
+use crate::{write_cell, write_sgr, Cell, CursorShape, Modes, MouseFormat, MouseTracking, Screen, Style};
 
 /// Remembers what the other terminal shows, so that each frame writes only
 /// what changed.
@@ -44,8 +44,14 @@ impl Painter {
             if row != old.as_slice() {
                 out.extend_from_slice(format!("\x1b[{};1H", i + 1).as_bytes());
                 let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
-                for cell in &row[..end] {
-                    write_char(&mut out, cell, &mut style);
+                for (col, cell) in row[..end].iter().enumerate() {
+                    write_cell(&mut out, screen.text(cell), cell, &mut style);
+                    // The other terminal may give a wide character another
+                    // width: the column after it is named, so that a
+                    // difference stays in its cells.
+                    if cell.width() == 2 && col + 2 < end {
+                        out.extend_from_slice(format!("\x1b[{}G", col + 3).as_bytes());
+                    }
                 }
                 if end < row.len() {
                     if style != Style::DEFAULT {

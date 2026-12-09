@@ -5,11 +5,14 @@ mod cell;
 mod paint;
 mod parser;
 mod status;
+mod unicode;
+mod unicode_data;
 
 pub use cell::{Attrs, Cell, Color, Style, Underline};
 pub use paint::Painter;
 pub use parser::STRING_MAX;
 pub use status::{Kind, RECORDS_MAX, Record, Status};
+pub use unicode_data::VERSION as UNICODE_VERSION;
 use parser::{Actions, Csi, Parser};
 use std::collections::VecDeque;
 
@@ -92,6 +95,7 @@ impl Screen {
             let underneath = g.underneath.iter_mut().flat_map(|main| main.cells.iter_mut());
             for row in g.cells.iter_mut().chain(g.history.iter_mut()).chain(underneath) {
                 row.resize(cols, Cell::BLANK);
+                mend(row, cols, Cell::BLANK);
             }
             g.tabs = (0..cols).map(|col| g.tabs.get(col).copied().unwrap_or(col % 8 == 0)).collect();
             if g.col >= cols {
@@ -122,7 +126,17 @@ impl Screen {
 
     /// The text of each visible row, without trailing blanks.
     pub fn rows(&self) -> Vec<String> {
-        self.grid.cells.iter().map(|r| text(r)).collect()
+        self.grid.cells.iter().map(|r| self.row_text(r)).collect()
+    }
+
+    /// What a cell of this screen shows; empty for the second half of a
+    /// wide character.
+    pub fn text<'a>(&'a self, cell: &'a Cell) -> &'a str {
+        cell.as_str()
+    }
+
+    fn row_text(&self, row: &[Cell]) -> String {
+        row.iter().map(|cell| self.text(cell)).collect::<String>().trim_end().to_owned()
     }
 
     /// What the program calls its terminal; empty until it says.
@@ -190,7 +204,7 @@ impl Screen {
 
     /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
-        self.grid.history.iter().map(|r| text(r)).collect()
+        self.grid.history.iter().map(|r| self.row_text(r)).collect()
     }
 
     /// Bytes that bring a new screen of the same size to this one's state.
@@ -235,7 +249,7 @@ impl Screen {
             }
             let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
             for cell in &row[..end] {
-                write_char(&mut out, cell, &mut style);
+                write_cell(&mut out, cell.as_str(), cell, &mut style);
             }
         }
         let default_tabs = g.tabs.iter().enumerate().all(|(col, &stop)| stop == (col % 8 == 0));
@@ -275,7 +289,7 @@ impl Screen {
                 if end > 0 {
                     out.extend_from_slice(format!("\x1b[{};1H", i + 1).as_bytes());
                     for cell in &row[..end] {
-                        write_char(&mut out, cell, &mut style);
+                        write_cell(&mut out, cell.as_str(), cell, &mut style);
                     }
                 }
             }
@@ -300,7 +314,7 @@ impl Screen {
             let first = if g.modes.origin { g.top } else { 0 };
             out.extend_from_slice(format!("\x1b[{};{}H", g.row - first + 1, col + 1).as_bytes());
             if g.modes.insert {
-                out.extend_from_slice(b"\x1b[P");
+                out.extend_from_slice(format!("\x1b[{}P", g.cells[g.row][col].width()).as_bytes());
             }
             let mut utf8 = [0; 4];
             out.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
@@ -342,14 +356,30 @@ fn fit(cells: &mut Vec<Vec<Cell>>, mut history: Option<&mut VecDeque<Vec<Cell>>>
     }
 }
 
-/// Prints one cell, first changing the pen if the cell needs another style.
-pub(crate) fn write_char(out: &mut Vec<u8>, cell: &Cell, style: &mut Style) {
+/// Prints one cell, first changing the pen if the cell needs another
+/// style; the second half of a wide character was printed with the first.
+pub(crate) fn write_cell(out: &mut Vec<u8>, text: &str, cell: &Cell, style: &mut Style) {
+    if cell.width() == 0 {
+        return;
+    }
     if cell.style != *style {
         write_sgr(out, &cell.style);
         *style = cell.style;
     }
-    let mut utf8 = [0; 4];
-    out.extend_from_slice(cell.ch.encode_utf8(&mut utf8).as_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+/// Blanks the half of a wide character that something written next to
+/// `at` left alone: a second half at `at` without its first, or a first
+/// half before `at` without its second. Every change to a row mends the
+/// edges of what it changed.
+fn mend(row: &mut [Cell], at: usize, blank: Cell) {
+    if row.get(at).is_some_and(|cell| cell.width() == 0) && (at == 0 || row[at - 1].width() != 2) {
+        row[at] = blank;
+    }
+    if at > 0 && row.get(at - 1).is_some_and(|cell| cell.width() == 2) && row.get(at).is_none_or(|cell| cell.width() != 0) {
+        row[at - 1] = blank;
+    }
 }
 
 /// The SGR sequence that sets the pen to `style` from any pen.
@@ -592,10 +622,16 @@ impl Grid {
         }
         let first = if origin { self.top } else { 0 };
         let cols = self.cols();
-        out.extend_from_slice(format!("\x1b[{};{}H", row.saturating_sub(first) + 1, col.min(cols - 1) + 1).as_bytes());
+        let line = &self.cells[row];
+        // A pending wrap is re-armed by printing the last character again,
+        // from its first half if it is wide.
+        let at = match col == cols && line[cols - 1].width() == 0 {
+            true => cols - 2,
+            false => col.min(cols - 1),
+        };
+        out.extend_from_slice(format!("\x1b[{};{}H", row.saturating_sub(first) + 1, at + 1).as_bytes());
         if col == cols {
-            // A pending wrap is re-armed by printing the last cell again.
-            write_char(out, &self.cells[row][cols - 1], style);
+            write_cell(out, line[at].as_str(), &line[at], style);
         }
     }
 
@@ -648,14 +684,18 @@ impl Grid {
     /// What erasing leaves: a blank in the pen's background color, and no
     /// other part of its style.
     fn blank(&self) -> Cell {
-        Cell { ch: ' ', style: Style { bg: self.pen.bg, ..Style::DEFAULT } }
+        Cell::new(' ', Style { bg: self.pen.bg, ..Style::DEFAULT })
     }
 
     /// Blanks columns `from..to` of a row, and drops any pending wrap.
     fn erase(&mut self, row: usize, from: usize, to: usize) {
         let blank = self.blank();
         let cols = self.cols();
-        self.cells[row][from.min(cols)..to.min(cols)].fill(blank);
+        let (from, to) = (from.min(cols), to.min(cols));
+        let line = &mut self.cells[row];
+        line[from..to].fill(blank);
+        mend(line, from, blank);
+        mend(line, to, blank);
         self.col = self.col.min(cols - 1);
     }
 
@@ -1021,6 +1061,7 @@ impl Actions for Grid {
 
     fn print(&mut self, c: char) {
         let cols = self.cols();
+        let width = unicode::width(c).max(1);
         if self.col == cols {
             match self.modes.autowrap {
                 true => {
@@ -1030,14 +1071,36 @@ impl Actions for Grid {
                 false => self.col = cols - 1,
             }
         }
-        let row = &mut self.cells[self.row];
-        if self.modes.insert {
-            row[self.col..].rotate_right(1);
+        if width > cols - self.col {
+            // A wide character with one column left: the column is left
+            // blank and the character goes whole to the next row; without
+            // autowrap, or on a screen one column wide, nowhere.
+            if !self.modes.autowrap || cols < width {
+                self.last = None;
+                return;
+            }
+            let blank = self.blank();
+            let line = &mut self.cells[self.row];
+            line[self.col] = blank;
+            mend(line, self.col, blank);
+            self.line_feed();
+            self.col = 0;
         }
-        row[self.col] = Cell { ch: c, style: self.pen };
-        self.last = Some((c, self.col));
-        if self.col + 1 < cols || self.modes.autowrap {
-            self.col += 1;
+        let (col, blank) = (self.col, self.blank());
+        let line = &mut self.cells[self.row];
+        if self.modes.insert {
+            line[col..].rotate_right(width);
+            mend(line, cols, blank);
+        }
+        line[col] = Cell::with_width(c, self.pen, width as u8);
+        if width == 2 {
+            line[col + 1] = Cell::tail(self.pen);
+        }
+        mend(line, col, blank);
+        mend(line, col + width, blank);
+        self.last = Some((c, col));
+        if col + width < cols || self.modes.autowrap {
+            self.col = col + width;
         }
     }
 
@@ -1095,20 +1158,25 @@ impl Actions for Grid {
                 _ => {}
             },
             (None, None, b'@') => {
-                let (col, blank) = (self.col.min(self.cols() - 1), self.blank());
-                let row = &mut self.cells[self.row][col..];
-                let n = n.min(row.len());
-                row.rotate_right(n);
-                row[..n].fill(blank);
+                let (col, blank, cols) = (self.col.min(self.cols() - 1), self.blank(), self.cols());
+                let line = &mut self.cells[self.row];
+                let n = n.min(cols - col);
+                line[col..].rotate_right(n);
+                line[col..col + n].fill(blank);
+                for at in [col, col + n, cols] {
+                    mend(line, at, blank);
+                }
                 self.col = col;
             }
             (None, None, b'P') => {
-                let (col, blank) = (self.col.min(self.cols() - 1), self.blank());
-                let row = &mut self.cells[self.row][col..];
-                let n = n.min(row.len());
-                row.rotate_left(n);
-                let len = row.len();
-                row[len - n..].fill(blank);
+                let (col, blank, cols) = (self.col.min(self.cols() - 1), self.blank(), self.cols());
+                let line = &mut self.cells[self.row];
+                let n = n.min(cols - col);
+                line[col..].rotate_left(n);
+                line[cols - n..].fill(blank);
+                for at in [col, cols - n] {
+                    mend(line, at, blank);
+                }
                 self.col = col;
             }
             (None, None, b'H' | b'f') => self.place(usize::from(seq.param(0, 1)) - 1, usize::from(seq.param(1, 1)) - 1),
@@ -1319,6 +1387,3 @@ fn extended_color_semicolons(seq: &Csi, from: usize) -> (Option<Color>, usize) {
     (extended_color(seq, from, to, false), to - from)
 }
 
-fn text(row: &[Cell]) -> String {
-    row.iter().map(|cell| cell.ch).collect::<String>().trim_end().to_owned()
-}
