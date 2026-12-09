@@ -12,7 +12,7 @@ use super::glyphs::Style;
 use super::renderer::Mark;
 use super::theme::{Rgb, Rgba, Theme};
 use crate::cli;
-use crate::layout::{Node, Sidebar};
+use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
 
 /// Where a dragged Terminal goes if it is let go of now.
@@ -21,6 +21,27 @@ pub enum Drop {
     /// To a position of the Sidebar, counted from 1: moved there if it is a
     /// Tab, made a Tab there if it is a Pane of a Split; `line` shows where.
     Row { at: u32, line: Rect },
+    /// Beside a Pane the Main area shows, on a side: `zone` is that half.
+    Pane { target: u32, side: Side, zone: Rect },
+}
+
+/// A side's name, as `moonship join` takes it, and its code on the wire.
+fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Left => "left",
+        Side::Right => "right",
+        Side::Up => "up",
+        Side::Down => "down",
+    }
+}
+
+fn side_code(side: Side) -> u32 {
+    match side {
+        Side::Left => 0,
+        Side::Right => 1,
+        Side::Up => 2,
+        Side::Down => 3,
+    }
 }
 
 /// A Terminal being dragged by its row: where the pointer took hold of the
@@ -154,6 +175,8 @@ pub struct Shown {
     pub id: u32,
     pub header: Option<Rect>,
     pub room: Rect,
+    /// All of its part of the Main area.
+    part: Rect,
 }
 
 /// A Terminal's row, where it is drawn.
@@ -232,13 +255,38 @@ impl Bar {
         match drag.drop? {
             Drop::Row { at, .. } if alone => Some(Request::Move { id: drag.id, at }),
             Drop::Row { at, .. } => Some(Request::Tab { id: drag.id, at }),
+            Drop::Pane { target, side, .. } => Some(Request::Join { id: drag.id, target, side: side_code(side) }),
         }
+    }
+
+    /// Where a Terminal goes, let go of over a Pane: beside it, on the side
+    /// whose edge the pointer is nearest, its half shown inset a little.
+    fn drop_on_pane(&self, id: u32, (x, y): (f64, f64)) -> Option<Drop> {
+        let shown = self.shown.iter().find(|shown| shown.part.contains(x, y) && shown.id != id)?;
+        let part = shown.part;
+        let (dx, dy) = ((x - f64::from(part.x)) / f64::from(part.width) - 0.5, (y - f64::from(part.y)) / f64::from(part.height) - 0.5);
+        let side = match (dx.abs() > dy.abs(), dx > 0.0, dy > 0.0) {
+            (true, false, _) => Side::Left,
+            (true, true, _) => Side::Right,
+            (false, _, false) => Side::Up,
+            (false, _, true) => Side::Down,
+        };
+        let (half_w, half_h) = (part.width / 2, part.height / 2);
+        let half = match side {
+            Side::Left => Rect { width: half_w, ..part },
+            Side::Right => Rect { x: part.x + half_w, width: part.width - half_w, ..part },
+            Side::Up => Rect { height: half_h, ..part },
+            Side::Down => Rect { y: part.y + half_h, height: part.height - half_h, ..part },
+        };
+        let inset = (6.0 * self.scale).round() as i32;
+        let zone = Rect { x: half.x + inset, y: half.y + inset, width: (half.width - 2 * inset).max(0), height: (half.height - 2 * inset).max(0) };
+        Some(Drop::Pane { target: shown.id, side, zone })
     }
 
     /// Where Terminal `id` goes, let go of at a pixel of the window.
     fn drop_at(&self, id: u32, (x, y): (f64, f64)) -> Option<Drop> {
         if !self.owns(x) {
-            return None;
+            return self.drop_on_pane(id, (x, y));
         }
         let own = self.sidebar.rows.iter().position(|row| row.contains(id))?;
         // A Tab moves as it is, among the other rows; a Pane leaves its
@@ -328,7 +376,7 @@ impl Bar {
                 let top = rect.y + header.map_or(0, |h| h.height);
                 let (x, y) = (rect.x + px(size::MAIN_X), top + px(size::MAIN_TOP));
                 let room = Rect { x, y, width: (rect.x + rect.width - px(size::MAIN_X) - x).max(1), height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y).max(1) };
-                Shown { id, header, room }
+                Shown { id, header, room, part: rect }
             })
             .collect();
         self.dividers = dividers;
@@ -510,8 +558,14 @@ impl Bar {
         if let Some(drag) = self.drag {
             let px = |points: f64| (points * self.scale).round() as i32;
             let [r, g, b] = theme.cursor;
-            if let Some(Drop::Row { line, .. }) = drag.drop {
-                marks.push(Mark::Rect { x: line.x, y: line.y, width: line.width.max(0) as u16, height: line.height.max(0) as u16, radius: px(1.0) as u16, color: [r, g, b, 255] });
+            match drag.drop {
+                Some(Drop::Row { line, .. }) => {
+                    marks.push(Mark::Rect { x: line.x, y: line.y, width: line.width.max(0) as u16, height: line.height.max(0) as u16, radius: px(1.0) as u16, color: [r, g, b, 255] });
+                }
+                Some(Drop::Pane { zone, .. }) => {
+                    marks.push(Mark::Rect { x: zone.x, y: zone.y, width: zone.width.max(0) as u16, height: zone.height.max(0) as u16, radius: px(10.0) as u16, color: [r, g, b, 0x33] });
+                }
+                None => {}
             }
             if let Some(row) = self.lines.iter().find(|line| line.id == drag.id) {
                 let (x, y) = ((drag.at.0 - drag.grab.0).round() as i32, (drag.at.1 - drag.grab.1).round() as i32);
@@ -530,8 +584,11 @@ impl Bar {
     pub fn describe(&self) -> String {
         let mut text: String = self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)).collect();
         // Where a Terminal being dragged would go: `drop <position> ...`.
-        if let Some(Drop::Row { at, line }) = self.drag.and_then(|drag| drag.drop) {
-            text += &format!("drop {at} {line}\n");
+        match self.drag.and_then(|drag| drag.drop) {
+            Some(Drop::Row { at, line }) => text += &format!("drop {at} {line}\n"),
+            // Beside a Pane: `drop <id>.<side> ...`.
+            Some(Drop::Pane { target, side, zone }) => text += &format!("drop {target}.{} {zone}\n", side_name(side)),
+            None => {}
         }
         text
     }

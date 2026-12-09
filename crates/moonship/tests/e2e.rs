@@ -3173,3 +3173,32 @@ fn a_panes_row_dragged_out_of_its_split_becomes_a_tab_there() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn a_row_dragged_onto_a_half_of_a_pane_joins_it_on_that_side() {
+    let ms = Moonship::new();
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("row", &c).is_some());
+    // Onto the right of the Pane shown: the App shows that half, then the
+    // two share the Main area.
+    let [x, y, w, h] = described.find("pane", &a).unwrap();
+    let dragging = app.drag(described.center("row", &b), (x + w * 9 / 10, y + h / 2));
+    let zone = dragging.find("drop", &format!("{a}.right")).unwrap_or_else(|| panic!("no half shown: {:?}", dragging.0));
+    assert!(zone[0] >= x + w / 3 && zone[0] + zone[2] <= x + w + 40, "the right half: {zone:?} of {:?}", [x, y, w, h]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sidebar_rows(&ms) != [format!("row({a}:1,{b}:1)"), c.clone()] {
+        assert!(Instant::now() < deadline, "it never joined: {:?}", sidebar_rows(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let described = app.describe_until(|d| d.find("pane", &b).is_some());
+    // Onto the bottom of the second Pane.
+    let [x, y, w, h] = described.find("pane", &b).unwrap();
+    app.drag(described.center("row", &c), (x + w / 2, y + h * 19 / 20));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sidebar_rows(&ms).first().is_some_and(|row| row.contains(&format!("column({b}:1,{c}:1)"))) {
+        assert!(Instant::now() < deadline, "it never joined below: {:?}", sidebar_rows(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.settles();
+}
