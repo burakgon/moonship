@@ -162,7 +162,7 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (5, 2, b"xyz\x1b[1G\x1b[4hab\x1b[2b"),
     (5, 2, b"\x1b[?7labcde\x1b[2b"),
     // Every mode a program can set, and the keyboard stack.
-    (5, 2, b"\x1b[?25l\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h\x1b[?1002h\x1b[?1006h\x1b[?1007h\x1b[?2026h\x1b[?5h\x1b[5 q\x1b[?12l\x1b[>1u\x1b[>3u\x1b[=9;2ux"),
+    (5, 2, b"\x1b[?25l\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h\x1b[?1002h\x1b[?1006h\x1b[?1007l\x1b[?2026h\x1b[?5h\x1b[5 q\x1b[?12l\x1b[>1u\x1b[>3u\x1b[=9;2ux"),
     (5, 2, b"\x1b[?9h\x1b[?1015hx\x1b[?1003h\x1b[?1005h\x1b[?1016hy\x1b[?12h\x1b[4 q"),
     (5, 2, b"\x1b[?12hx\x1b[?12ly"),
     // The alternate screen over a main screen with history, each with its
@@ -589,7 +589,7 @@ fn a_snapshot_taken_after_a_resize_continues_exactly_like_the_original() {
 fn modes_a_program_sets_are_there_for_whoever_draws_it_or_types_into_it() {
     use vt::{CursorShape, Modes, MouseFormat, MouseTracking};
     let d = Modes::default();
-    assert!(d.cursor_visible && d.autowrap && !d.bracketed_paste, "the defaults");
+    assert!(d.cursor_visible && d.autowrap && !d.bracketed_paste && d.alternate_scroll, "the defaults");
     let cases: Vec<(&[u8], Modes)> = vec![
         (b"\x1b[?25l", Modes { cursor_visible: false, ..d }),
         (b"\x1b[?25l\x1b[?25h", d),
@@ -607,7 +607,8 @@ fn modes_a_program_sets_are_there_for_whoever_draws_it_or_types_into_it() {
         (b"\x1b[?1005h", Modes { mouse_format: MouseFormat::Utf8, ..d }),
         (b"\x1b[?1015h", Modes { mouse_format: MouseFormat::Urxvt, ..d }),
         (b"\x1b[?1016h", Modes { mouse_format: MouseFormat::SgrPixels, ..d }),
-        (b"\x1b[?1007h", Modes { alternate_scroll: true, ..d }),
+        (b"\x1b[?1007l", Modes { alternate_scroll: false, ..d }),
+        (b"\x1b[?1007l\x1b[?1007h", d),
         (b"\x1b[?2026h", Modes { synchronized: true, ..d }),
         (b"\x1b[?5h", Modes { reverse_video: true, ..d }),
         (b"\x1b[?12h", Modes { cursor_blink: Some(true), ..d }),

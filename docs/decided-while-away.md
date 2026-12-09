@@ -124,6 +124,17 @@ say the word and it changes.
   where it says; the Terminal's cursor is hidden meanwhile. Nothing is
   sent to the program until the text is committed. Text too long for the
   rest of the row is cut there; the candidate window sits by the cursor.
+- **A paste drops control characters** but for tabs and line ends, so
+  pasted text can never end its own bracketed paste and have the rest
+  typed as commands, nor act as keys; a program that has not asked for
+  bracketed pastes gets its lines ended as the return key ends them.
+- **The mouse is written as xterm writes it**, in all five encodings,
+  with one exception: a position too large for its encoding is not sent,
+  as Ghostty, kitty and Alacritty do (xterm sends a byte 0 instead).
+- **The wheel sends arrow keys on the alternate screen** to a program not
+  tracking the mouse (mode 1007 on by default, as in Ghostty, kitty,
+  Alacritty and iTerm2, unlike xterm), so it scrolls less and man; a
+  program can turn it off.
 - **Tests drive the App through a window it never shows.** With
   `--control`, the App's activation policy is Prohibited, so it can never
   become active or take focus, and its window is never put on the screen;

@@ -130,7 +130,7 @@ const NEW: Modes = Modes {
     focus_events: false,
     mouse: MouseTracking::None,
     mouse_format: MouseFormat::Default,
-    alternate_scroll: false,
+    alternate_scroll: true,
     synchronized: false,
     reverse_video: false,
     keyboard: 0,

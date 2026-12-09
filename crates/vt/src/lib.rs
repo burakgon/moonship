@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod input;
 mod paint;
 mod parser;
 mod status;
@@ -9,6 +10,7 @@ mod unicode;
 mod unicode_data;
 
 pub use cell::{Attrs, Cell, Color, Style, Underline};
+pub use input::{Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
 pub use paint::Painter;
 pub use parser::STRING_MAX;
 pub use status::{Kind, RECORDS_MAX, Record, Status};
@@ -578,7 +580,9 @@ impl Default for Modes {
             focus_events: false,
             mouse: MouseTracking::None,
             mouse_format: MouseFormat::Default,
-            alternate_scroll: false,
+            // As modern terminals have it, unlike xterm: the wheel scrolls
+            // less and man.
+            alternate_scroll: true,
             synchronized: false,
             reverse_video: false,
             keyboard: 0,
@@ -675,7 +679,7 @@ impl Grid {
             (m.app_keypad, "\x1b="),
             (m.bracketed_paste, "\x1b[?2004h"),
             (m.focus_events, "\x1b[?1004h"),
-            (m.alternate_scroll, "\x1b[?1007h"),
+            (!m.alternate_scroll, "\x1b[?1007l"),
             (m.synchronized, "\x1b[?2026h"),
             (m.reverse_video, "\x1b[?5h"),
             (m.mouse == MouseTracking::Press, "\x1b[?9h"),
