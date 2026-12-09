@@ -3827,3 +3827,55 @@ fn the_app_opens_as_its_settings_say() {
     assert_eq!(alerts(&mut app), Vec::<String>::new());
     assert_eq!(app.ask("badge"), "ok 1");
 }
+
+#[test]
+fn the_app_applies_its_settings_as_they_are_saved() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
+    let (width, _, _) = app.frame(&ms);
+    let at = ((y + h - 4) * width + x + w - 4) * 4;
+    let background_until = |app: &mut AppWindow, wanted: [u8; 3]| {
+        app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted);
+    };
+    let size_until = |wanted: &dyn Fn((usize, usize)) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match last_size(&ms, &shell) {
+                Some(size) if wanted(size) => return size,
+                size => assert!(Instant::now() < deadline, "the Terminal was never fitted so: {size:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let (dark, light, oled) = ([0x1c, 0x1c, 0x1e], [0xff; 3], [0; 3]);
+    background_until(&mut app, dark);
+    let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 40);
+    let path = ms.dir.join("config").join("settings");
+    assert!(!path.parent().unwrap().exists());
+    // Made after the App opened, folder and all.
+    write_settings(&ms, "theme = light\n");
+    background_until(&mut app, light);
+    // Saved in place.
+    std::fs::write(&path, "theme = oled\n").unwrap();
+    background_until(&mut app, oled);
+    // Saved by renaming a new file over it, as many editors do.
+    std::fs::write(path.with_extension("new"), "theme = light\nfont-size = 26\n").unwrap();
+    std::fs::rename(path.with_extension("new"), &path).unwrap();
+    background_until(&mut app, light);
+    let halved = |(r, c): (usize, usize)| (r as isize * 2 - rows as isize).abs() <= 2 && (c as isize * 2 - cols as isize).abs() <= 2;
+    size_until(&halved);
+    // A slip mid-edit changes nothing; a line taken away goes back to the
+    // default, and so does everything with the file.
+    std::fs::write(&path, "theme = purpl\nfont-size = 26\nsounds = off\n").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let (_, _, pixels) = app.frame(&ms);
+    assert_eq!(pixels[at..at + 3], light);
+    std::fs::write(&path, "font-size = 26\n").unwrap();
+    background_until(&mut app, dark);
+    assert!(halved(last_size(&ms, &shell).unwrap()));
+    std::fs::remove_file(&path).unwrap();
+    size_until(&|size| size == (rows, cols));
+}

@@ -3,9 +3,14 @@
 //! name, `=` and a value; `#` begins a comment; a later line wins.
 
 use std::fmt;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::app::theme::{THEMES, Theme};
+use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
 pub const NAMES: [&str; 3] = ["theme", "font-size", "sounds"];
@@ -121,6 +126,45 @@ pub fn read(path: &Path, now: &Settings) -> Result<Option<(Settings, Vec<String>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
+}
+
+/// How long the settings file must be still after a change to be read:
+/// a save in place empties the file before it writes it.
+const SETTLE: Duration = Duration::from_millis(50);
+
+/// Watches the settings file, and its folder, which may come and go with
+/// it, calling `changed` when they have changed and been still for
+/// `SETTLE`. Returns only if it cannot watch.
+pub fn watch(path: &Path, changed: impl Fn()) -> std::io::Result<()> {
+    let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 4];
+    let mut watched = watching(path)?;
+    loop {
+        let Some((kqueue, _files)) = &watched else { return Ok(()) };
+        kqueue.wait(&mut events, None)?;
+        while kqueue.wait(&mut events, Some(SETTLE))? > 0 {}
+        // Watched anew, the file being perhaps another now, before it is
+        // read: no change goes unseen.
+        watched = watching(path)?;
+        changed();
+    }
+}
+
+/// A queue of the changes to the settings file, if it is there, and to the
+/// nearest folder above it that is: what is watched is what was opened,
+/// which a rename or a deletion leaves behind. None if nothing is there.
+fn watching(path: &Path) -> std::io::Result<Option<(Kqueue, Vec<File>)>> {
+    let open = |path: &Path| std::fs::OpenOptions::new().read(true).custom_flags(O_EVTONLY).open(path);
+    let folder = path.ancestors().skip(1).find_map(|folder| open(folder).ok());
+    let files: Vec<File> = open(path).ok().into_iter().chain(folder).collect();
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let kqueue = Kqueue::new()?;
+    for file in &files {
+        let all = NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_LINK | NOTE_RENAME | NOTE_REVOKE;
+        kqueue.change(file.as_raw_fd() as usize, EVFILT_VNODE, EV_ADD | EV_CLEAR, all)?;
+    }
+    Ok(Some((kqueue, files)))
 }
 
 /// The `settings` command: prints the settings the App applies, as a

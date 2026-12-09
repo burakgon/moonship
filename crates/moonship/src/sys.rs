@@ -50,9 +50,20 @@ pub const EVFILT_WRITE: i16 = -2;
 pub const EVFILT_PROC: i16 = -5;
 pub const EVFILT_SIGNAL: i16 = -6;
 pub const EVFILT_TIMER: i16 = -7;
+pub const EVFILT_VNODE: i16 = -4;
 pub const EV_ADD: u16 = 0x1;
 pub const EV_DELETE: u16 = 0x2;
 pub const EV_ONESHOT: u16 = 0x10;
+pub const EV_CLEAR: u16 = 0x20;
+pub const NOTE_DELETE: u32 = 0x1;
+pub const NOTE_WRITE: u32 = 0x2;
+pub const NOTE_EXTEND: u32 = 0x4;
+pub const NOTE_ATTRIB: u32 = 0x8;
+pub const NOTE_LINK: u32 = 0x10;
+pub const NOTE_RENAME: u32 = 0x20;
+pub const NOTE_REVOKE: u32 = 0x40;
+/// `open`'s flag for a descriptor only watched for events.
+pub const O_EVTONLY: i32 = 0x8000;
 pub const NOTE_EXIT: u32 = 0x8000_0000;
 pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 

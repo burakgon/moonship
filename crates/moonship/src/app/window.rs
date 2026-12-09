@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -121,6 +122,7 @@ fn open(
     let glyphs = Glyphs::new(Font::monospaced(settings.font_size)?, SCALE);
     let (requests, queue) = mpsc::channel();
     let controls = Controls::default();
+    let reload = Arc::new(AtomicBool::new(false));
     let viewer = Viewer {
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         focused: 0,
@@ -139,6 +141,7 @@ fn open(
         glyphs,
         theme: if dark { settings.theme.1 } else { settings.theme.0 },
         settings,
+        reload: reload.clone(),
         app,
         control,
         controls: controls.clone(),
@@ -157,6 +160,18 @@ fn open(
     let waker = window.view().waker();
     let replies = waker.clone();
     std::thread::spawn(move || write(writer, &queue, &replies));
+    if let Some(path) = settings::path() {
+        let saved = waker.clone();
+        std::thread::spawn(move || {
+            let changed = || {
+                reload.store(true, Ordering::Release);
+                saved.wake();
+            };
+            if let Err(e) = settings::watch(&path, changed) {
+                eprintln!("moonship: cannot watch {}: {e}", path.display());
+            }
+        });
+    }
     Ok((window, app, waker, controls))
 }
 
@@ -286,6 +301,8 @@ struct Viewer {
     /// The theme drawn, as the settings say for the appearance.
     theme: Theme,
     settings: Settings,
+    /// Set when the settings file has changed, to be read again.
+    reload: Arc<AtomicBool>,
     app: App,
     control: bool,
     controls: Controls,
@@ -461,7 +478,56 @@ impl Viewer {
         }
     }
 
+    /// Reads the settings again, as they were saved: a line not understood
+    /// leaves its setting as it is now.
+    fn reload_settings(&mut self, view: View) {
+        let Some(path) = settings::path() else { return };
+        let settings = match settings::read(&path, &self.settings) {
+            Ok(Some((settings, problems))) => {
+                for problem in problems {
+                    eprintln!("moonship: {problem}");
+                }
+                settings
+            }
+            Ok(None) => Settings::default(),
+            Err(reason) => {
+                eprintln!("moonship: {reason}");
+                return;
+            }
+        };
+        self.apply(view, settings);
+    }
+
+    /// Applies settings: what changed, and only that.
+    fn apply(&mut self, view: View, mut settings: Settings) {
+        if settings == self.settings {
+            return;
+        }
+        if settings.font_size != self.settings.font_size {
+            match Font::monospaced(settings.font_size) {
+                Ok(font) => self.glyphs = Glyphs::new(font, self.glyphs.scale),
+                Err(reason) => {
+                    eprintln!("moonship: cannot use the font at {} points: {reason}", settings.font_size);
+                    settings.font_size = self.settings.font_size;
+                }
+            }
+        }
+        if settings.theme != self.settings.theme
+            && let Err(reason) = view.set_window_appearance(fixed(&settings))
+        {
+            eprintln!("moonship: cannot set the window's appearance: {reason}");
+        }
+        self.settings = settings;
+        let dark = self.app.dark().unwrap_or(true);
+        self.theme = if dark { settings.theme.1 } else { settings.theme.0 };
+        self.place();
+        view.request_frame();
+    }
+
     fn woken(&mut self, view: View) {
+        if self.reload.swap(false, Ordering::AcqRel) {
+            self.reload_settings(view);
+        }
         let controls = std::mem::take(&mut *self.controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for line in controls {
             self.obey(view, &line);

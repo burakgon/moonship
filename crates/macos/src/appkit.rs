@@ -632,6 +632,15 @@ impl View {
         unsafe { set_content_size(view_window(self.0), CGSize { width, height }) }
     }
 
+    /// Makes the view's window, and what AppKit draws of it, look dark or
+    /// light whatever the application's appearance, or as it, for None.
+    pub fn set_window_appearance(self, dark: Option<bool>) -> Result<(), String> {
+        let appearance = appearance(dark)?;
+        // SAFETY: a view in a window, and an appearance or nil.
+        unsafe { set_window_appearance(view_window(self.0), appearance) };
+        Ok(())
+    }
+
     /// Something any thread can wake the main thread with.
     pub fn waker(self) -> Waker {
         Waker(state_of(self.0).wake.clone())
