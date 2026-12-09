@@ -116,6 +116,23 @@ say the word and it changes.
 - **A Terminal checkpoints after at least as much output as its last
   checkpoint took**, so checkpoints never cost more than reading the
   output did.
+- **A Terminal that goes quiet is checkpointed, if it owes 64 KiB or
+  more since its last checkpoint.** Quiet is less than 4 KiB in the
+  second before, which a spinner or a clock writes; the Terminals are
+  asked once a second while any output comes, a busy one again until it
+  is quiet. Without it the Keeper held, at rest, the output since the last
+  checkpoint, which may be as large as the checkpoint, and the memory that
+  held as much as the Core ever owed it: printed 23 MB of rows 1024 wide,
+  it held 32 MB once output stopped. It now gives that memory back with
+  each checkpoint, and holds 13 MB, 8 MiB of them the checkpoint. A
+  checkpoint now copies the history's bytes as they are, so one more
+  after each burst costs next to nothing. Proven by a test that measures
+  the Keeper at rest after two bursts, as macOS counts memory, against 8
+  deliberately broken builds. Two survived, which change only what
+  checkpoints cost: one that checkpoints a busy Terminal every second
+  too, one that checkpoints a quiet one owing a few bytes, as after each
+  key typed. Neither is seen but in the work done, so both stay as
+  measured choices.
 
 ## Text
 

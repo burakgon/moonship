@@ -87,6 +87,21 @@ struct Terminal {
     pending: Vec<u8>,
 }
 
+impl Terminal {
+    /// Keeps `screen` as the checkpoint of the output up to offset `upto`,
+    /// if it covers what this Terminal holds: the output before it is
+    /// forgotten, and the memory that held it given back, as much as a
+    /// burst of output took.
+    fn checkpointed(&mut self, upto: u64, screen: Vec<u8>) -> bool {
+        let Some(covered) = upto.checked_sub(self.upto).filter(|&n| n as usize <= self.since.len()) else { return false };
+        self.since.drain(..covered as usize);
+        self.since.shrink_to_fit();
+        self.upto = upto;
+        self.checkpoint = screen;
+        true
+    }
+}
+
 struct CoreLink {
     pid: Pid,
     stream: UnixStream,
@@ -435,10 +450,7 @@ impl Keeper {
             ToKeeper::Checkpoint { id, upto, screen } => {
                 if let Some(t) = self.terminals.get_mut(&id) {
                     let screen = completed(&mut t.pending, screen);
-                    if let Some(covered) = upto.checked_sub(t.upto).filter(|&n| n as usize <= t.since.len()) {
-                        t.since.drain(..covered as usize);
-                        t.upto = upto;
-                        t.checkpoint = screen;
+                    if t.checkpointed(upto, screen) {
                         self.refresh(id);
                     }
                 }
@@ -454,10 +466,7 @@ impl Keeper {
                             eprintln!("moonship keeper: cannot resize terminal {id}: {e}");
                         }
                     }
-                    if let Some(covered) = upto.checked_sub(t.upto).filter(|&n| n as usize <= t.since.len()) {
-                        t.since.drain(..covered as usize);
-                        t.upto = upto;
-                        t.checkpoint = screen;
+                    if t.checkpointed(upto, screen) {
                         self.refresh(id);
                     }
                 }

@@ -70,6 +70,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **The Keeper holds a checkpoint and little more once output stops**
+  (2026-12-10): a Terminal that goes quiet owing 64 KiB is checkpointed,
+  and the Keeper gives back what held the output before. After 23 MB of
+  rows 1024 wide it holds 13 MB at rest, where it held 32.
 - **A full history costs the Core 2 MB, not 40** (2026-12-10): the
   history keeps its rows as the bytes that draw them, at most 10,000 rows
   in at most 8 MiB, and blocks of a megabyte or more go back to the
@@ -195,11 +199,11 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 ## Next
 
 - **Core, before the benchmarks**:
-  - The Keeper's memory: a full history of 200 columns leaves it at 9 MB
-    for a checkpoint of 2 MB; and the Core's copies of each checkpoint as
-    it writes and sends one.
+  - The Core's copies of each checkpoint as it writes and sends one: the
+    snapshot, the checkpoint around it, and each piece.
   - The Core's handoff state, one frame of every screen: past 4 GiB of
-    screens a Handoff is refused, with nothing lost.
+    screens a Handoff is refused, with nothing lost. Each history now
+    holds at most 8 MiB, so it takes some 500 full Terminals.
 
 - **Terminal engine, long tail**, ordered by what real programs send
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate

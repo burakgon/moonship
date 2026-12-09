@@ -5921,7 +5921,56 @@ fn a_full_history_costs_the_core_little_memory() {
     // The screen's 50 rows end with "done" and the cursor's.
     assert_eq!(all.lines().filter(|row| *row == line).count(), 10_000 + 48, "a full history and the screen's rows");
     // Ten thousand rows of 200 cells: 2 MB of text, which as cells took 40.
-    let ps = Command::new("ps").args(["-o", "rss=", "-p", ms.core_pid().trim()]).output().unwrap();
-    let kb: u64 = String::from_utf8(ps.stdout).unwrap().trim().parse().unwrap();
+    let kb = footprint_kb(&ms.core_pid());
     assert!(kb < 16 << 10, "the Core takes {kb} KB");
+}
+
+/// The memory a process holds, in kilobytes, as macOS counts it and
+/// Activity Monitor shows it: its physical footprint, which leaves out the
+/// pages of its code that the system can read again from the file.
+fn footprint_kb(pid: &str) -> u64 {
+    let out = Command::new("footprint").args(["-p", pid.trim()]).output().unwrap();
+    let out = String::from_utf8(out.stdout).unwrap();
+    let line = out.lines().find_map(|line| line.trim().strip_prefix("phys_footprint:")).expect("footprint tells it");
+    let mut words = line.split_whitespace();
+    let number: f64 = words.next().unwrap().parse().unwrap();
+    let unit = match words.next().unwrap() {
+        "B" => 1.0 / 1024.0,
+        "KB" => 1.0,
+        "MB" => 1024.0,
+        "GB" => 1024.0 * 1024.0,
+        other => panic!("footprint said {other}"),
+    };
+    (number * unit) as u64
+}
+
+#[test]
+fn the_keeper_holds_little_more_than_a_checkpoint_once_output_stops() {
+    let ms = Moonship::new();
+    // Rows of 1024 box-drawing characters, three bytes each: some 23 MB, of
+    // which the history keeps 8 MiB, and so does the Keeper's checkpoint.
+    let rows = ms.dir.join("rows");
+    std::fs::write(&rows, ("─".repeat(1024) + "\r\n").repeat(7700)).unwrap();
+    let script = r#"until [ "$(stty size)" = '40 1024' ]; do sleep 0.01; done; cat "$1"; echo printed; read again; cat "$1"; echo printed again; exec sleep 60"#;
+    let id = ms.open(&["sh", "-c", script, "sh", rows.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "1024", "40"]);
+    // Once the Terminal is quiet, what came since its last checkpoint is
+    // checkpointed, and the Keeper gives back what held it: after every
+    // burst.
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let most = (vt::HISTORY_BYTES >> 10) as u64 + (8 << 10);
+    for printed in ["printed", "printed again"] {
+        wait_for_line(&ms, &id, printed, 60);
+        let (started, mut seen) = (Instant::now(), Vec::new());
+        loop {
+            let kb = footprint_kb(&keeper);
+            if kb < most {
+                break;
+            }
+            seen.push((started.elapsed().as_millis(), kb));
+            assert!(started.elapsed() < Duration::from_secs(5), "{printed}, the Keeper held at rest, in KB after ms: {seen:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        ms.ok(&["write", &id, "\r"]);
+    }
 }

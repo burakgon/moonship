@@ -89,6 +89,9 @@ struct Terminal {
     ended: bool,
     /// How many bytes the last checkpoint took.
     last_checkpoint: u64,
+    /// The output received when the Terminal was last asked whether it
+    /// had gone quiet.
+    ticked: u64,
     /// When the Terminal was last written to.
     written: Option<Instant>,
     /// Whether it was last written a line, after which its program may
@@ -206,6 +209,9 @@ struct Core {
     /// The Terminals whose shell may have moved to another folder since the
     /// turn began: asked once a turn, however much output comes.
     following: BTreeSet<u32>,
+    /// A Terminal has had output since the Terminals were last asked
+    /// whether they had gone quiet: they will be, in a moment.
+    settling: bool,
 }
 
 impl Core {
@@ -442,6 +448,7 @@ impl Core {
             kept: Some(Vec::new()),
             restore_changed: true,
             following: BTreeSet::new(),
+            settling: false,
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -501,6 +508,7 @@ impl Core {
             (sys::EVFILT_PROC, _) => {
                 let _ = self.kq.after(ev.ident, GRACE);
             }
+            (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -954,6 +962,9 @@ impl Core {
     }
 
     fn output(&mut self, id: u32, bytes: Vec<u8>) {
+        if !self.settling {
+            self.settling = self.kq.after(SETTLE, Duration::from_secs(1)).is_ok();
+        }
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let before = t.screen.records_version();
         t.screen.feed(&bytes);
@@ -1087,8 +1098,35 @@ impl Core {
         }
     }
 
-    /// Checkpoints a Terminal's screen now, so that a screen rebuilt after a
-    /// crash does not replay what a decision of the Core undid.
+    /// Checkpoints each Terminal that has gone quiet owing output since its
+    /// last checkpoint: once output stops, the Keeper holds a checkpoint and
+    /// little more. A Terminal still busy is asked again in a moment, and
+    /// checkpointed only as often as reading its output allows.
+    fn settle(&mut self) {
+        self.settling = false;
+        let mut busy = false;
+        let ids: Vec<u32> = self.terminals.keys().copied().collect();
+        for id in ids {
+            let Some(t) = self.terminals.get_mut(&id) else { continue };
+            let recent = t.received - t.ticked;
+            t.ticked = t.received;
+            if t.received - t.checkpointed < SETTLE_OWED {
+                continue;
+            }
+            if recent < QUIET {
+                self.checkpoint_now(id);
+            } else {
+                busy = true;
+            }
+        }
+        if busy {
+            self.settling = self.kq.after(SETTLE, Duration::from_secs(1)).is_ok();
+        }
+    }
+
+    /// Checkpoints a Terminal's screen now: so that a screen rebuilt after a
+    /// crash does not replay what a decision of the Core undid, or once its
+    /// output stops.
     fn checkpoint_now(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.checkpointed = t.received;
@@ -1187,6 +1225,7 @@ impl Core {
                 paused: false,
                 ended: false,
                 last_checkpoint: 0,
+                ticked: 0,
                 written: None,
                 line_written: false,
             },
@@ -1327,6 +1366,7 @@ impl Core {
                 paused: t.paused,
                 ended: t.ended,
                 last_checkpoint: 0,
+                ticked: t.received,
                 written: None,
                 line_written: false,
             };
@@ -1417,6 +1457,7 @@ fn rebuild(held: Held) -> Terminal {
         paused: false,
         ended: held.ended,
         last_checkpoint: held.checkpoint.len() as u64,
+        ticked: received,
         written: None,
         line_written: false,
     }
@@ -1550,6 +1591,16 @@ fn depth_below(pid: Pid, top: Pid) -> u32 {
 /// ends, as the protocol suggests: a reboot ends programs a moment before
 /// it ends the Core, and their records must outlive them.
 const GRACE: Duration = Duration::from_secs(2);
+
+/// The timer that asks the Terminals whether they have gone quiet: no
+/// program's pid.
+const SETTLE: usize = 0;
+/// Less output than this in the second before, and a Terminal is quiet:
+/// a spinner or a clock is.
+const QUIET: u64 = 4 << 10;
+/// The least output owed since a checkpoint that a quiet Terminal is
+/// checkpointed for.
+const SETTLE_OWED: u64 = 64 << 10;
 
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.
