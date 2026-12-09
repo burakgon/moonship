@@ -127,16 +127,26 @@ impl Screen {
                     rest = &rest[run..];
                     continue;
                 }
-                // Other text a code point at a time, as far as it is valid
-                // UTF-8; the parser reads the rest, and everything else.
+                // Other text, found once and read through once: as far as
+                // it is valid UTF-8 a code point at a time, the rest by the
+                // parser, a byte at a time.
                 if byte >= 0x80 {
-                    let run = &rest[..rest.iter().position(|&b| b < 0x80).unwrap_or(rest.len())];
-                    let valid = std::str::from_utf8(run).or_else(|e| std::str::from_utf8(&run[..e.valid_up_to()])).unwrap_or_default();
-                    if !valid.is_empty() {
-                        valid.chars().for_each(|c| self.grid.print(c));
-                        rest = &rest[valid.len()..];
-                        continue;
+                    let end = rest.iter().position(|&b| b < 0x80).unwrap_or(rest.len());
+                    let (mut run, after) = rest.split_at(end);
+                    while let Some((&first, left)) = run.split_first() {
+                        if self.parser.in_ground() {
+                            let valid = std::str::from_utf8(run).or_else(|e| std::str::from_utf8(&run[..e.valid_up_to()])).unwrap_or_default();
+                            if !valid.is_empty() {
+                                valid.chars().for_each(|c| self.grid.print(c));
+                                run = &run[valid.len()..];
+                                continue;
+                            }
+                        }
+                        self.parser.advance(first, &mut self.grid);
+                        run = left;
                     }
+                    rest = after;
+                    continue;
                 }
             }
             self.parser.advance(byte, &mut self.grid);

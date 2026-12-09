@@ -1879,6 +1879,26 @@ fn the_screen_is_the_same_however_its_output_is_split() {
 }
 
 #[test]
+fn text_that_is_not_utf_8_goes_through_as_fast_as_any() {
+    // A binary file printed to the terminal: bytes no UTF-8 sequence
+    // starts with, and sequences cut short, 256 KiB of each.
+    let inputs: [Vec<u8>; 3] = [vec![0xff; 256 << 10], b"\xe2\x94".repeat(128 << 10), b"\xe2\x94\x80\xff".repeat(64 << 10)];
+    for bytes in inputs {
+        let started = std::time::Instant::now();
+        let mut whole = Screen::new(80, 24);
+        whole.feed(&bytes);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?} for {:02x?}", started.elapsed(), &bytes[..4]);
+        let mut bytewise = Screen::new(80, 24);
+        for &byte in &bytes[..4096] {
+            bytewise.feed(&[byte]);
+        }
+        let mut start = Screen::new(80, 24);
+        start.feed(&bytes[..4096]);
+        assert_eq!(start.snapshot(), bytewise.snapshot(), "{:02x?}", &bytes[..4]);
+    }
+}
+
+#[test]
 fn a_code_point_takes_its_own_width_whatever_came_before_it() {
     // Text keeps to a few code points at a time, and the code points a
     // screen looks up are found again quickly: never in place of another.

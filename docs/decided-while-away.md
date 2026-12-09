@@ -166,7 +166,13 @@ say the word and it changes.
   whatever was looked up before it, and against 14 deliberately broken
   builds. Two only change code that could never matter, now gone; three
   others only take another way to the same screen, and stay as measured
-  choices.
+  choices. The first version looked for the end of a run of such bytes
+  again after each byte that was not UTF-8: 256 KiB of a binary file's
+  0xFF took 8 seconds, a megabyte would have held the Core, and every
+  Terminal with it, for minutes. Each run is now found once and read
+  through once; a test gives 256 KiB of bytes that are no UTF-8, and of
+  sequences cut short, 2 seconds at most (they take milliseconds), and
+  checks they show what the parser alone shows.
 - **Text is always split into grapheme clusters** (mode 2027, answered as
   permanently set). The agents' interfaces measure text by grapheme
   clusters: string-width in Ink (Claude Code) and unicode-width in
