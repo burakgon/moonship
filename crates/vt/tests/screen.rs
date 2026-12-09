@@ -122,6 +122,13 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (5, 4, b"\x1b[2;3r\x1b[?6habcde\x1b7\x1b[?6l\x1b[4;1Hq\x1b8r\x1b[2;2Hs"),
     // Autowrap off, insert mode, newline mode, each set and then reset.
     (5, 3, b"\x1b[?7labcdefg\x1b[4h\x1b[1GXY\x1b[20h\nZ\x1b[?7h\x1b[4l\x1b[20l\nW"),
+    // Tab stops of one's own; REP right after a cut, also at the edge, in
+    // insert mode and with autowrap off.
+    (20, 2, b"\x1b[3g\x1b[4G\x1bH\x1b[12G\x1bH\x1b[1G\tA\tB\tC"),
+    (10, 2, b"ab\x1b[2bc\x1b[3b"),
+    (5, 2, b"abcde\x1b[2b"),
+    (5, 2, b"xyz\x1b[1G\x1b[4hab\x1b[2b"),
+    (5, 2, b"\x1b[?7labcde\x1b[2b"),
     // A scroll region, scrolled both ways.
     (6, 5, b"0\r\n1\r\n2\r\n3\r\n4\x1b[2;4r\x1b[4;1H\nx\nyz\x1bM\x1bMw\x1b[Lv"),
     (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
@@ -380,4 +387,47 @@ fn autowrap_insert_and_newline_modes_change_where_text_and_line_feeds_land() {
     for (bytes, rows) in cases {
         assert_eq!(screen(5, 2, bytes).rows(), rows, "{:?}", String::from_utf8_lossy(bytes));
     }
+}
+
+#[test]
+fn backspace_and_tabs_move_along_the_row() {
+    let cases: [(&[u8], &str); 11] = [
+        (b"abc\x08X", "abX"),
+        (b"\x08\x08X", "X"),
+        // From a pending wrap, backspace counts from the last column.
+        (b"abcdefghijklmnopqrst\x08X", "abcdefghijklmnopqrXt"),
+        (b"a\tb", "a       b"),
+        (b"\t\t\tX", "                   X"),
+        // HTS sets a stop, TBC clears one or all of them.
+        (b"\x1b[3g\x1b[4G\x1bH\x1b[1G\tX", "   X"),
+        (b"\x1b[3g\tX", "                   X"),
+        (b"\x1b[9G\x1b[g\x1b[1G\tX", "                X"),
+        // CHT and CBT move by stops.
+        (b"\x1b[2IX", "                X"),
+        (b"\x1b[19G\x1b[ZX", "                X"),
+        (b"\x1b[19G\x1b[3ZX", "X"),
+    ];
+    for (bytes, row) in cases {
+        assert_eq!(screen(20, 1, bytes).rows(), [row], "{:?}", String::from_utf8_lossy(bytes));
+    }
+}
+
+#[test]
+fn characters_are_inserted_deleted_and_repeated_within_the_row() {
+    use vt::{Cell, Color, Style};
+    let cases: [(&[u8], &str); 5] = [
+        (b"abcde\x1b[3G\x1b[2@", "ab  cde"),
+        (b"abcdefghij\x1b[3G\x1b[2@", "ab  cdefgh"),
+        (b"abcde\x1b[2G\x1b[2P", "ade"),
+        (b"x\x1b[3b", "xxxx"),
+        (b"ab\x1b[2bc", "abbbc"),
+    ];
+    for (bytes, row) in cases {
+        assert_eq!(screen(10, 1, bytes).rows(), [row], "{:?}", String::from_utf8_lossy(bytes));
+    }
+    // What is inserted or pulled in is blank in the pen's background.
+    let blue = Cell { ch: ' ', style: Style { bg: Color::Indexed(4), ..Style::default() } };
+    let s = screen(5, 1, b"abcde\x1b[44m\x1b[2G\x1b[@\x1b[4G\x1b[P");
+    assert_eq!(s.line(0)[1], blue);
+    assert_eq!(s.line(0)[4], blue);
 }

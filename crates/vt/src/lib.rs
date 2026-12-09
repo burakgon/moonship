@@ -33,6 +33,8 @@ impl Screen {
                 bottom: rows as usize - 1,
                 modes: Modes::default(),
                 saved: None,
+                tabs: (0..cols as usize).map(|col| col % 8 == 0).collect(),
+                last: None,
             },
         }
     }
@@ -103,6 +105,13 @@ impl Screen {
                 write_char(&mut out, cell, &mut style);
             }
         }
+        let default_tabs = g.tabs.iter().enumerate().all(|(col, &stop)| stop == (col % 8 == 0));
+        if !default_tabs {
+            out.extend_from_slice(b"\x1b[3g");
+            for col in (0..g.cols()).filter(|&col| g.tabs[col]) {
+                out.extend_from_slice(format!("\x1b[1;{}H\x1bH", col + 1).as_bytes());
+            }
+        }
         // Set after the rows, which were written with the whole screen
         // scrolling; it moves the cursor, which is placed next.
         if (g.top, g.bottom) != (0, g.cells.len() - 1) {
@@ -127,6 +136,17 @@ impl Screen {
             if set {
                 out.extend_from_slice(sequence.as_bytes());
             }
+        }
+        // REP repeats the character just printed: print it again, last, in
+        // place. In insert mode a deletion first makes room for it.
+        if let Some((c, col)) = g.last {
+            let first = if g.modes.origin { g.top } else { 0 };
+            out.extend_from_slice(format!("\x1b[{};{}H", g.row - first + 1, col + 1).as_bytes());
+            if g.modes.insert {
+                out.extend_from_slice(b"\x1b[P");
+            }
+            let mut utf8 = [0; 4];
+            out.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
         }
         out.extend(self.parser.pending());
         out
@@ -218,6 +238,11 @@ struct Grid {
     modes: Modes,
     /// What DECSC saved for DECRC.
     saved: Option<Saved>,
+    /// The tab stops, one flag per column.
+    tabs: Vec<bool>,
+    /// The character just printed and its column, which REP repeats;
+    /// anything else in between forgets it.
+    last: Option<(char, usize)>,
 }
 
 /// The cursor as DECSC saves it.
@@ -357,6 +382,25 @@ impl Grid {
         }
     }
 
+    /// Forward `n` tab stops; without one ahead, to the last column.
+    fn tab_forward(&mut self, n: usize) {
+        let cols = self.cols();
+        for _ in 0..n {
+            if self.col + 1 >= cols {
+                break;
+            }
+            self.col = (self.col + 1..cols).find(|&col| self.tabs[col]).unwrap_or(cols - 1);
+        }
+    }
+
+    /// Back `n` tab stops; without one behind, to the first column.
+    fn tab_back(&mut self, n: usize) {
+        self.col = self.col.min(self.cols() - 1);
+        for _ in 0..n {
+            self.col = (0..self.col).rev().find(|&col| self.tabs[col]).unwrap_or(0);
+        }
+    }
+
     fn save_cursor(&mut self) {
         let (row, col, pen, origin) = (self.row, self.col, self.pen, self.modes.origin);
         self.saved = Some(Saved { row, col, pen, origin });
@@ -448,7 +492,12 @@ impl Grid {
 
 impl Actions for Grid {
     fn esc(&mut self, intermediate: Option<u8>, action: u8) {
+        self.last = None;
         match (intermediate, action) {
+            (None, b'H') => {
+                let col = self.col.min(self.cols() - 1);
+                self.tabs[col] = true;
+            }
             (None, b'D') => self.line_feed(),
             (None, b'E') => {
                 self.line_feed();
@@ -477,13 +526,17 @@ impl Actions for Grid {
             row[self.col..].rotate_right(1);
         }
         row[self.col] = Cell { ch: c, style: self.pen };
+        self.last = Some((c, self.col));
         if self.col + 1 < cols || self.modes.autowrap {
             self.col += 1;
         }
     }
 
     fn execute(&mut self, control: u8) {
+        self.last = None;
         match control {
+            0x08 => self.col = self.col.min(self.cols() - 1).saturating_sub(1),
+            b'\t' => self.tab_forward(1),
             b'\r' => self.col = 0,
             b'\n' | 0x0b | 0x0c => {
                 self.line_feed();
@@ -498,7 +551,42 @@ impl Actions for Grid {
     fn csi(&mut self, seq: &Csi, action: u8) {
         // The count or position most sequences take: 1 when left out.
         let n = usize::from(seq.param(0, 1));
+        let last = self.last.take();
         match (seq.private, action) {
+            (None, b'b') => {
+                if let Some((c, _)) = last {
+                    for _ in 0..n.min(usize::from(u16::MAX)) {
+                        self.print(c);
+                    }
+                }
+            }
+            (None, b'I') => self.tab_forward(n),
+            (None, b'Z') => self.tab_back(n),
+            (None, b'g') => match seq.get(0) {
+                0 => {
+                    let col = self.col.min(self.cols() - 1);
+                    self.tabs[col] = false;
+                }
+                3 => self.tabs.fill(false),
+                _ => {}
+            },
+            (None, b'@') => {
+                let (col, blank) = (self.col.min(self.cols() - 1), self.blank());
+                let row = &mut self.cells[self.row][col..];
+                let n = n.min(row.len());
+                row.rotate_right(n);
+                row[..n].fill(blank);
+                self.col = col;
+            }
+            (None, b'P') => {
+                let (col, blank) = (self.col.min(self.cols() - 1), self.blank());
+                let row = &mut self.cells[self.row][col..];
+                let n = n.min(row.len());
+                row.rotate_left(n);
+                let len = row.len();
+                row[len - n..].fill(blank);
+                self.col = col;
+            }
             (None, b'H' | b'f') => self.place(usize::from(seq.param(0, 1)) - 1, usize::from(seq.param(1, 1)) - 1),
             (None, b'A') => self.go_to_row(self.up(n)),
             (None, b'B' | b'e') => self.go_to_row(self.down(n)),
