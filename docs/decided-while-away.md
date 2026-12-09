@@ -207,6 +207,11 @@ say the word and it changes.
   `moonship focus` from a script or an Agent), the App shows it. A click
   shows the row at once and tells the Core, which keeps it; before anything
   is looked at, the first row is shown.
+- **A Split fills the Main area as its shares say**, a hairline between
+  its Panes and a header above each with its name, brighter for the Pane
+  keys go to; the other Panes are dimmed (to 62%, as the Quiet design and
+  Ghostty's default do). A press on a Pane looks at it and goes to its
+  program too. A Pane alone has no header.
 - **Only Terminals on screen are attached**: a Terminal whose row is not
   shown sends the App nothing, and its thread ends when it leaves the
   screen; showing it again attaches anew, and the Core sends its screen.

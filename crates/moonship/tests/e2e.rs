@@ -240,6 +240,27 @@ impl AppWindow {
     fn click_at(&mut self, (x, y): (usize, usize)) {
         assert_eq!(self.ask(&format!("click {x} {y}")), "ok");
     }
+
+    /// Waits until Terminal `id` has the size of the Pane at `rect`, a whole
+    /// number of `cell`s, and the window shows it there as render draws it.
+    fn shows_as_rendered(&mut self, ms: &Moonship, id: &str, [x, y, width, height]: [usize; 4], (cw, ch): (usize, usize)) {
+        let (cols, rows) = (width / cw, height / ch);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let png = ms.dir.join("pane.png");
+            ms.ok(&["render", id, png.to_str().unwrap()]);
+            let (rendered_width, rendered_height, rendered) = macos::png::read(&png).unwrap();
+            if (rendered_width, rendered_height) == (cols * cw, rows * ch) {
+                let (frame_width, _, pixels) = self.frame(ms);
+                let row_bytes = cols * cw * 4;
+                if (0..rows * ch).all(|r| pixels[((y + r) * frame_width + x) * 4..][..row_bytes] == rendered[r * row_bytes..][..row_bytes]) {
+                    return;
+                }
+            }
+            assert!(Instant::now() < deadline, "terminal {id} never showed at {x},{y} as render draws it, {cols} by {rows}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 impl Drop for AppWindow {
@@ -2947,25 +2968,10 @@ fn the_app_shows_the_terminal_whose_sidebar_row_is_clicked() {
         assert!(Instant::now() < deadline, "the click never reached the Core");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let [x, y, width, height] = app.describe_until(|d| d.find("pane", &b).is_some()).find("pane", &b).unwrap();
+    let pane = app.describe_until(|d| d.find("pane", &b).is_some()).find("pane", &b).unwrap();
     // The Terminal takes the Main area's size, and shows there as render
     // draws it.
-    let (cols, rows) = (width / cw, height / ch);
-    ms.wait_for_screen(&b, |screen| screen.len() == rows && screen[0].len() <= cols);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let rendered = Picture::render(&ms, &b, cols, rows);
-        let (frame_width, _, pixels) = app.frame(&ms);
-        let region = (0..rows * ch).all(|r| {
-            let at = ((y + r) * frame_width + x) * 4;
-            pixels[at..at + cols * cw * 4] == rendered.rgba[r * cols * cw * 4..][..cols * cw * 4]
-        });
-        if region {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the Main area never showed the Terminal as render draws it");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    app.shows_as_rendered(&ms, &b, pane, (cw, ch));
 }
 
 #[test]
@@ -2992,4 +2998,63 @@ fn the_sidebar_shows_each_agents_status_in_its_color_and_what_it_says() {
     assert!(colors_in(described.find("row", &agent).unwrap()).contains(&done), "the Agent's row shows done's color");
     let shell_colors = colors_in(described.find("row", &shell).unwrap());
     assert!(statuses.iter().all(|status| !shell_colors.contains(status)), "a shell's row shows no Status");
+}
+
+#[test]
+fn the_app_shows_a_split_as_panes_side_by_side_and_keys_go_to_the_one_clicked() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sh", "-c", "printf '\\033[?25lleft'; exec cat"]);
+    let b = ms.open(&["sh", "-c", "printf '\\033[?25lright'; exec cat"]);
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.wait_for_screen(&a, |rows| rows[0] == "left");
+    ms.wait_for_screen(&b, |rows| rows[0] == "right");
+    let cell = Picture::render(&ms, &a, 80, 24).cell;
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("pane", &b).is_some());
+    let (left, right) = (described.find("pane", &a).unwrap(), described.find("pane", &b).unwrap());
+    assert!(left[0] + left[2] <= right[0], "the first is left of the second: {left:?} {right:?}");
+    assert_eq!((left[1], left[3]), (right[1], right[3]), "side by side, as tall as each other");
+    assert!(left[2].abs_diff(right[2]) <= 2, "with equal shares: {left:?} {right:?}");
+    // The Pane keys go to shows its Terminal as render draws it; the other,
+    // dimmed: its brightest ink is darker than render draws it.
+    app.shows_as_rendered(&ms, &a, left, cell);
+    let brightest = |pixels: &[u8], width: usize, [x, y, w, h]: [usize; 4]| {
+        (y..y + h).flat_map(|row| (x..x + w).map(move |col| (row * width + col) * 4)).map(|at| pixels[at..at + 3].iter().map(|&c| u32::from(c)).sum::<u32>()).max().unwrap()
+    };
+    let png = ms.dir.join("right.png");
+    ms.ok(&["render", &b, png.to_str().unwrap()]);
+    let (rendered_width, rendered_height, rendered) = macos::png::read(&png).unwrap();
+    let (frame_width, _, pixels) = app.frame(&ms);
+    let dimmed = brightest(&pixels, frame_width, [right[0], right[1], rendered_width, rendered_height]);
+    assert!(dimmed < brightest(&rendered, rendered_width, [0, 0, rendered_width, rendered_height]), "the Pane keys do not go to is dimmed");
+    // A click on the second Pane looks at it, and keys go to it.
+    app.click_at(described.center("pane", &b));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("focus {b}\n")) {
+        assert!(Instant::now() < deadline, "the click never reached the Core");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // An x, as AppKit hands it over.
+    assert_eq!(app.ask("key down 7 0 78 78 58"), "ok");
+    ms.wait_for_screen(&b, |rows| rows[0] == "rightx");
+    assert_eq!(ms.ok(&["read", &a]).lines().next(), Some("left"), "the other Pane got nothing");
+    app.shows_as_rendered(&ms, &b, right, cell);
+}
+
+#[test]
+fn a_terminal_not_on_screen_costs_the_app_nothing() {
+    let ms = Moonship::new();
+    let shown = ms.open(&["sh", "-c", "exec cat"]);
+    // Busy, but not on screen.
+    ms.open(&["sh", "-c", "while :; do echo busy; sleep 0.01; done"]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &shown).is_some());
+    let frames = |app: &mut AppWindow| {
+        let stats = app.ask("stats");
+        stats.split(' ').nth(2).map_or(0, |drawn| drawn.split(',').filter(|time| !time.is_empty()).count())
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let before = frames(&mut app);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(frames(&mut app), before, "the App drew frames for a Terminal it does not show");
 }

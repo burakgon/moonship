@@ -50,8 +50,10 @@ mod size {
     pub const TICK: f64 = 15.0;
     pub const SPLIT_GAP: f64 = 2.0;
     /// The Main area's title, above its Terminals, and the margins around
-    /// them.
+    /// them; between a Split's Panes, and above each.
     pub const TITLE_BAR: f64 = 40.0;
+    pub const DIVIDER: f64 = 1.0;
+    pub const HEADER: f64 = 26.0;
     pub const MAIN_X: f64 = 12.0;
     pub const MAIN_TOP: f64 = 8.0;
     pub const MAIN_BOTTOM: f64 = 10.0;
@@ -127,6 +129,15 @@ impl std::fmt::Display for Rect {
     }
 }
 
+/// A Terminal the Main area shows: where its header is drawn, if it shares
+/// the Main area, and the room for its cells.
+#[derive(Debug, Clone, Copy)]
+pub struct Shown {
+    pub id: u32,
+    pub header: Option<Rect>,
+    pub room: Rect,
+}
+
 /// A Terminal's row, where it is drawn.
 #[derive(Debug, Clone, Copy)]
 struct Line {
@@ -151,6 +162,9 @@ pub struct Bar {
     lines: Vec<Line>,
     /// Each Split, and where its rows are drawn.
     splits: Vec<Rect>,
+    /// What the Main area shows, and the dividers between them.
+    shown: Vec<Shown>,
+    dividers: Vec<Rect>,
     rule: Option<Rect>,
     /// The window's size and pixels to a point, as last laid out.
     size: (usize, usize),
@@ -167,6 +181,8 @@ impl Bar {
             focus: None,
             lines: Vec::new(),
             splits: Vec::new(),
+            shown: Vec::new(),
+            dividers: Vec::new(),
             rule: None,
             size: (0, 0),
             scale: 1.0,
@@ -206,17 +222,34 @@ impl Bar {
         self.focus = Some(id);
     }
 
-    /// The Terminals the Main area shows: the focused one's row.
-    pub fn shown(&self) -> Vec<u32> {
-        self.focus().into_iter().collect()
+    /// The Terminals the Main area shows, the focused one's row, and where.
+    pub fn panes(&self) -> &[Shown] {
+        &self.shown
     }
 
-    /// Where the Main area's Terminals go, in pixels.
-    pub fn main_area(&self) -> Rect {
+    /// Lays out the Main area: the focused row, its Panes divided as its
+    /// shares say.
+    fn lay_out_main(&mut self) {
         let px = |points: f64| (points * self.scale).round() as i32;
         let (width, height) = (self.size.0 as i32, self.size.1 as i32);
-        let (x, y) = (px(SIDE + size::MAIN_X), px(size::TITLE_BAR + size::MAIN_TOP));
-        Rect { x, y, width: (width - x - px(size::MAIN_X)).max(1), height: (height - y - px(size::MAIN_BOTTOM)).max(1) }
+        let area = Rect { x: px(SIDE), y: px(size::TITLE_BAR), width: (width - px(SIDE)).max(1), height: (height - px(size::TITLE_BAR)).max(1) };
+        let (mut parts, mut dividers) = (Vec::new(), Vec::new());
+        let focus = self.focus();
+        if let Some(row) = self.sidebar.rows.iter().find(|row| focus.is_some_and(|id| row.contains(id))) {
+            divide(row, area, px(size::DIVIDER).max(1), &mut parts, &mut dividers);
+        }
+        let alone = parts.len() == 1;
+        self.shown = parts
+            .into_iter()
+            .map(|(id, rect)| {
+                let header = (!alone).then(|| Rect { height: px(size::HEADER).min(rect.height), ..rect });
+                let top = rect.y + header.map_or(0, |h| h.height);
+                let (x, y) = (rect.x + px(size::MAIN_X), top + px(size::MAIN_TOP));
+                let room = Rect { x, y, width: (rect.x + rect.width - px(size::MAIN_X) - x).max(1), height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y).max(1) };
+                Shown { id, header, room }
+            })
+            .collect();
+        self.dividers = dividers;
     }
 
     /// Lays the rows out for a window `size` pixels, `scale` pixels to a
@@ -253,6 +286,7 @@ impl Bar {
             }
         }
         (self.lines, self.splits, self.rule) = (lines, splits, rule);
+        self.lay_out_main();
     }
 
     /// The Terminal whose row is at a pixel of the window.
@@ -345,10 +379,24 @@ impl Bar {
                 marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: y + px(size::TITLE + size::MESSAGE_BASE), width: room, center: false, color });
             }
         }
+        // Between a Split's Panes, and above each, its name.
+        for divider in &self.dividers {
+            marks.push(rect(*divider, 0.0, opaque(chrome.divider)));
+        }
+        for shown in &self.shown {
+            let Some(header) = shown.header else { continue };
+            let focused = focus == Some(shown.id);
+            marks.push(rect(header, 0.0, opaque(if focused { chrome.header_focus } else { chrome.header })));
+            let hairline = px(1.0).max(1) / 2;
+            marks.push(rect(Rect { y: header.y + header.height - hairline.max(1), height: hairline.max(1), ..header }, 0.0, chrome.rule));
+            let room = (header.width - 2 * px(30.0)).max(0) as u16;
+            let color = if focused { chrome.label } else { chrome.secondary };
+            marks.push(Mark::Label { text: self.name(shown.id), style: Style::Message, x: header.x + px(30.0), y: header.y + px(size::HEADER / 2.0 + 4.0), width: room, center: true, color });
+        }
         // The Main area's title: what it shows.
         let main_x = px(SIDE);
         let main_width = (self.size.0 as i32 - main_x).max(0);
-        let names: Vec<Cow<'_, str>> = self.shown().into_iter().map(|id| self.name(id)).collect();
+        let names: Vec<Cow<'_, str>> = self.shown.iter().map(|shown| self.name(shown.id)).collect();
         if !names.is_empty() {
             let text = Cow::Owned(names.join(" \u{b7} "));
             let room = (main_width - 2 * px(20.0)).max(0) as u16;
@@ -360,9 +408,55 @@ impl Bar {
         marks
     }
 
+    /// What is drawn over the Terminals: the Panes keys do not go to, dimmed.
+    pub fn over(&self, theme: &Theme) -> Vec<Mark<'_>> {
+        let focus = self.focus();
+        let [r, g, b] = theme.background;
+        self.shown
+            .iter()
+            .filter(|shown| self.shown.len() > 1 && focus != Some(shown.id))
+            .map(|shown| {
+                let top = shown.header.map_or(shown.room.y, |h| h.y + h.height);
+                let (x, width) = (shown.header.map_or(shown.room.x, |h| h.x), shown.header.map_or(shown.room.width, |h| h.width));
+                let height = shown.room.y + shown.room.height - top + (self.scale * size::MAIN_BOTTOM).round() as i32;
+                Mark::Rect { x, y: top, width: width.max(0) as u16, height: height.max(0) as u16, radius: 0, color: [r, g, b, theme.chrome.dim] }
+            })
+            .collect()
+    }
+
     /// Where each row is drawn, a line each: `row <id> <x> <y> <width>
     /// <height>`, in pixels.
     pub fn describe(&self) -> String {
         self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)).collect()
+    }
+}
+
+/// Divides `rect` among a row's Terminals as its shares say, `gap` pixels
+/// between each two; each part's edges fall on whole pixels, and the parts
+/// and gaps fill the rectangle exactly.
+fn divide(node: &Node, rect: Rect, gap: i32, parts: &mut Vec<(u32, Rect)>, gaps: &mut Vec<Rect>) {
+    let (list, across) = match node {
+        Node::Terminal(id) => return parts.push((*id, rect)),
+        Node::Row(list) => (list, true),
+        Node::Column(list) => (list, false),
+    };
+    let total: u64 = list.iter().map(|&(_, share)| share).sum::<u64>().max(1);
+    let length = if across { rect.width } else { rect.height };
+    let room = (length - gap * (list.len() as i32 - 1)).max(0) as u64;
+    let mut before = 0;
+    for (i, (part, share)) in list.iter().enumerate() {
+        let start = (room * before / total) as i32;
+        before += share;
+        let end = (room * before / total) as i32;
+        let offset = start + gap * i as i32;
+        let (piece, after) = if across {
+            (Rect { x: rect.x + offset, width: end - start, ..rect }, Rect { x: rect.x + offset + end - start, width: gap, ..rect })
+        } else {
+            (Rect { y: rect.y + offset, height: end - start, ..rect }, Rect { y: rect.y + offset + end - start, height: gap, ..rect })
+        };
+        divide(part, piece, gap, parts, gaps);
+        if i + 1 < list.len() {
+            gaps.push(after);
+        }
     }
 }

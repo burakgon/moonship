@@ -266,6 +266,13 @@ impl Handler for Viewer {
                         }
                     }
                     Some(Pressed::Pane(i)) => {
+                        // A press on a Pane looks at it, and goes to it too.
+                        if mouse.kind == MouseKind::Down
+                            && i != self.focused
+                            && let Some(id) = self.panes.get(i).map(|pane| pane.id)
+                        {
+                            self.look_at(view, id);
+                        }
                         if let Some(pane) = self.panes.get_mut(i) {
                             pane.mouse(view, mouse);
                         }
@@ -359,7 +366,7 @@ impl Viewer {
     /// those not shown yet, letting go of those no longer shown.
     fn show(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
-        let wanted = bar.shown();
+        let wanted: Vec<u32> = bar.panes().iter().map(|pane| pane.id).collect();
         self.panes.retain(|pane| wanted.contains(&pane.id));
         for &id in &wanted {
             if self.panes.iter().any(|pane| pane.id == id) {
@@ -393,10 +400,11 @@ impl Viewer {
             return;
         };
         bar.lay_out(self.size, scale);
-        let area = bar.main_area();
         for pane in &mut self.panes {
-            pane.at = (area.x as usize, area.y as usize);
-            pane.fit(area.width as usize, area.height as usize, cell, scale);
+            let Some(shown) = bar.panes().iter().find(|shown| shown.id == pane.id) else { continue };
+            let room = shown.room;
+            pane.at = (room.x.max(0) as usize, room.y.max(0) as usize);
+            pane.fit(room.width.max(1) as usize, room.height.max(1) as usize, cell, scale);
         }
     }
 
@@ -440,14 +448,15 @@ impl Viewer {
             view.set_text_cursor(pane.at.0 + cursor.col * cw, pane.at.1 + cursor.row * ch, cw, ch);
         }
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
-        let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views) {
+        let over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
+        let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views, &over) {
             Ok(frame) => frame,
             Err(reason) => {
                 eprintln!("moonship: cannot draw: {reason}");
                 return;
             }
         };
-        drop((views, marks));
+        drop((views, marks, over));
         for mut live in lives {
             live.changed = false;
         }

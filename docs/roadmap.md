@@ -98,8 +98,9 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 7. The App itself. Done: the Sidebar, followed from the Core and drawn by
    the renderer in the Quiet design (rounded rows, the Status's dot and an
    Agent's message, the unseen tint, the Pins' rule, a Split's bracket);
-   a click on a row shows its Terminal in the Main area. Next: Splits in
-   the Main area, drag and drop, the Attention strip, Alerts, themes.
+   a click on a row shows its Terminal in the Main area; a Split shows as
+   Panes with their shares, headers and dividers, the Panes keys do not go
+   to dimmed. Next: drag and drop, the Attention strip, Alerts, themes.
 
 ## Next
 

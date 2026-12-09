@@ -117,10 +117,12 @@ impl Renderer {
         &self.device
     }
 
-    /// Records a frame that draws `marks`, then `views`, into `target`,
-    /// `size` pixels, cleared to the theme's background. Commit it to draw
-    /// it.
-    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>]) -> Result<&Frame, String> {
+    /// Records a frame that draws `marks`, then `views`, then `over` them,
+    /// into `target`, `size` pixels, cleared to the theme's background.
+    /// Commit it to draw it. Marks never cover a view's cells: the cells'
+    /// backgrounds are drawn first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>], over: &[Mark<'_>]) -> Result<&Frame, String> {
         let mut colors: Vec<u32> = Vec::new();
         let mut grids = Vec::new();
         let mut quads: Vec<Quad> = Vec::new();
@@ -141,6 +143,9 @@ impl Renderer {
             for view in views {
                 grids.push((colors.len(), view_grid(view, glyphs)));
                 layout(view, theme, glyphs, &mut colors, &mut quads);
+            }
+            for mark in over {
+                draw_mark(mark, glyphs, &mut quads);
             }
         }
         // Emptied atlases put new glyphs where earlier frames, perhaps not
