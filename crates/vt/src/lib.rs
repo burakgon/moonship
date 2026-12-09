@@ -12,6 +12,15 @@ use std::collections::VecDeque;
 /// every snapshot stay bounded however long a program runs.
 pub const HISTORY_ROWS: usize = 10_000;
 
+/// Something a program did that is not drawn: it happens once, when the
+/// program's bytes are fed, and is never part of a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// Bytes for the program: the answers to its queries, in order.
+    Reply(Vec<u8>),
+    Bell,
+}
+
 /// The grid a program draws on by writing bytes to its terminal.
 #[derive(Debug)]
 pub struct Screen {
@@ -35,6 +44,7 @@ impl Screen {
                 saved: None,
                 tabs: (0..cols as usize).map(|col| col % 8 == 0).collect(),
                 last: None,
+                events: Vec::new(),
             },
         }
     }
@@ -49,6 +59,12 @@ impl Screen {
     /// The text of each visible row, without trailing blanks.
     pub fn rows(&self) -> Vec<String> {
         self.grid.cells.iter().map(|r| text(r)).collect()
+    }
+
+    /// What happened since the last call, oldest first. Replies must reach
+    /// the program; a screen rebuilt from old bytes drops what it gets here.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.grid.events)
     }
 
     /// Where the next character will appear: the row, and the column the
@@ -243,6 +259,8 @@ struct Grid {
     /// The character just printed and its column, which REP repeats;
     /// anything else in between forgets it.
     last: Option<(char, usize)>,
+    /// What happened since the events were last taken.
+    events: Vec<Event>,
 }
 
 /// The cursor as DECSC saves it.
@@ -379,6 +397,14 @@ impl Grid {
             }
             7 => self.modes.autowrap = on,
             _ => {}
+        }
+    }
+
+    /// Queues bytes for the program, joined to a reply queued just before.
+    fn reply(&mut self, bytes: &[u8]) {
+        match self.events.last_mut() {
+            Some(Event::Reply(queued)) => queued.extend_from_slice(bytes),
+            _ => self.events.push(Event::Reply(bytes.to_vec())),
         }
     }
 
@@ -535,6 +561,7 @@ impl Actions for Grid {
     fn execute(&mut self, control: u8) {
         self.last = None;
         match control {
+            0x07 => self.events.push(Event::Bell),
             0x08 => self.col = self.col.min(self.cols() - 1).saturating_sub(1),
             b'\t' => self.tab_forward(1),
             b'\r' => self.col = 0,
@@ -559,6 +586,20 @@ impl Actions for Grid {
                         self.print(c);
                     }
                 }
+            }
+            (None, b'c') if seq.get(0) == 0 => self.reply(b"\x1b[?62;22c"),
+            (Some(b'>'), b'c') if seq.get(0) == 0 => self.reply(b"\x1b[>1;1;0c"),
+            (None, b'n') => match seq.get(0) {
+                5 => self.reply(b"\x1b[0n"),
+                6 => {
+                    let first = if self.modes.origin { self.top } else { 0 };
+                    let position = format!("\x1b[{};{}R", self.row - first + 1, self.col.min(self.cols() - 1) + 1);
+                    self.reply(position.as_bytes());
+                }
+                _ => {}
+            },
+            (Some(b'>'), b'q') if seq.get(0) == 0 => {
+                self.reply(concat!("\x1bP>|Moonship ", env!("CARGO_PKG_VERSION"), "\x1b\\").as_bytes());
             }
             (None, b'I') => self.tab_forward(n),
             (None, b'Z') => self.tab_back(n),

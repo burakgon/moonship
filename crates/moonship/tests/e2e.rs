@@ -565,3 +565,30 @@ fn open_descriptors(pid: &str) -> usize {
     // mapped files.
     listing.lines().filter(|line| line.strip_prefix('f').is_some_and(|fd| fd.parse::<u32>().is_ok())).count()
 }
+
+#[test]
+fn a_query_is_answered_once_even_when_the_core_crashes_after_answering() {
+    let ms = Moonship::new();
+    // Asks for the primary device attributes, shows the answer in hex, then
+    // reads a line and shows its length: a second answer, typed into the
+    // program after the crash, would make the line longer.
+    let script = "stty raw -echo; printf '\\033[c'; r=$(dd bs=1 count=9 2>/dev/null); stty sane; \
+                  printf '%s' \"$r\" | od -An -tx1; echo answered; read line; echo \"next:${#line}\"";
+    let id = ms.open(&["sh", "-c", script]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"answered"));
+    let words = ms.ok(&["read", &id]).split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("1b 5b 3f 36 32 3b 32 32 63"), "the answer was: {words}");
+
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    // The new Core rebuilds the screen from the query's bytes too.
+    ms.wait_for_screen(&id, |rows| rows.contains(&"answered"));
+    assert_ne!(ms.core_pid(), crashed);
+    // The echo of one character is the first output after the crash.
+    ms.ok(&["write", &id, "x"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"x"));
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("next:")));
+    let screen = ms.ok(&["read", &id]);
+    assert!(screen.lines().any(|row| row == "next:1"), "the program read more than was typed:\n{screen}");
+}

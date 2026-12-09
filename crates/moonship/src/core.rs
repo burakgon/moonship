@@ -435,6 +435,13 @@ impl Core {
     fn output(&mut self, id: u32, bytes: Vec<u8>) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.screen.feed(&bytes);
+        for event in t.screen.take_events() {
+            match event {
+                vt::Event::Reply(reply) => self.to_keeper(&ToKeeper::Input { id, bytes: reply }),
+                vt::Event::Bell => {}
+            }
+        }
+        let Some(t) = self.terminals.get_mut(&id) else { return };
         t.received += bytes.len() as u64;
         let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY).then(|| {
             t.checkpointed = t.received;
@@ -648,6 +655,9 @@ fn rebuild(held: Held) -> Terminal {
     let mut screen = vt::Screen::new(held.cols, held.rows);
     screen.feed(&held.checkpoint);
     screen.feed(&held.since);
+    // The program got its answers, its bells rang: once, when the bytes
+    // first came.
+    screen.take_events();
     let received = held.upto + held.since.len() as u64;
     Terminal {
         pid: held.pid,

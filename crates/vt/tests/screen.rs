@@ -143,6 +143,7 @@ fn a_snapshot_taken_between_any_two_bytes_continues_exactly_like_the_original() 
             original.feed(before);
             let mut rebuilt = Screen::new(cols, rows);
             rebuilt.feed(&original.snapshot());
+            assert_eq!(rebuilt.take_events(), [], "a snapshot does nothing but draw");
             original.feed(after);
             rebuilt.feed(after);
             let input = String::from_utf8_lossy(bytes);
@@ -430,4 +431,49 @@ fn characters_are_inserted_deleted_and_repeated_within_the_row() {
     let s = screen(5, 1, b"abcde\x1b[44m\x1b[2G\x1b[@\x1b[4G\x1b[P");
     assert_eq!(s.line(0)[1], blue);
     assert_eq!(s.line(0)[4], blue);
+}
+
+/// The replies a program's queries got, joined.
+fn replies(s: &mut Screen) -> Vec<u8> {
+    let mut all = Vec::new();
+    for event in s.take_events() {
+        if let vt::Event::Reply(bytes) = event {
+            all.extend(bytes);
+        }
+    }
+    all
+}
+
+#[test]
+fn queries_are_answered_as_events_the_way_xterm_answers_them() {
+    let cases: [(&[u8], &[u8]); 9] = [
+        // Primary device attributes: a VT220 with ANSI colors.
+        (b"\x1b[c", b"\x1b[?62;22c"),
+        (b"\x1b[0c", b"\x1b[?62;22c"),
+        // Secondary device attributes.
+        (b"\x1b[>c", b"\x1b[>1;1;0c"),
+        // Device status, and the cursor position, counted from 1.
+        (b"\x1b[5n", b"\x1b[0n"),
+        (b"\x1b[3;4H\x1b[6n", b"\x1b[3;4R"),
+        // In origin mode the position counts from the scroll region.
+        (b"\x1b[2;4r\x1b[?6h\x1b[2;3H\x1b[6n", b"\x1b[2;3R"),
+        // From a pending wrap, the last column.
+        (b"\x1b[1;1Habcdefghij\x1b[6n", b"\x1b[1;10R"),
+        // Two queries, two answers, in order.
+        (b"\x1b[5n\x1b[6n", b"\x1b[0n\x1b[1;1R"),
+        // XTVERSION.
+        (b"\x1b[>q", concat!("\x1bP>|Moonship ", env!("CARGO_PKG_VERSION"), "\x1b\\").as_bytes()),
+    ];
+    for (bytes, reply) in cases {
+        let mut s = screen(10, 5, bytes);
+        assert_eq!(replies(&mut s), reply, "{:?}", String::from_utf8_lossy(bytes));
+        assert!(s.take_events().is_empty(), "each event is taken once");
+    }
+}
+
+#[test]
+fn a_bell_is_an_event() {
+    let mut s = screen(10, 1, b"a\x07b");
+    assert_eq!(s.take_events(), [vt::Event::Bell]);
+    assert_eq!(s.rows(), ["ab"]);
 }
