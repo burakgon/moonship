@@ -118,8 +118,10 @@ impl Player {
                 Err(reason) => eprintln!("moonship: cannot make the {} sound: {reason}", sound.name()),
             }
         }
-        if let Some(made) = made {
-            made.play();
+        if let Some(made) = made
+            && !made.play()
+        {
+            eprintln!("moonship: AppKit would not play the {} sound", sound.name());
         }
     }
 }
@@ -133,7 +135,9 @@ pub fn run(name: &str, file: Option<&str>) -> Result<(), String> {
         Some(path) => std::fs::write(path, wav).map_err(|e| format!("cannot write {path}: {e}")),
         None => macos::objc::autoreleasepool(|| {
             let sound = macos::sound::Sound::new(&wav)?;
-            sound.play();
+            if !sound.play() {
+                return Err(format!("AppKit would not play the {name} sound"));
+            }
             std::thread::sleep(std::time::Duration::from_secs_f64(sound.seconds() + 0.05));
             Ok(())
         }),

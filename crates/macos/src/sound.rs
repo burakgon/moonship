@@ -34,12 +34,13 @@ impl Sound {
     }
 
     /// Plays the sound from its start, cutting itself short if it was
-    /// playing; it plays on, and this returns at once.
-    pub fn play(&self) {
+    /// playing; it plays on, and this returns at once. False if AppKit
+    /// would not play it.
+    pub fn play(&self) -> bool {
         // SAFETY: an NSSound.
         unsafe {
             stop(self.0.id());
-            play(self.0.id());
+            play(self.0.id())
         }
     }
 }

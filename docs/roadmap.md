@@ -105,7 +105,15 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    Agent's message, the unseen tint, the Pins' rule, a Split's bracket);
    a click on a row shows its Terminal in the Main area; a Split shows as
    Panes with their shares, headers and dividers, the Panes keys do not go
-   to dimmed. Next: drag and drop, the Attention strip, Alerts, themes.
+   to dimmed. Drag and drop: rows up and down the Sidebar, the others
+   gliding aside; a row onto a Pane's side to join its Split; a Pane by
+   its header back to the Sidebar; dividers. The pointer shows what it is
+   over. The Attention strip, and what the user looks at is seen. Alerts:
+   decided as the Core tells, those that come together sounding once as
+   the most urgent; three sounds made by Moonship, played by AppKit. The
+   Dock counts the Agents that need the user. Next: settings and themes
+   (a text file and a screen, both applied as they change; following the
+   system's appearance), then notifications and Focus, once bundled.
 
 ## Next
 

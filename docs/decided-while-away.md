@@ -454,4 +454,7 @@ To hear (nothing played a sound while you were away):
 
 - The three Alerts: `moonship sound blocked`, `moonship sound done`,
   `moonship sound error`. Each recipe is five numbers in
-  `crates/moonship/src/app/sounds.rs`, quick to tune.
+  `crates/moonship/src/app/sounds.rs`, quick to tune. Not yet heard by
+  anyone: whether AppKit plays them from the command line, outside an
+  app (the command says so if AppKit refuses), and in the App when an
+  Agent needs you with the window at the back.
