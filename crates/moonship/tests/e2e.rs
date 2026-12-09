@@ -1918,3 +1918,62 @@ fn render_draws_box_drawing_so_that_every_line_meets_the_next_exactly() {
         assert_eq!(pixel(arc), background, "{} is round", names[arc].1);
     }
 }
+
+/// Measures the App: the time from its launch to its first frame, the time
+/// a frame takes to lay out, encode and commit, and the time from a key to
+/// the first frame that shows its echo, which a display adds up to a
+/// refresh to. Run with
+/// `cargo test --release --test e2e measure -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn measure() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    fn stats(app: &mut AppWindow) -> (u128, Vec<u64>, Vec<u64>) {
+        let reply = app.ask("stats");
+        let mut words = reply.strip_prefix("ok ").unwrap().split(' ');
+        let list = |word: Option<&str>| word.unwrap_or("").split(',').filter(|w| !w.is_empty()).map(|w| w.parse().unwrap()).collect();
+        (words.next().unwrap().parse().unwrap(), list(words.next()), list(words.next()))
+    }
+    fn first_frame(app: &mut AppWindow) -> u128 {
+        loop {
+            let (first, _, _) = stats(app);
+            if first != 0 {
+                return first;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    fn report(what: &str, unit: &str, mut values: Vec<u64>) {
+        values.sort_unstable();
+        let at = |p: f64| values[((values.len() - 1) as f64 * p).round() as usize];
+        println!("{what}: {} samples, median {} {unit}, 99th percentile {} {unit}, worst {} {unit}", values.len(), at(0.5), at(0.99), at(1.0));
+    }
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut launches = Vec::new();
+    for _ in 0..10 {
+        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let mut app = AppWindow::open(&ms, &id);
+        launches.push(((first_frame(&mut app) - before) / 1000) as u64);
+    }
+    report("launch to first frame", "µs", launches);
+    let mut app = AppWindow::open(&ms, &id);
+    first_frame(&mut app);
+    for _ in 0..200 {
+        key(&mut app, "down", 0x00, 0, ["a", "a", "A"]);
+        key(&mut app, "up", 0x00, 0, ["a", "a", "A"]);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (_, drawing, echoes) = stats(&mut app);
+    report("key to the frame that shows its echo", "µs", echoes);
+    report("a frame, typing", "µs", drawing);
+    drop(app);
+    // A screen that changes all over at every frame.
+    let busy = ms.open(&["sh", "-c", "exec yes 'The quick brown fox jumps over the lazy dog, 0123456789 times.'"]);
+    let mut app = AppWindow::open(&ms, &busy);
+    first_frame(&mut app);
+    std::thread::sleep(Duration::from_secs(2));
+    let (_, drawing, _) = stats(&mut app);
+    report("a frame, scrolling text", "µs", drawing);
+}

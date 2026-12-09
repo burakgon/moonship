@@ -11,7 +11,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Policy, View, Waker, Window, modifiers};
 use macos::font::Font;
@@ -162,6 +162,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         back: None,
         wanted: None,
         keyboard: Keyboard::default(),
+        stats: Stats::default(),
     };
     let window = Window::new("Moonship", size, &device, control, Box::new(viewer))?;
     if control {
@@ -336,6 +337,23 @@ struct Viewer {
     back: Option<Back>,
     wanted: Option<u64>,
     keyboard: Keyboard,
+    /// What the App measures of itself, with `--control` only.
+    stats: Stats,
+}
+
+/// What the App measures of itself, for the control channel's `stats`.
+#[derive(Default)]
+struct Stats {
+    /// When the first frame was committed.
+    first: Option<SystemTime>,
+    /// How long each frame took to lay out, encode and commit.
+    drawing: Vec<Duration>,
+    /// When the last of what was typed was sent, until a frame shows the
+    /// screen changed.
+    typed: Option<Instant>,
+    /// From what was typed sent to the first frame after the screen
+    /// changed, as with a program's echo.
+    echoes: Vec<Duration>,
 }
 
 impl Handler for Viewer {
@@ -450,6 +468,8 @@ impl Viewer {
             view.request_frame();
             return;
         };
+        let started = Instant::now();
+        let changed = live.changed;
         let (width, height, _) = view.size();
         let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
         let selection = self.selection.and_then(|s| s.span(shown));
@@ -471,6 +491,14 @@ impl Viewer {
         let copy = self.capture.is_some().then(|| drawable.copy(frame));
         drawable.present(frame);
         frame.commit();
+        if self.control {
+            let stats = &mut self.stats;
+            stats.first.get_or_insert_with(SystemTime::now);
+            stats.drawing.push(started.elapsed());
+            if changed && let Some(typed) = stats.typed.take() {
+                stats.echoes.push(typed.elapsed());
+            }
+        }
         let captured = match (self.capture.take(), copy) {
             (Some(path), Some(copy)) => {
                 frame.wait();
@@ -641,6 +669,9 @@ impl Viewer {
     fn type_in(&mut self, view: View, bytes: Vec<u8>) {
         self.leave_history(view);
         self.send(bytes);
+        if self.control {
+            self.stats.typed = Some(Instant::now());
+        }
     }
 
     fn send(&self, bytes: Vec<u8>) {
@@ -685,6 +716,13 @@ impl Viewer {
             },
             ["commit", ..] => reply(view.commit(line.split_once(' ').map_or("", |(_, text)| text))),
             ["key", kind, code, held, characters, base, shifted] => reply(key_control(view, kind, code, held, [characters, base, shifted])),
+            // When the first frame was committed, in nanoseconds since 1970;
+            // then the time each frame took and each echo, in microseconds.
+            ["stats"] => {
+                let micros = |times: &[Duration]| times.iter().map(|t| t.as_micros().to_string()).collect::<Vec<_>>().join(",");
+                let first = self.stats.first.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
+                reply_text(&format!("{first} {} {}", micros(&self.stats.drawing), micros(&self.stats.echoes)));
+            }
             ["layout", layout] => {
                 view.pretend_layout(layout);
                 reply(Ok(()));

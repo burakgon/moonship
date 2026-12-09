@@ -68,7 +68,19 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    the kitty keyboard protocol's, tested on kitty's and Ghostty's own
    assertions: presses, repeats, releases and modifier keys, with Option
    as Alt or typing by the layout.
-6. Measured: binary size, time to first frame, frame time, key latency.
+6. Done: measured on 2026-12-09 (Apple M5 Max, macOS 27.2, a release
+   build; `cargo test --release --test e2e measure -- --ignored
+   --nocapture` measures it again):
+   - The binary: 788 KB, linked to libobjc and libSystem alone; the
+     frameworks are opened when first needed.
+   - Launch to first frame: 80 ms (median of 10). Of it, AppKit's
+     NSApplication takes 36 ms to make, an NSWindow 16 ms, its display
+     link 4.5 ms, and the run loop 13 ms to start; the Metal device and
+     the shaders 5.5 ms, the font 1.4 ms.
+   - A frame takes 0.07 to 0.15 ms to lay out, encode and commit (median;
+     0.12 to 0.24 ms at the 99th percentile).
+   - From a key to the frame that shows its echo: 0.36 ms (median), 0.73 ms
+     at the 99th percentile; a display adds up to one refresh to it.
 
 ## Next
 
@@ -92,6 +104,10 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   when the shell takes the terminal back.
 - **Layout in the Core**: Sidebar order, Pins, Splits, Helpers, the
   Attention strip, all behind CLI commands; saved for restore after reboot.
+- **The App's launch**, measured on the bundled App: the Metal device, the
+  shaders and the font made while AppKit loads (7 ms); the first frame
+  drawn before the run loop starts, so that the window never shows empty
+  (13 ms); the display link made once the first frame is drawn (4.5 ms).
 - **The App** (AppKit + Metal through our own bindings), starting with a
   feasibility spike: a window, a Metal layer, one CoreText glyph, an
   offscreen render to PNG, binary size and latency measured. Then the
