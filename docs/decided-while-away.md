@@ -244,6 +244,54 @@ say the word and it changes.
   message, `-` for what was not said), for agents and scripts as much as
   for people.
 
+## Layout
+
+- **A program's exit removes nothing.** Its Terminal stays, its screen
+  readable and its exit code reported, until it is closed: a Helper that
+  failed must still show why.
+- **A Helper opens beside its Agent the first time, and beside the
+  Agent's latest Helper after that**, so that the Agent keeps its place
+  and its Helpers share the rest. It opens below when the Pane it splits
+  is narrower than 3.2 columns for each row (a cell is about twice as tall
+  as it is wide, so halving it across would leave two slivers), and on its
+  right otherwise. A program that is no Agent, or that names a Terminal
+  that is gone, opens a Tab at the end.
+- **A Split keeps its shares as integers.** A Pane that joins takes half
+  of its target's share; one that leaves gives its own to the others in
+  proportion to theirs. Shares never drift, as fractions would.
+- **`moonship tab` without a position puts the Tab right after the Split
+  it leaves**, where the eye already is.
+- **A pinned Pane keeps its whole Split at the top.** Unpinned, a row goes
+  back to where it was.
+- **Closing a Terminal hangs up its program's whole process group, then
+  lets it go on** (SIGHUP, then SIGCONT), as closing a window does.
+  Measured on macOS 27: closing the pseudo-terminal alone signals only
+  the program at its head, so a shell that traps the hangup and lingers
+  keeps its children alive meanwhile; and a stopped program that saves its
+  work on a hangup never runs its handler until it is let go on. A program
+  that outlives the hangup is collected whenever it exits, even after the
+  Keeper hands off.
+- **Closing an Agent closes its Helpers only when asked** (`--helpers`);
+  the App will ask, with closing them as the default. Helpers kept are
+  Helpers of nothing.
+- **The Terminal shown next, when the one shown closes, is its neighbor in
+  its Split, or else in the Sidebar**: the next one, or else the one
+  before.
+- **An Agent waits in the Attention strip from the moment it comes to need
+  the user (Blocked, Done or in error) until the user looks at it, or its
+  Status changes to anything else.** Done and error outlive the program's
+  exit; Blocked does not, as nothing waits once the program is gone.
+  `moonship focus` looks once; whether the user keeps looking at the
+  Terminal shown, which spares it the strip, comes with the App, which
+  knows when its window is in front.
+- **A change is on its way to the Keeper before the client hears it was
+  made**, and the Core waits up to a second for the Keeper to take it:
+  a Keeper that has not read for that long is gone.
+- **Under a Keeper older than layouts, the Core keeps the layout to itself
+  and refuses to close a Terminal**, saying to run `moonship handoff`,
+  which brings the Keeper up to date: that Keeper would ignore the order
+  and keep the program running.
+
 ## Waiting for you
 
 Things only you can do or decide:

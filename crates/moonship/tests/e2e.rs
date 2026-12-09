@@ -2517,3 +2517,86 @@ fn a_core_reads_the_state_every_earlier_version_hands_down() {
     assert!(!check(state(4, b"")));
     assert!(!check(state(5, &layout)));
 }
+
+/// The version before layouts, built once into the target directory.
+const PREVIOUS: &str = "fda0a7a";
+
+/// The previous version's binary, built from the repository's history the
+/// first time it is asked for.
+fn previous_version() -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let dir = root.join("target/previous");
+    let binary = dir.join(format!("moonship-{PREVIOUS}"));
+    if binary.exists() {
+        return binary;
+    }
+    let source = dir.join(format!("source-{PREVIOUS}"));
+    std::fs::create_dir_all(&source).unwrap();
+    let archive = Command::new("git").args(["archive", PREVIOUS]).current_dir(&root).output().unwrap();
+    assert!(archive.status.success(), "git archive {PREVIOUS} failed");
+    let mut tar = Command::new("tar").args(["-x", "-C"]).arg(&source).stdin(Stdio::piped()).spawn().unwrap();
+    tar.stdin.take().unwrap().write_all(&archive.stdout).unwrap();
+    assert!(tar.wait().unwrap().success());
+    let target = dir.join("target");
+    let built = Command::new("cargo")
+        .args(["build", "--release", "-q", "-p", "moonship", "--target-dir"])
+        .arg(&target)
+        .current_dir(&source)
+        .status()
+        .unwrap();
+    assert!(built.success(), "the previous version did not build");
+    std::fs::copy(target.join("release/moonship"), &binary).unwrap();
+    binary
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn the_previous_version_hands_off_to_this_one() {
+    let ms = Moonship::new();
+    ms.install(&std::fs::read(previous_version()).unwrap());
+    let a = ms.open(&["cat"]);
+    let b = ms.open(&["sleep", "60"]);
+    ms.ok(&["write", &a, "before\r"]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"before"));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    // It kept no layout: every Terminal is a Tab, in order.
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {b}\n"));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["write", &a, "after\r"]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"after"));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{b}:1)\n"));
+    ms.ok(&["close", &b]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\n"));
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn this_version_starts_under_the_previous_versions_keeper() {
+    let ms = Moonship::new();
+    ms.install(&std::fs::read(previous_version()).unwrap());
+    let a = ms.open(&["cat"]);
+    let b = ms.open(&["sleep", "60"]);
+    ms.install_update();
+    // The Core crashes: its Keeper, still the previous version, starts
+    // this one, which keeps the layout to itself meanwhile.
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {b}\n"));
+    ms.ok(&["join", &b, &a, "right"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{b}:1)\n"));
+    ms.ok(&["write", &a, "still here\r"]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"still here"));
+    // That Keeper cannot close a Terminal: nothing is closed, and it says so.
+    let out = ms.run(&["close", &b]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("moonship handoff"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{b}:1)\n"));
+    // The Keeper follows when asked, and the layout with it.
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{b}:1)\n"));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{b}:1)\n"));
+    ms.ok(&["close", &b]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\n"));
+}

@@ -39,6 +39,16 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   ends work under way. `moonship status` lists every Agent. Seen with
   the real claude: idle, working with its message, Blocked on a
   permission with what it asks, idle again when declined, done.
+- **Layout in the Core**: the Sidebar's order, Splits with integer shares,
+  Pins, Helpers that open in their Agent's Split, closing, focus and the
+  Attention strip, all behind CLI commands (`moonship layout`, `join`,
+  `tab`, `move`, `pin`, `close`, `focus`). The layout outlives crashes of
+  the Core and every Handoff; the Keeper keeps it, and a Core takes what
+  it is given as it holds now.
+- **The previous version, tested both ways**: one running hands off to
+  this one, and this one starts under its Keeper and brings it up to date
+  (`cargo test --test e2e -- --ignored previous_version`, which builds the
+  version named by `PREVIOUS` once). `PREVIOUS` moves to each release.
 
 ## Now: the App feasibility spike
 
@@ -68,7 +78,7 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    the kitty keyboard protocol's, tested on kitty's and Ghostty's own
    assertions: presses, repeats, releases and modifier keys, with Option
    as Alt or typing by the layout.
-6. Done: measured on 2026-12-09 (Apple M5 Max, macOS 27.2, a release
+6. Done: measured on 2026-12-09 (Apple M5 Max, macOS 27.2.1, a release
    build; `cargo test --release --test e2e measure -- --ignored
    --nocapture` measures it again):
    - The binary: 788 KB, linked to libobjc and libSystem alone; the
@@ -102,8 +112,13 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   resume commands from OSC 7577; hooks for agents that report nothing
   themselves; an Agent run from a shell without shell integration ends
   when the shell takes the terminal back.
-- **Layout in the Core**: Sidebar order, Pins, Splits, Helpers, the
-  Attention strip, all behind CLI commands; saved for restore after reboot.
+- **Restore after a reboot**: the layout and each Terminal's folder
+  written to disk; Agents that can resume (OSC 7577) resumed, when the App
+  opens.
+- **Keys, the rest**: AppKit sends Control with Return and Control with
+  `/` to `performKeyEquivalent:` instead of `keyDown:`, so they need that
+  path too; and whether `keyUp:` arrives while Command is held is to be
+  checked.
 - **The App's launch**, measured on the bundled App: the Metal device, the
   shaders and the font made while AppKit loads (7 ms); the first frame
   drawn before the run loop starts, so that the window never shows empty

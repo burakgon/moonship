@@ -153,8 +153,9 @@ struct Core {
     handoff: Option<Option<RawFd>>,
     stopping: bool,
     layout: Layout,
-    /// Whether the Keeper keeps the layout: one older than layouts does not.
-    layout_kept: bool,
+    /// Whether the Keeper keeps layouts and closes Terminals: one older
+    /// than both does neither, until it hands off.
+    keeper_current: bool,
 }
 
 impl Core {
@@ -181,7 +182,7 @@ impl Core {
         let mut core = Core::new(runtime, listener, Peer::new(keeper), next_id)?;
         core.terminals = terminals;
         // An older Keeper keeps no layout: this Core keeps it to itself.
-        core.layout_kept = layout.is_some();
+        core.keeper_current = layout.is_some();
         core.take_layout(&layout.unwrap_or_default());
         Ok(core)
     }
@@ -202,7 +203,7 @@ impl Core {
 
     /// Hands the layout to the Keeper, which keeps it for the next Core.
     fn keep_layout(&mut self) {
-        if self.layout_kept {
+        if self.keeper_current {
             self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
         }
     }
@@ -234,7 +235,7 @@ impl Core {
             handoff: None,
             stopping: false,
             layout: Layout::default(),
-            layout_kept: true,
+            keeper_current: true,
         };
         // A Keeper that does not read for this long is not coming back.
         core.keeper.stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -363,6 +364,9 @@ impl Core {
             Request::Pin { id, pinned } => self.change_layout(|layout| layout.pin(id, pinned)),
             Request::Focus { id } => self.change_layout(|layout| layout.focus(id)),
             Request::Close { id, .. } if !self.terminals.contains_key(&id) => Reply::Failed { reason: format!("no terminal {id}") },
+            Request::Close { .. } if !self.keeper_current => Reply::Failed {
+                reason: "the Keeper is an older version, which cannot close a Terminal: run moonship handoff first".into(),
+            },
             Request::Close { id, helpers } => {
                 let helpers = if helpers { self.layout.helpers_of(id) } else { Vec::new() };
                 for id in std::iter::once(id).chain(helpers) {
