@@ -79,7 +79,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         control,
         capture: None,
         synchronized: None,
-        marked: String::new(),
+        marked: (String::new(), 0),
     };
     let window = Window::new("Moonship", size, &device, control, Box::new(viewer))?;
     let waker = window.view().waker();
@@ -175,8 +175,8 @@ struct Viewer {
     capture: Option<PathBuf>,
     /// When the program began the synchronized frame it is drawing.
     synchronized: Option<Instant>,
-    /// Text an input method is composing.
-    marked: String,
+    /// Text an input method is composing, and where its cursor is in it.
+    marked: (String, usize),
 }
 
 impl Handler for Viewer {
@@ -187,8 +187,8 @@ impl Handler for Viewer {
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(_) => {}
             Event::Text(text) => self.send(text.into_bytes()),
-            Event::Marked { text, .. } => {
-                self.marked = text;
+            Event::Marked { text, selected } => {
+                self.marked = (text, selected);
                 view.request_frame();
             }
             Event::Close => self.app.terminate(),
@@ -234,7 +234,11 @@ impl Viewer {
             return;
         };
         let (width, height, _) = view.size();
-        let views = [renderer::View { screen: &live.screen, x: 0, y: 0, cursor: true }];
+        let views = [renderer::View { screen: &live.screen, x: 0, y: 0, cursor: true, composing: (&self.marked.0, self.marked.1) }];
+        // Input methods put their candidates by the cursor.
+        let cursor = live.screen.cursor();
+        let (cw, ch) = self.glyphs.cell;
+        view.set_text_cursor(cursor.col * cw, cursor.row * ch, cw, ch);
         let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &views) {
             Ok(frame) => frame,
             Err(reason) => {
@@ -295,6 +299,11 @@ impl Viewer {
                 _ => reply(Err(format!("not a size: {width} {height}"))),
             },
             ["quit"] => self.app.terminate(),
+            ["mark", selected, ..] => match selected.parse() {
+                Ok(selected) => reply(view.compose(line.splitn(3, ' ').nth(2).unwrap_or(""), selected)),
+                Err(_) => reply(Err(format!("not a position: {selected}"))),
+            },
+            ["commit", ..] => reply(view.commit(line.split_once(' ').map_or("", |(_, text)| text))),
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }

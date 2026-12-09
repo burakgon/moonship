@@ -1136,6 +1136,41 @@ fn the_app_fits_its_terminal_to_its_window() {
 }
 
 #[test]
+fn the_app_shows_text_being_composed_at_the_cursor_and_sends_what_is_committed() {
+    let ms = Moonship::new();
+    // A program that has printed a row, its cursor back at the row's start.
+    let id = ms.open(&["sh", "-c", "printf 'abcdefgh\\r'; exec cat"]);
+    ms.ok(&["resize", &id, "20", "3"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "abcdefgh");
+    // What the composed text must look like: underlined, an input method's
+    // cursor as a bar after its first character.
+    let reference = ms.open(&["sh", "-c", "read x; printf '\\033[H\\033[6 q\\033[4m\\343\\201\\253\\343\\201\\273\\033[24m\\033[1;3H'; read y"]);
+    ms.ok(&["resize", &reference, "20", "3"]);
+    ms.ok(&["write", &reference, "\r"]);
+    ms.wait_for_screen(&reference, |rows| rows[0].starts_with('\u{306b}'));
+    let expected = Picture::render(&ms, &reference, 20, 3);
+    let (cw, ch) = expected.cell;
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, before) = app.frame(&ms);
+    // The pixels of a run of the first row's cells.
+    let cells = |pixels: &[u8], cols: std::ops::Range<usize>| -> Vec<u8> {
+        (0..ch).flat_map(|y| pixels[(y * width + cols.start * cw) * 4..(y * width + cols.end * cw) * 4].to_vec()).collect()
+    };
+    assert_eq!(app.ask("mark 1 \u{306b}\u{307b}"), "ok");
+    let (_, _, composing) = app.frame(&ms);
+    assert!(cells(&composing, 0..4) == cells(&expected.rgba, 0..4), "composed text covers the cells from the cursor on");
+    assert!(cells(&composing, 4..20) == cells(&before, 4..20), "and leaves the rest of the row");
+    assert_eq!(ms.ok(&["read", &id]).lines().next(), Some("abcdefgh"), "and is not sent");
+    // Cancelled, it is gone.
+    assert_eq!(app.ask("mark 0 "), "ok");
+    let (_, _, cancelled) = app.frame(&ms);
+    assert!(cancelled == before, "cancelled, the screen is as it was");
+    // Committed, it goes to the program, which echoes it.
+    assert_eq!(app.ask("commit \u{65e5}\u{672c}"), "ok");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("\u{65e5}\u{672c}")));
+}
+
+#[test]
 fn render_keeps_its_glyphs_in_bounded_memory_whatever_a_program_prints() {
     let ms = Moonship::new();
     // Six thousand different clusters, each an emoji and a combining mark,

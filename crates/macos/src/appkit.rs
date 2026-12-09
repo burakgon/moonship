@@ -175,6 +175,8 @@ methods! {
     fn is_a_repeat() -> bool = Instance c"NSEvent" c"isARepeat";
     fn key_event(kind: usize, location: CGPoint, modifiers: usize, timestamp: f64, window: isize, context: Id, characters: Id, unmodified: Id, repeat: bool, code: u16) -> Id = Class c"NSEvent" c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:";
     fn key_down_message(event: Id) = Instance c"NSResponder" c"keyDown:";
+    fn set_marked_text_message(string: Id, selected: NSRange, replacement: NSRange) = Protocol c"NSTextInputClient" c"setMarkedText:selectedRange:replacementRange:";
+    fn insert_text_message(string: Id, replacement: NSRange) = Protocol c"NSTextInputClient" c"insertText:replacementRange:";
 }
 
 /// The application: one per process.
@@ -374,6 +376,28 @@ impl View {
                 Ok(())
             }
         })
+    }
+}
+
+impl View {
+    /// Hands the view text an input method is composing, its cursor after
+    /// `selected` chars, as AppKit would: for tests.
+    pub fn compose(self, text: &str, selected: usize) -> Result<(), String> {
+        let string = cf::string(text)?;
+        let location = text.chars().take(selected).map(char::len_utf16).sum();
+        // SAFETY: a live view, which implements the method, and a live
+        // string.
+        unsafe { set_marked_text_message(self.0, string.as_id(), NSRange { location, length: 0 }, NSRange { location: NOT_FOUND, length: 0 }) };
+        Ok(())
+    }
+
+    /// Hands the view text an input method commits, as AppKit would: for
+    /// tests.
+    pub fn commit(self, text: &str) -> Result<(), String> {
+        let string = cf::string(text)?;
+        // SAFETY: as above.
+        unsafe { insert_text_message(self.0, string.as_id(), NSRange { location: NOT_FOUND, length: 0 }) };
+        Ok(())
     }
 }
 

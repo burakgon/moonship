@@ -27,7 +27,7 @@ pub fn render_png(screen: &vt::Screen, theme: &Theme, path: &Path) -> Result<(),
     let (cols, rows) = screen.size();
     let size = (usize::from(cols) * glyphs.cell.0, usize::from(rows) * glyphs.cell.1);
     let texture = renderer.device().texture(macos::metal::PixelFormat::Bgra8, size.0, size.1, true)?;
-    let view = View { screen, x: 0, y: 0, cursor: true };
+    let view = View { screen, x: 0, y: 0, cursor: true, composing: ("", 0) };
     let frame = renderer.draw(Target::Texture(&texture), size, theme, &mut glyphs, &[view])?;
     frame.commit();
     frame.wait();

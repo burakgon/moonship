@@ -12,7 +12,7 @@ pub use cell::{Attrs, Cell, Color, Style, Underline};
 pub use paint::Painter;
 pub use parser::STRING_MAX;
 pub use status::{Kind, RECORDS_MAX, Record, Status};
-pub use unicode::{graphemes, is_symbol};
+pub use unicode::{cluster_width, graphemes, is_symbol};
 pub use unicode_data::VERSION as UNICODE_VERSION;
 use parser::{Actions, Csi, Parser};
 use std::collections::{HashMap, VecDeque};

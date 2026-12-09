@@ -105,7 +105,7 @@ pub(crate) fn width(c: char) -> usize {
 /// Columns a cluster takes: those of its widest code point, or 2 for a
 /// pair of regional indicators, a flag, and for a code point that U+FE0F
 /// turns into an emoji.
-pub(crate) fn cluster_width(text: &str) -> usize {
+pub fn cluster_width(text: &str) -> usize {
     let (mut width, mut regional, mut before) = (0, 0, None);
     for c in text.chars() {
         let p = props(c);

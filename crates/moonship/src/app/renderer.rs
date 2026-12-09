@@ -5,7 +5,7 @@
 use macos::metal::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
 use vt::{Attrs, CursorShape, Underline};
 
-use super::glyphs::{Atlas, Glyphs};
+use super::glyphs::{Atlas, Glyph, Glyphs};
 use super::theme::{Rgb, Theme};
 
 const SHADERS: &str = include_str!("shaders.metal");
@@ -22,6 +22,9 @@ pub struct View<'a> {
     pub y: usize,
     /// Whether to draw its cursor.
     pub cursor: bool,
+    /// Text an input method is composing, drawn over the cells from the
+    /// cursor on, underlined, and where its own cursor is, in chars.
+    pub composing: (&'a str, usize),
 }
 
 /// A screen's place in the target: the shaders' `Grid`, as words.
@@ -189,11 +192,31 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
     let modes = screen.modes();
     let cursor = screen.cursor();
     let shape = modes.cursor_shape.unwrap_or(CursorShape::Block);
-    let show_cursor = view.cursor && modes.cursor_visible;
+    let (composing, selected) = view.composing;
+    let show_cursor = view.cursor && modes.cursor_visible && composing.is_empty();
     let (cw, ch) = (glyphs.cell.0 as i32, glyphs.cell.1 as i32);
+    // Text being composed covers the cells from the cursor on, up to the
+    // end of its row; its own cursor is after `selected` chars of it.
+    let (mut composed, mut end, mut bar, mut chars) = (Vec::new(), cursor.col, None, 0);
+    for cluster in vt::graphemes(composing) {
+        let width = vt::cluster_width(cluster).max(1);
+        if bar.is_none() && chars >= selected {
+            bar = Some(end);
+        }
+        if end + width > usize::from(cols) {
+            break;
+        }
+        composed.push((end, cluster, width));
+        (end, chars) = (end + width, chars + cluster.chars().count());
+    }
+    let covered = |row: usize, col: usize| row == cursor.row && (cursor.col..end).contains(&col);
     for row in 0..usize::from(rows) {
         let line = screen.line(row);
         for col in 0..usize::from(cols) {
+            if covered(row, col) {
+                colors.push(pack(theme.background));
+                continue;
+            }
             let cell = line.get(col).copied().unwrap_or(vt::Cell::BLANK);
             let style = cell.style;
             let mut fg = theme.color(style.fg, theme.foreground);
@@ -220,13 +243,7 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
                 let next = (col + 1 < usize::from(cols)).then(|| line.get(col + 1).copied().unwrap_or(vt::Cell::BLANK));
                 let room = if next.is_some_and(|next| matches!(screen.text(&next), "" | " ")) { 2 } else { cell.width() };
                 if let Some(g) = glyphs.text(text, cell.width(), room, bold, italic) {
-                    quads.push(Quad {
-                        position: [x + i32::from(g.left), y + i32::from(g.top)],
-                        size: [g.width, g.height],
-                        atlas: [g.x, g.y],
-                        color: pack(fg),
-                        kind: if g.color { COLOR } else { COVERAGE },
-                    });
+                    quads.push(place(&g, x, y, pack(fg)));
                 }
             }
             let line_color = pack(theme.color(style.underline_color, fg));
@@ -255,6 +272,24 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             }
         }
     }
+    if !composing.is_empty() {
+        let (top, thick) = (glyphs.underline.0 as i32, glyphs.underline.1 as u16);
+        let y = view.y as i32 + cursor.row as i32 * ch;
+        for &(col, cluster, width) in &composed {
+            let x = view.x as i32 + col as i32 * cw;
+            if let Some(g) = glyphs.text(cluster, width, width, false, false) {
+                quads.push(place(&g, x, y, pack(theme.foreground)));
+            }
+            quads.push(solid(x, y + top, (width as i32 * cw) as u16, thick, pack(theme.foreground)));
+        }
+        let bar_x = view.x as i32 + bar.unwrap_or(end) as i32 * cw;
+        quads.push(solid(bar_x, y, (glyphs.cell.0 / 8).max(2) as u16, ch as u16, pack(theme.cursor)));
+    }
+}
+
+/// A glyph, drawn in `color` at a cell's top left.
+fn place(g: &Glyph, x: i32, y: i32, color: u32) -> Quad {
+    Quad { position: [x + i32::from(g.left), y + i32::from(g.top)], size: [g.width, g.height], atlas: [g.x, g.y], color, kind: if g.color { COLOR } else { COVERAGE } }
 }
 
 fn solid(x: i32, y: i32, width: u16, height: u16, color: u32) -> Quad {

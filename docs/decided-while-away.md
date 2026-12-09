@@ -119,6 +119,11 @@ say the word and it changes.
   pace: a display link wakes it at the next refresh and pauses once
   nothing more has changed, so an idle window costs no CPU. A window not
   on the screen draws at once, as no display paces it.
+- **Text an input method is composing is drawn over the cells from the
+  cursor on**, underlined, with the input method's own cursor as a bar
+  where it says; the Terminal's cursor is hidden meanwhile. Nothing is
+  sent to the program until the text is committed. Text too long for the
+  rest of the row is cut there; the candidate window sits by the cursor.
 - **Tests drive the App through a window it never shows.** With
   `--control`, the App's activation policy is Prohibited, so it can never
   become active or take focus, and its window is never put on the screen;
