@@ -14,16 +14,20 @@ _Avoid_: session, block, space, workspace, process
 The single flat vertical list on the left that shows every Terminal.
 _Avoid_: tab bar, navigator, folder tree
 
+**Main area**:
+The part of the window beside the Sidebar. It shows exactly one Tab or one Split at a time.
+_Avoid_: canvas, viewport, stage
+
 **Tab**:
-A Terminal shown alone in the main area. A Tab is a placement, not a separate thing: dragging it into a Split makes it a Pane.
+A Terminal that stands alone, outside any Split; selecting it shows it alone in the Main area. A Tab is a placement, not a separate thing: dragging it into a Split makes it a Pane.
 _Avoid_: window, page
 
 **Pane**:
-A Terminal shown together with other Terminals in a Split. Dragging a Pane out to the Sidebar makes it a Tab again.
+A Terminal that belongs to a Split. Dragging a Pane out to the Sidebar makes it a Tab again.
 _Avoid_: block, split (for a single Terminal)
 
 **Split**:
-A group of Terminals shown side by side in the main area. It appears in the Sidebar as one joined group, and it is the only grouping there is.
+A group of Terminals shown side by side. Several Splits can exist at once; selecting any of their Terminals shows the whole Split in the Main area. A Split appears in the Sidebar as one joined group, and it is the only grouping there is.
 _Avoid_: layout, window, workspace, folder
 
 **Pin**:
@@ -37,7 +41,7 @@ _Avoid_: inbox, notification center, queue
 ### Agents
 
 **Agent**:
-A program in a Terminal that has a Status, usually a coding agent. A plain shell with no Status is not an Agent.
+A program in a Terminal that has a Status, usually a coding agent. A program becomes an Agent only by reporting a Status or by sending an attention signal; output alone never makes it one, so a dev server or a plain shell is not an Agent.
 _Avoid_: bot, assistant, AI
 
 **Status**:
@@ -57,11 +61,11 @@ A Status the program announced itself.
 _Avoid_: self-reported state
 
 **Inferred Status**:
-A Status guessed from generic signals because the program reports none. It is always shown as inferred, never passed off as reported.
+A Status guessed for a program that sends attention signals, such as a bell or a desktop notification request, but reports no Status itself. It is always shown as inferred, never passed off as reported.
 _Avoid_: detected status, heuristic status
 
 **Helper**:
-A Terminal that an Agent opened, for example to run a dev server. It opens as a Pane beside its Agent and stays linked to it.
+A Terminal that an Agent opened, for example to run a dev server. It joins its Agent's Split as a Pane without taking focus, and stays linked to it.
 _Avoid_: child, subprocess, background job
 
 **Alert**:

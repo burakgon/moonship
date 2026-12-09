@@ -4,7 +4,7 @@ A Status is only useful if it can be trusted, so Moonship takes it from three so
 
 1. **Reported Status** through OSC 7501, plus resume through OSC 7577: the protocols Rex introduced and Herdr adopted. Integrations already built for them work unchanged.
 2. **Official hooks** of installed agents (Claude Code, Codex, …). We ask once, on first launch, show exactly what will change in the agent's settings, and undo it with one command.
-3. **Inferred Status** from generic signals (BEL, OSC 9/777/99 notifications, output activity, the foreground process), always shown as inferred.
+3. **Inferred Status** for programs that send an attention signal (BEL, or an OSC 9/777/99 notification) but report no Status; output activity and the foreground process then refine it. Output alone never makes a program an Agent, so dev servers and log tails stay silent. An Inferred Status is always shown as inferred.
 
 We never parse an agent's screen to guess its Status: that breaks every time an agent changes its interface, and a wrong Status is worse than none.
 
