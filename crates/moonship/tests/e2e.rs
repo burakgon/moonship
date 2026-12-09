@@ -2704,6 +2704,26 @@ fn the_previous_version_hands_off_to_this_one() {
 
 #[test]
 #[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn an_agent_run_from_a_shell_ends_under_the_previous_versions_keeper() {
+    let ms = Moonship::new();
+    ms.install(&std::fs::read(previous_version()).unwrap());
+    let shell = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.ends_with('$')));
+    ms.install_update();
+    // The Core crashes: its Keeper, still the previous version, starts
+    // this one, which keeps the layout to itself.
+    ms.crash_core();
+    // An Agent that echoes nothing runs in front when this Core crashes in
+    // turn, and what it kept with it: the next sees what runs in front.
+    ms.ok(&["write", &shell, "sh -c \"stty -echo; printf '\\033]7501;state=working:app=test-agent\\033\\\\\\\\'; read x\"\r"]);
+    wait_for_status(&ms, &shell, "working");
+    ms.crash_core();
+    ms.ok(&["write", &shell, "\r"]);
+    wait_until_status_is(&ms, "");
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
 fn this_version_starts_under_the_previous_versions_keeper() {
     let ms = Moonship::new();
     ms.install(&std::fs::read(previous_version()).unwrap());
@@ -4690,18 +4710,34 @@ fn an_agent_run_from_a_shell_ends_when_the_shell_takes_the_terminal_back() {
     let shell = ms.open(&["sh", "-i"]);
     ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.ends_with('$')));
     // An Agent that reports: once it is gone and the shell has the terminal
-    // again, its work under way is over, also after a crash.
+    // again, its work under way is over, also after a crash while another
+    // program runs in front.
     ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=working:app=test-agent\\033\\\\\\\\'; read x\"\r"]);
     wait_for_status(&ms, &shell, "working");
     ms.ok(&["write", &shell, "\r"]);
     wait_until_status_is(&ms, "");
+    ms.ok(&["write", &shell, "echo reading; cat\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"reading"));
+    std::thread::sleep(Duration::from_millis(200));
     ms.crash_core();
     assert_eq!(ms.ok(&["status"]), "");
+    ms.ok(&["write", &shell, "\x03"]);
     // One guessed to be one, too.
     ms.ok(&["write", &shell, "sh -c \"printf '\\033]9;Ready\\033\\\\\\\\'; read x\"\r"]);
     wait_until_status_is(&ms, &format!("{shell}\tblocked\t-\t-\tReady\tinferred\n"));
     ms.ok(&["write", &shell, "\r"]);
     wait_until_status_is(&ms, "");
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), "");
+    // A Core that comes after a crash ends what was guessed of an Agent
+    // that ran in front and left while no Core ran.
+    ms.ok(&["write", &shell, "printf '\\033]9;Ready\\033\\\\'; sleep 0.3; sh -c 'echo printing; sleep 2'\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"printing"));
+    assert_eq!(ms.ok(&["status"]), format!("{shell}\tblocked\t-\t-\tReady\tinferred\n"));
+    std::thread::sleep(Duration::from_millis(200));
+    let core = ms.core_pid();
+    assert!(Command::new("kill").args(["-STOP", core.trim()]).status().unwrap().success());
+    std::thread::sleep(Duration::from_millis(2500));
     ms.crash_core();
     assert_eq!(ms.ok(&["status"]), "");
     // A Core that comes after a crash or a Handoff, while an Agent that
@@ -4719,6 +4755,26 @@ fn an_agent_run_from_a_shell_ends_when_the_shell_takes_the_terminal_back() {
         ms.ok(&["write", &shell, "\r"]);
         wait_until_status_is(&ms, "");
     }
+    // A Core that comes after a crash ends what an Agent gone while no Core
+    // ran had under way.
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=working:app=test-agent\\033\\\\\\\\'; sleep 1; echo left\"\r"]);
+    wait_for_status(&ms, &shell, "working");
+    let core = ms.core_pid();
+    assert!(Command::new("kill").args(["-STOP", core.trim()]).status().unwrap().success());
+    std::thread::sleep(Duration::from_millis(1500));
+    ms.crash_core();
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.ends_with("left")));
+    assert_eq!(ms.ok(&["status"]), "");
+    // An Agent that clears what it reported leaves nothing for the shell to
+    // end: a request for attention after it stands.
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=working:app=test-agent\\033\\\\\\\\'; sleep 0.5; printf '\\033]7501;state=clear\\033\\\\\\\\'; read x\"\r"]);
+    wait_for_status(&ms, &shell, "working");
+    wait_until_status_is(&ms, "");
+    ms.ok(&["write", &shell, "\r"]);
+    ms.ok(&["write", &shell, "sleep 2.5; printf '\\a'; sleep 0.3; echo stands\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.ends_with("stands")));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(ms.ok(&["status"]), format!("{shell}\tblocked\t-\t-\t\tinferred\n"));
     // A program that is no shell keeps what it reports when it takes the
     // terminal back from a program it ran in front.
     let script = r#"use POSIX; $| = 1; $SIG{TTOU} = 'IGNORE';
@@ -4730,5 +4786,68 @@ fn an_agent_run_from_a_shell_ends_when_the_shell_takes_the_terminal_back() {
     ms.wait_for_screen(&program, |rows| rows.contains(&"child"));
     ms.ok(&["write", &program, "\r"]);
     ms.wait_for_screen(&program, |rows| rows.contains(&"back"));
-    assert_eq!(ms.ok(&["status"]), format!("{program}\tworking\t-\ttest-agent\t\n"));
+    assert!(ms.ok(&["status"]).ends_with(&format!("\n{program}\tworking\t-\ttest-agent\t\n")), "it keeps what it reported");
+}
+
+#[test]
+fn what_a_gone_agent_finished_stays_until_a_new_request_for_attention_supersedes_it() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-i"]);
+    let prompt = |rows: &[&str]| rows.iter().rev().find(|row| !row.is_empty()).is_some_and(|row| row.ends_with('$'));
+    ms.wait_for_screen(&shell, prompt);
+    let report = |state: &str| format!("printf '\\033]7501;state={state}:app=test-agent\\033\\\\\\\\'");
+    let done = format!("{shell}\tdone\t-\ttest-agent\t\n");
+    let waiting = |asked: &str| format!("{shell}\tblocked\t-\t-\t{asked}\tinferred\n");
+    // An Agent finishes, then asks for attention while it is in front: no
+    // more than what it says. Gone, what it finished is the last it said.
+    let finish = |n: u32| {
+        let agent = format!("sh -c \"{}; echo reported-{n}; read x; printf '\\033]9;Ping\\033\\\\\\\\'; echo asked-{n}; read x\"\r", report("done"));
+        ms.ok(&["write", &shell, &agent]);
+        ms.wait_for_screen(&shell, |rows| rows.contains(&format!("reported-{n}").as_str()));
+        ms.ok(&["write", &shell, "\r"]);
+        ms.wait_for_screen(&shell, |rows| rows.contains(&format!("asked-{n}").as_str()));
+        assert_eq!(ms.ok(&["status"]), done);
+        ms.ok(&["write", &shell, "\r"]);
+        ms.wait_for_screen(&shell, prompt);
+        assert_eq!(ms.ok(&["status"]), done);
+    };
+    finish(1);
+    // What the next reports is its own.
+    finish(2);
+    // A request for attention from what runs next supersedes it, and waits
+    // for you, also after a crash.
+    ms.ok(&["write", &shell, "sleep 2.5; printf '\\a'; echo later-3\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"later-3"));
+    assert_eq!(ms.ok(&["status"]), waiting(""));
+    assert!(ms.ok(&["layout"]).contains(&format!("unseen {shell}\n")), "it waits for you");
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), waiting(""));
+    // What the next finished stays through a Handoff, until what runs after
+    // it asks.
+    finish(4);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["status"]), done);
+    ms.ok(&["write", &shell, "printf '\\033]9;Next\\033\\\\'; echo later-4\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"later-4"));
+    assert_eq!(ms.ok(&["status"]), waiting("Next"));
+    // And through a crash while what runs after it is in front, before it
+    // asks; gone in turn, what it asked for is over.
+    finish(5);
+    ms.ok(&["write", &shell, "sh -c \"sleep 2.5; printf '\\\\a'; echo later-5; read z\"\r"]);
+    std::thread::sleep(Duration::from_millis(500));
+    ms.crash_core();
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"later-5"));
+    assert_eq!(ms.ok(&["status"]), waiting(""));
+    ms.ok(&["write", &shell, "\r"]);
+    wait_until_status_is(&ms, "");
+    // What the shell itself reports after it is its own, and stands, also
+    // after a crash.
+    finish(6);
+    ms.ok(&["write", &shell, "printf '\\033]7501;state=done:app=test-agent\\033\\\\'; echo reported\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"reported"));
+    ms.crash_core();
+    ms.ok(&["write", &shell, "sleep 2.5; printf '\\a'; echo rang\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"rang"));
+    assert_eq!(ms.ok(&["status"]), done);
 }

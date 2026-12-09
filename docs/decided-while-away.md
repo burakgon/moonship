@@ -443,22 +443,44 @@ say the word and it changes.
   user looked, is the same time and sounds nothing; once they looked, or
   when it asks for something else, it counts again.
 - **Nothing is guessed of a program that reports a Status**: its guess
-  ends with its first report, and its bells and notifications ask for
-  nothing more than it reports.
+  ends with its first report, and while it runs, its bells and
+  notifications ask for nothing more than it reports.
 - **A guess ends with its program**, as work under way does; a program
   that has exited asks for nothing. A notification printed as its program
   exits may be read after the exit, and then sounds nothing: the Keeper
   tells of an exit as it collects the program, not after the last output.
 - **An Agent run from a shell ends when the shell takes the terminal
   back**, reported or guessed, whether or not the shell marks its prompts
-  (OSC 133). Only a Terminal whose own program is a shell is watched: a
-  program that takes the terminal back from one it ran in front of keeps
-  what it reported. The Core looks at what runs in front only when a
-  Terminal's output comes and it holds something to end, so a Terminal at
-  rest costs nothing; a shell that prints no prompt, as `sh -c` running
-  one program after another, ends nothing until its next output. Once
-  ended, a checkpoint is taken at once, so that a Core rebuilt after a
-  crash does not replay the reports back.
+  (OSC 133). Only a Terminal whose own program is a shell is watched, and
+  only while an Agent there may yet be found gone; the Core looks at what
+  runs in front when output comes, so a Terminal at rest costs nothing. A
+  shell without job control, as `sh -c`, runs its programs in its own
+  process group, where nothing tells them apart from it: what it reports
+  stays. A program that is no shell keeps what it reported when it takes
+  the terminal back from one it ran in front of.
+- **What a gone Agent finished stays until what runs after it asks**:
+  done or error is the last it said, and the Sidebar keeps showing it;
+  the next bell or notification, from whatever runs after it, supersedes
+  it with a guess. A new report, from the next program or from the shell
+  itself, is that program's own.
+- **What the Core saw run in front, and whose records a gone program
+  left, are kept with the layout**, so that the Core after a crash or a
+  Handoff knows them: one that finds the shell in front again where the
+  Core before saw a program ends what that program had under way, as if
+  it had seen it leave. They change a few times per program run at most,
+  and go to the Keeper once per turn of the Core's loop, with nothing for
+  the App to hear. A crash in the very turn of a new report could leave
+  its records taken for a gone program's, which a bell would then
+  supersede. Records that changed as a program was found gone are
+  checkpointed at once, so that a rebuilt screen does not replay the
+  reports back.
+- **Mutants that survive by design** here: those that only cost work (a
+  checkpoint when nothing changed, a Terminal watched though only a gone
+  program's records remain, the layout handed over twice in one turn, a
+  front told changed when it is not), those that only keep the layout
+  free of entries nothing reads (a Terminal with no records marked as a
+  gone program's), and the guard against a reused pid once the program
+  has exited.
 - **The guess is the Core's, kept with the layout**, not rebuilt from the
   screen: whether a bell answered a key depends on when the user typed,
   which a rebuilt screen cannot know. A Core that dies between hearing a

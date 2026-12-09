@@ -73,6 +73,13 @@ pub struct Layout {
     /// The Status guessed for each Agent that asks for attention but
     /// reports no Status, with what it asked for.
     inferred: BTreeMap<u32, (vt::Status, String)>,
+    /// The process group the Core last saw run in front of each Terminal's
+    /// shell while an Agent there was watched: a Core that comes after a
+    /// crash finds the shell in front again and knows it left meanwhile.
+    fronts: BTreeMap<u32, i32>,
+    /// The Terminals whose records are what a program found gone left: a
+    /// new request for attention supersedes them.
+    gone: BTreeSet<u32>,
 }
 
 impl Layout {
@@ -245,6 +252,8 @@ impl Layout {
         self.marks.remove(&id);
         self.programs.remove(&id);
         self.inferred.remove(&id);
+        self.fronts.remove(&id);
+        self.gone.remove(&id);
         self.helpers.remove(&id);
         self.helpers.retain(|_, agent| *agent != id);
     }
@@ -276,6 +285,7 @@ impl Layout {
         let mut named = self.terminals();
         named.extend(self.pinned.iter().chain(&self.unseen).chain(self.judged.keys()).chain(self.marks.keys()));
         named.extend(self.programs.keys().chain(self.inferred.keys()).chain(self.focus.as_ref()));
+        named.extend(self.fronts.keys().chain(&self.gone));
         named.extend(self.helpers.iter().flat_map(|(&h, &a)| [h, a]));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
@@ -398,6 +408,25 @@ impl Layout {
             .or_else(|| near(self.terminals()))
     }
 
+    /// Remembers what runs in front of a Terminal's shell, `None` for the
+    /// shell itself. Returns whether anything changed.
+    pub fn set_front(&mut self, id: u32, front: Option<i32>) -> bool {
+        match front {
+            Some(front) => self.fronts.insert(id, front) != Some(front),
+            None => self.fronts.remove(&id).is_some(),
+        }
+    }
+
+    /// Whether a Terminal's records are what a program found gone left.
+    pub fn gone(&self, id: u32) -> bool {
+        self.gone.contains(&id)
+    }
+
+    /// Returns whether anything changed.
+    pub fn set_gone(&mut self, id: u32, gone: bool) -> bool {
+        if gone { self.gone.insert(id) } else { self.gone.remove(&id) }
+    }
+
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -434,6 +463,11 @@ impl Layout {
         for (&id, (status, asked)) in &self.inferred {
             w.u32(id).u32(*status as u32).str(asked);
         }
+        w.u32(self.fronts.len() as u32);
+        for (&id, &front) in &self.fronts {
+            w.u32(id).u32(front as u32);
+        }
+        ids(&mut w, &self.gone);
         w.finish()
     }
 
@@ -487,6 +521,12 @@ impl Layout {
                 layout.inferred.insert(id, (status, r.str()?));
             }
         }
+        if version >= 5 {
+            for _ in 0..r.u32()? {
+                layout.fronts.insert(r.u32()?, r.u32()? as i32);
+            }
+            layout.gone = ids(&mut r)?;
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -499,8 +539,8 @@ impl Layout {
 
 /// Bumped whenever the encoding changes. A Core reads the layouts older
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
-/// 3 the programs.
-const VERSION: u8 = 4;
+/// 3 the programs, 4 the guesses, 5 what runs in front of shells.
+const VERSION: u8 = 5;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.

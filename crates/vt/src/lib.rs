@@ -190,6 +190,14 @@ impl Screen {
         self.grid.drop_unfinished_records();
     }
 
+    /// Drops every record, finished ones too.
+    pub fn forget_records(&mut self) {
+        if !self.grid.records.is_empty() {
+            self.grid.records.clear();
+            self.grid.records_version += 1;
+        }
+    }
+
     /// The modes the program has set.
     pub fn modes(&self) -> Modes {
         let mut modes = self.grid.modes;

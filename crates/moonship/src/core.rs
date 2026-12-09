@@ -89,9 +89,6 @@ struct Terminal {
     last_checkpoint: u64,
     /// When the Terminal was last written to.
     written: Option<Instant>,
-    /// The process group of the program that ran in front of the Terminal's
-    /// own, when last looked at.
-    front: Option<Pid>,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -187,6 +184,9 @@ struct Core {
     /// layout, and the Facts of these Terminals.
     layout_changed: bool,
     changed: BTreeSet<u32>,
+    /// Whether what only the Core reads in the layout changed since the
+    /// Keeper was last handed it.
+    memory_changed: bool,
 }
 
 impl Core {
@@ -235,12 +235,17 @@ impl Core {
 
     /// Takes the layout a previous Core kept, as it holds now: Terminals
     /// it does not know become Tabs, those gone leave it; one it cannot
-    /// read is no layout. Then judges every Status, as the rebuilt screens
-    /// report it: what was judged before marks nothing again.
+    /// read is no layout. Then looks at what runs in front of each shell,
+    /// as a program may have left while no Core ran, and judges every
+    /// Status, as the rebuilt screens report it: what was judged before
+    /// marks nothing again.
     fn take_layout(&mut self, bytes: &[u8]) {
         self.layout = Layout::decode(bytes).unwrap_or_default();
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         self.layout.reconcile(&ids);
+        for &id in &ids {
+            self.watch_front(id);
+        }
         for (&id, t) in &self.terminals {
             self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
         }
@@ -248,9 +253,11 @@ impl Core {
     }
 
     /// Hands the layout to the Keeper, which keeps it for the next Core:
-    /// every change to it comes here, and so do the followers' news.
+    /// every change to it comes here, and so do the followers' news, but
+    /// for what only the Core reads in it, which waits for the next turn.
     fn keep_layout(&mut self) {
         self.layout_changed = true;
+        self.memory_changed = false;
         if self.keeper_current {
             self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
         }
@@ -288,6 +295,7 @@ impl Core {
             followers: HashMap::new(),
             layout_changed: false,
             changed: BTreeSet::new(),
+            memory_changed: false,
         };
         // A Keeper that does not read for this long is not coming back.
         core.keeper.stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -299,6 +307,10 @@ impl Core {
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         while !self.stopping {
+            // No follower needs to hear of it.
+            if std::mem::take(&mut self.memory_changed) && self.keeper_current {
+                self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
+            }
             self.publish();
             let n = self.kq.wait(&mut events, None)?;
             for ev in &events[..n] {
@@ -761,8 +773,18 @@ impl Core {
 
     fn output(&mut self, id: u32, bytes: Vec<u8>) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
+        let before = t.screen.records_version();
         t.screen.feed(&bytes);
-        for event in t.screen.take_events() {
+        t.received += bytes.len() as u64;
+        let events = t.screen.take_events();
+        // What a program reports now is no gone program's.
+        if t.screen.records_version() != before {
+            self.memory_changed |= self.layout.set_gone(id, false);
+        }
+        // Whatever ran in front and is gone is over before what the output
+        // asks for is heard.
+        self.watch_front(id);
+        for event in events {
             match event {
                 vt::Event::Reply(reply) => self.send_keeper(&ToKeeper::Input { id, bytes: reply }),
                 vt::Event::Bell => self.attention(id, None),
@@ -770,7 +792,6 @@ impl Core {
             }
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
-        t.received += bytes.len() as u64;
         let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY.max(t.last_checkpoint).min(CHECKPOINT_AT_MOST)).then(|| {
             t.checkpointed = t.received;
             let screen = checkpoint(&t.screen);
@@ -801,37 +822,50 @@ impl Core {
         if let Some((upto, screen)) = checkpoint {
             self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
         }
-        self.watch_front(id);
         self.judge(id);
     }
 
+    /// Whether what runs in front of a Terminal's shell is worth watching:
+    /// while an Agent there may yet be found gone, reported or guessed.
+    fn watched(&self, id: u32, t: &Terminal) -> bool {
+        t.exit_status.is_none() && (!t.screen.records().is_empty() && !self.layout.gone(id) || self.layout.inferred(id).is_some())
+    }
+
     /// Looks at what runs in front of a Terminal whose program is a shell,
-    /// while it holds anything an Agent reported or was guessed to be: once
-    /// the shell has the terminal again, the program that ran in front of it
-    /// is gone, and its work under way with it.
+    /// while it is watched: once the shell has the terminal again, the
+    /// program that ran in front of it is gone, and its work under way with
+    /// it; what it finished stays.
     fn watch_front(&mut self, id: u32) {
-        let Some(t) = self.terminals.get_mut(&id) else { return };
-        if t.exit_status.is_some() || t.screen.records().is_empty() && self.layout.inferred(id).is_none() {
+        let Some(t) = self.terminals.get(&id) else { return };
+        if !self.watched(id, t) {
+            // What made it so is kept with the layout.
+            self.layout.set_front(id, None);
             return;
         }
-        let Some(program) = sys::process(t.pid) else { return };
-        if !SHELLS.contains(&program.name.as_str()) {
+        let Some(program) = sys::process(t.pid).filter(|program| SHELLS.contains(&program.name.as_str())) else {
             return;
-        }
+        };
         if program.foreground != t.pid {
-            t.front = Some(program.foreground);
-            return;
+            self.memory_changed |= self.layout.set_front(id, Some(program.foreground));
+        } else if self.layout.set_front(id, None) {
+            self.program_gone(id);
         }
-        if t.front.take().is_none() {
-            return;
-        }
+    }
+
+    /// The program that ran in front of a Terminal's shell is gone, and so
+    /// is its work under way, reported or guessed; what it finished stays,
+    /// until what runs after it asks anew.
+    fn program_gone(&mut self, id: u32) {
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        let before = t.screen.records_version();
         t.screen.program_exited();
+        let changed = t.screen.records_version() != before;
+        self.memory_changed |= self.layout.set_gone(id, !t.screen.records().is_empty());
         // A rebuilt screen would replay the reports: from a checkpoint
         // taken now, it does not.
-        t.checkpointed = t.received;
-        let (upto, screen) = (t.received, checkpoint(&t.screen));
-        t.last_checkpoint = screen.len() as u64;
-        self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
+        if changed {
+            self.checkpoint_now(id);
+        }
         if self.layout.guess_over(id) {
             self.keep_layout();
         }
@@ -843,12 +877,35 @@ impl Core {
     /// Agent waits for the user, inferred. Only its output asks: what that
     /// changes is judged after it.
     fn attention(&mut self, id: u32, asked: Option<String>) {
-        let Some(t) = self.terminals.get(&id) else { return };
+        let Some(t) = self.terminals.get_mut(&id) else { return };
         let answers_a_key = asked.is_none() && t.written.is_some_and(|at| at.elapsed() < BELL_AFTER_WRITING);
-        let asks = t.screen.records().is_empty() && t.exit_status.is_none() && !answers_a_key;
-        if asks && self.layout.infer_waiting(id, asked.unwrap_or_default()) {
+        if t.exit_status.is_some() || answers_a_key {
+            return;
+        }
+        if !t.screen.records().is_empty() {
+            // What a program that reports said stands while it runs; once
+            // it is gone, what runs after it asks anew.
+            if !self.layout.gone(id) {
+                return;
+            }
+            t.screen.forget_records();
+            self.memory_changed |= self.layout.set_gone(id, false);
+            self.checkpoint_now(id);
+            self.layout.judge(id, None);
+        }
+        if self.layout.infer_waiting(id, asked.unwrap_or_default()) {
             self.keep_layout();
         }
+    }
+
+    /// Checkpoints a Terminal's screen now, so that a screen rebuilt after a
+    /// crash does not replay what a decision of the Core undid.
+    fn checkpoint_now(&mut self, id: u32) {
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        t.checkpointed = t.received;
+        let (upto, screen) = (t.received, checkpoint(&t.screen));
+        t.last_checkpoint = screen.len() as u64;
+        self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
     }
 
     /// Judges the Status of the Agent in a Terminal, if it is one, after
@@ -939,7 +996,6 @@ impl Core {
                 ended: false,
                 last_checkpoint: 0,
                 written: None,
-                front: None,
             },
         );
         self.next_id += 1;
@@ -1075,7 +1131,6 @@ impl Core {
                 ended: t.ended,
                 last_checkpoint: 0,
                 written: None,
-                front: front_of(t.pid),
             };
             core.terminals.insert(t.id, terminal);
         }
@@ -1165,7 +1220,6 @@ fn rebuild(held: Held) -> Terminal {
         ended: held.ended,
         last_checkpoint: held.checkpoint.len() as u64,
         written: None,
-        front: front_of(held.pid),
     }
 }
 
@@ -1267,11 +1321,6 @@ fn program_env(runtime: &Runtime, id: u32, opener: &[String]) -> Vec<(String, St
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.
 const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
-
-/// The process group of a program in front of the one `pid` is, if any.
-fn front_of(pid: Pid) -> Option<Pid> {
-    sys::process(pid).map(|program| program.foreground).filter(|&front| front > 0 && front != pid)
-}
 
 /// The program in the foreground of a Terminal whose program is `pid`, and
 /// whether closing the Terminal would end work: whatever runs there but the

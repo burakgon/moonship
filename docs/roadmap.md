@@ -48,7 +48,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   crashes and Handoffs, ends with its program, and shows as inferred in
   `moonship status`, `moonship sidebar` and the App, as a ring of beads.
   An Agent run from a shell, reported or guessed, ends when the shell
-  takes the terminal back, with or without shell integration.
+  takes the terminal back, with or without shell integration; what it
+  finished stays until what runs after it asks for attention. What ran in
+  front is kept with the layout, so the Core after a crash or a Handoff
+  ends what left while no Core ran.
 - **Layout in the Core**: the Sidebar's order, Splits with integer shares,
   Pins, Helpers that open in their Agent's Split, closing, focus and the
   Attention strip, all behind CLI commands (`moonship layout`, `join`,
