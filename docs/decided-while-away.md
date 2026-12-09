@@ -218,6 +218,19 @@ say the word and it changes.
 - **The App's tests ask it where it draws things** (`describe`, in pixels)
   and drive it with real mouse events there; the Core is the oracle for
   what a click did, and pixels for what it drew.
+- **Dragging asks the Core once, when let go of.** While a row is dragged,
+  the App alone shows it: the row follows the pointer, and a line where it
+  would go, or the half of a Pane it would take. A press let go of where it
+  was pressed (within 4 points) is a click, which looks at the row.
+- **Where a dragged Terminal goes**: among the Sidebar's rows, a Tab moves
+  and a Pane leaves its Split to be a Tab there, the Split staying where it
+  is; over a Pane, it joins it on the side whose edge the pointer is
+  nearest. A Pane's header drags its Terminal as its row does.
+- **A divider follows the pointer while dragged**, asking the Core for
+  each move; the App drops a request a newer one makes needless, so a slow
+  Core hears only the latest. Let go of, the divider's middle stays on the
+  pixel under the pointer. It stops 80 points short of the next divider or
+  the Split's edge, so no Pane is dragged away to nothing.
 
 ## Keys
 

@@ -23,7 +23,7 @@ use super::glyphs::Glyphs;
 use super::keys::Keyboard;
 use super::pane::{self, Ask, Pane, lock};
 use super::renderer::Renderer;
-use super::sidebar::{self, Bar};
+use super::sidebar::{self, Bar, Divider};
 use super::theme::Theme;
 use super::{FONT_SIZE, SCALE};
 use crate::cli;
@@ -127,7 +127,22 @@ fn open(
 /// Core crashes, asks the one the Keeper starts next; but what was typed
 /// and may have reached the Core that crashed is never typed twice.
 fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
-    for (request, asker) in queue {
+    let mut waiting: VecDeque<Ask> = VecDeque::new();
+    loop {
+        if waiting.is_empty() {
+            match queue.recv() {
+                Ok(ask) => waiting.push_back(ask),
+                Err(_) => return,
+            }
+        }
+        waiting.extend(queue.try_iter());
+        let Some((request, asker)) = waiting.pop_front() else { continue };
+        // A size or a divider asked for again since is not asked for: a
+        // drag asks for many, and only the last matters. A request someone
+        // waits on is always sent.
+        if asker.is_none() && waiting.iter().any(|(later, _)| supersedes(later, &request)) {
+            continue;
+        }
         let frame = request.encode();
         let reply = match exchange(&mut stream, &frame) {
             Ok(reply) => reply,
@@ -147,6 +162,16 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
             pane::answered(&live, &reply);
             waker.wake();
         }
+    }
+}
+
+/// Whether a request makes an earlier one needless: a Terminal's size, or
+/// the same divider, asked for again.
+fn supersedes(later: &Request, earlier: &Request) -> bool {
+    match (later, earlier) {
+        (Request::Resize { id: a, .. }, Request::Resize { id: b, .. }) => a == b,
+        (Request::Divide { id: a, side: s, .. }, Request::Divide { id: b, side: t, .. }) => a == b && s == t,
+        _ => false,
     }
 }
 
@@ -177,6 +202,8 @@ enum Pressed {
     /// was pressed; a drag once the pointer has gone far enough from there.
     Row { id: Option<u32>, at: (f64, f64), dragged: bool, by_row: bool },
     Pane(usize),
+    /// A divider between Panes, dragged to divide its row or column anew.
+    Divider(Divider),
 }
 
 /// How far the pointer goes, in points, before a press is a drag.
@@ -291,6 +318,11 @@ impl Handler for Viewer {
                         }
                         _ => {}
                     },
+                    Some(Pressed::Divider(divider)) => {
+                        if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) {
+                            let _ = self.requests.send((divider.to((mouse.x, mouse.y)), None));
+                        }
+                    }
                     Some(Pressed::Pane(i)) => {
                         // A press on a Pane looks at it, and goes to it too.
                         if mouse.kind == MouseKind::Down
@@ -368,6 +400,7 @@ impl Viewer {
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
             Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false, by_row: true }),
+            Some(bar) if let Some(divider) = bar.divider_at(x, y) => Some(Pressed::Divider(divider)),
             Some(bar) if let Some(id) = bar.header_at(x, y) => Some(Pressed::Row { id: Some(id), at: (x, y), dragged: false, by_row: false }),
             Some(_) => self
                 .panes

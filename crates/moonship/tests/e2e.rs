@@ -241,16 +241,26 @@ impl AppWindow {
         assert_eq!(self.ask(&format!("click {x} {y}")), "ok");
     }
 
-    /// Presses the left button at `from`, drags to `to` in steps, and
-    /// returns what the App describes there, before letting go.
-    fn drag(&mut self, from: (usize, usize), to: (usize, usize)) -> Described {
+    /// Presses the left button at `from` and drags to `to` in steps,
+    /// holding it.
+    fn drag_holding(&mut self, from: (usize, usize), to: (usize, usize)) {
         assert_eq!(self.ask(&format!("mouse down 0 {} {}", from.0, from.1)), "ok");
         for step in 1..=8 {
             let at = |a: usize, b: usize| (a as f64 + (b as f64 - a as f64) * f64::from(step) / 8.0).round() as usize;
             assert_eq!(self.ask(&format!("mouse drag 0 {} {}", at(from.0, to.0), at(from.1, to.1))), "ok");
         }
+    }
+
+    fn let_go(&mut self, (x, y): (usize, usize)) {
+        assert_eq!(self.ask(&format!("mouse up 0 {x} {y}")), "ok");
+    }
+
+    /// Presses the left button at `from`, drags to `to` in steps, and
+    /// returns what the App describes there, before letting go.
+    fn drag(&mut self, from: (usize, usize), to: (usize, usize)) -> Described {
+        self.drag_holding(from, to);
         let described = self.describe();
-        assert_eq!(self.ask(&format!("mouse up 0 {} {}", to.0, to.1)), "ok");
+        self.let_go(to);
         described
     }
 
@@ -3218,4 +3228,83 @@ fn a_pane_dragged_by_its_header_to_the_sidebar_becomes_a_tab() {
         assert!(Instant::now() < deadline, "the Pane never became a Tab: {:?}", sidebar_rows(&ms));
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// The shares of the parts of the first `kind(` in a layout's line, as
+/// fractions: `row(1:1,2:3)` gives [0.25, 0.75].
+fn shares(row: &str, kind: &str) -> Vec<f64> {
+    let inner = &row[row.find(&format!("{kind}(")).unwrap() + kind.len() + 1..];
+    let mut depth = 0;
+    let end = inner.char_indices().find(|&(_, c)| {
+        depth += match c { '(' => 1, ')' => -1, _ => 0 };
+        depth < 0
+    }).unwrap().0;
+    let (mut parts, mut depth, mut start) = (Vec::new(), 0, 0);
+    let inner = &inner[..end];
+    for (i, c) in inner.char_indices().chain([(end, ',')]) {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                let part = &inner[start..i];
+                parts.push(part.rsplit(':').next().unwrap().parse::<f64>().unwrap());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let total: f64 = parts.iter().sum();
+    parts.iter().map(|share| share / total).collect()
+}
+
+#[test]
+fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
+    let ms = Moonship::new();
+    let [a, b, c, d]: [String; 4] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["join", &c, &b, "right"]);
+    ms.ok(&["join", &d, &c, "down"]);
+    let mut app = AppWindow::open_app(&ms);
+    let (width, height, _) = app.frame(&ms);
+    let scale = width / 1100;
+    let (ab, bc, cd) = (format!("{a}.right"), format!("{b}.right"), format!("{c}.down"));
+    let described = app.describe_until(|d| d.find("divider", &cd).is_some());
+    // The Panes' headers meet the dividers between them, on whole pixels.
+    let ([x_ab, _, w_ab, _], [x_bc, y_bc, w_bc, h_bc]) = (described.find("divider", &ab).unwrap(), described.find("divider", &bc).unwrap());
+    let [ha, hb, hc] = [&a, &b, &c].map(|id| described.find("header", id).unwrap());
+    assert_eq!((ha[0] + ha[2], hb[0], hb[0] + hb[2], hc[0]), (x_ab, x_ab + w_ab, x_bc, x_bc + w_bc), "the Panes meet the dividers: {:?}", described.0);
+
+    // The row's second divider, three quarters of the way across the room
+    // its parts share, dragged to two thirds: it follows the pointer, its
+    // middle under it, and stays there when let go of.
+    let room = hc[0] + hc[2] - ha[0] - w_ab - w_bc;
+    assert_eq!(x_bc - ha[0] - w_ab, room * 3 / 4, "join halves the Pane joined");
+    let to = (ha[0] + w_ab + room * 2 / 3 + w_bc / 2, y_bc + h_bc / 2);
+    let middle = |d: &Described, name: &str, across: bool| d.find("divider", name).map(|[x, y, w, h]| if across { x + w / 2 } else { y + h / 2 });
+    app.drag_holding((x_bc + w_bc / 2, to.1), to);
+    app.describe_until(|d| middle(d, &bc, true) == Some(to.0));
+    app.let_go(to);
+    let row = sidebar_rows(&ms).remove(0);
+    let parts = shares(&row, "row");
+    assert!((parts[0] + parts[1] - 2.0 / 3.0).abs() < 0.002, "the Core keeps the divider there: {row}");
+    app.settles();
+    assert_eq!(middle(&app.describe(), &bc, true), Some(to.0), "the divider stays where it was let go of");
+
+    // The column's divider, a quarter of the way down it.
+    let described = app.describe();
+    let [x_cd, _, w_cd, h_cd] = described.find("divider", &cd).unwrap();
+    let top = described.find("header", &c).unwrap()[1];
+    let to = (x_cd + w_cd / 2, top + (height - top - h_cd) / 4 + h_cd / 2);
+    app.drag((to.0, described.find("divider", &cd).unwrap()[1] + h_cd / 2), to);
+    app.describe_until(|d| middle(d, &cd, false) == Some(to.1));
+
+    // Dragged as far as it goes, a divider leaves each Pane 80 points.
+    let described = app.describe();
+    let [x_ab, y_ab, w_ab, h_ab] = described.find("divider", &ab).unwrap();
+    app.drag((x_ab + w_ab / 2, y_ab + h_ab / 2), (10, y_ab + h_ab / 2));
+    app.describe_until(|d| d.find("header", &a).is_some_and(|h| h[2] == 80 * scale));
+    let [x_cd, y_cd, w_cd, h_cd] = app.describe().find("divider", &cd).unwrap();
+    app.drag((x_cd + w_cd / 2, y_cd + h_cd / 2), (x_cd + w_cd / 2, height + 50));
+    app.describe_until(|described| described.find("header", &d).is_some_and(|h| h[1] == height - 80 * scale));
+    app.settles();
 }

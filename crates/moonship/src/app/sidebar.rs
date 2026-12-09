@@ -25,6 +25,47 @@ pub enum Drop {
     Pane { target: u32, side: Side, zone: Rect },
 }
 
+/// A divider between two parts of a row or a column the Main area shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Divider {
+    rect: Rect,
+    /// The first Terminal of the part before it, and the side of that part
+    /// it is on: right in a row, down in a column.
+    id: u32,
+    side: Side,
+    /// Where the row or column starts, across it or down it, and the room
+    /// its parts share without the dividers; how many dividers come before
+    /// this one, and how wide each is.
+    origin: i32,
+    room: i32,
+    index: i32,
+    gap: i32,
+    /// In that room: where the part before it starts and ends, where the
+    /// part after it ends, and the least a Pane is left.
+    low: i32,
+    now: i32,
+    high: i32,
+    least: i32,
+}
+
+impl Divider {
+    /// What to ask the Core to put the divider's middle at a pixel of the
+    /// window.
+    pub fn to(&self, (x, y): (f64, f64)) -> Request {
+        let along = if self.side == Side::Right { x } else { y };
+        // Where the part before it ends, in the room the parts share; never
+        // nearer the next divider, or the edge, than a Pane's least.
+        let end = (along - f64::from(self.origin + self.gap * self.index) - f64::from(self.gap) / 2.0).round() as i64;
+        let (low, high) = (i64::from(self.low + self.least), i64::from(self.high - self.least));
+        let end = if low <= high { end.clamp(low, high) } else { i64::from(self.now) };
+        let room = u64::from(self.room.max(1).unsigned_abs());
+        // The fewest millionths the Main area lays out to end there, as it
+        // rounds down.
+        let at = (end.clamp(0, room as i64) as u64 * 1_000_000).div_ceil(room) as u32;
+        Request::Divide { id: self.id, side: side_code(self.side), at }
+    }
+}
+
 /// A side's name, as `moonship join` takes it, and its code on the wire.
 fn side_name(side: Side) -> &'static str {
     match side {
@@ -93,6 +134,8 @@ mod size {
     pub const TITLE_BAR: f64 = 40.0;
     pub const DIVIDER: f64 = 1.0;
     pub const HEADER: f64 = 26.0;
+    /// The least a divider dragged leaves a Pane, across or down.
+    pub const LEAST: f64 = 80.0;
     pub const MAIN_X: f64 = 12.0;
     pub const MAIN_TOP: f64 = 8.0;
     pub const MAIN_BOTTOM: f64 = 10.0;
@@ -205,7 +248,7 @@ pub struct Bar {
     splits: Vec<Rect>,
     /// What the Main area shows, and the dividers between them.
     shown: Vec<Shown>,
-    dividers: Vec<Rect>,
+    dividers: Vec<Divider>,
     rule: Option<Rect>,
     /// The window's size and pixels to a point, as last laid out.
     size: (usize, usize),
@@ -230,6 +273,18 @@ impl Bar {
             scale: 1.0,
             drag: None,
         }
+    }
+
+    /// The divider at a pixel of the window, or a few points from it.
+    pub fn divider_at(&self, x: f64, y: f64) -> Option<Divider> {
+        let reach = (3.0 * self.scale).round() as i32;
+        self.dividers
+            .iter()
+            .find(|d| {
+                let grown = if d.side == Side::Right { Rect { x: d.rect.x - reach, width: d.rect.width + 2 * reach, ..d.rect } } else { Rect { y: d.rect.y - reach, height: d.rect.height + 2 * reach, ..d.rect } };
+                grown.contains(x, y)
+            })
+            .copied()
     }
 
     /// The Pane whose header is at a pixel of the window.
@@ -377,7 +432,7 @@ impl Bar {
         let (mut parts, mut dividers) = (Vec::new(), Vec::new());
         let focus = self.focus();
         if let Some(row) = self.sidebar.rows.iter().find(|row| focus.is_some_and(|id| row.contains(id))) {
-            divide(row, area, px(size::DIVIDER).max(1), &mut parts, &mut dividers);
+            divide(row, area, px(size::DIVIDER).max(1), px(size::LEAST), &mut parts, &mut dividers);
         }
         let alone = parts.len() == 1;
         self.shown = parts
@@ -522,7 +577,7 @@ impl Bar {
         }
         // Between a Split's Panes, and above each, its name.
         for divider in &self.dividers {
-            marks.push(rect(*divider, 0.0, opaque(chrome.divider)));
+            marks.push(rect(divider.rect, 0.0, opaque(chrome.divider)));
         }
         for shown in &self.shown {
             let Some(header) = shown.header else { continue };
@@ -599,6 +654,11 @@ impl Bar {
                 text += &format!("header {} {header}\n", shown.id);
             }
         }
+        // `divider <id>.<side> ...`: on that side of the part Terminal <id>
+        // begins.
+        for divider in &self.dividers {
+            text += &format!("divider {}.{} {}\n", divider.id, side_name(divider.side), divider.rect);
+        }
         // Where a Terminal being dragged would go: `drop <position> ...`.
         match self.drag.and_then(|drag| drag.drop) {
             Some(Drop::Row { at, line }) => text += &format!("drop {at} {line}\n"),
@@ -613,7 +673,7 @@ impl Bar {
 /// Divides `rect` among a row's Terminals as its shares say, `gap` pixels
 /// between each two; each part's edges fall on whole pixels, and the parts
 /// and gaps fill the rectangle exactly.
-fn divide(node: &Node, rect: Rect, gap: i32, parts: &mut Vec<(u32, Rect)>, gaps: &mut Vec<Rect>) {
+fn divide(node: &Node, rect: Rect, gap: i32, least: i32, parts: &mut Vec<(u32, Rect)>, gaps: &mut Vec<Divider>) {
     let (list, across) = match node {
         Node::Terminal(id) => return parts.push((*id, rect)),
         Node::Row(list) => (list, true),
@@ -633,9 +693,13 @@ fn divide(node: &Node, rect: Rect, gap: i32, parts: &mut Vec<(u32, Rect)>, gaps:
         } else {
             (Rect { y: rect.y + offset, height: end - start, ..rect }, Rect { y: rect.y + offset + end - start, height: gap, ..rect })
         };
-        divide(part, piece, gap, parts, gaps);
-        if i + 1 < list.len() {
-            gaps.push(after);
+        let mut ids = Vec::new();
+        part.terminals(&mut ids);
+        divide(part, piece, gap, least, parts, gaps);
+        if let Some((_, next)) = list.get(i + 1) {
+            let (side, origin) = if across { (Side::Right, rect.x) } else { (Side::Down, rect.y) };
+            let high = (room * (before + next) / total) as i32;
+            gaps.push(Divider { rect: after, id: ids[0], side, origin, room: room as i32, index: i as i32, gap, low: start, now: end, high, least });
         }
     }
 }
