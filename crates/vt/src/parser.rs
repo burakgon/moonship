@@ -3,7 +3,15 @@
 //! only splits bytes into actions; what an action means is the screen's job.
 
 /// The most parameters one sequence may carry; any beyond are ignored.
-pub const MAX_PARAMS: usize = 16;
+pub const MAX_PARAMS: usize = 32;
+
+/// The longest string an OSC, DCS or APC may carry. A longer one is read to
+/// its end and dropped whole.
+pub const STRING_MAX: usize = 1 << 20;
+
+/// Stands for the intermediates of an escape sequence that has more than
+/// one: no sequence this engine knows, so it is read to its end and ignored.
+const TWO_INTERMEDIATES: u8 = 0x7f;
 
 /// What the parser found in the byte stream.
 pub trait Actions {
@@ -12,6 +20,14 @@ pub trait Actions {
     fn csi(&mut self, seq: &Csi, action: u8);
     /// An escape sequence: `ESC`, an optional intermediate, a final byte.
     fn esc(&mut self, intermediate: Option<u8>, action: u8);
+    /// An operating system command, `ESC ]`, ended by BEL when `bell` is
+    /// set and by ST otherwise.
+    fn osc(&mut self, data: &[u8], bell: bool);
+    /// A device control string: `ESC P`, a header like a control
+    /// sequence's with the final byte `action`, then data up to ST.
+    fn dcs(&mut self, header: &Csi, action: u8, data: &[u8]);
+    /// An application program command, `ESC _`, up to ST.
+    fn apc(&mut self, data: &[u8]);
 }
 
 /// A complete control sequence: `ESC [`, optional private marker,
@@ -26,7 +42,7 @@ pub struct Csi {
     len: usize,
     /// Bit `i` is set when parameter `i` followed a colon: a sub-parameter
     /// of the one before it (ITU T.416).
-    sub: u16,
+    sub: u32,
 }
 
 impl Csi {
@@ -63,20 +79,44 @@ enum State {
     CsiParam,
     CsiIntermediate,
     CsiIgnore,
+    OscString,
+    DcsEntry,
+    DcsParam,
+    DcsIntermediate,
+    DcsPassthrough,
+    DcsIgnore,
+    ApcString,
+    /// SOS or PM, by the byte that began it: strings no terminal acts on.
+    Unread(u8),
 }
 
 #[derive(Debug)]
 pub struct Parser {
     state: State,
+    /// The header of a control sequence or device control string.
     csi: Csi,
     utf8: Utf8,
     /// The intermediate of the escape sequence under way.
     intermediate: Option<u8>,
+    /// The data of the string under way.
+    string: Vec<u8>,
+    /// The string under way grew past `STRING_MAX`.
+    overflow: bool,
+    /// The final byte of the device control string's header.
+    dcs_action: u8,
 }
 
 impl Default for Parser {
     fn default() -> Self {
-        Self { state: State::Ground, csi: Csi::default(), utf8: Utf8::default(), intermediate: None }
+        Self {
+            state: State::Ground,
+            csi: Csi::default(),
+            utf8: Utf8::default(),
+            intermediate: None,
+            string: Vec::new(),
+            overflow: false,
+            dcs_action: 0,
+        }
     }
 }
 
@@ -89,26 +129,110 @@ impl Parser {
         match self.state {
             State::Ground => out.extend_from_slice(&self.utf8.bytes[..self.utf8.len]),
             State::Escape => out.push(0x1b),
-            State::EscapeIntermediate => out.extend([0x1b].into_iter().chain(self.intermediate)),
+            State::EscapeIntermediate => match self.intermediate {
+                Some(TWO_INTERMEDIATES) => out.extend_from_slice(b"\x1b  "),
+                intermediate => out.extend([0x1b].into_iter().chain(intermediate)),
+            },
             State::CsiEntry | State::CsiParam | State::CsiIntermediate => {
-                let csi = &self.csi;
                 out.extend_from_slice(b"\x1b[");
-                out.extend(csi.private);
-                for (i, p) in csi.params.iter().take(csi.len.min(MAX_PARAMS)).enumerate() {
-                    if i > 0 {
-                        out.push(if csi.is_sub(i) { b':' } else { b';' });
-                    }
-                    out.extend_from_slice(p.to_string().as_bytes());
-                }
-                if csi.len > MAX_PARAMS {
-                    out.push(b';');
-                }
-                out.extend(csi.intermediate);
+                self.write_header(&mut out);
             }
             // A private marker where none may stand.
             State::CsiIgnore => out.extend_from_slice(b"\x1b[<<"),
+            State::OscString => {
+                out.extend_from_slice(b"\x1b]");
+                self.write_string(&mut out);
+            }
+            State::DcsEntry | State::DcsParam | State::DcsIntermediate => {
+                out.extend_from_slice(b"\x1bP");
+                self.write_header(&mut out);
+            }
+            State::DcsPassthrough => {
+                out.extend_from_slice(b"\x1bP");
+                self.write_header(&mut out);
+                out.push(self.dcs_action);
+                self.write_string(&mut out);
+            }
+            State::DcsIgnore => out.extend_from_slice(b"\x1bP<<"),
+            State::ApcString => {
+                out.extend_from_slice(b"\x1b_");
+                self.write_string(&mut out);
+            }
+            State::Unread(introducer) => out.extend_from_slice(&[0x1b, introducer]),
         }
         out
+    }
+
+    fn write_header(&self, out: &mut Vec<u8>) {
+        let csi = &self.csi;
+        out.extend(csi.private);
+        for (i, p) in csi.params.iter().take(csi.len.min(MAX_PARAMS)).enumerate() {
+            if i > 0 {
+                out.push(if csi.is_sub(i) { b':' } else { b';' });
+            }
+            out.extend_from_slice(p.to_string().as_bytes());
+        }
+        if csi.len > MAX_PARAMS {
+            out.push(b';');
+        }
+        out.extend(csi.intermediate);
+    }
+
+    fn write_string(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.string);
+        if self.overflow {
+            // One byte past the limit is as good as any number.
+            out.push(b'x');
+        }
+    }
+
+    /// Takes a digit or separator of a header's parameters.
+    fn param(&mut self, byte: u8) {
+        let csi = &mut self.csi;
+        if byte.is_ascii_digit() {
+            if csi.len == 0 {
+                csi.len = 1;
+            }
+            if let Some(p) = csi.params.get_mut(csi.len - 1) {
+                *p = p.saturating_mul(10).saturating_add(u16::from(byte - b'0'));
+            }
+        } else {
+            // A leading separator means an omitted first parameter.
+            csi.len = (csi.len.max(1) + 1).min(MAX_PARAMS + 1);
+            if byte == b':' && csi.len <= MAX_PARAMS {
+                csi.sub |= 1 << (csi.len - 1);
+            }
+        }
+    }
+
+    fn collect(&mut self, byte: u8) {
+        if self.string.len() < STRING_MAX {
+            self.string.push(byte);
+        } else {
+            self.overflow = true;
+        }
+    }
+
+    /// Hands the string just ended to `actions`, unless it grew too long.
+    fn end_string(&mut self, actions: &mut impl Actions, bell: bool) {
+        if !self.overflow {
+            match self.state {
+                State::OscString => actions.osc(&self.string, bell),
+                State::DcsPassthrough => actions.dcs(&self.csi, self.dcs_action, &self.string),
+                State::ApcString => actions.apc(&self.string),
+                _ => {}
+            }
+        }
+        self.drop_string();
+    }
+
+    fn drop_string(&mut self) {
+        self.string.clear();
+        self.overflow = false;
+        // A large string's memory goes back once it is done.
+        if self.string.capacity() > 4096 {
+            self.string = Vec::new();
+        }
     }
 
     pub fn advance(&mut self, byte: u8, actions: &mut impl Actions) {
@@ -130,8 +254,16 @@ impl Parser {
         }
         // These act the same in every state.
         match byte {
-            0x18 | 0x1a => return self.state = State::Ground, // CAN, SUB: abandon the sequence
-            0x1b => return self.state = State::Escape,
+            // CAN, SUB: abandon the sequence or string.
+            0x18 | 0x1a => {
+                self.drop_string();
+                return self.state = State::Ground;
+            }
+            // Ends a string, as the first byte of ST or of anything else.
+            0x1b => {
+                self.end_string(actions, false);
+                return self.state = State::Escape;
+            }
             _ => {}
         }
         match self.state {
@@ -145,6 +277,13 @@ impl Parser {
                     self.csi = Csi::default();
                     self.state = State::CsiEntry;
                 }
+                b']' => self.state = State::OscString,
+                b'P' => {
+                    self.csi = Csi::default();
+                    self.state = State::DcsEntry;
+                }
+                b'_' => self.state = State::ApcString,
+                b'X' | b'^' => self.state = State::Unread(byte),
                 0x00..=0x1f => actions.execute(byte),
                 0x20..=0x2f => {
                     self.intermediate = Some(byte);
@@ -158,34 +297,20 @@ impl Parser {
             },
             State::EscapeIntermediate => match byte {
                 0x00..=0x1f => actions.execute(byte),
-                // A second intermediate: no sequence this engine knows.
-                0x20..=0x2f => self.intermediate = Some(0x7f),
+                0x20..=0x2f => self.intermediate = Some(TWO_INTERMEDIATES),
                 0x30..=0x7e => {
                     self.state = State::Ground;
-                    actions.esc(self.intermediate.filter(|&i| i != 0x7f), byte);
+                    if self.intermediate != Some(TWO_INTERMEDIATES) {
+                        actions.esc(self.intermediate, byte);
+                    }
                 }
                 _ => self.state = State::Ground,
             },
             State::CsiEntry | State::CsiParam => match byte {
                 0x00..=0x1f => actions.execute(byte),
-                b'0'..=b'9' => {
+                b'0'..=b';' => {
                     self.state = State::CsiParam;
-                    let csi = &mut self.csi;
-                    if csi.len == 0 {
-                        csi.len = 1;
-                    }
-                    if let Some(p) = csi.params.get_mut(csi.len - 1) {
-                        *p = p.saturating_mul(10).saturating_add(u16::from(byte - b'0'));
-                    }
-                }
-                b';' | b':' => {
-                    self.state = State::CsiParam;
-                    let csi = &mut self.csi;
-                    // A leading separator means an omitted first parameter.
-                    csi.len = (csi.len.max(1) + 1).min(MAX_PARAMS + 1);
-                    if byte == b':' && csi.len <= MAX_PARAMS {
-                        csi.sub |= 1 << (csi.len - 1);
-                    }
+                    self.param(byte);
                 }
                 0x3c..=0x3f if self.state == State::CsiEntry => {
                     self.csi.private = Some(byte);
@@ -215,6 +340,51 @@ impl Parser {
                 0x40..=0x7e => self.state = State::Ground,
                 _ => {}
             },
+            State::OscString => match byte {
+                0x07 => {
+                    self.end_string(actions, true);
+                    self.state = State::Ground;
+                }
+                0x00..=0x1f => {}
+                _ => self.collect(byte),
+            },
+            State::DcsEntry | State::DcsParam => match byte {
+                0x00..=0x1f => {}
+                b'0'..=b';' => {
+                    self.state = State::DcsParam;
+                    self.param(byte);
+                }
+                0x3c..=0x3f if self.state == State::DcsEntry => {
+                    self.csi.private = Some(byte);
+                    self.state = State::DcsParam;
+                }
+                0x20..=0x2f => {
+                    self.csi.intermediate = Some(byte);
+                    self.state = State::DcsIntermediate;
+                }
+                0x40..=0x7e => {
+                    self.dcs_action = byte;
+                    self.state = State::DcsPassthrough;
+                }
+                _ => self.state = State::DcsIgnore,
+            },
+            State::DcsIntermediate => match byte {
+                0x00..=0x1f => {}
+                0x40..=0x7e => {
+                    self.dcs_action = byte;
+                    self.state = State::DcsPassthrough;
+                }
+                _ => self.state = State::DcsIgnore,
+            },
+            State::DcsPassthrough => match byte {
+                0x7f => {}
+                _ => self.collect(byte),
+            },
+            State::ApcString => match byte {
+                0x00..=0x1f => {}
+                _ => self.collect(byte),
+            },
+            State::DcsIgnore | State::Unread(_) => {}
         }
     }
 }

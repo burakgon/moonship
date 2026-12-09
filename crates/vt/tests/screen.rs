@@ -98,11 +98,19 @@ fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
     let lines: Vec<Vec<vt::Cell>> = (0..rows as usize).map(|r| s.line(r).to_vec()).collect();
     let history: Vec<Vec<vt::Cell>> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
-    (cols, lines, history, s.cursor(), s.modes())
+    (cols, lines, history, s.cursor(), s.modes(), s.title().to_owned())
 }
 
 /// Bytes that exercise the engine; each is cut at every point in turn.
 const CORPUS: &[(u16, u16, &[u8])] = &[
+    // A pen with everything set takes more parameters than one sequence of
+    // a snapshot may carry.
+    (10, 2, b"\x1b[1;2;3;5;7;8;9;53;4:3;38;2;1;2;3;48;2;4;5;6;58:2::7:8:9ma\x1b[1"),
+    // Strings: a title by BEL and by ST, one cut off by CAN, one by another
+    // escape sequence, and the ones no screen shows.
+    (10, 2, "a\x1b]0;t\u{e9}tle\x07b\x1b]2;x\x1b\\c\x1b]2;no\x18d\x1b]1;icon\x1b[1me".as_bytes()),
+    (10, 2, b"a\x1bP1$qm\x1b\\b\x1bP\x07data\x1b\\c\x1b_Gi=1;AAAA\x1b\\d\x1b^pm\x1b\\e\x1bXsos\x1b\\f"),
+    (10, 2, b"\x1bP<<ignored\x1b\\a\x1b]2;\x1b\\b"),
     (12, 3, "héllo ✓ wörld 🌕".as_bytes()),
     (10, 3, b"ab\x1b[2;3Hcd"),
     // A control inside a sequence acts at once; the sequence goes on.
@@ -151,6 +159,8 @@ fn a_snapshot_taken_between_any_two_bytes_continues_exactly_like_the_original() 
             let (before, after) = bytes.split_at(split);
             let mut original = Screen::new(cols, rows);
             original.feed(before);
+            // What happened before the cut happened once, before it.
+            original.take_events();
             let mut rebuilt = Screen::new(cols, rows);
             rebuilt.feed(&original.snapshot());
             assert_eq!(rebuilt.take_events(), [], "a snapshot does nothing but draw");
@@ -158,6 +168,7 @@ fn a_snapshot_taken_between_any_two_bytes_continues_exactly_like_the_original() 
             rebuilt.feed(after);
             let input = String::from_utf8_lossy(bytes);
             assert_eq!(observe(&rebuilt), observe(&original), "{input:?} cut after {split} bytes");
+            assert_eq!(rebuilt.take_events(), original.take_events(), "{input:?} cut after {split} bytes");
         }
     }
 }
@@ -676,4 +687,283 @@ fn a_painter_brings_a_terminal_showing_its_last_frame_to_the_screen_as_it_is_now
             assert_eq!(modes(&outer), modes(&fresh), "{:?}", String::from_utf8_lossy(bytes));
         }
     }
+}
+
+#[test]
+fn strings_sent_to_the_terminal_never_reach_the_screen() {
+    let strings: [&[u8]; 11] = [
+        b"\x1b]0;title\x07",
+        b"\x1b]0;title\x1b\\",
+        b"\x1b]7501;?\x1b\\",
+        "\x1b]2;caf\u{e9} \u{2713}\x07".as_bytes(),
+        b"\x1bPq#0;2;0;0;0#0~~-\x1b\\",
+        b"\x1bP1$qm\x1b\\",
+        b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
+        b"\x1b^private message\x1b\\",
+        b"\x1bXstart of string\x1b\\",
+        b"\x1b]0;abandoned\x18",
+        b"\x1bPabandoned\x1a",
+    ];
+    for string in strings {
+        let mut s = Screen::new(10, 2);
+        s.feed(b"a");
+        s.feed(string);
+        s.feed(b"b");
+        assert_eq!(s.rows(), ["ab", ""], "{:?}", String::from_utf8_lossy(string));
+    }
+}
+
+#[test]
+fn a_program_names_its_terminal_with_a_title() {
+    let mut s = Screen::new(10, 2);
+    assert_eq!(s.title(), "");
+    s.feed("\x1b]2;caf\u{e9} \u{2713}\x07".as_bytes());
+    assert_eq!(s.title(), "caf\u{e9} \u{2713}");
+    s.feed(b"\x1b]0;both\x1b\\");
+    assert_eq!(s.title(), "both");
+    // The icon name is not the title.
+    s.feed(b"\x1b]1;icon\x07");
+    assert_eq!(s.title(), "both");
+    // Control characters never reach a title, however they are written.
+    s.feed("\x1b]2;a\u{85}b\x01c\u{9b}d\x07".as_bytes());
+    assert_eq!(s.title(), "abcd");
+    // Nor does one without a command, or without text.
+    s.feed(b"\x1b]2\x07\x1b]\x07\x1b];x\x07\x1b]2x\x07");
+    assert_eq!(s.title(), "abcd");
+    // A string cut off or too long changes nothing.
+    s.feed(b"\x1b]2;cut\x18");
+    assert_eq!(s.title(), "abcd");
+    let mut long = b"\x1b]2;".to_vec();
+    long.resize(long.len() + vt::STRING_MAX + 1, b'x');
+    s.feed(&long);
+    let snapshot = s.snapshot();
+    s.feed(b"\x07");
+    assert_eq!(s.title(), "abcd");
+    // Also when a snapshot is taken while it arrives.
+    let mut copy = Screen::new(10, 2);
+    copy.feed(&snapshot);
+    copy.feed(b"\x07");
+    assert_eq!(copy.title(), "abcd");
+    // Every title fits a sidebar row's worth of reading, and more.
+    let mut s = Screen::new(10, 2);
+    s.feed(format!("\x1b]2;{}\x07", "\u{e9}".repeat(1000)).as_bytes());
+    assert_eq!(s.title(), "\u{e9}".repeat(vt::TITLE_MAX / 2));
+    s.feed(b"\x1b]2;\x07");
+    assert_eq!(s.title(), "");
+}
+
+/// A small deterministic generator (SplitMix64), so that every run of the
+/// randomized tests sees the same inputs and a failure can be replayed.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Bytes that make up control sequences and text, chosen so that random
+/// strings of them are full of sequences, strings, cut-off characters and
+/// controls.
+const ALPHABET: &[u8] = b"\x1b\x1b\x1b\x1b[[[]P_^X\\\x07\x18\x1a\r\n\t\x08\x0b\x7f0123456789;;;::?>=< $!\"qmHJKhlrsutcnbgGdefABCDEFIZ@LMPSTX`aw78=>DEMcxyz\xc3\xa9\xe2\x9c\x93\xf0\x9f\x8c\x95";
+
+/// Writes one random piece of a program's output: text, a control, a
+/// control sequence, a string, or loose bytes.
+fn token(random: &mut Random, out: &mut Vec<u8>) {
+    fn pick<'a, T>(random: &mut Random, items: &'a [T]) -> &'a T {
+        &items[random.below(items.len())]
+    }
+    const NUMBERS: [u16; 26] =
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 25, 38, 48, 58, 47, 1000, 1002, 1003, 1004, 1006, 1047, 1049, 2004, 2026, 65535];
+    match random.below(10) {
+        0 | 1 => {
+            for _ in 0..1 + random.below(6) {
+                out.extend_from_slice(pick(random, &["a", "b", " ", "\u{e9}", "\u{2713}", "\u{1f315}"]).as_bytes());
+            }
+        }
+        2 => out.push(*pick(random, b"\r\n\t\x08\x07\x0b\x0c\x0e\x0f\x00\x7f")),
+        3 | 4 => {
+            out.extend_from_slice(b"\x1b[");
+            if random.below(3) == 0 {
+                out.push(*pick(random, b"?><="));
+            }
+            for i in 0..random.below(5) {
+                if i > 0 {
+                    out.push(*pick(random, b";;;:"));
+                }
+                if random.below(6) > 0 {
+                    out.extend_from_slice(pick(random, &NUMBERS).to_string().as_bytes());
+                }
+            }
+            if random.below(5) == 0 {
+                out.push(*pick(random, b" $!\""));
+            }
+            out.push(*pick(random, b"@ABCDEFGHIJKLMPSTXZ`abcdefghlmnqrstu"));
+        }
+        5 => {
+            let sgr = ["38;5;9", "48:5:200", "38:2::1:2:3", "48;2;9;8;7", "58:2::4:5:6", "4:3", "4:0", "1;2;3;5;7;8;9", "21", "53", "0"];
+            out.extend_from_slice(format!("\x1b[{}m", pick(random, &sgr)).as_bytes());
+        }
+        6 => {
+            out.extend_from_slice(b"\x1b]");
+            out.extend_from_slice(pick(random, &["0;", "1;", "2;", "2", "7;file:///x", "8;;", "52;c;", "7501;", "133;A", ""]).as_bytes());
+            for _ in 0..random.below(5) {
+                out.extend_from_slice(pick(random, &["t", "\u{e9}", "\u{85}", "\x01", ";"]).as_bytes());
+            }
+            out.extend_from_slice(pick(random, &[&b"\x07"[..], b"\x1b\\", b"\x18", b""]));
+        }
+        7 => {
+            out.push(0x1b);
+            if random.below(4) == 0 {
+                out.push(*pick(random, b" #()%"));
+            }
+            out.push(*pick(random, b"78DEHMcZ=>\\0B"));
+        }
+        8 => {
+            out.extend_from_slice(pick(random, &["\x1bP", "\x1bP1$q", "\x1bP+q", "\x1bPq", "\x1b_G", "\x1b^", "\x1bX"]).as_bytes());
+            for _ in 0..random.below(5) {
+                out.push(*pick(random, b"am;\x07\x01#"));
+            }
+            out.extend_from_slice(pick(random, &[&b"\x1b\\"[..], b"\x18", b""]));
+        }
+        _ => {
+            for _ in 0..1 + random.below(4) {
+                out.push(*pick(random, ALPHABET));
+            }
+        }
+    }
+}
+
+/// A resize before byte `.0` of an input, to `.1` columns and `.2` rows.
+type Resize = Option<(usize, u16, u16)>;
+
+/// Whether a snapshot taken after `split` bytes of `bytes` continues
+/// exactly like the original, with the screen resized on the way; if not,
+/// the first difference.
+fn continues_exactly(cols: u16, rows: u16, bytes: &[u8], split: usize, resize: Resize) -> Result<(), String> {
+    let mut original = Screen::new(cols, rows);
+    let mut from = 0;
+    if let Some((at, cols, rows)) = resize.filter(|&(at, ..)| at <= split) {
+        original.feed(&bytes[..at]);
+        original.resize(cols, rows);
+        from = at;
+    }
+    original.feed(&bytes[from..split]);
+    original.take_events();
+    let (cols, rows) = original.size();
+    let mut rebuilt = Screen::new(cols, rows);
+    rebuilt.feed(&original.snapshot());
+    let events = rebuilt.take_events();
+    if !events.is_empty() {
+        return Err(format!("the snapshot raised {events:?}"));
+    }
+    let mut from = split;
+    if let Some((at, cols, rows)) = resize.filter(|&(at, ..)| at > split) {
+        for screen in [&mut original, &mut rebuilt] {
+            screen.feed(&bytes[split..at]);
+            screen.resize(cols, rows);
+        }
+        from = at;
+    }
+    original.feed(&bytes[from..]);
+    rebuilt.feed(&bytes[from..]);
+    let (_, rows) = original.size();
+    for row in 0..usize::from(rows) {
+        let (a, b) = (original.line(row), rebuilt.line(row));
+        if let Some(col) = (0..a.len()).find(|&c| a[c] != b[c]) {
+            return Err(format!("row {row} column {col}: {:?}, rebuilt {:?}", a[col], b[col]));
+        }
+    }
+    let history = |s: &Screen| (0..s.history_len()).map(|i| s.history_line(i)).collect::<Vec<_>>();
+    let checks = [
+        ("history", format!("{:?}", history(&original)), format!("{:?}", history(&rebuilt))),
+        ("cursor", format!("{:?}", original.cursor()), format!("{:?}", rebuilt.cursor())),
+        ("modes", format!("{:?}", original.modes()), format!("{:?}", rebuilt.modes())),
+        ("title", format!("{:?}", original.title()), format!("{:?}", rebuilt.title())),
+        ("events", format!("{:?}", original.take_events()), format!("{:?}", rebuilt.take_events())),
+    ];
+    for (what, a, b) in checks {
+        if a != b {
+            return Err(format!("{what}: {a}, rebuilt {b}"));
+        }
+    }
+    Ok(())
+}
+
+/// The shortest input found by removing bytes from `bytes` for which
+/// `continues_exactly` still fails, with its cut and resize moved along.
+fn shrink(cols: u16, rows: u16, mut bytes: Vec<u8>, mut split: usize, mut resize: Resize) -> (Vec<u8>, usize, Resize) {
+    let moved = |at: usize, i: usize, size: usize| if at >= i + size { at - size } else { at.min(i) };
+    let mut size = bytes.len() / 2;
+    while size > 0 {
+        let mut i = 0;
+        while i + size <= bytes.len() {
+            let mut shorter = bytes.clone();
+            shorter.drain(i..i + size);
+            let cut = moved(split, i, size);
+            let resized = resize.map(|(at, c, r)| (moved(at, i, size), c, r));
+            if continues_exactly(cols, rows, &shorter, cut, resized).is_err() {
+                (bytes, split, resize) = (shorter, cut, resized);
+            } else {
+                i += 1;
+            }
+        }
+        size /= 2;
+    }
+    (bytes, split, resize)
+}
+
+#[test]
+fn a_snapshot_of_any_input_continues_exactly_like_the_original() {
+    // MOONSHIP_RANDOM=seed:cases runs a longer or different search.
+    let search = std::env::var("MOONSHIP_RANDOM").unwrap_or_default();
+    let (seed, cases) = search.split_once(':').map_or((7501, 20_000), |(seed, cases)| {
+        (seed.parse().expect("a seed"), cases.parse().expect("a number of cases"))
+    });
+    let mut random = Random(seed);
+    for case in 0..cases {
+        let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(6) as u16);
+        let mut bytes = Vec::new();
+        for _ in 0..1 + random.below(24) {
+            token(&mut random, &mut bytes);
+        }
+        let split = random.below(bytes.len() + 1);
+        let resize = (random.below(2) == 0)
+            .then(|| (random.below(bytes.len() + 1), 1 + random.below(12) as u16, 1 + random.below(6) as u16));
+        if continues_exactly(cols, rows, &bytes, split, resize).is_err() {
+            let (bytes, split, resize) = shrink(cols, rows, bytes, split, resize);
+            let error = continues_exactly(cols, rows, &bytes, split, resize).unwrap_err();
+            let input = String::from_utf8_lossy(&bytes);
+            panic!("seed {seed} case {case}: {cols}x{rows} {input:?} cut after {split}, resize {resize:?}: {error}");
+        }
+    }
+}
+
+#[test]
+fn sgr_reads_up_to_32_parameters() {
+    use vt::{Attrs, Color, Style, Underline};
+    let s = screen(10, 1, b"\x1b[1;2;3;5;7;8;9;53;4:3;38;2;1;2;3;48;2;4;5;6;58:2::7:8:9ma");
+    let everything = Style {
+        fg: Color::Rgb(1, 2, 3),
+        bg: Color::Rgb(4, 5, 6),
+        underline_color: Color::Rgb(7, 8, 9),
+        underline: Underline::Curly,
+        attrs: Attrs::BOLD | Attrs::DIM | Attrs::ITALIC | Attrs::BLINK | Attrs::INVERSE | Attrs::HIDDEN | Attrs::STRIKE | Attrs::OVERLINE,
+    };
+    assert_eq!(s.line(0)[0].style, everything);
+}
+
+#[test]
+fn an_escape_sequence_with_two_intermediates_is_ignored() {
+    // Were `ESC SP SP 7` taken for `ESC 7`, `ESC 8` would go back to "ab"'s end.
+    let s = screen(5, 2, b"ab\x1b  7\x1b[2;2H\x1b8c");
+    assert_eq!(s.rows(), ["cb", ""]);
 }

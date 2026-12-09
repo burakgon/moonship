@@ -7,12 +7,17 @@ mod parser;
 
 pub use cell::{Attrs, Cell, Color, Style, Underline};
 pub use paint::Painter;
+pub use parser::STRING_MAX;
 use parser::{Actions, Csi, Parser};
 use std::collections::VecDeque;
 
 /// The most rows a Screen keeps above its top. Bounded, so that memory and
 /// every snapshot stay bounded however long a program runs.
 pub const HISTORY_ROWS: usize = 10_000;
+
+/// The longest title a program can give its terminal, in bytes of UTF-8:
+/// far more than a sidebar row shows.
+pub const TITLE_MAX: usize = 1024;
 
 /// Something a program did that is not drawn: it happens once, when the
 /// program's bytes are fed, and is never part of a snapshot.
@@ -49,6 +54,7 @@ impl Screen {
                 events: Vec::new(),
                 keyboard: Vec::new(),
                 underneath: None,
+                title: String::new(),
             },
         }
     }
@@ -109,6 +115,11 @@ impl Screen {
         self.grid.cells.iter().map(|r| text(r)).collect()
     }
 
+    /// What the program calls its terminal; empty until it says.
+    pub fn title(&self) -> &str {
+        &self.grid.title
+    }
+
     /// The modes the program has set.
     pub fn modes(&self) -> Modes {
         let mut modes = self.grid.modes;
@@ -162,6 +173,11 @@ impl Screen {
         let g = &self.grid;
         let mut out = Vec::new();
         let mut style = Style::DEFAULT;
+        if !g.title.is_empty() {
+            out.extend_from_slice(b"\x1b]2;");
+            out.extend_from_slice(g.title.as_bytes());
+            out.extend_from_slice(b"\x1b\\");
+        }
         // The main screen first, whichever is shown.
         let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
         for (i, row) in g.history.iter().chain(main.iter()).enumerate() {
@@ -245,6 +261,10 @@ impl Screen {
             }
             let mut utf8 = [0; 4];
             out.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
+        } else if g.col == g.cols() {
+            // Re-arming the pending wrap printed a character REP must not
+            // repeat: an escape sequence that does nothing forgets it.
+            out.extend_from_slice(b"\x1b\\");
         }
         out.extend(self.parser.pending());
         out
@@ -291,7 +311,9 @@ pub(crate) fn write_char(out: &mut Vec<u8>, cell: &Cell, style: &mut Style) {
 
 /// The SGR sequence that sets the pen to `style` from any pen.
 pub(crate) fn write_sgr(out: &mut Vec<u8>, style: &Style) {
-    out.extend_from_slice(b"\x1b[0");
+    // Each group is one setting; a sequence carries at most 16 parameters,
+    // which every terminal reads, so a long pen takes more than one.
+    let mut groups: Vec<String> = vec!["0".into()];
     let attrs = [
         (Attrs::BOLD, "1"),
         (Attrs::DIM, "2"),
@@ -302,43 +324,41 @@ pub(crate) fn write_sgr(out: &mut Vec<u8>, style: &Style) {
         (Attrs::STRIKE, "9"),
         (Attrs::OVERLINE, "53"),
     ];
-    for (attr, code) in attrs {
-        if style.attrs.contains(attr) {
-            out.push(b';');
-            out.extend_from_slice(code.as_bytes());
-        }
-    }
+    groups.extend(attrs.iter().filter(|(attr, _)| style.attrs.contains(*attr)).map(|(_, code)| (*code).into()));
     let underline = match style.underline {
-        Underline::None => "",
-        Underline::Single => ";4",
-        Underline::Double => ";4:2",
-        Underline::Curly => ";4:3",
-        Underline::Dotted => ";4:4",
-        Underline::Dashed => ";4:5",
+        Underline::None => None,
+        Underline::Single => Some("4"),
+        Underline::Double => Some("4:2"),
+        Underline::Curly => Some("4:3"),
+        Underline::Dotted => Some("4:4"),
+        Underline::Dashed => Some("4:5"),
     };
-    out.extend_from_slice(underline.as_bytes());
-    let color = match style.fg {
-        Color::Default => String::new(),
-        Color::Indexed(n @ 0..8) => format!(";{}", 30 + n),
-        Color::Indexed(n @ 8..16) => format!(";{}", 90 + n - 8),
-        Color::Indexed(n) => format!(";38;5;{n}"),
-        Color::Rgb(r, g, b) => format!(";38;2;{r};{g};{b}"),
+    groups.extend(underline.map(Into::into));
+    let color = |color: Color, base: u8, bright: u8, extended: u8| match color {
+        Color::Default => None,
+        Color::Indexed(n @ 0..8) => Some(format!("{}", base + n)),
+        Color::Indexed(n @ 8..16) => Some(format!("{}", bright + n - 8)),
+        Color::Indexed(n) => Some(format!("{extended};5;{n}")),
+        Color::Rgb(r, g, b) => Some(format!("{extended};2;{r};{g};{b}")),
     };
-    out.extend_from_slice(color.as_bytes());
-    let color = match style.bg {
-        Color::Default => String::new(),
-        Color::Indexed(n @ 0..8) => format!(";{}", 40 + n),
-        Color::Indexed(n @ 8..16) => format!(";{}", 100 + n - 8),
-        Color::Indexed(n) => format!(";48;5;{n}"),
-        Color::Rgb(r, g, b) => format!(";48;2;{r};{g};{b}"),
-    };
-    out.extend_from_slice(color.as_bytes());
-    let color = match style.underline_color {
-        Color::Default => String::new(),
-        Color::Indexed(n) => format!(";58:5:{n}"),
-        Color::Rgb(r, g, b) => format!(";58:2::{r}:{g}:{b}"),
-    };
-    out.extend_from_slice(color.as_bytes());
+    groups.extend(color(style.fg, 30, 90, 38));
+    groups.extend(color(style.bg, 40, 100, 48));
+    groups.extend(match style.underline_color {
+        Color::Default => None,
+        Color::Indexed(n) => Some(format!("58:5:{n}")),
+        Color::Rgb(r, g, b) => Some(format!("58:2::{r}:{g}:{b}")),
+    });
+    let mut params = 0;
+    for group in groups {
+        let count = group.split([';', ':']).count();
+        if params > 0 && params + count > 16 {
+            out.push(b'm');
+            params = 0;
+        }
+        out.extend_from_slice(if params == 0 { b"\x1b[" } else { b";" });
+        out.extend_from_slice(group.as_bytes());
+        params += count;
+    }
     out.push(b'm');
 }
 
@@ -375,6 +395,8 @@ struct Grid {
     keyboard: Vec<u8>,
     /// The main screen, while the alternate screen is shown.
     underneath: Option<Box<Underneath>>,
+    /// What the program calls its terminal, without control characters.
+    title: String,
 }
 
 /// What the main screen keeps of its own while the alternate one is shown;
@@ -867,6 +889,29 @@ impl Grid {
 }
 
 impl Actions for Grid {
+    fn osc(&mut self, data: &[u8], _bell: bool) {
+        self.last = None;
+        let Some(split) = data.iter().position(|&b| b == b';') else { return };
+        let (command, text) = (&data[..split], &data[split + 1..]);
+        if let b"0" | b"2" = command {
+            self.title.clear();
+            for c in String::from_utf8_lossy(text).chars().filter(|c| !c.is_control()) {
+                if self.title.len() + c.len_utf8() > TITLE_MAX {
+                    break;
+                }
+                self.title.push(c);
+            }
+        }
+    }
+
+    fn dcs(&mut self, _header: &Csi, _action: u8, _data: &[u8]) {
+        self.last = None;
+    }
+
+    fn apc(&mut self, _data: &[u8]) {
+        self.last = None;
+    }
+
     fn esc(&mut self, intermediate: Option<u8>, action: u8) {
         self.last = None;
         match (intermediate, action) {
