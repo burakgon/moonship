@@ -488,7 +488,7 @@ fn no_output_in_flight_between_the_processes_is_lost_across_a_handoff() {
     // A watcher that never falls behind, so that nothing pauses the counter
     // and output is on its way from the Keeper to the Core at the Handoff.
     let watched = ms.dir.join("watched");
-    let mut watcher = ms.watch_to(&id, std::fs::File::create(&watched).unwrap());
+    let watcher = ms.watch_to(&id, std::fs::File::create(&watched).unwrap());
     ms.ok(&["write", &id, "\r"]);
     ms.install_update();
     ms.ok(&["handoff"]);

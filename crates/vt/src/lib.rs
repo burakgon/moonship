@@ -42,6 +42,13 @@ impl Screen {
         self.grid.cells.iter().map(|r| text(r)).collect()
     }
 
+    /// Where the next character will appear: the row, and the column the
+    /// cursor is drawn in.
+    pub fn cursor(&self) -> Cursor {
+        let g = &self.grid;
+        Cursor { row: g.row, col: g.col.min(g.cols() - 1) }
+    }
+
     /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
         self.grid.history.iter().map(|r| text(r)).collect()
@@ -67,8 +74,16 @@ impl Screen {
             let mut last = [0; 4];
             out.extend_from_slice(g.cells[g.row][g.cols() - 1].encode_utf8(&mut last).as_bytes());
         }
+        out.extend(self.parser.pending());
         out
     }
+}
+
+/// The cursor's place on the visible rows, counted from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cursor {
+    pub row: usize,
+    pub col: usize,
 }
 
 #[derive(Debug)]

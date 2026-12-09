@@ -54,6 +54,34 @@ impl Default for Parser {
 }
 
 impl Parser {
+    /// Bytes that bring a new parser to this one's state: the character or
+    /// sequence it is in the middle of, in a canonical form. Together with
+    /// a screen's own state they make a snapshot exact at any byte.
+    pub fn pending(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        match self.state {
+            State::Ground => out.extend_from_slice(&self.utf8.bytes[..self.utf8.len]),
+            State::Escape => out.push(0x1b),
+            State::CsiEntry | State::CsiParam => {
+                let csi = &self.csi;
+                out.extend_from_slice(b"\x1b[");
+                out.extend(csi.private);
+                for (i, p) in csi.params.iter().take(csi.len.min(MAX_PARAMS)).enumerate() {
+                    if i > 0 {
+                        out.push(b';');
+                    }
+                    out.extend_from_slice(p.to_string().as_bytes());
+                }
+                if csi.len > MAX_PARAMS {
+                    out.push(b';');
+                }
+            }
+            // A private marker where none may stand.
+            State::CsiIgnore => out.extend_from_slice(b"\x1b[<<"),
+        }
+        out
+    }
+
     pub fn advance(&mut self, byte: u8, actions: &mut impl Actions) {
         // Text is UTF-8: bytes above ASCII are never C1 controls.
         if self.state == State::Ground && (byte >= 0x80 || self.utf8.remaining > 0) {
@@ -135,6 +163,9 @@ impl Parser {
 #[derive(Debug, Default)]
 struct Utf8 {
     code: u32,
+    /// The bytes read so far, kept for a snapshot.
+    bytes: [u8; 3],
+    len: usize,
     /// Continuation bytes still expected.
     remaining: u8,
     /// The range the next continuation byte must fall in.
@@ -165,15 +196,22 @@ impl Utf8 {
                 _ => return Decoded::Invalid,
             };
             let code = u32::from(byte & (0x7f >> (remaining + 1)));
-            *self = Self { code, remaining, lower, upper };
+            *self = Self { code, bytes: [byte, 0, 0], len: 1, remaining, lower, upper };
             return Decoded::Pending;
         }
         if !(self.lower..=self.upper).contains(&byte) {
-            self.remaining = 0;
+            (self.remaining, self.len) = (0, 0);
             return Decoded::Interrupted;
         }
         self.code = self.code << 6 | u32::from(byte & 0x3f);
         self.remaining -= 1;
+        match self.remaining {
+            0 => self.len = 0,
+            _ => {
+                self.bytes[self.len] = byte;
+                self.len += 1;
+            }
+        }
         (self.lower, self.upper) = (0x80, 0xbf);
         match self.remaining {
             0 => Decoded::Char(char::from_u32(self.code).unwrap_or(char::REPLACEMENT_CHARACTER)),

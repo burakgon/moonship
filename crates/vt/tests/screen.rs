@@ -91,3 +91,38 @@ fn malformed_utf8_shows_one_replacement_for_each_maximal_subpart() {
         assert_eq!(screen(20, 1, bytes).rows(), [expected], "{bytes:02X?}");
     }
 }
+
+/// Everything a Screen shows: its rows, its history and its cursor.
+fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
+    (s.rows(), s.history(), s.cursor())
+}
+
+/// Bytes that exercise the engine; each is cut at every point in turn.
+const CORPUS: &[(u16, u16, &[u8])] = &[
+    (12, 3, "héllo ✓ wörld 🌕".as_bytes()),
+    (10, 3, b"ab\x1b[2;3Hcd"),
+    // A control inside a sequence acts at once; the sequence goes on.
+    (10, 3, b"x\x1b[2;\n3Hy"),
+    (5, 2, b"abcdefgh\r\nij"),
+    // An abandoned sequence, and a malformed character.
+    (10, 2, b"a\x1b[3\x18b\xe2\x82c"),
+    // A sequence that went wrong is ignored up to its final byte.
+    (10, 2, b"a\x1b[?1<2Hz"),
+];
+
+#[test]
+fn a_snapshot_taken_between_any_two_bytes_continues_exactly_like_the_original() {
+    for &(cols, rows, bytes) in CORPUS {
+        for split in 0..=bytes.len() {
+            let (before, after) = bytes.split_at(split);
+            let mut original = Screen::new(cols, rows);
+            original.feed(before);
+            let mut rebuilt = Screen::new(cols, rows);
+            rebuilt.feed(&original.snapshot());
+            original.feed(after);
+            rebuilt.feed(after);
+            let input = String::from_utf8_lossy(bytes);
+            assert_eq!(observe(&rebuilt), observe(&original), "{input:?} cut after {split} bytes");
+        }
+    }
+}
