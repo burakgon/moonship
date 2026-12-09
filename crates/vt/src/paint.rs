@@ -1,0 +1,174 @@
+//! Drawing a screen onto another terminal, as `moonship attach` does: only
+//! the rows that changed are written, and the modes that decide how that
+//! terminal encodes keys, pastes and the mouse follow the program's.
+
+use crate::{write_char, write_sgr, Cell, CursorShape, Modes, MouseFormat, MouseTracking, Screen, Style};
+
+/// Remembers what the other terminal shows, so that each frame writes only
+/// what changed.
+#[derive(Debug, Default)]
+pub struct Painter {
+    last: Option<Frame>,
+}
+
+#[derive(Debug)]
+struct Frame {
+    size: (u16, u16),
+    rows: Vec<Vec<Cell>>,
+    modes: Modes,
+}
+
+impl Painter {
+    /// Bytes that bring a terminal showing the last frame, or a fresh one,
+    /// to what `screen` shows now. A frame is drawn whole or not at all on
+    /// terminals that know synchronized output.
+    pub fn paint(&mut self, screen: &Screen) -> Vec<u8> {
+        let (cols, rows) = screen.size();
+        let modes = screen.modes();
+        let mut out = b"\x1b[?2026h\x1b[?25l\x1b[0m".to_vec();
+        let mut style = Style::DEFAULT;
+        let last = self.last.take().filter(|frame| frame.size == (cols, rows));
+        let (old_rows, old_modes) = match last {
+            Some(frame) => (frame.rows, frame.modes),
+            None => {
+                out.extend_from_slice(b"\x1b[H\x1b[2J");
+                (vec![vec![Cell::BLANK; usize::from(cols)]; usize::from(rows)], NEW)
+            }
+        };
+        let mut new_rows = Vec::with_capacity(usize::from(rows));
+        for (i, old) in old_rows.iter().enumerate() {
+            let row = screen.line(i);
+            if row != old.as_slice() {
+                out.extend_from_slice(format!("\x1b[{};1H", i + 1).as_bytes());
+                let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
+                for cell in &row[..end] {
+                    write_char(&mut out, cell, &mut style);
+                }
+                if end < row.len() {
+                    if style != Style::DEFAULT {
+                        write_sgr(&mut out, &Style::DEFAULT);
+                        style = Style::DEFAULT;
+                    }
+                    out.extend_from_slice(b"\x1b[K");
+                }
+            }
+            new_rows.push(row.to_vec());
+        }
+        if style != Style::DEFAULT {
+            out.extend_from_slice(b"\x1b[0m");
+        }
+        write_mode_changes(&mut out, &old_modes, &modes);
+        let cursor = screen.cursor();
+        out.extend_from_slice(format!("\x1b[{};{}H", cursor.row + 1, cursor.col + 1).as_bytes());
+        if modes.cursor_visible {
+            out.extend_from_slice(b"\x1b[?25h");
+        }
+        out.extend_from_slice(b"\x1b[?2026l");
+        self.last = Some(Frame { size: (cols, rows), rows: new_rows, modes });
+        out
+    }
+
+    /// Bytes that put back every mode painting changed on the other
+    /// terminal, for when it is handed back to its own user.
+    pub fn release(&mut self) -> Vec<u8> {
+        let mut out = b"\x1b[0m".to_vec();
+        if let Some(frame) = self.last.take() {
+            write_mode_changes(&mut out, &frame.modes, &NEW);
+        }
+        out.extend_from_slice(b"\x1b[?25h");
+        out
+    }
+}
+
+/// The modes of a terminal no program has touched.
+const NEW: Modes = Modes {
+    origin: false,
+    autowrap: true,
+    insert: false,
+    newline: false,
+    cursor_visible: true,
+    cursor_shape: None,
+    cursor_blink: None,
+    app_cursor_keys: false,
+    app_keypad: false,
+    bracketed_paste: false,
+    focus_events: false,
+    mouse: MouseTracking::None,
+    mouse_format: MouseFormat::Default,
+    alternate_scroll: false,
+    synchronized: false,
+    reverse_video: false,
+    keyboard: 0,
+    alt_screen: false,
+};
+
+/// Writes what changes the other terminal's modes from `old` to `new`, for
+/// the modes that decide how it takes input and how its cursor looks.
+fn write_mode_changes(out: &mut Vec<u8>, old: &Modes, new: &Modes) {
+    let flags = [
+        (old.app_cursor_keys, new.app_cursor_keys, "?1"),
+        (old.bracketed_paste, new.bracketed_paste, "?2004"),
+        (old.focus_events, new.focus_events, "?1004"),
+        (old.alternate_scroll, new.alternate_scroll, "?1007"),
+        (old.reverse_video, new.reverse_video, "?5"),
+    ];
+    for (was, is, mode) in flags {
+        if was != is {
+            out.extend_from_slice(format!("\x1b[{mode}{}", if is { 'h' } else { 'l' }).as_bytes());
+        }
+    }
+    if old.app_keypad != new.app_keypad {
+        out.extend_from_slice(if new.app_keypad { b"\x1b=" } else { b"\x1b>" });
+    }
+    if old.mouse != new.mouse {
+        let mode = |m: MouseTracking| match m {
+            MouseTracking::None => None,
+            MouseTracking::Press => Some(9),
+            MouseTracking::PressRelease => Some(1000),
+            MouseTracking::Drag => Some(1002),
+            MouseTracking::Motion => Some(1003),
+        };
+        if let Some(m) = mode(old.mouse) {
+            out.extend_from_slice(format!("\x1b[?{m}l").as_bytes());
+        }
+        if let Some(m) = mode(new.mouse) {
+            out.extend_from_slice(format!("\x1b[?{m}h").as_bytes());
+        }
+    }
+    if old.mouse_format != new.mouse_format {
+        let mode = |f: MouseFormat| match f {
+            MouseFormat::Default => None,
+            MouseFormat::Utf8 => Some(1005),
+            MouseFormat::Sgr => Some(1006),
+            MouseFormat::Urxvt => Some(1015),
+            MouseFormat::SgrPixels => Some(1016),
+        };
+        if let Some(m) = mode(old.mouse_format) {
+            out.extend_from_slice(format!("\x1b[?{m}l").as_bytes());
+        }
+        if let Some(m) = mode(new.mouse_format) {
+            out.extend_from_slice(format!("\x1b[?{m}h").as_bytes());
+        }
+    }
+    if (old.cursor_shape, old.cursor_blink) != (new.cursor_shape, new.cursor_blink) {
+        match (new.cursor_shape, new.cursor_blink) {
+            (Some(shape), blink) => {
+                let base = match shape {
+                    CursorShape::Block => 1,
+                    CursorShape::Underline => 3,
+                    CursorShape::Bar => 5,
+                };
+                out.extend_from_slice(format!("\x1b[{} q", base + u8::from(blink == Some(false))).as_bytes());
+            }
+            (None, blink) => {
+                out.extend_from_slice(b"\x1b[0 q");
+                if let Some(blink) = blink {
+                    out.extend_from_slice(if blink { b"\x1b[?12h" } else { b"\x1b[?12l" });
+                }
+            }
+        }
+    }
+    if old.keyboard != new.keyboard {
+        out.extend_from_slice(format!("\x1b[={};1u", new.keyboard).as_bytes());
+    }
+}

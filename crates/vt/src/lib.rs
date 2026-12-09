@@ -2,9 +2,11 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod paint;
 mod parser;
 
 pub use cell::{Attrs, Cell, Color, Style, Underline};
+pub use paint::Painter;
 use parser::{Actions, Csi, Parser};
 use std::collections::VecDeque;
 
@@ -278,7 +280,7 @@ fn fit(cells: &mut Vec<Vec<Cell>>, mut history: Option<&mut VecDeque<Vec<Cell>>>
 }
 
 /// Prints one cell, first changing the pen if the cell needs another style.
-fn write_char(out: &mut Vec<u8>, cell: &Cell, style: &mut Style) {
+pub(crate) fn write_char(out: &mut Vec<u8>, cell: &Cell, style: &mut Style) {
     if cell.style != *style {
         write_sgr(out, &cell.style);
         *style = cell.style;
@@ -288,7 +290,7 @@ fn write_char(out: &mut Vec<u8>, cell: &Cell, style: &mut Style) {
 }
 
 /// The SGR sequence that sets the pen to `style` from any pen.
-fn write_sgr(out: &mut Vec<u8>, style: &Style) {
+pub(crate) fn write_sgr(out: &mut Vec<u8>, style: &Style) {
     out.extend_from_slice(b"\x1b[0");
     let attrs = [
         (Attrs::BOLD, "1"),

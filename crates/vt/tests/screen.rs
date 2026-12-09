@@ -640,3 +640,40 @@ fn the_alternate_screen_is_a_blank_screen_without_history_that_leaves_the_main_o
     s.feed(b"\x1b[?1049l");
     assert_eq!((s.rows(), s.history()), (vec!["2".to_owned(), "3".to_owned()], vec!["1".to_owned()]));
 }
+
+/// What a terminal shows and how it takes input: what painting must carry.
+fn visible(s: &Screen) -> impl PartialEq + std::fmt::Debug {
+    let (cols, rows) = s.size();
+    let lines: Vec<Vec<vt::Cell>> = (0..rows as usize).map(|r| s.line(r).to_vec()).collect();
+    let m = s.modes();
+    let input = (m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard);
+    let look = (m.cursor_visible, m.cursor_shape, m.cursor_blink, m.reverse_video);
+    (cols, lines, s.cursor(), input, look)
+}
+
+#[test]
+fn a_painter_brings_a_terminal_showing_its_last_frame_to_the_screen_as_it_is_now() {
+    use vt::Painter;
+    for &(cols, rows, bytes) in CORPUS {
+        for chunk in [1, 3, 7, bytes.len().max(1)] {
+            // A program's screen, painted as it changes onto another terminal.
+            let mut inner = Screen::new(cols, rows);
+            let mut outer = Screen::new(cols, rows);
+            let mut painter = Painter::default();
+            for (i, piece) in bytes.chunks(chunk).enumerate() {
+                inner.feed(piece);
+                outer.feed(&painter.paint(&inner));
+                let input = String::from_utf8_lossy(bytes);
+                assert_eq!(visible(&outer), visible(&inner), "{input:?} in pieces of {chunk}, after piece {i}");
+            }
+            // Letting go puts the other terminal's modes back as they were.
+            outer.feed(&painter.release());
+            let fresh = Screen::new(cols, rows);
+            let modes = |s: &Screen| {
+                let m = s.modes();
+                (m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard, m.cursor_visible, m.cursor_shape, m.cursor_blink, m.reverse_video)
+            };
+            assert_eq!(modes(&outer), modes(&fresh), "{:?}", String::from_utf8_lossy(bytes));
+        }
+    }
+}
