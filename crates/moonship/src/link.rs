@@ -31,6 +31,8 @@ pub enum ToKeeper {
     /// checkpoint that disagree, and the output after `upto` is replayed at
     /// the size it was drawn at.
     Resize { id: u32, cols: u16, rows: u16, upto: u64, screen: Vec<u8> },
+    /// Hang a Terminal up and forget it; collect its program when it exits.
+    Close { id: u32 },
 }
 
 /// A Terminal as the Keeper holds it, sent to every Core that starts.
@@ -82,6 +84,7 @@ impl ToKeeper {
             ToKeeper::Shutdown => w.tag(6),
             ToKeeper::Handoff => w.tag(7),
             ToKeeper::Resize { id, cols, rows, upto, screen } => w.tag(8).u32(*id).u32(size(*cols, *rows)).u64(*upto).bytes(screen),
+            ToKeeper::Close { id } => w.tag(9).u32(*id),
         };
         w.finish()
     }
@@ -104,6 +107,7 @@ impl ToKeeper {
                 let (id, (cols, rows)) = (r.u32()?, unsize(r.u32()?));
                 ToKeeper::Resize { id, cols, rows, upto: r.u64()?, screen: r.bytes()?.to_vec() }
             }
+            9 => ToKeeper::Close { id: r.u32()? },
             _ => return None,
         };
         r.end(m)

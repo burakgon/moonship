@@ -1,7 +1,7 @@
 //! Moonship's end-to-end seam: the `moonship` command, driven the way a person
 //! or an agent drives it, with real processes and real terminals.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2060,37 +2060,46 @@ fn pinned_terminals_stay_at_the_top_of_the_sidebar() {
     assert!(!ms.run(&["pin", "99"]).status.success());
 }
 
-#[test]
-fn a_terminal_an_agent_opens_is_a_pane_of_its_split() {
-    let ms = Moonship::new();
-    let other = ms.open(&["sleep", "60"]);
-    // The Agent opens a Terminal for each line it reads, as an Agent opens
-    // one for a dev server, and prints its id.
+/// Opens an Agent that opens a Terminal, as an Agent opens one for a dev
+/// server, for each line it reads, and prints its id.
+fn open_agent(ms: &Moonship) -> String {
     let bin = env!("CARGO_BIN_EXE_moonship");
     let script = format!(r"printf '\033]7501;state=working:app=test-agent\033\\'; while read x; do '{bin}' open -- sleep 60; done");
     let agent = ms.open(&["sh", "-c", &script]);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while ms.ok(&["status"]).is_empty() {
+    while !ms.ok(&["status"]).starts_with(&format!("{agent}\t")) && !ms.ok(&["status"]).contains(&format!("\n{agent}\t")) {
         assert!(Instant::now() < deadline, "the Agent never reported");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let mut opened = 0;
-    let mut open_helper = || {
-        ms.ok(&["write", &agent, "\r"]);
-        opened += 1;
-        let mut ids = Vec::new();
-        ms.wait_for_screen(&agent, |rows| {
-            ids = rows.iter().map(|row| row.trim()).filter(|row| row.parse::<u32>().is_ok()).map(str::to_owned).collect();
-            ids.len() == opened
-        });
-        ids.pop().unwrap()
+    agent
+}
+
+/// Has an Agent from `open_agent` open a Terminal, and returns its id.
+fn open_helper(ms: &Moonship, agent: &str) -> String {
+    let ids = |rows: &[&str]| -> Vec<String> {
+        rows.iter().map(|row| row.trim()).filter(|row| row.parse::<u32>().is_ok()).map(str::to_owned).collect()
     };
+    let before = ids(&ms.ok(&["read", agent]).lines().collect::<Vec<_>>()).len();
+    ms.ok(&["write", agent, "\r"]);
+    let mut opened = Vec::new();
+    ms.wait_for_screen(agent, |rows| {
+        opened = ids(rows);
+        opened.len() > before
+    });
+    opened.pop().unwrap()
+}
+
+#[test]
+fn a_terminal_an_agent_opens_is_a_pane_of_its_split() {
+    let ms = Moonship::new();
+    let other = ms.open(&["sleep", "60"]);
+    let agent = open_agent(&ms);
     // The first beside the Agent, on its right in a Terminal this wide.
-    let first = open_helper();
+    let first = open_helper(&ms, &agent);
     assert_eq!(ms.ok(&["layout"]), format!("tab {other}\nsplit row({agent}:1,{first}:1)\nhelper {first} {agent}\n"));
     // The next beside the latest, below it in a Terminal this narrow.
     ms.ok(&["resize", &first, "40", "40"]);
-    let second = open_helper();
+    let second = open_helper(&ms, &agent);
     assert_eq!(
         ms.ok(&["layout"]),
         format!("tab {other}\nsplit row({agent}:1,column({first}:1,{second}:1):1)\nhelper {first} {agent}\nhelper {second} {agent}\n")
@@ -2103,6 +2112,81 @@ fn a_terminal_an_agent_opens_is_a_pane_of_its_split() {
         let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
         assert!(ms.ok(&["layout"]).replace(&helpers, "").ends_with(&format!("tab {id}\n")), "opened from {opener}");
     }
+}
+
+/// Waits until no process has this pid, not even one exited and not yet
+/// collected: its parent has collected it.
+fn wait_until_collected(pid: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+        if !out.status.success() {
+            return;
+        }
+        let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        assert!(Instant::now() < deadline, "process {pid} is still there, {stat}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_closed_terminal_leaves_at_once_and_its_program_is_hung_up() {
+    let ms = Moonship::new();
+    let dir = ms.dir.join("closed");
+    std::fs::create_dir_all(&dir).unwrap();
+    // A program that takes its time to leave once hung up.
+    let program = |name: &str, linger: &str| {
+        let d = dir.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        let d = d.display();
+        format!("echo $$ > '{d}/pid'; trap 'sleep {linger}; echo > \"{d}/hung-up\"; exit 3' HUP; echo ready; while :; do sleep 0.05; done")
+    };
+    let a = ms.open(&["sleep", "60"]);
+    let b = ms.open(&["sh", "-c", &program("b", "0.2")]);
+    let c = ms.open(&["sleep", "60"]);
+    ms.ok(&["join", &c, &b, "right"]);
+    ms.wait_for_screen(&b, |rows| rows.contains(&"ready"));
+    let mut watcher = ms.watch(&b);
+    ms.ok(&["close", &b]);
+    // Gone at once, though its program is still on its way out.
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {c}\n"));
+    assert!(!ms.run(&["read", &b]).status.success());
+    assert!(!ms.run(&["close", &b]).status.success());
+    // Whoever watched it hears that it is over.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while watcher.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the watch never ended");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(watcher.wait().unwrap().success());
+    let pid = |name: &str| std::fs::read_to_string(dir.join(name).join("pid")).unwrap().trim().to_owned();
+    wait_until_collected(&pid("b"));
+    assert!(dir.join("b/hung-up").exists());
+    // One still on its way out when the Keeper hands off is collected too.
+    let d = ms.open(&["sh", "-c", &program("d", "1")]);
+    ms.wait_for_screen(&d, |rows| rows.contains(&"ready"));
+    ms.ok(&["close", &d]);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert!(!dir.join("d/hung-up").exists(), "it left before the Handoff");
+    wait_until_collected(&pid("d"));
+    assert!(dir.join("d/hung-up").exists());
+}
+
+#[test]
+fn closing_an_agent_closes_its_helpers_only_when_asked() {
+    let ms = Moonship::new();
+    let agent = open_agent(&ms);
+    let [first, second] = [open_helper(&ms, &agent), open_helper(&ms, &agent)];
+    // Kept, the Helpers stay where they are, Helpers of nothing.
+    ms.ok(&["close", &agent]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({first}:1,{second}:1)\n"));
+    let agent = open_agent(&ms);
+    let third = open_helper(&ms, &agent);
+    assert_eq!(ms.ok(&["layout"]).lines().last().unwrap(), format!("helper {third} {agent}"));
+    ms.ok(&["close", &agent, "--helpers"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({first}:1,{second}:1)\n"));
+    assert!(!ms.run(&["read", &third]).status.success());
 }
 
 #[test]
@@ -2119,4 +2203,54 @@ fn a_split_keeps_every_share_when_a_pane_leaves_it() {
     // its width, E and A a quarter each, B another, C and F an eighth.
     ms.ok(&["tab", &d]);
     assert_eq!(ms.ok(&["layout"]), format!("split row({e}:2,{a}:2,{b}:2,{c}:1,{f}:1)\ntab {d}\n"));
+}
+
+#[test]
+fn a_keeper_reads_the_state_every_earlier_version_hands_down() {
+    let ms = Moonship::new();
+    let check = |body: Vec<u8>| -> bool {
+        let state = [(body.len() as u32).to_le_bytes().to_vec(), body].concat();
+        let mut child =
+            ms.command(&["keeper", "--check-handoff"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(&state).unwrap();
+        child.wait().unwrap().success()
+    };
+    let n = |v: u32| v.to_le_bytes().to_vec();
+    // No Core; one Terminal, its program exited, nothing in its buffers.
+    let terminal = [n(1), n(123), n(7), n(80 << 16 | 24), n(1), n(0), n(0), 0u64.to_le_bytes().to_vec(), n(0), n(0)].concat();
+    let head = |version: u32| [b"K".to_vec(), n(version), n(5), n(3), n(4), n(0), n(0), n(0), n(1), terminal.clone()].concat();
+    // Version 2 adds the closed Terminals' programs still to collect, and
+    // the layout.
+    let since_2 = [n(1), n(456), n(2), n(3), b"abc".to_vec()].concat();
+    assert!(check(head(1)));
+    assert!(check([head(2), since_2.clone()].concat()));
+    assert!(!check(head(2)));
+    assert!(!check([head(1), since_2.clone()].concat()));
+    assert!(!check([head(3), since_2.clone()].concat()));
+    assert!(!check([head(2), since_2, vec![0]].concat()));
+}
+
+#[test]
+fn closing_hangs_up_the_whole_program_even_a_stopped_one() {
+    let ms = Moonship::new();
+    let dir = ms.dir.join("hangup");
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.display();
+    // A shell that lingers after the hangup, with a child of its group that
+    // only a hangup of the whole group reaches meanwhile.
+    let shell = ms.open(&["sh", "-c", &format!("trap : HUP; sleep 60 & echo $! > '{d}/child'; echo ready; wait; sleep 10")]);
+    // A program that saves its work when hung up, stopped as a job is with
+    // Ctrl-Z when its Terminal closes: it must be let go on to save it.
+    let saver = format!("trap 'echo > \"{d}/saved\"; exit 3' HUP; echo $$ > '{d}/stopped'; echo ready; while :; do sleep 0.05; done");
+    let stopped = ms.open(&["sh", "-c", &saver]);
+    for id in [&shell, &stopped] {
+        ms.wait_for_screen(id, |rows| rows.contains(&"ready"));
+    }
+    let pid = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap().trim().to_owned();
+    assert!(Command::new("kill").args(["-STOP", &pid("stopped")]).status().unwrap().success());
+    ms.ok(&["close", &shell]);
+    ms.ok(&["close", &stopped]);
+    wait_until_collected(&pid("child"));
+    wait_until_collected(&pid("stopped"));
+    assert!(dir.join("saved").exists());
 }

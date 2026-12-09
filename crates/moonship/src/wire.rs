@@ -48,6 +48,9 @@ pub enum Request {
     /// Move the Tab or the Split Terminal `id` is in to position `at`.
     Move { id: u32, at: u32 },
     Pin { id: u32, pinned: bool },
+    /// Close Terminal `id`, hanging its program up, and with `helpers`
+    /// the Terminals it opened too.
+    Close { id: u32, helpers: bool },
 }
 
 #[derive(Debug, PartialEq)]
@@ -111,6 +114,7 @@ impl Request {
             Request::Tab { id, at } => w.tag(14).u32(*id).u32(*at),
             Request::Move { id, at } => w.tag(15).u32(*id).u32(*at),
             Request::Pin { id, pinned } => w.tag(16).u32(*id).u32(u32::from(*pinned)),
+            Request::Close { id, helpers } => w.tag(17).u32(*id).u32(u32::from(*helpers)),
         };
         w.finish()
     }
@@ -138,6 +142,7 @@ impl Request {
             14 => Request::Tab { id: r.u32()?, at: r.u32()? },
             15 => Request::Move { id: r.u32()?, at: r.u32()? },
             16 => Request::Pin { id: r.u32()?, pinned: r.u32()? != 0 },
+            17 => Request::Close { id: r.u32()?, helpers: r.u32()? != 0 },
             _ => return None,
         };
         r.end(request)

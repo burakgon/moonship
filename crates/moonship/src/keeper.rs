@@ -109,6 +109,9 @@ struct Keeper {
     /// Cores that died soon after starting, one after another.
     quick_deaths: u32,
     stopping: bool,
+    /// The layout the Core keeps here, so that it outlives the Core's
+    /// crashes: bytes the Keeper never reads.
+    layout: Vec<u8>,
 }
 
 impl Keeper {
@@ -143,6 +146,7 @@ impl Keeper {
             throttled: false,
             quick_deaths: 0,
             stopping: false,
+            layout: Vec::new(),
         };
         keeper.start_core();
         Ok(Some(keeper))
@@ -408,6 +412,7 @@ impl Keeper {
                     }
                 }
             }
+            ToKeeper::Close { id } => self.close(id),
             ToKeeper::Pause { id } => self.set_paused(id, true),
             ToKeeper::Resume { id } => self.set_paused(id, false),
             ToKeeper::Shutdown => self.stopping = true,
@@ -451,6 +456,12 @@ impl Keeper {
             w.u32(t.exit_status.unwrap_or(0) as u32);
             w.bytes(&t.checkpoint).u64(t.upto).bytes(&t.since).bytes(&t.input);
         }
+        let closed: Vec<(&Pid, &u32)> = self.by_pid.iter().filter(|(_, id)| !self.terminals.contains_key(id)).collect();
+        w.u32(closed.len() as u32);
+        for (&pid, &id) in closed {
+            w.u32(pid as u32).u32(id);
+        }
+        w.bytes(&self.layout);
         w.finish()
     }
 
@@ -479,7 +490,9 @@ impl Keeper {
             throttled: state.throttled,
             quick_deaths: state.quick_deaths,
             stopping: false,
+            layout: state.layout,
         };
+        keeper.by_pid.extend(state.closed);
         for t in state.terminals {
             keeper.sources.insert(t.master, Source::Terminal(t.id));
             if t.exit_status.is_none() {
@@ -663,11 +676,24 @@ impl Keeper {
         if self.core.as_ref().is_some_and(|c| c.pid == pid) {
             return self.core_died();
         }
-        if let Some(id) = self.by_pid.remove(&pid) {
-            if let Some(t) = self.terminals.get_mut(&id) {
-                t.exit_status = Some(status);
-            }
+        // A closed Terminal's program is collected and forgotten.
+        if let Some(id) = self.by_pid.remove(&pid)
+            && let Some(t) = self.terminals.get_mut(&id)
+        {
+            t.exit_status = Some(status);
             self.send_core(&ToCore::Exited { id, status });
+        }
+    }
+
+    /// Hangs a Terminal up, as closing its window would, and forgets it. Its
+    /// program may outlive the hangup: it stays watched, and is collected
+    /// whenever it exits.
+    fn close(&mut self, id: u32) {
+        let Some(t) = self.terminals.remove(&id) else { return };
+        self.sources.remove(&t.master.as_raw_fd());
+        if t.exit_status.is_none() {
+            let _ = sys::signal_group(t.pid, sys::SIGHUP);
+            let _ = sys::signal_group(t.pid, sys::SIGCONT);
         }
     }
 
@@ -682,8 +708,9 @@ impl Keeper {
     }
 }
 
-/// Bumped whenever the Keeper's encoding changes; see `handoff`.
-const STATE_VERSION: u32 = 1;
+/// Bumped whenever the Keeper's encoding changes; see `handoff`. A version
+/// reads every encoding the version before it wrote.
+const STATE_VERSION: u32 = 2;
 const STATE_TAG: u8 = b'K';
 
 /// What a Keeper hands to its next version, as read back.
@@ -695,6 +722,11 @@ struct State {
     throttled: bool,
     core: Option<LinkState>,
     terminals: Vec<TerminalState>,
+    /// The programs of closed Terminals, still to be collected, with the
+    /// Terminals they were in. Since version 2.
+    closed: Vec<(Pid, u32)>,
+    /// The layout the Core keeps here. Since version 2.
+    layout: Vec<u8>,
 }
 
 struct LinkState {
@@ -727,19 +759,19 @@ impl State {
         if r.u8() != Some(STATE_TAG) {
             return Err("this is not a Keeper's handoff state".into());
         }
-        match r.u32() {
-            Some(STATE_VERSION) => {}
+        let version = match r.u32() {
+            Some(v @ 1..=STATE_VERSION) => v,
             Some(v) => {
                 return Err(format!(
-                    "Keeper handoff state version {v} is not supported (this version reads {STATE_VERSION})"
+                    "Keeper handoff state version {v} is not supported (this version reads 1 to {STATE_VERSION})"
                 ));
             }
             None => return Err("the Keeper's handoff state is truncated".into()),
-        }
-        Self::fields(&mut r).and_then(|state| r.end(state)).ok_or_else(|| "the Keeper's handoff state is malformed".into())
+        };
+        Self::fields(&mut r, version).and_then(|state| r.end(state)).ok_or_else(|| "the Keeper's handoff state is malformed".into())
     }
 
-    fn fields(r: &mut Reader) -> Option<Self> {
+    fn fields(r: &mut Reader, version: u32) -> Option<Self> {
         let (next_id, lock, listener) = (r.u32()?, r.u32()? as RawFd, r.u32()? as RawFd);
         let (quick_deaths, throttled) = (r.u32()?, r.u32()? != 0);
         let core = match r.u32()? {
@@ -771,6 +803,13 @@ impl State {
                 input,
             });
         }
-        Some(State { next_id, lock, listener, quick_deaths, throttled, core, terminals })
+        let (mut closed, mut layout) = (Vec::new(), Vec::new());
+        if version >= 2 {
+            for _ in 0..r.u32()? {
+                closed.push((r.u32()? as Pid, r.u32()?));
+            }
+            layout = r.bytes()?.to_vec();
+        }
+        Some(State { next_id, lock, listener, quick_deaths, throttled, core, terminals, closed, layout })
     }
 }

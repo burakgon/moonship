@@ -318,6 +318,14 @@ impl Core {
             Request::Tab { id, at } => self.change_layout(|layout| layout.tab(id, (at > 0).then_some(at as usize))),
             Request::Move { id, at } => self.change_layout(|layout| layout.move_to(id, at as usize)),
             Request::Pin { id, pinned } => self.change_layout(|layout| layout.pin(id, pinned)),
+            Request::Close { id, .. } if !self.terminals.contains_key(&id) => Reply::Failed { reason: format!("no terminal {id}") },
+            Request::Close { id, helpers } => {
+                let helpers = if helpers { self.layout.helpers_of(id) } else { Vec::new() };
+                for id in std::iter::once(id).chain(helpers) {
+                    self.close(id);
+                }
+                Reply::Done
+            }
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
                 ids.sort_unstable();
@@ -588,6 +596,18 @@ impl Core {
         if let Some(checkpoint) = checkpoint {
             self.send_keeper(&checkpoint);
         }
+    }
+
+    /// Closes a Terminal: it leaves at once, whoever watched it or waited
+    /// for its program hears that it is over, and the Keeper hangs it up.
+    fn close(&mut self, id: u32) {
+        self.output_ended(id);
+        let Some(t) = self.terminals.remove(&id) else { return };
+        for fd in t.waiters {
+            self.send(fd, &Reply::Failed { reason: format!("terminal {id} was closed") });
+        }
+        self.layout.remove(id);
+        self.send_keeper(&ToKeeper::Close { id });
     }
 
     /// The Terminal will never carry output again: tell its watchers.
