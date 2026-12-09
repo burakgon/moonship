@@ -1061,15 +1061,20 @@ fn a_full_history_of_colorful_rows_survives_a_crash_a_handoff_and_an_attach() {
         assert!(Instant::now() < deadline, "never printed everything");
         std::thread::sleep(Duration::from_millis(100));
     }
+    // Some twenty bytes a cell: the history keeps the rows that fit in its
+    // bytes, far fewer than ten thousand, and every one of them.
+    let history = ms.ok(&["read", &id, "--all"]);
+    let kept = history.lines().count();
+    assert!((1_000..10_000).contains(&kept), "the history kept {kept} rows");
     let crashed = ms.core_pid();
     assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
     ms.wait_for_screen(&id, |rows| rows.contains(&"all printed"));
     assert_ne!(ms.core_pid(), crashed);
+    assert!(ms.ok(&["read", &id, "--all"]) == history, "the history rebuilt after a crash is not the same");
     ms.install_update();
     ms.ok(&["handoff"]);
     ms.wait_for_screen(&id, |rows| rows.contains(&"all printed"));
-    let history = ms.ok(&["read", &id, "--all"]);
-    assert!(history.lines().count() > 10_000, "history kept {} rows", history.lines().count());
+    assert!(ms.ok(&["read", &id, "--all"]) == history, "the history after a Handoff is not the same");
     // A viewer is sent the screen but not its history.
     let started = Instant::now();
     let screen = read_screen(&mut attach(&ms, &id));
@@ -4529,10 +4534,10 @@ fn a_core_that_dies_sending_a_large_screen_leaves_none_of_it_behind() {
 }
 
 #[test]
-fn the_whole_history_reads_however_many_bytes_its_text_takes() {
+fn the_history_keeps_as_many_rows_as_fit_in_its_bytes() {
     let ms = Moonship::new();
     // Rows of 1024 box-drawing characters, three bytes each: some twenty
-    // megabytes of text.
+    // megabytes of text, read whole.
     let rows = ms.dir.join("rows");
     std::fs::write(&rows, ("─".repeat(1024) + "\r\n").repeat(6000)).unwrap();
     let id = ms.open(&["sh", "-c", r#"read go; cat "$1"; echo printed; exec sleep 60"#, "sh", rows.to_str().unwrap()]);
@@ -4540,7 +4545,8 @@ fn the_whole_history_reads_however_many_bytes_its_text_takes() {
     ms.ok(&["write", &id, "go\r"]);
     wait_for_line(&ms, &id, "printed", 60);
     let history = ms.ok(&["read", &id, "--all"]);
-    assert_eq!(history.lines().filter(|row| *row == "─".repeat(1024)).count(), 6000);
+    // The history's, then the screen's above "printed" and the cursor's.
+    assert_eq!(history.lines().filter(|row| *row == "─".repeat(1024)).count(), vt::HISTORY_BYTES / 3072 + 38);
 }
 
 #[test]
@@ -5901,4 +5907,21 @@ fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told
         app.describe_until(|d| d.find("hook", "card").is_none());
         assert_eq!(std::fs::read_to_string(ms.dir.join("state/claude-hook")).unwrap(), "yes\n", "{how}");
     }
+}
+
+#[test]
+fn a_full_history_costs_the_core_little_memory() {
+    let ms = Moonship::new();
+    let line = "x".repeat(200);
+    let script = format!("until [ \"$(stty size)\" = '50 200' ]; do sleep 0.01; done; yes {line} | head -n 12000; echo done");
+    let id = ms.open(&["sh", "-c", &script]);
+    ms.ok(&["resize", &id, "200", "50"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"done"));
+    let all = ms.ok(&["read", &id, "--all"]);
+    // The screen's 50 rows end with "done" and the cursor's.
+    assert_eq!(all.lines().filter(|row| *row == line).count(), 10_000 + 48, "a full history and the screen's rows");
+    // Ten thousand rows of 200 cells: 2 MB of text, which as cells took 40.
+    let ps = Command::new("ps").args(["-o", "rss=", "-p", ms.core_pid().trim()]).output().unwrap();
+    let kb: u64 = String::from_utf8(ps.stdout).unwrap().trim().parse().unwrap();
+    assert!(kb < 16 << 10, "the Core takes {kb} KB");
 }

@@ -128,6 +128,8 @@ unsafe extern "C" {
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
     fn getuid() -> u32;
+    fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
+    fn munmap(addr: *mut c_void, len: usize) -> c_int;
     /// CommonCrypto's, in libSystem.
     fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
 }
@@ -219,6 +221,82 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     // SAFETY: `data` holds `len` bytes, and the digest takes its 32.
     unsafe { CC_SHA256(data.as_ptr().cast(), len, digest.as_mut_ptr()) };
     digest
+}
+
+/// The process's memory: a block of at least [`BIG`] bytes comes straight
+/// from the kernel and goes straight back when freed, the rest from malloc.
+/// macOS's malloc keeps the blocks freed, and the pages under them as the
+/// process's memory, as much as was ever in use at once: measured on macOS
+/// 27.2, two blocks of 2 MB freed together left 4 MB behind for good. A
+/// checkpoint of a long history, written and sent, would leave as much.
+pub struct Memory;
+
+/// The size from which a block comes from the kernel: far more than a
+/// round of output, as much as a long history's snapshot.
+pub const BIG: usize = 1 << 20;
+
+/// What the kernel's pages are aligned to, at the least.
+const PAGE: usize = 4096;
+
+const PROT_READ: c_int = 0x01;
+const PROT_WRITE: c_int = 0x02;
+const MAP_PRIVATE: c_int = 0x0002;
+const MAP_ANON: c_int = 0x1000;
+
+fn big(layout: std::alloc::Layout) -> bool {
+    layout.size() >= BIG && layout.align() <= PAGE
+}
+
+// SAFETY: every block is either malloc's or the kernel's, as its layout
+// says, and freed by the same; the kernel's pages are aligned to more than
+// any layout that goes to it asks.
+unsafe impl std::alloc::GlobalAlloc for Memory {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        if !big(layout) {
+            // SAFETY: the caller's layout, as given.
+            return unsafe { std::alloc::System.alloc(layout) };
+        }
+        // SAFETY: new private pages, at no address asked for.
+        let block = unsafe { mmap(ptr::null_mut(), layout.size(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) };
+        if block as usize == usize::MAX { ptr::null_mut() } else { block.cast() }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        if !big(layout) {
+            // SAFETY: the caller's layout, as given.
+            return unsafe { std::alloc::System.alloc_zeroed(layout) };
+        }
+        // SAFETY: as `alloc`; new pages are zeroed.
+        unsafe { self.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, block: *mut u8, layout: std::alloc::Layout) {
+        if !big(layout) {
+            // SAFETY: malloc's block, with the layout it was given.
+            return unsafe { std::alloc::System.dealloc(block, layout) };
+        }
+        // SAFETY: the kernel's pages, as many as were mapped.
+        unsafe { munmap(block.cast(), layout.size()) };
+    }
+
+    unsafe fn realloc(&self, block: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+        // SAFETY: the caller's alignment, which `layout` already passed.
+        let new = unsafe { std::alloc::Layout::from_size_align_unchecked(size, layout.align()) };
+        if !big(layout) && !big(new) {
+            // SAFETY: malloc's block, with the layout it was given.
+            return unsafe { std::alloc::System.realloc(block, layout, size) };
+        }
+        // SAFETY: a new block, the old one's bytes copied as far as both
+        // hold them, then the old one freed as it was made.
+        unsafe {
+            let moved = self.alloc(new);
+            if !moved.is_null() {
+                ptr::copy_nonoverlapping(block, moved, layout.size().min(size));
+                self.dealloc(block, layout);
+            }
+            moved
+        }
+    }
 }
 
 /// The user this process runs as.

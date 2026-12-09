@@ -37,16 +37,61 @@ say the word and it changes.
   time through the parser; a snapshot (each checkpoint, and what a viewer
   is first sent) writes such text as its bytes; a row scrolled out of a
   full history comes back as the blank row at the bottom, so scrolling
-  allocates nothing; and the Keeper stops reading once it has read what
-  the kqueue said was there, rather than reading until the PTY has
-  nothing. The Core and the Keeper now each wait for the PTY about half
-  the time. Proven by a randomized test that the screen is the same
+  allocates nothing. The Keeper also stops reading once it has read what
+  the kqueue said was there, saving the read that would find nothing:
+  what that is worth is lost in the noise of these measurements. The Core
+  and the Keeper now each wait for the PTY about half the time. Proven by a randomized test that the screen is the same
   however its output is split (it found the one case the first version
   missed: a cluster filled to the brim by repeating a Prepend character
   holds on to the ASCII character after it), and against 22 deliberately
   broken builds, all caught but one that could never matter (it read a
   control character in a cell as text; no cell holds one). The Keeper's
   change only saves a read, so no test can tell it from the old one.
+- **The history keeps at most 10,000 rows, in at most 8 MiB.** A row
+  enters it as the bytes that draw it, from the default pen back to it:
+  its text and SGR, as a snapshot writes it. Ten thousand rows of 200
+  columns of plain text take 2 MB, where their cells took 40 MB, so the
+  bound in bytes only binds output styled at nearly every cell: rows of
+  200 cells each in its own color keep some 2,000 rows, and Ghostty keeps
+  10 MB of its own pages by default. 8 MiB is half of the most output a
+  Terminal goes without a checkpoint (16 MiB), so a checkpoint, which
+  holds the whole history, still never costs more than reading the
+  output did, whatever the screen holds too. A snapshot copies the rows as
+  they are, and the engine reads one back, as a taller screen takes it
+  back or a narrower one cuts it, by printing its bytes on a screen of one
+  row: the way it is read in every snapshot already. The rows are one ring
+  of bytes that grows an eighth at a time, so a full history takes no new
+  memory as rows come and go and at most an eighth more than its rows.
+  Measured with a Terminal of 200 columns that printed 12,000 rows: the
+  Core took 52 MB and now takes 7.3 MB, of which 1.7 MB is the Core
+  itself; output goes through a little faster, 170 MB/s. Proven by a
+  randomized test that every row the history keeps, as it enters, as the
+  screen gets narrower, wider, taller and shorter, is the row the screen
+  showed, cell for cell (independent of how rows are kept: it passed
+  before the change), and against 30 deliberately broken builds. Five
+  survived at first. One only because the test's rows were 64 cells
+  wide, so that the clusters were numbered anew at the end of a row;
+  rows of 50 catch it. Two changed code that could never matter, now
+  gone. One changes how far the ring grows at a time, which only the
+  memory measured shows. The last leaves out the blank put where a
+  cluster too long for its cell waits for its number as its row comes
+  back, which with today's limits only keeps a few clusters a moment
+  longer; the blank stays, so that no row ever holds the numbers of
+  another screen's clusters.
+- **Blocks of a megabyte or more come from the kernel and go back to
+  it.** macOS 27's malloc keeps every block freed, and the pages under it
+  as the process's memory, as much as was ever in use at once:
+  measured, two blocks of 2 MB freed together left 4 MB for good, and
+  `malloc_zone_pressure_relief` gives back nothing. Each checkpoint
+  writes the whole history a few times over, so the Core kept some 12 MB
+  it no longer used. Moonship's allocator maps a block of 1 MiB or more
+  from the kernel and unmaps it when freed; smaller blocks, every round
+  of output among them, are malloc's. The Core with a full history of
+  200 columns went from 19 MB to 7.3 MB, the Keeper from 14 MB to 9 MB.
+  Proven by the test that measures the Core with a full history, against
+  4 deliberately broken builds. The one that survived sends the kernel a
+  block aligned to more than a page, which no allocation of Moonship's
+  asks for; the check keeps the allocator right for one that would.
 
 ## Viewers
 

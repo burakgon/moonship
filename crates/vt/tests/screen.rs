@@ -103,7 +103,7 @@ fn texts(s: &Screen, cells: &[vt::Cell]) -> Vec<(String, vt::Style, usize)> {
 fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
     let lines: Vec<_> = (0..rows as usize).map(|r| texts(s, s.line(r))).collect();
-    let history: Vec<_> = (0..s.history_len()).map(|i| texts(s, &s.history_line(i))).collect();
+    let history: Vec<_> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
     (cols, lines, history, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec())
 }
 
@@ -957,7 +957,7 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
         }
     }
     let history = |s: &Screen| match kept {
-        Kept::Everything => (0..s.history_len()).map(|i| texts(s, &s.history_line(i))).collect::<Vec<_>>(),
+        Kept::Everything => (0..s.history_len()).map(|i| s.history_line(i)).collect::<Vec<_>>(),
         Kept::AllButHistory => Vec::new(),
     };
     let checks = [
@@ -987,18 +987,18 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
 /// text in every cell that is not a second half.
 fn whole(s: &Screen) -> Result<(), String> {
     let (_, rows) = s.size();
-    let lines = (0..usize::from(rows)).map(|r| s.line(r).to_vec()).chain((0..s.history_len()).map(|i| s.history_line(i)));
+    let lines = (0..usize::from(rows)).map(|r| texts(s, s.line(r))).chain((0..s.history_len()).map(|i| s.history_line(i)));
     for (row, line) in lines.enumerate() {
-        for (col, cell) in line.iter().enumerate() {
-            let next = line.get(col + 1).map(vt::Cell::width);
-            let before = col.checked_sub(1).map(|c| line[c].width());
-            let broken = match cell.width() {
+        for (col, (text, _, width)) in line.iter().enumerate() {
+            let next = line.get(col + 1).map(|cell| cell.2);
+            let before = col.checked_sub(1).map(|c| line[c].2);
+            let broken = match width {
                 2 => next != Some(0),
                 0 => before != Some(2),
                 _ => false,
             };
-            if broken || (cell.width() > 0) == s.text(cell).is_empty() {
-                return Err(format!("row {row} column {col} is broken: {:?}", texts(s, &line)));
+            if broken || (*width > 0) == text.is_empty() {
+                return Err(format!("row {row} column {col} is broken: {line:?}"));
             }
         }
     }
@@ -1578,7 +1578,7 @@ fn a_viewport_shows_the_rows_from_any_row_of_the_history_on() {
     assert_eq!(view(&s, 0).rows(), ["1", "2", "3"]);
     assert_eq!(view(&s, 1).rows(), ["2", "3", "4"]);
     assert_eq!(view(&s, 2).rows(), ["3", "4", "5"]);
-    assert_eq!(view(&s, 0).line(0)[0].style, s.history_line(0)[0].style, "with its styles");
+    assert_eq!(view(&s, 0).line(0)[0].style, s.history_line(0)[0].1, "with its styles");
     assert!(!view(&s, 0).modes().cursor_visible, "without the cursor");
     // Rows the history no longer keeps are blank, and so are rows past the
     // screen's.
@@ -1605,6 +1605,146 @@ fn a_screen_rebuilt_from_a_snapshot_numbers_its_history_as_the_original_did() {
     // And it goes on counting from there.
     rebuilt.feed(b"x\r\n");
     assert_eq!(rebuilt.history_total(), 9);
+}
+
+#[test]
+fn the_history_keeps_its_rows_in_at_most_so_many_bytes() {
+    let mut s = Screen::new(5, 2);
+    s.set_history_bytes(8);
+    // A row takes the bytes that draw it: here, its text alone. "111",
+    // "22" and "3" fit in 6 bytes; with "4444" the oldest must go.
+    s.feed(b"111\r\n22\r\n3\r\n4444\r\n5\r\n6");
+    assert_eq!(s.history(), ["22", "3", "4444"]);
+    // A row larger than that alone, its color and all, is not kept, and
+    // neither is any other; every row is counted all the same.
+    s.feed(b"\r\n\x1b[31m77777\x1b[0m\r\n8\r\n");
+    assert_eq!((s.history(), s.history_total()), (Vec::<String>::new(), 7));
+    s.feed(b"9\r\nx\r\n");
+    assert_eq!(s.history(), ["8", "9"]);
+    // A smaller bound forgets the oldest at once.
+    s.set_history_bytes(1);
+    assert_eq!(s.history(), ["9"]);
+}
+
+#[test]
+fn a_rebuilt_screen_that_keeps_fewer_rows_numbers_them_as_the_original_did() {
+    let mut original = Screen::new(5, 2);
+    for n in 1..=9 {
+        original.feed(format!("{n}\r\n").as_bytes());
+    }
+    assert_eq!((original.history_start(), original.history_total()), (0, 8));
+    // Rows 1 to 8 come in the snapshot; the rebuilt screen keeps three.
+    let mut rebuilt = Screen::new(5, 2);
+    rebuilt.set_history_bytes(3);
+    rebuilt.feed(&original.snapshot());
+    rebuilt.number_history_from(original.history_start());
+    assert_eq!((rebuilt.history(), rebuilt.history_start(), rebuilt.history_total()), (vec!["6".to_owned(), "7".to_owned(), "8".to_owned()], 5, 8));
+    assert_eq!(rebuilt.viewport(5), original.viewport(5));
+}
+
+#[test]
+fn rows_a_taller_screen_takes_back_keep_their_long_clusters_however_many_there_are() {
+    // A cluster too long for its cell is kept aside by a number; once there
+    // are thousands, the numbers are given anew. Rows that come back from
+    // the history take theirs on the way, four thousand here: the numbers
+    // are given anew partway through a row of 50.
+    let cluster = |i: u32| {
+        let base = char::from(b'a' + (i % 26) as u8);
+        [base, char::from_u32(0x300 + i / 26 % 112).unwrap(), char::from_u32(0x316 + i / 2912).unwrap()].iter().collect::<String>()
+    };
+    let rows: Vec<String> = (0..100).map(|row| (0..50).map(|col| cluster(row * 50 + col)).collect()).collect();
+    let mut s = Screen::new(50, 2);
+    s.feed(rows.join("\r\n").as_bytes());
+    assert_eq!(s.history_len(), 98);
+    s.resize(50, 100);
+    assert_eq!(s.rows(), rows);
+}
+
+/// What a row shows: each cell's text, style and width.
+type Shown = Vec<(String, vt::Style, usize)>;
+
+/// What a blank cell shows: a screen adds them on growing wider, and puts
+/// one where it cuts a wide character in half.
+fn blank() -> (String, vt::Style, usize) {
+    (" ".to_owned(), vt::Style::DEFAULT, 1)
+}
+
+#[test]
+fn the_history_keeps_every_row_exactly_as_the_screen_showed_it() {
+    let (seed, cases) = search(7502, 3000);
+    let mut random = Random(seed);
+    for case in 0..cases {
+        let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(5) as u16);
+        let kept = 1 + random.below(8);
+        let mut s = Screen::new(cols, rows);
+        s.set_history_rows(kept);
+        let mut fed = Vec::new();
+        for step in 0..1 + random.below(6) {
+            // Anything; then the main screen, the whole of it scrolling.
+            let mut bytes = Vec::new();
+            for _ in 0..random.below(30) {
+                text_or_token(&mut random, &mut bytes);
+            }
+            bytes.extend_from_slice(b"\x18\x1b[?1049l\x1b[r");
+            s.feed(&bytes);
+            fed.extend_from_slice(&bytes);
+            let (cols, rows) = (usize::from(s.size().0), usize::from(s.size().1));
+            let shown: Vec<Shown> = (0..rows).map(|r| texts(&s, s.line(r))).collect();
+            let history: Vec<Shown> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
+            let newest = |rows: Vec<Shown>| rows[rows.len().saturating_sub(kept)..].to_vec();
+            let (what, expected, screen) = match random.below(5) {
+                0 => {
+                    // Each row scrolled off enters it as shown.
+                    s.feed(format!("\x1b[{rows}S").as_bytes());
+                    ("scrolled off", newest([&history[..], &shown[..]].concat()), None)
+                }
+                1 => {
+                    let narrower = 1 + random.below(cols);
+                    s.resize(narrower as u16, rows as u16);
+                    let cut = |row: &Shown| {
+                        let mut row = row[..narrower].to_vec();
+                        if row[narrower - 1].2 == 2 {
+                            row[narrower - 1] = blank();
+                        }
+                        row
+                    };
+                    ("narrower", history.iter().map(cut).collect(), None)
+                }
+                2 => {
+                    let wider = cols + 1 + random.below(5);
+                    s.resize(wider as u16, rows as u16);
+                    let pad = |row: &Shown| [&row[..], &vec![blank(); wider - cols][..]].concat();
+                    ("wider", history.iter().map(pad).collect(), None)
+                }
+                3 => {
+                    // The newest rows come back above the screen as they were.
+                    let more = 1 + random.below(4);
+                    s.resize(cols as u16, (rows + more) as u16);
+                    let back = more.min(history.len());
+                    let (left, came) = history.split_at(history.len() - back);
+                    let screen = [came, &shown[..], &vec![vec![blank(); cols]; more - back][..]].concat();
+                    ("taller", left.to_vec(), Some(screen))
+                }
+                _ => {
+                    // With the cursor on the last row, the top rows enter it
+                    // as shown.
+                    s.feed(format!("\x1b[{rows};1H").as_bytes());
+                    let fewer = random.below(rows);
+                    s.resize(cols as u16, (rows - fewer) as u16);
+                    ("shorter", newest([&history[..], &shown[..fewer]].concat()), None)
+                }
+            };
+            let said = || format!("case {case} step {step}, {cols}x{rows} {what}: {:?}", String::from_utf8_lossy(&fed));
+            let now: Vec<Shown> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
+            assert_eq!(now, expected, "history, {}", said());
+            let text = |row: &Shown| row.iter().map(|cell| cell.0.as_str()).collect::<String>().trim_end().to_owned();
+            assert_eq!(s.history(), expected.iter().map(text).collect::<Vec<_>>(), "history's text, {}", said());
+            if let Some(screen) = screen {
+                let now: Vec<Shown> = (0..usize::from(s.size().1)).map(|r| texts(&s, s.line(r))).collect();
+                assert_eq!(now, screen, "screen, {}", said());
+            }
+        }
+    }
 }
 
 /// The notifications a program asks for when fed `bytes`.

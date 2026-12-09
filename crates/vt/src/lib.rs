@@ -26,6 +26,11 @@ const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7e;
 /// every snapshot stay bounded however long a program runs.
 pub const HISTORY_ROWS: usize = 10_000;
 
+/// The most bytes the history keeps its rows in, as the bytes that draw
+/// them: ten thousand rows of 200 columns of plain text take 2 MB, so only
+/// output styled at nearly every cell keeps fewer rows.
+pub const HISTORY_BYTES: usize = 8 << 20;
+
 /// The longest title a program can give its terminal, in bytes of UTF-8:
 /// far more than a sidebar row shows.
 pub const TITLE_MAX: usize = 1024;
@@ -78,7 +83,7 @@ impl Screen {
             parser: Parser::default(),
             grid: Grid {
                 cells: vec![vec![Cell::BLANK; cols as usize]; rows as usize],
-                history: VecDeque::new(),
+                history: History::default(),
                 row: 0,
                 col: 0,
                 pen: Style::DEFAULT,
@@ -96,6 +101,8 @@ impl Screen {
                 records: Vec::new(),
                 records_version: 0,
                 history_rows: HISTORY_ROWS,
+                history_bytes: HISTORY_BYTES,
+                encoded: Vec::new(),
                 scrolled: 0,
                 history_total: 0,
                 clusters: Clusters::default(),
@@ -134,9 +141,14 @@ impl Screen {
         }
         if cols != old_cols {
             let underneath = g.underneath.iter_mut().flat_map(|main| main.cells.iter_mut());
-            for row in g.cells.iter_mut().chain(g.history.iter_mut()).chain(underneath) {
+            for row in g.cells.iter_mut().chain(underneath) {
                 row.resize(cols, Cell::BLANK);
                 mend(row, cols, Cell::BLANK);
+            }
+            // The history's rows are cut as the screen's are, for good; on
+            // a wider screen they come back with blanks after them.
+            if cols < old_cols {
+                g.cut_history(cols, old_cols);
             }
             g.tabs = (0..cols).map(|col| g.tabs.get(col).copied().unwrap_or(col % 8 == 0)).collect();
             if g.col >= cols {
@@ -145,18 +157,15 @@ impl Screen {
         }
         // A resize comes between the character and any REP after it.
         g.last = None;
-        let history = History { rows: &mut g.history, kept: g.history_rows, total: &mut g.history_total };
-        match g.underneath.as_deref_mut() {
-            None => fit(&mut g.cells, Some(history), &mut g.row, cols, rows),
-            Some(main) => {
-                fit(&mut g.cells, None, &mut g.row, cols, rows);
-                // The main screen keeps the rows around the cursor it saved.
-                let mut row = main.saved.map_or(main.cells.len() - 1, |saved| saved.row);
-                fit(&mut main.cells, Some(history), &mut row, cols, rows);
-                if let Some(saved) = &mut main.saved {
-                    saved.row = row;
-                    saved.col = saved.col.min(cols);
-                }
+        let shown = g.underneath.is_none();
+        g.row = g.fit(Rows::Shown, shown, g.row, cols, rows);
+        if let Some(main) = g.underneath.as_deref() {
+            // The main screen keeps the rows around the cursor it saved.
+            let row = main.saved.map_or(main.cells.len() - 1, |saved| saved.row);
+            let row = g.fit(Rows::Main, true, row, cols, rows);
+            if let Some(saved) = g.underneath.as_deref_mut().and_then(|main| main.saved.as_mut()) {
+                saved.row = row;
+                saved.col = saved.col.min(cols);
             }
         }
         (g.top, g.bottom) = (0, rows - 1);
@@ -249,9 +258,31 @@ impl Screen {
         self.grid.history.len()
     }
 
-    /// The cells of a row that has scrolled off the top, oldest first.
-    pub fn history_line(&self, i: usize) -> Vec<Cell> {
-        self.grid.history[i].clone()
+    /// What each cell shows of a row that has scrolled off the top, the
+    /// oldest first: its text, style and width.
+    pub fn history_line(&self, i: usize) -> Vec<(String, Style, usize)> {
+        let mut decoder = Screen::decoder(self.grid.cols());
+        let (a, b) = self.grid.history.row(i);
+        let cells = decoder.decode(a, b).to_vec();
+        cells.iter().map(|cell| (decoder.text(cell).to_owned(), cell.style, cell.width())).collect()
+    }
+
+    /// A screen of one row that rows of a history are read back into.
+    fn decoder(cols: usize) -> Self {
+        let mut decoder = Screen::new(cols as u16, 1);
+        decoder.set_history_rows(0);
+        decoder
+    }
+
+    /// The cells the bytes of a row of a history draw on a blank row: each
+    /// leaves the pen as it found it, at the default.
+    fn decode(&mut self, a: &[u8], b: &[u8]) -> &[Cell] {
+        let g = &mut self.grid;
+        g.cells[0].fill(Cell::BLANK);
+        (g.col, g.last) = (0, None);
+        self.feed(a);
+        self.feed(b);
+        &self.grid.cells[0]
     }
 
     /// The cells of a visible row, counted from 0 at the top.
@@ -264,9 +295,16 @@ impl Screen {
     pub fn set_history_rows(&mut self, rows: usize) {
         let g = &mut self.grid;
         g.history_rows = rows;
-        while g.history.len() > rows {
-            g.history.pop_front();
-        }
+        g.history.keep(rows, g.history_bytes);
+    }
+
+    /// Keeps the history's rows in at most `bytes` bytes from now on (at
+    /// first, [`HISTORY_BYTES`]; never more than 4 GiB), forgetting the
+    /// oldest rows beyond them.
+    pub fn set_history_bytes(&mut self, bytes: usize) {
+        let g = &mut self.grid;
+        g.history_bytes = bytes.min(u32::MAX as usize);
+        g.history.keep(g.history_rows, bytes);
     }
 
     /// How many rows have scrolled off the top of the screen shown, the
@@ -295,7 +333,9 @@ impl Screen {
     /// new screen just fed that snapshot. A snapshot is terminal output,
     /// which has no way to say how many rows a history dropped.
     pub fn number_history_from(&mut self, start: u64) {
-        self.grid.history_total = start + self.grid.history.len() as u64;
+        // By the rows that entered the history, as the snapshot had them,
+        // though it may keep fewer.
+        self.grid.history_total += start;
     }
 
     /// Bytes that draw on a fresh screen of this one's size the rows
@@ -309,18 +349,16 @@ impl Screen {
         let mut out = b"\x1b[?25l".to_vec();
         let mut style = Style::DEFAULT;
         for (place, n) in (top..).take(g.cells.len()).enumerate() {
-            let row = match n.checked_sub(start) {
-                None => continue,
-                Some(i) => match g.history.get(i as usize) {
-                    Some(row) => row,
-                    None => match main.get((i - g.history.len() as u64) as usize) {
-                        Some(row) => row,
-                        None => break,
-                    },
-                },
-            };
+            let Some(i) = n.checked_sub(start).map(|i| i as usize) else { continue };
+            let on_screen = i.checked_sub(g.history.len());
+            if on_screen.is_some_and(|row| row >= main.len()) {
+                break;
+            }
             out.extend_from_slice(format!("\x1b[{};1H", place + 1).as_bytes());
-            g.write_row(&mut out, row, &mut style);
+            match on_screen {
+                Some(row) => drop(g.write_row(&mut out, &main[row], &mut style)),
+                None => g.history.write(&mut out, i),
+            }
         }
         if style != Style::DEFAULT {
             out.extend_from_slice(b"\x1b[0m");
@@ -373,7 +411,7 @@ impl Screen {
 
     /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
-        self.grid.history.iter().map(|r| self.row_text(r)).collect()
+        (0..self.grid.history.len()).map(|i| self.grid.history.text(i)).collect()
     }
 
     /// Bytes that bring a new screen of the same size to this one's state.
@@ -405,8 +443,8 @@ impl Screen {
         }
         // The main screen first, whichever is shown.
         let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
-        let history = g.history.iter().skip(if with_history { 0 } else { g.history.len() });
-        for (i, row) in history.chain(main.iter()).enumerate() {
+        let history = if with_history { g.history.len() } else { 0 };
+        for i in 0..history + main.len() {
             if i > 0 {
                 // A row scrolled in takes the pen's background: the rebuilt
                 // screen must scroll in plain rows, as the original did.
@@ -416,7 +454,10 @@ impl Screen {
                 }
                 out.extend_from_slice(b"\r\n");
             }
-            g.write_row(&mut out, row, &mut style);
+            match i.checked_sub(history) {
+                Some(row) => drop(g.write_row(&mut out, &main[row], &mut style)),
+                None => g.history.write(&mut out, i),
+            }
         }
         let default_tabs = g.tabs.iter().enumerate().all(|(col, &stop)| stop == (col % 8 == 0));
         if !default_tabs {
@@ -492,51 +533,152 @@ impl Screen {
     }
 }
 
-/// The history, as resizing the screen moves rows into it and out.
-struct History<'a> {
-    rows: &'a mut VecDeque<Vec<Cell>>,
-    kept: usize,
-    total: &'a mut u64,
+/// The rows that have scrolled off the top, the oldest first, each kept as
+/// the bytes that draw it from the default pen back to it: a small part of
+/// what its cells take, and what a snapshot writes as it is. One ring of
+/// bytes, so that a row entering takes no new memory once it is full.
+#[derive(Debug, Default)]
+struct History {
+    bytes: VecDeque<u8>,
+    rows: VecDeque<Kept>,
+    /// Where the first row kept starts, counted as each row's end is.
+    start: u32,
 }
 
-/// Puts a row at the end of a history that keeps at most `kept`; returns
-/// a row it forgot, or the row itself if it keeps none.
-fn keep(history: &mut VecDeque<Vec<Cell>>, row: Vec<Cell>, kept: usize) -> Option<Vec<Cell>> {
-    if kept == 0 {
-        return Some(row);
-    }
-    let mut forgotten = None;
-    while history.len() >= kept {
-        forgotten = history.pop_front();
-    }
-    history.push_back(row);
-    forgotten
+/// A row of the history.
+#[derive(Debug, Clone, Copy)]
+struct Kept {
+    /// Where its bytes end, counted from the first byte of the history
+    /// since it was last cleared, around past `u32::MAX`: the history
+    /// never holds as many bytes.
+    end: u32,
+    /// The columns its cells take, to the last that is not blank.
+    cols: u16,
 }
 
-/// Gives rows a new height around the cursor's `row`: blank rows below it
-/// go first, then rows above it, into `history` if there is one; a taller
-/// screen takes rows back from history, or adds blank ones.
-fn fit(cells: &mut Vec<Vec<Cell>>, mut history: Option<History<'_>>, row: &mut usize, cols: usize, rows: usize) {
-    while cells.len() > rows && *row + 1 < cells.len() && cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
-        cells.pop();
+impl History {
+    fn len(&self) -> usize {
+        self.rows.len()
     }
-    while cells.len() > rows {
-        let gone = cells.remove(0);
-        if let Some(history) = history.as_mut() {
-            *history.total += 1;
-            keep(history.rows, gone, history.kept);
+
+    /// The bytes of row `i`, in at most two pieces.
+    fn row(&self, i: usize) -> (&[u8], &[u8]) {
+        let from = self.at(if i == 0 { self.start } else { self.rows[i - 1].end });
+        let to = self.at(self.rows[i].end);
+        let (a, b) = self.bytes.as_slices();
+        if to <= a.len() {
+            (&a[from..to], &[])
+        } else if from >= a.len() {
+            (&b[from - a.len()..to - a.len()], &[])
+        } else {
+            (&a[from..], &b[..to - a.len()])
         }
-        *row = row.saturating_sub(1);
     }
-    while cells.len() < rows {
-        match history.as_mut().and_then(|history| history.rows.pop_back().inspect(|_| *history.total -= 1)) {
-            Some(back) => {
-                cells.insert(0, back);
-                *row += 1;
+
+    /// Writes row `i`, from the default pen back to it: history rows are
+    /// written before any other.
+    fn write(&self, out: &mut Vec<u8>, i: usize) {
+        let (a, b) = self.row(i);
+        out.extend_from_slice(a);
+        out.extend_from_slice(b);
+    }
+
+    /// The text of row `i`: its bytes but for their escape sequences,
+    /// without the blanks at its end.
+    fn text(&self, i: usize) -> String {
+        let (a, b) = self.row(i);
+        let mut bytes = a.iter().chain(b).copied();
+        let mut text = Vec::new();
+        while let Some(byte) = bytes.next() {
+            match byte {
+                // SGR, or an escape sequence that does nothing: ESC \.
+                0x1b => {
+                    if bytes.next() == Some(b'[') {
+                        bytes.by_ref().find(|b| (0x40..=0x7e).contains(b));
+                    }
+                }
+                _ => text.push(byte),
             }
-            None => cells.push(vec![Cell::BLANK; cols]),
+        }
+        String::from_utf8(text).unwrap_or_default().trim_end().to_owned()
+    }
+
+    /// Puts a row of `cols` columns at the end, forgetting the oldest rows
+    /// first so that at most `max_rows`, at least one, of at most
+    /// `max_bytes` are kept: a row larger alone is not kept, and neither is
+    /// any other.
+    fn add(&mut self, row: &[u8], cols: u16, max_rows: usize, max_bytes: usize) {
+        while !self.rows.is_empty() && (self.rows.len() >= max_rows || self.bytes.len() + row.len() > max_bytes) {
+            self.forget_oldest();
+        }
+        if row.len() <= max_bytes {
+            self.push(row, &[], cols);
         }
     }
+
+    fn push(&mut self, a: &[u8], b: &[u8], cols: u16) {
+        let len = a.len() + b.len();
+        // An eighth more at a time, so that at most an eighth is unused.
+        if self.bytes.len() + len > self.bytes.capacity() {
+            self.bytes.reserve_exact(len.max(self.bytes.len() / 8));
+        }
+        if self.rows.len() == self.rows.capacity() {
+            self.rows.reserve_exact(1.max(self.rows.len() / 8));
+        }
+        let end = self.end().wrapping_add(len as u32);
+        self.bytes.extend(a);
+        self.bytes.extend(b);
+        self.rows.push_back(Kept { end, cols });
+    }
+
+    /// Where the newest row ends.
+    fn end(&self) -> u32 {
+        self.rows.back().map_or(self.start, |kept| kept.end)
+    }
+
+    /// Where a count of bytes falls among the bytes kept.
+    fn at(&self, count: u32) -> usize {
+        count.wrapping_sub(self.start) as usize
+    }
+
+    /// Forgets the oldest rows until at most `max_rows` of at most
+    /// `max_bytes` are kept.
+    fn keep(&mut self, max_rows: usize, max_bytes: usize) {
+        while self.rows.len() > max_rows || self.bytes.len() > max_bytes {
+            self.forget_oldest();
+        }
+    }
+
+    fn forget_oldest(&mut self) {
+        if let Some(kept) = self.rows.pop_front() {
+            self.bytes.drain(..self.at(kept.end));
+            self.start = kept.end;
+        }
+    }
+
+    /// Takes the newest row out, its bytes into `into`.
+    fn pop(&mut self, into: &mut Vec<u8>) -> bool {
+        if self.rows.pop_back().is_none() {
+            return false;
+        }
+        let from = self.at(self.end());
+        into.clear();
+        into.extend(self.bytes.range(from..));
+        self.bytes.truncate(from);
+        true
+    }
+
+    fn clear(&mut self) {
+        *self = History::default();
+    }
+}
+
+/// The rows a resize gives a new height: those of the screen shown, or of
+/// the main screen while the alternate one is.
+#[derive(Clone, Copy)]
+enum Rows {
+    Shown,
+    Main,
 }
 
 /// Prints one cell, first changing the pen if the cell needs another
@@ -627,7 +769,7 @@ pub struct Cursor {
 #[derive(Debug)]
 struct Grid {
     cells: Vec<Vec<Cell>>,
-    history: VecDeque<Vec<Cell>>,
+    history: History,
     row: usize,
     /// One past the last column means a wrap is pending: the grid wraps
     /// only when more text follows.
@@ -664,6 +806,11 @@ struct Grid {
     clusters: Clusters,
     /// The most rows the history keeps.
     history_rows: usize,
+    /// The most bytes it keeps them in.
+    history_bytes: usize,
+    /// A row as it enters the history, or leaves it: kept, so that no row
+    /// takes new memory.
+    encoded: Vec<u8>,
     /// Rows scrolled off the top of whichever screen was shown.
     scrolled: u64,
     /// Rows that have entered the history, kept or not, less those a
@@ -1033,7 +1180,7 @@ impl Grid {
         let mut new = Clusters { renumbered: old.renumbered + 1, ..Clusters::default() };
         let mut map = vec![u32::MAX; old.texts.len()];
         let underneath = self.underneath.iter_mut().flat_map(|main| main.cells.iter_mut());
-        for row in self.cells.iter_mut().chain(self.history.iter_mut()).chain(underneath) {
+        for row in self.cells.iter_mut().chain(underneath) {
             for cell in row.iter_mut() {
                 let Some(index) = cell.index() else { continue };
                 let index = index as usize;
@@ -1058,9 +1205,11 @@ impl Grid {
     }
 
     /// Writes the cells of a row from its first column, as printing them
-    /// one after the other leaves them. A cell that would join the cluster
-    /// before it is set apart by an escape sequence that does nothing.
-    fn write_row(&self, out: &mut Vec<u8>, row: &[Cell], style: &mut Style) {
+    /// one after the other leaves them, to the last cell that is not blank:
+    /// returns how many columns that takes. A cell that would join the
+    /// cluster before it is set apart by an escape sequence that does
+    /// nothing.
+    fn write_row(&self, out: &mut Vec<u8>, row: &[Cell], style: &mut Style) -> usize {
         let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
         let mut before: Option<&Cell> = None;
         for cell in &row[..end] {
@@ -1086,6 +1235,120 @@ impl Grid {
             write_cell(out, text, cell, style);
             before = Some(cell);
         }
+        end
+    }
+
+    /// The bytes that draw a row from the default pen back to it, as the
+    /// history keeps them; returns the columns they take.
+    fn encode(&self, row: &[Cell], out: &mut Vec<u8>) -> u16 {
+        let mut style = Style::DEFAULT;
+        let cols = self.write_row(out, row, &mut style);
+        if style != Style::DEFAULT {
+            out.extend_from_slice(b"\x1b[0m");
+        }
+        cols as u16
+    }
+
+    /// A row leaves the top of the main screen for the history: counted,
+    /// and kept unless no row is.
+    fn enter_history(&mut self, row: &[Cell]) {
+        self.history_total += 1;
+        if self.history_rows == 0 {
+            return;
+        }
+        let mut bytes = std::mem::take(&mut self.encoded);
+        bytes.clear();
+        let cols = self.encode(row, &mut bytes);
+        self.history.add(&bytes, cols, self.history_rows, self.history_bytes);
+        self.encoded = bytes;
+    }
+
+    /// The newest row of the history leaves it for the top of `which`
+    /// rows, as it was shown; false if there is none.
+    fn take_back(&mut self, which: Rows, decoder: &mut Option<Box<Screen>>) -> bool {
+        let mut bytes = std::mem::take(&mut self.encoded);
+        let taken = self.history.pop(&mut bytes);
+        if taken {
+            self.history_total -= 1;
+            let decoder = decoder.get_or_insert_with(|| Box::new(Screen::decoder(self.cols())));
+            let mut row = decoder.decode(&bytes, &[]).to_vec();
+            // A cluster too long for its cell takes its number here once the
+            // row is in place, where renumbering finds it.
+            let mut long = Vec::new();
+            for (col, cell) in row.iter_mut().enumerate() {
+                if cell.index().is_some() {
+                    long.push((col, decoder.text(cell).to_owned(), cell.style, cell.width()));
+                    *cell = Cell::BLANK;
+                }
+            }
+            self.rows_of(which).insert(0, row);
+            for (col, text, style, width) in long {
+                let cell = self.store(&text, style, width);
+                self.rows_of(which)[0][col] = cell;
+            }
+        }
+        self.encoded = bytes;
+        taken
+    }
+
+    /// Cuts every row of the history wider than `cols` columns, as the
+    /// screen's are cut when it gets narrower than `old_cols`.
+    fn cut_history(&mut self, cols: usize, old_cols: usize) {
+        if self.history.rows.iter().all(|kept| usize::from(kept.cols) <= cols) {
+            return;
+        }
+        let mut decoder = Screen::decoder(old_cols);
+        let mut cut = History::default();
+        let (mut row, mut out) = (Vec::new(), Vec::new());
+        for i in 0..self.history.len() {
+            let (a, b) = self.history.row(i);
+            let used = self.history.rows[i].cols;
+            if usize::from(used) <= cols {
+                cut.push(a, b, used);
+                continue;
+            }
+            row.clear();
+            row.extend_from_slice(&decoder.decode(a, b)[..cols]);
+            mend(&mut row, cols, Cell::BLANK);
+            out.clear();
+            let used = decoder.grid.encode(&row, &mut out);
+            cut.push(&out, &[], used);
+        }
+        self.history = cut;
+    }
+
+    fn rows_of(&mut self, which: Rows) -> &mut Vec<Vec<Cell>> {
+        match (which, self.underneath.as_deref_mut()) {
+            (Rows::Main, Some(main)) => &mut main.cells,
+            _ => &mut self.cells,
+        }
+    }
+
+    /// Gives `which` rows a new height around the cursor's `row`, and
+    /// returns where that row is then: blank rows below it go first, then
+    /// rows above it, into the history if `history`, from which a taller
+    /// screen takes rows back; else it adds blank rows.
+    fn fit(&mut self, which: Rows, history: bool, mut row: usize, cols: usize, rows: usize) -> usize {
+        let cells = self.rows_of(which);
+        while cells.len() > rows && row + 1 < cells.len() && cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
+            cells.pop();
+        }
+        while self.rows_of(which).len() > rows {
+            let gone = self.rows_of(which).remove(0);
+            if history {
+                self.enter_history(&gone);
+            }
+            row = row.saturating_sub(1);
+        }
+        let mut decoder = None;
+        while self.rows_of(which).len() < rows {
+            if history && self.take_back(which, &mut decoder) {
+                row += 1;
+            } else {
+                self.rows_of(which).push(vec![Cell::BLANK; cols]);
+            }
+        }
+        row
     }
 
     /// What erasing leaves: a blank in the pen's background color, and no
@@ -1345,17 +1608,15 @@ impl Grid {
         let (top, bottom) = (self.top, self.bottom);
         let (blank, cols) = (self.blank(), self.cols());
         for _ in 0..n.min(bottom - top + 1) {
-            let mut gone = Some(self.cells.remove(top));
+            let mut row = self.cells.remove(top);
             if top == 0 {
                 self.scrolled += 1;
                 if self.underneath.is_none() {
-                    self.history_total += 1;
-                    gone = gone.and_then(|row| keep(&mut self.history, row, self.history_rows));
+                    self.enter_history(&row);
                 }
             }
-            // A row gone for good comes back blank at the bottom, so that
-            // scrolling makes no new rows once the history is full.
-            let mut row = gone.unwrap_or_default();
+            // The row comes back blank at the bottom: scrolling makes no
+            // new rows.
             row.clear();
             row.resize(cols, blank);
             self.cells.insert(bottom, row);
