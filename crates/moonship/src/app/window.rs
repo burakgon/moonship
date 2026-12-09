@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Policy, View, Waker, Window, modifiers};
+use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Pointer, Policy, View, Waker, Window, modifiers};
 use macos::font::Font;
 use macos::metal::Target;
 
@@ -101,6 +101,7 @@ fn open(
         pressed: None,
         key: false,
         heard: None,
+        pointer: Pointer::Arrow,
         renderer,
         glyphs,
         theme: Theme::named("dark").ok_or("no dark theme")?,
@@ -226,6 +227,8 @@ struct Viewer {
     /// that keys go to it.
     key: bool,
     heard: Option<u32>,
+    /// What the pointer looks like.
+    pointer: Pointer,
     renderer: Renderer,
     glyphs: Glyphs,
     theme: Theme,
@@ -294,6 +297,7 @@ impl Handler for Viewer {
                 if mouse.kind == MouseKind::Up {
                     self.pressed = None;
                 }
+                self.point(mouse.x, mouse.y);
                 match target {
                     // A row is looked at when it is let go of where it was
                     // pressed: pressed and dragged, it is moved.
@@ -414,6 +418,20 @@ impl Viewer {
                 })
                 .map(Pressed::Pane),
         }
+    }
+
+    /// Shows what the pointer is over: a resize pointer over a divider, or
+    /// dragging one; over a Terminal's text, a text pointer, unless its
+    /// program takes the mouse; else an arrow.
+    fn point(&mut self, x: f64, y: f64) {
+        self.pointer = match self.pressed.or_else(|| self.target(x, y)) {
+            Some(Pressed::Divider(divider)) if divider.across() => Pointer::ResizeAcross,
+            Some(Pressed::Divider(_)) => Pointer::ResizeDown,
+            Some(Pressed::Pane(i)) if self.panes.get(i).is_some_and(|pane| lock(&pane.live).screen.modes().mouse == vt::MouseTracking::None) => Pointer::Text,
+            _ => Pointer::Arrow,
+        };
+        // AppKit may show the arrow again behind our back: set it each time.
+        appkit::set_pointer(self.pointer);
     }
 
     /// Shows a Terminal's row, its keys going to it; the Core keeps where
@@ -643,6 +661,12 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["describe"] => reply_text(&self.describe()),
+            ["pointer"] => reply_text(match self.pointer {
+                Pointer::Arrow => "arrow",
+                Pointer::Text => "text",
+                Pointer::ResizeAcross => "resize-across",
+                Pointer::ResizeDown => "resize-down",
+            }),
             ["theme", name] => match Theme::named(name) {
                 Some(theme) => {
                     self.theme = theme;

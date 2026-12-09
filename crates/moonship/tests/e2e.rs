@@ -3381,3 +3381,32 @@ fn programs_hear_when_keys_go_to_them_and_when_they_no_longer_do() {
     wait_until_sent(&ms, &a, "^[[I^[[O^[[I");
     assert_eq!((sent(&ms, &b), sent(&ms, &c)), ("^[[I^[[O".to_owned(), "^[[I^[[O".to_owned()));
 }
+
+#[test]
+fn the_pointer_shows_what_it_is_over() {
+    let ms = Moonship::new();
+    let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    // A program that takes the mouse.
+    let c = ms.open(&["sh", "-c", "printf '\\033[?1000h'; exec cat"]);
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["join", &c, &b, "down"]);
+    let mut app = AppWindow::open_app(&ms);
+    let (across, down) = (format!("{a}.right"), format!("{b}.down"));
+    let described = app.describe_until(|d| d.find("divider", &down).is_some());
+    let pointer = |app: &mut AppWindow| app.ask("pointer").strip_prefix("ok ").map(str::to_owned).unwrap_or_default();
+    let mut over = |(x, y): (usize, usize)| {
+        assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+        pointer(&mut app)
+    };
+    assert_eq!(over(described.center("pane", &a)), "text", "over a Terminal's text");
+    assert_eq!(over(described.center("divider", &across)), "resize-across");
+    assert_eq!(over(described.center("divider", &down)), "resize-down");
+    assert_eq!(over(described.center("row", &a)), "arrow");
+    assert_eq!(over(described.center("pane", &c)), "arrow", "over a program that takes the mouse");
+    // Dragged, a divider keeps its pointer, off it too.
+    let [x, y, w, h] = described.find("divider", &across).unwrap();
+    let (from, to) = ((x + w / 2, y + h / 2), (x + w / 2 - 200, y + h / 2));
+    app.drag_holding(from, to);
+    assert_eq!(pointer(&mut app), "resize-across", "while a divider is dragged");
+    app.let_go(to);
+}

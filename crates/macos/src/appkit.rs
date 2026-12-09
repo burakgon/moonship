@@ -261,6 +261,11 @@ methods! {
     fn convert_point_from_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:fromView:";
     fn convert_point_to_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:toView:";
     fn set_accepts_mouse_moved_events(accepts: bool) = Instance c"NSWindow" c"setAcceptsMouseMovedEvents:";
+    fn arrow_cursor() -> Id = Class c"NSCursor" c"arrowCursor";
+    fn ibeam_cursor() -> Id = Class c"NSCursor" c"IBeamCursor";
+    fn column_resize_cursor() -> Id = Class c"NSCursor" c"columnResizeCursor";
+    fn row_resize_cursor() -> Id = Class c"NSCursor" c"rowResizeCursor";
+    fn set_cursor() = Instance c"NSCursor" c"set";
     fn general_pasteboard() -> Id = Class c"NSPasteboard" c"generalPasteboard";
     fn pasteboard_with_name(name: Id) -> Id = Class c"NSPasteboard" c"pasteboardWithName:";
     fn string_for_type(kind: Id) -> Id = Instance c"NSPasteboard" c"stringForType:";
@@ -292,6 +297,35 @@ methods! {
     fn did_resign_key_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
     fn set_marked_text_message(string: Id, selected: NSRange, replacement: NSRange) = Protocol c"NSTextInputClient" c"setMarkedText:selectedRange:replacementRange:";
     fn insert_text_message(string: Id, replacement: NSRange) = Protocol c"NSTextInputClient" c"insertText:replacementRange:";
+}
+
+/// What the pointer looks like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pointer {
+    Arrow,
+    /// Over text that can be selected.
+    Text,
+    /// Over a divider between things side by side, or one above the other.
+    ResizeAcross,
+    ResizeDown,
+}
+
+/// Shows the pointer as `pointer` until it is shown otherwise.
+pub fn set_pointer(pointer: Pointer) {
+    let Some(class) = crate::objc::class(c"NSCursor") else { return };
+    // SAFETY: NSCursor answers these class methods with a shared cursor,
+    // which answers `set`.
+    unsafe {
+        let cursor = match pointer {
+            Pointer::Arrow => arrow_cursor(class),
+            Pointer::Text => ibeam_cursor(class),
+            Pointer::ResizeAcross => column_resize_cursor(class),
+            Pointer::ResizeDown => row_resize_cursor(class),
+        };
+        if !cursor.is_null() {
+            set_cursor(cursor);
+        }
+    }
 }
 
 /// The application: one per process.

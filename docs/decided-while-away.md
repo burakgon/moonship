@@ -233,6 +233,10 @@ say the word and it changes.
   each frame.
 - **What is dragged beside a Pane is looked at**, as iTerm2 and VS Code
   do; reordering the Sidebar looks at nothing.
+- **The pointer shows what it is over**: a resize pointer over a divider
+  (macOS 15's column and row resize pointers), and while one is dragged;
+  a text pointer over a Terminal's text, unless its program takes the
+  mouse; an arrow elsewhere.
 - **Programs hear when keys go to them, and when they no longer do**
   (mode 1004), as the window comes to the front or goes to the back, and
   as keys move between Panes and rows: the App says which Terminal keys go

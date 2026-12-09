@@ -50,6 +50,11 @@ pub struct Divider {
 }
 
 impl Divider {
+    /// It divides a row, between things side by side.
+    pub fn across(&self) -> bool {
+        self.side == Side::Right
+    }
+
     /// What to ask the Core to put the divider's middle at a pixel of the
     /// window.
     pub fn to(&self, (x, y): (f64, f64)) -> Request {
