@@ -89,6 +89,9 @@ struct Terminal {
     last_checkpoint: u64,
     /// When the Terminal was last written to.
     written: Option<Instant>,
+    /// The process group of the program that ran in front of the Terminal's
+    /// own, when last looked at.
+    front: Option<Pid>,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -798,7 +801,40 @@ impl Core {
         if let Some((upto, screen)) = checkpoint {
             self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
         }
+        self.watch_front(id);
         self.judge(id);
+    }
+
+    /// Looks at what runs in front of a Terminal whose program is a shell,
+    /// while it holds anything an Agent reported or was guessed to be: once
+    /// the shell has the terminal again, the program that ran in front of it
+    /// is gone, and its work under way with it.
+    fn watch_front(&mut self, id: u32) {
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        if t.exit_status.is_some() || t.screen.records().is_empty() && self.layout.inferred(id).is_none() {
+            return;
+        }
+        let Some(program) = sys::process(t.pid) else { return };
+        if !SHELLS.contains(&program.name.as_str()) {
+            return;
+        }
+        if program.foreground != t.pid {
+            t.front = Some(program.foreground);
+            return;
+        }
+        if t.front.take().is_none() {
+            return;
+        }
+        t.screen.program_exited();
+        // A rebuilt screen would replay the reports: from a checkpoint
+        // taken now, it does not.
+        t.checkpointed = t.received;
+        let (upto, screen) = (t.received, checkpoint(&t.screen));
+        t.last_checkpoint = screen.len() as u64;
+        self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
+        if self.layout.guess_over(id) {
+            self.keep_layout();
+        }
     }
 
     /// A program asked for attention, with a notification's text or a
@@ -903,6 +939,7 @@ impl Core {
                 ended: false,
                 last_checkpoint: 0,
                 written: None,
+                front: None,
             },
         );
         self.next_id += 1;
@@ -1038,6 +1075,7 @@ impl Core {
                 ended: t.ended,
                 last_checkpoint: 0,
                 written: None,
+                front: front_of(t.pid),
             };
             core.terminals.insert(t.id, terminal);
         }
@@ -1127,6 +1165,7 @@ fn rebuild(held: Held) -> Terminal {
         ended: held.ended,
         last_checkpoint: held.checkpoint.len() as u64,
         written: None,
+        front: front_of(held.pid),
     }
 }
 
@@ -1228,6 +1267,11 @@ fn program_env(runtime: &Runtime, id: u32, opener: &[String]) -> Vec<(String, St
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.
 const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
+
+/// The process group of a program in front of the one `pid` is, if any.
+fn front_of(pid: Pid) -> Option<Pid> {
+    sys::process(pid).map(|program| program.foreground).filter(|&front| front > 0 && front != pid)
+}
 
 /// The program in the foreground of a Terminal whose program is `pid`, and
 /// whether closing the Terminal would end work: whatever runs there but the

@@ -449,6 +449,16 @@ say the word and it changes.
   that has exited asks for nothing. A notification printed as its program
   exits may be read after the exit, and then sounds nothing: the Keeper
   tells of an exit as it collects the program, not after the last output.
+- **An Agent run from a shell ends when the shell takes the terminal
+  back**, reported or guessed, whether or not the shell marks its prompts
+  (OSC 133). Only a Terminal whose own program is a shell is watched: a
+  program that takes the terminal back from one it ran in front of keeps
+  what it reported. The Core looks at what runs in front only when a
+  Terminal's output comes and it holds something to end, so a Terminal at
+  rest costs nothing; a shell that prints no prompt, as `sh -c` running
+  one program after another, ends nothing until its next output. Once
+  ended, a checkpoint is taken at once, so that a Core rebuilt after a
+  crash does not replay the reports back.
 - **The guess is the Core's, kept with the layout**, not rebuilt from the
   screen: whether a bell answered a key depends on when the user typed,
   which a rebuilt screen cannot know. A Core that dies between hearing a

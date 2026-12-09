@@ -47,6 +47,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   nothing; nothing is guessed of a program that reports. The guess outlives
   crashes and Handoffs, ends with its program, and shows as inferred in
   `moonship status`, `moonship sidebar` and the App, as a ring of beads.
+  An Agent run from a shell, reported or guessed, ends when the shell
+  takes the terminal back, with or without shell integration.
 - **Layout in the Core**: the Sidebar's order, Splits with integer shares,
   Pins, Helpers that open in their Agent's Split, closing, focus and the
   Attention strip, all behind CLI commands (`moonship layout`, `join`,
@@ -155,10 +157,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, links, clipboard and notifications, images (kitty graphics,
   sixel), reflow.
-- **Agents in the Core, the rest**: resume commands from OSC 7577; an
-  Agent run from a shell without shell integration ends when the shell
-  takes the terminal back, reported or guessed; hooks for agents that
-  report nothing themselves.
+- **Agents in the Core, the rest**: resume commands from OSC 7577; hooks
+  for agents that report nothing themselves.
 - **Restore after a reboot**: the layout and each Terminal's folder
   written to disk; Agents that can resume (OSC 7577) resumed, when the App
   opens.

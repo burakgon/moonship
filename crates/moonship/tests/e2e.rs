@@ -4682,3 +4682,53 @@ fn the_app_shows_a_guessed_status_as_a_ring_of_dots_and_a_reported_one_whole() {
         assert!(!ring.is_empty() && hollow(&ring) && groups(&ring) >= 4, "{kind}: a guessed one, a ring of dots: {ring:?}");
     }
 }
+
+#[test]
+fn an_agent_run_from_a_shell_ends_when_the_shell_takes_the_terminal_back() {
+    let ms = Moonship::new();
+    // An interactive shell, with job control and no shell integration.
+    let shell = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.ends_with('$')));
+    // An Agent that reports: once it is gone and the shell has the terminal
+    // again, its work under way is over, also after a crash.
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=working:app=test-agent\\033\\\\\\\\'; read x\"\r"]);
+    wait_for_status(&ms, &shell, "working");
+    ms.ok(&["write", &shell, "\r"]);
+    wait_until_status_is(&ms, "");
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), "");
+    // One guessed to be one, too.
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]9;Ready\\033\\\\\\\\'; read x\"\r"]);
+    wait_until_status_is(&ms, &format!("{shell}\tblocked\t-\t-\tReady\tinferred\n"));
+    ms.ok(&["write", &shell, "\r"]);
+    wait_until_status_is(&ms, "");
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), "");
+    // A Core that comes after a crash or a Handoff, while an Agent that
+    // echoes nothing runs in front, knows it ran there.
+    let quiet = "sh -c \"stty -echo; printf '\\033]7501;state=working:app=test-agent\\033\\\\\\\\'; read x\"\r";
+    for restart in ["crash", "handoff"] {
+        ms.ok(&["write", &shell, quiet]);
+        wait_for_status(&ms, &shell, "working");
+        if restart == "crash" {
+            ms.crash_core();
+        } else {
+            ms.install_update();
+            ms.ok(&["handoff"]);
+        }
+        ms.ok(&["write", &shell, "\r"]);
+        wait_until_status_is(&ms, "");
+    }
+    // A program that is no shell keeps what it reports when it takes the
+    // terminal back from a program it ran in front.
+    let script = r#"use POSIX; $| = 1; $SIG{TTOU} = 'IGNORE';
+        print "\e]7501;state=working:app=test-agent\e\\";
+        my $pid = fork();
+        if ($pid == 0) { setpgid(0, 0); tcsetpgrp(0, getpgrp()); print "child\n"; my $line = <STDIN>; exit 0; }
+        setpgid($pid, $pid); waitpid($pid, 0); tcsetpgrp(0, getpgrp()); print "back\n"; my $x = <STDIN>;"#;
+    let program = ms.open(&["perl", "-e", script]);
+    ms.wait_for_screen(&program, |rows| rows.contains(&"child"));
+    ms.ok(&["write", &program, "\r"]);
+    ms.wait_for_screen(&program, |rows| rows.contains(&"back"));
+    assert_eq!(ms.ok(&["status"]), format!("{program}\tworking\t-\ttest-agent\t\n"));
+}
