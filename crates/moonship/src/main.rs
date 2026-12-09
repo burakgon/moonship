@@ -434,8 +434,27 @@ fn restore() -> Result<(), String> {
 }
 
 fn shutdown() -> Result<(), String> {
+    // The Keeper and the Core end once the reply is sent: this command
+    // returns when they have, so that the next starts a Moonship anew.
+    let runtime = runtime::Runtime::locate();
+    let running: Vec<(sys::Pid, u64)> = [runtime.keeper_pid_file(), runtime.pid_file()]
+        .iter()
+        .filter_map(|file| std::fs::read_to_string(file).ok()?.trim().parse().ok())
+        .filter_map(|pid| Some((pid, sys::process(pid)?.started)))
+        .collect();
+    let gone = || running.iter().all(|&(pid, started)| sys::process(pid).is_none_or(|process| process.started != started));
     match cli::ask_running(&Request::Shutdown) {
-        Ok(None | Some(Reply::Done)) => Ok(()),
+        Ok(None) => Ok(()),
+        Ok(Some(Reply::Done)) => {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !gone() {
+                if std::time::Instant::now() > deadline {
+                    return Err("Moonship did not stop".to_owned());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Ok(())
+        }
         Ok(Some(other)) => Err(failure(Ok(other))),
         Err(e) => Err(failure(Err(e))),
     }

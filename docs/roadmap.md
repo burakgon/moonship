@@ -214,6 +214,9 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   OSC titles, links, clipboard and notifications, images (kitty graphics,
   sixel), reflow.
 - **Restore after a reboot, the rest**: titles.
+- **A Keeper the App starts is the App's child**: once it ends, it waits
+  to be collected until the App ends. It should start a fork apart, so
+  that launchd collects it.
 - **Keys, the rest**: AppKit sends Control with Return and Control with
   `/` to `performKeyEquivalent:` instead of `keyDown:`, so they need that
   path too; and whether `keyUp:` arrives while Command is held is to be

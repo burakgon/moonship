@@ -5974,3 +5974,39 @@ fn the_keeper_holds_little_more_than_a_checkpoint_once_output_stops() {
         ms.ok(&["write", &id, "\r"]);
     }
 }
+
+#[test]
+fn shutdown_returns_once_moonship_has_stopped() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "echo up; exec sleep 60"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"up"));
+    // A Keeper kept from running a while: the Core answers at once, and
+    // the Keeper has yet to hear it must stop.
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let signal = |signal: &str| assert!(Command::new("kill").args([signal, keeper.trim()]).status().unwrap().success());
+    signal("-STOP");
+    let mut shutdown = ms.command(&["shutdown"]).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let returned = shutdown.try_wait().unwrap();
+    signal("-CONT");
+    assert!(returned.is_none(), "shutdown returned while the Keeper still ran");
+    assert!(shutdown.wait().unwrap().success());
+    // Nothing takes a connection any more, so that the next command
+    // starts a Moonship anew.
+    let reached = std::os::unix::net::UnixStream::connect(ms.dir.join("run/core.sock"));
+    assert!(reached.is_err(), "something still listens after a shutdown");
+}
+
+#[test]
+fn shutdown_returns_at_once_though_the_keeper_waits_to_be_collected() {
+    // A Keeper started by a program that goes on running, as the App
+    // does, waits for it to collect its exit once it ends.
+    let ms = Moonship::new();
+    let mut keeper = ms.command(&["keeper"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let id = ms.open(&["sh", "-c", "echo up; exec sleep 60"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"up"));
+    let started = Instant::now();
+    ms.ok(&["shutdown"]);
+    assert!(started.elapsed() < Duration::from_secs(2), "shutdown took {:?}", started.elapsed());
+    keeper.wait().unwrap();
+}

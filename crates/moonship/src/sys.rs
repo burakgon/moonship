@@ -190,7 +190,8 @@ pub struct Process {
     pub started: u64,
 }
 
-/// What the kernel tells of process `pid`, if it is still running.
+/// What the kernel tells of process `pid`, if it is still running: of one
+/// that has exited, still to be collected by its parent, it tells nothing.
 pub fn process(pid: Pid) -> Option<Process> {
     let mut info = std::mem::MaybeUninit::<ProcBsdInfo>::zeroed();
     let size = std::mem::size_of::<ProcBsdInfo>() as c_int;

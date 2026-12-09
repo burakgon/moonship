@@ -737,6 +737,18 @@ say the word and it changes.
 - **`moonship shutdown` keeps the file**: Moonship quit is a reboot to
   it, and the next start finds the Terminals waiting. Closing them first
   leaves nothing to bring back.
+- **`moonship shutdown` returns once the Keeper and the Core have
+  ended.** It returned as soon as the Core answered, while the Keeper had
+  yet to hear it must stop: a command right after it, as `moonship
+  shutdown; moonship open`, could reach the socket still listening and
+  hear nothing back ("failed to fill whole buffer"). It now waits, at most
+  5 seconds, until neither process runs, told apart from any later
+  process given its number by when it started. A process that has ended,
+  waiting for its parent to collect it, as a Keeper the App started does,
+  counts as ended: macOS tells nothing of it (checked in C on macOS 27).
+  Proven by a test that keeps the Keeper from running while the Core
+  answers, against which a `shutdown` that does not wait returns, and by
+  one whose Keeper waits to be collected.
 - **Mutants that survive by design**: asking the kernel after every
   keystroke's output instead of a line's costs more and finds the same
   folder; dropping a Terminal that could not open is unreachable while
