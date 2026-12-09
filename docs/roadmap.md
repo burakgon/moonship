@@ -40,7 +40,32 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   the real claude: idle, working with its message, Blocked on a
   permission with what it asks, idle again when declined, done.
 
+## Now: the App feasibility spike
+
+The riskiest part left: AppKit, Metal and CoreText through our own
+bindings, with no crate between Moonship and the OS (ADR-0001).
+
+1. `crates/macos`: the Objective-C runtime, Foundation, CoreGraphics,
+   CoreText, Metal and ImageIO, declared by hand; the only `unsafe` of
+   the App.
+2. A renderer: a glyph atlas rasterized by CoreText (monochrome and color
+   glyphs, bold and italic, fallback fonts for emoji and CJK), cells drawn
+   by Metal as instanced quads in one pass.
+3. `moonship render <id> <file.png>`: a Terminal's screen drawn offscreen
+   to a PNG, so that rendering is tested without a window or focus.
+4. Then the window: NSApplication, NSWindow, a CAMetalLayer, frames paced
+   by the display, keys to bytes (legacy and kitty encodings), IME.
+5. Measured: binary size, time to first frame, frame time, key latency.
+
 ## Next
+
+- **Core, before the benchmarks**:
+  - Compact history: rows as text plus style runs, bounded in bytes as
+    well as rows, for the memory metric (a full 10,000-row history of 200
+    columns now costs about 40 MB per Terminal).
+  - Checkpoints and handoff states in pieces, so that no screen, however
+    colorful, can outgrow a frame (the Keeper's link allows 64 MiB; a
+    1024-column screen of truecolor cells can exceed it).
 
 - **Terminal engine, long tail**, ordered by what real programs send
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
