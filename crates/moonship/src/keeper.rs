@@ -275,6 +275,9 @@ impl Keeper {
     }
 
     fn core_died(&mut self) {
+        // Its exit may come before what it wrote last, which a client may
+        // have been told is done: that is read and carried out first.
+        self.read_core();
         let Some(core) = self.core.take() else { return };
         self.sources.remove(&core.stream.as_raw_fd());
         let lived = core.started.elapsed();

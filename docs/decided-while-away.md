@@ -286,7 +286,13 @@ say the word and it changes.
   knows when its window is in front.
 - **A change is on its way to the Keeper before the client hears it was
   made**, and the Core waits up to a second for the Keeper to take it:
-  a Keeper that has not read for that long is gone.
+  a Keeper that has not read for that long is gone. A Keeper that learns
+  of its Core's death reads what the Core wrote last before anything else:
+  kqueue promises no order between the two events (on macOS 27 the data
+  comes first, which the test of a stopped Keeper confirms either way).
+- **Moving a row moves it among the rows pinned as it is, or among those
+  not pinned**: the user's order, which pinning never changes, keeps every
+  other row in its place.
 - **Under a Keeper older than layouts, the Core keeps the layout to itself
   and refuses to close a Terminal**, saying to run `moonship handoff`,
   which brings the Keeper up to date: that Keeper would ignore the order

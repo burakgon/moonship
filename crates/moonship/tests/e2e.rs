@@ -2600,3 +2600,53 @@ fn this_version_starts_under_the_previous_versions_keeper() {
     ms.ok(&["close", &b]);
     assert_eq!(ms.ok(&["layout"]), format!("tab {a}\n"));
 }
+
+#[test]
+fn a_change_the_core_acknowledged_outlives_it_though_the_keeper_was_not_reading() {
+    let ms = Moonship::new();
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let signal = |name: &str, pid: &str| assert!(Command::new("kill").args([name, pid.trim()]).status().unwrap().success());
+    // The Keeper reads nothing while the Core acknowledges two changes and
+    // dies; it wakes to the Core's exit and to what the Core wrote last.
+    signal("-STOP", &keeper);
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["close", &c]);
+    let crashed = ms.core_pid();
+    signal("-9", &crashed);
+    signal("-CONT", &keeper);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.core_pid() == crashed {
+        assert!(Instant::now() < deadline, "no new Core");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:1,{b}:1)\n"));
+    assert!(!ms.run(&["read", &c]).status.success());
+}
+
+#[test]
+fn a_row_moved_while_another_is_pinned_keeps_its_place_once_that_is_unpinned() {
+    let ms = Moonship::new();
+    let [a, b, c, d]: [String; 4] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["pin", &d]);
+    // Alone among the pinned, D has nowhere to move.
+    ms.ok(&["move", &d, "3"]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {d}\ntab {a}\ntab {b}\ntab {c}\npinned {d}\n"));
+    // To the top, which a pinned row holds: the top of the rest.
+    ms.ok(&["move", &c, "1"]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {d}\ntab {c}\ntab {a}\ntab {b}\npinned {d}\n"));
+    ms.ok(&["join", &a, &b, "right"]);
+    ms.ok(&["tab", &a, "2"]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {d}\ntab {a}\ntab {c}\ntab {b}\npinned {d}\n"));
+    // Unpinned, D is where it was: last.
+    ms.ok(&["unpin", &d]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {c}\ntab {b}\ntab {d}\n"));
+    // A pinned row moves among the pinned.
+    ms.ok(&["pin", &b]);
+    ms.ok(&["pin", &d]);
+    ms.ok(&["move", &d, "1"]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {d}\ntab {b}\ntab {a}\ntab {c}\npinned {b} {d}\n"));
+    ms.ok(&["unpin", &b]);
+    ms.ok(&["unpin", &d]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {c}\ntab {d}\ntab {b}\n"));
+}

@@ -127,19 +127,16 @@ impl Layout {
     /// right after the Split it leaves.
     pub fn tab(&mut self, id: u32, at: Option<usize>) -> Result<(), String> {
         self.check(id)?;
-        let mut shown = self.shown_rows();
-        let from = shown.iter().position(|row| row.contains(id)).expect("checked");
-        if shown[from] == Node::Terminal(id) {
-            return at.map_or(Ok(()), |at| self.move_to(id, at));
+        let mut from = self.row_of(id);
+        if self.rows[from] != Node::Terminal(id) {
+            let rest = self.rows.remove(from).without(id).expect("a Split has two Panes or more");
+            self.rows.insert(from, rest);
+            from += 1;
+            self.rows.insert(from, Node::Terminal(id));
         }
-        let rest = shown.remove(from).without(id);
-        let mut at = at.map_or(from + 1, |at| at.max(1) - 1);
-        match rest {
-            Some(rest) => shown.insert(from, rest),
-            None => at = at.min(from),
+        if let Some(at) = at {
+            self.move_row(from, at);
         }
-        shown.insert(at.min(shown.len()), Node::Terminal(id));
-        self.rows = shown;
         Ok(())
     }
 
@@ -147,12 +144,30 @@ impl Layout {
     /// counted from 1.
     pub fn move_to(&mut self, id: u32, at: usize) -> Result<(), String> {
         self.check(id)?;
-        let mut shown = self.shown_rows();
-        let from = shown.iter().position(|row| row.contains(id)).expect("checked");
-        let row = shown.remove(from);
-        shown.insert((at.max(1) - 1).min(shown.len()), row);
-        self.rows = shown;
+        self.move_row(self.row_of(id), at);
         Ok(())
+    }
+
+    fn row_of(&self, id: u32) -> usize {
+        self.rows.iter().position(|row| row.contains(id)).expect("checked")
+    }
+
+    /// Moves a row to position `at` of the Sidebar, counted from 1, among
+    /// the rows pinned as it is, or not pinned as it is: the others keep
+    /// their places in the user's order, which pinning never changes.
+    fn move_row(&mut self, from: usize, at: usize) {
+        let row = self.rows.remove(from);
+        let pinned = |row: &Node| self.pinned.iter().any(|&id| row.contains(id));
+        let group = pinned(&row);
+        let same: Vec<usize> = (0..self.rows.len()).filter(|&i| pinned(&self.rows[i]) == group).collect();
+        let Some(&last) = same.last() else {
+            return self.rows.insert(from, row);
+        };
+        // The pinned rows are shown first.
+        let before = if group { 0 } else { self.rows.len() - same.len() };
+        let k = (at.max(1) - 1).saturating_sub(before);
+        let index = same.get(k).copied().unwrap_or(last + 1);
+        self.rows.insert(index, row);
     }
 
     /// Pins or unpins a Terminal: a pinned Pane keeps its whole Split on top.
@@ -229,10 +244,6 @@ impl Layout {
     pub fn shown(&self) -> Vec<&Node> {
         let pinned = |row: &&Node| self.pinned.iter().any(|&id| row.contains(id));
         self.rows.iter().filter(pinned).chain(self.rows.iter().filter(|row| !pinned(row))).collect()
-    }
-
-    fn shown_rows(&self) -> Vec<Node> {
-        self.shown().into_iter().cloned().collect()
     }
 
     fn check(&self, id: u32) -> Result<(), String> {
@@ -323,6 +334,12 @@ impl Layout {
             layout.judged.insert(id, status_from(status)?);
         }
         layout.focus = r.u32()?.checked_sub(1);
+        // Each Terminal sits in one place.
+        let mut all = layout.terminals();
+        all.sort_unstable();
+        if all.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
         r.end(layout)
     }
 }
