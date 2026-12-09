@@ -272,6 +272,13 @@ say the word and it changes.
 - **A theme is named, or two are, as macOS's appearance is light and
   dark**: `theme = oled` is always OLED; `theme = light/dark`, the
   default, follows macOS; `theme = light/oled` follows it onto OLED.
+- **The App follows macOS's appearance as it changes**, from one theme
+  of a pair to the other, at once (AppKit tells the view). A window whose
+  themes are both dark or both light looks so to AppKit too, its title
+  bar and traffic lights included; one that follows the system leaves
+  AppKit to follow it as well. In control mode the App's own appearance
+  stands in for the system's, dark, and an `appearance` control changes
+  it: the tests never read nor touch the user's.
 - **Focus (Do Not Disturb) is respected once the App is bundled, not
   before** (`docs/research/focus-and-alerts.md`): a bare executable
   cannot learn whether a Focus is on, and asking for notifications

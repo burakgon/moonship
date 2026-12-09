@@ -148,6 +148,9 @@ pub enum Event {
     Paste(String),
     /// Copy was chosen.
     Copy,
+    /// The view's appearance changed: its window's, the application's or
+    /// the system's, whichever it follows.
+    Appearance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1123,6 +1126,7 @@ callbacks! {
     fn scroll_wheel(event: Id) = Instance c"NSResponder" c"scrollWheel:";
     fn paste(sender: Id) = Instance c"NSTextView" c"paste:";
     fn copy(sender: Id) = Instance c"NSTextView" c"copy:";
+    fn view_did_change_effective_appearance() = Instance c"NSView" c"viewDidChangeEffectiveAppearance";
 }
 
 /// The view's class, defined the first time it is asked for.
@@ -1311,6 +1315,10 @@ extern "C" fn window_did_change_backing(this: Id, _: Sel, _: Id) {
 
 extern "C" fn window_will_close(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Close);
+}
+
+extern "C" fn view_did_change_effective_appearance(this: Id, _: Sel) {
+    deliver(this, Event::Appearance);
 }
 
 extern "C" fn window_did_become_key(this: Id, _: Sel, _: Id) {

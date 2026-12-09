@@ -3879,3 +3879,32 @@ fn the_app_applies_its_settings_as_they_are_saved() {
     std::fs::remove_file(&path).unwrap();
     size_until(&|size| size == (rows, cols));
 }
+
+#[test]
+fn the_app_follows_the_systems_appearance_from_one_theme_to_the_other() {
+    let ms = Moonship::new();
+    write_settings(&ms, "theme = light/oled\n");
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
+    let (width, _, _) = app.frame(&ms);
+    let at = ((y + h - 4) * width + x + w - 4) * 4;
+    let background_until = |app: &mut AppWindow, wanted: [u8; 3]| {
+        app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted);
+    };
+    let (dark, light, oled) = ([0x1c, 0x1c, 0x1e], [0xff; 3], [0; 3]);
+    // In control mode the App's appearance stands in for the system's,
+    // dark until told otherwise.
+    background_until(&mut app, oled);
+    assert_eq!(app.ask("appearance light"), "ok");
+    background_until(&mut app, light);
+    assert_eq!(app.ask("appearance dark"), "ok");
+    background_until(&mut app, oled);
+    // A theme alone keeps to itself.
+    write_settings(&ms, "theme = dark\n");
+    background_until(&mut app, dark);
+    assert_eq!(app.ask("appearance light"), "ok");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(app.frame(&ms).2[at..at + 3], dark);
+}

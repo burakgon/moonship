@@ -343,6 +343,7 @@ impl Viewer {
     fn handle(&mut self, view: View, event: Event) {
         match event {
             Event::Wake => self.woken(view),
+            Event::Appearance => self.apply(view, self.settings),
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
@@ -498,9 +499,11 @@ impl Viewer {
         self.apply(view, settings);
     }
 
-    /// Applies settings: what changed, and only that.
+    /// Applies settings, and the appearance: what changed, and only that.
     fn apply(&mut self, view: View, mut settings: Settings) {
-        if settings == self.settings {
+        let dark = self.app.dark().unwrap_or(true);
+        let theme = if dark { settings.theme.1 } else { settings.theme.0 };
+        if settings == self.settings && theme == self.theme {
             return;
         }
         if settings.font_size != self.settings.font_size {
@@ -518,8 +521,7 @@ impl Viewer {
             eprintln!("moonship: cannot set the window's appearance: {reason}");
         }
         self.settings = settings;
-        let dark = self.app.dark().unwrap_or(true);
-        self.theme = if dark { settings.theme.1 } else { settings.theme.0 };
+        self.theme = theme;
         self.place();
         view.request_frame();
     }
@@ -860,6 +862,13 @@ impl Viewer {
                 Pointer::ResizeAcross => "resize-across",
                 Pointer::ResizeDown => "resize-down",
             }),
+            ["appearance", look @ ("light" | "dark" | "system")] => {
+                let dark = match *look {
+                    "system" => None,
+                    look => Some(look == "dark"),
+                };
+                reply(self.app.set_appearance(dark));
+            }
             ["theme", name] => match Theme::named(name) {
                 Some(theme) => {
                     self.theme = theme;
