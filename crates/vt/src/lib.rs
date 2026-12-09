@@ -29,6 +29,10 @@ impl Screen {
                 row: 0,
                 col: 0,
                 pen: Style::DEFAULT,
+                top: 0,
+                bottom: rows as usize - 1,
+                modes: Modes::default(),
+                saved: None,
             },
         }
     }
@@ -99,15 +103,30 @@ impl Screen {
                 write_char(&mut out, cell, &mut style);
             }
         }
-        if g.col < g.cols() {
-            out.extend_from_slice(format!("\x1b[{};{}H", g.row + 1, g.col + 1).as_bytes());
-        } else {
-            // A pending wrap is re-armed by printing the last cell again.
-            out.extend_from_slice(format!("\x1b[{};{}H", g.row + 1, g.cols()).as_bytes());
-            write_char(&mut out, &g.cells[g.row][g.cols() - 1], &mut style);
+        // Set after the rows, which were written with the whole screen
+        // scrolling; it moves the cursor, which is placed next.
+        if (g.top, g.bottom) != (0, g.cells.len() - 1) {
+            out.extend_from_slice(format!("\x1b[{};{}r", g.top + 1, g.bottom + 1).as_bytes());
         }
+        let mut origin = false;
+        if let Some(saved) = g.saved {
+            g.write_place(&mut out, &mut style, &mut origin, saved.origin, saved.row, saved.col);
+            if style != saved.pen {
+                write_sgr(&mut out, &saved.pen);
+                style = saved.pen;
+            }
+            out.extend_from_slice(b"\x1b7");
+        }
+        g.write_place(&mut out, &mut style, &mut origin, g.modes.origin, g.row, g.col);
         if style != g.pen {
             write_sgr(&mut out, &g.pen);
+        }
+        // Last, so that none of them changed how the rows were written.
+        let modes = [(g.modes.insert, "\x1b[4h"), (g.modes.newline, "\x1b[20h"), (!g.modes.autowrap, "\x1b[?7l")];
+        for (set, sequence) in modes {
+            if set {
+                out.extend_from_slice(sequence.as_bytes());
+            }
         }
         out.extend(self.parser.pending());
         out
@@ -193,6 +212,41 @@ struct Grid {
     col: usize,
     /// The style of the text printed next.
     pen: Style,
+    /// The scroll region: the first and last rows that scrolling moves.
+    top: usize,
+    bottom: usize,
+    modes: Modes,
+    /// What DECSC saved for DECRC.
+    saved: Option<Saved>,
+}
+
+/// The cursor as DECSC saves it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Saved {
+    row: usize,
+    /// One past the last column keeps a pending wrap.
+    col: usize,
+    pen: Style,
+    origin: bool,
+}
+
+/// The modes programs set with SM, RM, DECSET and DECRST.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Modes {
+    /// DECOM: positions count from the scroll region, which holds the cursor.
+    origin: bool,
+    /// DECAWM: text reaching the right edge continues on the next row.
+    autowrap: bool,
+    /// IRM: text pushes the rest of its row right instead of replacing it.
+    insert: bool,
+    /// LNM: a line feed also returns the carriage.
+    newline: bool,
+}
+
+impl Default for Modes {
+    fn default() -> Self {
+        Self { origin: false, autowrap: true, insert: false, newline: false }
+    }
 }
 
 impl Grid {
@@ -205,6 +259,23 @@ impl Grid {
     fn go_to(&mut self, row: usize, col: usize) {
         self.row = row.min(self.cells.len() - 1);
         self.col = col.min(self.cols() - 1);
+    }
+
+    /// Writes what puts the cursor at `row`, `col` (one past the last column
+    /// for a pending wrap) with origin mode as `origin`, given the origin
+    /// mode of the screen being written to.
+    fn write_place(&self, out: &mut Vec<u8>, style: &mut Style, now: &mut bool, origin: bool, row: usize, col: usize) {
+        if origin != *now {
+            out.extend_from_slice(if origin { b"\x1b[?6h" } else { b"\x1b[?6l" });
+            *now = origin;
+        }
+        let first = if origin { self.top } else { 0 };
+        let cols = self.cols();
+        out.extend_from_slice(format!("\x1b[{};{}H", row.saturating_sub(first) + 1, col.min(cols - 1) + 1).as_bytes());
+        if col == cols {
+            // A pending wrap is re-armed by printing the last cell again.
+            write_char(out, &self.cells[row][cols - 1], style);
+        }
     }
 
     /// What erasing leaves: a blank in the pen's background color, and no
@@ -252,6 +323,54 @@ impl Grid {
         }
     }
 
+    /// Moves the cursor to a position a program named: counted from the
+    /// scroll region, and held inside it, in origin mode.
+    fn place(&mut self, row: usize, col: usize) {
+        match self.modes.origin {
+            true => self.go_to((self.top + row).min(self.bottom), col),
+            false => self.go_to(row, col),
+        }
+    }
+
+    /// The row `n` above the cursor: a cursor inside the region or below it
+    /// stops at its top margin.
+    fn up(&self, n: usize) -> usize {
+        let limit = if self.row >= self.top { self.top } else { 0 };
+        self.row.saturating_sub(n).max(limit)
+    }
+
+    /// The row `n` below the cursor: a cursor inside the region or above it
+    /// stops at its bottom margin.
+    fn down(&self, n: usize) -> usize {
+        let limit = if self.row <= self.bottom { self.bottom } else { self.cells.len() - 1 };
+        (self.row + n).min(limit)
+    }
+
+    fn set_private_mode(&mut self, mode: u16, on: bool) {
+        match mode {
+            6 => {
+                self.modes.origin = on;
+                self.place(0, 0);
+            }
+            7 => self.modes.autowrap = on,
+            _ => {}
+        }
+    }
+
+    fn save_cursor(&mut self) {
+        let (row, col, pen, origin) = (self.row, self.col, self.pen, self.modes.origin);
+        self.saved = Some(Saved { row, col, pen, origin });
+    }
+
+    /// Restores what DECSC saved, or goes home with the default pen.
+    fn restore_cursor(&mut self) {
+        let saved = self.saved.unwrap_or(Saved { row: 0, col: 0, pen: Style::DEFAULT, origin: false });
+        self.row = saved.row.min(self.cells.len() - 1);
+        self.col = saved.col.min(self.cols());
+        self.pen = saved.pen;
+        self.modes.origin = saved.origin;
+    }
+
     fn go_to_row(&mut self, row: usize) {
         self.go_to(row, self.col.min(self.cols() - 1));
     }
@@ -260,36 +379,118 @@ impl Grid {
         self.go_to(self.row, col);
     }
 
+    /// Down one row, scrolling the region when at its bottom; any pending
+    /// wrap is dropped.
     fn line_feed(&mut self) {
-        if self.row + 1 < self.cells.len() {
+        self.col = self.col.min(self.cols() - 1);
+        if self.row == self.bottom {
+            self.scroll_up(1);
+        } else if self.row + 1 < self.cells.len() {
             self.row += 1;
-        } else {
-            let cols = self.cols();
-            let top = self.cells.remove(0);
-            if self.history.len() == HISTORY_ROWS {
-                self.history.pop_front();
-            }
-            self.history.push_back(top);
-            let blank = self.blank();
-            self.cells.push(vec![blank; cols]);
         }
+    }
+
+    /// Up one row, scrolling the region down when at its top.
+    fn reverse_index(&mut self) {
+        self.col = self.col.min(self.cols() - 1);
+        if self.row == self.top {
+            self.scroll_down(1);
+        } else {
+            self.row = self.row.saturating_sub(1);
+        }
+    }
+
+    /// Moves the region's rows up by `n`, bringing in blank rows at its
+    /// bottom. Rows leaving a region that starts at the top of the screen
+    /// go to history.
+    fn scroll_up(&mut self, n: usize) {
+        let (top, bottom) = (self.top, self.bottom);
+        let blank = vec![self.blank(); self.cols()];
+        for _ in 0..n.min(bottom - top + 1) {
+            let gone = self.cells.remove(top);
+            if top == 0 {
+                if self.history.len() == HISTORY_ROWS {
+                    self.history.pop_front();
+                }
+                self.history.push_back(gone);
+            }
+            self.cells.insert(bottom, blank.clone());
+        }
+    }
+
+    /// Moves rows `from..=bottom` of the region down by `n`, bringing in
+    /// blank rows at `from`; rows pushed past the bottom are lost.
+    fn scroll_down_from(&mut self, from: usize, n: usize) {
+        let blank = vec![self.blank(); self.cols()];
+        for _ in 0..n.min(self.bottom - from + 1) {
+            self.cells.remove(self.bottom);
+            self.cells.insert(from, blank.clone());
+        }
+    }
+
+    fn scroll_down(&mut self, n: usize) {
+        self.scroll_down_from(self.top, n);
+    }
+
+    /// Removes `n` rows at `from`, pulling the rest of the region up.
+    fn delete_rows(&mut self, from: usize, n: usize) {
+        let blank = vec![self.blank(); self.cols()];
+        for _ in 0..n.min(self.bottom - from + 1) {
+            self.cells.remove(from);
+            self.cells.insert(self.bottom, blank.clone());
+        }
+    }
+
+    fn in_region(&self) -> bool {
+        (self.top..=self.bottom).contains(&self.row)
     }
 }
 
 impl Actions for Grid {
-    fn print(&mut self, c: char) {
-        if self.col == self.cols() {
-            self.col = 0;
-            self.line_feed();
+    fn esc(&mut self, intermediate: Option<u8>, action: u8) {
+        match (intermediate, action) {
+            (None, b'D') => self.line_feed(),
+            (None, b'E') => {
+                self.line_feed();
+                self.col = 0;
+            }
+            (None, b'M') => self.reverse_index(),
+            (None, b'7') => self.save_cursor(),
+            (None, b'8') => self.restore_cursor(),
+            _ => {}
         }
-        self.cells[self.row][self.col] = Cell { ch: c, style: self.pen };
-        self.col += 1;
+    }
+
+    fn print(&mut self, c: char) {
+        let cols = self.cols();
+        if self.col == cols {
+            match self.modes.autowrap {
+                true => {
+                    self.line_feed();
+                    self.col = 0;
+                }
+                false => self.col = cols - 1,
+            }
+        }
+        let row = &mut self.cells[self.row];
+        if self.modes.insert {
+            row[self.col..].rotate_right(1);
+        }
+        row[self.col] = Cell { ch: c, style: self.pen };
+        if self.col + 1 < cols || self.modes.autowrap {
+            self.col += 1;
+        }
     }
 
     fn execute(&mut self, control: u8) {
         match control {
             b'\r' => self.col = 0,
-            b'\n' => self.line_feed(),
+            b'\n' | 0x0b | 0x0c => {
+                self.line_feed();
+                if self.modes.newline {
+                    self.col = 0;
+                }
+            }
             _ => {}
         }
     }
@@ -298,15 +499,31 @@ impl Actions for Grid {
         // The count or position most sequences take: 1 when left out.
         let n = usize::from(seq.param(0, 1));
         match (seq.private, action) {
-            (None, b'H' | b'f') => self.go_to(usize::from(seq.param(0, 1)) - 1, usize::from(seq.param(1, 1)) - 1),
-            (None, b'A') => self.go_to_row(self.row.saturating_sub(n)),
-            (None, b'B' | b'e') => self.go_to_row(self.row + n),
+            (None, b'H' | b'f') => self.place(usize::from(seq.param(0, 1)) - 1, usize::from(seq.param(1, 1)) - 1),
+            (None, b'A') => self.go_to_row(self.up(n)),
+            (None, b'B' | b'e') => self.go_to_row(self.down(n)),
             (None, b'C' | b'a') => self.go_to_col(self.col.min(self.cols() - 1) + n),
             (None, b'D') => self.go_to_col(self.col.min(self.cols() - 1).saturating_sub(n)),
-            (None, b'E') => self.go_to(self.row + n, 0),
-            (None, b'F') => self.go_to(self.row.saturating_sub(n), 0),
+            (None, b'E') => self.go_to(self.down(n), 0),
+            (None, b'F') => self.go_to(self.up(n), 0),
             (None, b'G' | b'`') => self.go_to_col(n - 1),
-            (None, b'd') => self.go_to_row(n - 1),
+            (None, b'd') => self.place(n - 1, self.col.min(self.cols() - 1)),
+            (None, b'h' | b'l') => {
+                for i in 0..seq.len() {
+                    match seq.get(i) {
+                        4 => self.modes.insert = action == b'h',
+                        20 => self.modes.newline = action == b'h',
+                        _ => {}
+                    }
+                }
+            }
+            (None, b's') => self.save_cursor(),
+            (None, b'u') => self.restore_cursor(),
+            (Some(b'?'), b'h' | b'l') => {
+                for i in 0..seq.len() {
+                    self.set_private_mode(seq.get(i), action == b'h');
+                }
+            }
             (None, b'J') => self.erase_display(seq.get(0)),
             (None, b'K') => self.erase_line(seq.get(0)),
             (None, b'X') => {
@@ -314,6 +531,25 @@ impl Actions for Grid {
                 self.erase(self.row, col, col + n);
             }
             (None, b'm') => self.sgr(seq),
+            (None, b'r') => {
+                let rows = self.cells.len();
+                let top = usize::from(seq.param(0, 1)) - 1;
+                let bottom = usize::from(seq.param(1, rows as u16)).min(rows) - 1;
+                if top < bottom {
+                    (self.top, self.bottom) = (top, bottom);
+                    self.place(0, 0);
+                }
+            }
+            (None, b'S') => self.scroll_up(n),
+            (None, b'T') => self.scroll_down(n),
+            (None, b'L') if self.in_region() => {
+                self.scroll_down_from(self.row, n);
+                self.col = 0;
+            }
+            (None, b'M') if self.in_region() => {
+                self.delete_rows(self.row, n);
+                self.col = 0;
+            }
             _ => {}
         }
     }

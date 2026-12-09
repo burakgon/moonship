@@ -116,6 +116,14 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     // Erasing in a background color, and rows scrolled in with it.
     (5, 3, b"abcdefghijklmno\x1b[2;3H\x1b[44m\x1b[K\x1b[1J\x1b[0mz\x1b[45m\r\n\r\n\r\ny"),
     (4, 2, b"a\r\nb\x1b[41mc\x1b[0m\r\nd"),
+    // A saved cursor with its pen; then one saved with a pending wrap in
+    // origin mode.
+    (5, 4, b"\x1b[2;3H\x1b[31m\x1b7\x1b[0m\x1b[4;1Hxy\x1b8z"),
+    (5, 4, b"\x1b[2;3r\x1b[?6habcde\x1b7\x1b[?6l\x1b[4;1Hq\x1b8r\x1b[2;2Hs"),
+    // Autowrap off, insert mode, newline mode, each set and then reset.
+    (5, 3, b"\x1b[?7labcdefg\x1b[4h\x1b[1GXY\x1b[20h\nZ\x1b[?7h\x1b[4l\x1b[20l\nW"),
+    // A scroll region, scrolled both ways.
+    (6, 5, b"0\r\n1\r\n2\r\n3\r\n4\x1b[2;4r\x1b[4;1H\nx\nyz\x1bM\x1bMw\x1b[Lv"),
     (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
 ];
 
@@ -276,4 +284,100 @@ fn a_line_feed_that_scrolls_brings_in_a_row_of_the_current_background() {
     let s = screen(3, 2, b"a\r\nb\x1b[44m\r\n\x1b[0mc");
     let blue = Cell { ch: ' ', style: Style { bg: Color::Indexed(4), ..Style::default() } };
     assert_eq!(s.line(1), [Cell { ch: 'c', style: Style::default() }, blue, blue]);
+}
+
+#[test]
+fn scrolling_stays_inside_the_scroll_region_and_keeps_history_only_from_the_top() {
+    // Rows 0 to 4 hold their own number; the region is rows 2 to 4 counted
+    // from 1, so "0" and "4" lie outside it. xterm keeps the rows scrolled
+    // off a region only when the region starts at the top of the screen.
+    let rows = "0\r\n1\r\n2\r\n3\r\n4";
+    let cases: [(&str, [&str; 5], &[&str]); 16] = [
+        ("\x1b[2;4r\x1b[4;1H\n", ["0", "2", "3", "", "4"], &[]),
+        ("\x1b[2;4r\x1b[4;3H\x1bD", ["0", "2", "3", "", "4"], &[]),
+        ("\x1b[2;4r\x1b[4;3H\x1bE", ["0", "2", "3", "", "4"], &[]),
+        ("\x1b[2;4r\x1b[2;1H\x1bM", ["0", "", "1", "2", "4"], &[]),
+        ("\x1b[2;4r\x1b[S", ["0", "2", "3", "", "4"], &[]),
+        ("\x1b[2;4r\x1b[2S", ["0", "3", "", "", "4"], &[]),
+        ("\x1b[2;4r\x1b[T", ["0", "", "1", "2", "4"], &[]),
+        ("\x1b[2;4r\x1b[3;1H\x1b[L", ["0", "1", "", "2", "4"], &[]),
+        ("\x1b[2;4r\x1b[3;1H\x1b[2M", ["0", "1", "", "", "4"], &[]),
+        ("\x1b[2;4r\x1b[3;1H\x1b[M", ["0", "1", "3", "", "4"], &[]),
+        // Inserting or deleting lines outside the region does nothing.
+        ("\x1b[2;4r\x1b[5;1H\x1b[L", ["0", "1", "2", "3", "4"], &[]),
+        // Below the region, at the bottom of the screen: no scrolling.
+        ("\x1b[2;4r\x1b[5;1H\n", ["0", "1", "2", "3", "4"], &[]),
+        ("\x1b[1;3r\x1b[3;1H\n", ["1", "2", "", "3", "4"], &["0"]),
+        // A region of one row is refused; no parameters mean the whole screen.
+        ("\x1b[3;3r\x1b[5;1H\n", ["1", "2", "3", "4", ""], &["0"]),
+        ("\x1b[2;4r\x1b[r\x1b[5;1H\n", ["1", "2", "3", "4", ""], &["0"]),
+        ("\x1b[1;1H\x1bM", ["", "0", "1", "2", "3"], &[]),
+    ];
+    for (bytes, expected, history) in cases {
+        let s = screen(10, 5, format!("{rows}{bytes}").as_bytes());
+        assert_eq!((s.rows(), s.history()), (expected.map(String::from).to_vec(), history.iter().map(|r| r.to_string()).collect()), "{bytes:?}");
+    }
+}
+
+#[test]
+fn origin_mode_counts_from_the_scroll_region_and_the_margins_stop_the_cursor() {
+    use vt::Cursor;
+    // A 10 x 5 screen with the region on rows 2 to 4 counted from 1.
+    let cases: [(&str, (usize, usize)); 12] = [
+        ("\x1b[?6h", (1, 0)),
+        ("\x1b[?6h\x1b[2;3H", (2, 2)),
+        ("\x1b[?6h\x1b[9;1H", (3, 0)),
+        ("\x1b[?6h\x1b[9A", (1, 0)),
+        ("\x1b[?6h\x1b[2d", (2, 0)),
+        ("\x1b[?6h\x1b[2;2H\x1b[?6l", (0, 0)),
+        // Without origin mode: up and down stop at a margin they start inside.
+        ("\x1b[4;1H\x1b[9A", (1, 0)),
+        ("\x1b[1;1H\x1b[A", (0, 0)),
+        ("\x1b[2;1H\x1b[9B", (3, 0)),
+        ("\x1b[5;1H\x1b[B", (4, 0)),
+        ("\x1b[3;5H\x1b[9F", (1, 0)),
+        // A line feed drops a pending wrap: the cursor stays in the last column.
+        ("\x1b[r\x1b[1;6Habcde\n", (1, 9)),
+    ];
+    for (bytes, (row, col)) in cases {
+        let s = screen(10, 5, format!("\x1b[2;4r{bytes}").as_bytes());
+        assert_eq!(s.cursor(), Cursor { row, col }, "{bytes:?}");
+    }
+}
+
+#[test]
+fn a_saved_cursor_keeps_its_position_pen_origin_mode_and_pending_wrap() {
+    use vt::{Color, Style};
+    let red = Style { fg: Color::Indexed(1), ..Style::default() };
+    // ESC 7 and ESC 8 (DECSC, DECRC), and xterm's CSI s and CSI u.
+    for (save, restore) in [("\x1b7", "\x1b8"), ("\x1b[s", "\x1b[u")] {
+        let s = screen(5, 3, format!("\x1b[2;3H\x1b[31m{save}\x1b[3;5H\x1b[0m{restore}x").as_bytes());
+        assert_eq!((s.rows(), s.line(1)[2].style), (vec!["".into(), "  x".into(), "".into()], red), "{save:?}");
+    }
+    // Restoring what was never saved goes home with the default pen.
+    let s = screen(5, 3, b"\x1b[31m\x1b[3;3H\x1b8x");
+    assert_eq!((s.rows(), s.line(0)[0].style), (vec!["x".into(), "".into(), "".into()], Style::default()));
+    // A pending wrap comes back too: the next character wraps.
+    assert_eq!(screen(5, 3, b"abcde\x1b7\x1b[3;1H\x1b8x").rows(), ["abcde", "x", ""]);
+    // So does origin mode: positions count from the region again.
+    let s = screen(5, 4, b"\x1b[2;3r\x1b[?6h\x1b7\x1b[?6l\x1b8\x1b[1;1Hx");
+    assert_eq!(s.rows(), ["", "x", "", ""]);
+}
+
+#[test]
+fn autowrap_insert_and_newline_modes_change_where_text_and_line_feeds_land() {
+    let cases: [(&[u8], [&str; 2]); 6] = [
+        // DECAWM off: text at the right edge overwrites the last column.
+        (b"\x1b[?7labcdefg", ["abcdg", ""]),
+        (b"\x1b[?7l\x1b[?7habcdefg", ["abcde", "fg"]),
+        // IRM: text pushes the rest of the row right; what passes the edge is lost.
+        (b"abcd\x1b[1G\x1b[4hXY", ["XYabc", ""]),
+        (b"abcd\x1b[1G\x1b[4h\x1b[4lXY", ["XYcd", ""]),
+        // LNM: a line feed also returns the carriage.
+        (b"\x1b[20ha\nb", ["a", "b"]),
+        (b"\x1b[20h\x1b[20la\nb", ["a", " b"]),
+    ];
+    for (bytes, rows) in cases {
+        assert_eq!(screen(5, 2, bytes).rows(), rows, "{:?}", String::from_utf8_lossy(bytes));
+    }
 }

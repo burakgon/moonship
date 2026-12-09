@@ -10,6 +10,8 @@ pub trait Actions {
     fn print(&mut self, c: char);
     fn execute(&mut self, control: u8);
     fn csi(&mut self, seq: &Csi, action: u8);
+    /// An escape sequence: `ESC`, an optional intermediate, a final byte.
+    fn esc(&mut self, intermediate: Option<u8>, action: u8);
 }
 
 /// A complete control sequence: `ESC [`, optional private marker,
@@ -53,6 +55,7 @@ impl Csi {
 enum State {
     Ground,
     Escape,
+    EscapeIntermediate,
     CsiEntry,
     CsiParam,
     CsiIgnore,
@@ -63,11 +66,13 @@ pub struct Parser {
     state: State,
     csi: Csi,
     utf8: Utf8,
+    /// The intermediate of the escape sequence under way.
+    intermediate: Option<u8>,
 }
 
 impl Default for Parser {
     fn default() -> Self {
-        Self { state: State::Ground, csi: Csi::default(), utf8: Utf8::default() }
+        Self { state: State::Ground, csi: Csi::default(), utf8: Utf8::default(), intermediate: None }
     }
 }
 
@@ -80,6 +85,7 @@ impl Parser {
         match self.state {
             State::Ground => out.extend_from_slice(&self.utf8.bytes[..self.utf8.len]),
             State::Escape => out.push(0x1b),
+            State::EscapeIntermediate => out.extend([0x1b].into_iter().chain(self.intermediate)),
             State::CsiEntry | State::CsiParam => {
                 let csi = &self.csi;
                 out.extend_from_slice(b"\x1b[");
@@ -135,6 +141,24 @@ impl Parser {
                     self.state = State::CsiEntry;
                 }
                 0x00..=0x1f => actions.execute(byte),
+                0x20..=0x2f => {
+                    self.intermediate = Some(byte);
+                    self.state = State::EscapeIntermediate;
+                }
+                0x30..=0x7e => {
+                    self.state = State::Ground;
+                    actions.esc(None, byte);
+                }
+                _ => self.state = State::Ground,
+            },
+            State::EscapeIntermediate => match byte {
+                0x00..=0x1f => actions.execute(byte),
+                // A second intermediate: no sequence this engine knows.
+                0x20..=0x2f => self.intermediate = Some(0x7f),
+                0x30..=0x7e => {
+                    self.state = State::Ground;
+                    actions.esc(self.intermediate.filter(|&i| i != 0x7f), byte);
+                }
                 _ => self.state = State::Ground,
             },
             State::CsiEntry | State::CsiParam => match byte {
