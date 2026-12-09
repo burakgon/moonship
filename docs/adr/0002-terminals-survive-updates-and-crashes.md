@@ -1,6 +1,6 @@
 # Terminals survive App updates, Core updates and Core crashes
 
-Rex ends running programs whenever its server restarts onto a new version, and Herdr keeps programs alive through a core update only by leaving them in the old version's holder process. Surviving an update is therefore the minimum, not a feature; the gap is that no one hands running terminals to the new code. Our guarantee:
+Rex ends running programs whenever its server restarts onto a new version, and Herdr keeps programs alive through a core update only by leaving them in the old version's holder process. Surviving an update is therefore the minimum, not a feature. The gap: neither of them, nor tmux, hands running terminals to a process running the new code. Our guarantee:
 
 | Event | What survives |
 |---|---|
