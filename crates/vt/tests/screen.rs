@@ -133,6 +133,10 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (5, 2, b"\x1b[?25l\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h\x1b[?1002h\x1b[?1006h\x1b[?1007h\x1b[?2026h\x1b[?5h\x1b[5 q\x1b[?12l\x1b[>1u\x1b[>3u\x1b[=9;2ux"),
     (5, 2, b"\x1b[?9h\x1b[?1015hx\x1b[?1003h\x1b[?1005h\x1b[?1016hy\x1b[?12h\x1b[4 q"),
     (5, 2, b"\x1b[?12hx\x1b[?12ly"),
+    // The alternate screen over a main screen with history, each with its
+    // own saved cursor and keyboard flags, left again at the end.
+    (5, 3, b"main\r\n2\r\n3\r\n4\x1b[>1u\x1b[1;2H\x1b7\x1b[?1049halt\r\nxy\x1b[>2u\x1b[2;2H\x1b7z\x1b[44m\r\n\r\nw\x1b[?1049lq"),
+    (4, 2, b"\x1b[?47ha\x1b[?6h\x1b[2;2Hb\x1b[?47lc"),
     // A scroll region, scrolled both ways.
     (6, 5, b"0\r\n1\r\n2\r\n3\r\n4\x1b[2;4r\x1b[4;1H\nx\nyz\x1bM\x1bMw\x1b[Lv"),
     (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
@@ -607,4 +611,30 @@ fn a_program_can_ask_whether_a_mode_is_set_and_which_keyboard_flags_it_has() {
         let mut s = screen(10, 2, bytes);
         assert_eq!(replies(&mut s), reply, "{:?}", String::from_utf8_lossy(bytes));
     }
+}
+
+#[test]
+fn the_alternate_screen_is_a_blank_screen_without_history_that_leaves_the_main_one_intact() {
+    use vt::Cursor;
+    // 1049 saves the cursor, switches and clears; leaving restores both.
+    let mut s = screen(5, 2, b"a\x1b[?1049hb");
+    assert_eq!((s.rows(), s.modes().alt_screen), (vec![" b".to_owned(), "".to_owned()], true));
+    s.feed(b"\x1b[2;3H\x1b[?1049lc");
+    assert_eq!((s.rows(), s.modes().alt_screen), (vec!["ac".to_owned(), "".to_owned()], false));
+    // Rows scrolled off the alternate screen are gone.
+    let s = screen(5, 2, b"x\x1b[?1049h1\r\n2\r\n3");
+    assert_eq!((s.rows(), s.history()), (vec!["2".to_owned(), "3".to_owned()], vec![]));
+    // 47 switches without saving the cursor; 1047 also clears on leaving.
+    let s = screen(5, 2, b"a\x1b[?47h\x1b[2;1Hb\x1b[?47lc");
+    assert_eq!((s.rows(), s.cursor()), (vec!["a".to_owned(), " c".to_owned()], Cursor { row: 1, col: 2 }));
+    let s = screen(5, 2, b"\x1b[?1047hgone\x1b[?1047l\x1b[?1047h");
+    assert_eq!(s.rows(), ["", ""]);
+    // Each screen has its own saved cursor and keyboard flags.
+    let s = screen(5, 2, b"\x1b[>1u\x1b[2;2H\x1b7\x1b[?1049h\x1b[>4u\x1b[1;4H\x1b7\x1b[?1049l\x1b8z");
+    assert_eq!((s.rows(), s.modes().keyboard), (vec!["".to_owned(), " z".to_owned()], 1));
+    // A resize reaches the screen underneath too.
+    let mut s = screen(5, 3, b"1\r\n2\r\n3\x1b[?1049h");
+    s.resize(5, 2);
+    s.feed(b"\x1b[?1049l");
+    assert_eq!((s.rows(), s.history()), (vec!["2".to_owned(), "3".to_owned()], vec!["1".to_owned()]));
 }

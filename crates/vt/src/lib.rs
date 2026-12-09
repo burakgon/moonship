@@ -46,6 +46,7 @@ impl Screen {
                 last: None,
                 events: Vec::new(),
                 keyboard: Vec::new(),
+                underneath: None,
             },
         }
     }
@@ -70,7 +71,8 @@ impl Screen {
             return;
         }
         if cols != old_cols {
-            for row in g.cells.iter_mut().chain(g.history.iter_mut()) {
+            let underneath = g.underneath.iter_mut().flat_map(|main| main.cells.iter_mut());
+            for row in g.cells.iter_mut().chain(g.history.iter_mut()).chain(underneath) {
                 row.resize(cols, Cell::BLANK);
             }
             g.tabs = (0..cols).map(|col| g.tabs.get(col).copied().unwrap_or(col % 8 == 0)).collect();
@@ -80,24 +82,17 @@ impl Screen {
         }
         // A resize comes between the character and any REP after it.
         g.last = None;
-        while g.cells.len() > rows && g.row + 1 < g.cells.len() && g.cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
-            g.cells.pop();
-        }
-        while g.cells.len() > rows {
-            let gone = g.cells.remove(0);
-            if g.history.len() == HISTORY_ROWS {
-                g.history.pop_front();
-            }
-            g.history.push_back(gone);
-            g.row = g.row.saturating_sub(1);
-        }
-        while g.cells.len() < rows {
-            match g.history.pop_back() {
-                Some(row) => {
-                    g.cells.insert(0, row);
-                    g.row += 1;
+        match g.underneath.as_deref_mut() {
+            None => fit(&mut g.cells, Some(&mut g.history), &mut g.row, cols, rows),
+            Some(main) => {
+                fit(&mut g.cells, None, &mut g.row, cols, rows);
+                // The main screen keeps the rows around the cursor it saved.
+                let mut row = main.saved.map_or(main.cells.len() - 1, |saved| saved.row);
+                fit(&mut main.cells, Some(&mut g.history), &mut row, cols, rows);
+                if let Some(saved) = &mut main.saved {
+                    saved.row = row;
+                    saved.col = saved.col.min(cols);
                 }
-                None => g.cells.push(vec![Cell::BLANK; cols]),
             }
         }
         (g.top, g.bottom) = (0, rows - 1);
@@ -116,6 +111,7 @@ impl Screen {
     pub fn modes(&self) -> Modes {
         let mut modes = self.grid.modes;
         modes.keyboard = self.grid.keyboard.last().copied().unwrap_or(0);
+        modes.alt_screen = self.grid.underneath.is_some();
         modes
     }
 
@@ -164,7 +160,9 @@ impl Screen {
         let g = &self.grid;
         let mut out = Vec::new();
         let mut style = Style::DEFAULT;
-        for (i, row) in g.history.iter().chain(g.cells.iter()).enumerate() {
+        // The main screen first, whichever is shown.
+        let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
+        for (i, row) in g.history.iter().chain(main.iter()).enumerate() {
             if i > 0 {
                 // A row scrolled in takes the pen's background: the rebuilt
                 // screen must scroll in plain rows, as the original did.
@@ -192,6 +190,35 @@ impl Screen {
             out.extend_from_slice(format!("\x1b[{};{}r", g.top + 1, g.bottom + 1).as_bytes());
         }
         let mut origin = false;
+        if let Some(main) = g.underneath.as_deref() {
+            // What the main screen keeps of its own, then the switch, then
+            // the alternate screen's rows, each placed: nothing may scroll.
+            if let Some(saved) = main.saved {
+                g.write_place(&mut out, &mut style, &mut origin, saved.origin, saved.row, saved.col);
+                if style != saved.pen {
+                    write_sgr(&mut out, &saved.pen);
+                    style = saved.pen;
+                }
+                out.extend_from_slice(b"\x1b7");
+            }
+            for flags in &main.keyboard {
+                out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
+            }
+            if origin {
+                out.extend_from_slice(b"\x1b[?6l");
+                origin = false;
+            }
+            out.extend_from_slice(b"\x1b[?1047h");
+            for (i, row) in g.cells.iter().enumerate() {
+                let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
+                if end > 0 {
+                    out.extend_from_slice(format!("\x1b[{};1H", i + 1).as_bytes());
+                    for cell in &row[..end] {
+                        write_char(&mut out, cell, &mut style);
+                    }
+                }
+            }
+        }
         if let Some(saved) = g.saved {
             g.write_place(&mut out, &mut style, &mut origin, saved.origin, saved.row, saved.col);
             if style != saved.pen {
@@ -219,6 +246,34 @@ impl Screen {
         }
         out.extend(self.parser.pending());
         out
+    }
+}
+
+/// Gives rows a new height around the cursor's `row`: blank rows below it
+/// go first, then rows above it, into `history` if there is one; a taller
+/// screen takes rows back from history, or adds blank ones.
+fn fit(cells: &mut Vec<Vec<Cell>>, mut history: Option<&mut VecDeque<Vec<Cell>>>, row: &mut usize, cols: usize, rows: usize) {
+    while cells.len() > rows && *row + 1 < cells.len() && cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
+        cells.pop();
+    }
+    while cells.len() > rows {
+        let gone = cells.remove(0);
+        if let Some(history) = history.as_deref_mut() {
+            if history.len() == HISTORY_ROWS {
+                history.pop_front();
+            }
+            history.push_back(gone);
+        }
+        *row = row.saturating_sub(1);
+    }
+    while cells.len() < rows {
+        match history.as_deref_mut().and_then(VecDeque::pop_back) {
+            Some(back) => {
+                cells.insert(0, back);
+                *row += 1;
+            }
+            None => cells.push(vec![Cell::BLANK; cols]),
+        }
     }
 }
 
@@ -316,6 +371,17 @@ struct Grid {
     events: Vec<Event>,
     /// The kitty keyboard protocol's stack of flags, newest last.
     keyboard: Vec<u8>,
+    /// The main screen, while the alternate screen is shown.
+    underneath: Option<Box<Underneath>>,
+}
+
+/// What the main screen keeps of its own while the alternate one is shown;
+/// the cursor, pen, modes, tab stops and scroll region are shared.
+#[derive(Debug)]
+struct Underneath {
+    cells: Vec<Vec<Cell>>,
+    saved: Option<Saved>,
+    keyboard: Vec<u8>,
 }
 
 /// The cursor as DECSC saves it.
@@ -362,6 +428,9 @@ pub struct Modes {
     pub reverse_video: bool,
     /// The kitty keyboard protocol's flags in effect.
     pub keyboard: u8,
+    /// The alternate screen is shown: no history, and the main screen waits
+    /// underneath.
+    pub alt_screen: bool,
 }
 
 impl Default for Modes {
@@ -384,6 +453,7 @@ impl Default for Modes {
             synchronized: false,
             reverse_video: false,
             keyboard: 0,
+            alt_screen: false,
         }
     }
 }
@@ -613,6 +683,10 @@ impl Grid {
             1007 => self.modes.alternate_scroll = on,
             2004 => self.modes.bracketed_paste = on,
             2026 => self.modes.synchronized = on,
+            47 | 1047 | 1049 => match on {
+                true => self.enter_alternate(mode == 1049),
+                false => self.leave_alternate(mode == 1049),
+            },
             _ => {}
         }
     }
@@ -666,9 +740,39 @@ impl Grid {
             1016 => m.mouse_format == MouseFormat::SgrPixels,
             2004 => m.bracketed_paste,
             2026 => m.synchronized,
+            47 | 1047 | 1049 => self.underneath.is_some(),
             _ => return 0,
         };
         2 - u8::from(set)
+    }
+
+    /// Shows a blank alternate screen; 1049 first saves the cursor, on the
+    /// main screen.
+    fn enter_alternate(&mut self, save_cursor: bool) {
+        if self.underneath.is_some() {
+            return;
+        }
+        if save_cursor {
+            self.save_cursor();
+        }
+        let blank = vec![vec![Cell::BLANK; self.cols()]; self.cells.len()];
+        self.underneath = Some(Box::new(Underneath {
+            cells: std::mem::replace(&mut self.cells, blank),
+            saved: self.saved.take(),
+            keyboard: std::mem::take(&mut self.keyboard),
+        }));
+    }
+
+    /// Shows the main screen again, the alternate one forgotten; 1049 then
+    /// restores the cursor the main screen saved.
+    fn leave_alternate(&mut self, restore_cursor: bool) {
+        let Some(main) = self.underneath.take() else { return };
+        let main = *main;
+        (self.cells, self.saved, self.keyboard) = (main.cells, main.saved, main.keyboard);
+        self.col = self.col.min(self.cols());
+        if restore_cursor {
+            self.restore_cursor();
+        }
     }
 
     fn save_cursor(&mut self) {
@@ -722,7 +826,7 @@ impl Grid {
         let blank = vec![self.blank(); self.cols()];
         for _ in 0..n.min(bottom - top + 1) {
             let gone = self.cells.remove(top);
-            if top == 0 {
+            if top == 0 && self.underneath.is_none() {
                 if self.history.len() == HISTORY_ROWS {
                     self.history.pop_front();
                 }
