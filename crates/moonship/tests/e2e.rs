@@ -751,7 +751,6 @@ fn a_program_starts_with_the_environment_of_the_command_that_opened_it() {
 
 /// Reads one frame of the Core's protocol: its tag and the rest.
 fn read_frame(stream: &mut std::os::unix::net::UnixStream) -> (u8, Vec<u8>) {
-    use std::io::Read as _;
     let mut len = [0; 4];
     stream.read_exact(&mut len).unwrap();
     let mut frame = vec![0; u32::from_le_bytes(len) as usize];
@@ -759,21 +758,50 @@ fn read_frame(stream: &mut std::os::unix::net::UnixStream) -> (u8, Vec<u8>) {
     (frame[0], frame[1..].to_vec())
 }
 
-#[test]
-fn a_viewer_that_stops_reading_never_stops_the_program_and_catches_up_later() {
+/// Attaches to a Terminal as the App does, through the Core's socket.
+fn attach(ms: &Moonship, id: &str) -> std::os::unix::net::UnixStream {
     use std::io::Write as _;
-    let ms = Moonship::new();
-    let id = ms.open(&["sh", "-c", "read x; seq -f %.0f 1 300000; echo finished; read y"]);
-    // An attach client that asks and then reads nothing: its frame by hand.
     let mut viewer = std::os::unix::net::UnixStream::connect(ms.dir.join("run").join("core.sock")).unwrap();
-    let mut attach = 5u32.to_le_bytes().to_vec();
-    attach.push(9);
-    attach.extend(id.parse::<u32>().unwrap().to_le_bytes());
-    viewer.write_all(&attach).unwrap();
+    let mut request = 5u32.to_le_bytes().to_vec();
+    request.push(9);
+    request.extend(id.parse::<u32>().unwrap().to_le_bytes());
+    viewer.write_all(&request).unwrap();
+    viewer
+}
+
+/// Reads an Attached frame and the screen that follows it, then shows it
+/// on a new screen of the size it names.
+fn read_screen(viewer: &mut std::os::unix::net::UnixStream) -> vt::Screen {
+    let (tag, body) = read_frame(viewer);
+    assert_eq!(tag, 8, "Attached");
+    let size = u32::from_le_bytes(body[..4].try_into().unwrap());
+    let len = u64::from_le_bytes(body[4..12].try_into().unwrap()) as usize;
+    let mut screen = vt::Screen::new((size >> 16) as u16, size as u16);
+    let mut got = 0;
+    while got < len {
+        let (tag, body) = read_frame(viewer);
+        assert_eq!(tag, 6, "Output, after {got} of {len} bytes of the screen");
+        got += body.len() - 4;
+        screen.feed(&body[4..]);
+    }
+    assert_eq!(got, len, "the screen's length");
+    screen
+}
+
+#[test]
+fn a_viewer_that_stops_reading_never_stops_the_program_and_catches_up_later_even_after_a_handoff() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; seq -f %.0f 1 300000; echo finished; read y; echo again; read z"]);
+    // An attach client that asks and then reads nothing.
+    let mut viewer = attach(&ms, &id);
     let (tag, _) = read_frame(&mut viewer);
     assert_eq!(tag, 8, "Attached");
     // Megabytes of output, far more than the viewer's socket holds.
     ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"finished"));
+    // Still behind when its Core hands off.
+    ms.install_update();
+    ms.ok(&["handoff"]);
     ms.wait_for_screen(&id, |rows| rows.contains(&"finished"));
     // Reading at last, the viewer is brought to the screen as it is now:
     // a fresh start, then the screen.
@@ -793,6 +821,14 @@ fn a_viewer_that_stops_reading_never_stops_the_program_and_catches_up_later() {
             }
             _ => {}
         }
+    }
+    // Caught up, it is sent the output that follows.
+    ms.ok(&["write", &id, "\r"]);
+    let mut output = Vec::new();
+    while !output.windows(5).any(|w| w == b"again") {
+        let (tag, body) = read_frame(&mut viewer);
+        assert_eq!(tag, 6, "only output, once caught up");
+        output.extend_from_slice(&body[4..]);
     }
 }
 
@@ -816,4 +852,47 @@ fn a_full_history_of_colorful_rows_survives_a_crash_a_handoff_and_an_attach() {
     ms.wait_for_screen(&id, |rows| rows.contains(&"all printed"));
     let history = ms.ok(&["read", &id, "--all"]);
     assert!(history.lines().count() > 10_000, "history kept {} rows", history.lines().count());
+    // A viewer is sent the screen but not its history.
+    let started = Instant::now();
+    let screen = read_screen(&mut attach(&ms, &id));
+    eprintln!("attached to a full colorful history in {:?}", started.elapsed());
+    assert_eq!(screen.history_len(), 0);
+    assert!(screen.rows().iter().any(|row| row.trim_end() == "all printed"));
+}
+
+#[test]
+fn a_viewer_reading_promptly_is_shown_a_large_screen_once_however_busy_the_program() {
+    let ms = Moonship::new();
+    // The largest screen, every cell its own color: megabytes.
+    let id = ms.open(&["sh", "-c", "read x; awk 'BEGIN { for (i = 0; i < 512; i++) { s = \"\"; for (j = 0; j < 1023; j++) s = s sprintf(\"\\033[38;2;%d;%d;%dm#\", j % 256, i % 256, (i * j) % 256); print s \"\\033[0m\" } }'; while :; do echo tick; sleep 0.01; done"]);
+    ms.ok(&["resize", &id, "1024", "512"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"tick"));
+    let mut viewer = attach(&ms, &id);
+    let screen = read_screen(&mut viewer);
+    assert!(screen.rows().iter().filter(|row| row.starts_with("###")).count() > 400);
+    viewer.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        let (tag, _) = read_frame(&mut viewer);
+        assert_eq!(tag, 6, "only output follows the screen while the viewer keeps up");
+    }
+}
+
+#[test]
+fn a_program_is_told_the_size_its_screen_has_however_large_the_size_asked_for() {
+    let ms = Moonship::new();
+    let sizes = ms.dir.join("sizes");
+    let id = ms.open(&["sh", "-c", "while read x; do stty size >> \"$0\"; done", sizes.to_str().unwrap()]);
+    // `resize` refuses a size of 0 itself.
+    for (n, (cols, rows)) in [("5000", "5000"), ("1", "1"), ("80", "24")].into_iter().enumerate() {
+        ms.ok(&["resize", &id, cols, rows]);
+        ms.ok(&["write", &id, "\r"]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while std::fs::read_to_string(&sizes).map_or(0, |s| s.lines().count()) <= n {
+            assert!(Instant::now() < deadline, "the program never reported its size");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&sizes).unwrap(), format!("{} {}\n1 1\n24 80\n", vt::MAX_ROWS, vt::MAX_COLS));
 }

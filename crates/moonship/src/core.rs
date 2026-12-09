@@ -86,11 +86,14 @@ struct Peer {
     stream: UnixStream,
     inbox: Vec<u8>,
     outbox: Vec<u8>,
+    /// Bytes of screens queued since the outbox was last empty: a viewer
+    /// is behind only when it owes more than these and `VIEWER_BEHIND`.
+    screens: usize,
 }
 
 impl Peer {
     fn new(stream: UnixStream) -> Self {
-        Peer { stream, inbox: Vec::new(), outbox: Vec::new() }
+        Peer { stream, inbox: Vec::new(), outbox: Vec::new(), screens: 0 }
     }
 
     /// Reads all that is available; `false` once the other side has gone.
@@ -319,9 +322,10 @@ impl Core {
                     let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, t.screen.snapshot());
                     let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
                     self.to_keeper(&ToKeeper::Resize { id, cols, rows, upto, screen });
-                    // In the same place among the output as on this screen.
+                    // A resize brings rows back from the history viewers
+                    // are never sent: they start over.
                     for fd in viewers {
-                        self.send(fd, &Reply::Resized { cols, rows });
+                        self.send_screen(fd, id);
                     }
                     Reply::Done
                 }
@@ -364,6 +368,9 @@ impl Core {
                     let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
                 }
                 let drained = client.outbox.is_empty();
+                if drained {
+                    client.screens = 0;
+                }
                 if client.outbox.len() < RESUME_BELOW {
                     self.resume_drained();
                 }
@@ -406,16 +413,19 @@ impl Core {
         ended.then_some(Reply::Done)
     }
 
-    /// Sends a viewer the Terminal's screen as it is now: a fresh start,
-    /// then the screen in pieces that each fit a frame.
+    /// Sends a viewer the Terminal's screen as it is now, but for its
+    /// history: a fresh start, then the screen in pieces that each fit a
+    /// frame.
     fn send_screen(&mut self, client: RawFd, id: u32) {
         let Some(t) = self.terminals.get(&id) else { return };
-        let (cols, rows, screen) = (t.cols, t.rows, t.screen.snapshot());
+        let (cols, rows, screen) = (t.cols, t.rows, t.screen.snapshot_without_history());
         let Some(peer) = self.clients.get_mut(&client) else { return };
+        let before = peer.outbox.len();
         peer.outbox.extend_from_slice(&Reply::Attached { cols, rows, len: screen.len() as u64 }.encode());
         for piece in screen.chunks(SCREEN_PIECE) {
             peer.outbox.extend_from_slice(&Reply::Output { bytes: piece.to_vec() }.encode());
         }
+        peer.screens += peer.outbox.len() - before;
         self.flush(client);
     }
 
@@ -544,7 +554,8 @@ impl Core {
                 }
                 self.flush(fd);
             }
-            let fallen: Vec<RawFd> = viewers.into_iter().filter(|&fd| self.owed(fd) > VIEWER_BEHIND).collect();
+            let behind = |fd: &RawFd| self.clients.get(fd).is_some_and(|c| c.outbox.len() > c.screens + VIEWER_BEHIND);
+            let fallen: Vec<RawFd> = viewers.into_iter().filter(behind).collect();
             if let Some(t) = self.terminals.get_mut(&id) {
                 t.stale.extend(fallen);
             }
@@ -691,7 +702,7 @@ impl Core {
             clients: self
                 .clients
                 .iter()
-                .map(|(&fd, c)| ClientState { fd, inbox: c.inbox.clone(), outbox: c.outbox.clone() })
+                .map(|(&fd, c)| ClientState { fd, inbox: c.inbox.clone(), outbox: c.outbox.clone(), screens: c.screens as u64 })
                 .collect(),
         }
     }
@@ -732,6 +743,7 @@ impl Core {
             let mut peer = Peer::new(UnixStream::from(sys::adopt(c.fd)?));
             peer.inbox = c.inbox;
             peer.outbox = c.outbox;
+            peer.screens = c.screens as usize;
             core.watch(c.fd, Source::Client)?;
             core.clients.insert(c.fd, peer);
             core.flush(c.fd);

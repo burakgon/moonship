@@ -201,6 +201,8 @@ pub struct ClientState {
     pub fd: RawFd,
     pub inbox: Vec<u8>,
     pub outbox: Vec<u8>,
+    /// Bytes of screens in its outbox, at most.
+    pub screens: u64,
 }
 
 impl State {
@@ -227,7 +229,7 @@ impl State {
         }
         w.u32(self.clients.len() as u32);
         for c in &self.clients {
-            w.u32(c.fd as u32).bytes(&c.inbox).bytes(&c.outbox);
+            w.u32(c.fd as u32).bytes(&c.inbox).bytes(&c.outbox).u64(c.screens);
         }
         w.finish()
     }
@@ -286,7 +288,8 @@ impl State {
         let mut clients = Vec::new();
         for _ in 0..r.u32()? {
             let (fd, inbox, outbox) = (r.u32()? as RawFd, r.bytes()?.to_vec(), r.bytes()?.to_vec());
-            clients.push(ClientState { fd, inbox, outbox });
+            let screens = if version >= 2 { r.u64()? } else { 0 };
+            clients.push(ClientState { fd, inbox, outbox, screens });
         }
         Some(State { next_id, listener, keeper, keeper_inbox, keeper_outbox, requester, terminals, clients })
     }

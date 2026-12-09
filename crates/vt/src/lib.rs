@@ -197,6 +197,18 @@ impl Screen {
     /// They are ordinary terminal output, so every later version of the
     /// engine can read them.
     pub fn snapshot(&self) -> Vec<u8> {
+        self.write_snapshot(true)
+    }
+
+    /// The same as a snapshot but for the history: what shows the screen
+    /// now, far smaller when the history is long. The screen they bring
+    /// continues exactly as this one does but for a resize, which brings
+    /// rows back from the history it lacks.
+    pub fn snapshot_without_history(&self) -> Vec<u8> {
+        self.write_snapshot(false)
+    }
+
+    fn write_snapshot(&self, with_history: bool) -> Vec<u8> {
         let g = &self.grid;
         let mut out = Vec::new();
         let mut style = Style::DEFAULT;
@@ -210,7 +222,8 @@ impl Screen {
         }
         // The main screen first, whichever is shown.
         let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
-        for (i, row) in g.history.iter().chain(main.iter()).enumerate() {
+        let history = g.history.iter().skip(if with_history { 0 } else { g.history.len() });
+        for (i, row) in history.chain(main.iter()).enumerate() {
             if i > 0 {
                 // A row scrolled in takes the pen's background: the rebuilt
                 // screen must scroll in plain rows, as the original did.

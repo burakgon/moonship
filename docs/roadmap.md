@@ -59,6 +59,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 
 ## Next
 
+- **Core, with the App's scrollback**: the history on request, by row
+  number, since viewers are sent the screen alone.
 - **Core, before the benchmarks**:
   - Compact history: rows as text plus style runs, bounded in bytes as
     well as rows, for the memory metric (a full 10,000-row history of 200

@@ -865,7 +865,20 @@ type Resize = Option<(usize, u16, u16)>;
 /// Whether a snapshot taken after `split` bytes of `bytes` continues
 /// exactly like the original, with the screen resized on the way; if not,
 /// the first difference.
-fn continues_exactly(cols: u16, rows: u16, bytes: &[u8], split: usize, resize: Resize) -> Result<(), String> {
+/// What a snapshot holds: everything, as a Checkpoint needs, or all but
+/// the history, as a viewer is sent. A viewer is sent a new snapshot when
+/// the screen is resized.
+#[derive(Clone, Copy, PartialEq)]
+enum Kept {
+    Everything,
+    AllButHistory,
+}
+
+fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usize, resize: Resize) -> Result<(), String> {
+    let take = |s: &Screen| match kept {
+        Kept::Everything => s.snapshot(),
+        Kept::AllButHistory => s.snapshot_without_history(),
+    };
     let mut original = Screen::new(cols, rows);
     let mut from = 0;
     if let Some((at, cols, rows)) = resize.filter(|&(at, ..)| at <= split) {
@@ -877,16 +890,28 @@ fn continues_exactly(cols: u16, rows: u16, bytes: &[u8], split: usize, resize: R
     original.take_events();
     let (cols, rows) = original.size();
     let mut rebuilt = Screen::new(cols, rows);
-    rebuilt.feed(&original.snapshot());
+    rebuilt.feed(&take(&original));
     let events = rebuilt.take_events();
     if !events.is_empty() {
         return Err(format!("the snapshot raised {events:?}"));
     }
+    let (mut original_events, mut rebuilt_events) = (Vec::new(), Vec::new());
     let mut from = split;
     if let Some((at, cols, rows)) = resize.filter(|&(at, ..)| at > split) {
         for screen in [&mut original, &mut rebuilt] {
             screen.feed(&bytes[split..at]);
             screen.resize(cols, rows);
+        }
+        if kept == Kept::AllButHistory {
+            // Rows come back from the history it lacks: it starts over.
+            original_events.extend(original.take_events());
+            rebuilt_events.extend(rebuilt.take_events());
+            rebuilt = Screen::new(cols, rows);
+            rebuilt.feed(&take(&original));
+            let events = rebuilt.take_events();
+            if !events.is_empty() {
+                return Err(format!("the snapshot after the resize raised {events:?}"));
+            }
         }
         from = at;
     }
@@ -899,14 +924,23 @@ fn continues_exactly(cols: u16, rows: u16, bytes: &[u8], split: usize, resize: R
             return Err(format!("row {row} column {col}: {:?}, rebuilt {:?}", a[col], b[col]));
         }
     }
-    let history = |s: &Screen| (0..s.history_len()).map(|i| s.history_line(i)).collect::<Vec<_>>();
+    let history = |s: &Screen| match kept {
+        Kept::Everything => (0..s.history_len()).map(|i| s.history_line(i)).collect::<Vec<_>>(),
+        Kept::AllButHistory => Vec::new(),
+    };
     let checks = [
         ("history", format!("{:?}", history(&original)), format!("{:?}", history(&rebuilt))),
         ("cursor", format!("{:?}", original.cursor()), format!("{:?}", rebuilt.cursor())),
         ("modes", format!("{:?}", original.modes()), format!("{:?}", rebuilt.modes())),
         ("title", format!("{:?}", original.title()), format!("{:?}", rebuilt.title())),
         ("records", format!("{:?}", original.records()), format!("{:?}", rebuilt.records())),
-        ("events", format!("{:?}", original.take_events()), format!("{:?}", rebuilt.take_events())),
+        ("events", {
+            original_events.extend(original.take_events());
+            format!("{original_events:?}")
+        }, {
+            rebuilt_events.extend(rebuilt.take_events());
+            format!("{rebuilt_events:?}")
+        }),
     ];
     for (what, a, b) in checks {
         if a != b {
@@ -918,7 +952,7 @@ fn continues_exactly(cols: u16, rows: u16, bytes: &[u8], split: usize, resize: R
 
 /// The shortest input found by removing bytes from `bytes` for which
 /// `continues_exactly` still fails, with its cut and resize moved along.
-fn shrink(cols: u16, rows: u16, mut bytes: Vec<u8>, mut split: usize, mut resize: Resize) -> (Vec<u8>, usize, Resize) {
+fn shrink(kept: Kept, cols: u16, rows: u16, mut bytes: Vec<u8>, mut split: usize, mut resize: Resize) -> (Vec<u8>, usize, Resize) {
     let moved = |at: usize, i: usize, size: usize| if at >= i + size { at - size } else { at.min(i) };
     let mut size = bytes.len() / 2;
     while size > 0 {
@@ -928,7 +962,7 @@ fn shrink(cols: u16, rows: u16, mut bytes: Vec<u8>, mut split: usize, mut resize
             shorter.drain(i..i + size);
             let cut = moved(split, i, size);
             let resized = resize.map(|(at, c, r)| (moved(at, i, size), c, r));
-            if continues_exactly(cols, rows, &shorter, cut, resized).is_err() {
+            if continues_exactly(kept, cols, rows, &shorter, cut, resized).is_err() {
                 (bytes, split, resize) = (shorter, cut, resized);
             } else {
                 i += 1;
@@ -941,7 +975,16 @@ fn shrink(cols: u16, rows: u16, mut bytes: Vec<u8>, mut split: usize, mut resize
 
 #[test]
 fn a_snapshot_of_any_input_continues_exactly_like_the_original() {
-    let (seed, cases) = search(7501, 20_000);
+    snapshots_continue_exactly(Kept::Everything, 7501);
+}
+
+#[test]
+fn a_snapshot_without_history_continues_exactly_like_the_original_but_for_the_history() {
+    snapshots_continue_exactly(Kept::AllButHistory, 7577);
+}
+
+fn snapshots_continue_exactly(kept: Kept, seed: u64) {
+    let (seed, cases) = search(seed, 20_000);
     let mut random = Random(seed);
     for case in 0..cases {
         let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(6) as u16);
@@ -952,9 +995,9 @@ fn a_snapshot_of_any_input_continues_exactly_like_the_original() {
         let split = random.below(bytes.len() + 1);
         let resize = (random.below(2) == 0)
             .then(|| (random.below(bytes.len() + 1), 1 + random.below(12) as u16, 1 + random.below(6) as u16));
-        if continues_exactly(cols, rows, &bytes, split, resize).is_err() {
-            let (bytes, split, resize) = shrink(cols, rows, bytes, split, resize);
-            let error = continues_exactly(cols, rows, &bytes, split, resize).unwrap_err();
+        if continues_exactly(kept, cols, rows, &bytes, split, resize).is_err() {
+            let (bytes, split, resize) = shrink(kept, cols, rows, bytes, split, resize);
+            let error = continues_exactly(kept, cols, rows, &bytes, split, resize).unwrap_err();
             let input = String::from_utf8_lossy(&bytes);
             panic!("seed {seed} case {case}: {cols}x{rows} {input:?} cut after {split}, resize {resize:?}: {error}");
         }
@@ -1142,7 +1185,7 @@ fn a_new_prompt_or_the_programs_exit_drops_records_of_work_under_way() {
 }
 
 #[test]
-fn a_painter_keeps_any_screen_in_step_and_letting_go_restores_the_other_terminal() {
+fn a_painter_keeps_any_screen_in_step_and_letting_go_leaves_fresh_modes_and_the_other_programs_keyboard_flags() {
     use vt::Painter;
     let (seed, cases) = search(2026, 3_000);
     let mut random = Random(seed);
@@ -1158,7 +1201,6 @@ fn a_painter_keeps_any_screen_in_step_and_letting_go_restores_the_other_terminal
         // The other terminal, as its own program had set it up.
         let mut outer = Screen::new(cols, rows);
         outer.feed(b"\x1b[>5u\x1b[?2004h");
-        let before = outer.modes();
         let mut painter = Painter::default();
         let input = String::from_utf8_lossy(&bytes).into_owned();
         for (start, end) in [(0, resize_at), (resize_at, bytes.len())] {
@@ -1179,7 +1221,6 @@ fn a_painter_keeps_any_screen_in_step_and_letting_go_restores_the_other_terminal
         expected.feed(b"\x1b[>5u");
         let modes = |m: vt::Modes| (m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard, m.cursor_visible, m.cursor_shape, m.cursor_blink, m.reverse_video);
         assert_eq!(modes(outer.modes()), modes(expected.modes()), "case {case}: {input:?}");
-        let _ = before;
     }
 }
 

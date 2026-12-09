@@ -27,6 +27,30 @@ say the word and it changes.
 - **An escape sequence with two intermediates is ignored**, as no known
   sequence has two.
 
+## Viewers
+
+- **A viewer (`attach`, and the App) is sent the screen but not its
+  history.** Measured on a full history of 10,000 rows of 200 cells, each
+  its own color: an attach took 1.67 s with the history and 1.9 ms
+  without. Switching between Terminals must be instant, and the App must
+  not hold a second copy of every history. The history will come on
+  request, when the App scrolls back. A resize sends viewers a new
+  screen, since it brings rows back from the history they lack.
+- **A viewer that falls behind never slows its program.** A viewer owed
+  more than a megabyte beyond the screens on their way to it is sent
+  nothing more until it has caught up, then the screen afresh. `watch`,
+  which promises every byte, still pauses its program instead.
+- **Letting go of a terminal `attach` drew on leaves the modes a terminal
+  starts with**, except the kitty keyboard flags, which are pushed when
+  `attach` starts and popped when it ends, so the other terminal's own
+  program gets its flags back. A terminal offers no way to read its other
+  modes back.
+- **A screen is at most 1024 columns by 512 rows**, more than the largest
+  display shows at its smallest font. Its program is told the same size.
+- **A Terminal checkpoints after at least as much output as its last
+  checkpoint took**, so checkpoints never cost more than reading the
+  output did.
+
 ## Agents
 
 - **A terminal keeps 64 status records**, the least the protocol allows,

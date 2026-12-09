@@ -176,8 +176,8 @@ impl Session {
                     self.screen.take_events();
                     self.owed = self.owed.saturating_sub(bytes.len() as u64);
                 }
-                Some(Reply::Resized { cols, rows }) => self.screen.resize(cols, rows),
-                // The Core starts over, as when this fell behind.
+                // The Core starts over: after a resize, or when this fell
+                // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
                     self.screen = vt::Screen::new(cols, rows);
                     self.owed = len;
