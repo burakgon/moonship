@@ -137,6 +137,8 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     // own saved cursor and keyboard flags, left again at the end.
     (5, 3, b"main\r\n2\r\n3\r\n4\x1b[>1u\x1b[1;2H\x1b7\x1b[?1049halt\r\nxy\x1b[>2u\x1b[2;2H\x1b7z\x1b[44m\r\n\r\nw\x1b[?1049lq"),
     (4, 2, b"\x1b[?47ha\x1b[?6h\x1b[2;2Hb\x1b[?47lc"),
+    // Still on the alternate screen at the end.
+    (5, 2, b"m\x1b[?1049halt\r\nab\x1b[1;1Hz"),
     // A scroll region, scrolled both ways.
     (6, 5, b"0\r\n1\r\n2\r\n3\r\n4\x1b[2;4r\x1b[4;1H\nx\nyz\x1bM\x1bMw\x1b[Lv"),
     (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
