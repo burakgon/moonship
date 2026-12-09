@@ -3,6 +3,7 @@
 mod boxes;
 pub mod glyphs;
 mod keys;
+mod pane;
 pub mod renderer;
 mod sprites;
 pub mod theme;

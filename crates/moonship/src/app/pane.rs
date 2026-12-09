@@ -1,0 +1,463 @@
+//! A Terminal on the App's screen: its screen kept in step with the Core's
+//! by a thread of its own, and what the user does to it with the mouse, the
+//! wheel and the keyboard.
+
+use std::io::Read;
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use macos::appkit::{self, MouseKind, View, Waker, modifiers};
+
+use super::keys;
+use super::renderer;
+use crate::cli;
+use crate::wire::{self, Reply, Request};
+
+/// How long a program drawing a synchronized frame keeps the screen as it
+/// was before it is drawn anyway.
+const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
+
+/// What the thread that reads the screen's changes shares with the main
+/// thread.
+pub struct Live {
+    pub screen: vt::Screen,
+    /// Bytes of the screen the Core is still sending: nothing is drawn
+    /// until they have all come.
+    pub owed: u64,
+    /// The screen changed since it was last drawn.
+    pub changed: bool,
+    /// The Terminal is gone.
+    pub done: bool,
+    /// The number the screen's first row had when the Core sent it: the
+    /// history counts rows from there.
+    first: u64,
+    /// Rows of the history the Core sent, not yet shown.
+    viewport: Option<Viewport>,
+}
+
+impl Live {
+    /// The number of the screen's first row now.
+    fn top(&self) -> u64 {
+        self.first + self.screen.history_total()
+    }
+}
+
+pub type Shared = Arc<Mutex<Live>>;
+
+pub fn lock(live: &Shared) -> std::sync::MutexGuard<'_, Live> {
+    live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Rows from `top` on, as bytes that draw them, and the oldest row the
+/// history keeps.
+pub struct Viewport {
+    top: u64,
+    start: u64,
+    bytes: Vec<u8>,
+}
+
+/// The history shown in place of the screen, from row `top` on.
+struct Back {
+    top: u64,
+    start: u64,
+    screen: vt::Screen,
+}
+
+/// A request for the Core, and the Pane its reply is for, if it brings one.
+pub type Ask = (Request, Option<Shared>);
+
+/// A screen kept in step with the Core's. It keeps no history: that stays
+/// in the Core.
+fn screen(cols: u16, rows: u16) -> vt::Screen {
+    let mut screen = vt::Screen::new(cols, rows);
+    screen.set_history_rows(0);
+    screen
+}
+
+/// What a press and a drag select: cells, or the words or the lines they
+/// touch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Cells,
+    Words,
+    Lines,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Selection {
+    /// Where the press was, and where the pointer is: (row, column).
+    anchor: (usize, usize),
+    head: (usize, usize),
+    unit: Unit,
+    /// The screen's count of rows scrolled when they were taken: the
+    /// selection moves up with its text.
+    at: u64,
+}
+
+impl Selection {
+    /// The first and last cells selected now; None if nothing is, or it
+    /// scrolled off the screen.
+    fn span(&self, screen: &vt::Screen) -> Option<((usize, usize), (usize, usize))> {
+        let shift = usize::try_from(screen.scrolled() - self.at).unwrap_or(usize::MAX);
+        if self.anchor.0 < shift && self.head.0 < shift {
+            return None;
+        }
+        let up = |(row, col): (usize, usize)| if row >= shift { (row - shift, col) } else { (0, 0) };
+        let (a, b) = (up(self.anchor), up(self.head));
+        let (first, last) = if a <= b { (a, b) } else { (b, a) };
+        match self.unit {
+            Unit::Cells => (first != last).then_some((first, last)),
+            Unit::Words => Some(((first.0, screen.word_at(first.0, first.1).0), (last.0, screen.word_at(last.0, last.1).1))),
+            Unit::Lines => Some(((first.0, 0), (last.0, usize::from(screen.size().0) - 1))),
+        }
+    }
+}
+
+/// A Terminal shown in the window.
+pub struct Pane {
+    pub id: u32,
+    pub live: Shared,
+    requests: mpsc::Sender<Ask>,
+    /// Where it is drawn, in pixels from the window's top left.
+    pub at: (usize, usize),
+    /// A cell's size in pixels, and pixels to a point.
+    cell: (usize, usize),
+    scale: f64,
+    /// When the program began the synchronized frame it is drawing.
+    synchronized: Option<Instant>,
+    /// The cell the pointer was last reported in: motion is reported once
+    /// a cell.
+    reported: Option<(u16, u16)>,
+    /// Scrolling not yet a whole line, down and across.
+    scrolled: (f64, f64),
+    selection: Option<Selection>,
+    /// The history shown in place of the screen, if it is scrolled back,
+    /// and the row asked for last.
+    back: Option<Back>,
+    wanted: Option<u64>,
+}
+
+/// Attaches to Terminal `id`: the stream its changes come on, and the
+/// screen they come to.
+pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
+    let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
+    let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
+    let (cols, rows, owed) = match Reply::decode(&first) {
+        Some(Reply::Attached { cols, rows, len }) => (cols, rows, len),
+        Some(Reply::Failed { reason }) => return Err(reason),
+        other => return Err(format!("unexpected reply: {other:?}")),
+    };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, first: 0, viewport: None };
+    Ok((stream, Arc::new(Mutex::new(live))))
+}
+
+/// Takes in the screen's changes until the Terminal is gone. When the Core
+/// crashes, attaches to the one the Keeper starts next, which sends the
+/// screen afresh.
+pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
+    let mut inbox = Vec::new();
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = match stream.read(&mut buf) {
+            Ok(n @ 1..) => n,
+            _ => {
+                inbox.clear();
+                let attached = cli::reconnect().and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
+                match attached {
+                    Some(next) => {
+                        stream = next;
+                        continue;
+                    }
+                    None => break,
+                }
+            }
+        };
+        inbox.extend_from_slice(&buf[..n]);
+        let mut live = lock(live);
+        loop {
+            let frame = match wire::take_frame(&mut inbox, wire::MAX_FRAME) {
+                Ok(Some(frame)) => frame,
+                Ok(None) => break,
+                Err(()) => {
+                    live.done = true;
+                    break;
+                }
+            };
+            match Reply::decode(&frame) {
+                Some(Reply::Output { bytes }) => {
+                    live.screen.feed(&bytes);
+                    // Answers to the program's queries come from the Core,
+                    // never from here.
+                    live.screen.take_events();
+                    live.owed = live.owed.saturating_sub(bytes.len() as u64);
+                }
+                // The Core starts over: after a resize, or when this fell
+                // behind.
+                Some(Reply::Attached { cols, rows, len }) => {
+                    (live.screen, live.owed, live.first) = (screen(cols, rows), len, 0);
+                }
+                Some(Reply::Numbered { first }) => live.first = first,
+                Some(Reply::Done | Reply::Failed { .. }) => live.done = true,
+                _ => {}
+            }
+            live.changed = true;
+        }
+        let done = live.done;
+        drop(live);
+        waker.wake();
+        if done {
+            return;
+        }
+    }
+    lock(live).done = true;
+    waker.wake();
+}
+
+/// Takes in a reply the Core sent for a Pane.
+pub fn answered(live: &Shared, reply: &[u8]) {
+    if let Some(Reply::Scrollback { top, start, bytes, .. }) = Reply::decode(reply) {
+        lock(live).viewport = Some(Viewport { top, start, bytes });
+    }
+}
+
+impl Pane {
+    pub fn new(id: u32, live: Shared, requests: mpsc::Sender<Ask>, cell: (usize, usize), scale: f64) -> Pane {
+        Pane {
+            id,
+            live,
+            requests,
+            at: (0, 0),
+            cell,
+            scale,
+            synchronized: None,
+            reported: None,
+            scrolled: (0.0, 0.0),
+            selection: None,
+            back: None,
+            wanted: None,
+        }
+    }
+
+    /// Takes in what its threads brought, showing history that came; then
+    /// whether it must be drawn again, and whether the Terminal is gone.
+    pub fn woken(&mut self, view: View) -> (bool, bool) {
+        let (changed, done, viewport, top, size) = {
+            let mut live = lock(&self.live);
+            let changed = live.changed && live.owed == 0;
+            (changed, live.done, live.viewport.take(), live.top(), live.screen.size())
+        };
+        if let Some(viewport) = viewport
+            && self.wanted.is_some()
+            && viewport.top < top
+        {
+            let mut screen = screen(size.0, size.1);
+            screen.feed(&viewport.bytes);
+            // Asked for rows the history no longer keeps, it got its oldest.
+            if self.wanted.is_some_and(|wanted| wanted < viewport.start) {
+                self.wanted = Some(viewport.start);
+            }
+            self.back = Some(Back { top: viewport.top, start: viewport.start, screen });
+            view.request_frame();
+        }
+        // History shown with the screen's rows below it shows them as they
+        // are now.
+        if changed
+            && let Some(back) = &self.back
+            && back.top + u64::from(size.1) > top
+        {
+            self.want(back.top);
+        }
+        (changed, done)
+    }
+
+    /// Whether the Pane can be drawn now: its screen has come whole, and
+    /// the program is not in the middle of a synchronized frame. Asks for
+    /// another frame while it waits for one.
+    pub fn ready(&mut self, live: &Live, view: View) -> bool {
+        if live.owed > 0 {
+            // The reader wakes the window once the rest has come.
+            return false;
+        }
+        self.synchronized = match (live.screen.modes().synchronized, self.synchronized) {
+            (true, None) => Some(Instant::now()),
+            (true, since) => since,
+            (false, _) => None,
+        };
+        if self.synchronized.is_some_and(|since| since.elapsed() < SYNC_TIMEOUT) {
+            view.request_frame();
+            return false;
+        }
+        true
+    }
+
+    /// The Pane as the renderer draws it: the history if it is scrolled
+    /// back, else the screen, with what an input method composes.
+    pub fn view<'a>(&'a self, live: &'a Live, composing: (&'a str, usize)) -> renderer::View<'a> {
+        let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
+        let selection = self.selection.and_then(|s| s.span(shown));
+        let composing = if self.back.is_some() { ("", 0) } else { composing };
+        renderer::View { screen: shown, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection }
+    }
+
+    /// What is selected, as text.
+    pub fn selected(&self) -> Option<String> {
+        let live = lock(&self.live);
+        self.selection.and_then(|s| s.span(&live.screen)).map(|(first, last)| live.screen.text_between(first, last))
+    }
+
+    /// Sizes the screen to `width` by `height` pixels, with cells of a new
+    /// size: asks the Core to resize the Terminal if that changes it.
+    pub fn fit(&mut self, width: usize, height: usize, cell: (usize, usize), scale: f64) {
+        (self.cell, self.scale) = (cell, scale);
+        let (cols, rows) = ((width / cell.0).max(1) as u16, (height / cell.1).max(1) as u16);
+        if (cols, rows) != lock(&self.live).screen.size() {
+            let _ = self.requests.send((Request::Resize { id: self.id, cols, rows }, None));
+        }
+    }
+
+    /// The cell at a pixel of the window, on the screen.
+    pub fn cell_at(&self, x: f64, y: f64) -> (u16, u16) {
+        let (cols, rows) = lock(&self.live).screen.size();
+        let (cw, ch) = self.cell;
+        let col = ((x - self.at.0 as f64).max(0.0) as usize / cw).min(usize::from(cols) - 1);
+        let row = ((y - self.at.1 as f64).max(0.0) as usize / ch).min(usize::from(rows) - 1);
+        (col as u16, row as u16)
+    }
+
+    /// Gives the mouse to the program, if it tracks it and Shift is not
+    /// held; else it selects.
+    pub fn mouse(&mut self, view: View, mouse: appkit::Mouse) {
+        let modes = lock(&self.live).screen.modes();
+        if modes.mouse == vt::MouseTracking::None || mouse.modifiers & modifiers::SHIFT != 0 {
+            self.select(view, mouse);
+            return;
+        }
+        let button = match mouse.button {
+            0 => vt::MouseButton::Left,
+            1 => vt::MouseButton::Right,
+            2 => vt::MouseButton::Middle,
+            3 => vt::MouseButton::Back,
+            4 => vt::MouseButton::Forward,
+            _ => return,
+        };
+        let (col, row) = self.cell_at(mouse.x, mouse.y);
+        let event = match mouse.kind {
+            MouseKind::Down => vt::MouseEvent::Press(button),
+            MouseKind::Up => vt::MouseEvent::Release(button),
+            kind => {
+                let pixels = modes.mouse_format == vt::MouseFormat::SgrPixels;
+                if !pixels && self.reported == Some((col, row)) {
+                    return;
+                }
+                vt::MouseEvent::Motion { held: (kind == MouseKind::Dragged).then_some(button) }
+            }
+        };
+        self.reported = Some((col, row));
+        let (x, y) = ((mouse.x - self.at.0 as f64) as u32, (mouse.y - self.at.1 as f64) as u32);
+        let event = vt::Mouse { event, col, row, x, y, modifiers: keys::held(mouse.modifiers) };
+        if let Some(bytes) = modes.mouse(event) {
+            self.send(bytes);
+        }
+    }
+
+    /// A press of the left button starts a selection, of cells, or of the
+    /// words or lines it touches for a double or triple click; a drag moves
+    /// its end.
+    fn select(&mut self, view: View, mouse: appkit::Mouse) {
+        if mouse.button != 0 {
+            return;
+        }
+        let (col, row) = self.cell_at(mouse.x, mouse.y);
+        let point = (usize::from(row), usize::from(col));
+        let at = lock(&self.live).screen.scrolled();
+        match mouse.kind {
+            MouseKind::Down => {
+                let unit = match mouse.clicks {
+                    2 => Unit::Words,
+                    3.. => Unit::Lines,
+                    _ => Unit::Cells,
+                };
+                self.selection = Some(Selection { anchor: point, head: point, unit, at });
+            }
+            MouseKind::Dragged => {
+                let Some(selection) = &mut self.selection else { return };
+                // The press's cell has moved up with what scrolled since.
+                let shift = usize::try_from(at - selection.at).unwrap_or(usize::MAX);
+                selection.anchor.0 = selection.anchor.0.saturating_sub(shift);
+                (selection.head, selection.at) = (point, at);
+            }
+            MouseKind::Up | MouseKind::Moved => return,
+        }
+        view.request_frame();
+    }
+
+    /// Steps of the wheel for the program, a line each: a trackpad's points
+    /// are counted in lines of the cells' height.
+    pub fn scroll(&mut self, view: View, scroll: appkit::Scroll) {
+        let modes = lock(&self.live).screen.modes();
+        let lines = |delta: f64| if scroll.precise { delta * self.scale / self.cell.1 as f64 } else { delta };
+        self.scrolled = (self.scrolled.0 + lines(scroll.dy), self.scrolled.1 + lines(scroll.dx));
+        let (down, across) = (self.scrolled.0.trunc(), self.scrolled.1.trunc());
+        self.scrolled = (self.scrolled.0 - down, self.scrolled.1 - across);
+        let (col, row) = self.cell_at(scroll.x, scroll.y);
+        let (x, y) = ((scroll.x - self.at.0 as f64) as u32, (scroll.y - self.at.1 as f64) as u32);
+        // Positive toward the top and the left of what is scrolled.
+        let steps = [
+            (if down > 0.0 { vt::Wheel::Up } else { vt::Wheel::Down }, down.abs() as usize),
+            (if across > 0.0 { vt::Wheel::Left } else { vt::Wheel::Right }, across.abs() as usize),
+        ];
+        for (wheel, count) in steps {
+            let event = vt::Mouse { event: vt::MouseEvent::Wheel(wheel), col, row, x, y, modifiers: keys::held(scroll.modifiers) };
+            if count == 0 {
+                continue;
+            }
+            match modes.mouse(event) {
+                Some(bytes) => (0..count).for_each(|_| self.send(bytes.clone())),
+                // The main screen's history scrolls instead.
+                None if !modes.alt_screen && matches!(wheel, vt::Wheel::Up | vt::Wheel::Down) => {
+                    let rows = count as i64 * if wheel == vt::Wheel::Up { 1 } else { -1 };
+                    self.scroll_back(view, rows);
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Shows the history `rows` rows further back (forward if negative),
+    /// back to the screen at the end.
+    fn scroll_back(&mut self, view: View, rows: i64) {
+        let top = lock(&self.live).top();
+        let from = self.wanted.unwrap_or(top);
+        let start = self.back.as_ref().map_or(0, |back| back.start);
+        let to = from.saturating_add_signed(-rows).max(start);
+        // A selection does not follow the history.
+        self.selection = None;
+        if to >= top {
+            self.leave_history(view);
+        } else if Some(to) != self.wanted {
+            self.want(to);
+        }
+    }
+
+    fn want(&mut self, top: u64) {
+        self.wanted = Some(top);
+        let _ = self.requests.send((Request::Scrollback { id: self.id, top }, Some(self.live.clone())));
+    }
+
+    /// Shows the screen again.
+    pub fn leave_history(&mut self, view: View) {
+        let (wanted, back) = (self.wanted.take(), self.back.take());
+        if wanted.is_some() || back.is_some() {
+            view.request_frame();
+        }
+    }
+
+    /// Sends input to the program.
+    pub fn send(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            let _ = self.requests.send((Request::Write { id: self.id, bytes }, None));
+        }
+    }
+}
