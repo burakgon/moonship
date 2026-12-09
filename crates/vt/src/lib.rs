@@ -4,6 +4,11 @@
 mod parser;
 
 use parser::{Actions, Csi, Parser};
+use std::collections::VecDeque;
+
+/// The most rows a Screen keeps above its top. Bounded, so that memory and
+/// every snapshot stay bounded however long a program runs.
+pub const HISTORY_ROWS: usize = 10_000;
 
 /// The grid a program draws on by writing bytes to its terminal.
 #[derive(Debug)]
@@ -18,7 +23,7 @@ impl Screen {
             parser: Parser::default(),
             grid: Grid {
                 cells: vec![vec![' '; cols as usize]; rows as usize],
-                history: Vec::new(),
+                history: VecDeque::new(),
                 row: 0,
                 col: 0,
             },
@@ -48,7 +53,7 @@ impl Screen {
     pub fn snapshot(&self) -> Vec<u8> {
         let g = &self.grid;
         let mut out = Vec::new();
-        for (i, row) in g.history.iter().chain(&g.cells).enumerate() {
+        for (i, row) in g.history.iter().chain(g.cells.iter()).enumerate() {
             if i > 0 {
                 out.extend_from_slice(b"\r\n");
             }
@@ -69,7 +74,7 @@ impl Screen {
 #[derive(Debug)]
 struct Grid {
     cells: Vec<Vec<char>>,
-    history: Vec<Vec<char>>,
+    history: VecDeque<Vec<char>>,
     row: usize,
     /// One past the last column means a wrap is pending: the grid wraps
     /// only when more text follows.
@@ -87,7 +92,10 @@ impl Grid {
         } else {
             let cols = self.cols();
             let top = self.cells.remove(0);
-            self.history.push(top);
+            if self.history.len() == HISTORY_ROWS {
+                self.history.pop_front();
+            }
+            self.history.push_back(top);
             self.cells.push(vec![' '; cols]);
         }
     }

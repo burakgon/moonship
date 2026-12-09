@@ -3,6 +3,12 @@
 
 use crate::wire::{Reader, Writer};
 
+/// The largest message on the link: one Terminal as the Keeper holds it, a
+/// checkpoint of at most `vt::HISTORY_ROWS` rows and the output since, which
+/// the Keeper bounds. Both ends are this program; the limit only guards
+/// against a corrupted length.
+pub const MAX_FRAME: usize = 64 << 20;
+
 #[derive(Debug)]
 pub enum ToKeeper {
     /// Start a program in a new Terminal. The Core has already resolved the
@@ -40,9 +46,11 @@ pub struct Held {
 
 #[derive(Debug)]
 pub enum ToCore {
-    /// The first message to every Core: all it needs to rebuild every screen
-    /// exactly.
-    Hello { next_id: u32, terminals: Vec<Held> },
+    /// The first message to every Core, followed by one `Held` for each of
+    /// `terminals`: all it needs to rebuild every screen exactly. One message
+    /// per Terminal, so that no message grows with their number.
+    Hello { next_id: u32, terminals: u32 },
+    Held(Held),
     Opened { id: u32, pid: i32 },
     OpenFailed { id: u32, reason: String },
     Output { id: u32, bytes: Vec<u8> },
@@ -96,15 +104,12 @@ impl ToCore {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         match self {
-            ToCore::Hello { next_id, terminals } => {
-                w.tag(1).u32(*next_id).u32(terminals.len() as u32);
-                for t in terminals {
-                    w.u32(t.id).u32(t.pid as u32).u32(size(t.cols, t.rows));
-                    w.u32(t.exit_status.is_some() as u32 | (t.ended as u32) << 1);
-                    w.u32(t.exit_status.unwrap_or(0) as u32);
-                    w.bytes(&t.checkpoint).u64(t.upto).bytes(&t.since);
-                }
-                &mut w
+            ToCore::Hello { next_id, terminals } => w.tag(1).u32(*next_id).u32(*terminals),
+            ToCore::Held(t) => {
+                w.tag(9).u32(t.id).u32(t.pid as u32).u32(size(t.cols, t.rows));
+                w.u32(t.exit_status.is_some() as u32 | (t.ended as u32) << 1);
+                w.u32(t.exit_status.unwrap_or(0) as u32);
+                w.bytes(&t.checkpoint).u64(t.upto).bytes(&t.since)
             }
             ToCore::Opened { id, pid } => w.tag(2).u32(*id).u32(*pid as u32),
             ToCore::OpenFailed { id, reason } => w.tag(3).u32(*id).str(reason),
@@ -120,18 +125,14 @@ impl ToCore {
     pub fn decode(message: &[u8]) -> Option<Self> {
         let mut r = Reader(message);
         let m = match r.u8()? {
-            1 => {
-                let next_id = r.u32()?;
-                let mut terminals = Vec::new();
-                for _ in 0..r.u32()? {
-                    let (id, pid, (cols, rows)) = (r.u32()?, r.u32()? as i32, unsize(r.u32()?));
-                    let (flags, status) = (r.u32()?, r.u32()? as i32);
-                    let exit_status = (flags & 1 != 0).then_some(status);
-                    let (checkpoint, upto, since) = (r.bytes()?.to_vec(), r.u64()?, r.bytes()?.to_vec());
-                    let ended = flags & 2 != 0;
-                    terminals.push(Held { id, pid, cols, rows, exit_status, ended, checkpoint, upto, since });
-                }
-                ToCore::Hello { next_id, terminals }
+            1 => ToCore::Hello { next_id: r.u32()?, terminals: r.u32()? },
+            9 => {
+                let (id, pid, (cols, rows)) = (r.u32()?, r.u32()? as i32, unsize(r.u32()?));
+                let (flags, status) = (r.u32()?, r.u32()? as i32);
+                let exit_status = (flags & 1 != 0).then_some(status);
+                let (checkpoint, upto, since) = (r.bytes()?.to_vec(), r.u64()?, r.bytes()?.to_vec());
+                let ended = flags & 2 != 0;
+                ToCore::Held(Held { id, pid, cols, rows, exit_status, ended, checkpoint, upto, since })
             }
             2 => ToCore::Opened { id: r.u32()?, pid: r.u32()? as i32 },
             3 => ToCore::OpenFailed { id: r.u32()?, reason: r.str()? },

@@ -3,7 +3,7 @@
 //! It parses nothing; it moves bytes and remembers them (ADR-0005).
 
 use crate::handoff;
-use crate::link::{Held, ToCore, ToKeeper};
+use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Reader, Writer};
@@ -219,8 +219,12 @@ impl Keeper {
         self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         self.sources.insert(fd, Source::Core);
         self.core = Some(CoreLink { pid, stream: ours, inbox: Vec::new(), outbox: Vec::new(), started: Instant::now() });
-        let hello = ToCore::Hello { next_id: self.next_id, terminals: self.held() };
-        self.to_core(&hello);
+        self.to_core(&ToCore::Hello { next_id: self.next_id, terminals: self.terminals.len() as u32 });
+        let ids: Vec<u32> = self.terminals.keys().copied().collect();
+        for id in ids {
+            let held = self.held(id);
+            self.to_core(&ToCore::Held(held));
+        }
         self.refresh_all();
         self.watch_exit(pid);
         Ok(())
@@ -241,21 +245,19 @@ impl Keeper {
         }
     }
 
-    fn held(&self) -> Vec<Held> {
-        self.terminals
-            .iter()
-            .map(|(&id, t)| Held {
-                id,
-                pid: t.pid,
-                cols: t.cols,
-                rows: t.rows,
-                exit_status: t.exit_status,
-                ended: t.ended,
-                checkpoint: t.checkpoint.clone(),
-                upto: t.upto,
-                since: t.since.clone(),
-            })
-            .collect()
+    fn held(&self, id: u32) -> Held {
+        let t = &self.terminals[&id];
+        Held {
+            id,
+            pid: t.pid,
+            cols: t.cols,
+            rows: t.rows,
+            exit_status: t.exit_status,
+            ended: t.ended,
+            checkpoint: t.checkpoint.clone(),
+            upto: t.upto,
+            since: t.since.clone(),
+        }
     }
 
     /// A Core that keeps dying as soon as it starts is restarted ever more
@@ -346,7 +348,7 @@ impl Keeper {
     fn obey_inbox(&mut self) {
         loop {
             let Some(core) = self.core.as_mut() else { return };
-            match wire::take_frame(&mut core.inbox) {
+            match wire::take_frame(&mut core.inbox, link::MAX_FRAME) {
                 Ok(Some(message)) => match ToKeeper::decode(&message) {
                     Some(message) => self.obey(message),
                     None => eprintln!("moonship keeper: ignored a malformed message from the Core"),

@@ -5,7 +5,7 @@
 
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
-use crate::link::{Held, ToCore, ToKeeper};
+use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Reply, Request};
@@ -141,16 +141,22 @@ impl Core {
     fn start(runtime: Runtime) -> io::Result<Self> {
         let mut keeper = UnixStream::from(inherited(KEEPER_FD_VAR)?);
         let listener = UnixListener::from(inherited(LISTENER_FD_VAR)?);
-        let hello = ToCore::decode(&wire::receive(&mut keeper)?);
-        let Some(ToCore::Hello { next_id, terminals }) = hello else {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "the Keeper did not say hello"));
+        let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("the Keeper did not {what}"));
+        let hello = ToCore::decode(&wire::receive(&mut keeper, link::MAX_FRAME)?);
+        let Some(ToCore::Hello { next_id, terminals: count }) = hello else {
+            return Err(invalid("say hello"));
         };
+        let mut terminals = BTreeMap::new();
+        for _ in 0..count {
+            match ToCore::decode(&wire::receive(&mut keeper, link::MAX_FRAME)?) {
+                Some(ToCore::Held(held)) => terminals.insert(held.id, rebuild(held)),
+                _ => return Err(invalid("hand over every Terminal")),
+            };
+        }
         keeper.set_nonblocking(true)?;
         std::fs::write(runtime.pid_file(), std::process::id().to_string())?;
         let mut core = Core::new(runtime, listener, Peer::new(keeper), next_id)?;
-        for held in terminals {
-            core.terminals.insert(held.id, rebuild(held));
-        }
+        core.terminals = terminals;
         Ok(core)
     }
 
@@ -241,7 +247,7 @@ impl Core {
                 return;
             }
             let Some(client) = self.clients.get_mut(&fd) else { return };
-            let request = match wire::take_frame(&mut client.inbox) {
+            let request = match wire::take_frame(&mut client.inbox, wire::MAX_FRAME) {
                 Ok(Some(message)) => Request::decode(&message),
                 Ok(None) => return,
                 Err(()) => return self.drop_client(fd),
@@ -383,7 +389,7 @@ impl Core {
             self.stopping = true; // the Keeper is gone, and every Terminal with it
         }
         loop {
-            match wire::take_frame(&mut self.keeper.inbox) {
+            match wire::take_frame(&mut self.keeper.inbox, link::MAX_FRAME) {
                 Ok(Some(message)) => match ToCore::decode(&message) {
                     Some(message) => self.heard(message),
                     None => eprintln!("moonship core: ignored a malformed message from the Keeper"),
@@ -422,7 +428,7 @@ impl Core {
             }
             ToCore::HandedOff => self.follow_keeper(),
             ToCore::HandoffFailed { reason } => self.handoff_failed(reason),
-            ToCore::Hello { .. } => {}
+            ToCore::Hello { .. } | ToCore::Held(_) => {} // only ever the first messages
         }
     }
 

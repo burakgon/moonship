@@ -54,3 +54,15 @@ fn a_snapshot_keeps_a_pending_wrap() {
     restored.feed(b"d"); // wraps, as it would have on the original
     assert_eq!(restored.rows(), ["abc", "d"]);
 }
+
+#[test]
+fn history_keeps_the_most_recent_ten_thousand_rows() {
+    let mut s = Screen::new(10, 3);
+    for n in 1..=20_000 {
+        s.feed(format!("{n}\r\n").as_bytes());
+    }
+    assert_eq!(s.rows(), ["19999", "20000", ""]);
+    let history = s.history();
+    assert_eq!(history.len(), 10_000);
+    assert_eq!((history[0].as_str(), history[9_999].as_str()), ("9999", "19998"));
+}

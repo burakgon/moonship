@@ -90,7 +90,7 @@ fn watch(id: &str) -> Result<(), String> {
     wire::send(&mut stream, &Request::Watch { id }.encode()).map_err(|e| e.to_string())?;
     let mut stdout = std::io::stdout().lock();
     loop {
-        let message = wire::receive(&mut stream).map_err(|e| e.to_string())?;
+        let message = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
         match Reply::decode(&message) {
             Some(Reply::Watching) => eprintln!("moonship: watching terminal {id}"),
             Some(Reply::Output { bytes }) => {

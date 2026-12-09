@@ -3,7 +3,9 @@
 
 use std::io::{self, Read, Write};
 
-/// Frames larger than this are refused rather than buffered.
+/// The largest frame a client and the Core accept from each other: the
+/// largest message between them is a Terminal's whole history, which fits
+/// many times over. Larger frames are refused rather than buffered.
 pub const MAX_FRAME: usize = 16 << 20;
 
 #[derive(Debug, PartialEq)]
@@ -103,12 +105,12 @@ impl Reply {
 }
 
 /// Takes the first complete frame off the front of `buf`, if there is one.
-/// `Err` means the peer sent a frame too large to accept.
-pub fn take_frame(buf: &mut Vec<u8>) -> Result<Option<Vec<u8>>, ()> {
+/// `Err` means the peer sent a frame larger than `max`.
+pub fn take_frame(buf: &mut Vec<u8>, max: usize) -> Result<Option<Vec<u8>>, ()> {
     let Some(len) = buf.first_chunk::<4>().map(|b| u32::from_le_bytes(*b) as usize) else {
         return Ok(None);
     };
-    if len > MAX_FRAME {
+    if len > max {
         return Err(());
     }
     if buf.len() < 4 + len {
@@ -124,12 +126,12 @@ pub fn send(stream: &mut impl Write, frame: &[u8]) -> io::Result<()> {
     stream.write_all(frame)
 }
 
-/// Reads one frame from a blocking stream.
-pub fn receive(stream: &mut impl Read) -> io::Result<Vec<u8>> {
+/// Reads one frame of at most `max` bytes from a blocking stream.
+pub fn receive(stream: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
     let mut len = [0; 4];
     stream.read_exact(&mut len)?;
     let len = u32::from_le_bytes(len) as usize;
-    if len > MAX_FRAME {
+    if len > max {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
     }
     let mut message = vec![0; len];
