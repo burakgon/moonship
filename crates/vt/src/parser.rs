@@ -19,9 +19,27 @@ pub struct Csi {
     pub private: Option<u8>,
     params: [u16; MAX_PARAMS],
     len: usize,
+    /// Bit `i` is set when parameter `i` followed a colon: a sub-parameter
+    /// of the one before it (ITU T.416).
+    sub: u16,
 }
 
 impl Csi {
+    /// How many parameters the sequence carries, at most `MAX_PARAMS`.
+    pub fn len(&self) -> usize {
+        self.len.min(MAX_PARAMS)
+    }
+
+    /// Parameter `i` as given: 0 when it was left out.
+    pub fn get(&self, i: usize) -> u16 {
+        if i < self.len() { self.params[i] } else { 0 }
+    }
+
+    /// Whether parameter `i` is a sub-parameter of the one before it.
+    pub fn is_sub(&self, i: usize) -> bool {
+        i < self.len() && self.sub & 1 << i != 0
+    }
+
     /// Parameter `i`, or `default` when it was left out or given as 0.
     pub fn param(&self, i: usize, default: u16) -> u16 {
         match self.params.get(i) {
@@ -68,7 +86,7 @@ impl Parser {
                 out.extend(csi.private);
                 for (i, p) in csi.params.iter().take(csi.len.min(MAX_PARAMS)).enumerate() {
                     if i > 0 {
-                        out.push(b';');
+                        out.push(if csi.is_sub(i) { b':' } else { b';' });
                     }
                     out.extend_from_slice(p.to_string().as_bytes());
                 }
@@ -131,11 +149,14 @@ impl Parser {
                         *p = p.saturating_mul(10).saturating_add(u16::from(byte - b'0'));
                     }
                 }
-                b';' => {
+                b';' | b':' => {
                     self.state = State::CsiParam;
                     let csi = &mut self.csi;
-                    // A leading `;` means an omitted first parameter.
+                    // A leading separator means an omitted first parameter.
                     csi.len = (csi.len.max(1) + 1).min(MAX_PARAMS + 1);
+                    if byte == b':' && csi.len <= MAX_PARAMS {
+                        csi.sub |= 1 << (csi.len - 1);
+                    }
                 }
                 0x3c..=0x3f if self.state == State::CsiEntry => {
                     self.csi.private = Some(byte);

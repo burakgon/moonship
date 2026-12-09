@@ -92,9 +92,13 @@ fn malformed_utf8_shows_one_replacement_for_each_maximal_subpart() {
     }
 }
 
-/// Everything a Screen shows: its rows, its history and its cursor.
+/// Everything a Screen shows: every cell of its rows and its history, and
+/// its cursor.
 fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
-    (s.rows(), s.history(), s.cursor())
+    let (cols, rows) = s.size();
+    let lines: Vec<Vec<vt::Cell>> = (0..rows as usize).map(|r| s.line(r).to_vec()).collect();
+    let history: Vec<Vec<vt::Cell>> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
+    (cols, lines, history, s.cursor())
 }
 
 /// Bytes that exercise the engine; each is cut at every point in turn.
@@ -108,6 +112,8 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (10, 2, b"a\x1b[3\x18b\xe2\x82c"),
     // A sequence that went wrong is ignored up to its final byte.
     (10, 2, b"a\x1b[?1<2Hz"),
+    // Styles, in history and on screen, and the pen left set at the end.
+    (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
 ];
 
 #[test]
@@ -124,5 +130,71 @@ fn a_snapshot_taken_between_any_two_bytes_continues_exactly_like_the_original() 
             let input = String::from_utf8_lossy(bytes);
             assert_eq!(observe(&rebuilt), observe(&original), "{input:?} cut after {split} bytes");
         }
+    }
+}
+
+#[test]
+fn sgr_sets_the_style_of_the_text_that_follows() {
+    use vt::{Attrs, Color, Style};
+    let s = screen(10, 1, b"a\x1b[1;31mb\x1b[0mc");
+    let bold_red = Style { fg: Color::Indexed(1), attrs: Attrs::BOLD, ..Style::default() };
+    let styles: Vec<Style> = s.line(0)[..3].iter().map(|cell| cell.style).collect();
+    assert_eq!(styles, [Style::default(), bold_red, Style::default()]);
+}
+
+#[test]
+fn sgr_understands_every_attribute_color_form_and_reset() {
+    use vt::{Attrs, Color, Style, Underline};
+    let d = Style::default();
+    let fg = |fg| Style { fg, ..d };
+    let bg = |bg| Style { bg, ..d };
+    let underline = |underline| Style { underline, ..d };
+    let attrs = |attrs| Style { attrs, ..d };
+    // ECMA-48 8.3.117, xterm's control sequences, and kitty's underline
+    // extensions; colons separate sub-parameters (ITU T.416).
+    let cases: Vec<(&str, Style)> = vec![
+        ("1;2;3;5;7;8;9;53", attrs(Attrs::BOLD | Attrs::DIM | Attrs::ITALIC | Attrs::BLINK | Attrs::INVERSE | Attrs::HIDDEN | Attrs::STRIKE | Attrs::OVERLINE)),
+        ("6", attrs(Attrs::BLINK)),
+        ("4", underline(Underline::Single)),
+        ("21", underline(Underline::Double)),
+        ("4:0", d),
+        ("4:1", underline(Underline::Single)),
+        ("4:2", underline(Underline::Double)),
+        ("4:3", underline(Underline::Curly)),
+        ("4:4", underline(Underline::Dotted)),
+        ("4:5", underline(Underline::Dashed)),
+        ("1;2;22", d),
+        ("3;23", d),
+        ("4:3;24", d),
+        ("5;25", d),
+        ("7;27", d),
+        ("8;28", d),
+        ("9;29", d),
+        ("53;55", d),
+        ("1;0", d),
+        ("1m\x1b[", d),
+        ("32;45", Style { fg: Color::Indexed(2), bg: Color::Indexed(5), ..d }),
+        ("92;105", Style { fg: Color::Indexed(10), bg: Color::Indexed(13), ..d }),
+        ("38;5;208", fg(Color::Indexed(208))),
+        ("48;5;17", bg(Color::Indexed(17))),
+        ("38;2;1;2;3", fg(Color::Rgb(1, 2, 3))),
+        ("48;2;4;5;6", bg(Color::Rgb(4, 5, 6))),
+        ("38:5:208", fg(Color::Indexed(208))),
+        ("38:2::1:2:3", fg(Color::Rgb(1, 2, 3))),
+        ("38:2:0:1:2:3", fg(Color::Rgb(1, 2, 3))),
+        ("38:2:1:2:3", fg(Color::Rgb(1, 2, 3))),
+        ("58:2::9:8:7", Style { underline_color: Color::Rgb(9, 8, 7), ..d }),
+        ("58;5;3", Style { underline_color: Color::Indexed(3), ..d }),
+        ("58;5;3;59", d),
+        ("31;39", d),
+        ("41;49", d),
+        // What follows a color is read as usual.
+        ("38;5;1;1", Style { fg: Color::Indexed(1), attrs: Attrs::BOLD, ..d }),
+        ("38:5:1;1", Style { fg: Color::Indexed(1), attrs: Attrs::BOLD, ..d }),
+        ("38;2;1;2;3;4", Style { fg: Color::Rgb(1, 2, 3), underline: Underline::Single, ..d }),
+    ];
+    for (params, expected) in cases {
+        let s = screen(4, 1, format!("\x1b[{params}mx").as_bytes());
+        assert_eq!(s.line(0)[0].style, expected, "CSI {params} m");
     }
 }
