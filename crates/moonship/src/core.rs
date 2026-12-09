@@ -385,6 +385,10 @@ impl Core {
                 let side = layout::side_from_code(side).ok_or("no such side");
                 self.change_layout(|layout| layout.join(id, target, side?))
             }
+            Request::Divide { id, side, at } => {
+                let side = layout::side_from_code(side).ok_or("no such side");
+                self.change_layout(|layout| layout.divide(id, side?, at))
+            }
             Request::Tab { id, at } => self.change_layout(|layout| layout.tab(id, (at > 0).then_some(at as usize))),
             Request::Move { id, at } => self.change_layout(|layout| layout.move_to(id, at as usize)),
             Request::Pin { id, pinned } => self.change_layout(|layout| layout.pin(id, pinned)),

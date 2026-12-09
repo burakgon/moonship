@@ -259,6 +259,11 @@ say the word and it changes.
 - **A Split keeps its shares as integers.** A Pane that joins takes half
   of its target's share; one that leaves gives its own to the others in
   proportion to theirs. Shares never drift, as fractions would.
+- **A divider is put where the pointer put it** (`moonship divide`, which
+  a divider drag sends): the row or column it divides takes its shares as
+  millionths first, then the two parts beside the divider share their
+  space at that point, neither left with less than a millionth. The
+  innermost divider on that side of the Pane is the one that moves.
 - **`moonship tab` without a position puts the Tab right after the Split
   it leaves**, where the eye already is.
 - **A pinned Pane keeps its whole Split at the top.** Unpinned, a row goes

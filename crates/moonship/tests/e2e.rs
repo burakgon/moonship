@@ -2834,3 +2834,40 @@ fn a_follower_hears_everything_again_from_the_next_version_and_after_a_crash() {
     assert_eq!(sidebar.next(), format!("terminal {c}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
     sidebar.silent();
 }
+
+#[test]
+fn a_divider_moves_to_where_it_is_put_and_shares_stay_whole() {
+    let ms = Moonship::new();
+    let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["divide", &a, "right", "75"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:3,{b}:1)\ntab {c}\n"));
+    ms.ok(&["join", &c, &b, "down"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:3,column({b}:1,{c}:1):1)\n"));
+    // The divider above C is its Column's; the one on its left, the Row's.
+    ms.ok(&["divide", &c, "up", "25"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:3,column({b}:1,{c}:3):1)\n"));
+    ms.ok(&["divide", &c, "left", "62.5"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:5,column({b}:1,{c}:3):3)\n"));
+    // A divider never closes a Pane.
+    ms.ok(&["divide", &b, "down", "0"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:5,column({b}:1,{c}:999999):3)\n"));
+    for (id, side, place) in [(&a, "left", "left of"), (&a, "up", "above"), (&b, "up", "above"), (&c, "right", "right of")] {
+        let out = ms.run(&["divide", id, side, "50"]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("no divider {place} terminal {id}")));
+    }
+    let d = ms.open(&["sleep", "60"]);
+    let out = ms.run(&["divide", &d, "right", "50"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("terminal {d} is a Tab")));
+    // The innermost divider on a side is the one that moves, as far across
+    // its own row whichever part it follows.
+    ms.ok(&["join", &d, &c, "right"]);
+    ms.ok(&["divide", &d, "left", "25"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:5,column({b}:1,row({c}:1,{d}:3):999999):3)\n"));
+    let e = ms.open(&["sleep", "60"]);
+    ms.ok(&["join", &e, &d, "right"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:5,column({b}:1,row({c}:2,{d}:3,{e}:3):999999):3)\n"));
+    ms.ok(&["divide", &e, "left", "50"]);
+    assert_eq!(ms.ok(&["layout"]), format!("split row({a}:5,column({b}:1,row({c}:1,{d}:1,{e}:2):999999):3)\n"));
+}

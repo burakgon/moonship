@@ -155,6 +155,37 @@ impl Layout {
         Ok(())
     }
 
+    /// Puts the divider on `side` of the part `id` is in, in the innermost
+    /// row (for left and right) or column (for up and down) that has one
+    /// there, `at` millionths of the way across it. Neither part it divides
+    /// is ever left without space.
+    pub fn divide(&mut self, id: u32, side: Side, at: u32) -> Result<(), String> {
+        self.check(id)?;
+        let row = self.row_of(id);
+        if self.rows[row] == Node::Terminal(id) {
+            return Err(format!("terminal {id} is a Tab: it shares its space with nothing"));
+        }
+        let mut found = None;
+        divider(&self.rows[row], id, side, &mut Vec::new(), &mut found);
+        let place = match side {
+            Side::Left => "left of",
+            Side::Right => "right of",
+            Side::Up => "above",
+            Side::Down => "below",
+        };
+        let (path, before) = found.ok_or(format!("no divider {place} terminal {id}"))?;
+        let mut node = &mut self.rows[row];
+        for i in path {
+            let (Node::Row(parts) | Node::Column(parts)) = node else { unreachable!("a path runs through Splits") };
+            node = &mut parts[i].0;
+        }
+        let (Node::Row(parts) | Node::Column(parts)) = node else { unreachable!("a divider divides a Split") };
+        divide_at(parts, before, at);
+        let split = std::mem::replace(&mut self.rows[row], Node::Terminal(id));
+        self.rows[row] = split.normalized();
+        Ok(())
+    }
+
     fn row_of(&self, id: u32) -> usize {
         self.rows.iter().position(|row| row.contains(id)).expect("checked")
     }
@@ -648,6 +679,57 @@ impl fmt::Display for Sidebar {
         }
         Ok(())
     }
+}
+
+/// Finds the divider on `side` of the part of `node` that holds `id`: the
+/// path from `node` to the row or column it divides, and the part before
+/// it. The innermost such divider is found; whether `node` holds `id` is
+/// returned.
+fn divider(node: &Node, id: u32, side: Side, path: &mut Vec<usize>, found: &mut Option<(Vec<usize>, usize)>) -> bool {
+    let (across, parts) = match node {
+        Node::Terminal(t) => return *t == id,
+        Node::Row(parts) => (matches!(side, Side::Left | Side::Right), parts),
+        Node::Column(parts) => (matches!(side, Side::Up | Side::Down), parts),
+    };
+    for (i, (part, _)) in parts.iter().enumerate() {
+        path.push(i);
+        let holds = divider(part, id, side, path, found);
+        path.pop();
+        if holds {
+            let before = match side {
+                Side::Right | Side::Down => (i + 1 < parts.len()).then_some(i),
+                Side::Left | Side::Up => i.checked_sub(1),
+            };
+            if found.is_none()
+                && across
+                && let Some(before) = before
+            {
+                *found = Some((path.clone(), before));
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// Puts the divider after part `before` of a row or column `at` millionths
+/// of the way across it, its weights made millionths first: a divider is
+/// put where a pointer put it, which a whole millionth always reaches.
+fn divide_at(parts: &mut [(Node, u64)], before: usize, at: u32) {
+    const WHOLE: u128 = 1_000_000;
+    let total: u128 = parts.iter().map(|(_, w)| u128::from(*w)).sum();
+    let (mut sum, mut edge) = (0, 0);
+    for (_, w) in parts.iter_mut() {
+        sum += u128::from(*w);
+        let next = (sum * WHOLE / total) as u64;
+        *w = (next - edge).max(1);
+        edge = next;
+    }
+    let start: u64 = parts[..before].iter().map(|(_, w)| w).sum();
+    let both = parts[before].1 + parts[before + 1].1;
+    let first = u64::from(at).saturating_sub(start).clamp(1, both - 1);
+    parts[before].1 = first;
+    parts[before + 1].1 = both - first;
 }
 
 /// How a request names a side on the wire.

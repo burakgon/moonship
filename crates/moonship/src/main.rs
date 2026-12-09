@@ -35,6 +35,7 @@ fn main() -> ExitCode {
         ["layout"] => layout(),
         ["sidebar"] => sidebar(),
         ["join", id, target, side] => join(id, target, side),
+        ["divide", id, side, percent] => divide(id, side, percent),
         ["tab", id] => tab(id, "0"),
         ["tab", id, at] => tab(id, at),
         ["move", id, at] => move_to(id, at),
@@ -91,6 +92,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          needed you
        moonship join <id> <target> left|right|up|down
                                          make the Terminal a Pane beside another
+       moonship divide <id> left|right|up|down <percent>
+                                         put the divider on that side of the
+                                         Terminal's Pane that far across its Split
        moonship tab <id> [<position>]    make the Terminal a Tab, at a position of the
                                          Sidebar counted from 1 or after its Split
        moonship move <id> <position>     move the Terminal's Tab or Split
@@ -233,6 +237,13 @@ fn change(request: &Request) -> Result<(), String> {
 fn join(id: &str, target: &str, side: &str) -> Result<(), String> {
     let side = layout::Side::named(side).ok_or(format!("not a side: {side}"))?;
     change(&Request::Join { id: terminal_id(id)?, target: terminal_id(target)?, side: layout::side_code(side) })
+}
+
+fn divide(id: &str, side: &str, percent: &str) -> Result<(), String> {
+    let side = layout::Side::named(side).ok_or(format!("not a side: {side}"))?;
+    let percent = percent.parse::<f64>().ok().filter(|p| (0.0..=100.0).contains(p));
+    let at = (percent.ok_or("not a percentage from 0 to 100")? * 10_000.0).round() as u32;
+    change(&Request::Divide { id: terminal_id(id)?, side: layout::side_code(side), at })
 }
 
 fn tab(id: &str, at: &str) -> Result<(), String> {

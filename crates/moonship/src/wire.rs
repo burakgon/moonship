@@ -54,6 +54,10 @@ pub enum Request {
     Close { id: u32, helpers: bool },
     /// The Main area shows Terminal `id`, and the user looks at it.
     Focus { id: u32 },
+    /// Put the divider on a side of Terminal `id`'s Pane (0 left, 1 right,
+    /// 2 up, 3 down) `at` millionths of the way across the row or column it
+    /// divides.
+    Divide { id: u32, side: u32, at: u32 },
     /// What the Sidebar shows, then each change as it comes: a `Sidebar`,
     /// then `Facts` for each Terminal, then either again whenever it
     /// changes. A follower that falls behind hears the latest, not every
@@ -176,6 +180,7 @@ impl Request {
             Request::Close { id, helpers } => w.tag(17).u32(*id).u32(u32::from(*helpers)),
             Request::Focus { id } => w.tag(18).u32(*id),
             Request::Sidebar => w.tag(19),
+            Request::Divide { id, side, at } => w.tag(20).u32(*id).u32(*side).u32(*at),
         };
         w.finish()
     }
@@ -206,6 +211,7 @@ impl Request {
             17 => Request::Close { id: r.u32()?, helpers: r.u32()? != 0 },
             18 => Request::Focus { id: r.u32()? },
             19 => Request::Sidebar,
+            20 => Request::Divide { id: r.u32()?, side: r.u32()?, at: r.u32()? },
             _ => return None,
         };
         r.end(request)
