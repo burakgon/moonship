@@ -60,14 +60,15 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    bounded glyph atlases, and box drawing drawn by Moonship.
 5. The window. Done: NSApplication, NSWindow, a CAMetalLayer, frames
    drawn only when the screen changes, at the display's pace; the window
-   fits its Terminal to itself; tests drive a window never shown. Next:
-   keys to bytes (legacy and kitty encodings), IME.
+   fits its Terminal to itself; tests drive a window never shown; text
+   being composed by an input method; the mouse, the wheel, pastes and
+   focus for programs; selecting and copying; the history, scrolled back
+   through by row number from the Core, as viewers are sent the screen
+   alone. Next: keys to bytes (legacy and kitty encodings).
 6. Measured: binary size, time to first frame, frame time, key latency.
 
 ## Next
 
-- **Core, with the App's scrollback**: the history on request, by row
-  number, since viewers are sent the screen alone.
 - **Core, before the benchmarks**:
   - Compact history: rows as text plus style runs, bounded in bytes as
     well as rows, for the memory metric (a full 10,000-row history of 200

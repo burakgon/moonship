@@ -1548,3 +1548,42 @@ fn a_screen_keeps_no_more_history_than_it_is_allowed() {
     s.feed(b"\r\n5");
     assert_eq!((s.history().len(), s.rows()), (0, vec!["4".to_string(), "5".to_string()]));
 }
+
+#[test]
+fn the_history_counts_every_row_that_entered_it_even_those_it_did_not_keep() {
+    let mut s = Screen::new(5, 2);
+    s.set_history_rows(0);
+    s.feed(b"1\r\n2\r\n3\r\n4");
+    assert_eq!((s.history_len(), s.history_total(), s.history_start()), (0, 2, 2));
+    // Rows a taller screen takes back leave it.
+    let mut s = screen(5, 2, b"1\r\n2\r\n3");
+    assert_eq!(s.history_total(), 1);
+    s.resize(5, 3);
+    assert_eq!((s.history_len(), s.history_total()), (0, 0));
+    // The alternate screen's rows never enter it.
+    s.feed(b"\x1b[?1049h\x1b[Ha\r\nb\r\nc\r\nd");
+    assert_eq!(s.history_total(), 0);
+}
+
+#[test]
+fn a_viewport_shows_the_rows_from_any_row_of_the_history_on() {
+    let mut s = screen(6, 3, b"\x1b[31m1\x1b[0m\r\n2\r\n3\r\n4\r\n5");
+    assert_eq!((s.history_start(), s.history_total()), (0, 2));
+    let view = |s: &Screen, top: u64| {
+        let (cols, rows) = s.size();
+        let mut v = Screen::new(cols, rows);
+        v.feed(&s.viewport(top));
+        v
+    };
+    assert_eq!(view(&s, 0).rows(), ["1", "2", "3"]);
+    assert_eq!(view(&s, 1).rows(), ["2", "3", "4"]);
+    assert_eq!(view(&s, 2).rows(), ["3", "4", "5"]);
+    assert_eq!(view(&s, 0).line(0)[0].style, s.history_line(0)[0].style, "with its styles");
+    assert!(!view(&s, 0).modes().cursor_visible, "without the cursor");
+    // Rows the history no longer keeps are blank, and so are rows past the
+    // screen's.
+    s.set_history_rows(1);
+    assert_eq!(s.history_start(), 1);
+    assert_eq!(view(&s, 0).rows(), ["", "2", "3"]);
+    assert_eq!(view(&s, 4).rows(), ["5", "", ""]);
+}

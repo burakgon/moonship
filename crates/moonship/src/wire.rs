@@ -34,6 +34,9 @@ pub enum Request {
     Attach { id: u32 },
     /// The Status of every Agent.
     Status,
+    /// The rows of a Terminal from row `top` on, as many as its screen
+    /// has, history rows numbered as `vt::Screen::history_total` says.
+    Scrollback { id: u32, top: u64 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -53,6 +56,13 @@ pub enum Reply {
     Attached { cols: u16, rows: u16, len: u64 },
     /// Every Agent, by Terminal id.
     Agents { agents: Vec<Agent> },
+    /// Rows from `top` on (`top` kept between the oldest row the history
+    /// keeps, `start`, and the screen's first, `end`), as bytes that draw
+    /// them on a fresh screen of the Terminal's size.
+    Scrollback { top: u64, start: u64, end: u64, bytes: Vec<u8> },
+    /// Follows `Attached`: the number the screen's first row has, as the
+    /// history counts rows. Viewers that do not know it ignore it.
+    Numbered { first: u64 },
 }
 
 /// What an Agent reports, as words, so that an older command reads what a
@@ -82,6 +92,7 @@ impl Request {
             Request::Resize { id, cols, rows } => w.tag(8).u32(*id).u32(u32::from(*cols) << 16 | u32::from(*rows)),
             Request::Attach { id } => w.tag(9).u32(*id),
             Request::Status => w.tag(10),
+            Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
         };
         w.finish()
     }
@@ -103,6 +114,7 @@ impl Request {
             }
             9 => Request::Attach { id: r.u32()? },
             10 => Request::Status,
+            11 => Request::Scrollback { id: r.u32()?, top: r.u64()? },
             _ => return None,
         };
         r.end(request)
@@ -130,6 +142,8 @@ impl Reply {
                 }
                 &mut w
             }
+            Reply::Scrollback { top, start, end, bytes } => w.tag(11).u64(*top).u64(*start).u64(*end).bytes(bytes),
+            Reply::Numbered { first } => w.tag(12).u64(*first),
         };
         w.finish()
     }
@@ -159,6 +173,8 @@ impl Reply {
                 });
                 Reply::Agents { agents: agents.collect::<Option<_>>()? }
             }
+            11 => Reply::Scrollback { top: r.u64()?, start: r.u64()?, end: r.u64()?, bytes: r.bytes()?.to_vec() },
+            12 => Reply::Numbered { first: r.u64()? },
             _ => return None,
         };
         r.end(reply)

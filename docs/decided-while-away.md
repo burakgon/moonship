@@ -148,6 +148,13 @@ say the word and it changes.
 - **The App keeps no history of its own**: its copy of each screen holds
   the screen alone, as the Core keeps the history; a full history would
   otherwise cost the App some 40 MB more per Terminal.
+- **Scrolling back**: the wheel on the main screen of a program not
+  tracking the mouse scrolls through the history, which the App asks the
+  Core for by row number, a screenful at a time. What is shown stays on
+  the same rows as output comes (the rows of the screen shown below the
+  history's are kept current); typing or pasting shows the screen again.
+  Selecting while scrolled back selects what is shown, and scrolling
+  drops the selection.
 - **Tests never touch the user's clipboard**: in control mode the window
   copies and pastes through a pasteboard of its own, released when it
   quits; pasting into a window without one is refused.

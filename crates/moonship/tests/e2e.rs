@@ -828,6 +828,8 @@ fn read_screen(viewer: &mut std::os::unix::net::UnixStream) -> vt::Screen {
     assert_eq!(tag, 8, "Attached");
     let size = u32::from_le_bytes(body[..4].try_into().unwrap());
     let len = u64::from_le_bytes(body[4..12].try_into().unwrap()) as usize;
+    let (tag, _) = read_frame(viewer);
+    assert_eq!(tag, 12, "Numbered, right after Attached");
     let mut screen = vt::Screen::new((size >> 16) as u16, size as u16);
     let mut got = 0;
     while got < len {
@@ -1336,6 +1338,114 @@ fn a_selection_moves_up_with_its_text_as_the_screen_scrolls() {
     assert_ne!(corner(&scrolled, 8, 0), background, "the selection is drawn where its text went");
     assert_eq!(corner(&scrolled, 8, 1), background, "and no longer where it was");
     assert_eq!(app.ask("copy"), "ok line");
+}
+
+#[test]
+fn the_app_scrolls_back_through_the_history_and_returns_to_the_screen() {
+    let ms = Moonship::new();
+    // Thirty numbered lines on a screen of five: lines 1 to 26 go to its
+    // history.
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[2J'; i=1; while [ $i -le 30 ]; do echo \"line $i\"; i=$((i+1)); done; printf end; read y; printf ' more'; read z"]);
+    ms.ok(&["resize", &id, "20", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4] == "end");
+    // What the window must show three rows back: lines 24 to 28.
+    let reference = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[2Jline 24\\r\\nline 25\\r\\nline 26\\r\\nline 27\\r\\nline 28'; read y"]);
+    ms.ok(&["resize", &reference, "20", "5"]);
+    ms.ok(&["write", &reference, "\r"]);
+    ms.wait_for_screen(&reference, |rows| rows[4] == "line 28");
+    let back = Picture::render(&ms, &reference, 20, 5);
+    let screen = Picture::render(&ms, &id, 20, 5);
+    let cells = screen.rgba.len();
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    let shows = |picture: &Picture| {
+        let expected = picture.rgba.clone();
+        move |pixels: &[u8]| pixels[..cells] == expected[..]
+    };
+    // Three steps of the wheel up: the history, three rows back.
+    assert_eq!(app.ask("wheel 10 10 3"), "ok");
+    app.frame_until(&ms, shows(&back));
+    // New output leaves the history shown as it is: here the echo of the
+    // return scrolls one more row into the history.
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4].ends_with("more"));
+    std::thread::sleep(Duration::from_millis(100));
+    let (_, _, pixels) = app.frame(&ms);
+    assert!(shows(&back)(&pixels), "the history stays where it was scrolled to");
+    // Back down to the screen, as it is now: four rows down.
+    let now = Picture::render(&ms, &id, 20, 5);
+    assert_eq!(app.ask("wheel 10 10 -3"), "ok");
+    std::thread::sleep(Duration::from_millis(100));
+    let (_, _, pixels) = app.frame(&ms);
+    assert!(pixels[..cells] != now.rgba[..], "three are not enough");
+    assert_eq!(app.ask("wheel 10 10 -1"), "ok");
+    app.frame_until(&ms, shows(&now));
+    // Scrolled back again, typing shows the screen.
+    assert_eq!(app.ask("wheel 10 10 2"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] != now.rgba[..]);
+    assert_eq!(app.ask("commit q"), "ok");
+    ms.wait_for_screen(&id, |rows| rows[4].ends_with("moreq"));
+    let typed = Picture::render(&ms, &id, 20, 5);
+    app.frame_until(&ms, shows(&typed));
+}
+
+#[test]
+fn history_shown_with_rows_of_the_screen_shows_them_as_they_are_now() {
+    let ms = Moonship::new();
+    // Prints each line it reads, escapes and all.
+    let id = ms.open(&["sh", "-c", "stty -echo; read x; printf '\\033[?25l\\033[H\\033[2J1\\r\\n2\\r\\n3\\r\\n4\\r\\n5'; while read -r l; do printf \"$l\"; done"]);
+    ms.ok(&["resize", &id, "10", "3"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows == ["3", "4", "5"]);
+    let picture = |text: &str| {
+        let reference = ms.open(&["sh", "-c", &format!("stty -echo; read x; printf '\\033[?25l\\033[H\\033[2J{text}'; read y")]);
+        ms.ok(&["resize", &reference, "10", "3"]);
+        ms.ok(&["write", &reference, "\r"]);
+        let rows: Vec<String> = text.split("\\r\\n").map(str::to_owned).collect();
+        ms.wait_for_screen(&reference, |shown| shown == rows);
+        Picture::render(&ms, &reference, 10, 3)
+    };
+    let (oldest, changed) = (picture("1\\r\\n2\\r\\n3"), picture("2\\r\\nX\\r\\n4"));
+    let cells = oldest.rgba.len();
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // Far past the oldest row: the history stops there.
+    assert_eq!(app.ask("wheel 10 10 100"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] == oldest.rgba[..]);
+    // One row back from the screen; then the program changes the screen's
+    // first row, shown below the history's last.
+    assert_eq!(app.ask("wheel 10 10 -1"), "ok");
+    ms.ok(&["write", &id, "\\033[1;1HX\r"]);
+    ms.wait_for_screen(&id, |rows| rows == ["X", "4", "5"]);
+    app.frame_until(&ms, |pixels| pixels[..cells] == changed.rgba[..]);
+}
+
+#[test]
+fn scrolling_back_from_past_the_oldest_row_kept_moves_at_once() {
+    let ms = Moonship::new();
+    // More lines than the history keeps: of lines 1 to 10046, which leave
+    // the screen, it keeps the last 10000.
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[2J'; seq 1 10050; read y"]);
+    ms.ok(&["resize", &id, "10", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[3] == "10050");
+    let picture = |first: u32| {
+        let text: Vec<String> = (first..first + 5).map(|n| n.to_string()).collect();
+        let reference = ms.open(&["sh", "-c", &format!("read x; printf '\\033[?25l\\033[H\\033[2J{}'; read y", text.join("\\r\\n"))]);
+        ms.ok(&["resize", &reference, "10", "5"]);
+        ms.ok(&["write", &reference, "\r"]);
+        ms.wait_for_screen(&reference, |shown| shown == text);
+        Picture::render(&ms, &reference, 10, 5)
+    };
+    let (oldest, next) = (picture(47), picture(48));
+    let cells = oldest.rgba.len();
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    assert_eq!(app.ask("wheel 10 10 30000"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] == oldest.rgba[..]);
+    assert_eq!(app.ask("wheel 10 10 -1"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] == next.rgba[..]);
 }
 
 #[test]

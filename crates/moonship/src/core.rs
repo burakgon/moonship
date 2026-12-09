@@ -299,6 +299,14 @@ impl Core {
                 self.send_keeper(&ToKeeper::Input { id, bytes });
                 Reply::Done
             }
+            Request::Scrollback { id, top } => match self.terminals.get(&id) {
+                Some(t) => {
+                    let (start, end) = (t.screen.history_start(), t.screen.history_total());
+                    let top = top.clamp(start, end);
+                    Reply::Scrollback { top, start, end, bytes: t.screen.viewport(top) }
+                }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
                 ids.sort_unstable();
@@ -418,10 +426,11 @@ impl Core {
     /// frame.
     fn send_screen(&mut self, client: RawFd, id: u32) {
         let Some(t) = self.terminals.get(&id) else { return };
-        let (cols, rows, screen) = (t.cols, t.rows, t.screen.snapshot_without_history());
+        let (cols, rows, screen, first) = (t.cols, t.rows, t.screen.snapshot_without_history(), t.screen.history_total());
         let Some(peer) = self.clients.get_mut(&client) else { return };
         let before = peer.outbox.len();
         peer.outbox.extend_from_slice(&Reply::Attached { cols, rows, len: screen.len() as u64 }.encode());
+        peer.outbox.extend_from_slice(&Reply::Numbered { first }.encode());
         for piece in screen.chunks(SCREEN_PIECE) {
             peer.outbox.extend_from_slice(&Reply::Output { bytes: piece.to_vec() }.encode());
         }

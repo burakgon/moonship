@@ -41,6 +41,33 @@ struct Live {
     done: bool,
     /// Control lines not yet obeyed.
     controls: VecDeque<String>,
+    /// The number the screen's first row had when the Core sent it: the
+    /// history counts rows from there.
+    first: u64,
+    /// Rows of the history the Core sent, not yet shown.
+    viewport: Option<Viewport>,
+}
+
+impl Live {
+    /// The number of the screen's first row now.
+    fn top(&self) -> u64 {
+        self.first + self.screen.history_total()
+    }
+}
+
+/// Rows from `top` on, as bytes that draw them, and the oldest row the
+/// history keeps.
+struct Viewport {
+    top: u64,
+    start: u64,
+    bytes: Vec<u8>,
+}
+
+/// The history shown in place of the screen, from row `top` on.
+struct Back {
+    top: u64,
+    start: u64,
+    screen: vt::Screen,
 }
 
 type Shared = Arc<Mutex<Live>>;
@@ -108,7 +135,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         other => return Err(format!("unexpected reply: {other:?}")),
     };
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
-    let live = Arc::new(Mutex::new(Live { screen: screen(cols, rows), owed, changed: true, done: false, controls: VecDeque::new() }));
+    let live = Arc::new(Mutex::new(Live { screen: screen(cols, rows), owed, changed: true, done: false, controls: VecDeque::new(), first: 0, viewport: None }));
     let app = App::new(if control { Policy::Prohibited } else { Policy::Regular })?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -131,6 +158,8 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         scrolled: (0.0, 0.0),
         selection: None,
         copy_wanted: false,
+        back: None,
+        wanted: None,
     };
     let window = Window::new("Moonship", size, &device, control, Box::new(viewer))?;
     if control {
@@ -140,7 +169,8 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let waker = window.view().waker();
     let reader = (live.clone(), waker.clone());
     std::thread::spawn(move || read(stream, &reader.0, &reader.1));
-    std::thread::spawn(move || write(writer, &queue));
+    let replies = (live.clone(), waker.clone());
+    std::thread::spawn(move || write(writer, &queue, &replies.0, &replies.1));
     if control {
         std::thread::spawn(move || controls(&live, &waker));
     } else {
@@ -178,9 +208,9 @@ fn read(mut stream: UnixStream, live: &Shared, waker: &Waker) {
                 // The Core starts over: after a resize, or when this fell
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
-                    live.screen = screen(cols, rows);
-                    live.owed = len;
+                    (live.screen, live.owed, live.first) = (screen(cols, rows), len, 0);
                 }
+                Some(Reply::Numbered { first }) => live.first = first,
                 Some(Reply::Done) => live.done = true,
                 _ => {}
             }
@@ -197,11 +227,17 @@ fn read(mut stream: UnixStream, live: &Shared, waker: &Waker) {
     waker.wake();
 }
 
-/// Sends requests to the Core in order, each after the last is answered.
-fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Request>) {
+/// Sends requests to the Core in order, each after the last is answered,
+/// and passes on the history it sends.
+fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Request>, live: &Shared, waker: &Waker) {
     for request in queue {
-        if wire::send(&mut stream, &request.encode()).is_err() || wire::receive(&mut stream, wire::MAX_FRAME).is_err() {
+        if wire::send(&mut stream, &request.encode()).is_err() {
             return;
+        }
+        let Ok(reply) = wire::receive(&mut stream, wire::MAX_FRAME) else { return };
+        if let Some(Reply::Scrollback { top, start, bytes, .. }) = Reply::decode(&reply) {
+            lock(live).viewport = Some(Viewport { top, start, bytes });
+            waker.wake();
         }
     }
 }
@@ -240,6 +276,10 @@ struct Viewer {
     selection: Option<Selection>,
     /// The control channel waits for what Copy copies.
     copy_wanted: bool,
+    /// The history shown in place of the screen, if it is scrolled back,
+    /// and the row asked for last.
+    back: Option<Back>,
+    wanted: Option<u64>,
 }
 
 impl Handler for Viewer {
@@ -249,14 +289,14 @@ impl Handler for Viewer {
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(_) => {}
-            Event::Text(text) => self.send(text.into_bytes()),
+            Event::Text(text) => self.type_in(view, text.into_bytes()),
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
                 view.request_frame();
             }
             Event::Close => self.quit(view),
             Event::Mouse(mouse) => self.mouse(view, mouse),
-            Event::Scroll(scroll) => self.scroll(scroll),
+            Event::Scroll(scroll) => self.scroll(view, scroll),
             Event::Focus(focused) => {
                 let bytes = lock(&self.live).screen.modes().focus(focused);
                 if let Some(bytes) = bytes {
@@ -265,7 +305,7 @@ impl Handler for Viewer {
             }
             Event::Paste(text) => {
                 let bytes = lock(&self.live).screen.modes().paste(&text);
-                self.send(bytes);
+                self.type_in(view, bytes);
             }
             Event::Copy => {
                 let text = {
@@ -287,12 +327,34 @@ impl Handler for Viewer {
 
 impl Viewer {
     fn woken(&mut self, view: View) {
-        let (changed, done, controls) = {
+        let (changed, done, controls, viewport, top, size) = {
             let mut live = lock(&self.live);
-            (live.changed && live.owed == 0, live.done, std::mem::take(&mut live.controls))
+            let changed = live.changed && live.owed == 0;
+            (changed, live.done, std::mem::take(&mut live.controls), live.viewport.take(), live.top(), live.screen.size())
         };
         for line in controls {
             self.obey(view, &line);
+        }
+        if let Some(viewport) = viewport
+            && self.wanted.is_some()
+            && viewport.top < top
+        {
+            let mut screen = screen(size.0, size.1);
+            screen.feed(&viewport.bytes);
+            // Asked for rows the history no longer keeps, it got its oldest.
+            if self.wanted.is_some_and(|wanted| wanted < viewport.start) {
+                self.wanted = Some(viewport.start);
+            }
+            self.back = Some(Back { top: viewport.top, start: viewport.start, screen });
+            view.request_frame();
+        }
+        // History shown with the screen's rows below it shows them as they
+        // are now.
+        if changed
+            && let Some(back) = &self.back
+            && back.top + u64::from(size.1) > top
+        {
+            self.want(back.top);
         }
         if changed {
             view.request_frame();
@@ -323,8 +385,10 @@ impl Viewer {
             return;
         };
         let (width, height, _) = view.size();
-        let selection = self.selection.and_then(|s| s.span(&live.screen));
-        let views = [renderer::View { screen: &live.screen, x: 0, y: 0, cursor: true, composing: (&self.marked.0, self.marked.1), selection }];
+        let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
+        let selection = self.selection.and_then(|s| s.span(shown));
+        let composing = if self.back.is_some() { ("", 0) } else { (self.marked.0.as_str(), self.marked.1) };
+        let views = [renderer::View { screen: shown, x: 0, y: 0, cursor: self.back.is_none(), composing, selection }];
         // Input methods put their candidates by the cursor.
         let cursor = live.screen.cursor();
         let (cw, ch) = self.glyphs.cell;
@@ -448,7 +512,7 @@ impl Viewer {
 
     /// Steps of the wheel for the program, a line each: a trackpad's points
     /// are counted in lines of the cells' height.
-    fn scroll(&mut self, scroll: appkit::Scroll) {
+    fn scroll(&mut self, view: View, scroll: appkit::Scroll) {
         let modes = lock(&self.live).screen.modes();
         let lines = |delta: f64| if scroll.precise { delta * self.glyphs.scale / self.glyphs.cell.1 as f64 } else { delta };
         self.scrolled = (self.scrolled.0 + lines(scroll.dy), self.scrolled.1 + lines(scroll.dx));
@@ -462,14 +526,55 @@ impl Viewer {
         ];
         for (wheel, count) in steps {
             let event = vt::Mouse { event: vt::MouseEvent::Wheel(wheel), col, row, x: scroll.x as u32, y: scroll.y as u32, modifiers: key_modifiers(scroll.modifiers) };
-            for _ in 0..count {
-                match modes.mouse(event) {
-                    Some(bytes) => self.send(bytes),
-                    // The main screen's history scrolls instead.
-                    None => break,
+            if count == 0 {
+                continue;
+            }
+            match modes.mouse(event) {
+                Some(bytes) => (0..count).for_each(|_| self.send(bytes.clone())),
+                // The main screen's history scrolls instead.
+                None if !modes.alt_screen && matches!(wheel, vt::Wheel::Up | vt::Wheel::Down) => {
+                    let rows = count as i64 * if wheel == vt::Wheel::Up { 1 } else { -1 };
+                    self.scroll_back(view, rows);
                 }
+                None => {}
             }
         }
+    }
+
+    /// Shows the history `rows` rows further back (forward if negative),
+    /// back to the screen at the end.
+    fn scroll_back(&mut self, view: View, rows: i64) {
+        let top = lock(&self.live).top();
+        let from = self.wanted.unwrap_or(top);
+        let start = self.back.as_ref().map_or(0, |back| back.start);
+        let to = from.saturating_add_signed(-rows).max(start);
+        // A selection does not follow the history.
+        self.selection = None;
+        if to >= top {
+            self.leave_history(view);
+        } else if Some(to) != self.wanted {
+            self.want(to);
+        }
+    }
+
+    fn want(&mut self, top: u64) {
+        self.wanted = Some(top);
+        let _ = self.requests.send(Request::Scrollback { id: self.id, top });
+    }
+
+    /// Shows the screen again.
+    fn leave_history(&mut self, view: View) {
+        let (wanted, back) = (self.wanted.take(), self.back.take());
+        if wanted.is_some() || back.is_some() {
+            view.request_frame();
+        }
+    }
+
+    /// Sends what the user types, showing the screen again if the history
+    /// was.
+    fn type_in(&mut self, view: View, bytes: Vec<u8>) {
+        self.leave_history(view);
+        self.send(bytes);
     }
 
     fn send(&self, bytes: Vec<u8>) {

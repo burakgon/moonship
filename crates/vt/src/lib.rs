@@ -82,6 +82,7 @@ impl Screen {
                 records_version: 0,
                 history_rows: HISTORY_ROWS,
                 scrolled: 0,
+                history_total: 0,
                 clusters: Clusters::default(),
             },
         }
@@ -119,14 +120,14 @@ impl Screen {
         }
         // A resize comes between the character and any REP after it.
         g.last = None;
-        let kept = g.history_rows;
+        let history = History { rows: &mut g.history, kept: g.history_rows, total: &mut g.history_total };
         match g.underneath.as_deref_mut() {
-            None => fit(&mut g.cells, Some((&mut g.history, kept)), &mut g.row, cols, rows),
+            None => fit(&mut g.cells, Some(history), &mut g.row, cols, rows),
             Some(main) => {
                 fit(&mut g.cells, None, &mut g.row, cols, rows);
                 // The main screen keeps the rows around the cursor it saved.
                 let mut row = main.saved.map_or(main.cells.len() - 1, |saved| saved.row);
-                fit(&mut main.cells, Some((&mut g.history, kept)), &mut row, cols, rows);
+                fit(&mut main.cells, Some(history), &mut row, cols, rows);
                 if let Some(saved) = &mut main.saved {
                     saved.row = row;
                     saved.col = saved.col.min(cols);
@@ -240,6 +241,50 @@ impl Screen {
     /// text, as a selection, moves up as many.
     pub fn scrolled(&self) -> u64 {
         self.grid.scrolled
+    }
+
+    /// How many rows have entered the history since the screen began, kept
+    /// or not, less those a taller screen took back: the number the next
+    /// row to enter it will have. The history's rows are numbered from 0 in
+    /// the order they entered it, and the main screen's rows go on from
+    /// this number.
+    pub fn history_total(&self) -> u64 {
+        self.grid.history_total
+    }
+
+    /// The number of the oldest row the history keeps.
+    pub fn history_start(&self) -> u64 {
+        self.grid.history_total - self.grid.history.len() as u64
+    }
+
+    /// Bytes that draw on a fresh screen of this one's size the rows
+    /// numbered from `top` on (see [`Screen::history_total`]): history rows,
+    /// then the main screen's; rows the history no longer keeps, or past
+    /// the screen's last, are left blank. Without the cursor.
+    pub fn viewport(&self, top: u64) -> Vec<u8> {
+        let g = &self.grid;
+        let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
+        let start = self.history_start();
+        let mut out = b"\x1b[?25l".to_vec();
+        let mut style = Style::DEFAULT;
+        for (place, n) in (top..).take(g.cells.len()).enumerate() {
+            let row = match n.checked_sub(start) {
+                None => continue,
+                Some(i) => match g.history.get(i as usize) {
+                    Some(row) => row,
+                    None => match main.get((i - g.history.len() as u64) as usize) {
+                        Some(row) => row,
+                        None => break,
+                    },
+                },
+            };
+            out.extend_from_slice(format!("\x1b[{};1H", place + 1).as_bytes());
+            g.write_row(&mut out, row, &mut style);
+        }
+        if style != Style::DEFAULT {
+            out.extend_from_slice(b"\x1b[0m");
+        }
+        out
     }
 
     /// The text of the visible cells from `from` to `to`, both included, as
@@ -406,6 +451,13 @@ impl Screen {
     }
 }
 
+/// The history, as resizing the screen moves rows into it and out.
+struct History<'a> {
+    rows: &'a mut VecDeque<Vec<Cell>>,
+    kept: usize,
+    total: &'a mut u64,
+}
+
 /// Puts a row at the end of a history that keeps at most `kept`.
 fn keep(history: &mut VecDeque<Vec<Cell>>, row: Vec<Cell>, kept: usize) {
     if kept == 0 {
@@ -420,19 +472,20 @@ fn keep(history: &mut VecDeque<Vec<Cell>>, row: Vec<Cell>, kept: usize) {
 /// Gives rows a new height around the cursor's `row`: blank rows below it
 /// go first, then rows above it, into `history` if there is one; a taller
 /// screen takes rows back from history, or adds blank ones.
-fn fit(cells: &mut Vec<Vec<Cell>>, mut history: Option<(&mut VecDeque<Vec<Cell>>, usize)>, row: &mut usize, cols: usize, rows: usize) {
+fn fit(cells: &mut Vec<Vec<Cell>>, mut history: Option<History<'_>>, row: &mut usize, cols: usize, rows: usize) {
     while cells.len() > rows && *row + 1 < cells.len() && cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
         cells.pop();
     }
     while cells.len() > rows {
         let gone = cells.remove(0);
-        if let Some((history, kept)) = history.as_mut() {
-            keep(history, gone, *kept);
+        if let Some(history) = history.as_mut() {
+            *history.total += 1;
+            keep(history.rows, gone, history.kept);
         }
         *row = row.saturating_sub(1);
     }
     while cells.len() < rows {
-        match history.as_mut().and_then(|(history, _)| history.pop_back()) {
+        match history.as_mut().and_then(|history| history.rows.pop_back().inspect(|_| *history.total -= 1)) {
             Some(back) => {
                 cells.insert(0, back);
                 *row += 1;
@@ -567,6 +620,9 @@ struct Grid {
     history_rows: usize,
     /// Rows scrolled off the top of whichever screen was shown.
     scrolled: u64,
+    /// Rows that have entered the history, kept or not, less those a
+    /// taller screen took back.
+    history_total: u64,
 }
 
 /// Grapheme clusters too long to fit in a cell, which cells name by
@@ -1198,6 +1254,7 @@ impl Grid {
             if top == 0 {
                 self.scrolled += 1;
                 if self.underneath.is_none() {
+                    self.history_total += 1;
                     keep(&mut self.history, gone, self.history_rows);
                 }
             }
