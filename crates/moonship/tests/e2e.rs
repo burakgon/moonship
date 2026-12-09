@@ -658,3 +658,73 @@ fn attach_shows_a_terminal_inside_another_and_types_into_it_until_detached() {
     ms.ok(&["write", &target, "still\r"]);
     ms.wait_for_screen(&target, |rows| rows.contains(&"still"));
 }
+
+#[test]
+fn status_lists_what_each_agent_reports_through_a_crash_a_handoff_and_its_exit() {
+    let ms = Moonship::new();
+    let wait_for_status = |wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = ms.ok(&["status"]);
+            if status == wanted {
+                return;
+            }
+            assert!(Instant::now() < deadline, "status is {status:?}, never {wanted:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    // A program that reports nothing is no Agent.
+    let _plain = ms.open(&["sh", "-c", "echo plain; read x"]);
+    // "Reading files", in base64 without padding, as the protocol allows.
+    let script = r"printf '\033]7501;state=working:app=test-agent:msg=UmVhZGluZyBmaWxlcw\033\\'; read x;
+        printf '\033]7501;state=blocked:kind=permission:app=test-agent\033\\'; read x";
+    let agent = ms.open(&["sh", "-c", script]);
+    let working = format!("{agent}\tworking\t-\ttest-agent\tReading files\n");
+    wait_for_status(&working);
+    // A Core crash keeps every Status.
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    wait_for_status(&working);
+    assert_ne!(ms.core_pid(), crashed);
+    // A new report replaces the record; a Handoff keeps it.
+    ms.ok(&["write", &agent, "\r"]);
+    let blocked = format!("{agent}\tblocked\tpermission\ttest-agent\t\n");
+    wait_for_status(&blocked);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["status"]), blocked);
+    // When the program exits, its work under way is over, also for the
+    // Core that comes after a crash.
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_status("");
+    let crashed = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", crashed.trim()]).status().unwrap().success());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.core_pid() == crashed {
+        assert!(Instant::now() < deadline, "no new Core");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(ms.ok(&["status"]), "");
+}
+
+#[test]
+fn an_agent_is_blocked_while_any_of_its_records_is_and_children_inherit_its_app() {
+    let ms = Moonship::new();
+    // "Pick one", in base64.
+    let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x;
+        printf '\033]7501;state=blocked:id=task/1:kind=question:msg=UGljayBvbmU\033\\'; read x;
+        printf '\033]7501;state=clear:id=task\033\\'; read x";
+    let agent = ms.open(&["sh", "-c", script]);
+    let wait_for_status = |wanted: String| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ms.ok(&["status"]) != wanted {
+            assert!(Instant::now() < deadline, "status is {:?}, never {wanted:?}", ms.ok(&["status"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait_for_status(format!("{agent}\tworking\t-\ttest-agent\t\n"));
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_status(format!("{agent}\tblocked\tquestion\ttest-agent\tPick one\n"));
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_status(format!("{agent}\tworking\t-\ttest-agent\t\n"));
+}

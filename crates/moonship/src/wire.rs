@@ -31,6 +31,8 @@ pub enum Request {
     /// The Terminal's screen as it is, then every byte its program writes
     /// and every resize, in order, until it is done writing.
     Attach { id: u32 },
+    /// The Status of every Agent.
+    Status,
 }
 
 #[derive(Debug, PartialEq)]
@@ -50,6 +52,21 @@ pub enum Reply {
     Attached { cols: u16, rows: u16, screen: Vec<u8> },
     /// The Terminal was resized, at this point of its output.
     Resized { cols: u16, rows: u16 },
+    /// Every Agent, by Terminal id.
+    Agents { agents: Vec<Agent> },
+}
+
+/// What an Agent reports, as words, so that an older command reads what a
+/// newer Core says.
+#[derive(Debug, PartialEq)]
+pub struct Agent {
+    pub id: u32,
+    /// idle, working, blocked, done or error.
+    pub status: String,
+    /// What a Blocked Agent waits for: permission, question or auth; or empty.
+    pub kind: String,
+    pub app: String,
+    pub message: String,
 }
 
 impl Request {
@@ -65,6 +82,7 @@ impl Request {
             Request::Wait { id } => w.tag(7).u32(*id),
             Request::Resize { id, cols, rows } => w.tag(8).u32(*id).u32(u32::from(*cols) << 16 | u32::from(*rows)),
             Request::Attach { id } => w.tag(9).u32(*id),
+            Request::Status => w.tag(10),
         };
         w.finish()
     }
@@ -84,6 +102,7 @@ impl Request {
                 Request::Resize { id, cols: (size >> 16) as u16, rows: size as u16 }
             }
             9 => Request::Attach { id: r.u32()? },
+            10 => Request::Status,
             _ => return None,
         };
         r.end(request)
@@ -103,6 +122,13 @@ impl Reply {
             Reply::Exited { status } => w.tag(7).u32(*status as u32),
             Reply::Attached { cols, rows, screen } => w.tag(8).u32(u32::from(*cols) << 16 | u32::from(*rows)).bytes(screen),
             Reply::Resized { cols, rows } => w.tag(9).u32(u32::from(*cols) << 16 | u32::from(*rows)),
+            Reply::Agents { agents } => {
+                w.tag(10).u32(agents.len() as u32);
+                for a in agents {
+                    w.u32(a.id).str(&a.status).str(&a.kind).str(&a.app).str(&a.message);
+                }
+                &mut w
+            }
         };
         w.finish()
     }
@@ -124,6 +150,17 @@ impl Reply {
             9 => {
                 let size = r.u32()?;
                 Reply::Resized { cols: (size >> 16) as u16, rows: size as u16 }
+            }
+            10 => {
+                let n = r.u32()? as usize;
+                // Each Agent takes at least 20 bytes: never trust a count further.
+                if n > r.0.len() / 20 {
+                    return None;
+                }
+                let agents = (0..n).map(|_| {
+                    Some(Agent { id: r.u32()?, status: r.str()?, kind: r.str()?, app: r.str()?, message: r.str()? })
+                });
+                Reply::Agents { agents: agents.collect::<Option<_>>()? }
             }
             _ => return None,
         };

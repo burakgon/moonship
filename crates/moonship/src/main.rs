@@ -29,6 +29,7 @@ fn main() -> ExitCode {
             Err(message) => Err(message),
         },
         ["resize", id, cols, rows] => resize(id, cols, rows),
+        ["status"] => status(),
         ["attach", id] => match id.parse() {
             Ok(id) => attach::run(id),
             Err(_) => Err(format!("not a terminal id: {id}")),
@@ -60,6 +61,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship wait <id>                wait for the Terminal's program to exit, and
                                          exit the same way
        moonship resize <id> <cols> <rows> give the Terminal a new size
+       moonship status                   the Status of every Agent, one per line:
+                                         id, status, what it waits for, app, message
        moonship attach <id>              show the Terminal here and type into it;
                                          Ctrl-\\ detaches
        moonship handoff                  move every Terminal to the moonship binary now
@@ -89,6 +92,23 @@ fn write(id: &str, text: &str) -> Result<(), String> {
     match cli::ask(&Request::Write { id, bytes: text.as_bytes().to_vec() }) {
         Ok(Reply::Done) => Ok(()),
         other => Err(failure(other)),
+    }
+}
+
+/// One line per Agent: its Terminal, Status, what it waits for, its app
+/// and its message, separated by tabs, with `-` for what it did not say.
+fn status() -> Result<(), String> {
+    match cli::ask_running(&Request::Status) {
+        Ok(None) => Ok(()),
+        Ok(Some(Reply::Agents { agents })) => {
+            let dash = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
+            for a in agents {
+                println!("{}\t{}\t{}\t{}\t{}", a.id, a.status, dash(&a.kind), dash(&a.app), a.message);
+            }
+            Ok(())
+        }
+        Ok(Some(other)) => Err(failure(Ok(other))),
+        Err(e) => Err(e.to_string()),
     }
 }
 

@@ -292,6 +292,12 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            Request::Status => {
+                let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
+                ids.sort_unstable();
+                let agents = ids.into_iter().filter_map(|id| agent(id, self.terminals[&id].screen.records())).collect();
+                Reply::Agents { agents }
+            }
             Request::Watch { id } => match self.terminals.get_mut(&id) {
                 Some(t) if t.ended => Reply::Done,
                 Some(t) => {
@@ -440,6 +446,7 @@ impl Core {
             ToCore::Exited { id, status } => {
                 let Some(t) = self.terminals.get_mut(&id) else { return };
                 t.exit_status = Some(status);
+                t.screen.program_exited();
                 for fd in std::mem::take(&mut t.waiters) {
                     self.send(fd, &Reply::Exited { status });
                 }
@@ -500,6 +507,10 @@ impl Core {
     fn output_ended(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
+        // Output read after the exit may have reported work under way.
+        if t.exit_status.is_some() {
+            t.screen.program_exited();
+        }
         for fd in std::mem::take(&mut t.watchers) {
             self.send(fd, &Reply::Done);
         }
@@ -687,6 +698,9 @@ fn rebuild(held: Held) -> Terminal {
     // The program got its answers, its bells rang: once, when the bytes
     // first came.
     screen.take_events();
+    if held.exit_status.is_some() {
+        screen.program_exited();
+    }
     let received = held.upto + held.since.len() as u64;
     Terminal {
         pid: held.pid,
@@ -701,6 +715,48 @@ fn rebuild(held: Held) -> Terminal {
         paused: false,
         ended: held.ended,
     }
+}
+
+/// The Status of the Agent in a Terminal with these records, if it is one:
+/// any record Blocked makes it Blocked; otherwise the root record speaks
+/// for it, or else the record updated last.
+fn agent(id: u32, records: &[vt::Record]) -> Option<wire::Agent> {
+    let record = records
+        .iter()
+        .rfind(|r| r.status == vt::Status::Blocked)
+        .or_else(|| records.iter().find(|r| r.id.is_empty()))
+        .or_else(|| records.last())?;
+    let status = match record.status {
+        vt::Status::Idle => "idle",
+        vt::Status::Working => "working",
+        vt::Status::Blocked => "blocked",
+        vt::Status::Done => "done",
+        vt::Status::Error => "error",
+    };
+    let kind = match record.kind {
+        Some(vt::Kind::Permission) => "permission",
+        Some(vt::Kind::Question) => "question",
+        Some(vt::Kind::Auth) => "auth",
+        None => "",
+    };
+    // A child record names its app only when it differs from its parent's.
+    let app = record.app.clone().or_else(|| {
+        let mut id = record.id.as_str();
+        while let Some((parent, _)) = id.rsplit_once('/') {
+            id = parent;
+            if let Some(app) = records.iter().find(|r| r.id == id).and_then(|r| r.app.clone()) {
+                return Some(app);
+            }
+        }
+        records.iter().find(|r| r.id.is_empty() && !record.id.is_empty()).and_then(|r| r.app.clone())
+    });
+    Some(wire::Agent {
+        id,
+        status: status.into(),
+        kind: kind.into(),
+        app: app.unwrap_or_default(),
+        message: record.msg.clone().or_else(|| record.title.clone()).unwrap_or_default(),
+    })
 }
 
 /// The environment a program starts with: the Core's own, minus what would
