@@ -111,9 +111,11 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    over. The Attention strip, and what the user looks at is seen. Alerts:
    decided as the Core tells, those that come together sounding once as
    the most urgent; three sounds made by Moonship, played by AppKit. The
-   Dock counts the Agents that need the user. Next: settings and themes
-   (a text file and a screen, both applied as they change; following the
-   system's appearance), then notifications and Focus, once bundled.
+   Dock counts the Agents that need the user. Settings: one text file,
+   `moonship settings` to check it, applied by the App as it is saved
+   (theme, or a pair following macOS's appearance; font and size; sounds),
+   and a settings screen (⌘,) that writes the file as a person would.
+   Next: notifications and Focus, once bundled.
 
 ## Next
 
