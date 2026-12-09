@@ -19,6 +19,9 @@ pub trait Actions {
 #[derive(Debug, Default)]
 pub struct Csi {
     pub private: Option<u8>,
+    /// The byte between the parameters and the final byte, as the space in
+    /// DECSCUSR or the `$` in DECRQM.
+    pub intermediate: Option<u8>,
     params: [u16; MAX_PARAMS],
     len: usize,
     /// Bit `i` is set when parameter `i` followed a colon: a sub-parameter
@@ -58,6 +61,7 @@ enum State {
     EscapeIntermediate,
     CsiEntry,
     CsiParam,
+    CsiIntermediate,
     CsiIgnore,
 }
 
@@ -86,7 +90,7 @@ impl Parser {
             State::Ground => out.extend_from_slice(&self.utf8.bytes[..self.utf8.len]),
             State::Escape => out.push(0x1b),
             State::EscapeIntermediate => out.extend([0x1b].into_iter().chain(self.intermediate)),
-            State::CsiEntry | State::CsiParam => {
+            State::CsiEntry | State::CsiParam | State::CsiIntermediate => {
                 let csi = &self.csi;
                 out.extend_from_slice(b"\x1b[");
                 out.extend(csi.private);
@@ -99,6 +103,7 @@ impl Parser {
                 if csi.len > MAX_PARAMS {
                     out.push(b';');
                 }
+                out.extend(csi.intermediate);
             }
             // A private marker where none may stand.
             State::CsiIgnore => out.extend_from_slice(b"\x1b[<<"),
@@ -186,10 +191,23 @@ impl Parser {
                     self.csi.private = Some(byte);
                     self.state = State::CsiParam;
                 }
+                0x20..=0x2f => {
+                    self.csi.intermediate = Some(byte);
+                    self.state = State::CsiIntermediate;
+                }
                 0x40..=0x7e => {
                     actions.csi(&self.csi, byte);
                     self.state = State::Ground;
                 }
+                _ => self.state = State::CsiIgnore,
+            },
+            State::CsiIntermediate => match byte {
+                0x00..=0x1f => actions.execute(byte),
+                0x40..=0x7e => {
+                    actions.csi(&self.csi, byte);
+                    self.state = State::Ground;
+                }
+                // A second intermediate, or a parameter after one.
                 _ => self.state = State::CsiIgnore,
             },
             State::CsiIgnore => match byte {

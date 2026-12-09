@@ -98,7 +98,7 @@ fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
     let lines: Vec<Vec<vt::Cell>> = (0..rows as usize).map(|r| s.line(r).to_vec()).collect();
     let history: Vec<Vec<vt::Cell>> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
-    (cols, lines, history, s.cursor())
+    (cols, lines, history, s.cursor(), s.modes())
 }
 
 /// Bytes that exercise the engine; each is cut at every point in turn.
@@ -129,6 +129,10 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (5, 2, b"abcde\x1b[2b"),
     (5, 2, b"xyz\x1b[1G\x1b[4hab\x1b[2b"),
     (5, 2, b"\x1b[?7labcde\x1b[2b"),
+    // Every mode a program can set, and the keyboard stack.
+    (5, 2, b"\x1b[?25l\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h\x1b[?1002h\x1b[?1006h\x1b[?1007h\x1b[?2026h\x1b[?5h\x1b[5 q\x1b[?12l\x1b[>1u\x1b[>3u\x1b[=9;2ux"),
+    (5, 2, b"\x1b[?9h\x1b[?1015hx\x1b[?1003h\x1b[?1005h\x1b[?1016hy\x1b[?12h\x1b[4 q"),
+    (5, 2, b"\x1b[?12hx\x1b[?12ly"),
     // A scroll region, scrolled both ways.
     (6, 5, b"0\r\n1\r\n2\r\n3\r\n4\x1b[2;4r\x1b[4;1H\nx\nyz\x1bM\x1bMw\x1b[Lv"),
     (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
@@ -537,5 +541,70 @@ fn a_snapshot_taken_after_a_resize_continues_exactly_like_the_original() {
             let input = String::from_utf8_lossy(bytes);
             assert_eq!(observe(&rebuilt), observe(&original), "{input:?} cut after {split} bytes");
         }
+    }
+}
+
+#[test]
+fn modes_a_program_sets_are_there_for_whoever_draws_it_or_types_into_it() {
+    use vt::{CursorShape, Modes, MouseFormat, MouseTracking};
+    let d = Modes::default();
+    assert!(d.cursor_visible && d.autowrap && !d.bracketed_paste, "the defaults");
+    let cases: Vec<(&[u8], Modes)> = vec![
+        (b"\x1b[?25l", Modes { cursor_visible: false, ..d }),
+        (b"\x1b[?25l\x1b[?25h", d),
+        (b"\x1b[?1h", Modes { app_cursor_keys: true, ..d }),
+        (b"\x1b=", Modes { app_keypad: true, ..d }),
+        (b"\x1b=\x1b>", d),
+        (b"\x1b[?2004h", Modes { bracketed_paste: true, ..d }),
+        (b"\x1b[?1004h", Modes { focus_events: true, ..d }),
+        (b"\x1b[?9h", Modes { mouse: MouseTracking::Press, ..d }),
+        (b"\x1b[?1000h", Modes { mouse: MouseTracking::PressRelease, ..d }),
+        (b"\x1b[?1002h", Modes { mouse: MouseTracking::Drag, ..d }),
+        (b"\x1b[?1003h", Modes { mouse: MouseTracking::Motion, ..d }),
+        (b"\x1b[?1003h\x1b[?1003l", d),
+        (b"\x1b[?1006h", Modes { mouse_format: MouseFormat::Sgr, ..d }),
+        (b"\x1b[?1005h", Modes { mouse_format: MouseFormat::Utf8, ..d }),
+        (b"\x1b[?1015h", Modes { mouse_format: MouseFormat::Urxvt, ..d }),
+        (b"\x1b[?1016h", Modes { mouse_format: MouseFormat::SgrPixels, ..d }),
+        (b"\x1b[?1007h", Modes { alternate_scroll: true, ..d }),
+        (b"\x1b[?2026h", Modes { synchronized: true, ..d }),
+        (b"\x1b[?5h", Modes { reverse_video: true, ..d }),
+        (b"\x1b[?12h", Modes { cursor_blink: Some(true), ..d }),
+        // DECSCUSR: odd shapes blink, even ones are steady; 0 gives the
+        // cursor back to the user's own choice of shape and blinking.
+        (b"\x1b[3 q", Modes { cursor_shape: Some(CursorShape::Underline), cursor_blink: Some(true), ..d }),
+        (b"\x1b[6 q", Modes { cursor_shape: Some(CursorShape::Bar), cursor_blink: Some(false), ..d }),
+        (b"\x1b[2 q", Modes { cursor_shape: Some(CursorShape::Block), cursor_blink: Some(false), ..d }),
+        (b"\x1b[6 q\x1b[0 q", d),
+        // The kitty keyboard protocol: push, set, pop.
+        (b"\x1b[>1u", Modes { keyboard: 1, ..d }),
+        (b"\x1b[>1u\x1b[>3u\x1b[<u", Modes { keyboard: 1, ..d }),
+        (b"\x1b[>1u\x1b[=4;2u", Modes { keyboard: 5, ..d }),
+        (b"\x1b[>7u\x1b[=2;3u", Modes { keyboard: 5, ..d }),
+        (b"\x1b[>7u\x1b[=2u", Modes { keyboard: 2, ..d }),
+        (b"\x1b[>1u\x1b[<9u", d),
+        // Several modes in one sequence.
+        (b"\x1b[?1;2004h", Modes { app_cursor_keys: true, bracketed_paste: true, ..d }),
+    ];
+    for (bytes, modes) in cases {
+        assert_eq!(screen(10, 2, bytes).modes(), modes, "{:?}", String::from_utf8_lossy(bytes));
+    }
+}
+
+#[test]
+fn a_program_can_ask_whether_a_mode_is_set_and_which_keyboard_flags_it_has() {
+    let cases: [(&[u8], &[u8]); 7] = [
+        // DECRQM: 1 set, 2 reset, 0 unknown.
+        (b"\x1b[?2004$p", b"\x1b[?2004;2$y"),
+        (b"\x1b[?2004h\x1b[?2004$p", b"\x1b[?2004;1$y"),
+        (b"\x1b[?2026$p", b"\x1b[?2026;2$y"),
+        (b"\x1b[?7$p", b"\x1b[?7;1$y"),
+        (b"\x1b[?31337$p", b"\x1b[?31337;0$y"),
+        (b"\x1b[4h\x1b[4$p", b"\x1b[4;1$y"),
+        (b"\x1b[>5u\x1b[?u", b"\x1b[?5u"),
+    ];
+    for (bytes, reply) in cases {
+        let mut s = screen(10, 2, bytes);
+        assert_eq!(replies(&mut s), reply, "{:?}", String::from_utf8_lossy(bytes));
     }
 }

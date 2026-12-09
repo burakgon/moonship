@@ -45,6 +45,7 @@ impl Screen {
                 tabs: (0..cols as usize).map(|col| col % 8 == 0).collect(),
                 last: None,
                 events: Vec::new(),
+                keyboard: Vec::new(),
             },
         }
     }
@@ -109,6 +110,13 @@ impl Screen {
     /// The text of each visible row, without trailing blanks.
     pub fn rows(&self) -> Vec<String> {
         self.grid.cells.iter().map(|r| text(r)).collect()
+    }
+
+    /// The modes the program has set.
+    pub fn modes(&self) -> Modes {
+        let mut modes = self.grid.modes;
+        modes.keyboard = self.grid.keyboard.last().copied().unwrap_or(0);
+        modes
     }
 
     /// What happened since the last call, oldest first. Replies must reach
@@ -197,12 +205,7 @@ impl Screen {
             write_sgr(&mut out, &g.pen);
         }
         // Last, so that none of them changed how the rows were written.
-        let modes = [(g.modes.insert, "\x1b[4h"), (g.modes.newline, "\x1b[20h"), (!g.modes.autowrap, "\x1b[?7l")];
-        for (set, sequence) in modes {
-            if set {
-                out.extend_from_slice(sequence.as_bytes());
-            }
-        }
+        g.write_modes(&mut out);
         // REP repeats the character just printed: print it again, last, in
         // place. In insert mode a deletion first makes room for it.
         if let Some((c, col)) = g.last {
@@ -311,6 +314,8 @@ struct Grid {
     last: Option<(char, usize)>,
     /// What happened since the events were last taken.
     events: Vec<Event>,
+    /// The kitty keyboard protocol's stack of flags, newest last.
+    keyboard: Vec<u8>,
 }
 
 /// The cursor as DECSC saves it.
@@ -323,24 +328,106 @@ struct Saved {
     origin: bool,
 }
 
-/// The modes programs set with SM, RM, DECSET and DECRST.
+/// The modes a program sets, which matter to whoever draws its screen or
+/// sends it input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Modes {
+pub struct Modes {
     /// DECOM: positions count from the scroll region, which holds the cursor.
-    origin: bool,
+    pub origin: bool,
     /// DECAWM: text reaching the right edge continues on the next row.
-    autowrap: bool,
+    pub autowrap: bool,
     /// IRM: text pushes the rest of its row right instead of replacing it.
-    insert: bool,
+    pub insert: bool,
     /// LNM: a line feed also returns the carriage.
-    newline: bool,
+    pub newline: bool,
+    /// DECTCEM.
+    pub cursor_visible: bool,
+    /// DECSCUSR's shape; `None` leaves it to the user.
+    pub cursor_shape: Option<CursorShape>,
+    /// Whether the cursor blinks; `None` leaves it to the user.
+    pub cursor_blink: Option<bool>,
+    /// DECCKM: arrow keys send application sequences.
+    pub app_cursor_keys: bool,
+    /// DECKPAM: the keypad sends application sequences.
+    pub app_keypad: bool,
+    pub bracketed_paste: bool,
+    pub focus_events: bool,
+    pub mouse: MouseTracking,
+    pub mouse_format: MouseFormat,
+    /// The wheel sends arrow keys on the alternate screen.
+    pub alternate_scroll: bool,
+    /// Mode 2026: the program is drawing a frame; show the screen as it was.
+    pub synchronized: bool,
+    /// DECSCNM: the whole screen in reverse video.
+    pub reverse_video: bool,
+    /// The kitty keyboard protocol's flags in effect.
+    pub keyboard: u8,
 }
 
 impl Default for Modes {
     fn default() -> Self {
-        Self { origin: false, autowrap: true, insert: false, newline: false }
+        Self {
+            origin: false,
+            autowrap: true,
+            insert: false,
+            newline: false,
+            cursor_visible: true,
+            cursor_shape: None,
+            cursor_blink: None,
+            app_cursor_keys: false,
+            app_keypad: false,
+            bracketed_paste: false,
+            focus_events: false,
+            mouse: MouseTracking::None,
+            mouse_format: MouseFormat::Default,
+            alternate_scroll: false,
+            synchronized: false,
+            reverse_video: false,
+            keyboard: 0,
+        }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorShape {
+    Block,
+    Underline,
+    Bar,
+}
+
+/// Which mouse events a program asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseTracking {
+    None,
+    /// Mode 9: presses only.
+    Press,
+    /// Mode 1000: presses and releases.
+    PressRelease,
+    /// Mode 1002: and motion while a button is held.
+    Drag,
+    /// Mode 1003: and all motion.
+    Motion,
+}
+
+/// How mouse events are written to a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseFormat {
+    /// X10's bytes.
+    Default,
+    /// Mode 1005.
+    Utf8,
+    /// Mode 1006.
+    Sgr,
+    /// Mode 1015.
+    Urxvt,
+    /// Mode 1016: SGR with pixel positions.
+    SgrPixels,
+}
+
+/// How deep the kitty keyboard protocol's stack of flags goes; a push onto
+/// a full stack forgets the oldest.
+const KEYBOARD_STACK: usize = 8;
+
 
 impl Grid {
     fn cols(&self) -> usize {
@@ -368,6 +455,52 @@ impl Grid {
         if col == cols {
             // A pending wrap is re-armed by printing the last cell again.
             write_char(out, &self.cells[row][cols - 1], style);
+        }
+    }
+
+    /// Writes what sets every mode that differs from a new screen's.
+    fn write_modes(&self, out: &mut Vec<u8>) {
+        let m = &self.modes;
+        let flags = [
+            (m.insert, "\x1b[4h"),
+            (m.newline, "\x1b[20h"),
+            (!m.autowrap, "\x1b[?7l"),
+            (!m.cursor_visible, "\x1b[?25l"),
+            (m.app_cursor_keys, "\x1b[?1h"),
+            (m.app_keypad, "\x1b="),
+            (m.bracketed_paste, "\x1b[?2004h"),
+            (m.focus_events, "\x1b[?1004h"),
+            (m.alternate_scroll, "\x1b[?1007h"),
+            (m.synchronized, "\x1b[?2026h"),
+            (m.reverse_video, "\x1b[?5h"),
+            (m.mouse == MouseTracking::Press, "\x1b[?9h"),
+            (m.mouse == MouseTracking::PressRelease, "\x1b[?1000h"),
+            (m.mouse == MouseTracking::Drag, "\x1b[?1002h"),
+            (m.mouse == MouseTracking::Motion, "\x1b[?1003h"),
+            (m.mouse_format == MouseFormat::Utf8, "\x1b[?1005h"),
+            (m.mouse_format == MouseFormat::Sgr, "\x1b[?1006h"),
+            (m.mouse_format == MouseFormat::Urxvt, "\x1b[?1015h"),
+            (m.mouse_format == MouseFormat::SgrPixels, "\x1b[?1016h"),
+        ];
+        for (set, sequence) in flags {
+            if set {
+                out.extend_from_slice(sequence.as_bytes());
+            }
+        }
+        // DECSCUSR sets both; a blinking setting of its own comes after.
+        if let Some(shape) = m.cursor_shape {
+            let base = match shape {
+                CursorShape::Block => 1,
+                CursorShape::Underline => 3,
+                CursorShape::Bar => 5,
+            };
+            let steady = u8::from(m.cursor_blink == Some(false));
+            out.extend_from_slice(format!("\x1b[{} q", base + steady).as_bytes());
+        } else if let Some(blink) = m.cursor_blink {
+            out.extend_from_slice(if blink { b"\x1b[?12h" } else { b"\x1b[?12l" });
+        }
+        for flags in &self.keyboard {
+            out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
         }
     }
 
@@ -446,6 +579,40 @@ impl Grid {
                 self.place(0, 0);
             }
             7 => self.modes.autowrap = on,
+            1 => self.modes.app_cursor_keys = on,
+            5 => self.modes.reverse_video = on,
+            12 => self.modes.cursor_blink = Some(on),
+            25 => self.modes.cursor_visible = on,
+            9 | 1000 | 1002 | 1003 => {
+                let tracking = match mode {
+                    9 => MouseTracking::Press,
+                    1000 => MouseTracking::PressRelease,
+                    1002 => MouseTracking::Drag,
+                    _ => MouseTracking::Motion,
+                };
+                if on {
+                    self.modes.mouse = tracking;
+                } else if self.modes.mouse == tracking {
+                    self.modes.mouse = MouseTracking::None;
+                }
+            }
+            1005 | 1006 | 1015 | 1016 => {
+                let format = match mode {
+                    1005 => MouseFormat::Utf8,
+                    1006 => MouseFormat::Sgr,
+                    1015 => MouseFormat::Urxvt,
+                    _ => MouseFormat::SgrPixels,
+                };
+                if on {
+                    self.modes.mouse_format = format;
+                } else if self.modes.mouse_format == format {
+                    self.modes.mouse_format = MouseFormat::Default;
+                }
+            }
+            1004 => self.modes.focus_events = on,
+            1007 => self.modes.alternate_scroll = on,
+            2004 => self.modes.bracketed_paste = on,
+            2026 => self.modes.synchronized = on,
             _ => {}
         }
     }
@@ -475,6 +642,33 @@ impl Grid {
         for _ in 0..n {
             self.col = (0..self.col).rev().find(|&col| self.tabs[col]).unwrap_or(0);
         }
+    }
+
+    /// DECRQM's answer for a private mode: 1 set, 2 reset, 0 unknown.
+    fn private_mode_state(&self, mode: u16) -> u8 {
+        let m = &self.modes;
+        let set = match mode {
+            1 => m.app_cursor_keys,
+            5 => m.reverse_video,
+            6 => m.origin,
+            7 => m.autowrap,
+            9 => m.mouse == MouseTracking::Press,
+            12 => m.cursor_blink == Some(true),
+            25 => m.cursor_visible,
+            1000 => m.mouse == MouseTracking::PressRelease,
+            1002 => m.mouse == MouseTracking::Drag,
+            1003 => m.mouse == MouseTracking::Motion,
+            1004 => m.focus_events,
+            1005 => m.mouse_format == MouseFormat::Utf8,
+            1006 => m.mouse_format == MouseFormat::Sgr,
+            1007 => m.alternate_scroll,
+            1015 => m.mouse_format == MouseFormat::Urxvt,
+            1016 => m.mouse_format == MouseFormat::SgrPixels,
+            2004 => m.bracketed_paste,
+            2026 => m.synchronized,
+            _ => return 0,
+        };
+        2 - u8::from(set)
     }
 
     fn save_cursor(&mut self) {
@@ -580,6 +774,8 @@ impl Actions for Grid {
                 self.col = 0;
             }
             (None, b'M') => self.reverse_index(),
+            (None, b'=') => self.modes.app_keypad = true,
+            (None, b'>') => self.modes.app_keypad = false,
             (None, b'7') => self.save_cursor(),
             (None, b'8') => self.restore_cursor(),
             _ => {}
@@ -629,17 +825,17 @@ impl Actions for Grid {
         // The count or position most sequences take: 1 when left out.
         let n = usize::from(seq.param(0, 1));
         let last = self.last.take();
-        match (seq.private, action) {
-            (None, b'b') => {
+        match (seq.private, seq.intermediate, action) {
+            (None, None, b'b') => {
                 if let Some((c, _)) = last {
                     for _ in 0..n.min(usize::from(u16::MAX)) {
                         self.print(c);
                     }
                 }
             }
-            (None, b'c') if seq.get(0) == 0 => self.reply(b"\x1b[?62;22c"),
-            (Some(b'>'), b'c') if seq.get(0) == 0 => self.reply(b"\x1b[>1;1;0c"),
-            (None, b'n') => match seq.get(0) {
+            (None, None, b'c') if seq.get(0) == 0 => self.reply(b"\x1b[?62;22c"),
+            (Some(b'>'), None, b'c') if seq.get(0) == 0 => self.reply(b"\x1b[>1;1;0c"),
+            (None, None, b'n') => match seq.get(0) {
                 5 => self.reply(b"\x1b[0n"),
                 6 => {
                     let first = if self.modes.origin { self.top } else { 0 };
@@ -648,12 +844,12 @@ impl Actions for Grid {
                 }
                 _ => {}
             },
-            (Some(b'>'), b'q') if seq.get(0) == 0 => {
+            (Some(b'>'), None, b'q') if seq.get(0) == 0 => {
                 self.reply(concat!("\x1bP>|Moonship ", env!("CARGO_PKG_VERSION"), "\x1b\\").as_bytes());
             }
-            (None, b'I') => self.tab_forward(n),
-            (None, b'Z') => self.tab_back(n),
-            (None, b'g') => match seq.get(0) {
+            (None, None, b'I') => self.tab_forward(n),
+            (None, None, b'Z') => self.tab_back(n),
+            (None, None, b'g') => match seq.get(0) {
                 0 => {
                     let col = self.col.min(self.cols() - 1);
                     self.tabs[col] = false;
@@ -661,7 +857,7 @@ impl Actions for Grid {
                 3 => self.tabs.fill(false),
                 _ => {}
             },
-            (None, b'@') => {
+            (None, None, b'@') => {
                 let (col, blank) = (self.col.min(self.cols() - 1), self.blank());
                 let row = &mut self.cells[self.row][col..];
                 let n = n.min(row.len());
@@ -669,7 +865,7 @@ impl Actions for Grid {
                 row[..n].fill(blank);
                 self.col = col;
             }
-            (None, b'P') => {
+            (None, None, b'P') => {
                 let (col, blank) = (self.col.min(self.cols() - 1), self.blank());
                 let row = &mut self.cells[self.row][col..];
                 let n = n.min(row.len());
@@ -678,16 +874,16 @@ impl Actions for Grid {
                 row[len - n..].fill(blank);
                 self.col = col;
             }
-            (None, b'H' | b'f') => self.place(usize::from(seq.param(0, 1)) - 1, usize::from(seq.param(1, 1)) - 1),
-            (None, b'A') => self.go_to_row(self.up(n)),
-            (None, b'B' | b'e') => self.go_to_row(self.down(n)),
-            (None, b'C' | b'a') => self.go_to_col(self.col.min(self.cols() - 1) + n),
-            (None, b'D') => self.go_to_col(self.col.min(self.cols() - 1).saturating_sub(n)),
-            (None, b'E') => self.go_to(self.down(n), 0),
-            (None, b'F') => self.go_to(self.up(n), 0),
-            (None, b'G' | b'`') => self.go_to_col(n - 1),
-            (None, b'd') => self.place(n - 1, self.col.min(self.cols() - 1)),
-            (None, b'h' | b'l') => {
+            (None, None, b'H' | b'f') => self.place(usize::from(seq.param(0, 1)) - 1, usize::from(seq.param(1, 1)) - 1),
+            (None, None, b'A') => self.go_to_row(self.up(n)),
+            (None, None, b'B' | b'e') => self.go_to_row(self.down(n)),
+            (None, None, b'C' | b'a') => self.go_to_col(self.col.min(self.cols() - 1) + n),
+            (None, None, b'D') => self.go_to_col(self.col.min(self.cols() - 1).saturating_sub(n)),
+            (None, None, b'E') => self.go_to(self.down(n), 0),
+            (None, None, b'F') => self.go_to(self.up(n), 0),
+            (None, None, b'G' | b'`') => self.go_to_col(n - 1),
+            (None, None, b'd') => self.place(n - 1, self.col.min(self.cols() - 1)),
+            (None, None, b'h' | b'l') => {
                 for i in 0..seq.len() {
                     match seq.get(i) {
                         4 => self.modes.insert = action == b'h',
@@ -696,21 +892,70 @@ impl Actions for Grid {
                     }
                 }
             }
-            (None, b's') => self.save_cursor(),
-            (None, b'u') => self.restore_cursor(),
-            (Some(b'?'), b'h' | b'l') => {
+            (None, Some(b' '), b'q') => {
+                let shape = match seq.get(0) {
+                    1 | 2 => Some(CursorShape::Block),
+                    3 | 4 => Some(CursorShape::Underline),
+                    5 | 6 => Some(CursorShape::Bar),
+                    _ => None,
+                };
+                self.modes.cursor_shape = shape;
+                self.modes.cursor_blink = shape.map(|_| seq.get(0) % 2 == 1);
+            }
+            (Some(b'?'), Some(b'$'), b'p') => {
+                let state = self.private_mode_state(seq.get(0));
+                self.reply(format!("\x1b[?{};{state}$y", seq.get(0)).as_bytes());
+            }
+            (None, Some(b'$'), b'p') => {
+                let state = match seq.get(0) {
+                    4 => 2 - u8::from(self.modes.insert),
+                    20 => 2 - u8::from(self.modes.newline),
+                    _ => 0,
+                };
+                self.reply(format!("\x1b[{};{state}$y", seq.get(0)).as_bytes());
+            }
+            (Some(b'>'), None, b'u') => {
+                if self.keyboard.len() == KEYBOARD_STACK {
+                    self.keyboard.remove(0);
+                }
+                self.keyboard.push(seq.get(0) as u8);
+            }
+            (Some(b'<'), None, b'u') => {
+                let keep = self.keyboard.len().saturating_sub(n);
+                self.keyboard.truncate(keep);
+            }
+            (Some(b'='), None, b'u') => {
+                let (flags, current) = (seq.get(0) as u8, self.keyboard.last().copied().unwrap_or(0));
+                let new = match seq.param(1, 1) {
+                    1 => flags,
+                    2 => current | flags,
+                    3 => current & !flags,
+                    _ => current,
+                };
+                match self.keyboard.last_mut() {
+                    Some(top) => *top = new,
+                    None => self.keyboard.push(new),
+                }
+            }
+            (Some(b'?'), None, b'u') => {
+                let flags = self.keyboard.last().copied().unwrap_or(0);
+                self.reply(format!("\x1b[?{flags}u").as_bytes());
+            }
+            (None, None, b's') => self.save_cursor(),
+            (None, None, b'u') => self.restore_cursor(),
+            (Some(b'?'), None, b'h' | b'l') => {
                 for i in 0..seq.len() {
                     self.set_private_mode(seq.get(i), action == b'h');
                 }
             }
-            (None, b'J') => self.erase_display(seq.get(0)),
-            (None, b'K') => self.erase_line(seq.get(0)),
-            (None, b'X') => {
+            (None, None, b'J') => self.erase_display(seq.get(0)),
+            (None, None, b'K') => self.erase_line(seq.get(0)),
+            (None, None, b'X') => {
                 let col = self.col.min(self.cols() - 1);
                 self.erase(self.row, col, col + n);
             }
-            (None, b'm') => self.sgr(seq),
-            (None, b'r') => {
+            (None, None, b'm') => self.sgr(seq),
+            (None, None, b'r') => {
                 let rows = self.cells.len();
                 let top = usize::from(seq.param(0, 1)) - 1;
                 let bottom = usize::from(seq.param(1, rows as u16)).min(rows) - 1;
@@ -719,13 +964,13 @@ impl Actions for Grid {
                     self.place(0, 0);
                 }
             }
-            (None, b'S') => self.scroll_up(n),
-            (None, b'T') => self.scroll_down(n),
-            (None, b'L') if self.in_region() => {
+            (None, None, b'S') => self.scroll_up(n),
+            (None, None, b'T') => self.scroll_down(n),
+            (None, None, b'L') if self.in_region() => {
                 self.scroll_down_from(self.row, n);
                 self.col = 0;
             }
-            (None, b'M') if self.in_region() => {
+            (None, None, b'M') if self.in_region() => {
                 self.delete_rows(self.row, n);
                 self.col = 0;
             }

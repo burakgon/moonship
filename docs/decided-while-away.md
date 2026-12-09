@@ -10,6 +10,14 @@ say the word and it changes.
   shows one U+FFFD per maximal subpart, as The Unicode Standard
   recommends.
 
+- **DECSCUSR 0 gives the cursor back to your own choice** of shape and
+  blinking, as Ghostty does, rather than xterm's blinking block: programs
+  send it on exit, and a bar-cursor user should get the bar back.
+- **A resize forgets the character REP would repeat.** REP after anything
+  but printing is undefined (ECMA-48); this keeps a rebuilt screen exact.
+- **The kitty keyboard protocol's stack holds 8 entries**; a push onto a
+  full stack forgets the oldest, as the protocol suggests.
+
 ## Waiting for you
 
 Things only you can do or decide:
