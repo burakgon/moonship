@@ -44,16 +44,33 @@ enum State {
 pub struct Parser {
     state: State,
     csi: Csi,
+    utf8: Utf8,
 }
 
 impl Default for Parser {
     fn default() -> Self {
-        Self { state: State::Ground, csi: Csi::default() }
+        Self { state: State::Ground, csi: Csi::default(), utf8: Utf8::default() }
     }
 }
 
 impl Parser {
     pub fn advance(&mut self, byte: u8, actions: &mut impl Actions) {
+        // Text is UTF-8: bytes above ASCII are never C1 controls.
+        if self.state == State::Ground && (byte >= 0x80 || self.utf8.remaining > 0) {
+            match self.utf8.push(byte) {
+                Decoded::Pending => return,
+                Decoded::Char(c) => return actions.print(c),
+                Decoded::Invalid => return actions.print(char::REPLACEMENT_CHARACTER),
+                // The byte did not belong to the character before it: that
+                // character becomes one replacement, and the byte is read anew.
+                Decoded::Interrupted => {
+                    actions.print(char::REPLACEMENT_CHARACTER);
+                    if byte >= 0x80 {
+                        return self.advance(byte, actions);
+                    }
+                }
+            }
+        }
         // These act the same in every state.
         match byte {
             0x18 | 0x1a => return self.state = State::Ground, // CAN, SUB: abandon the sequence
@@ -107,6 +124,60 @@ impl Parser {
                 0x40..=0x7e => self.state = State::Ground,
                 _ => {}
             },
+        }
+    }
+}
+
+/// A UTF-8 character still arriving, decoded as Unicode's well-formed byte
+/// sequences table prescribes (The Unicode Standard, table 3-7): overlong
+/// forms, surrogates and code points past U+10FFFF are refused at the first
+/// byte that rules them out.
+#[derive(Debug, Default)]
+struct Utf8 {
+    code: u32,
+    /// Continuation bytes still expected.
+    remaining: u8,
+    /// The range the next continuation byte must fall in.
+    lower: u8,
+    upper: u8,
+}
+
+enum Decoded {
+    Pending,
+    Char(char),
+    /// The byte can start no character.
+    Invalid,
+    /// The byte cannot continue the character before it.
+    Interrupted,
+}
+
+impl Utf8 {
+    fn push(&mut self, byte: u8) -> Decoded {
+        if self.remaining == 0 {
+            let (remaining, lower, upper) = match byte {
+                0xc2..=0xdf => (1, 0x80, 0xbf),
+                0xe0 => (2, 0xa0, 0xbf),
+                0xe1..=0xec | 0xee..=0xef => (2, 0x80, 0xbf),
+                0xed => (2, 0x80, 0x9f),
+                0xf0 => (3, 0x90, 0xbf),
+                0xf1..=0xf3 => (3, 0x80, 0xbf),
+                0xf4 => (3, 0x80, 0x8f),
+                _ => return Decoded::Invalid,
+            };
+            let code = u32::from(byte & (0x7f >> (remaining + 1)));
+            *self = Self { code, remaining, lower, upper };
+            return Decoded::Pending;
+        }
+        if !(self.lower..=self.upper).contains(&byte) {
+            self.remaining = 0;
+            return Decoded::Interrupted;
+        }
+        self.code = self.code << 6 | u32::from(byte & 0x3f);
+        self.remaining -= 1;
+        (self.lower, self.upper) = (0x80, 0xbf);
+        match self.remaining {
+            0 => Decoded::Char(char::from_u32(self.code).unwrap_or(char::REPLACEMENT_CHARACTER)),
+            _ => Decoded::Pending,
         }
     }
 }

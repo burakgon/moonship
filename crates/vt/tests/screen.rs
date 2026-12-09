@@ -66,3 +66,28 @@ fn history_keeps_the_most_recent_ten_thousand_rows() {
     assert_eq!(history.len(), 10_000);
     assert_eq!((history[0].as_str(), history[9_999].as_str()), ("9999", "19998"));
 }
+
+#[test]
+fn utf8_text_appears_whole_even_when_it_arrives_a_byte_at_a_time() {
+    let mut s = Screen::new(10, 2);
+    for byte in "héllo ✓".bytes() {
+        s.feed(&[byte]);
+    }
+    assert_eq!(s.rows(), ["héllo ✓", ""]);
+}
+
+#[test]
+fn malformed_utf8_shows_one_replacement_for_each_maximal_subpart() {
+    // The examples of The Unicode Standard, section 3.9: tables 3-8 (mixed),
+    // 3-10 (overlong forms), 3-11 (surrogates) and 3-12 (truncated sequences).
+    let r = "\u{FFFD}";
+    let cases: [(&[u8], String); 4] = [
+        (b"\x61\xF1\x80\x80\xE1\x80\xC2\x62\x80\x63\x80\xBF\x64", format!("a{r}{r}{r}b{r}c{r}{r}d")),
+        (b"\xC0\xAF\xE0\x80\xBF\xF0\x81\x82\x41", format!("{}A", r.repeat(8))),
+        (b"\xED\xA0\x80\xED\xBF\xBF\xED\xAF\x41", format!("{}A", r.repeat(8))),
+        (b"\xE1\x80\xE2\xF0\x91\x92\xF1\xBF\x41", format!("{}A", r.repeat(4))),
+    ];
+    for (bytes, expected) in cases {
+        assert_eq!(screen(20, 1, bytes).rows(), [expected], "{bytes:02X?}");
+    }
+}

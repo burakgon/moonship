@@ -231,7 +231,7 @@ fn no_output_is_lost_or_repeated_across_a_handoff() {
 
     let mut out = String::new();
     watcher.stdout.as_mut().unwrap().read_to_string(&mut out).unwrap();
-    assert!(watcher.wait().unwrap().success());
+    assert!(finish(watcher, Duration::from_secs(20)).success(), "the watcher failed");
     // The tty itself sends "\r\r\n" now and then: when its queue fills between
     // the two bytes it makes of "\n", it sends the "\r" again (measured on a
     // bare PTY without Moonship: 4 times in 300 000 lines). It shows the same.
@@ -496,7 +496,7 @@ fn no_output_in_flight_between_the_processes_is_lost_across_a_handoff() {
     let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).last().unwrap_or(0);
     assert!(shown < N, "the counter had already finished before the Handoff:\n{screen}");
 
-    assert!(watcher.wait().unwrap().success());
+    assert!(finish(watcher, Duration::from_secs(20)).success(), "the watcher failed");
     let out = std::fs::read_to_string(&watched).unwrap();
     // The tty's own doubled CRs aside (see the test above).
     let numbers: Vec<u32> = out
@@ -538,6 +538,23 @@ fn handoff_after_handoff_runs_the_installed_binary_and_leaks_nothing() {
     assert_eq!(open(), after_one, "open descriptors of (Keeper, Core) after one Handoff and after three");
     ms.ok(&["write", &id, "still\r"]);
     ms.wait_for_screen(&id, |rows| rows.starts_with(&["still", "still"]));
+}
+
+/// Waits for a process the test started, bounded: one that never ends fails
+/// the test instead of hanging it.
+fn finish(mut child: Child, within: Duration) -> std::process::ExitStatus {
+    let deadline = Instant::now() + within;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("a process the test started did not end within {within:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// How many descriptors a process has open.
