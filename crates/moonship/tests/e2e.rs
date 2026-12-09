@@ -3941,3 +3941,117 @@ fn terminals_are_drawn_in_the_font_the_settings_name() {
     assert_eq!(width, menlo.width);
     assert!(pixels[..menlo.rgba.len()] == menlo.rgba[..], "the window shows the screen as render draws it");
 }
+
+#[test]
+fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
+    ms.ok(&["focus", &shell]);
+    let path = ms.dir.join("config").join("settings");
+    write_settings(&ms, "# mine\ncolour = red\ntheme = oled   # black, for my screen\n");
+    let mut app = AppWindow::open_app(&ms);
+    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
+    let (width, _, _) = app.frame(&ms);
+    let at = ((y + h - 4) * width + x + w - 4) * 4;
+    let background_until = |app: &mut AppWindow, wanted: [u8; 3]| {
+        app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted);
+    };
+    let (dark, light, oled) = ([0x1c, 0x1c, 0x1e], [0xff; 3], [0; 3]);
+    background_until(&mut app, oled);
+    let (rows, cols) = loop {
+        if let Some(size) = last_size(&ms, &shell).filter(|&(rows, cols)| rows > 10 && cols > 40) {
+            break size;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let file = || std::fs::read_to_string(&path).unwrap();
+    // A click is answered before the App has seen it: wait for the file.
+    let file_until = |wanted: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let text = std::fs::read_to_string(&path).unwrap();
+            if wanted(&text) {
+                return text;
+            }
+            assert!(Instant::now() < deadline, "the file never was so:\n{text}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    assert!(app.describe_until(|_| true).find("setting", "card").is_none(), "shown only when asked for");
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "appearance-light").is_some());
+    // The file's problems, by line.
+    assert!(shown.find("problem", "2").is_some() && shown.find("problem", "1").is_none(), "{:?}", shown.0);
+    // A change rewrites its setting's line, comment and all, and nothing else.
+    app.click_at(shown.center("setting", "appearance-light"));
+    background_until(&mut app, light);
+    assert_eq!(file(), "# mine\ncolour = red\ntheme = light   # black, for my screen\n");
+    // A setting the file does not have comes at its end.
+    app.click_at(shown.center("setting", "size-up"));
+    file_until(&|text| text == "# mine\ncolour = red\ntheme = light   # black, for my screen\nfont-size = 14\n");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while last_size(&ms, &shell).is_none_or(|(r, c)| r >= rows || c >= cols) {
+        assert!(Instant::now() < deadline, "the font never grew");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Following the system: the dark theme the file had is remembered.
+    app.click_at(shown.center("setting", "appearance-auto"));
+    background_until(&mut app, oled);
+    assert!(file().contains("\ntheme = light/oled   # black, for my screen\n"), "{}", file());
+    app.click_at(shown.center("setting", "dark-dark"));
+    background_until(&mut app, dark);
+    assert!(file().contains("\ntheme = light/dark   # black, for my screen\n"), "{}", file());
+    app.click_at(shown.center("setting", "sounds-off"));
+    file_until(&|text| text.ends_with("\nsounds = off\n"));
+    // The next monospaced font, which the settings take.
+    app.click_at(shown.center("setting", "font-next"));
+    let text = file_until(&|text| text.contains("\nfont = "));
+    let font = text.lines().find_map(|line| line.strip_prefix("font = ").map(str::to_owned)).unwrap();
+    assert_ne!(font, "SF Mono");
+    let output = ms.run(&["settings"]);
+    assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1, "only colour is a problem: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("\nfont = {font}\n")));
+    // The file itself opens in the text editor; in control mode, it is
+    // only told.
+    app.click_at(shown.center("setting", "open-file"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("opened") != format!("ok {}", path.display()) {
+        assert!(Instant::now() < deadline, "the file was never opened");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Escape puts it away, and keys go to the Terminal again.
+    key(&mut app, "down", 0x35, 0, ["\u{1b}", "\u{1b}", "\u{1b}"]);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+}
+
+#[test]
+fn a_settings_file_that_is_a_link_stays_one_and_a_click_beside_the_screen_puts_it_away() {
+    let ms = Moonship::new();
+    // As kept with dotfiles: the settings file links to one elsewhere.
+    let kept = ms.dir.join("dotfiles").join("moonship");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, "theme = dark\n").unwrap();
+    let path = ms.dir.join("config").join("settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&kept, &path).unwrap();
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "sounds-off").is_some());
+    app.click_at(shown.center("setting", "sounds-off"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_to_string(&kept).unwrap() != "theme = dark\nsounds = off\n" {
+        assert!(Instant::now() < deadline, "the file linked to never changed: {:?}", std::fs::read_to_string(&kept));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink(), "the link was replaced");
+    // A control pressed and let go of elsewhere does nothing.
+    let on = shown.center("setting", "sounds-on");
+    app.drag_holding(on, (on.0, on.1 + 200));
+    assert_eq!(app.ask(&format!("mouse up 0 {} {}", on.0, on.1 + 200)), "ok");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "theme = dark\nsounds = off\n");
+    // A click beside the card puts it away.
+    let [x, y, _, _] = shown.find("setting", "card").unwrap();
+    app.click_at((x / 2, y / 2));
+    app.describe_until(|d| d.find("setting", "card").is_none());
+}

@@ -37,6 +37,8 @@ pub struct Chrome {
     /// A card on the Sidebar, as the Attention strip's: the prototype's
     /// light tint over the Sidebar's color, opaque.
     pub card: Rgb,
+    /// The chosen segment of a segmented control, as AppKit draws it.
+    pub chosen: Rgb,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +95,7 @@ pub const LIGHT: Theme = Theme {
         lifted: [0xff, 0xff, 0xff],
         shadow: [0, 0, 0, 0x2e],
         card: [0xfd, 0xfd, 0xfe],
+        chosen: [0xff, 0xff, 0xff],
     },
 };
 
@@ -119,6 +122,7 @@ pub const DARK: Theme = Theme {
         lifted: [0x32, 0x32, 0x35],
         shadow: [0, 0, 0, 0x80],
         card: [0x33, 0x33, 0x36],
+        chosen: [0x5c, 0x5c, 0x60],
     },
 };
 
@@ -127,7 +131,7 @@ pub const OLED: Theme = Theme {
     name: "oled",
     background: [0, 0, 0],
     foreground: [0xe5, 0xe5, 0xea],
-    chrome: Chrome { window: [0, 0, 0], sidebar: [0, 0, 0], label: [0xe5, 0xe5, 0xea], secondary: [0x8e, 0x8e, 0x93], focus: [0x0a, 0x84, 0xff, 0x52], divider: [0x2c, 0x2c, 0x2e], header: [0, 0, 0], header_focus: [0x1c, 0x1c, 0x1e], lifted: [0x24, 0x24, 0x26], card: [0x0f, 0x0f, 0x0f], ..DARK.chrome },
+    chrome: Chrome { window: [0, 0, 0], sidebar: [0, 0, 0], label: [0xe5, 0xe5, 0xea], secondary: [0x8e, 0x8e, 0x93], focus: [0x0a, 0x84, 0xff, 0x52], divider: [0x2c, 0x2c, 0x2e], header: [0, 0, 0], header_focus: [0x1c, 0x1c, 0x1e], lifted: [0x24, 0x24, 0x26], card: [0x0f, 0x0f, 0x0f], chosen: [0x3a, 0x3a, 0x3c], ..DARK.chrome },
     ..DARK
 };
 

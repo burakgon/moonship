@@ -20,6 +20,7 @@ use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Pointer, Poli
 use macos::metal::Target;
 
 use super::alerts::{self, Alert, Alerts};
+use super::settings_screen::{Control, SettingsScreen};
 use super::sounds::Player;
 use super::glyphs::Glyphs;
 use super::keys::Keyboard;
@@ -38,21 +39,22 @@ type Controls = Arc<Mutex<VecDeque<String>>>;
 /// The window's size when it first opens, in points.
 const APP_SIZE: (f64, f64) = (1100.0, 700.0);
 
-/// The settings as the file says them, each problem told; the defaults if
-/// there is none.
-fn read_settings() -> Settings {
-    let Some(path) = settings::path() else { return Settings::default() };
-    match settings::read(&path, &Settings::default()) {
+/// The settings as the file says them, each line not understood leaving
+/// its setting as in `now`, and the problems, which are told; the defaults
+/// if there is none. None if it cannot be read.
+fn read_settings(now: &Settings) -> Option<(Settings, Vec<settings::Problem>)> {
+    let Some(path) = settings::path() else { return Some((Settings::default(), Vec::new())) };
+    match settings::read(&path, now) {
         Ok(Some((settings, problems))) => {
-            for problem in problems {
-                eprintln!("moonship: {problem}");
+            for problem in &problems {
+                eprintln!("moonship: {}", settings::told(&path, problem));
             }
-            settings
+            Some((settings, problems))
         }
-        Ok(None) => Settings::default(),
+        Ok(None) => Some((Settings::default(), Vec::new())),
         Err(reason) => {
             eprintln!("moonship: {reason}");
-            Settings::default()
+            None
         }
     }
 }
@@ -81,7 +83,8 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let (stream, live) = pane::attach(id)?;
     let (cols, rows) = lock(&live).screen.size();
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
-    let cell = Glyphs::new(read_settings().terminal_font()?, SCALE).cell;
+    let (settings, _) = read_settings(&Settings::default()).unwrap_or_default();
+    let cell = Glyphs::new(settings.terminal_font()?, SCALE).cell;
     let size = (f64::from(cols) * cell.0 as f64 / SCALE, f64::from(rows) * cell.1 as f64 / SCALE);
     let reading = live.clone();
     let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
@@ -114,7 +117,7 @@ fn open(
         // for the system's, dark until told otherwise.
         app.set_appearance(Some(true))?;
     }
-    let settings = read_settings();
+    let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -142,6 +145,9 @@ fn open(
         theme: if dark { settings.theme.1 } else { settings.theme.0 },
         settings,
         reload: reload.clone(),
+        problems,
+        screen: None,
+        opened: None,
         app,
         control,
         controls: controls.clone(),
@@ -268,7 +274,14 @@ enum Pressed {
     /// An entry in the Attention strip, which looks at its Agent when let
     /// go of.
     Entry(u32),
+    /// The settings screen's card, at a control or not; or the window
+    /// around it, which puts it away when let go of.
+    Setting(Option<Control>),
+    Backdrop,
 }
+
+/// The escape key's code (`kVK_Escape`).
+const ESCAPE: u16 = 0x35;
 
 /// How far the pointer goes, in points, before a press is a drag.
 const DRAG: f64 = 4.0;
@@ -303,6 +316,13 @@ struct Viewer {
     settings: Settings,
     /// Set when the settings file has changed, to be read again.
     reload: Arc<AtomicBool>,
+    /// The lines of the settings file not understood.
+    problems: Vec<settings::Problem>,
+    /// The settings screen, while it shows.
+    screen: Option<SettingsScreen>,
+    /// The settings file, opened in the text editor: in control mode, only
+    /// told.
+    opened: Option<PathBuf>,
     app: App,
     control: bool,
     controls: Controls,
@@ -344,9 +364,17 @@ impl Viewer {
         match event {
             Event::Wake => self.woken(view),
             Event::Appearance => self.apply(view, self.settings.clone()),
+            Event::Settings => self.toggle_settings(view),
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
+                // The settings screen takes every key: escape puts it away.
+                if self.screen.is_some() {
+                    if key.kind == Some(KeyKind::Down) && key.code == ESCAPE {
+                        self.toggle_settings(view);
+                    }
+                    return;
+                }
                 // A modifier key goes to the input method while it composes.
                 if key.kind == Some(KeyKind::Modifiers) && !self.marked.0.is_empty() {
                     return;
@@ -412,6 +440,18 @@ impl Viewer {
                             self.look_at(view, id);
                         }
                     }
+                    // A control is used when let go of over it.
+                    Some(Pressed::Setting(Some(control))) => {
+                        if mouse.kind == MouseKind::Up && self.screen.as_ref().and_then(|screen| screen.control_at(mouse.x, mouse.y)) == Some(control) {
+                            self.use_setting(view, control);
+                        }
+                    }
+                    Some(Pressed::Backdrop) => {
+                        if mouse.kind == MouseKind::Up {
+                            self.toggle_settings(view);
+                        }
+                    }
+                    Some(Pressed::Setting(None)) => {}
                     Some(Pressed::Divider(divider)) => {
                         if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) {
                             let _ = self.requests.send((divider.to((mouse.x, mouse.y)), None));
@@ -479,23 +519,54 @@ impl Viewer {
         }
     }
 
-    /// Reads the settings again, as they were saved: a line not understood
-    /// leaves its setting as it is now.
-    fn reload_settings(&mut self, view: View) {
+    /// Shows the settings screen, or puts it away.
+    fn toggle_settings(&mut self, view: View) {
+        self.screen = match self.screen {
+            Some(_) => None,
+            None => Some(SettingsScreen::new()),
+        };
+        self.place();
+        view.request_frame();
+    }
+
+    /// Does what a control on the settings screen does: writes the setting
+    /// it changes to the file, and applies it at once; or opens the file.
+    fn use_setting(&mut self, view: View, control: Control) {
         let Some(path) = settings::path() else { return };
-        let settings = match settings::read(&path, &self.settings) {
-            Ok(Some((settings, problems))) => {
-                for problem in problems {
-                    eprintln!("moonship: {problem}");
-                }
-                settings
-            }
-            Ok(None) => Settings::default(),
-            Err(reason) => {
+        if control == Control::OpenFile {
+            if let Err(reason) = settings::make(&path, &self.settings) {
                 eprintln!("moonship: {reason}");
                 return;
             }
-        };
+            if self.control {
+                self.opened = Some(path);
+            } else if let Err(e) = std::process::Command::new("/usr/bin/open").arg("-t").arg(&path).spawn() {
+                eprintln!("moonship: cannot open {}: {e}", path.display());
+            }
+            return;
+        }
+        let Some((name, value)) = self.screen.as_mut().and_then(|screen| screen.change(control, &self.settings)) else { return };
+        match settings::write_setting(&path, name, &value) {
+            Ok(text) => {
+                let (settings, problems) = Settings::parse(&text, &self.settings);
+                self.problems = problems;
+                self.apply(view, settings);
+                self.place();
+                view.request_frame();
+            }
+            Err(reason) => eprintln!("moonship: {reason}"),
+        }
+    }
+
+    /// Reads the settings again, as they were saved: a line not understood
+    /// leaves its setting as it is now.
+    fn reload_settings(&mut self, view: View) {
+        let Some((settings, problems)) = read_settings(&self.settings) else { return };
+        if problems != self.problems {
+            self.problems = problems;
+            self.place();
+            view.request_frame();
+        }
         self.apply(view, settings);
     }
 
@@ -577,6 +648,12 @@ impl Viewer {
 
     /// What a pixel of the window is: a row of the Sidebar, or a Pane.
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
+        if let Some(screen) = &self.screen {
+            return Some(match screen.control_at(x, y) {
+                None if !screen.inside(x, y) => Pressed::Backdrop,
+                control => Pressed::Setting(control),
+            });
+        }
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
             Some(bar) if let Some(id) = bar.entry_at(x, y) => Some(Pressed::Entry(id)),
@@ -671,6 +748,9 @@ impl Viewer {
     fn place(&mut self) {
         let (width, height) = self.size;
         let (cell, scale) = (self.glyphs.cell, self.glyphs.scale);
+        if let Some(screen) = &mut self.screen {
+            screen.lay_out(self.size, scale, &self.settings, &self.problems);
+        }
         let Some(bar) = &mut self.bar else {
             for pane in &mut self.panes {
                 pane.at = (0, 0);
@@ -692,7 +772,8 @@ impl Viewer {
     fn describe(&self) -> String {
         let rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         let panes: String = self.panes.iter().map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)).collect();
-        rows + &panes
+        let screen = self.screen.as_ref().map(SettingsScreen::describe).unwrap_or_default();
+        rows + &panes + &screen
     }
 
     fn draw(&mut self, view: View) {
@@ -729,7 +810,10 @@ impl Viewer {
         // Rows that move glide to their places, a step each frame.
         let gliding = self.bar.as_mut().is_some_and(|bar| bar.glide(started));
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
-        let over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
+        let mut over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
+        if let Some(screen) = &self.screen {
+            screen.marks(&self.theme, &mut over);
+        }
         let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views, &over) {
             Ok(frame) => frame,
             Err(reason) => {
@@ -844,6 +928,11 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["describe"] => reply_text(&self.describe()),
+            ["settings"] => {
+                self.toggle_settings(view);
+                reply(Ok(()));
+            }
+            ["opened"] => reply_text(&self.opened.as_ref().map(|path| path.display().to_string()).unwrap_or_default()),
             ["alerts"] => {
                 // `<sound> <id> ... @<milliseconds since 1970>`.
                 let lines: Vec<String> = self

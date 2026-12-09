@@ -326,15 +326,15 @@ fn app_window(id: &str, control: bool) -> Result<(), String> {
 /// Draws a Terminal as the App would: in the settings' font, and their
 /// theme for a dark appearance unless `theme` names one.
 fn render(id: &str, path: &str, theme: Option<&str>) -> Result<(), String> {
-    let settings = match settings::path().map(|path| settings::read(&path, &settings::Settings::default())) {
-        Some(Ok(Some((settings, problems)))) => {
-            for problem in problems {
-                eprintln!("moonship: {problem}");
+    let settings = match settings::path().map(|path| (settings::read(&path, &settings::Settings::default()), path)) {
+        Some((Ok(Some((settings, problems))), path)) => {
+            for problem in &problems {
+                eprintln!("moonship: {}", settings::told(&path, problem));
             }
             settings
         }
-        Some(Err(reason)) => return Err(reason),
-        Some(Ok(None)) | None => settings::Settings::default(),
+        Some((Err(reason), _)) => return Err(reason),
+        Some((Ok(None), _)) | None => settings::Settings::default(),
     };
     let theme = match theme {
         Some(name) => app::theme::Theme::named(name).ok_or_else(|| format!("no theme {name}: light, dark or oled"))?,

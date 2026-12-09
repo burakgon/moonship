@@ -137,6 +137,7 @@ framework! {
     fn {
         fn CTFontCreateWithName(name: CFTypeRef, size: f64, matrix: *const c_void) -> CFTypeRef;
         fn CTFontCopyFamilyName(font: CFTypeRef) -> CFTypeRef;
+        fn CTFontManagerCopyAvailableFontFamilyNames() -> CFTypeRef;
         fn CTFontCopyPostScriptName(font: CFTypeRef) -> CFTypeRef;
         fn CTFontCopyFullName(font: CFTypeRef) -> CFTypeRef;
         fn CTFontCreateCopyWithSymbolicTraits(font: CFTypeRef, size: f64, matrix: *const c_void, value: u32, mask: u32) -> CFTypeRef;

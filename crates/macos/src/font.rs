@@ -30,6 +30,27 @@ pub struct Bitmap {
     pub data: Vec<u8>,
 }
 
+/// The families of the monospaced fonts installed, sorted as a person
+/// would, but for those macOS keeps to itself.
+pub fn monospaced_families() -> Result<Vec<String>, String> {
+    let os = os()?;
+    // SAFETY: no arguments; a Copy function's result is owned.
+    let names = unsafe { Cf::take((os.ct.CTFontManagerCopyAvailableFontFamilyNames)()) }.ok_or("no font families")?;
+    // SAFETY: an array of strings.
+    let count = unsafe { (os.cf.CFArrayGetCount)(names.as_ptr()) };
+    let mut families = Vec::new();
+    for i in 0..count {
+        // SAFETY: an index in the array, whose values are CFStrings, which
+        // are NSStrings.
+        let name = unsafe { cf::text((os.cf.CFArrayGetValueAtIndex)(names.as_ptr(), i).cast_mut().cast()) };
+        if !name.starts_with('.') && Font::named(&name, 13.0)?.is_some_and(|font| font.is_monospaced()) {
+            families.push(name);
+        }
+    }
+    families.sort_by_key(|name| name.to_lowercase());
+    Ok(families)
+}
+
 impl Font {
     /// The system's monospaced font, SF Mono.
     pub fn monospaced(size: f64) -> Result<Font, String> {

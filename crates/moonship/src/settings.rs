@@ -37,9 +37,9 @@ impl Default for Settings {
 
 impl Settings {
     /// The settings a file's text gives: each line that is not understood
-    /// is a problem, and leaves its setting as it is in `now`; a setting
-    /// the file does not name is as by default.
-    pub fn parse(text: &str, path: &Path, now: &Settings) -> (Settings, Vec<String>) {
+    /// is a problem, told with its number, and leaves its setting as it is
+    /// in `now`; a setting the file does not name is as by default.
+    pub fn parse(text: &str, now: &Settings) -> (Settings, Vec<Problem>) {
         let mut settings = Settings::default();
         let mut problems = Vec::new();
         for (number, line) in text.lines().enumerate() {
@@ -57,7 +57,7 @@ impl Settings {
                     }
                 },
             };
-            problems.push(format!("{}:{}: {problem}", path.display(), number + 1));
+            problems.push((number + 1, problem));
         }
         (settings, problems)
     }
@@ -134,11 +134,22 @@ pub fn path() -> Option<PathBuf> {
     Some(config.join("moonship").join("settings"))
 }
 
+/// A line of the settings file not understood: its number, and why.
+pub type Problem = (usize, String);
+
+/// A problem as a compiler would tell it: the file, the line, why.
+pub fn told(path: &Path, (line, problem): &Problem) -> String {
+    format!("{}:{line}: {problem}", path.display())
+}
+
+/// What a settings file begins with when Moonship makes it.
+const HEADER: &str = "# Moonship's settings. Each line is a name, =, and a value; # begins a\n# comment. A change applies as it is saved; `moonship settings` tells\n# what is wrong.\n";
+
 /// Reads the settings file: None when there is none, which means the
 /// defaults.
-pub fn read(path: &Path, now: &Settings) -> Result<Option<(Settings, Vec<String>)>, String> {
+pub fn read(path: &Path, now: &Settings) -> Result<Option<(Settings, Vec<Problem>)>, String> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(Settings::parse(&String::from_utf8_lossy(&bytes), path, now))),
+        Ok(bytes) => Ok(Some(Settings::parse(&String::from_utf8_lossy(&bytes), now))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
@@ -209,7 +220,59 @@ pub fn run() -> Result<bool, String> {
     };
     print!("{settings}");
     for problem in &problems {
-        eprintln!("{problem}");
+        eprintln!("{}", told(&path, problem));
     }
     Ok(problems.is_empty())
+}
+
+/// Writes one setting into the settings file as a person would: on the
+/// last line that has it, its comment kept, or else on a new line at the
+/// end; every other line as it was. Makes the file, and its folder, if
+/// need be, and replaces it whole, renaming a new one over it in the
+/// folder of the file a link points to, if it is one. Returns the new
+/// text.
+pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let named = |line: &str| line.split_once('#').map_or(line, |(line, _)| line).split_once('=').is_some_and(|(n, _)| n.trim() == name);
+    let line = format!("{name} = {value}");
+    match lines.iter().rposition(|l| named(l)) {
+        Some(i) => {
+            let old = &lines[i];
+            let indent = &old[..old.len() - old.trim_start().len()];
+            let comment = old.find('#').map_or("", |at| &old[old[..at].trim_end().len()..]);
+            lines[i] = format!("{indent}{line}{comment}");
+        }
+        None => lines.push(line),
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    write_whole(path, &text)?;
+    Ok(text)
+}
+
+/// Writes a file whole, as a new file renamed over it, so that nothing
+/// ever reads it half written.
+fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let folder = target.parent().ok_or_else(|| format!("{} has no folder", target.display()))?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    let new = folder.join(format!(".settings.{}", std::process::id()));
+    std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &target)).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("cannot write {}: {e}", target.display())
+    })
+}
+
+/// Makes the settings file, if there is none, with every setting as it is
+/// now, so that it shows them all.
+pub fn make(path: &Path, settings: &Settings) -> Result<(), String> {
+    if path.exists() {
+        return Ok(());
+    }
+    write_whole(path, &format!("{HEADER}{settings}"))
 }

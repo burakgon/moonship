@@ -271,6 +271,19 @@ say the word and it changes.
   PostScript name of a monospaced font; `SF Mono`, the default, is the
   system's, which macOS keeps to itself), `font-size` (points, 6 to 72),
   `sounds` (on or off).
+- **The settings screen** is a card over the window (Settings… ⌘, in the
+  app menu), for the settings most often changed: Appearance (Auto,
+  Light, Dark), the dark theme (Dark, OLED), the font (the installed
+  monospaced fonts, one after another), its size, and sounds; the file's
+  problems by line; and a link that opens the file in the text editor
+  (`open -t`), made with every setting first if there is none. The window
+  is not dimmed behind it, so that a change shows as it is made. Each
+  change is written as a person would: the setting's own line rewritten,
+  its comment kept, or a new line at the end; every other line as it
+  was; the file replaced whole by a rename, in the folder of the file it
+  links to if it is a link, so dotfiles stay linked. Escape, a click
+  beside the card, or ⌘, again puts it away. The dark theme last chosen
+  is remembered while the light theme alone is, so Auto comes back to it.
 - **`moonship render` draws as the App would**: in the settings' font and
   size, and in their theme for a dark appearance unless `--theme` names
   one (a command has no appearance of its own to follow).
@@ -483,6 +496,8 @@ these are checked only in pictures of them):
 - The traffic lights sit over the Sidebar's card, inset as in the
   prototype.
 - Rows gliding while a row is dragged, at your display's refresh rate.
+- The settings screen (⌘,): its look in each theme, and Settings… in the
+  app menu.
 
 To hear (nothing played a sound while you were away):
 

@@ -151,6 +151,8 @@ pub enum Event {
     /// The view's appearance changed: its window's, the application's or
     /// the system's, whichever it follows.
     Appearance,
+    /// Settings… was chosen.
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -433,6 +435,8 @@ fn menus(app: Id) -> Result<(), String> {
     type Item = (&'static str, &'static CStr, &'static str, usize);
     let groups: [(&str, &[Item]); 3] = [
         ("Moonship", &[
+            ("Settings…", c"showSettings:", ",", COMMAND),
+            ("", c"", "", 0),
             ("Hide Moonship", c"hide:", "h", COMMAND),
             ("Hide Others", c"hideOtherApplications:", "h", COMMAND | OPTION),
             ("Show All", c"unhideAllApplications:", "", COMMAND),
@@ -1136,9 +1140,17 @@ fn view_class() -> Result<Id, String> {
         .get_or_init(|| {
             os()?;
             let mut decl = ClassDecl::new(c"MoonshipView", c"NSView").ok_or("cannot define MoonshipView")?;
-            // The display link's target method, which no class declares.
+            // The display link's target method, and Settings…'s action,
+            // which no class declares.
             let step: extern "C" fn(Id, Sel, Id) = step;
-            if !(decl.pointer(c"state") && decl.protocol(c"NSTextInputClient") && decl.protocol(c"NSWindowDelegate") && add_callbacks(&mut decl) && decl.method(c"step:", step)) {
+            let show_settings: extern "C" fn(Id, Sel, Id) = show_settings;
+            if !(decl.pointer(c"state")
+                && decl.protocol(c"NSTextInputClient")
+                && decl.protocol(c"NSWindowDelegate")
+                && add_callbacks(&mut decl)
+                && decl.method(c"step:", step)
+                && decl.method(c"showSettings:", show_settings))
+            {
                 return Err("cannot define MoonshipView's methods".into());
             }
             Ok(decl.register() as usize)
@@ -1315,6 +1327,10 @@ extern "C" fn window_did_change_backing(this: Id, _: Sel, _: Id) {
 
 extern "C" fn window_will_close(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Close);
+}
+
+extern "C" fn show_settings(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::Settings);
 }
 
 extern "C" fn view_did_change_effective_appearance(this: Id, _: Sel) {
