@@ -124,7 +124,13 @@ struct Keeper {
     /// The layout the Core keeps here, so that it outlives the Core's
     /// crashes: bytes the Keeper never reads.
     layout: Vec<u8>,
+    /// What a Terminal's output is read into, made once.
+    buffer: Box<[u8]>,
 }
+
+/// The most one read of a Terminal asks for: more than a terminal gives,
+/// which on macOS is at most 1 KiB a read.
+const READ: usize = 16 << 10;
 
 impl Keeper {
     fn start(runtime: Runtime) -> io::Result<Option<Self>> {
@@ -159,6 +165,7 @@ impl Keeper {
             quick_deaths: 0,
             stopping: false,
             layout: Vec::new(),
+            buffer: vec![0; READ].into_boxed_slice(),
         };
         keeper.start_core();
         Ok(Some(keeper))
@@ -189,7 +196,7 @@ impl Keeper {
             sys::EVFILT_TIMER if ev.ident == RESTART => self.start_core(),
             sys::EVFILT_READ => match self.sources.get(&fd).copied() {
                 Some(Source::Core) => self.read_core(),
-                Some(Source::Terminal(id)) => self.read_terminal(id),
+                Some(Source::Terminal(id)) => self.read_terminal(id, usize::try_from(ev.data).unwrap_or(0)),
                 None => {}
             },
             sys::EVFILT_WRITE => match self.sources.get(&fd).copied() {
@@ -539,6 +546,7 @@ impl Keeper {
             quick_deaths: state.quick_deaths,
             stopping: false,
             layout: state.layout,
+            buffer: vec![0; READ].into_boxed_slice(),
         };
         keeper.by_pid.extend(state.closed);
         for t in state.terminals {
@@ -668,18 +676,25 @@ impl Keeper {
         }
     }
 
-    fn read_terminal(&mut self, id: u32) {
+    /// Reads what Terminal `id`'s program wrote, up to a round: until it has
+    /// the `available` bytes the kqueue told of, rather than until a read
+    /// finds nothing, which would cost a read every time.
+    fn read_terminal(&mut self, id: u32, available: usize) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
-        let mut buf = [0; 16 << 10];
         let mut output = Vec::new();
         let mut ended = false;
         while output.len() < ROUND {
-            match t.master.read(&mut buf) {
+            match t.master.read(&mut self.buffer) {
                 Ok(0) => {
                     ended = true;
                     break;
                 }
-                Ok(n) => output.extend_from_slice(&buf[..n]),
+                Ok(n) => {
+                    output.extend_from_slice(&self.buffer[..n]);
+                    if output.len() >= available {
+                        break;
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 // EIO: every process has closed its side of the terminal.

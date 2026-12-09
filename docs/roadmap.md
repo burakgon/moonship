@@ -70,6 +70,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **Output as fast as macOS's PTY gives it** (2026-12-10): 135 MB of
+  base64 text through a Terminal in 0.83 s with the release build, about
+  163 MB/s (from 80), where a C program that does nothing but read the
+  same PTY gets 175 MB/s.
 - **The App asks once whether to add Claude Code's hook** (2026-12-10):
   at its first launch with Claude Code there and the hook not, a card
   shows the file and the exact command `moonship hooks install` would add
@@ -186,10 +190,6 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 ## Next
 
 - **Core, before the benchmarks**:
-  - Output throughput, profiled: 133 MB of base64 text (lines of 76
-    columns) through a Terminal takes about 1.9 s with the release build,
-    about 70 MB/s, whether the program was opened directly or typed at a
-    prompt.
   - Compact history: rows as text plus style runs, bounded in bytes as
     well as rows, for the memory metric (a full 10,000-row history of 200
     columns now costs about 40 MB per Terminal).

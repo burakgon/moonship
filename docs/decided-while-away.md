@@ -26,6 +26,27 @@ say the word and it changes.
   `attach` write at most 16 per sequence, which every terminal reads.
 - **An escape sequence with two intermediates is ignored**, as no known
   sequence has two.
+- **Output goes through as fast as macOS's PTY gives it.** 135 MB of
+  base64 text (lines of 76 columns, `cat` in a Terminal) takes 0.83 s
+  with the release build, about 163 MB/s, where it took 1.7 s; a C
+  program that only reads the same PTY gets 175 MB/s with a terminal's
+  usual settings (each line feed becomes two bytes) and 202 MB/s raw, on
+  this Mac. Found by sampling the Core and the Keeper as it ran:
+  printable ASCII, most of what programs write, is placed a row's worth
+  at a time once nothing before it can join it, rather than a byte at a
+  time through the parser; a snapshot (each checkpoint, and what a viewer
+  is first sent) writes such text as its bytes; a row scrolled out of a
+  full history comes back as the blank row at the bottom, so scrolling
+  allocates nothing; and the Keeper stops reading once it has read what
+  the kqueue said was there, rather than reading until the PTY has
+  nothing. The Core and the Keeper now each wait for the PTY about half
+  the time. Proven by a randomized test that the screen is the same
+  however its output is split (it found the one case the first version
+  missed: a cluster filled to the brim by repeating a Prepend character
+  holds on to the ASCII character after it), and against 22 deliberately
+  broken builds, all caught but one that could never matter (it read a
+  control character in a cell as text; no cell holds one). The Keeper's
+  change only saves a read, so no test can tell it from the old one.
 
 ## Viewers
 

@@ -1682,3 +1682,76 @@ fn a_report_of_how_to_resume_a_program_is_heard_as_it_was_sent() {
     assert_eq!(s.take_events(), [vt::Event::Resume(b"x".to_vec())]);
     assert_eq!(s.rows()[0], "");
 }
+
+/// Writes a random piece of output as most of it is: printable ASCII, a
+/// line's end, or a mode that changes how text is placed; else any token.
+fn text_or_token(random: &mut Random, out: &mut Vec<u8>) {
+    match random.below(8) {
+        0..=2 => {
+            for _ in 0..1 + random.below(30) {
+                out.push(b' ' + random.below(95) as u8);
+            }
+        }
+        3 => out.extend_from_slice(b"\r\n"),
+        4 => {
+            // And a cluster filled to the brim by repeating a Prepend
+            // character, which holds on to what follows and takes no more.
+            let modes = ["\x1b[4h", "\x1b[4l", "\x1b[?7l", "\x1b[?7h", "\x1b[?6h", "\x1b[?6l", "\x1b[2;3r", "\x1b[r", "\x1b[3b", "\x1b[1;31m", "\x1b[0m", "\u{600}\x1b[40b"];
+            out.extend_from_slice(modes[random.below(modes.len())].as_bytes());
+        }
+        _ => token(random, out),
+    }
+}
+
+#[test]
+fn the_screen_is_the_same_however_its_output_is_split() {
+    let (seed, cases) = search(7501, 20_000);
+    let mut random = Random(seed);
+    for case in 0..cases {
+        let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(5) as u16);
+        let mut bytes = Vec::new();
+        for _ in 0..random.below(40) {
+            text_or_token(&mut random, &mut bytes);
+        }
+        let mut whole = Screen::new(cols, rows);
+        whole.feed(&bytes);
+        let events = whole.take_events();
+        // In pieces of any length, as a terminal reads them; and a byte at
+        // a time.
+        let mut pieces = Screen::new(cols, rows);
+        let mut at = 0;
+        while at < bytes.len() {
+            let n = (1 + random.below(9)).min(bytes.len() - at);
+            pieces.feed(&bytes[at..at + n]);
+            at += n;
+        }
+        let mut bytewise = Screen::new(cols, rows);
+        for &byte in &bytes {
+            bytewise.feed(&[byte]);
+        }
+        for (how, mut other) in [("in pieces", pieces), ("a byte at a time", bytewise)] {
+            let said = || format!("case {case}, {cols}x{rows}, {how}: {:?}", String::from_utf8_lossy(&bytes));
+            assert_eq!(other.snapshot(), whole.snapshot(), "{}", said());
+            assert_eq!(other.history(), whole.history(), "{}", said());
+            assert_eq!(other.take_events(), events, "{}", said());
+        }
+    }
+}
+
+#[test]
+fn a_snapshot_rebuilds_every_long_cluster_however_many_there_are() {
+    // A cluster too long to sit in its cell is kept aside, by a number:
+    // a hundred and twenty of them, each a letter and two marks.
+    let mut original = Screen::new(40, 4);
+    let mut written = String::new();
+    for i in 0..120u32 {
+        let base = char::from(b'a' + (i % 26) as u8);
+        let mark = char::from_u32(0x300 + i / 26).unwrap();
+        written.extend([base, mark, '\u{301}']);
+    }
+    original.feed(written.as_bytes());
+    let mut rebuilt = Screen::new(40, 4);
+    rebuilt.feed(&original.snapshot());
+    assert_eq!(rebuilt.rows(), original.rows());
+    assert_eq!(rebuilt.rows().concat(), written);
+}

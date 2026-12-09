@@ -25,6 +25,17 @@ impl Cell {
         Self::with_width(c, style, 1)
     }
 
+    /// A cell holding one printable ASCII character.
+    pub(crate) const fn ascii(byte: u8, style: Style) -> Self {
+        Self { text: [byte, 0, 0, 0], style, shape: 1 }
+    }
+
+    /// The printable ASCII character the cell holds, if it holds one.
+    pub(crate) fn as_ascii(&self) -> Option<u8> {
+        let [byte, rest @ ..] = self.text;
+        (self.shape == 1 && rest == [0; 3] && (0x20..0x7f).contains(&byte)).then_some(byte)
+    }
+
     pub(crate) fn with_width(c: char, style: Style, width: usize) -> Self {
         let mut text = [0; 4];
         c.encode_utf8(&mut text);

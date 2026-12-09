@@ -235,6 +235,12 @@ impl Parser {
         }
     }
 
+    /// Whether a printable ASCII byte would be printed as it is: no
+    /// sequence, string or character is under way.
+    pub fn in_ground(&self) -> bool {
+        self.state == State::Ground && self.utf8.remaining == 0
+    }
+
     pub fn advance(&mut self, byte: u8, actions: &mut impl Actions) {
         // Text is UTF-8: bytes above ASCII are never C1 controls.
         if self.state == State::Ground && (byte >= 0x80 || self.utf8.remaining > 0) {

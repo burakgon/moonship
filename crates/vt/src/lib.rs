@@ -19,6 +19,9 @@ pub use unicode_data::VERSION as UNICODE_VERSION;
 use parser::{Actions, Csi, Parser};
 use std::collections::{HashMap, VecDeque};
 
+/// The bytes that are printable ASCII: text that takes one column each.
+const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7e;
+
 /// The most rows a Screen keeps above its top. Bounded, so that memory and
 /// every snapshot stay bounded however long a program runs.
 pub const HISTORY_ROWS: usize = 10_000;
@@ -102,8 +105,18 @@ impl Screen {
 
     /// Applies bytes written by the program.
     pub fn feed(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
+        let mut rest = bytes;
+        while let Some((&byte, after)) = rest.split_first() {
+            // Printable ASCII, most of what programs write, is printed a run
+            // at a time; the parser reads everything else.
+            if PRINTABLE.contains(&byte) && self.parser.in_ground() {
+                let run = rest.iter().position(|b| !PRINTABLE.contains(b)).unwrap_or(rest.len());
+                self.grid.print_ascii(&rest[..run]);
+                rest = &rest[run..];
+                continue;
+            }
             self.parser.advance(byte, &mut self.grid);
+            rest = after;
         }
     }
 
@@ -486,15 +499,18 @@ struct History<'a> {
     total: &'a mut u64,
 }
 
-/// Puts a row at the end of a history that keeps at most `kept`.
-fn keep(history: &mut VecDeque<Vec<Cell>>, row: Vec<Cell>, kept: usize) {
+/// Puts a row at the end of a history that keeps at most `kept`; returns
+/// a row it forgot, or the row itself if it keeps none.
+fn keep(history: &mut VecDeque<Vec<Cell>>, row: Vec<Cell>, kept: usize) -> Option<Vec<Cell>> {
     if kept == 0 {
-        return;
+        return Some(row);
     }
+    let mut forgotten = None;
     while history.len() >= kept {
-        history.pop_front();
+        forgotten = history.pop_front();
     }
     history.push_back(row);
+    forgotten
 }
 
 /// Gives rows a new height around the cursor's `row`: blank rows below it
@@ -874,6 +890,43 @@ impl Grid {
         }
     }
 
+    /// Prints a run of printable ASCII as `print` prints each character in
+    /// turn, placing it a row's worth at a time once no character of it can
+    /// join the cluster before it.
+    fn print_ascii(&mut self, run: &[u8]) {
+        let mut rest = run;
+        // A cluster holds on to an ASCII character only while it ends in a
+        // Prepend one, even full and taking no more; inserting moves what is
+        // there; and with no wrapping, each character past the edge takes
+        // the last column again: one at a time, then.
+        while let Some((&byte, after)) = rest.split_first() {
+            let alone = || self.last.is_none_or(|col| self.text(&self.cells[self.row][col]).as_bytes().last().is_some_and(u8::is_ascii));
+            if self.modes.autowrap && !self.modes.insert && alone() {
+                break;
+            }
+            self.print(char::from(byte));
+            rest = after;
+        }
+        while !rest.is_empty() {
+            let cols = self.cols();
+            if self.col == cols {
+                self.line_feed();
+                self.col = 0;
+            }
+            let (col, pen, blank) = (self.col, self.pen, self.blank());
+            let n = rest.len().min(cols - col);
+            let line = &mut self.cells[self.row];
+            for (cell, &byte) in line[col..col + n].iter_mut().zip(rest) {
+                *cell = Cell::ascii(byte, pen);
+            }
+            mend(line, col, blank);
+            mend(line, col + n, blank);
+            self.last = Some(col + n - 1);
+            self.col = col + n;
+            rest = &rest[n..];
+        }
+    }
+
     /// Writes `cell`, `width` columns wide, at `col` of the cursor's row;
     /// when `inserting`, insert mode first pushes the rest of the row right.
     fn place_cluster(&mut self, col: usize, cell: Cell, width: usize, inserting: bool) {
@@ -1009,17 +1062,29 @@ impl Grid {
     /// before it is set apart by an escape sequence that does nothing.
     fn write_row(&self, out: &mut Vec<u8>, row: &[Cell], style: &mut Style) {
         let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
-        let mut before = "";
+        let mut before: Option<&Cell> = None;
         for cell in &row[..end] {
+            // Printable ASCII in the pen set already, after ASCII or nothing:
+            // the byte alone, which joins nothing.
+            if let Some(byte) = cell.as_ascii()
+                && before.is_none_or(|before| before.as_ascii().is_some())
+                && cell.style == *style
+            {
+                out.push(byte);
+                before = Some(cell);
+                continue;
+            }
             let text = self.text(cell);
             if text.is_empty() {
                 continue;
             }
-            if text.chars().next().is_some_and(|first| !before.is_empty() && unicode::joins(before, first)) {
+            if let (Some(first), Some(before)) = (text.chars().next(), before)
+                && unicode::joins(self.text(before), first)
+            {
                 out.extend_from_slice(b"\x1b\\");
             }
             write_cell(out, text, cell, style);
-            before = text;
+            before = Some(cell);
         }
     }
 
@@ -1278,17 +1343,22 @@ impl Grid {
     /// go to history.
     fn scroll_up(&mut self, n: usize) {
         let (top, bottom) = (self.top, self.bottom);
-        let blank = vec![self.blank(); self.cols()];
+        let (blank, cols) = (self.blank(), self.cols());
         for _ in 0..n.min(bottom - top + 1) {
-            let gone = self.cells.remove(top);
+            let mut gone = Some(self.cells.remove(top));
             if top == 0 {
                 self.scrolled += 1;
                 if self.underneath.is_none() {
                     self.history_total += 1;
-                    keep(&mut self.history, gone, self.history_rows);
+                    gone = gone.and_then(|row| keep(&mut self.history, row, self.history_rows));
                 }
             }
-            self.cells.insert(bottom, blank.clone());
+            // A row gone for good comes back blank at the bottom, so that
+            // scrolling makes no new rows once the history is full.
+            let mut row = gone.unwrap_or_default();
+            row.clear();
+            row.resize(cols, blank);
+            self.cells.insert(bottom, row);
         }
     }
 
