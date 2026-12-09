@@ -6,6 +6,27 @@ use vt::Color;
 /// An opaque color: red, green, blue.
 pub type Rgb = [u8; 3];
 
+/// A color and how opaque it is: red, green, blue, alpha.
+pub type Rgba = [u8; 4];
+
+/// The App's own colors, around its Terminals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chrome {
+    /// Behind the Sidebar, and the Sidebar itself.
+    pub window: Rgb,
+    pub sidebar: Rgb,
+    /// A row's title, and an Agent's message.
+    pub label: Rgb,
+    pub secondary: Rgb,
+    /// Over the row of the Terminal keys go to.
+    pub focus: Rgba,
+    /// Lines that part things, and the bracket that joins a Split's rows.
+    pub rule: Rgba,
+    pub bracket: Rgba,
+    /// The Statuses' colors: idle, working, blocked, done, error.
+    pub status: [Rgb; 5],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub name: &'static str,
@@ -17,6 +38,7 @@ pub struct Theme {
     /// The first sixteen indexed colors: black, red, green, yellow, blue,
     /// magenta, cyan, white, then their bright forms.
     pub palette: [Rgb; 16],
+    pub chrome: Chrome,
 }
 
 pub const LIGHT: Theme = Theme {
@@ -43,6 +65,16 @@ pub const LIGHT: Theme = Theme {
         [0x32, 0xad, 0xe6],
         [0xf2, 0xf2, 0xf7],
     ],
+    chrome: Chrome {
+        window: [0xf4, 0xf4, 0xf7],
+        sidebar: [0xf9, 0xf9, 0xfb],
+        label: [0x1d, 0x1d, 0x1f],
+        secondary: [0x6e, 0x6e, 0x73],
+        focus: [0x00, 0x7a, 0xff, 0x24],
+        rule: [0, 0, 0, 0x14],
+        bracket: [0x3c, 0x3c, 0x43, 0x5c],
+        status: [[0x8e, 0x8e, 0x93], [0x00, 0x7a, 0xff], [0xff, 0x95, 0x00], [0x34, 0xc7, 0x59], [0xff, 0x3b, 0x30]],
+    },
 };
 
 pub const DARK: Theme = Theme {
@@ -52,10 +84,26 @@ pub const DARK: Theme = Theme {
     cursor: [0x0a, 0x84, 0xff],
     selection: [0x3f, 0x63, 0x8b],
     palette: DARK_PALETTE,
+    chrome: Chrome {
+        window: [0x16, 0x16, 0x18],
+        sidebar: [0x26, 0x26, 0x29],
+        label: [0xf5, 0xf5, 0xf7],
+        secondary: [0x98, 0x98, 0x9d],
+        focus: [0x0a, 0x84, 0xff, 0x48],
+        rule: [0xff, 0xff, 0xff, 0x14],
+        bracket: [0xeb, 0xeb, 0xf5, 0x4d],
+        status: [[0x8e, 0x8e, 0x93], [0x0a, 0x84, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]],
+    },
 };
 
-/// Dark, on true black, which an OLED display leaves unlit.
-pub const OLED: Theme = Theme { name: "oled", background: [0, 0, 0], foreground: [0xe5, 0xe5, 0xea], ..DARK };
+/// Dark, on true black, which an OLED display leaves unlit: the Sidebar too.
+pub const OLED: Theme = Theme {
+    name: "oled",
+    background: [0, 0, 0],
+    foreground: [0xe5, 0xe5, 0xea],
+    chrome: Chrome { window: [0, 0, 0], sidebar: [0, 0, 0], label: [0xe5, 0xe5, 0xea], secondary: [0x8e, 0x8e, 0x93], focus: [0x0a, 0x84, 0xff, 0x52], ..DARK.chrome },
+    ..DARK
+};
 
 const DARK_PALETTE: [Rgb; 16] = [
     [0x2c, 0x2c, 0x2e],

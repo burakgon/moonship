@@ -204,6 +204,8 @@ methods! {
     fn init_window(rect: CGRect, style: usize, backing: usize, defer: bool) -> Id = Instance c"NSWindow" c"initWithContentRect:styleMask:backing:defer:";
     fn set_released_when_closed(released: bool) = Instance c"NSWindow" c"setReleasedWhenClosed:";
     fn set_title(title: Id) = Instance c"NSWindow" c"setTitle:";
+    fn set_titlebar_appears_transparent(transparent: bool) = Instance c"NSWindow" c"setTitlebarAppearsTransparent:";
+    fn set_title_visibility(visibility: isize) = Instance c"NSWindow" c"setTitleVisibility:";
     fn set_content_view(view: Id) = Instance c"NSWindow" c"setContentView:";
     fn set_window_delegate(delegate: Id) = Instance c"NSWindow" c"setDelegate:";
     fn make_first_responder(responder: Id) -> bool = Instance c"NSWindow" c"makeFirstResponder:";
@@ -386,7 +388,10 @@ pub struct Window {
 impl Window {
     /// A window of `size` points that gives the view's events to
     /// `handler`. Its frames can be copied out if `readable` (for tests).
-    pub fn new(title: &str, size: (f64, f64), device: &Device, readable: bool, handler: Box<dyn Handler>) -> Result<Window, String> {
+    /// A window `size` points, its view drawn by `device`, its events going
+    /// to `handler`; its frames readable back, for tests. A `seamless` one
+    /// draws under its title bar, which shows only its buttons.
+    pub fn new(title: &str, size: (f64, f64), device: &Device, readable: bool, seamless: bool, handler: Box<dyn Handler>) -> Result<Window, String> {
         let class = view_class()?;
         let title = cf::string(title)?;
         let space = Space::srgb()?;
@@ -398,10 +403,17 @@ impl Window {
             // the life of the process; the display link and layer are
             // retained from autoreleased objects within the pool.
             unsafe {
-                // Titled, closable, miniaturizable and resizable; buffered.
-                let window = Retained::take(init_window(cf::alloc(window_class), rect, 15, 2, false)).ok_or("no window")?;
+                // Titled, closable, miniaturizable and resizable, and its
+                // view under its title bar if seamless; buffered.
+                let style = if seamless { 15 | 1 << 15 } else { 15 };
+                let window = Retained::take(init_window(cf::alloc(window_class), rect, style, 2, false)).ok_or("no window")?;
                 set_released_when_closed(window.id(), false);
                 set_title(window.id(), title.as_id());
+                if seamless {
+                    set_titlebar_appears_transparent(window.id(), true);
+                    // NSWindowTitleHidden.
+                    set_title_visibility(window.id(), 1);
+                }
                 let view = Retained::take(init_view(cf::alloc(class), rect)).ok_or("no view")?;
                 let layer = Retained::retain(metal_layer(objc::class(c"CAMetalLayer").ok_or("no CAMetalLayer")?)).ok_or("no layer")?;
                 set_device(layer.id(), device.id());

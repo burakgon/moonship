@@ -99,7 +99,7 @@ pub enum Reply {
 /// What the Sidebar shows of a Terminal: its title, the program it was
 /// opened to run, how that exited, what its Agent reports, as words, and how
 /// many times the Agent came to need the user.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Facts {
     pub id: u32,
     pub title: String,

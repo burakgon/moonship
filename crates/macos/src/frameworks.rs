@@ -96,6 +96,7 @@ framework! {
         fn CGBitmapContextGetData(context: CFTypeRef) -> *mut c_void;
         fn CGBitmapContextGetBytesPerRow(context: CFTypeRef) -> usize;
         fn CGContextSetGrayFillColor(context: CFTypeRef, gray: f64, alpha: f64);
+        fn CGContextSetRGBFillColor(context: CFTypeRef, red: f64, green: f64, blue: f64, alpha: f64);
         fn CGContextFillRect(context: CFTypeRef, rect: CGRect);
         fn CGContextClearRect(context: CFTypeRef, rect: CGRect);
         fn CGContextScaleCTM(context: CFTypeRef, x: f64, y: f64);
@@ -146,6 +147,7 @@ framework! {
         fn CTFontGetBoundingRectsForGlyphs(font: CFTypeRef, orientation: u32, glyphs: *const u16, rects: *mut CGRect, count: CFIndex) -> CGRect;
         fn CTFontDrawGlyphs(font: CFTypeRef, glyphs: *const u16, positions: *const CGPoint, count: usize, context: CFTypeRef);
         fn CTLineCreateWithAttributedString(string: CFTypeRef) -> CFTypeRef;
+        fn CTLineCreateTruncatedLine(line: CFTypeRef, width: f64, truncation: u32, token: CFTypeRef) -> CFTypeRef;
         fn CTLineGetTypographicBounds(line: CFTypeRef, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;
         fn CTLineGetGlyphRuns(line: CFTypeRef) -> CFTypeRef;
         fn CTLineDraw(line: CFTypeRef, context: CFTypeRef);

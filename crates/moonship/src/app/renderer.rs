@@ -5,8 +5,8 @@
 use macos::metal::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
 use vt::{Attrs, CursorShape, Underline};
 
-use super::glyphs::{Atlas, Glyph, Glyphs};
-use super::theme::{Rgb, Theme};
+use super::glyphs::{Atlas, Glyph, Glyphs, Style};
+use super::theme::{Rgb, Rgba, Theme};
 
 const SHADERS: &str = include_str!("shaders.metal");
 
@@ -27,6 +27,17 @@ pub struct View<'a> {
     pub composing: (&'a str, usize),
     /// The first and last selected cells, as (row, column).
     pub selection: Option<((usize, usize), (usize, usize))>,
+}
+
+/// What the App draws around its Terminals, in pixels of the target, in
+/// order, before them.
+#[derive(Debug, Clone)]
+pub enum Mark<'a> {
+    /// A rectangle, its corners rounded `radius` pixels.
+    Rect { x: i32, y: i32, width: u16, height: u16, radius: u16, color: Rgba },
+    /// Text in one of the App's styles, cut off with an ellipsis to fit
+    /// `width` pixels from `x`, or centered in them; its baseline at `y`.
+    Label { text: std::borrow::Cow<'a, str>, style: Style, x: i32, y: i32, width: u16, center: bool, color: Rgb },
 }
 
 /// A screen's place in the target: the shaders' `Grid`, as words.
@@ -66,6 +77,7 @@ impl Quad {
 const COVERAGE: u32 = 0;
 const COLOR: u32 = 1;
 const SOLID: u32 = 2;
+const ROUNDED: u32 = 3;
 
 #[derive(Debug)]
 struct Slot {
@@ -105,9 +117,10 @@ impl Renderer {
         &self.device
     }
 
-    /// Records a frame that draws `views` into `target`, `size` pixels,
-    /// cleared to the theme's background. Commit it to draw it.
-    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), theme: &Theme, glyphs: &mut Glyphs, views: &[View<'_>]) -> Result<&Frame, String> {
+    /// Records a frame that draws `marks`, then `views`, into `target`,
+    /// `size` pixels, cleared to the theme's background. Commit it to draw
+    /// it.
+    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>]) -> Result<&Frame, String> {
         let mut colors: Vec<u32> = Vec::new();
         let mut grids = Vec::new();
         let mut quads: Vec<Quad> = Vec::new();
@@ -121,6 +134,9 @@ impl Renderer {
                 // The atlases filled up and were emptied: lay out again,
                 // drawing into them only what this frame shows.
                 (colors, grids, quads) = (Vec::new(), Vec::new(), Vec::new());
+            }
+            for mark in marks {
+                draw_mark(mark, glyphs, &mut quads);
             }
             for view in views {
                 grids.push((colors.len(), view_grid(view, glyphs)));
@@ -295,6 +311,20 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
         }
         let bar_x = view.x as i32 + bar.unwrap_or(end) as i32 * cw;
         quads.push(solid(bar_x, y, (glyphs.cell.0 / 8).max(2) as u16, ch as u16, pack(theme.cursor)));
+    }
+}
+
+fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
+    match mark {
+        &Mark::Rect { x, y, width, height, radius, color } => {
+            quads.push(Quad { position: [x, y], size: [width, height], atlas: [radius, 0], color: u32::from_le_bytes(color), kind: ROUNDED });
+        }
+        Mark::Label { text, style, x, y, width, center, color } => {
+            if let Some(g) = glyphs.label(text, *style, usize::from(*width), *color) {
+                let x = if *center { x + (i32::from(*width) - i32::from(g.width)).max(0) / 2 } else { *x };
+                quads.push(place(&g, x, *y, pack(*color)));
+            }
+        }
     }
 }
 

@@ -602,7 +602,7 @@ impl fmt::Display for Node {
 /// encoding only ever grows at its end, and a reader leaves unread what it
 /// does not know, so that an App a Handoff left on an older version still
 /// reads the newer Core.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Sidebar {
     pub rows: Vec<Node>,
     pub pinned: Vec<u32>,

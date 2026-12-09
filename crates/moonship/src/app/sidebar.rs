@@ -1,0 +1,368 @@
+//! The Sidebar: every Terminal in one flat list, as the Core tells it,
+//! drawn down the left of the App's window; and which of them the Main
+//! area beside it shows.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use macos::appkit::Waker;
+
+use super::glyphs::Style;
+use super::renderer::Mark;
+use super::theme::{Rgb, Rgba, Theme};
+use crate::cli;
+use crate::layout::{Node, Sidebar};
+use crate::wire::{self, Facts, Reply, Request};
+
+/// The Quiet design's sizes, in points.
+mod size {
+    /// The Sidebar's margin from the window's edges, its width and its
+    /// corners.
+    pub const INSET: f64 = 8.0;
+    pub const WIDTH: f64 = 266.0;
+    pub const RADIUS: f64 = 16.0;
+    /// Above the rows: room for the window's buttons.
+    pub const HEAD: f64 = 46.0;
+    /// The list's margin from the Sidebar's sides, and above its first row.
+    pub const PAD: f64 = 8.0;
+    pub const TOP: f64 = 2.0;
+    /// Inside a row: its margins, its corners, the Status's column and the
+    /// gap after it, and the Status's dot.
+    pub const ROW_X: f64 = 8.0;
+    pub const ROW_Y: f64 = 7.0;
+    pub const ROW_RADIUS: f64 = 9.0;
+    pub const MARK: f64 = 10.0;
+    pub const GAP: f64 = 8.0;
+    pub const DOT: f64 = 8.0;
+    /// A title's line and its baseline; a message's line, with the point
+    /// above it, and its baseline.
+    pub const TITLE: f64 = 16.0;
+    pub const TITLE_BASE: f64 = 12.5;
+    pub const MESSAGE: f64 = 16.0;
+    pub const MESSAGE_BASE: f64 = 12.5;
+    /// The rule after the pinned rows, with its margins above and below.
+    pub const RULE: f64 = 13.0;
+    /// A Split's rows, right of its bracket; the bracket's line; the room
+    /// above and below the Split.
+    pub const INDENT: f64 = 14.0;
+    pub const BRACKET: f64 = 7.0;
+    pub const TICK: f64 = 15.0;
+    pub const SPLIT_GAP: f64 = 2.0;
+    /// The Main area's title, above its Terminals, and the margins around
+    /// them.
+    pub const TITLE_BAR: f64 = 40.0;
+    pub const MAIN_X: f64 = 12.0;
+    pub const MAIN_TOP: f64 = 8.0;
+    pub const MAIN_BOTTOM: f64 = 10.0;
+}
+
+/// Where the Main area starts, in points from the window's left.
+const SIDE: f64 = size::INSET + size::WIDTH + size::INSET;
+
+/// What the Core has told of the Sidebar: shared by the thread that hears
+/// it and the window that draws it.
+#[derive(Default)]
+pub struct Told {
+    sidebar: Sidebar,
+    facts: HashMap<u32, Facts>,
+    /// Something was told since the window last took it.
+    changed: bool,
+}
+
+pub type Shared = Arc<Mutex<Told>>;
+
+fn lock(told: &Shared) -> MutexGuard<'_, Told> {
+    told.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Hears the Sidebar for as long as the App runs, waking the window each
+/// time something is told; from the next Core too, when this one crashes
+/// or hands off, which tells it all again.
+pub fn follow(told: &Shared, waker: &Waker) {
+    let mut next = cli::connect().ok();
+    while let Some(mut stream) = next.take() {
+        if wire::send(&mut stream, &Request::Sidebar.encode()).is_ok() {
+            while let Ok(message) = wire::receive(&mut stream, wire::MAX_FRAME) {
+                let mut told = lock(told);
+                match Reply::decode(&message) {
+                    Some(Reply::Sidebar(sidebar)) => {
+                        // What a Terminal that is gone was, goes with it.
+                        told.facts.retain(|&id, _| sidebar.rows.iter().any(|row| row.contains(id)));
+                        told.sidebar = sidebar;
+                    }
+                    Some(Reply::Facts(facts)) => {
+                        told.facts.insert(facts.id, facts);
+                    }
+                    // What a newer Core says that this version does not know.
+                    _ => continue,
+                }
+                told.changed = true;
+                drop(told);
+                waker.wake();
+            }
+        }
+        next = cli::reconnect();
+    }
+}
+
+/// A rectangle, in pixels of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Rect {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        x >= f64::from(self.x) && y >= f64::from(self.y) && x < f64::from(self.x + self.width) && y < f64::from(self.y + self.height)
+    }
+}
+
+impl std::fmt::Display for Rect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {} {} {}", self.x, self.y, self.width, self.height)
+    }
+}
+
+/// A Terminal's row, where it is drawn.
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    id: u32,
+    rect: Rect,
+    /// It is one of a Split's rows.
+    split: bool,
+}
+
+/// The Sidebar as the window has it: what the Core last told, where each
+/// row is drawn, and the Terminal keys go to, whose row the Main area
+/// shows.
+pub struct Bar {
+    told: Shared,
+    sidebar: Sidebar,
+    facts: HashMap<u32, Facts>,
+    /// The focus the Core last told: a change to it is followed, so that
+    /// whoever moves it, the App shows it.
+    told_focus: Option<u32>,
+    /// The Terminal keys go to, the Core told it or not yet.
+    focus: Option<u32>,
+    lines: Vec<Line>,
+    /// Each Split, and where its rows are drawn.
+    splits: Vec<Rect>,
+    rule: Option<Rect>,
+    /// The window's size and pixels to a point, as last laid out.
+    size: (usize, usize),
+    scale: f64,
+}
+
+impl Bar {
+    pub fn new(told: Shared) -> Bar {
+        Bar {
+            told,
+            sidebar: Sidebar::default(),
+            facts: HashMap::new(),
+            told_focus: None,
+            focus: None,
+            lines: Vec::new(),
+            splits: Vec::new(),
+            rule: None,
+            size: (0, 0),
+            scale: 1.0,
+        }
+    }
+
+    /// Takes what the Core told since last time: whether there was any.
+    pub fn take(&mut self) -> bool {
+        let mut told = lock(&self.told);
+        if !std::mem::take(&mut told.changed) {
+            return false;
+        }
+        self.sidebar.clone_from(&told.sidebar);
+        self.facts.clone_from(&told.facts);
+        drop(told);
+        if self.sidebar.focus != self.told_focus {
+            self.told_focus = self.sidebar.focus;
+            if self.told_focus.is_some() {
+                self.focus = self.told_focus;
+            }
+        }
+        self.lay_out(self.size, self.scale);
+        true
+    }
+
+    /// The Terminal keys go to: the one last looked at, else the first.
+    pub fn focus(&self) -> Option<u32> {
+        let mut first = Vec::new();
+        if let Some(row) = self.sidebar.rows.first() {
+            row.terminals(&mut first);
+        }
+        self.focus.filter(|&id| self.sidebar.rows.iter().any(|row| row.contains(id))).or(first.first().copied())
+    }
+
+    /// Looks at a Terminal: the Main area shows its row.
+    pub fn look_at(&mut self, id: u32) {
+        self.focus = Some(id);
+    }
+
+    /// The Terminals the Main area shows: the focused one's row.
+    pub fn shown(&self) -> Vec<u32> {
+        self.focus().into_iter().collect()
+    }
+
+    /// Where the Main area's Terminals go, in pixels.
+    pub fn main_area(&self) -> Rect {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let (width, height) = (self.size.0 as i32, self.size.1 as i32);
+        let (x, y) = (px(SIDE + size::MAIN_X), px(size::TITLE_BAR + size::MAIN_TOP));
+        Rect { x, y, width: (width - x - px(size::MAIN_X)).max(1), height: (height - y - px(size::MAIN_BOTTOM)).max(1) }
+    }
+
+    /// Lays the rows out for a window `size` pixels, `scale` pixels to a
+    /// point.
+    pub fn lay_out(&mut self, size: (usize, usize), scale: f64) {
+        (self.size, self.scale) = (size, scale);
+        let px = |points: f64| (points * scale).round() as i32;
+        let (mut lines, mut splits, mut rule) = (Vec::new(), Vec::new(), None);
+        let left = px(size::INSET + size::PAD);
+        let width = px(size::WIDTH - 2.0 * size::PAD);
+        let mut y = px(size::INSET + size::HEAD + size::TOP);
+        let pinned = |row: &Node| self.sidebar.pinned.iter().any(|&id| row.contains(id));
+        for (i, row) in self.sidebar.rows.iter().enumerate() {
+            if i > 0 && pinned(&self.sidebar.rows[i - 1]) && !pinned(row) {
+                rule = Some(Rect { x: left + px(10.0), y: y + px(6.0), width: width - px(20.0), height: px(1.0).max(1) });
+                y += px(size::RULE);
+            }
+            let mut ids = Vec::new();
+            row.terminals(&mut ids);
+            let split = ids.len() > 1;
+            if split {
+                y += px(size::SPLIT_GAP);
+            }
+            let top = y;
+            let (x, w) = if split { (left + px(size::INDENT), width - px(size::INDENT)) } else { (left, width) };
+            for id in ids {
+                let height = px(size::ROW_Y * 2.0 + size::TITLE) + if self.message(id).is_empty() { 0 } else { px(size::MESSAGE) };
+                lines.push(Line { id, rect: Rect { x, y, width: w, height }, split });
+                y += height;
+            }
+            if split {
+                splits.push(Rect { x: left, y: top, width, height: y - top });
+                y += px(size::SPLIT_GAP);
+            }
+        }
+        (self.lines, self.splits, self.rule) = (lines, splits, rule);
+    }
+
+    /// The Terminal whose row is at a pixel of the window.
+    pub fn hit(&self, x: f64, y: f64) -> Option<u32> {
+        self.lines.iter().find(|line| line.rect.contains(x, y)).map(|line| line.id)
+    }
+
+    /// Whether a pixel of the window is the Sidebar's.
+    pub fn owns(&self, x: f64) -> bool {
+        x < SIDE * self.scale
+    }
+
+    /// What a Terminal is called: the title its program set, else the
+    /// program's name.
+    fn name(&self, id: u32) -> Cow<'_, str> {
+        match self.facts.get(&id) {
+            Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
+            Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),
+            _ => Cow::Owned(format!("Terminal {id}")),
+        }
+    }
+
+    /// What the Terminal's Agent reports, if it runs one.
+    fn agent(&self, id: u32) -> Option<&Facts> {
+        self.facts.get(&id).filter(|facts| !facts.status.is_empty())
+    }
+
+    /// What an Agent last said.
+    fn message(&self, id: u32) -> &str {
+        self.agent(id).map_or("", |facts| &facts.message)
+    }
+
+    /// An Agent's Status, as an index into the theme's colors.
+    fn status(&self, id: u32) -> Option<usize> {
+        let facts = self.agent(id)?;
+        ["idle", "working", "blocked", "done", "error"].iter().position(|&s| s == facts.status)
+    }
+
+    /// What the window draws for the Sidebar and the Main area's title.
+    pub fn marks(&self, theme: &Theme) -> Vec<Mark<'_>> {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let chrome = &theme.chrome;
+        let mut marks = Vec::new();
+        let height = self.size.1 as i32;
+        let rect = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
+        let opaque = |[r, g, b]: Rgb| [r, g, b, 255];
+        marks.push(rect(Rect { x: 0, y: 0, width: px(SIDE), height }, 0.0, opaque(chrome.window)));
+        let card = Rect { x: px(size::INSET), y: px(size::INSET), width: px(size::WIDTH), height: height - 2 * px(size::INSET) };
+        marks.push(rect(card, size::RADIUS, opaque(chrome.sidebar)));
+        if let Some(rule) = self.rule {
+            marks.push(rect(rule, 0.0, chrome.rule));
+        }
+        let focus = self.focus();
+        for split in &self.splits {
+            // The bracket that joins a Split's rows.
+            let rows: Vec<&Line> = self.lines.iter().filter(|line| line.split && split.contains(f64::from(line.rect.x), f64::from(line.rect.y))).collect();
+            if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+                let x = split.x + px(size::BRACKET);
+                let (top, bottom) = (first.rect.y + px(size::TICK), last.rect.y + px(size::TICK));
+                marks.push(rect(Rect { x, y: top, width: px(1.5), height: bottom - top + px(1.5) }, 0.0, chrome.bracket));
+                for row in &rows {
+                    marks.push(rect(Rect { x, y: row.rect.y + px(size::TICK), width: px(6.0), height: px(1.5) }, 0.0, chrome.bracket));
+                }
+            }
+        }
+        for line in &self.lines {
+            let unseen = self.sidebar.unseen.contains(&line.id);
+            let status = self.status(line.id);
+            let hue = status.map(|s| chrome.status[s]);
+            if focus == Some(line.id) {
+                marks.push(rect(line.rect, size::ROW_RADIUS, chrome.focus));
+            } else if unseen && let Some([r, g, b]) = hue {
+                marks.push(rect(line.rect, size::ROW_RADIUS, [r, g, b, 26]));
+            }
+            let (x, y) = (line.rect.x + px(size::ROW_X), line.rect.y + px(size::ROW_Y));
+            if let Some([r, g, b]) = hue {
+                let dot = Rect { x: x + px((size::MARK - size::DOT) / 2.0), y: y + px(4.0), width: px(size::DOT), height: px(size::DOT) };
+                if unseen {
+                    let halo = Rect { x: dot.x - px(3.0), y: dot.y - px(3.0), width: dot.width + px(6.0), height: dot.height + px(6.0) };
+                    marks.push(rect(halo, size::DOT / 2.0 + 3.0, [r, g, b, 61]));
+                }
+                marks.push(rect(dot, size::DOT / 2.0, [r, g, b, 255]));
+            }
+            let text_x = x + px(size::MARK + size::GAP);
+            let room = (line.rect.x + line.rect.width - px(size::ROW_X) - text_x).max(0) as u16;
+            marks.push(Mark::Label { text: self.name(line.id), style: Style::Title, x: text_x, y: y + px(size::TITLE_BASE), width: room, center: false, color: chrome.label });
+            let message = self.message(line.id);
+            if !message.is_empty() {
+                let color = if unseen { chrome.label } else { chrome.secondary };
+                marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: y + px(size::TITLE + size::MESSAGE_BASE), width: room, center: false, color });
+            }
+        }
+        // The Main area's title: what it shows.
+        let main_x = px(SIDE);
+        let main_width = (self.size.0 as i32 - main_x).max(0);
+        let names: Vec<Cow<'_, str>> = self.shown().into_iter().map(|id| self.name(id)).collect();
+        if !names.is_empty() {
+            let text = Cow::Owned(names.join(" \u{b7} "));
+            let room = (main_width - 2 * px(20.0)).max(0) as u16;
+            marks.push(Mark::Label { text, style: Style::Heading, x: main_x + px(20.0), y: px(size::TITLE_BAR / 2.0 + 4.5), width: room, center: true, color: chrome.label });
+        }
+        let hairline = px(1.0).max(1) / 2;
+        marks.push(rect(Rect { x: main_x, y: px(size::TITLE_BAR) - hairline.max(1), width: main_width, height: hairline.max(1) }, 0.0, chrome.rule));
+        marks.push(rect(Rect { x: main_x, y: 0, width: hairline.max(1), height }, 0.0, chrome.rule));
+        marks
+    }
+
+    /// Where each row is drawn, a line each: `row <id> <x> <y> <width>
+    /// <height>`, in pixels.
+    pub fn describe(&self) -> String {
+        self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)).collect()
+    }
+}

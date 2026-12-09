@@ -46,6 +46,21 @@ impl Font {
         })
     }
 
+    /// The system's font, SF Pro, of a weight from -1 to 1: 0 is regular,
+    /// 0.23 medium, 0.3 semibold.
+    pub fn system(size: f64, weight: f64) -> Result<Font, String> {
+        os()?;
+        let class = crate::objc::class(c"NSFont").ok_or("no NSFont")?;
+        autoreleasepool(|| {
+            // SAFETY: NSFont answers this class method.
+            let font = unsafe { cf::system_font(class, size, weight) };
+            // SAFETY: an autoreleased font, retained before the pool drains;
+            // an NSFont is a CTFont.
+            let font = unsafe { Cf::retain(font.cast_const().cast()) }.ok_or("no system font")?;
+            Ok(Font { font, size })
+        })
+    }
+
     /// A font by its PostScript or family name, if installed.
     pub fn named(name: &str, size: f64) -> Result<Option<Font>, String> {
         let os = os()?;
@@ -172,6 +187,9 @@ impl Font {
     }
 }
 
+/// kCTLineTruncationEnd: what does not fit is cut from the end.
+const TRUNCATE_END: u32 = 1;
+
 /// Text shaped by CoreText into one line: its glyphs, positioned, in a font
 /// and in the fonts the system falls back to for what that one lacks.
 #[derive(Debug)]
@@ -187,6 +205,20 @@ impl Line {
         // SAFETY: a live line; the leading is not asked for.
         let advance = unsafe { (os_unchecked().ct.CTLineGetTypographicBounds)(self.line.as_ptr(), &mut ascent, &mut descent, std::ptr::null_mut()) };
         (advance, ascent, descent)
+    }
+
+    /// The line cut off at its end to fit `width` points, an ellipsis in
+    /// place of what was cut; the line itself if it fits.
+    pub fn truncated(self, width: f64, font: &Font) -> Line {
+        if self.bounds().0 <= width {
+            return self;
+        }
+        let os = os_unchecked();
+        let Some(token) = font.line("\u{2026}") else { return self };
+        // SAFETY: two live lines; kCTLineTruncationEnd cuts at the end. A
+        // Create function's result is owned.
+        let line = unsafe { Cf::take((os.ct.CTLineCreateTruncatedLine)(self.line.as_ptr(), width, TRUNCATE_END, token.line.as_ptr())) };
+        line.map_or(self, |line| Line { line })
     }
 
     /// Whether any of its glyphs is drawn in color, as emoji are.
@@ -218,6 +250,25 @@ impl Line {
         match data {
             Some(data) => Bitmap { width, height, left, top, color, data },
             None => Bitmap { color, ..Bitmap::default() },
+        }
+    }
+}
+
+impl Line {
+    /// Draws it as `draw` does, into a color bitmap, its text in `rgb`: for
+    /// a line with color glyphs, which a single color cannot draw.
+    pub fn draw_colored(&self, width: usize, height: usize, scale: f64, pen: (f64, f64), rgb: [f64; 3]) -> Bitmap {
+        let os = os_unchecked();
+        // SAFETY: a live context and line.
+        let data = canvas(width, height, scale, true, |c| unsafe {
+            (os.cg.CGContextSetRGBFillColor)(c, rgb[0], rgb[1], rgb[2], 1.0);
+            (os.cg.CGContextSetTextPosition)(c, pen.0 / scale, pen.1 / scale);
+            (os.ct.CTLineDraw)(self.line.as_ptr(), c);
+        });
+        let (left, top) = ((-pen.0).round() as i32, (height as f64 - pen.1).round() as i32);
+        match data {
+            Some(data) => Bitmap { width, height, left, top, color: true, data },
+            None => Bitmap { color: true, ..Bitmap::default() },
         }
     }
 }

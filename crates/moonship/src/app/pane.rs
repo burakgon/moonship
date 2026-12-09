@@ -29,6 +29,8 @@ pub struct Live {
     pub changed: bool,
     /// The Terminal is gone.
     pub done: bool,
+    /// The window no longer shows it: its thread stops.
+    detached: bool,
     /// The number the screen's first row had when the Core sent it: the
     /// history counts rows from there.
     first: u64,
@@ -119,8 +121,12 @@ pub struct Pane {
     pub id: u32,
     pub live: Shared,
     requests: mpsc::Sender<Ask>,
-    /// Where it is drawn, in pixels from the window's top left.
+    /// Where it is drawn, in pixels from the window's top left, and the
+    /// room it has there.
     pub at: (usize, usize),
+    pub room: (usize, usize),
+    /// The stream its thread reads, to stop it when it is no longer shown.
+    stream: Option<UnixStream>,
     /// A cell's size in pixels, and pixels to a point.
     cell: (usize, usize),
     scale: f64,
@@ -149,7 +155,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, first: 0, viewport: None };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, detached: false, first: 0, viewport: None };
     Ok((stream, Arc::new(Mutex::new(live))))
 }
 
@@ -163,6 +169,9 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
         let n = match stream.read(&mut buf) {
             Ok(n @ 1..) => n,
             _ => {
+                if lock(live).detached {
+                    return;
+                }
                 inbox.clear();
                 let attached = cli::reconnect().and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
                 match attached {
@@ -229,6 +238,8 @@ impl Pane {
             live,
             requests,
             at: (0, 0),
+            room: (0, 0),
+            stream: None,
             cell,
             scale,
             synchronized: None,
@@ -238,6 +249,13 @@ impl Pane {
             back: None,
             wanted: None,
         }
+    }
+
+    /// Shows the Terminal whose changes come on `stream`, read by a thread
+    /// of its own, until the Pane is dropped.
+    pub fn reading(mut self, stream: &UnixStream) -> Pane {
+        self.stream = stream.try_clone().ok();
+        self
     }
 
     /// Takes in what its threads brought, showing history that came; then
@@ -310,7 +328,7 @@ impl Pane {
     /// Sizes the screen to `width` by `height` pixels, with cells of a new
     /// size: asks the Core to resize the Terminal if that changes it.
     pub fn fit(&mut self, width: usize, height: usize, cell: (usize, usize), scale: f64) {
-        (self.cell, self.scale) = (cell, scale);
+        (self.cell, self.scale, self.room) = (cell, scale, (width, height));
         let (cols, rows) = ((width / cell.0).max(1) as u16, (height / cell.1).max(1) as u16);
         if (cols, rows) != lock(&self.live).screen.size() {
             let _ = self.requests.send((Request::Resize { id: self.id, cols, rows }, None));
@@ -458,6 +476,16 @@ impl Pane {
     pub fn send(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
             let _ = self.requests.send((Request::Write { id: self.id, bytes }, None));
+        }
+    }
+}
+
+impl Drop for Pane {
+    /// Stops the thread that reads its changes: it is shown no more.
+    fn drop(&mut self) {
+        if let Some(stream) = &self.stream {
+            lock(&self.live).detached = true;
+            let _ = stream.shutdown(std::net::Shutdown::Both);
         }
     }
 }

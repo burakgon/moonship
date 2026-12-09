@@ -190,6 +190,29 @@ say the word and it changes.
   design: light, dark (#1c1c1e) and OLED (#000000).
 - **`moonship render <id> <file.png>`** draws a Terminal as the App shows
   it, for tests, bug reports and screenshots.
+- **The App is `moonship app`**: the Sidebar, and the Main area beside it
+  showing the Terminal last looked at; `moonship app <id>` stays, as a
+  window onto one Terminal. Opening the App starts Moonship if it is not
+  running. The window is 1100 by 700 points at first, and draws under its
+  title bar, which shows only its buttons, as macOS's own apps do.
+- **The Sidebar is drawn by the App's renderer**, in Metal, like the
+  Terminals: no AppKit table, so it costs no views and draws in the same
+  frame. Its text is SF Pro, cut off with an ellipsis at its end; a title
+  with emoji is drawn in color. Its sizes are the Quiet prototype's.
+- **What a row is called**: the title its program set, else the name of the
+  program it runs, else `Terminal N`. An Agent is a program that reports a
+  Status: its row has the Status's dot and its message, tinted while
+  unseen.
+- **The Main area follows the Core's focus**: whoever moves it (a click, or
+  `moonship focus` from a script or an Agent), the App shows it. A click
+  shows the row at once and tells the Core, which keeps it; before anything
+  is looked at, the first row is shown.
+- **Only Terminals on screen are attached**: a Terminal whose row is not
+  shown sends the App nothing, and its thread ends when it leaves the
+  screen; showing it again attaches anew, and the Core sends its screen.
+- **The App's tests ask it where it draws things** (`describe`, in pixels)
+  and drive it with real mouse events there; the Core is the oracle for
+  what a click did, and pixels for what it drew.
 
 ## Keys
 

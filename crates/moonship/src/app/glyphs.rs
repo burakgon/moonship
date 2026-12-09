@@ -95,6 +95,33 @@ impl Atlas {
     }
 }
 
+/// The App's own text, around its Terminals: in the system's font.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Style {
+    /// A row's title.
+    Title,
+    /// What an Agent says, under its title.
+    Message,
+    /// The Main area's title.
+    Heading,
+}
+
+impl Style {
+    const ALL: [Style; 3] = [Style::Title, Style::Message, Style::Heading];
+
+    /// Its size in points, and its weight.
+    fn font(self) -> (f64, f64) {
+        match self {
+            Style::Title => (13.0, 0.23),
+            Style::Message => (12.0, 0.0),
+            Style::Heading => (13.0, 0.3),
+        }
+    }
+}
+
+/// A label's text, style, room in pixels and color.
+type LabelKey = (Box<str>, Style, u16, [u8; 3]);
+
 /// No room in the atlases for a glyph this frame: they are full and were
 /// emptied once already.
 #[derive(Debug)]
@@ -122,6 +149,9 @@ pub struct Glyphs {
     cache: HashMap<(char, u8), Option<Glyph>>,
     /// Clusters of more than one code point, in each face.
     clusters: [HashMap<Box<str>, Option<Glyph>>; 4],
+    /// The App's fonts, made when first used, and its labels.
+    ui: [Option<Font>; Style::ALL.len()],
+    labels: HashMap<LabelKey, Option<Glyph>>,
     /// Counts the times the atlases were emptied, each time taking every
     /// glyph handed out before with them.
     pub emptied: u64,
@@ -159,6 +189,8 @@ impl Glyphs {
             color: Atlas::new(256, 2048, 4),
             cache: HashMap::new(),
             clusters: Default::default(),
+            ui: Default::default(),
+            labels: HashMap::new(),
             emptied: 0,
             emptied_this_frame: false,
         }
@@ -193,6 +225,41 @@ impl Glyphs {
         }
         let glyph = self.shape(text, cols, cols, face).ok()?;
         self.clusters[face].insert(text.into(), glyph);
+        glyph
+    }
+
+    /// Text in one of the App's styles, cut off with an ellipsis to fit
+    /// `room` pixels, drawn in `color`; to be placed with its baseline's
+    /// start at the point it is drawn at. None for text without ink.
+    pub fn label(&mut self, text: &str, style: Style, room: usize, color: [u8; 3]) -> Option<Glyph> {
+        let key: LabelKey = (text.into(), style, room.min(usize::from(u16::MAX)) as u16, color);
+        if let Some(&glyph) = self.labels.get(&key) {
+            return glyph;
+        }
+        let index = Style::ALL.iter().position(|&s| s == style)?;
+        if self.ui[index].is_none() {
+            let (size, weight) = style.font();
+            self.ui[index] = Some(Font::system(size, weight).ok()?);
+        }
+        let font = self.ui[index].clone()?;
+        let scale = self.scale;
+        let line = font.line(text)?.truncated(room as f64 / scale, &font);
+        let (advance, ascent, descent) = line.bounds();
+        // A pixel more each side, for what antialiasing draws beyond.
+        let (width, height) = ((advance * scale).ceil() as usize + 2, ((ascent + descent) * scale).ceil() as usize + 2);
+        let pen = (1.0, (descent * scale).round() + 1.0);
+        let bitmap = if line.has_color_glyphs() {
+            line.draw_colored(width, height, scale, pen, color.map(|c| f64::from(c) / 255.0))
+        } else {
+            line.draw(width, height, scale, pen, false)
+        };
+        if bitmap.data.iter().all(|&byte| byte == 0) {
+            self.labels.insert(key, None);
+            return None;
+        }
+        // A label there was no room for is asked for again next frame.
+        let glyph = self.store(&bitmap, bitmap.left, -bitmap.top).ok()?;
+        self.labels.insert(key, glyph);
         glyph
     }
 
@@ -252,6 +319,7 @@ impl Glyphs {
                 self.color.empty();
                 self.cache.clear();
                 self.clusters.iter_mut().for_each(HashMap::clear);
+                self.labels.clear();
                 (self.emptied, self.emptied_this_frame) = (self.emptied + 1, true);
                 let atlas = if bitmap.color { &mut self.color } else { &mut self.mono };
                 atlas.place(bitmap.width, bitmap.height).ok_or(NoRoom)?

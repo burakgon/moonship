@@ -95,6 +95,11 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
      0.12 to 0.24 ms at the 99th percentile).
    - From a key to the frame that shows its echo: 0.36 ms (median), 0.73 ms
      at the 99th percentile; a display adds up to one refresh to it.
+7. The App itself. Done: the Sidebar, followed from the Core and drawn by
+   the renderer in the Quiet design (rounded rows, the Status's dot and an
+   Agent's message, the unseen tint, the Pins' rule, a Split's bracket);
+   a click on a row shows its Terminal in the Main area. Next: Splits in
+   the Main area, drag and drop, the Attention strip, Alerts, themes.
 
 ## Next
 

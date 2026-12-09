@@ -186,6 +186,62 @@ impl AppWindow {
     }
 }
 
+/// What the App says it draws, each thing's place in pixels of the window:
+/// lines of `describe` such as `row 3 16 92 532 64`.
+struct Described(Vec<(String, String, [usize; 4])>);
+
+impl Described {
+    fn find(&self, kind: &str, id: &str) -> Option<[usize; 4]> {
+        self.0.iter().find(|(k, i, _)| k == kind && i == id).map(|&(_, _, rect)| rect)
+    }
+
+    fn center(&self, kind: &str, id: &str) -> (usize, usize) {
+        let [x, y, w, h] = self.find(kind, id).unwrap_or_else(|| panic!("no {kind} {id} in {:?}", self.0));
+        (x + w / 2, y + h / 2)
+    }
+}
+
+impl AppWindow {
+    /// The App itself: the Sidebar and the Main area.
+    fn open_app(ms: &Moonship) -> AppWindow {
+        let mut child = ms.command(&["app", "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+        AppWindow { child, replies }
+    }
+
+    fn describe(&mut self) -> Described {
+        let reply = self.ask("describe");
+        let text = reply.strip_prefix("ok").unwrap_or_else(|| panic!("describe: {reply}")).trim_start().replace("\\n", "\n");
+        Described(
+            text.lines()
+                .filter(|line| !line.is_empty())
+                .map(|line| {
+                    let words: Vec<&str> = line.split(' ').collect();
+                    let rect = [2, 3, 4, 5].map(|i| words[i].parse().unwrap());
+                    (words[0].to_owned(), words[1].to_owned(), rect)
+                })
+                .collect(),
+        )
+    }
+
+    /// What the App describes once it describes what `wanted` waits for.
+    fn describe_until(&mut self, wanted: impl Fn(&Described) -> bool) -> Described {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let described = self.describe();
+            if wanted(&described) {
+                return described;
+            }
+            assert!(Instant::now() < deadline, "the App never described it: {:?}", described.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn click_at(&mut self, (x, y): (usize, usize)) {
+        assert_eq!(self.ask(&format!("click {x} {y}")), "ok");
+    }
+}
+
 impl Drop for AppWindow {
     fn drop(&mut self) {
         drop(self.child.stdin.take());
@@ -2870,4 +2926,70 @@ fn a_divider_moves_to_where_it_is_put_and_shares_stay_whole() {
     assert_eq!(ms.ok(&["layout"]), format!("split row({a}:5,column({b}:1,row({c}:2,{d}:3,{e}:3):999999):3)\n"));
     ms.ok(&["divide", &e, "left", "50"]);
     assert_eq!(ms.ok(&["layout"]), format!("split row({a}:5,column({b}:1,row({c}:1,{d}:1,{e}:2):999999):3)\n"));
+}
+
+#[test]
+fn the_app_shows_the_terminal_whose_sidebar_row_is_clicked() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sh", "-c", "printf '\\033[?25lalpha'; read x"]);
+    let b = ms.open(&["sh", "-c", "printf '\\033[?25l\\033[38;2;250;160;20mbravo'; read x"]);
+    ms.wait_for_screen(&a, |rows| rows[0] == "alpha");
+    ms.wait_for_screen(&b, |rows| rows[0] == "bravo");
+    // A cell's size, before the App gives the Terminals a size of its own.
+    let (cw, ch) = Picture::render(&ms, &b, 80, 24).cell;
+    let mut app = AppWindow::open_app(&ms);
+    // Before anything is looked at, the Main area shows the first row.
+    app.describe_until(|d| d.find("pane", &a).is_some());
+    let row = app.describe().center("row", &b);
+    app.click_at(row);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("focus {b}\n")) {
+        assert!(Instant::now() < deadline, "the click never reached the Core");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let [x, y, width, height] = app.describe_until(|d| d.find("pane", &b).is_some()).find("pane", &b).unwrap();
+    // The Terminal takes the Main area's size, and shows there as render
+    // draws it.
+    let (cols, rows) = (width / cw, height / ch);
+    ms.wait_for_screen(&b, |screen| screen.len() == rows && screen[0].len() <= cols);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let rendered = Picture::render(&ms, &b, cols, rows);
+        let (frame_width, _, pixels) = app.frame(&ms);
+        let region = (0..rows * ch).all(|r| {
+            let at = ((y + r) * frame_width + x) * 4;
+            pixels[at..at + cols * cw * 4] == rendered.rgba[r * cols * cw * 4..][..cols * cw * 4]
+        });
+        if region {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the Main area never showed the Terminal as render draws it");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_sidebar_shows_each_agents_status_in_its_color_and_what_it_says() {
+    let ms = Moonship::new();
+    // An Agent that is done, and says so; and a shell, which is no Agent.
+    let agent = ms.open(&["sh", "-c", r"printf '\033]7501;state=done:app=test-agent:msg=QWxsIGRvbmU\033\\'; exec cat"]);
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["status"]).contains("done") {
+        assert!(Instant::now() < deadline, "the Agent never reported");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut app = AppWindow::open_app(&ms);
+    // What it says takes a line of its own under its title.
+    let described = app.describe_until(|d| matches!((d.find("row", &agent), d.find("row", &shell)), (Some(a), Some(s)) if a[3] > s[3]));
+    let (width, _, pixels) = app.frame(&ms);
+    let colors_in = |[x, y, w, h]: [usize; 4]| -> Vec<[u8; 3]> {
+        (y..y + h).flat_map(|row| (x..x + w).map(move |col| (row, col))).map(|(row, col)| <[u8; 3]>::try_from(&pixels[(row * width + col) * 4..][..3]).unwrap()).collect()
+    };
+    // The dark theme's colors for each Status.
+    let statuses = [[0x8e, 0x8e, 0x93], [0x0a, 0x84, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]];
+    let done = statuses[3];
+    assert!(colors_in(described.find("row", &agent).unwrap()).contains(&done), "the Agent's row shows done's color");
+    let shell_colors = colors_in(described.find("row", &shell).unwrap());
+    assert!(statuses.iter().all(|status| !shell_colors.contains(status)), "a shell's row shows no Status");
 }

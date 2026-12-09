@@ -1,6 +1,8 @@
-//! The App's window onto a Terminal: its screen kept in step with the Core
-//! by a thread of its own, drawn when it changes at the display's pace,
-//! and what is typed sent to its program.
+//! The App's window: the Sidebar, and beside it the Main area showing the
+//! Terminal whose row is focused; or a window onto one Terminal alone.
+//! Each Terminal shown has its screen kept in step with the Core by a
+//! thread of its own, drawn when it changes at the display's pace, and what
+//! is typed is sent to its program.
 //!
 //! With `--control`, the App never shows its window and can never become
 //! active, so it never takes focus: it obeys lines on standard input
@@ -21,6 +23,7 @@ use super::glyphs::Glyphs;
 use super::keys::Keyboard;
 use super::pane::{self, Ask, Pane, lock};
 use super::renderer::Renderer;
+use super::sidebar::{self, Bar};
 use super::theme::Theme;
 use super::{FONT_SIZE, SCALE};
 use crate::cli;
@@ -29,22 +32,73 @@ use crate::wire::{self, Request};
 /// Control lines not yet obeyed.
 type Controls = Arc<Mutex<VecDeque<String>>>;
 
+/// The window's size when it first opens, in points.
+const APP_SIZE: (f64, f64) = (1100.0, 700.0);
+
+/// The App: the Sidebar and the Main area, until the window is closed.
+pub fn run_app(control: bool) -> Result<(), String> {
+    // Opening the App starts Moonship, if it is not running.
+    let writer = cli::connect().map_err(|e| e.to_string())?;
+    let told = sidebar::Shared::default();
+    let (window, app, waker, controls) = open(control, APP_SIZE, true, writer, Some(Bar::new(told.clone())), |_, _, _| Vec::new())?;
+    let follower = waker.clone();
+    std::thread::spawn(move || sidebar::follow(&told, &follower));
+    if control {
+        std::thread::spawn(move || read_controls(&controls, &waker));
+    } else {
+        window.show();
+    }
+    app.run();
+    drop(window);
+    Ok(())
+}
+
 /// Shows Terminal `id` in a window until it is closed, or the Terminal is
 /// gone.
 pub fn run(id: u32, control: bool) -> Result<(), String> {
     let (stream, live) = pane::attach(id)?;
     let (cols, rows) = lock(&live).screen.size();
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    let cell = Glyphs::new(Font::monospaced(FONT_SIZE)?, SCALE).cell;
+    let size = (f64::from(cols) * cell.0 as f64 / SCALE, f64::from(rows) * cell.1 as f64 / SCALE);
+    let reading = live.clone();
+    let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale).reading(&stream)];
+    let (window, app, waker, controls) = open(control, size, false, writer, None, panes)?;
+    let reader = waker.clone();
+    std::thread::spawn(move || pane::read(stream, id, &reading, &reader));
+    if control {
+        std::thread::spawn(move || read_controls(&controls, &waker));
+    } else {
+        window.show();
+    }
+    app.run();
+    drop(window);
+    Ok(())
+}
+
+/// Opens the window, `size` points, and starts the thread that asks the
+/// Core what it is asked to on `writer`; the window does not show yet.
+fn open(
+    control: bool,
+    size: (f64, f64),
+    seamless: bool,
+    writer: UnixStream,
+    bar: Option<Bar>,
+    panes: impl FnOnce(mpsc::Sender<Ask>, (usize, usize), f64) -> Vec<Pane>,
+) -> Result<(Window, App, Waker, Controls), String> {
     let app = App::new(if control { Policy::Prohibited } else { Policy::Regular })?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
     let glyphs = Glyphs::new(Font::monospaced(FONT_SIZE)?, SCALE);
-    let size = (f64::from(cols) * glyphs.cell.0 as f64 / SCALE, f64::from(rows) * glyphs.cell.1 as f64 / SCALE);
     let (requests, queue) = mpsc::channel();
     let controls = Controls::default();
     let viewer = Viewer {
-        panes: vec![Pane::new(id, live.clone(), requests, glyphs.cell, glyphs.scale)],
+        panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         focused: 0,
+        bar,
+        requests,
+        size: (0, 0),
+        pressed: None,
         renderer,
         glyphs,
         theme: Theme::named("dark").ok_or("no dark theme")?,
@@ -57,24 +111,15 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         keyboard: Keyboard::default(),
         stats: Stats::default(),
     };
-    let window = Window::new("Moonship", size, &device, control, Box::new(viewer))?;
+    let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
     if control {
         // Tests must never touch the user's clipboard.
         window.view().use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}", std::process::id()))?;
     }
     let waker = window.view().waker();
-    let reader = waker.clone();
-    std::thread::spawn(move || pane::read(stream, id, &live, &reader));
     let replies = waker.clone();
     std::thread::spawn(move || write(writer, &queue, &replies));
-    if control {
-        std::thread::spawn(move || read_controls(&controls, &waker));
-    } else {
-        window.show();
-    }
-    app.run();
-    drop(window);
-    Ok(())
+    Ok((window, app, waker, controls))
 }
 
 /// Sends requests to the Core in order, each after the last is answered,
@@ -124,10 +169,25 @@ fn read_controls(controls: &Controls, waker: &Waker) {
     waker.wake();
 }
 
+/// What a press of the mouse went to: its drags and its release go there
+/// too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pressed {
+    Row,
+    Pane(usize),
+}
+
 struct Viewer {
+    /// The Terminals shown, in the order they are drawn.
     panes: Vec<Pane>,
     /// The Pane keys go to.
     focused: usize,
+    /// The Sidebar, in the App; none in a window onto one Terminal.
+    bar: Option<Bar>,
+    requests: mpsc::Sender<Ask>,
+    /// The window's size, in pixels.
+    size: (usize, usize),
+    pressed: Option<Pressed>,
     renderer: Renderer,
     glyphs: Glyphs,
     theme: Theme,
@@ -185,12 +245,38 @@ impl Handler for Viewer {
             }
             Event::Close => self.quit(view),
             Event::Mouse(mouse) => {
-                if let Some(pane) = self.panes.get_mut(self.focused) {
-                    pane.mouse(view, mouse);
+                let target = match mouse.kind {
+                    MouseKind::Down => {
+                        self.pressed = self.target(mouse.x, mouse.y);
+                        self.pressed
+                    }
+                    MouseKind::Dragged | MouseKind::Up => self.pressed,
+                    MouseKind::Moved => self.target(mouse.x, mouse.y),
+                };
+                if mouse.kind == MouseKind::Up {
+                    self.pressed = None;
+                }
+                match target {
+                    Some(Pressed::Row) => {
+                        let row = self.bar.as_ref().and_then(|bar| bar.hit(mouse.x, mouse.y));
+                        if mouse.kind == MouseKind::Down
+                            && let Some(id) = row
+                        {
+                            self.look_at(view, id);
+                        }
+                    }
+                    Some(Pressed::Pane(i)) => {
+                        if let Some(pane) = self.panes.get_mut(i) {
+                            pane.mouse(view, mouse);
+                        }
+                    }
+                    None => {}
                 }
             }
             Event::Scroll(scroll) => {
-                if let Some(pane) = self.panes.get_mut(self.focused) {
+                if let Some(Pressed::Pane(i)) = self.target(scroll.x, scroll.y)
+                    && let Some(pane) = self.panes.get_mut(i)
+                {
                     pane.scroll(view, scroll);
                 }
             }
@@ -227,6 +313,9 @@ impl Viewer {
         for line in controls {
             self.obey(view, &line);
         }
+        if self.bar.as_mut().is_some_and(Bar::take) {
+            self.show(view);
+        }
         let mut gone = false;
         for pane in &mut self.panes {
             let (changed, done) = pane.woken(view);
@@ -235,9 +324,88 @@ impl Viewer {
             }
             gone |= done;
         }
-        if gone && !self.control {
+        // A window onto one Terminal closes with it; the App shows another.
+        if gone && !self.control && self.bar.is_none() {
             self.app.terminate();
         }
+    }
+
+    /// What a pixel of the window is: a row of the Sidebar, or a Pane.
+    fn target(&self, x: f64, y: f64) -> Option<Pressed> {
+        match &self.bar {
+            None => Some(Pressed::Pane(self.focused)),
+            Some(bar) if bar.owns(x) => Some(Pressed::Row),
+            Some(_) => self
+                .panes
+                .iter()
+                .position(|pane| {
+                    let (left, top) = (pane.at.0 as f64, pane.at.1 as f64);
+                    x >= left && y >= top && x < left + pane.room.0 as f64 && y < top + pane.room.1 as f64
+                })
+                .map(Pressed::Pane),
+        }
+    }
+
+    /// Shows a Terminal's row, its keys going to it; the Core keeps where
+    /// the user looked.
+    fn look_at(&mut self, view: View, id: u32) {
+        let Some(bar) = &mut self.bar else { return };
+        bar.look_at(id);
+        let _ = self.requests.send((Request::Focus { id }, None));
+        self.show(view);
+    }
+
+    /// Shows the Terminals the Sidebar's focused row holds: attaching to
+    /// those not shown yet, letting go of those no longer shown.
+    fn show(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let wanted = bar.shown();
+        self.panes.retain(|pane| wanted.contains(&pane.id));
+        for &id in &wanted {
+            if self.panes.iter().any(|pane| pane.id == id) {
+                continue;
+            }
+            match pane::attach(id) {
+                Ok((stream, live)) => {
+                    let pane = Pane::new(id, live.clone(), self.requests.clone(), self.glyphs.cell, self.glyphs.scale).reading(&stream);
+                    let waker = view.waker();
+                    std::thread::spawn(move || pane::read(stream, id, &live, &waker));
+                    self.panes.push(pane);
+                }
+                Err(reason) => eprintln!("moonship: cannot show terminal {id}: {reason}"),
+            }
+        }
+        self.panes.sort_by_key(|pane| wanted.iter().position(|&id| id == pane.id));
+        self.focused = bar.focus().and_then(|id| self.panes.iter().position(|pane| pane.id == id)).unwrap_or(0);
+        self.place();
+        view.request_frame();
+    }
+
+    /// Puts each Pane where it goes, fitting its Terminal to it.
+    fn place(&mut self) {
+        let (width, height) = self.size;
+        let (cell, scale) = (self.glyphs.cell, self.glyphs.scale);
+        let Some(bar) = &mut self.bar else {
+            for pane in &mut self.panes {
+                pane.at = (0, 0);
+                pane.fit(width, height, cell, scale);
+            }
+            return;
+        };
+        bar.lay_out(self.size, scale);
+        let area = bar.main_area();
+        for pane in &mut self.panes {
+            pane.at = (area.x as usize, area.y as usize);
+            pane.fit(area.width as usize, area.height as usize, cell, scale);
+        }
+    }
+
+    /// Where the App draws each thing, a line each: the Sidebar's rows,
+    /// then the Panes, as `pane <id> <x> <y> <width> <height>`, in pixels.
+    fn describe(&self) -> String {
+        let rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
+        let panes: String = self.panes.iter().map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)).collect();
+        rows + &panes
     }
 
     fn draw(&mut self, view: View) {
@@ -271,14 +439,15 @@ impl Viewer {
             let (cw, ch) = self.glyphs.cell;
             view.set_text_cursor(pane.at.0 + cursor.col * cw, pane.at.1 + cursor.row * ch, cw, ch);
         }
-        let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &views) {
+        let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
+        let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views) {
             Ok(frame) => frame,
             Err(reason) => {
                 eprintln!("moonship: cannot draw: {reason}");
                 return;
             }
         };
-        drop(views);
+        drop((views, marks));
         for mut live in lives {
             live.changed = false;
         }
@@ -311,9 +480,8 @@ impl Viewer {
         {
             self.glyphs = Glyphs::new(font, scale);
         }
-        for pane in &mut self.panes {
-            pane.fit(width, height, self.glyphs.cell, self.glyphs.scale);
-        }
+        self.size = (width, height);
+        self.place();
         view.request_frame();
     }
 
@@ -380,6 +548,7 @@ impl Viewer {
                 view.pretend_layout(layout);
                 reply(Ok(()));
             }
+            ["describe"] => reply_text(&self.describe()),
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }

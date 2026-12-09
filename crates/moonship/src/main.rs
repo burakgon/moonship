@@ -46,6 +46,8 @@ fn main() -> ExitCode {
         ["unpin", id] => pin(id, false),
         ["render", id, path] => render(id, path, "dark"),
         ["render", id, path, "--theme", theme] => render(id, path, theme),
+        ["app"] => app::window::run_app(false),
+        ["app", "--control"] => app::window::run_app(true),
         ["app", id] => app_window(id, false),
         ["app", id, "--control"] => app_window(id, true),
         ["attach", id] => match id.parse() {
@@ -105,6 +107,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          with --helpers, the Terminals it opened too
        moonship attach <id>              show the Terminal here and type into it;
                                          Ctrl-\\ detaches
+       moonship app [<id>]               open the App: the Sidebar, and the Terminal
+                                         looked at beside it; with an id, a window
+                                         onto that Terminal alone
        moonship render <id> <file.png> [--theme light|dark|oled]
                                          draw the Terminal's screen into a PNG,
                                          as the App shows it
