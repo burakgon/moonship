@@ -6,6 +6,8 @@ use std::collections::HashMap;
 
 use macos::font::{Bitmap, Font};
 
+use super::sprites::sprite;
+
 /// Where a glyph lies in its atlas, and where it is drawn, in pixels from
 /// its cell's top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +109,8 @@ pub struct Glyphs {
     pub underline: (usize, usize),
     /// A strikethrough's top and thickness.
     pub strike: (usize, usize),
+    /// A light box drawing line's thickness, in pixels.
+    light: usize,
     pub mono: Atlas,
     pub color: Atlas,
     cache: HashMap<(char, u8), Option<Glyph>>,
@@ -142,6 +146,7 @@ impl Glyphs {
             baseline,
             underline,
             strike: (strike_top, thick.min(height)),
+            light: ((thickness * scale).ceil() as usize).max(1),
             // At most 16 MiB each: as many glyphs as an emoji a cell on a
             // 6K display, and a bound on what a program's output can take.
             mono: Atlas::new(512, 4096, 1),
@@ -182,7 +187,7 @@ impl Glyphs {
 
     fn make(&mut self, c: char, cols: usize, face: usize) -> Option<Glyph> {
         let (width, height) = self.cell;
-        if let Some(coverage) = sprite(c, width, height) {
+        if let Some(coverage) = sprite(c, width, height, self.light) {
             return self.store(&Bitmap { width, height, left: 0, top: 0, color: false, data: coverage }, 0, 0);
         }
         let font = &self.faces[face];
@@ -258,45 +263,4 @@ impl Glyphs {
 /// How much something `need` long must shrink to fit in `room`.
 fn fit(room: f64, need: f64) -> f64 {
     if need > room { room / need } else { 1.0 }
-}
-
-/// The coverage of a character Moonship draws itself so that it fills its
-/// cell exactly and joins its neighbors without a seam: the block
-/// elements, U+2580 to U+259F.
-fn sprite(c: char, width: usize, height: usize) -> Option<Vec<u8>> {
-    let mut coverage = vec![0u8; width * height];
-    let mut fill = |x0: usize, y0: usize, x1: usize, y1: usize, value: u8| {
-        for y in y0..y1.min(height) {
-            for x in x0..x1.min(width) {
-                coverage[y * width + x] = value;
-            }
-        }
-    };
-    let eighths = |n: u32, of: usize| (of as f64 * f64::from(n) / 8.0).round() as usize;
-    let (half_w, half_h) = (width / 2, height / 2);
-    let code = u32::from(c);
-    match code {
-        0x2580 => fill(0, 0, width, half_h, 255),
-        0x2581..=0x2587 => fill(0, height - eighths(code - 0x2580, height), width, height, 255),
-        0x2588 => fill(0, 0, width, height, 255),
-        0x2589..=0x258f => fill(0, 0, eighths(0x2590 - code, width), height, 255),
-        0x2590 => fill(half_w, 0, width, height, 255),
-        0x2591 => fill(0, 0, width, height, 64),
-        0x2592 => fill(0, 0, width, height, 128),
-        0x2593 => fill(0, 0, width, height, 191),
-        0x2594 => fill(0, 0, width, eighths(1, height), 255),
-        0x2595 => fill(width - eighths(1, width), 0, width, height, 255),
-        0x2596..=0x259f => {
-            // Upper left, upper right, lower left, lower right.
-            let quadrants = [0b0010, 0b0001, 0b1000, 0b1011, 0b1001, 0b1110, 0b1101, 0b0100, 0b0110, 0b0111][(code - 0x2596) as usize];
-            let corners = [(0, 0, half_w, half_h), (half_w, 0, width, half_h), (0, half_h, half_w, height), (half_w, half_h, width, height)];
-            for (bit, &(x0, y0, x1, y1)) in corners.iter().enumerate() {
-                if quadrants & (0b1000 >> bit) != 0 {
-                    fill(x0, y0, x1, y1, 255);
-                }
-            }
-        }
-        _ => return None,
-    }
-    Some(coverage)
 }

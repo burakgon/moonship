@@ -95,9 +95,16 @@ say the word and it changes.
   are checked against the encoding the runtime keeps for it. Metal's
   descriptor classes keep their methods on private subclasses: those are
   checked on the class of a real instance.
-- **Block elements (U+2580 to U+259F) are drawn by Moonship**, not taken
-  from the font, so they fill their cells exactly and join without seams.
-  Box drawing will follow.
+- **Box drawing and block elements (U+2500 to U+259F) are drawn by
+  Moonship**, not taken from the font, so they fill their cells exactly and
+  meet the next cell's lines without a seam. What each draws comes from the
+  name Unicode gives it, through a generated table. A light line is as thick
+  as the font's underline, rounded up (2 pixels at 13 points on a Retina
+  display); a heavy one twice that; a double one is two light lines around
+  a light gap. Rounded corners end in a straight pixel at each edge, so
+  they meet straight lines exactly. Dashed lines leave half a gap at each
+  end, so dashes keep one rhythm across cells. Claude Code's and Codex's
+  frames are made of these.
 - **A cluster, and anything the font lacks, is shaped by CoreText as one
   line**, in the font and the fonts macOS falls back to. A heart without
   U+FE0F is text, as Unicode presents it; with U+FE0F it is an emoji.

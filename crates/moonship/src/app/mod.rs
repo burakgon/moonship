@@ -1,7 +1,9 @@
 //! The App: Moonship's window onto its Terminals, drawn with Metal.
 
+mod boxes;
 pub mod glyphs;
 pub mod renderer;
+mod sprites;
 pub mod theme;
 
 use std::path::Path;

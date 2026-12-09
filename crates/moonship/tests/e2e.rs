@@ -1097,3 +1097,137 @@ fn render_keeps_its_glyphs_in_bounded_memory_whatever_a_program_prints() {
         assert!(here == there || (blank && n < 5999), "cluster {n} is drawn as itself{}", if n == 5999 { "" } else { " or not at all" });
     }
 }
+
+/// The weight a box drawing character's name gives each of its arms, left,
+/// right, up and down: 0 none, 1 light or single, 2 heavy, 3 double. None
+/// for a dashed line or a diagonal, whose edges are not a line's.
+fn arms(name: &str) -> Option<[usize; 4]> {
+    let phrase = name.strip_prefix("BOX DRAWINGS ")?.replace("ARC ", "");
+    if phrase.contains("DASH") || phrase.contains("DIAGONAL") {
+        return None;
+    }
+    let mut arms = [0; 4];
+    let mut weight = 0;
+    // Each group has a weight, before or after its directions, or takes the
+    // weight of the group before it.
+    for group in phrase.split(" AND ") {
+        let words: Vec<&str> = group.split(' ').collect();
+        if let Some(named) = words.iter().find_map(|word| match *word {
+            "LIGHT" | "SINGLE" => Some(1),
+            "HEAVY" => Some(2),
+            "DOUBLE" => Some(3),
+            _ => None,
+        }) {
+            weight = named;
+        }
+        for word in words {
+            let sides: &[usize] = match word {
+                "LEFT" => &[0],
+                "RIGHT" => &[1],
+                "UP" => &[2],
+                "DOWN" => &[3],
+                "HORIZONTAL" => &[0, 1],
+                "VERTICAL" => &[2, 3],
+                _ => &[],
+            };
+            for &side in sides {
+                arms[side] = weight;
+            }
+        }
+    }
+    Some(arms)
+}
+
+#[test]
+fn render_draws_box_drawing_so_that_every_line_meets_the_next_exactly() {
+    let ms = Moonship::new();
+    let names: Vec<(char, &str)> = include_str!("data/box-drawing.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split_once(';').unwrap())
+        .map(|(code, name)| (char::from_u32(u32::from_str_radix(code, 16).unwrap()).unwrap(), name))
+        .collect();
+    assert_eq!(names.len(), 128);
+    // In orange, each followed by a blank: sixteen to a row of 32 columns.
+    let text: String = names.chunks(16).map(|row| row.iter().map(|&(c, _)| format!("{c} ")).collect::<String>()).collect::<Vec<_>>().join("\r\n");
+    let file = ms.dir.join("boxes.txt");
+    std::fs::write(&file, format!("\x1b[?25l\x1b[H\x1b[38;2;250;160;20m{text}")).unwrap();
+    let id = ms.open(&["sh", "-c", &format!("read x; cat '{}'; read y", file.display())]);
+    ms.ok(&["resize", &id, "32", "8"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.len() == 8 && rows[7].starts_with('\u{2570}'));
+    let picture = Picture::render(&ms, &id, 32, 8);
+    let (cw, ch) = picture.cell;
+    let background = picture.pixel((cw, 0));
+    let orange = [250, 160, 20, 255];
+    let place = |n: usize| (n % 16 * 2 * cw, n / 16 * ch);
+    // A character's edges, left, right, top and bottom, pixel by pixel.
+    let edges = |n: usize| -> [Vec<[u8; 4]>; 4] {
+        let (x, y) = place(n);
+        [
+            (0..ch).map(|dy| picture.pixel((x, y + dy))).collect(),
+            (0..ch).map(|dy| picture.pixel((x + cw - 1, y + dy))).collect(),
+            (0..cw).map(|dx| picture.pixel((x + dx, y))).collect(),
+            (0..cw).map(|dx| picture.pixel((x + dx, y + ch - 1))).collect(),
+        ]
+    };
+    let inked = |edge: &[[u8; 4]]| -> Vec<usize> { (0..edge.len()).filter(|&i| edge[i] != background).collect() };
+    // The lines every other character's edges are measured against: ─ ━ ═
+    // and │ ┃ ║, whose ink at their edges is solid.
+    let across: Vec<Vec<[u8; 4]>> = [0x00, 0x01, 0x50].iter().map(|&n| edges(n)[0].clone()).collect();
+    let down: Vec<Vec<[u8; 4]>> = [0x02, 0x03, 0x51].iter().map(|&n| edges(n)[2].clone()).collect();
+    for line in across.iter().chain(&down) {
+        assert!(line.iter().all(|&p| p == background || p == orange), "a line's edge is solid");
+    }
+    let (light, heavy, double) = (inked(&across[0]), inked(&across[1]), inked(&across[2]));
+    assert!(heavy.len() > light.len() && light.iter().all(|row| heavy.contains(row)), "a heavy line is thicker than a light one, around it");
+    assert!(double.len() == 2 * light.len() && light.iter().all(|row| !double.contains(row)), "a double line is two light ones around a light gap");
+    assert!(double.first() < light.first() && double.last() > light.last());
+    let empty = |edge: &[[u8; 4]]| edge.iter().all(|&p| p == background);
+    for (n, &(c, name)) in names.iter().enumerate() {
+        let edges = edges(n);
+        if let Some(arms) = arms(name) {
+            for (side, edge) in edges.iter().enumerate() {
+                let lines = if side < 2 { &across } else { &down };
+                let wanted = if arms[side] == 0 { empty(edge) } else { *edge == lines[arms[side] - 1] };
+                assert!(wanted, "{c} {name}: its {} edge", ["left", "right", "top", "bottom"][side]);
+            }
+            // On a side without an arm, its ink reaches exactly as far as
+            // its lines across: an arm stops at the lines it meets, and a
+            // half line at a line of its own weight.
+            if !name.contains("ARC") {
+                let (x, y) = place(n);
+                let (horizontal, vertical) = (arms[0].max(arms[1]), arms[2].max(arms[3]));
+                let columns = inked(&down[if vertical > 0 { vertical } else { horizontal } - 1]);
+                let rows = inked(&across[if horizontal > 0 { horizontal } else { vertical } - 1]);
+                let ink: Vec<(usize, usize)> = picture.ink(x / cw, y / ch, 1, background).iter().map(|&(px, py)| (px - x, py - y)).collect();
+                let reach = [
+                    (ink.iter().map(|p| p.0).min(), columns.first()),
+                    (ink.iter().map(|p| p.0).max(), columns.last()),
+                    (ink.iter().map(|p| p.1).min(), rows.first()),
+                    (ink.iter().map(|p| p.1).max(), rows.last()),
+                ];
+                for (side, (ink, line)) in reach.into_iter().enumerate() {
+                    assert!(arms[side] > 0 || ink.as_ref() == line, "{c} {name}: on its {} side, ink to {ink:?}, lines to {line:?}", ["left", "right", "top", "bottom"][side]);
+                }
+            }
+        } else if name.contains("DASH") {
+            assert!(edges.iter().all(|edge| empty(edge)), "{c} {name}: a dashed line leaves half a gap at each end");
+        }
+        let (x, y) = place(n);
+        assert!(picture.cells(x / cw + 1, y / ch, 1).all(|p| picture.pixel(p) == background), "{c} {name}: stays in its cell");
+    }
+    // What edges cannot show: the middle of a junction.
+    let center = |n: usize| picture.pixel((place(n).0 + cw / 2, place(n).1 + ch / 2));
+    assert_eq!(center(0x6c), background, "╬ is four corners");
+    // A line off a double one going on both ways stops at its near line.
+    for n in [0x64, 0x67, 0x5f, 0x62] {
+        assert_eq!(center(n), background, "{}", names[n].1);
+    }
+    // At a corner a line reaches the far line; at a crossing it goes on.
+    for n in [0x3c, 0x4b, 0x6a, 0x6b, 0x52, 0x55, 0x58, 0x5b, 0x53, 0x56, 0x59, 0x5c, 0x65, 0x68, 0x5e, 0x61] {
+        assert_eq!(center(n), orange, "{}", names[n].1);
+    }
+    let (x, y) = place(0x60);
+    assert!((0..cw / 2).any(|dx| (0..ch).all(|dy| picture.pixel((x + dx, y + dy)) == orange)), "╠ keeps its left line whole");
+}

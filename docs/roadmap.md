@@ -55,9 +55,9 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 3. Done: `moonship render <id> <file.png>`, tested end to end on pixel
    facts: a background exact over its cell, a full block filling its
    cell, ink inside its cell, edges blended between the two colors.
-4. Done in the engine: wide characters and grapheme clusters. Next, in
-   the renderer: clusters shaped by CoreText, color emoji across two
-   cells, box drawing drawn by Moonship.
+4. Done: wide characters and grapheme clusters in the engine; in the
+   renderer, clusters shaped by CoreText, emoji fitted to their cells,
+   bounded glyph atlases, and box drawing drawn by Moonship.
 5. Then the window: NSApplication, NSWindow, a CAMetalLayer, frames paced
    by the display, keys to bytes (legacy and kitty encodings), IME.
 6. Measured: binary size, time to first frame, frame time, key latency.
