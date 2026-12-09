@@ -11,6 +11,7 @@ mod keeper;
 mod layout;
 mod link;
 mod runtime;
+mod settings;
 mod sys;
 mod wire;
 
@@ -44,6 +45,10 @@ fn main() -> ExitCode {
         ["focus", id] => focus(id),
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
+        ["settings"] => match settings::run() {
+            Ok(fine) => return if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE },
+            Err(message) => Err(message),
+        },
         ["sound", name] => app::sounds::run(name, None),
         ["sound", name, "--wav", path] => app::sounds::run(name, Some(path)),
         ["render", id, path] => render(id, path, "dark"),
@@ -115,6 +120,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship render <id> <file.png> [--theme light|dark|oled]
                                          draw the Terminal's screen into a PNG,
                                          as the App shows it
+       moonship settings                 print the settings the App applies, as a
+                                         settings file, and tell each problem in it
        moonship sound blocked|done|error [--wav <file>]
                                          play the sound an Alert makes; with --wav,
                                          write it to a WAVE file instead

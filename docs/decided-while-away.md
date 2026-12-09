@@ -259,6 +259,28 @@ say the word and it changes.
   0.42 s. Each is a WAVE file in memory, never on disk, that AppKit plays
   (`NSSound`). The tests read the sounds' bytes and have AppKit read them,
   but play none: you hear them first (see Waiting for you).
+- **Settings are one text file**, `~/.config/moonship/settings` (or under
+  `$XDG_CONFIG_HOME`; `MOONSHIP_SETTINGS` names another, as the tests do).
+  A line is a name, `=`, and a value; `#` begins a comment; a later line
+  wins. `moonship settings` prints what the App applies, itself a
+  settings file, and tells each problem with its line. A line not
+  understood leaves its setting as it is: as by default when the App
+  opens, as it was while it runs, so a slip mid-edit changes nothing.
+  Nothing makes the file but the user, or the settings screen when it
+  is used. The first settings: `theme`, `font-size` (points, 6 to 72),
+  `sounds` (on or off).
+- **A theme is named, or two are, as macOS's appearance is light and
+  dark**: `theme = oled` is always OLED; `theme = light/dark`, the
+  default, follows macOS; `theme = light/oled` follows it onto OLED.
+- **Focus (Do Not Disturb) is respected once the App is bundled, not
+  before** (`docs/research/focus-and-alerts.md`): a bare executable
+  cannot learn whether a Focus is on, and asking for notifications
+  outside an `.app` kills the process. Bundled, an Alert for a window at
+  the back will be a notification with Moonship's sound, which Focus
+  silences as it does every app's it does not allow; reading Focus
+  itself (`INFocusStatusCenter`) needs an entitlement only a Developer ID
+  build can have, and the user's consent. Until then Alerts sound in a
+  Focus too; `sounds = off` silences them.
 - **The Dock counts the Agents that wait for the user**: the number in
   the Attention strip, on the App's icon, and nothing when none waits. In
   control mode the App only reports it.

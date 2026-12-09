@@ -39,7 +39,11 @@ impl Moonship {
         let mut command = Command::new(binary);
         // Run inside a Moonship Terminal, the suite must not open its
         // Terminals as that Terminal's Helpers.
-        command.args(args).env("MOONSHIP_RUNTIME_DIR", self.dir.join("run")).env_remove("MOONSHIP_TERMINAL");
+        command
+            .args(args)
+            .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
+            .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
+            .env_remove("MOONSHIP_TERMINAL");
         command
     }
 
@@ -3726,4 +3730,48 @@ fn each_alert_has_a_short_sound_of_its_own_made_by_moonship() {
     // Each its own; done the softest.
     assert!(sounds[0].0 != sounds[1].0 && sounds[1].0 != sounds[2].0 && sounds[0].0 != sounds[2].0);
     assert!(sounds[1].1 < sounds[0].1 && sounds[1].1 < sounds[2].1, "done is the softest");
+}
+
+/// Writes the settings file, making its folder if need be.
+fn write_settings(ms: &Moonship, text: &str) {
+    let path = ms.dir.join("config").join("settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
+    let ms = Moonship::new();
+    let settings = |ms: &Moonship| {
+        let output = ms.run(&["settings"]);
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let values: Vec<String> = text(&output.stdout).lines().filter(|line| !line.starts_with('#')).map(str::to_owned).collect();
+        (output.status.success(), values, text(&output.stdout), text(&output.stderr))
+    };
+    // No file: the defaults, which are themselves a settings file.
+    let (ok, values, stdout, _) = settings(&ms);
+    assert!(ok);
+    assert_eq!(values, ["theme = light/dark", "font-size = 13", "sounds = on"]);
+    assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
+    assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
+    write_settings(&ms, &stdout);
+    assert_eq!(settings(&ms).1, values);
+    // Comments, blank lines and spaces are nothing; a later line wins.
+    write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\n");
+    let (ok, values, _, stderr) = settings(&ms);
+    assert!(ok, "{stderr}");
+    assert_eq!(values, ["theme = oled", "font-size = 15.5", "sounds = off"]);
+    write_settings(&ms, "theme = light/oled\n");
+    assert_eq!(settings(&ms).1[0], "theme = light/oled");
+    // Each problem is told with its line, and leaves that setting as it is
+    // by default; the rest apply.
+    write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\n");
+    let (ok, values, _, stderr) = settings(&ms);
+    assert!(!ok);
+    assert_eq!(values, ["theme = light/dark", "font-size = 14", "sounds = on"]);
+    let problems: Vec<&str> = stderr.lines().collect();
+    assert_eq!(problems.len(), 5, "{stderr}");
+    for (line, word) in [(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words")] {
+        assert!(problems[line - 1].contains(&format!("settings:{line}:")) && problems[line - 1].contains(word), "{stderr}");
+    }
 }
