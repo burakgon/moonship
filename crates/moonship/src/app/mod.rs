@@ -8,6 +8,7 @@ mod pane;
 pub mod renderer;
 mod card;
 mod close_card;
+mod hook_card;
 mod menus;
 mod settings_screen;
 mod sidebar;

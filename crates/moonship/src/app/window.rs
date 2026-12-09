@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -21,6 +21,7 @@ use macos::metal::Target;
 
 use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
+use super::hook_card::{HookCard, HookControl};
 use super::settings_screen::{Control, SettingsScreen};
 use super::sounds::Player;
 use super::glyphs::{Glyphs, Style};
@@ -32,7 +33,7 @@ use super::sidebar::{self, Bar, Divider, Rect};
 use super::theme::{DARK, Theme};
 use super::SCALE;
 use crate::settings::{self, Settings};
-use crate::cli;
+use crate::{claude, cli};
 use crate::wire::{self, Reply, Request};
 
 /// Control lines not yet obeyed.
@@ -157,6 +158,7 @@ fn open(
         screen: None,
         told: false,
         closing: None,
+        hooking: None,
         foregrounds: Arc::default(),
         opened: None,
         app,
@@ -309,6 +311,8 @@ enum Pressed {
     Backdrop,
     /// The card that asks before a Terminal closes, at a control or not.
     Closing(Option<CloseControl>),
+    /// The card that asks about Claude Code's hook, at a control or not.
+    Hook(Option<HookControl>),
 }
 
 /// The escape key's code (`kVK_Escape`).
@@ -375,6 +379,9 @@ struct Viewer {
     /// The card that asks before a Terminal closes, while it shows; and
     /// what the Core tells of the programs in Terminals to close.
     closing: Option<CloseCard>,
+    /// The card that asks, once, whether to add Moonship's hook to Claude
+    /// Code's settings, while it shows.
+    hooking: Option<HookCard>,
     foregrounds: pane::Foregrounds,
     app: App,
     control: bool,
@@ -422,11 +429,13 @@ impl Viewer {
                 Some(Command::CloseTerminal) if self.closing.is_some() => {}
                 Some(Command::Settings) => {
                     self.put_away_closing(view);
+                    self.put_away_hook(view);
                     self.toggle_settings(view);
                 }
                 Some(command) => {
                     // Every other command puts the cards away.
                     self.put_away_closing(view);
+                    self.put_away_hook(view);
                     if self.screen.is_some() {
                         self.toggle_settings(view);
                     }
@@ -445,6 +454,17 @@ impl Viewer {
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
+                // The card that asks about Claude Code's hook takes every
+                // key: escape puts it away; return does not add the hook, as
+                // the card comes unasked, but takes away the card that told
+                // why it could not be added.
+                if let Some(card) = &self.hooking {
+                    let done = card.failed.is_some() && matches!(key.code, RETURN | ENTER);
+                    if key.kind == Some(KeyKind::Down) && (key.code == ESCAPE || done) {
+                        self.put_away_hook(view);
+                    }
+                    return;
+                }
                 // The card that asks before closing takes every key: return
                 // closes, escape does not.
                 if self.closing.is_some() {
@@ -479,7 +499,7 @@ impl Viewer {
                 }
             }
             // Nothing typed or pasted goes past the settings screen.
-            Event::Text(_) | Event::Paste(_) if self.screen.is_some() || self.closing.is_some() => {}
+            Event::Text(_) | Event::Paste(_) if self.screen.is_some() || self.closing.is_some() || self.hooking.is_some() => {}
             Event::Text(text) => self.type_in(view, text.into_bytes()),
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
@@ -542,14 +562,24 @@ impl Viewer {
                     }
                     Some(Pressed::Backdrop) => {
                         if mouse.kind == MouseKind::Up {
-                            if self.closing.is_some() {
+                            if self.hooking.is_some() {
+                                self.put_away_hook(view);
+                            } else if self.closing.is_some() {
                                 self.put_away_closing(view);
                             } else {
                                 self.toggle_settings(view);
                             }
                         }
                     }
-                    Some(Pressed::Setting(None) | Pressed::Closing(None)) => {}
+                    Some(Pressed::Setting(None) | Pressed::Closing(None) | Pressed::Hook(None)) => {}
+                    Some(Pressed::Hook(Some(control))) => {
+                        if mouse.kind == MouseKind::Up && self.hooking.as_ref().and_then(|card| card.control_at(mouse.x, mouse.y)) == Some(control) {
+                            match control {
+                                HookControl::Add => self.add_hook(view),
+                                HookControl::Decline | HookControl::Done => self.put_away_hook(view),
+                            }
+                        }
+                    }
                     Some(Pressed::Closing(Some(control))) => {
                         if mouse.kind == MouseKind::Up && self.closing.as_ref().and_then(|card| card.control_at(mouse.x, mouse.y)) == Some(control) {
                             match control {
@@ -674,6 +704,48 @@ impl Viewer {
         }
     }
 
+    /// Asks, once, whether to add Moonship's hook to Claude Code's settings,
+    /// when Claude Code is there without the hook and no other card shows:
+    /// once the Core has told the Sidebar, which only the App's own window
+    /// has. A hook seen there needs no asking ever after.
+    fn ask_about_hook(&mut self) {
+        if self.closing.is_some() || self.screen.is_some() || claude::asked() {
+            return;
+        }
+        match claude::state() {
+            Some((claude::State::NotInstalled | claude::State::Unreadable, path)) => self.hooking = Some(HookCard::new(from_home(&path), claude::COMMAND)),
+            Some((claude::State::Installed, _)) => claude::answered("installed"),
+            _ => {}
+        }
+    }
+
+    /// Adds the hook, as the user said to, and puts the card away; or keeps
+    /// it, telling why the hook could not be added.
+    fn add_hook(&mut self, view: View) {
+        claude::answered("yes");
+        match claude::change(true) {
+            Ok(()) => self.hooking = None,
+            Err(why) => {
+                if let Some(card) = &mut self.hooking {
+                    card.failed = Some(why);
+                }
+            }
+        }
+        self.place();
+        view.request_frame();
+    }
+
+    /// Puts away the card that asks about Claude Code's hook: answered no,
+    /// unless the user said to add it.
+    fn put_away_hook(&mut self, view: View) {
+        if let Some(card) = self.hooking.take() {
+            if card.failed.is_none() {
+                claude::answered("no");
+            }
+            view.request_frame();
+        }
+    }
+
     /// Shows the settings screen, or puts it away.
     fn toggle_settings(&mut self, view: View) {
         self.screen = match self.screen {
@@ -777,9 +849,12 @@ impl Viewer {
             {
                 self.closing = None;
             }
-            // Opened with no Terminal at all, the App opens one.
-            if !std::mem::replace(&mut self.told, true) && self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
-                self.new_terminal();
+            if !std::mem::replace(&mut self.told, true) {
+                // Opened with no Terminal at all, the App opens one.
+                if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
+                    self.new_terminal();
+                }
+                self.ask_about_hook();
             }
             self.show(view);
             self.hear(view);
@@ -822,6 +897,12 @@ impl Viewer {
 
     /// What a pixel of the window is: a row of the Sidebar, or a Pane.
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
+        if let Some(card) = &self.hooking {
+            return Some(match card.control_at(x, y) {
+                None if !card.inside(x, y) => Pressed::Backdrop,
+                control => Pressed::Hook(control),
+            });
+        }
         if let Some(card) = &self.closing {
             return Some(match card.control_at(x, y) {
                 None if !card.inside(x, y) => Pressed::Backdrop,
@@ -987,6 +1068,9 @@ impl Viewer {
         if let Some(card) = &mut self.closing {
             card.lay_out(self.size, scale);
         }
+        if let Some(card) = &mut self.hooking {
+            card.lay_out(self.size, scale);
+        }
         let Some(bar) = &mut self.bar else {
             for pane in &mut self.panes {
                 pane.at = (0, 0);
@@ -1011,7 +1095,8 @@ impl Viewer {
         let screen = self.screen.as_ref().map(SettingsScreen::describe).unwrap_or_default();
         let hint = self.hint().map(|hint| format!("hint new-terminal {hint}\n")).unwrap_or_default();
         let closing = self.closing.as_ref().map(CloseCard::describe).unwrap_or_default();
-        rows + &panes + &hint + &screen + &closing
+        let hooking = self.hooking.as_ref().map(HookCard::describe).unwrap_or_default();
+        rows + &panes + &hint + &screen + &closing + &hooking
     }
 
     /// Where the Main area says how to open a Terminal: when there is none.
@@ -1066,6 +1151,9 @@ impl Viewer {
             screen.marks(&self.theme, &mut over);
         }
         if let Some(card) = &self.closing {
+            card.marks(&self.theme, &mut over);
+        }
+        if let Some(card) = &self.hooking {
             card.marks(&self.theme, &mut over);
         }
         let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views, &over) {
@@ -1182,8 +1270,15 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["describe"] => reply_text(&self.describe()),
+            // What the card that asks about Claude Code's hook tells.
+            ["hook"] => match &self.hooking {
+                Some(card) => reply_text(&card.told()),
+                None => reply(Err("no card asks about Claude Code's hook".into())),
+            },
+            // What the Settings menu item does: AppKit matches a key to the
+            // menus by the layout the user chose, which a test cannot.
             ["settings"] => {
-                self.toggle_settings(view);
+                self.handle(view, Event::Command(Command::Settings as isize));
                 reply(Ok(()));
             }
             ["opened"] => reply_text(&self.opened.as_ref().map(|path| path.display().to_string()).unwrap_or_default()),
@@ -1275,6 +1370,15 @@ fn key_control(view: View, kind: &str, code: &str, held: &str, [characters, base
     let code = u16::try_from(hex(code)?).map_err(|_| format!("not a key code: {code}"))?;
     let (characters, base, shifted) = (text(characters)?, text(base)?, text(shifted)?);
     view.key(&appkit::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..appkit::Key::default() })
+}
+
+/// A path as the user would write it: from `~` in their home folder.
+fn from_home(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute() && home.parent().is_some());
+    match home.as_deref().and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    }
 }
 
 fn wheel_control(view: View, x: &str, y: &str, lines: &str) -> Result<(), String> {

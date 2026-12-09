@@ -90,7 +90,7 @@ fn agent() -> Option<sys::Pid> {
 /// The command of Moonship's hook: run only in a Moonship Terminal, by the
 /// binary that keeps it, wherever it is installed; whatever becomes of
 /// it, claude goes on.
-const COMMAND: &str = r#"[ -n "$MOONSHIP_EXE" ] && "$MOONSHIP_EXE" hook claude 2>/dev/null || true"#;
+pub const COMMAND: &str = r#"[ -n "$MOONSHIP_EXE" ] && "$MOONSHIP_EXE" hook claude 2>/dev/null || true"#;
 
 /// Where Claude Code reads its settings, hooks among them.
 fn settings() -> Option<PathBuf> {
@@ -98,53 +98,106 @@ fn settings() -> Option<PathBuf> {
     Some(std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(home)?.join("settings.json"))
 }
 
-/// `moonship hooks [install|remove]`: whether Claude Code runs Moonship's
-/// hook, after adding it to its settings or taking it away if asked. Only
-/// those bytes change: taken away, it leaves the file as it was.
-pub fn hooks(install: Option<bool>) -> Result<(), String> {
-    let path = settings().ok_or("no home folder")?;
-    let found = path.parent().is_some_and(Path::is_dir);
+/// Whether Claude Code runs Moonship's hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// No Claude Code: no folder for its settings.
+    NotFound,
+    NotInstalled,
+    Installed,
+    /// Its settings are not JSON as Moonship reads it.
+    Unreadable,
+}
+
+/// Claude Code's settings file, and whether Moonship's hook is in it.
+pub fn state() -> Option<(State, PathBuf)> {
+    let path = settings()?;
+    let state = match std::fs::read(&path) {
+        _ if !path.parent().is_some_and(Path::is_dir) => State::NotFound,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => State::NotInstalled,
+        Err(_) => State::Unreadable,
+        Ok(bytes) => match std::str::from_utf8(&bytes).ok().and_then(json::parse) {
+            None => State::Unreadable,
+            Some(root) if ours(&root).is_some() => State::Installed,
+            Some(_) => State::NotInstalled,
+        },
+    };
+    Some((state, path))
+}
+
+/// Adds Moonship's hook to Claude Code's settings, or takes it away. Only
+/// those bytes change: taken away, it leaves the file as it was. Why it
+/// could not, if it could not, the settings file being known.
+pub fn change(install: bool) -> Result<(), String> {
+    let path = settings().ok_or("there is no home folder")?;
+    if !path.parent().is_some_and(Path::is_dir) {
+        return Err(format!("Claude Code not found: there is no {}", path.parent().unwrap_or(&path).display()));
+    }
     let link = path.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink());
-    let file = if link { std::fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))? } else { path.clone() };
-    let refused = |why: &str| format!("cannot change {}: {why}", path.display());
+    let file = if link { std::fs::canonicalize(&path).map_err(|e| e.to_string())? } else { path.clone() };
     let text = match std::fs::read(&file) {
-        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| refused("it is not UTF-8"))?),
+        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| "it is not UTF-8")?),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("{}: {e}", path.display())),
+        Err(e) => return Err(e.to_string()),
     };
-    let text = match install {
-        None => text,
-        Some(_) if !found => return Err(format!("Claude Code not found: there is no {}", path.parent().unwrap_or(&path).display())),
-        Some(true) => match with_hook(text.as_deref().unwrap_or("{}")).map_err(refused)? {
+    if install {
+        if let Some(changed) = with_hook(text.as_deref().unwrap_or("{}"))? {
             // A new file ends its last line, as an editor would.
-            Some(changed) => write(&file, Some(if text.is_none() { changed + "\n" } else { changed }))?,
-            None => text,
-        },
-        Some(false) => match text.as_deref().map(without_hook).transpose().map_err(refused)?.flatten() {
-            // What holds nothing goes, unless it is kept elsewhere.
-            Some(changed) if !link && json::parse(&changed).is_some_and(|root| children(&root).is_empty()) => write(&file, None)?,
-            Some(changed) => write(&file, Some(changed))?,
-            None => text,
-        },
-    };
-    let state = match text.as_deref().map(json::parse) {
-        _ if !found => "not found",
-        Some(None) => "unreadable",
-        Some(Some(root)) if ours(&root).is_some() => "installed",
-        _ => "not installed",
+            write(&file, Some(if text.is_none() { changed + "\n" } else { changed }))?;
+        }
+    } else if let Some(changed) = text.as_deref().map(without_hook).transpose()?.flatten() {
+        // What holds nothing goes, unless it is kept elsewhere.
+        let empty = !link && json::parse(&changed).is_some_and(|root| children(&root).is_empty());
+        write(&file, (!empty).then_some(changed))?;
+    }
+    Ok(())
+}
+
+/// `moonship hooks [install|remove]`: whether Claude Code runs Moonship's
+/// hook, after adding it to its settings or taking it away if asked.
+pub fn hooks(install: Option<bool>) -> Result<(), String> {
+    let (_, path) = state().ok_or("there is no home folder")?;
+    if let Some(install) = install {
+        change(install).map_err(|why| format!("cannot change {}: {why}", path.display()))?;
+    }
+    let (state, path) = state().ok_or("there is no home folder")?;
+    let state = match state {
+        State::NotFound => "not found",
+        State::NotInstalled => "not installed",
+        State::Installed => "installed",
+        State::Unreadable => "unreadable",
     };
     println!("claude\t{state}\t{}", path.display());
     Ok(())
 }
 
+/// Where the App keeps that it asked whether to add the hook, and what the
+/// user answered: beside the restore file, in the user's state folder.
+fn asked_file() -> Option<PathBuf> {
+    Some(crate::restore::path()?.with_file_name("claude-hook"))
+}
+
+/// Whether the App has asked already.
+pub fn asked() -> bool {
+    asked_file().is_some_and(|file| file.exists())
+}
+
+/// Keeps that the App asked, and what the user answered.
+pub fn answered(answer: &str) {
+    let Some(file) = asked_file() else { return };
+    let written = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, format!("{answer}\n")));
+    if let Err(e) = written {
+        eprintln!("moonship: cannot write {}: {e}", file.display());
+    }
+}
+
 /// Writes `text` to `file` in one step, keeping its mode, or removes it if
-/// there is none; returns what it holds now.
-fn write(file: &Path, text: Option<String>) -> Result<Option<String>, String> {
+/// there is none.
+fn write(file: &Path, text: Option<String>) -> Result<(), String> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let failed = |e: io::Error| format!("{}: {e}", file.display());
+    let failed = |e: io::Error| e.to_string();
     let Some(text) = text else {
-        std::fs::remove_file(file).map_err(failed)?;
-        return Ok(None);
+        return std::fs::remove_file(file).map_err(failed);
     };
     let mode = std::fs::metadata(file).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
     let name = file.file_name().ok_or_else(|| failed(io::ErrorKind::InvalidInput.into()))?;
@@ -153,8 +206,7 @@ fn write(file: &Path, text: Option<String>) -> Result<Option<String>, String> {
     let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&temporary).map_err(failed)?;
     out.write_all(text.as_bytes()).and_then(|()| out.sync_all()).map_err(failed)?;
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode)).map_err(failed)?;
-    std::fs::rename(&temporary, file).map_err(failed)?;
-    Ok(Some(text))
+    std::fs::rename(&temporary, file).map_err(failed)
 }
 
 /// `text` with Moonship's hook among its SessionStart hooks, or `None` if

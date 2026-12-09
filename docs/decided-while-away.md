@@ -730,6 +730,36 @@ say the word and it changes.
   link leads to it. Not given back to the byte: a `"hooks": {}` or
   `"SessionStart": []` the user had left empty goes with the hook, and so
   does a file that held only `{}`.
+- **The App asks once whether to add the hook**, as you chose: at its
+  first launch with Claude Code there (its settings folder) and the hook
+  not in its settings, once the Core has told the Sidebar; only in the
+  App's own window, never in a window onto one Terminal, and never over
+  another card. The card shows the file and the exact command it would
+  add there, from the same constant `moonship hooks install` writes, and
+  the command that takes it away. Add adds it as that command does. Don't
+  Add, escape, a click beside the card, a menu command or the settings
+  all put it away, and each is the answer: asked once means once. Return
+  does not add it: the card comes unasked, and a return meant for a shell
+  must not change another program's settings. Settings Moonship cannot
+  change (not strictly JSON, say) stay as they were, and the card says
+  why, in red as the settings screen tells a problem. The card shows the
+  change before it is made, rather than after as your answer had it, so
+  that the consent is to the very bytes.
+- **What the App keeps of the answer** is a file beside the restore file
+  (`claude-hook` in Moonship's state folder): `yes`, `no`, or `installed`
+  when the App found the hook there already, as when the command added
+  it; so a later launch costs one look for that file, and never asks
+  after a hook was taken away on purpose. Whether the hook is in the
+  settings is always read from Claude Code's own file, never from
+  Moonship's: a setting of Moonship's applied as it is saved would let an
+  edit of a file change another program's settings with no click.
+- **Proven through the App's control channel** against 30 deliberately
+  broken builds, all caught but one whose check could never matter (a
+  window onto one Terminal is never told of the Sidebar, so it never
+  asks), which is gone.
+- **An App opened from the Finder does not see a `CLAUDE_CONFIG_DIR` set
+  only in a shell's startup files**, so it asks about `~/.claude`;
+  `moonship hooks install` typed in a Terminal follows the variable.
 - **A claude already running when the hook is added** tells Moonship from
   its next session start (`/clear`, `/resume`): Claude Code reads its
   hooks again, but its session has already started.
@@ -777,7 +807,12 @@ these are checked only in pictures of them):
   prototype.
 - Rows gliding while a row is dragged, at your display's refresh rate.
 - The settings screen (⌘,): its look in each theme, and Settings… in the
-  app menu.
+  app menu. AppKit fits a menu's keys to the keyboard layout chosen, so on
+  your Turkish keyboard ⌘, may sit on another key: the menu shows which.
+- The card that asks whether to add Claude Code's hook, at your first
+  launch: its look in each theme; Add writes your own
+  `~/.claude/settings.json`, after Rex's hooks, as `moonship hooks
+  install` would.
 - The menus (File, Window) and their keys on your keyboard: ⌘T, ⌘W, ⌃⇥,
   ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
   Terminal at work.

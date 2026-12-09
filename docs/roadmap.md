@@ -70,6 +70,14 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **The App asks once whether to add Claude Code's hook** (2026-12-10):
+  at its first launch with Claude Code there and the hook not, a card
+  shows the file and the exact command `moonship hooks install` would add
+  to it; Add adds it, anything else that puts the card away answers no,
+  and return does nothing, as the card comes unasked. Settings it cannot
+  change stay as they were, and the card says why. Drawn in the three
+  themes, the command in SF Mono; proven through the control channel
+  against 30 deliberately broken builds.
 - **Claude Code resumed after a reboot, by its hook** (2026-12-09):
   `moonship hooks install` adds one line to Claude Code's settings and
   `moonship hooks remove` takes it away, leaving the file as it was to
@@ -193,14 +201,15 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, links, clipboard and notifications, images (kitty graphics,
   sixel), reflow.
-- **Agents in the Core, the rest**: the App asking once, at its first
-  launch, whether to add Claude Code's hook, showing the change; never
-  in a test's control mode.
 - **Restore after a reboot, the rest**: titles.
 - **Keys, the rest**: AppKit sends Control with Return and Control with
   `/` to `performKeyEquivalent:` instead of `keyDown:`, so they need that
   path too; and whether `keyUp:` arrives while Command is held is to be
-  checked.
+  checked. Menu keys in the tests depend on the layout the machine has
+  chosen: AppKit fits a menu's keys to it, so on Turkish-QWERTY-PC a ⌘,
+  sent with the comma key's code reaches no menu item (the tests reach
+  Settings through the control channel); a ⌘W on a French layout would
+  not either.
 - **The App's launch**, measured on the bundled App: the Metal device, the
   shaders and the font made while AppKit loads (7 ms); the first frame
   drawn before the run loop starts, so that the window never shows empty

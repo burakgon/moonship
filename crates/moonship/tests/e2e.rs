@@ -5800,3 +5800,105 @@ fn a_settings_file_that_is_not_strictly_json_is_left_as_it_is() {
         assert_eq!(std::fs::read(&settings).unwrap(), text, "{}", String::from_utf8_lossy(text));
     }
 }
+
+/// Opens the App and waits for the Sidebar to show a row, as it does once
+/// the Core has told it: by then the App has decided whether to ask about
+/// Claude Code's hook.
+fn app_told(ms: &Moonship) -> (AppWindow, Described) {
+    let mut app = AppWindow::open_app(ms);
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    (app, shown)
+}
+
+#[test]
+fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told() {
+    let ms = Moonship::new();
+    let settings = ms.dir.join("home/.claude/settings.json");
+    let asked = ms.dir.join("state/claude-hook");
+    // No Claude Code, nothing to ask.
+    let (app, shown) = app_told(&ms);
+    assert!(shown.find("hook", "card").is_none());
+    drop(app);
+    // Claude Code without the hook: the card, telling what it would add
+    // and where, but not in a window onto one Terminal.
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let id = ms.ok(&["layout"]).split_whitespace().nth(1).unwrap().to_owned();
+    let mut one = AppWindow::open(&ms, &id);
+    assert!(one.describe_until(|d| d.find("pane", &id).is_some()).find("hook", "card").is_none());
+    drop(one);
+    let (mut app, shown) = app_told(&ms);
+    assert!(shown.find("hook", "card").is_some());
+    assert_eq!(app.ask("hook"), format!("ok settings ~/.claude/settings.json\\ncommand {CLAUDE_HOOK}"));
+    // Drawn, its Add button in the theme's blue.
+    let (width, _, pixels) = app.frame(&ms);
+    let (x, y) = shown.center("hook", "add");
+    let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixels[(y * width + x) * 4 + i]));
+    assert!(b > r + 100 && b > g + 50, "the Add button is {r} {g} {b}");
+    // Nothing typed or pasted goes past it, and return does not add the
+    // hook: the card comes unasked.
+    assert_eq!(app.ask("paste pasted"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    key(&mut app, "down", 0x0c, 0, ["q"; 3]);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(app.describe().find("hook", "card").is_some() && !settings.exists());
+    // Added when the user says so, as `moonship hooks install` adds it.
+    app.click_at(shown.center("hook", "add"));
+    app.describe_until(|d| d.find("hook", "card").is_none());
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), FRESH);
+    assert_eq!(std::fs::read_to_string(&asked).unwrap(), "yes\n");
+    assert_eq!(app.ask("paste after"), "ok");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("after")));
+    let screen = ms.ok(&["read", &id]);
+    assert!(!screen.contains("pasted") && !screen.contains("qafter"), "{screen}");
+    drop(app);
+    // Asked once, whatever becomes of the hook.
+    ms.ok(&["hooks", "remove"]);
+    let (app, shown) = app_told(&ms);
+    assert!(shown.find("hook", "card").is_none());
+    drop(app);
+    // Put away by its button, by escape, by a click beside it, by a command
+    // or by the settings: answered all the same, and nothing written for
+    // Claude Code.
+    for how in ["decline", "escape", "beside", "command", "settings"] {
+        let ms = Moonship::new();
+        std::fs::create_dir_all(ms.dir.join("home/.claude")).unwrap();
+        let (mut app, shown) = app_told(&ms);
+        let [x, y, _, _] = shown.find("hook", "card").unwrap_or_else(|| panic!("{how}: no card"));
+        match how {
+            "decline" => app.click_at(shown.center("hook", "decline")),
+            "escape" => key(&mut app, "down", 0x35, 0, ESCAPE),
+            "beside" => app.click_at((x / 2, y / 2)),
+            "command" => key(&mut app, "down", 0x11, COMMAND, ["t"; 3]),
+            _ => assert_eq!(app.ask("settings"), "ok"),
+        }
+        app.describe_until(|d| d.find("hook", "card").is_none());
+        drop(app);
+        assert!(!ms.dir.join("home/.claude/settings.json").exists(), "{how}");
+        assert_eq!(std::fs::read_to_string(ms.dir.join("state/claude-hook")).unwrap(), "no\n", "{how}");
+        let (_app, shown) = app_told(&ms);
+        assert!(shown.find("hook", "card").is_none(), "{how}");
+    }
+    // The hook there already: nothing to ask.
+    let ms = Moonship::new();
+    claude_settings(&ms, FRESH);
+    let (_app, shown) = app_told(&ms);
+    assert!(shown.find("hook", "card").is_none());
+    // Settings Moonship cannot change: left as they were, and why told;
+    // that told, put away by its button or by return.
+    for how in ["done", "return"] {
+        let ms = Moonship::new();
+        let mine = "{\n  // the user's\n}\n";
+        let settings = claude_settings(&ms, mine);
+        let (mut app, shown) = app_told(&ms);
+        app.click_at(shown.center("hook", "add"));
+        let shown = app.describe_until(|d| d.find("hook", "done").is_some());
+        assert!(app.ask("hook").ends_with("\\nfailed it is not JSON as RFC 8259 has it"));
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
+        match how {
+            "done" => app.click_at(shown.center("hook", "done")),
+            _ => key(&mut app, "down", 0x24, 0, RETURN),
+        }
+        app.describe_until(|d| d.find("hook", "card").is_none());
+        assert_eq!(std::fs::read_to_string(ms.dir.join("state/claude-hook")).unwrap(), "yes\n", "{how}");
+    }
+}
