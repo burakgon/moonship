@@ -387,7 +387,10 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
-                self.send_keeper(&ToKeeper::Input { id, bytes });
+                // However much is written, in messages the link carries.
+                for piece in bytes.chunks(link::PIECE) {
+                    self.send_keeper(&ToKeeper::Input { id, bytes: piece.to_vec() });
+                }
                 Reply::Done
             }
             Request::Scrollback { id, top } => match self.terminals.get(&id) {

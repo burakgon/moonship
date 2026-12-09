@@ -4456,3 +4456,28 @@ fn a_core_that_dies_sending_a_large_screen_leaves_none_of_it_behind() {
     ms.crash_core();
     assert_eq!(ms.ok(&["read", &id, "--all"]), before, "history and screen come back exactly");
 }
+
+#[test]
+fn the_whole_history_reads_however_many_bytes_its_text_takes() {
+    let ms = Moonship::new();
+    // Rows of 1024 box-drawing characters, three bytes each: some twenty
+    // megabytes of text.
+    let rows = ms.dir.join("rows");
+    std::fs::write(&rows, ("─".repeat(1024) + "\r\n").repeat(6000)).unwrap();
+    let id = ms.open(&["sh", "-c", r#"read go; cat "$1"; echo printed; exec sleep 60"#, "sh", rows.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "1024", "40"]);
+    ms.ok(&["write", &id, "go\r"]);
+    wait_for_line(&ms, &id, "printed", 60);
+    let history = ms.ok(&["read", &id, "--all"]);
+    assert_eq!(history.lines().filter(|row| *row == "─".repeat(1024)).count(), 6000);
+}
+
+#[test]
+fn a_paste_of_any_size_reaches_the_program_whole() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; head -c 70000000 | wc -c; exec sleep 60"]);
+    let mut app = AppWindow::open(&ms, &id);
+    // More than any one message between the Core and the Keeper carries.
+    assert_eq!(app.ask(&format!("paste {}", "x".repeat(70_000_000))), "ok");
+    wait_for_line(&ms, &id, "70000000", 120);
+}

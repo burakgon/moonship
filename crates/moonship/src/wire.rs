@@ -4,10 +4,12 @@
 use crate::layout::Sidebar;
 use std::io::{self, Read, Write};
 
-/// The largest frame a client and the Core accept from each other: the
-/// largest message between them is a Terminal's whole history, which fits
-/// many times over. Larger frames are refused rather than buffered.
-pub const MAX_FRAME: usize = 16 << 20;
+/// The largest frame a client and the Core accept from each other: more than
+/// the largest message between them, the text of a Terminal's whole
+/// history at its widest, every cell holding the longest cluster (`vt`'s
+/// `MAX_COLS`, `MAX_ROWS`, `HISTORY_ROWS` and `CLUSTER_MAX`: some 350 MB).
+/// Larger frames are refused rather than buffered.
+pub const MAX_FRAME: usize = 512 << 20;
 
 #[derive(Debug, PartialEq)]
 pub enum Request {
