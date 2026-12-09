@@ -2,6 +2,7 @@
 
 mod boxes;
 pub mod glyphs;
+mod keys;
 pub mod renderer;
 mod sprites;
 pub mod theme;

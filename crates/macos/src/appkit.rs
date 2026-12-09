@@ -55,6 +55,8 @@ pub mod modifiers {
 }
 
 const KEY_DOWN: usize = 10;
+const KEY_UP: usize = 11;
+const FLAGS_CHANGED: usize = 12;
 
 /// How the application shows itself (`NSApplicationActivationPolicy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +100,24 @@ pub struct Key {
     /// dead key or a Japanese input method's: then `text` is all it sends.
     pub composing: bool,
 }
+
+/// What Option does to the keys pressed with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OptionKey {
+    /// It types what the keyboard layout gives it, as in other apps.
+    Types,
+    /// It is Alt: its keys go to the handler with no text, never through
+    /// an input method.
+    Alt,
+    /// Alt on the U.S. layouts (U.S., ABC and U.S. International), whose
+    /// Option characters few type; it types on the others, which need it
+    /// for characters such as the @ of a Turkish keyboard.
+    #[default]
+    AltOnUsLayouts,
+}
+
+/// The input sources on which Option is Alt for [`OptionKey::AltOnUsLayouts`].
+const US_LAYOUTS: [&str; 3] = ["com.apple.keylayout.US", "com.apple.keylayout.ABC", "com.apple.keylayout.USInternational-PC"];
 
 /// What the view tells its handler.
 #[derive(Clone, Debug, PartialEq)]
@@ -225,6 +245,10 @@ methods! {
     fn is_a_repeat() -> bool = Instance c"NSEvent" c"isARepeat";
     fn key_event(kind: usize, location: CGPoint, modifiers: usize, timestamp: f64, window: isize, context: Id, characters: Id, unmodified: Id, repeat: bool, code: u16) -> Id = Class c"NSEvent" c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:";
     fn key_down_message(event: Id) = Instance c"NSResponder" c"keyDown:";
+    fn key_up_message(event: Id) = Instance c"NSResponder" c"keyUp:";
+    fn flags_changed_message(event: Id) = Instance c"NSResponder" c"flagsChanged:";
+    fn input_context() -> Id = Instance c"NSView" c"inputContext";
+    fn selected_keyboard_input_source() -> Id = Instance c"NSTextInputContext" c"selectedKeyboardInputSource";
     fn location_in_window() -> CGPoint = Instance c"NSEvent" c"locationInWindow";
     fn button_number() -> isize = Instance c"NSEvent" c"buttonNumber";
     fn click_count() -> isize = Instance c"NSEvent" c"clickCount";
@@ -399,6 +423,9 @@ impl Window {
                     size: Cell::new((0, 0, 1.0)),
                     wake: Arc::new(Wake { view: view.id() as usize, pending: AtomicBool::new(false) }),
                     pasteboard: RefCell::new(None),
+                    option: Cell::new(OptionKey::default()),
+                    layout: RefCell::new(None),
+                    pretended: RefCell::new(None),
                 });
                 *objc::pointer_of(view.id(), class, c"state") = Box::into_raw(state).cast();
                 set_layer(view.id(), state_of(view.id()).layer.id());
@@ -499,23 +526,47 @@ impl View {
     }
 
     /// Hands the view a key as AppKit would: for tests, which have no
-    /// keyboard. `characters` is what the key types with `modifiers`, and
-    /// `unmodified` what it types with none but Shift.
-    pub fn press(self, code: u16, modifiers: usize, characters: &str, unmodified: &str) -> Result<(), String> {
-        let (characters, unmodified) = (cf::string(characters)?, cf::string(unmodified)?);
+    /// keyboard. Its `base` and `shifted` are taken for the layout's, so
+    /// that a test passes whatever layout the user has; the text input
+    /// methods make its `text`.
+    pub fn key(self, key: &Key) -> Result<(), String> {
+        let kind = key.kind.ok_or("no kind of key event")?;
+        let unmodified = if key.modifiers & modifiers::SHIFT != 0 { &key.shifted } else { &key.base };
+        let (characters, unmodified) = (cf::string(&key.characters)?, cf::string(unmodified)?);
         let class = objc::class(c"NSEvent").ok_or("no NSEvent")?;
-        objc::autoreleasepool(|| {
+        let (event_kind, message): (usize, unsafe fn(Id, Id)) = match kind {
+            KeyKind::Down => (KEY_DOWN, key_down_message),
+            KeyKind::Up => (KEY_UP, key_up_message),
+            KeyKind::Modifiers => (FLAGS_CHANGED, flags_changed_message),
+        };
+        let state = state_of(self.0);
+        *state.pretended.borrow_mut() = Some((key.base.clone(), key.shifted.clone()));
+        let sent = objc::autoreleasepool(|| {
             // SAFETY: an autoreleased event used within the pool, sent to a
             // live view.
             unsafe {
-                let event = key_event(class, KEY_DOWN, CGPoint::default(), modifiers, 0.0, 0, std::ptr::null_mut(), characters.as_id(), unmodified.as_id(), false, code);
+                let event = key_event(class, event_kind, CGPoint::default(), key.modifiers, 0.0, 0, std::ptr::null_mut(), characters.as_id(), unmodified.as_id(), key.repeat, key.code);
                 if event.is_null() {
                     return Err("no event".to_string());
                 }
-                key_down_message(self.0, event);
+                message(self.0, event);
                 Ok(())
             }
-        })
+        });
+        state.pretended.borrow_mut().take();
+        sent
+    }
+
+    /// Says what Option does to the keys pressed with it from now on.
+    pub fn set_option(self, option: OptionKey) {
+        state_of(self.0).option.set(option);
+    }
+
+    /// Makes the view take this input source for the one selected, as
+    /// Option is Alt or not by it: for tests, which cannot change the
+    /// user's.
+    pub fn pretend_layout(self, layout: &str) {
+        *state_of(self.0).layout.borrow_mut() = Some(layout.to_string());
     }
 }
 
@@ -789,6 +840,12 @@ struct State {
     /// A pasteboard of the view's own, for tests: Copy and Paste use the
     /// user's otherwise.
     pasteboard: RefCell<Option<Retained>>,
+    option: Cell<OptionKey>,
+    /// The input source tests pretend is selected.
+    layout: RefCell<Option<String>>,
+    /// What the key a test hands the view types with no modifiers and with
+    /// Shift alone, in place of what the user's layout makes of it.
+    pretended: RefCell<Option<(String, String)>>,
 }
 
 fn state_of<'a>(view: Id) -> &'a State {
@@ -960,9 +1017,28 @@ extern "C" fn is_flipped(_: Id, _: Sel) -> bool {
     true
 }
 
+/// A key event, as the view's handler is told of it.
+fn read_key(this: Id, event: Id, kind: KeyKind) -> Key {
+    // SAFETY: AppKit hands the view live key events.
+    let mut key = unsafe { key_of(event, kind) };
+    if let Some((base, shifted)) = state_of(this).pretended.borrow().clone()
+        && kind != KeyKind::Modifiers
+    {
+        (key.base, key.shifted) = (base, shifted);
+    }
+    key
+}
+
 extern "C" fn key_down(this: Id, _: Sel, event: Id) {
     let state = state_of(this);
+    let mut key = read_key(this, event, KeyKind::Down);
     let was_composing = !state.marked.borrow().is_empty();
+    // Option as Alt keeps the key from input methods, which would type its
+    // Option character or begin composing with it, as Option and E does.
+    if key.modifiers & modifiers::OPTION != 0 && !was_composing && option_is_alt(this, state) {
+        deliver(this, Event::Key(key));
+        return;
+    }
     *state.typed.borrow_mut() = Some(String::new());
     state.composed.set(false);
     // SAFETY: a live view; an autoreleased array of the live event. Input
@@ -972,21 +1048,38 @@ extern "C" fn key_down(this: Id, _: Sel, event: Id) {
             interpret_key_events(this, array_with_object(array, event));
         }
     }
-    let text = state.typed.borrow_mut().take().unwrap_or_default();
-    let composing = was_composing || state.composed.get() || !state.marked.borrow().is_empty();
-    // SAFETY: a live key event.
-    let key = Key { text, composing, ..unsafe { key_of(event, KeyKind::Down) } };
+    key.text = state.typed.borrow_mut().take().unwrap_or_default();
+    key.composing = was_composing || state.composed.get() || !state.marked.borrow().is_empty();
     deliver(this, Event::Key(key));
 }
 
+fn option_is_alt(view: Id, state: &State) -> bool {
+    match state.option.get() {
+        OptionKey::Types => false,
+        OptionKey::Alt => true,
+        OptionKey::AltOnUsLayouts => {
+            if let Some(layout) = state.layout.borrow().as_deref() {
+                return US_LAYOUTS.contains(&layout);
+            }
+            objc::autoreleasepool(|| {
+                // SAFETY: a live view; its input context and the input
+                // source's name, autoreleased, are read within the pool.
+                unsafe {
+                    let context = input_context(view);
+                    let layout = if context.is_null() { std::ptr::null_mut() } else { selected_keyboard_input_source(context) };
+                    !layout.is_null() && US_LAYOUTS.contains(&cf::text(layout).as_str())
+                }
+            })
+        }
+    }
+}
+
 extern "C" fn key_up(this: Id, _: Sel, event: Id) {
-    // SAFETY: a live key event.
-    deliver(this, Event::Key(unsafe { key_of(event, KeyKind::Up) }));
+    deliver(this, Event::Key(read_key(this, event, KeyKind::Up)));
 }
 
 extern "C" fn flags_changed(this: Id, _: Sel, event: Id) {
-    // SAFETY: a live flags-changed event.
-    deliver(this, Event::Key(unsafe { key_of(event, KeyKind::Modifiers) }));
+    deliver(this, Event::Key(read_key(this, event, KeyKind::Modifiers)));
 }
 
 extern "C" fn insert_text(this: Id, _: Sel, string: Id, _: NSRange) {

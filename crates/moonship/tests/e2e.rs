@@ -1388,6 +1388,208 @@ fn the_app_scrolls_back_through_the_history_and_returns_to_the_screen() {
     ms.wait_for_screen(&id, |rows| rows[4].ends_with("moreq"));
     let typed = Picture::render(&ms, &id, 20, 5);
     app.frame_until(&ms, shows(&typed));
+    // And again: Shift alone leaves the history shown, a key shows the
+    // screen.
+    assert_eq!(app.ask("wheel 10 10 2"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] != typed.rgba[..]);
+    key(&mut app, "flags", 0x38, SHIFT | LEFT_SHIFT, NOTHING);
+    key(&mut app, "flags", 0x38, 0, NOTHING);
+    std::thread::sleep(Duration::from_millis(100));
+    let (_, _, pixels) = app.frame(&ms);
+    assert!(pixels[..cells] != typed.rgba[..], "Shift alone shows the screen");
+    key(&mut app, "down", 0x0f, 0, ["r", "r", "R"]);
+    ms.wait_for_screen(&id, |rows| rows[4].ends_with("moreqr"));
+    let typed = Picture::render(&ms, &id, 20, 5);
+    app.frame_until(&ms, shows(&typed));
+}
+
+const SHIFT: usize = 1 << 17;
+const CONTROL: usize = 1 << 18;
+const OPTION: usize = 1 << 19;
+const COMMAND: usize = 1 << 20;
+/// The flags of the left and the right Shift keys among an event's
+/// modifier flags.
+const LEFT_SHIFT: usize = 0x2;
+const RIGHT_SHIFT: usize = 0x4;
+
+/// Hands the App a key as AppKit would: `down`, `repeat`, `up`, or `flags`
+/// for a modifier key; its virtual key code; the modifier flags down with
+/// it; what it types with them, with none, and with Shift alone.
+fn key(app: &mut AppWindow, kind: &str, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]) {
+    let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
+    assert_eq!(app.ask(&format!("key {kind} {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted))), "ok");
+}
+
+/// What keys that type nothing type, as AppKit has it.
+const UP: [&str; 3] = ["\u{f700}"; 3];
+const LEFT: [&str; 3] = ["\u{f702}"; 3];
+const ESCAPE: [&str; 3] = ["\x1b"; 3];
+const RETURN: [&str; 3] = ["\r"; 3];
+const NOTHING: [&str; 3] = [""; 3];
+
+#[test]
+fn keys_typed_in_the_app_reach_the_program_as_xterm_sends_them() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // A letter types itself, Control and C its control character, Up and
+    // Escape what xterm sends; a release, nothing.
+    key(&mut app, "down", 0x00, 0, ["a", "a", "A"]);
+    key(&mut app, "up", 0x00, 0, ["a", "a", "A"]);
+    key(&mut app, "down", 0x08, CONTROL, ["\x03", "c", "C"]);
+    key(&mut app, "down", 0x7e, 0, UP);
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    // Control and С on a Russian keyboard is Control and C.
+    key(&mut app, "down", 0x08, CONTROL, ["\x03", "с", "С"]);
+    wait_until_sent(&ms, &id, "a^C^[[A^[^C");
+    // Option is Alt on a U.S. layout, a prefix of Escape: Option and B is
+    // a word back in a shell. On U.S. International, Option and the dead
+    // key ' is Alt and '.
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    key(&mut app, "down", 0x0b, OPTION, ["∫", "b", "B"]);
+    assert_eq!(app.ask("layout com.apple.keylayout.ABC"), "ok");
+    key(&mut app, "down", 0x03, OPTION, ["ƒ", "f", "F"]);
+    assert_eq!(app.ask("layout com.apple.keylayout.USInternational-PC"), "ok");
+    key(&mut app, "down", 0x08, OPTION, ["ç", "c", "C"]);
+    key(&mut app, "down", 0x27, OPTION, NOTHING);
+    // It types on a Turkish one, where Option and Q is @; but with no
+    // character to type it is Alt: Option and Left is a word back.
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    key(&mut app, "down", 0x0c, OPTION, ["@", "q", "Q"]);
+    key(&mut app, "down", 0x7b, OPTION, LEFT);
+    // Command keys are the App's.
+    key(&mut app, "down", 0x0b, COMMAND, ["b", "b", "B"]);
+    wait_until_sent(&ms, &id, "a^C^[[A^[^C^[b^[f^[c^['@^[[1;3D");
+    // While an input method composes, Option is its own on any layout:
+    // here the layout's, which types ∫ with B. Its middle byte, 0x88, is
+    // M-^H to `cat -v` in every locale.
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    assert_eq!(app.ask("mark 1 k"), "ok");
+    key(&mut app, "down", 0x0b, OPTION, ["∫", "b", "B"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sent(&ms, &id).ends_with("^[[1;3D\u{fffd}M-^H\u{fffd}") && !sent(&ms, &id).ends_with("^[[1;3DM-bM-^HM-+") {
+        assert!(Instant::now() < deadline, "sent {:?}", sent(&ms, &id));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn keys_with_control_or_command_type_no_text() {
+    let ms = Moonship::new();
+    // Keys that would be ambiguous as escape codes, as kitty sends them.
+    let id = ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    key(&mut app, "down", 0x12, CONTROL, ["1", "1", "!"]);
+    key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
+    key(&mut app, "down", 0x12, 0, ["1", "1", "!"]);
+    wait_until_sent(&ms, &id, "^[[49;5u^[[49;9u1");
+}
+
+#[test]
+fn the_app_reports_every_key_to_a_program_that_asked() {
+    let ms = Moonship::new();
+    // Every key as an escape code, with releases, repeats and the keys in
+    // their places on a U.S. keyboard.
+    let id = ms.open(&["sh", "-c", "printf '\\033[>15u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    key(&mut app, "down", 0x00, 0, ["a", "a", "A"]);
+    key(&mut app, "repeat", 0x00, 0, ["a", "a", "A"]);
+    key(&mut app, "up", 0x00, 0, ["a", "a", "A"]);
+    // A release whose press was not sent is not.
+    key(&mut app, "up", 0x01, 0, ["s", "s", "S"]);
+    wait_until_sent(&ms, &id, "^[[97u^[[97;1:2u^[[97;1:3u");
+    // Shift down and up, Enter between; the right one down while the left
+    // one is let go.
+    key(&mut app, "flags", 0x38, SHIFT | LEFT_SHIFT, NOTHING);
+    key(&mut app, "down", 0x24, SHIFT | LEFT_SHIFT, RETURN);
+    key(&mut app, "up", 0x24, SHIFT | LEFT_SHIFT, RETURN);
+    key(&mut app, "flags", 0x3c, SHIFT | LEFT_SHIFT | RIGHT_SHIFT, NOTHING);
+    key(&mut app, "flags", 0x38, SHIFT | RIGHT_SHIFT, NOTHING);
+    key(&mut app, "flags", 0x3c, 0, NOTHING);
+    wait_until_sent(&ms, &id, "^[[97u^[[97;1:2u^[[97;1:3u^[[57441;2u^[[13;2u^[[13;2:3u^[[57447;2u^[[57441;2:3u^[[57447;1:3u");
+    // The Turkish ı is i on a U.S. keyboard, and I with Shift.
+    key(&mut app, "down", 0x22, 0, ["ı", "ı", "I"]);
+    key(&mut app, "down", 0x22, SHIFT, ["I", "ı", "I"]);
+    // Command keys too.
+    key(&mut app, "down", 0x0b, COMMAND, ["b", "b", "B"]);
+    // While an input method composes, Shift is its own; what it commits
+    // is text.
+    assert_eq!(app.ask("mark 1 k"), "ok");
+    key(&mut app, "flags", 0x38, SHIFT | LEFT_SHIFT, NOTHING);
+    assert_eq!(app.ask("commit k"), "ok");
+    key(&mut app, "flags", 0x38, 0, NOTHING);
+    // A key that ends a composition is the input method's too.
+    assert_eq!(app.ask("mark 1 k"), "ok");
+    key(&mut app, "down", 0x00, 0, ["a", "a", "A"]);
+    key(&mut app, "up", 0x00, 0, ["a", "a", "A"]);
+    wait_until_sent(&ms, &id, "^[[97u^[[97;1:2u^[[97;1:3u^[[57441;2u^[[13;2u^[[13;2:3u^[[57447;2u^[[57441;2:3u^[[57447;1:3u^[[305::105u^[[305:73:105;2u^[[98;9uka");
+}
+
+#[test]
+fn every_key_of_a_mac_keyboard_has_its_number() {
+    let ms = Moonship::new();
+    // Every key as an escape code, with the key in its place on a U.S.
+    // keyboard.
+    let id = ms.open(&["sh", "-c", "printf '\\033[>12u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // Keys that type nothing, by their codes in Events.h and their numbers
+    // in the kitty protocol's table.
+    let named: &[(u16, &str)] = &[
+        (0x24, "13u"), (0x30, "9u"), (0x33, "127u"), (0x75, "3~"), (0x35, "27u"), (0x72, "2~"),
+        (0x73, "H"), (0x77, "F"), (0x74, "5~"), (0x79, "6~"), (0x7b, "D"), (0x7c, "C"), (0x7d, "B"), (0x7e, "A"),
+        (0x6e, "57363u"), (0x47, "57360u"), (0x4c, "57414u"), (0x41, "57409u"), (0x43, "57411u"), (0x45, "57413u"),
+        (0x4b, "57410u"), (0x4e, "57412u"), (0x51, "57415u"), (0x52, "57399u"), (0x53, "57400u"), (0x54, "57401u"),
+        (0x55, "57402u"), (0x56, "57403u"), (0x57, "57404u"), (0x58, "57405u"), (0x59, "57406u"), (0x5b, "57407u"),
+        (0x5c, "57408u"), (0x7a, "P"), (0x78, "Q"), (0x63, "13~"), (0x76, "S"), (0x60, "15~"), (0x61, "17~"),
+        (0x62, "18~"), (0x64, "19~"), (0x65, "20~"), (0x6d, "21~"), (0x67, "23~"), (0x6f, "24~"), (0x69, "57376u"),
+        (0x6b, "57377u"), (0x71, "57378u"), (0x6a, "57379u"), (0x40, "57380u"), (0x4f, "57381u"), (0x50, "57382u"),
+        (0x5a, "57383u"),
+    ];
+    let mut wanted = String::new();
+    for &(code, number) in named {
+        key(&mut app, "down", code, 0, NOTHING);
+        wanted.push_str(&format!("^[[{number}"));
+    }
+    // The modifier keys, down with their flags.
+    for (code, flags, number) in [
+        (0x38, SHIFT | LEFT_SHIFT, "57441;2"), (0x3b, CONTROL | 0x1, "57442;5"), (0x3a, OPTION | 0x20, "57443;3"),
+        (0x37, COMMAND | 0x8, "57444;9"), (0x3c, SHIFT | RIGHT_SHIFT, "57447;2"), (0x3e, CONTROL | 0x2000, "57448;5"),
+        (0x3d, OPTION | 0x40, "57449;3"), (0x36, COMMAND | 0x10, "57450;9"), (0x39, 1 << 16, "57358;65"),
+    ] {
+        key(&mut app, "flags", code, flags, NOTHING);
+        wanted.push_str(&format!("^[[{number}u"));
+    }
+    // A key of a Cyrillic layout everywhere: each says which key it is on
+    // a U.S. keyboard, by the kVK_ANSI codes of Events.h.
+    for (code, us) in (0..=0x32).zip("asdfhgzxcv bqweryt123465=97-80]ou[ip lj'k;\\,/nm.  `".chars()).filter(|&(_, c)| c != ' ').chain([(0x31, ' ')]) {
+        key(&mut app, "down", code, 0, ["ж", "ж", "Ж"]);
+        wanted.push_str(&format!("^[[1078::{}u", u32::from(us)));
+    }
+    wait_until_sent(&ms, &id, &wanted);
+}
+
+#[test]
+fn a_release_is_reported_only_if_its_press_was() {
+    let ms = Moonship::new();
+    // Releases, but keys otherwise as xterm sends them: Command keys are
+    // the App's.
+    let id = ms.open(&["sh", "-c", "printf '\\033[>2u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    key(&mut app, "down", 0x0b, COMMAND, ["b", "b", "B"]);
+    key(&mut app, "up", 0x0b, COMMAND, ["b", "b", "B"]);
+    key(&mut app, "down", 0x00, 0, ["a", "a", "A"]);
+    key(&mut app, "up", 0x00, 0, ["a", "a", "A"]);
+    wait_until_sent(&ms, &id, "a^[[97;1:3u");
 }
 
 #[test]

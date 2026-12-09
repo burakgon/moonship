@@ -13,11 +13,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use macos::appkit::{self, App, Event, Handler, MouseKind, Policy, View, Waker, Window, modifiers};
+use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Policy, View, Waker, Window, modifiers};
 use macos::font::Font;
 use macos::metal::Target;
 
 use super::glyphs::Glyphs;
+use super::keys::{self, Keyboard};
 use super::renderer::{self, Renderer};
 use super::theme::Theme;
 use super::{FONT_SIZE, SCALE};
@@ -160,6 +161,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
         copy_wanted: false,
         back: None,
         wanted: None,
+        keyboard: Keyboard::default(),
     };
     let window = Window::new("Moonship", size, &device, control, Box::new(viewer))?;
     if control {
@@ -333,6 +335,7 @@ struct Viewer {
     /// and the row asked for last.
     back: Option<Back>,
     wanted: Option<u64>,
+    keyboard: Keyboard,
 }
 
 impl Handler for Viewer {
@@ -341,7 +344,17 @@ impl Handler for Viewer {
             Event::Wake => self.woken(view),
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
-            Event::Key(_) => {}
+            Event::Key(key) => {
+                // A modifier key goes to the input method while it composes.
+                if key.kind == Some(KeyKind::Modifiers) && !self.marked.0.is_empty() {
+                    return;
+                }
+                let modes = lock(&self.live).screen.modes();
+                let bytes = self.keyboard.bytes(&key, &modes);
+                if !bytes.is_empty() {
+                    self.type_in(view, bytes);
+                }
+            }
             Event::Text(text) => self.type_in(view, text.into_bytes()),
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
@@ -526,7 +539,7 @@ impl Viewer {
             }
         };
         self.reported = Some((col, row));
-        let event = vt::Mouse { event, col, row, x: mouse.x as u32, y: mouse.y as u32, modifiers: key_modifiers(mouse.modifiers) };
+        let event = vt::Mouse { event, col, row, x: mouse.x as u32, y: mouse.y as u32, modifiers: keys::held(mouse.modifiers) };
         if let Some(bytes) = modes.mouse(event) {
             self.send(bytes);
         }
@@ -578,7 +591,7 @@ impl Viewer {
             (if across > 0.0 { vt::Wheel::Left } else { vt::Wheel::Right }, across.abs() as usize),
         ];
         for (wheel, count) in steps {
-            let event = vt::Mouse { event: vt::MouseEvent::Wheel(wheel), col, row, x: scroll.x as u32, y: scroll.y as u32, modifiers: key_modifiers(scroll.modifiers) };
+            let event = vt::Mouse { event: vt::MouseEvent::Wheel(wheel), col, row, x: scroll.x as u32, y: scroll.y as u32, modifiers: keys::held(scroll.modifiers) };
             if count == 0 {
                 continue;
             }
@@ -671,6 +684,11 @@ impl Viewer {
                 Err(_) => reply(Err(format!("not a position: {selected}"))),
             },
             ["commit", ..] => reply(view.commit(line.split_once(' ').map_or("", |(_, text)| text))),
+            ["key", kind, code, held, characters, base, shifted] => reply(key_control(view, kind, code, held, [characters, base, shifted])),
+            ["layout", layout] => {
+                view.pretend_layout(layout);
+                reply(Ok(()));
+            }
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }
@@ -702,25 +720,33 @@ fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, clicks:
     view.mouse(kind, number(button)?, number(x)?, number(y)?, 0, number(clicks)?)
 }
 
-fn wheel_control(view: View, x: &str, y: &str, lines: &str) -> Result<(), String> {
-    view.scroll(0, number(lines)?, false, number(x)?, number(y)?)
+/// A key as AppKit would hand it to the view: `down`, `repeat`, `up`, or
+/// `flags` for a modifier key; its virtual key code and modifier flags, in
+/// hexadecimal; and what it types with them, with none, and with Shift
+/// alone, as UTF-8 in hexadecimal, `-` for nothing.
+fn key_control(view: View, kind: &str, code: &str, held: &str, [characters, base, shifted]: [&str; 3]) -> Result<(), String> {
+    let (kind, repeat) = match kind {
+        "down" => (KeyKind::Down, false),
+        "repeat" => (KeyKind::Down, true),
+        "up" => (KeyKind::Up, false),
+        "flags" => (KeyKind::Modifiers, false),
+        _ => return Err(format!("not a key event: {kind}")),
+    };
+    let hex = |word: &str| u64::from_str_radix(word, 16).map_err(|_| format!("not hexadecimal: {word}"));
+    let text = |word: &str| -> Result<String, String> {
+        if word == "-" {
+            return Ok(String::new());
+        }
+        let bytes = (0..word.len()).step_by(2).map(|i| word.get(i..i + 2).map_or(Err(format!("not hexadecimal: {word}")), hex)).collect::<Result<Vec<_>, _>>()?;
+        String::from_utf8(bytes.into_iter().map(|b| b as u8).collect()).map_err(|_| format!("not UTF-8: {word}"))
+    };
+    let code = u16::try_from(hex(code)?).map_err(|_| format!("not a key code: {code}"))?;
+    let (characters, base, shifted) = (text(characters)?, text(base)?, text(shifted)?);
+    view.key(&appkit::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..appkit::Key::default() })
 }
 
-/// The modifiers of an AppKit event, as the engine numbers them.
-fn key_modifiers(flags: usize) -> vt::Modifiers {
-    let mut held = vt::Modifiers::NONE;
-    for (flag, modifier) in [
-        (modifiers::SHIFT, vt::Modifiers::SHIFT),
-        (modifiers::OPTION, vt::Modifiers::ALT),
-        (modifiers::CONTROL, vt::Modifiers::CONTROL),
-        (modifiers::COMMAND, vt::Modifiers::SUPER),
-        (modifiers::CAPS_LOCK, vt::Modifiers::CAPS_LOCK),
-    ] {
-        if flags & flag != 0 {
-            held = held | modifier;
-        }
-    }
-    held
+fn wheel_control(view: View, x: &str, y: &str, lines: &str) -> Result<(), String> {
+    view.scroll(0, number(lines)?, false, number(x)?, number(y)?)
 }
 
 /// Answers a control line with text, its line ends and backslashes

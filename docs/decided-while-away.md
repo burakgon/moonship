@@ -217,6 +217,17 @@ say the word and it changes.
   interrupts, as Control and C does.
 - **Command keys reach a program only when it asked for flags.** With none,
   they are the App's shortcuts and send nothing.
+- **Option is Alt on the U.S. layouts (U.S., ABC and U.S. International)
+  and types on the others**, as in Ghostty: few type the Option characters
+  of a U.S. keyboard, and a Turkish one needs Option for @. ABC is the
+  U.S. layout under its newer name. A key that types nothing with Option,
+  as Left does, is Alt on every layout. While an input method composes,
+  Option is its own.
+- **A release is sent only if its press was**, and as its press was:
+  programs never hear of a key they did not see go down, though the
+  layout changed while it was down.
+- **What an input method composes or commits is text**, whatever the
+  program asked for: modifier keys go to it while it composes.
 
 ## Agents
 

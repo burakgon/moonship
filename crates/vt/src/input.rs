@@ -249,8 +249,7 @@ pub struct KeyEvent<'a> {
     pub key: Key,
     pub action: KeyAction,
     /// The modifiers held once the event is over, a modifier key's own
-    /// included while it is down; but not those that went into typing the
-    /// text, as Option does when it composes a character.
+    /// included while it is down, and Option though it composed the text.
     pub modifiers: Modifiers,
     /// What the key types with Shift, given when Shift is held.
     pub shifted: Option<char>,

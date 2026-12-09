@@ -66,7 +66,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    through by row number from the Core, as viewers are sent the screen
    alone; keys written as the program asked, in the legacy encodings or
    the kitty keyboard protocol's, tested on kitty's and Ghostty's own
-   assertions. Next: keys from the window to the encoder.
+   assertions: presses, repeats, releases and modifier keys, with Option
+   as Alt or typing by the layout.
 6. Measured: binary size, time to first frame, frame time, key latency.
 
 ## Next
