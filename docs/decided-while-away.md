@@ -1050,7 +1050,8 @@ Crash reports the work left in `~/Library/Logs/DiagnosticReports`:
 once as the tests released a clipboard of their own (whatever you had
 copied then may have been lost; see Clipboard); and
 `conc-2026-12-10-011222.ips`, a small C program of mine measuring
-malloc, which crashed on purpose-built stress. Neither is Moonship.
+malloc, which overran its own array when asked for more blocks than it
+had room for. Neither is Moonship.
 
 Things only you can do or decide:
 
