@@ -763,3 +763,35 @@ fn payloads_are_read_as_base64_whatever_their_length_and_padding() {
         }
     }
 }
+
+#[test]
+fn places_scrolled_into_the_history_stay_while_it_keeps_their_rows() {
+    let from = |s: &Screen, first: i64| s.placements_from(first).iter().map(|p| (p.row, p.col)).collect::<Vec<_>>();
+    let prune = |s: &mut Screen| s.feed(g("a=t,i=9,f=24,s=1,v=1,q=2", "AAAA").as_bytes());
+    let mut s = screen_with_an_image();
+    s.set_history_lines(4);
+    put(&mut s, 2, 3);
+    // Three rows scroll away: the place goes into the history with its
+    // row, two rows above the screen, and stays there.
+    s.feed(b"\x1b[5;1H\n\n\n");
+    prune(&mut s);
+    assert_eq!((rows_and_cols(&s), from(&s, -2), from(&s, -1)), (vec![], vec![(0, 2)], vec![]));
+    assert_eq!(from(&s, 0), rows_and_cols(&s));
+    // Deleting every place on the screen leaves those in the history.
+    s.feed(g("a=d,d=a", "").as_bytes());
+    assert_eq!(from(&s, -2), [(0, 2)]);
+    // Past the rows the history keeps, it goes.
+    s.feed(b"\n\n");
+    prune(&mut s);
+    assert_eq!(from(&s, -4), [(0, 2)]);
+    s.feed(b"\n");
+    prune(&mut s);
+    assert_eq!(from(&s, -6), []);
+    // The alternate screen keeps no history: a place scrolled off it goes.
+    s.feed(b"\x1b[?1049h");
+    s.feed(g("a=t,i=1,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    put(&mut s, 1, 1);
+    s.feed(b"\x1b[5;1H\n");
+    prune(&mut s);
+    assert_eq!(from(&s, -1), []);
+}

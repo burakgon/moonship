@@ -602,14 +602,15 @@ impl Images {
         Ok((cols, rows))
     }
 
-    /// Every place on a screen of `rows` rows, in the order they are drawn:
-    /// by z, then by image id, then as they came.
-    pub fn placements(&self, rows: usize) -> Vec<Placed<'_>> {
+    /// Every place on `rows` rows from row `first` of the screen, which is
+    /// above its top if negative, in the order they are drawn: by z, then
+    /// by image id, then as they came. Rows count from `first`.
+    pub fn placements(&self, first: i64, rows: usize) -> Vec<Placed<'_>> {
         let mut placed: Vec<Placed> = self
             .placements
             .iter()
             .filter_map(|p| {
-                let row = p.line - self.scrolls;
+                let row = p.line - self.scrolls - first;
                 let image = self.images.get(&p.image)?;
                 let placed = Placed { image, id: p.id, row, col: p.col, cols: p.cols, rows: p.rows, source: p.source, offset: p.offset, fit: p.fit, z: p.z, serial: p.serial };
                 (row + i64::from(p.rows) > 0 && row < rows as i64).then_some(placed)
@@ -675,7 +676,7 @@ impl Images {
     /// `cursor`: the places `d` names go; in capitals, the images they were
     /// of too, once they have none left, and with `I`, `N`, `R` and `F`
     /// images never put. Cells count from 1; one at 0 names none.
-    pub fn delete(&mut self, command: &Command, cursor: (usize, usize), rows: usize) {
+    pub fn delete(&mut self, command: &Command, cursor: (usize, usize), rows: usize, above: usize) {
         self.abort();
         let (scrolls, [x, y, ..], z) = (self.scrolls, command.source, command.z);
         let covers = |p: &Placement, row: Option<i64>, col: Option<usize>| {
@@ -727,14 +728,15 @@ impl Images {
                 }
             }
         }
-        self.prune();
+        self.prune(above);
     }
 
-    /// Forgets the places wholly above the screen's top, and the images
-    /// with no id left with no place, as kitty does.
-    pub fn prune(&mut self) {
+    /// Forgets the places wholly above the `above` rows over the screen's
+    /// top its history keeps, and the images with no id left with no
+    /// place, as kitty does.
+    pub fn prune(&mut self, above: usize) {
         let scrolls = self.scrolls;
-        self.placements.retain(|p| p.line - scrolls + i64::from(p.rows) > 0);
+        self.placements.retain(|p| p.line - scrolls + i64::from(p.rows) > -(above as i64));
         let unplaced: Vec<u64> = self.images.values().filter(|image| image.id == 0 && !self.placements.iter().any(|p| p.image == image.serial)).map(|image| image.serial).collect();
         for serial in unplaced {
             self.forget(serial);

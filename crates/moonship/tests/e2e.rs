@@ -1552,6 +1552,27 @@ fn a_window_draws_each_image_as_it_was_sent_after_the_core_crashes() {
 }
 
 #[test]
+fn a_window_scrolled_back_shows_the_images_in_the_history_with_their_rows() {
+    let ms = Moonship::new();
+    // A red image beside "here", then lines enough to scroll its row three
+    // rows into the history.
+    let output = [&b"here\x1b[1;5H"[..], &kitty("a=T,f=24,s=1,v=1,c=2,r=1,C=1,q=2", &[255, 0, 0]), b"\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7"].concat();
+    let id = showing(&ms, &output, 20, 6);
+    let (cw, ch) = Picture::render(&ms, &id, 20, 6).cell;
+    let at = |pixels: &[u8], col: usize, row: usize| <[u8; 4]>::try_from(&pixels[((row * ch + ch / 2) * 20 * cw + col * cw + cw / 2) * 4..][..4]).unwrap();
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame_until(&ms, |pixels| pixels.len() >= 20 * cw * 6 * ch * 4);
+    // Scrolled back three rows: "here" on the top row, its image beside it.
+    assert_eq!(app.ask("wheel 10 10 3"), "ok");
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| at(pixels, 4, 0) == [255, 0, 0, 255]);
+    assert_eq!(at(&pixels, 5, 0), [255, 0, 0, 255]);
+    assert_ne!(at(&pixels, 4, 1), [255, 0, 0, 255], "the image stays on its row");
+    // Back on the screen, it is above it.
+    assert_eq!(app.ask("wheel 10 10 -3"), "ok");
+    app.frame_until(&ms, |pixels| (0..6).all(|row| at(pixels, 4, row) != [255, 0, 0, 255]));
+}
+
+#[test]
 fn the_app_fits_its_terminal_to_its_window() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "trap 'stty size' WINCH; while :; do sleep 0.05; done"]);

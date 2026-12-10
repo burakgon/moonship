@@ -380,7 +380,11 @@ impl Pane {
         let shown = self.shown(live);
         let selection = self.selection.and_then(|s| s.span(shown));
         let composing = if self.back.is_some() { ("", 0) } else { composing };
-        renderer::View { id: self.id, connection: live.connections, screen: shown, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection, link: self.link }
+        // The images of the history shown are the screen's, which keeps
+        // them above its top.
+        let first = self.back.as_ref().map_or(0, |back| back.top as i64 - live.top() as i64);
+        let pictures = (&live.screen, first);
+        renderer::View { id: self.id, connection: live.connections, screen: shown, pictures, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection, link: self.link }
     }
 
     /// The screen shown: the history if it is scrolled back, else the

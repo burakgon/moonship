@@ -1199,10 +1199,14 @@ at `50930a4`; the protocol is
   draws it, by Terminal and serial: a screen rebuilt, as on every resize,
   draws without reading them again. Up to 128 MiB of images no frame
   shows stay, so that a Terminal shown again draws at once.
-- **Not yet: images in the history.** kitty and Ghostty keep places that
-  scroll off the top, and show them when the history is scrolled back;
-  here a place wholly above the screen goes at the next command, and the
-  history shows text alone.
+- **Images in the history**: a place scrolled off the top stays with its
+  rows, and the window shows it when the history is scrolled back, as
+  kitty and Ghostty do. It goes once its rows are past the lines the
+  history keeps, counted as lines even where the history's bytes keep
+  fewer; on the alternate screen, which keeps no history, as it leaves
+  the top. Deleting the places on the screen leaves those in the
+  history, as kitty does. Laid out at another width, the history's
+  places go (kitty keeps them put; Ghostty moves them with their cells).
 - **A query (`a=q`) is answered as kitty answers it**: OK for an image
   sent directly that would be kept, its error otherwise, nothing kept,
   before the device attributes asked after it; none without an id, which
@@ -1364,8 +1368,7 @@ these are checked only in pictures of them):
   image, in a Terminal: the image should show where the program put it,
   under text with a negative z and over it otherwise, dimmed with an
   unfocused Pane, and the text after it where it was, through a resize, a
-  crash of the Core and a Handoff. Scrolled back, the history shows text
-  alone for now.
+  crash of the Core and a Handoff; and in the history, scrolled back.
 
 To decide:
 

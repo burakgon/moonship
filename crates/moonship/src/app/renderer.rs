@@ -26,6 +26,10 @@ pub struct View<'a> {
     pub id: u32,
     pub connection: u64,
     pub screen: &'a vt::Screen,
+    /// The screen whose images it shows, and the row of it at the view's
+    /// top: the screen itself and 0, or, the history shown scrolled back,
+    /// the screen that kept them and a row above its top.
+    pub pictures: (&'a vt::Screen, i64),
     pub x: usize,
     pub y: usize,
     /// Whether to draw its cursor.
@@ -311,7 +315,8 @@ impl Renderer {
     fn pictures(&mut self, view: &View<'_>, (cw, ch): (usize, usize), pictures: &mut Vec<Picture>) -> [Vec<Run>; 2] {
         let mut layers: [Vec<Run>; 2] = [Vec::new(), Vec::new()];
         let (cw, ch) = (cw as f32, ch as f32);
-        for placed in view.screen.placements() {
+        let (screen, first) = view.pictures;
+        for placed in screen.placements_from(first) {
             let key = (view.id, view.connection, placed.image.serial);
             let frames = self.frames;
             let device = &self.device;

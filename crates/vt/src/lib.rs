@@ -288,7 +288,14 @@ impl Screen {
     /// Where images are put on the screen shown, in the order they are
     /// drawn; a place's row may be above the top.
     pub fn placements(&self) -> Vec<Placed<'_>> {
-        self.grid.images.placements(self.grid.cells.len())
+        self.placements_from(0)
+    }
+
+    /// Where images are put on as many rows as the screen has from its row
+    /// `first`, which is in the history if negative, as the history is
+    /// shown scrolled back: their rows count from `first`.
+    pub fn placements_from(&self, first: i64) -> Vec<Placed<'_>> {
+        self.grid.images.placements(first, self.grid.cells.len())
     }
 
     /// Whether an image is coming in chunks.
@@ -1547,7 +1554,10 @@ impl Grid {
         if self.images.swallow(&command) {
             return;
         }
-        self.images.prune();
+        // The places the history keeps stay with it; the alternate screen
+        // keeps none.
+        let above = if self.underneath.is_none() { self.history_lines } else { 0 };
+        self.images.prune(above);
         match command.action {
             b't' | b'T' | b'q' => {
                 let (first, kept, reply) = self.images.transmit(command);
@@ -1575,7 +1585,7 @@ impl Grid {
             }
             b'd' => {
                 let cursor = (self.row, self.col.min(self.cols() - 1));
-                self.images.delete(&command, cursor, self.cells.len());
+                self.images.delete(&command, cursor, self.cells.len(), above);
             }
             // Animation is not done here: answered as kitty answers it for
             // images that cannot have frames, unless quiet.
