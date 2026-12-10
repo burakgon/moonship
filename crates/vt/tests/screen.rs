@@ -108,7 +108,7 @@ fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     // And which rows go on in the next, as autowrap took their text there.
     let wrapped: Vec<_> = (0..rows as usize).map(|r| s.line(r).last().is_some_and(vt::Cell::wrapped)).collect();
     let history_wrapped: Vec<_> = (0..s.history_len()).map(|i| s.history_wrapped(i)).collect();
-    (cols, lines, history, wrapped, history_wrapped, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec())
+    (cols, lines, history, wrapped, history_wrapped, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec(), s.cell_pixels())
 }
 
 /// Bytes that exercise the engine; each is cut at every point in turn.
@@ -822,8 +822,8 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
     fn pick<'a, T>(random: &mut Random, items: &'a [T]) -> &'a T {
         &items[random.below(items.len())]
     }
-    const NUMBERS: [u16; 26] =
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 25, 38, 48, 58, 47, 1000, 1002, 1003, 1004, 1006, 1047, 1049, 2004, 2026, 65535];
+    const NUMBERS: [u16; 29] =
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 14, 16, 18, 25, 38, 48, 58, 47, 1000, 1002, 1003, 1004, 1006, 1047, 1049, 2004, 2026, 65535];
     match random.below(10) {
         0 | 1 => {
             for _ in 0..1 + random.below(6) {
@@ -878,7 +878,7 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
             out.push(*pick(random, b"78DEHMcZ=>\\0B"));
         }
         8 => {
-            out.extend_from_slice(pick(random, &["\x1bP", "\x1bP1$q", "\x1bP+q", "\x1bPq", "\x1b_G", "\x1b^", "\x1bX"]).as_bytes());
+            out.extend_from_slice(pick(random, &["\x1bP", "\x1bP1$q", "\x1bP+q", "\x1bPq", "\x1b_G", "\x1b^", "\x1bX", "\x1b_moonship:cell=9x17", "\x1b_moonship:cell="]).as_bytes());
             for _ in 0..random.below(5) {
                 out.push(*pick(random, b"am;\x07\x01#"));
             }
@@ -913,6 +913,8 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
         Kept::AllButHistory => s.snapshot_without_history(),
     };
     let mut original = Screen::new(cols, rows);
+    // A size of cells, as a window tells it, or none, as before any does.
+    original.set_cell_pixels((cols % 3 != 0).then_some((6 + cols, 11 + rows)));
     let mut from = 0;
     if let Some((at, cols, rows)) = resize.filter(|&(at, ..)| at <= split) {
         original.feed(&bytes[..at]);

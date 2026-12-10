@@ -108,6 +108,16 @@ say the word and it changes.
   cells, so the App tells it the size alone, and the panes still fit
   (they stayed at the size before; what was typed got through either
   way). Proven by a test of this App with the Core of the version before.
+  The size of cells is part of a screen, as what images programs place
+  will depend on it: a snapshot carries it first, in an APC of
+  Moonship's own (`ESC _ moonship:cell=14x31 ESC \`, which any other
+  terminal ignores, as an App of before does), so that every screen
+  rebuilt from one knows it: a checkpoint's after a crash, so that the
+  output since is read at the size it was written at; the App's, which
+  the Core sends each Pane; a Handoff's. A program may send it too, and
+  change only what it is answered. Proven by the randomized snapshot
+  tests, which now give screens a size of cells, or none, and ask for it,
+  and by a test of a Core crashed after its window had gone.
 - **A hyperlink (OSC 8) is its URI**, printable ASCII of at most 8 KiB:
   anything else is no link, and the id a program may give is not kept, as
   a link is told by where it leads. It is part of the pen, so the text

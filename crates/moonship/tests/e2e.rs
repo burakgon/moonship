@@ -6516,3 +6516,25 @@ fn a_shell_the_app_opens_with_no_language_set_reads_and_writes_utf_8() {
     ms.ok(&["write", "1", "printf '%s %s\\n' \"$(locale charmap)\" \"$LANG\"\r"]);
     ms.wait_for_screen("1", |rows| rows.iter().any(|row| row.starts_with("UTF-8 ") && row.ends_with(".UTF-8")));
 }
+
+#[test]
+fn a_screen_rebuilt_after_a_crash_knows_the_size_of_its_cells() {
+    let ms = Moonship::new();
+    // It says when the kernel tells it its size in pixels, as the Core
+    // tells the Keeper once it has taken the window's resize, and
+    // checkpointed the screen with the size of its cells.
+    let told = r#"perl -e 'do { select(undef, undef, undef, 0.02); ioctl(STDIN, 0x40087468, $s = "\0" x 8); @w = unpack("S4", $s) } until $w[2]'"#;
+    let script = format!(r"stty raw -echo; printf 'ready\r\n'; {told}; printf 'told\r\n'; head -c 1 >/dev/null; printf '\033[16t'; exec cat -v");
+    let id = ms.open(&["sh", "-c", &script]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let (cw, ch) = Picture::render(&ms, &id, 80, 24).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    ms.wait_for_screen(&id, |rows| rows[1] == "told");
+    // The window goes, then the Core crashes: the screen it rebuilds from
+    // the checkpoint knows the size of its cells still, untold.
+    drop(app);
+    ms.crash_core();
+    ms.ok(&["write", &id, "x"]);
+    ms.wait_for_screen(&id, |rows| rows[2] == format!("^[[6;{ch};{cw}t"));
+}

@@ -56,6 +56,11 @@ pub const CLUSTER_MAX: usize = 32;
 /// those no cell shows; it does again each time their number doubles.
 const CLUSTERS_MIN: usize = 4096;
 
+/// What opens the APC a snapshot tells the size of cells in, as
+/// `ESC _ moonship:cell=<width>x<height> ESC \`: private to this engine,
+/// which other terminals ignore as they ignore any APC they do not know.
+const CELL_PIXELS: &str = "moonship:cell=";
+
 /// How many links a screen numbers before it numbers anew those its cells
 /// and pens still hold.
 const LINKS_MIN: usize = 256;
@@ -603,6 +608,11 @@ impl Screen {
         let g = &self.grid;
         let mut out = Vec::new();
         let mut style = Style::DEFAULT;
+        // The size of cells, which no terminal output carries, first: what
+        // follows, and is fed after, may depend on it.
+        if let Some((width, height)) = g.cell_pixels {
+            out.extend_from_slice(format!("\x1b_{CELL_PIXELS}{width}x{height}\x1b\\").as_bytes());
+        }
         if !g.title.is_empty() {
             out.extend_from_slice(b"\x1b]2;");
             out.extend_from_slice(g.title.as_bytes());
@@ -2278,8 +2288,13 @@ impl Actions for Grid {
         self.last = None;
     }
 
-    fn apc(&mut self, _data: &[u8]) {
+    fn apc(&mut self, data: &[u8]) {
         self.last = None;
+        // The size of cells a snapshot carries: none if it says none.
+        if let Some(size) = data.strip_prefix(CELL_PIXELS.as_bytes()) {
+            let number = |digits: &[u8]| std::str::from_utf8(digits).ok()?.parse::<u16>().ok().filter(|&n| n > 0);
+            self.cell_pixels = size.iter().position(|&b| b == b'x').and_then(|x| Some((number(&size[..x])?, number(&size[x + 1..])?)));
+        }
     }
 
     fn esc(&mut self, intermediate: Option<u8>, action: u8) {
