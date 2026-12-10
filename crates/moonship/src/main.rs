@@ -60,6 +60,9 @@ fn main() -> ExitCode {
         ["sound", name, "--wav", path] => app::sounds::run(name, Some(path)),
         ["render", id, path] => render(id, path, None),
         ["render", id, path, "--theme", theme] => render(id, path, Some(theme)),
+        // Opened from the Finder or the Dock, the bundle's binary is told
+        // nothing: it is the App.
+        [] if bundled() => app::window::run_app(false),
         ["app"] => app::window::run_app(false),
         ["app", "--control"] => app::window::run_app(true),
         ["app", id] => app_window(id, false),
@@ -91,6 +94,12 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether this binary is the one in Moonship.app, in
+/// `Moonship.app/Contents/MacOS`.
+fn bundled() -> bool {
+    std::env::current_exe().is_ok_and(|path| path.parent().is_some_and(|dir| dir.ends_with("Contents/MacOS") && dir.parent().and_then(|contents| contents.parent()).is_some_and(|app| app.extension().is_some_and(|ext| ext == "app"))))
 }
 
 const USAGE: &str = "

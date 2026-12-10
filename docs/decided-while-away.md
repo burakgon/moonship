@@ -1050,6 +1050,23 @@ say the word and it changes.
   time it is used, so the tests make and release a few, not one an App;
   and an App that has a name for its own never falls back to yours.
 
+## Moonship.app
+
+- **`tools/bundle.sh <binary> <folder>` makes Moonship.app**, signed ad
+  hoc: by no one's identity, so it runs on the Mac that made it; a release
+  for others waits for your Developer ID and notarization. Its identifier
+  is `com.bgnresearch.moonship`, its version the workspace's, and it asks
+  for macOS 26. The binary in it, told nothing, as the Finder and the
+  Dock tell it nothing, is the App; typed `moonship` elsewhere, it prints
+  its usage, as before. It has no icon yet. Opened from the Finder or the
+  Dock, macOS brings it forward; opened as `moonship app` from a terminal,
+  it stays behind what you type in, as nothing here takes the focus.
+  Proven by a test that makes the bundle, reads its Info.plist, has
+  `codesign` verify it, and asks the App run from it which bundle it is
+  in. 1.36 MB; launched from it, the App's first frame came in 126 ms on a
+  busy Mac, where the bare binary's came in 100, and 393 ms the first time
+  macOS saw the newly signed code.
+
 ## Benchmarks
 
 - **Moonship's own, with one command** (`cargo test --release --test e2e
@@ -1064,6 +1081,7 @@ say the word and it changes.
   | Measure | Moonship |
   |---|---|
   | Binary | 1.37 MB |
+  | Moonship.app | 1.36 MB |
   | Launch to first frame | 104 ms (median) |
   | Key to the frame that shows its echo | 0.24 to 0.30 ms (median), 0.7 ms (99th percentile), and a display's refresh |
   | A frame | 0.07 to 0.12 ms (median) |
@@ -1125,6 +1143,9 @@ these are checked only in pictures of them):
   ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
   Terminal at work.
 - A guessed Status's ring of beads beside a reported dot, in each theme.
+- Moonship.app (`tools/bundle.sh target/release/moonship target`, then
+  `target/Moonship.app`): double-clicked, it should open its window in
+  front.
 - Control-Return and Control-/ on your keyboard, in `cat -v` in a
   Terminal: they should show `^M` and `^_`.
 - A program setting your clipboard (OSC 52), as Neovim's `"+y` does over
@@ -1146,6 +1167,7 @@ To decide:
   as Rex has.
 - Under fish, an Agent comes back as a shell: fish reads `-c` its own way,
   and no fish was here to test a wrapper for it.
+- Moonship's icon: Moonship.app has none yet.
 - Whether the window keeps two surfaces to draw in rather than three:
   12 MB less at its first size, some 59 MB less full screen on a 5K
   display, but it may wait for a surface while output scrolls, which would

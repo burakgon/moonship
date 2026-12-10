@@ -2175,15 +2175,34 @@ fn benchmark() {
 
     // The App: its launch, its frames, and a key's echo.
     let ms = Moonship::new();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bundle.sh");
+    assert!(Command::new(&script).args([env!("CARGO_BIN_EXE_moonship"), ms.dir.to_str().unwrap()]).output().unwrap().status.success());
+    let bundle = ms.dir.join("Moonship.app");
+    let files = |dir: &std::path::Path| -> u64 {
+        fn walk(dir: &std::path::Path) -> u64 {
+            std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).map(|path| if path.is_dir() { walk(&path) } else { std::fs::metadata(&path).unwrap().len() }).sum()
+        }
+        walk(dir)
+    };
+    report("Moonship.app", format!("{} bytes", files(&bundle)));
     let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat"]);
     ms.wait_for_screen(&id, |rows| rows[0] == "ready");
-    let mut launches = Vec::new();
-    for _ in 0..10 {
-        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let mut app = AppWindow::open(&ms, &id);
-        launches.push(((first_frame(&mut app) - before) / 1000) as u64);
+    for (what, binary) in [("launch to first frame", None), ("launch to first frame, from Moonship.app", Some(bundle.join("Contents/MacOS/moonship")))] {
+        let mut launches = Vec::new();
+        for _ in 0..10 {
+            let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let mut app = match &binary {
+                None => AppWindow::open(&ms, &id),
+                Some(binary) => {
+                    let mut child = ms.command_from(binary, &["app", &id, "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+                    let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+                    AppWindow { child, replies }
+                }
+            };
+            launches.push(((first_frame(&mut app) - before) / 1000) as u64);
+        }
+        report(what, spread("µs", launches));
     }
-    report("launch to first frame", spread("µs", launches));
     let mut app = AppWindow::open(&ms, &id);
     first_frame(&mut app);
     for _ in 0..200 {
@@ -6366,4 +6385,30 @@ fn text_selected_in_the_history_scrolled_back_to_is_what_is_copied() {
         assert!(Instant::now() < deadline, "copied {copied:?}, not line 17");
         app.frame(&ms);
     }
+}
+
+#[test]
+fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
+    let ms = Moonship::new();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bundle.sh");
+    let built = Command::new(&script).args([env!("CARGO_BIN_EXE_moonship"), ms.dir.to_str().unwrap()]).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let bundle = ms.dir.join("Moonship.app");
+    let plist = bundle.join("Contents/Info.plist");
+    let key = |name: &str| String::from_utf8(Command::new("plutil").args(["-extract", name, "raw", plist.to_str().unwrap()]).output().unwrap().stdout).unwrap().trim().to_owned();
+    assert_eq!((key("CFBundleIdentifier"), key("CFBundleExecutable"), key("CFBundlePackageType")), ("com.bgnresearch.moonship".into(), "moonship".into(), "APPL".into()));
+    assert_eq!(key("CFBundleShortVersionString"), env!("CARGO_PKG_VERSION"));
+    // Signed, though by no one: ad hoc.
+    let verified = Command::new("codesign").args(["--verify", "--strict", bundle.to_str().unwrap()]).output().unwrap();
+    assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
+    // The App in it, run in control mode, is the bundle's: what macOS
+    // shows of an app, and what it lets one do, are its bundle's.
+    let inner = bundle.join("Contents/MacOS/moonship");
+    let mut child = ms.command_from(&inner, &["app", "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut app = AppWindow { child, replies };
+    assert_eq!(app.ask("bundle"), "ok com.bgnresearch.moonship");
+    // Run anywhere else, it is no bundle's.
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("bundle"), "ok");
 }

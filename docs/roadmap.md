@@ -70,6 +70,9 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **Moonship.app** (2026-12-10): `tools/bundle.sh` makes it from a
+  binary, signed ad hoc (1.36 MB); opened from the Finder or the Dock it
+  is the App, and the App in it knows its bundle.
 - **The clipboard** (2026-12-10): a program shown sets it with OSC 52,
   and never reads it.
 - **Hyperlinks** (2026-12-10): OSC 8 links kept with the text they mark,
@@ -207,7 +210,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    program's work or leave Helpers behind; ⌃⇥ and ⌃⇧⇥ step through the
    Sidebar, ⌘1 to ⌘9 show its rows, ⌘] and ⌘[ step through a Split's
    Panes. With no Terminal, the App opens a shell.
-   Next: notifications and Focus, once bundled.
+   Next: notifications and Focus, now that the App is bundled
+   (`tools/bundle.sh`), which wait for you to allow them.
 
 ## Next
 
@@ -241,7 +245,9 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   sent with the comma key's code reaches no menu item (the tests reach
   Settings through the control channel); a ⌘W on a French layout would
   not either.
-- **The App's launch**, measured on the bundled App: the Metal device, the
+- **The App's launch**, measured on the bundled App (126 ms from
+  Moonship.app on a busy Mac, where the bare binary took 100: the bundle's
+  own cost is to be found): the Metal device, the
   shaders and the font made while AppKit loads (7 ms); the first frame
   drawn before the run loop starts, so that the window never shows empty
   (13 ms); the display link made once the first frame is drawn (4.5 ms).

@@ -206,6 +206,8 @@ pub trait Handler {
 
 methods! {
     fn shared_application() -> Id = Class c"NSApplication" c"sharedApplication";
+    fn main_bundle() -> Id = Class c"NSBundle" c"mainBundle";
+    fn bundle_identifier() -> Id = Instance c"NSBundle" c"bundleIdentifier";
     fn set_activation_policy(policy: isize) -> bool = Instance c"NSApplication" c"setActivationPolicy:";
     fn activation_policy() -> isize = Instance c"NSApplication" c"activationPolicy";
     fn run() = Instance c"NSApplication" c"run";
@@ -424,6 +426,21 @@ impl App {
         unsafe { set_badge_label(dock_tile(self.0), label.as_ref().map_or(std::ptr::null_mut(), |label| label.as_id())) };
         Ok(())
     }
+}
+
+/// The identifier of the bundle the running program is in, as macOS knows
+/// it; none for a program outside one.
+pub fn bundle() -> Option<String> {
+    let class = crate::objc::class(c"NSBundle")?;
+    crate::objc::autoreleasepool(|| {
+        // SAFETY: the main bundle lives as long as the process; its
+        // identifier, autoreleased, is read within the pool.
+        unsafe {
+            let bundle = main_bundle(class);
+            let identifier = if bundle.is_null() { std::ptr::null_mut() } else { bundle_identifier(bundle) };
+            (!identifier.is_null()).then(|| cf::text(identifier))
+        }
+    })
 }
 
 /// Opens `uri` as macOS does: with whatever app handles its scheme, which

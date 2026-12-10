@@ -1314,6 +1314,7 @@ impl Viewer {
                 None => reply(Ok(())),
             },
             ["links"] => reply_text(&self.links_opened.join("\n")),
+            ["bundle"] => reply_text(&appkit::bundle().unwrap_or_default()),
             ["pasteboard"] => reply_text(&view.pasteboard_text().unwrap_or_default()),
             // Answered with what was copied, once Copy is handled: after this.
             ["copy"] => {
