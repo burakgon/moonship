@@ -23,6 +23,7 @@ use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
 use super::find_bar::FindBar;
 use super::hook_card::{HookCard, HookControl};
+use super::icons;
 use super::settings_screen::{Control, SettingsScreen};
 use super::sounds::Player;
 use super::glyphs::{Glyphs, Style};
@@ -30,7 +31,7 @@ use super::keys::Keyboard;
 use super::menus::{self, Command};
 use super::pane::{self, Ask, Asker, Copied, Marked, Pane, lock};
 use super::renderer::{Align, Mark, Renderer};
-use super::sidebar::{self, Bar, Divider, Rect};
+use super::sidebar::{self, Bar, Button, Divider, Rect};
 use super::theme::{DARK, Theme};
 use super::SCALE;
 use crate::settings::{self, FONT_SIZES, Settings};
@@ -149,6 +150,7 @@ fn open(
         link: None,
         pointed: (0.0, 0.0),
         links_opened: Vec::new(),
+        moves: Vec::new(),
         alerts: Alerts::default(),
         sounded: Vec::new(),
         player: Player::default(),
@@ -175,6 +177,11 @@ fn open(
         copy_wanted: false,
         keyboard: Keyboard::default(),
         stats: Stats::default(),
+        // Tests see it still, as they see each frame they ask for.
+        turning: !control,
+        stilled: 0,
+        turned: Instant::now(),
+        next_step: None,
     };
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
     window.set_appearance(fixed)?;
@@ -365,6 +372,11 @@ enum Pressed {
     /// An entry in the Attention strip, which looks at its Agent when let
     /// go of.
     Entry(u32),
+    /// A button at the Sidebar's head, used when let go of over it.
+    Button(Button),
+    /// Where the window has nothing but its title bar would: a press there
+    /// moves the window.
+    Chrome,
     /// The settings screen's card, at a control or not; or the window
     /// around a card, which puts it away when let go of.
     Setting(Option<Control>),
@@ -428,6 +440,9 @@ struct Viewer {
     /// The links a ⌘-click would have opened, in control mode, which opens
     /// none.
     links_opened: Vec<String>,
+    /// In control mode, how many clicks each press that would have moved
+    /// the window was, for the control channel's `moves`.
+    moves: Vec<usize>,
     alerts: Alerts,
     /// The Alerts sounded, and when, in control mode, which sounds none.
     sounded: Vec<(Alert, SystemTime)>,
@@ -471,6 +486,14 @@ struct Viewer {
     keyboard: Keyboard,
     /// What the App measures of itself, with `--control` only.
     stats: Stats,
+    /// A working Agent's arc: whether it turns, as it does unless the
+    /// control channel stills it; the step it is stilled at then; when it
+    /// started turning, from which its steps are counted; and when its next
+    /// step is due, if a wake is on its way for it.
+    turning: bool,
+    stilled: u8,
+    turned: Instant,
+    next_step: Option<Instant>,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -705,6 +728,18 @@ impl Viewer {
                             self.look_at(view, id);
                         }
                     }
+                    Some(Pressed::Chrome) => {
+                        if mouse.kind == MouseKind::Down {
+                            self.move_window(view, mouse.clicks);
+                        }
+                    }
+                    Some(Pressed::Button(button)) => {
+                        if mouse.kind == MouseKind::Up && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
+                            match button {
+                                Button::New => self.new_terminal(),
+                            }
+                        }
+                    }
                     // A control is used when let go of over it.
                     Some(Pressed::Setting(Some(control))) => {
                         if mouse.kind == MouseKind::Up && self.screen.as_ref().and_then(|screen| screen.control_at(mouse.x, mouse.y)) == Some(control) {
@@ -783,6 +818,13 @@ impl Viewer {
             Event::Focus(focused) => {
                 self.key = focused;
                 if self.tell_focus() {
+                    view.request_frame();
+                }
+            }
+            // Back on screen, a working Agent's arc turns on from where the
+            // clock has it.
+            Event::Visible(shown) => {
+                if shown && self.bar.as_ref().is_some_and(Bar::spinning) {
                     view.request_frame();
                 }
             }
@@ -1021,6 +1063,12 @@ impl Viewer {
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
         }
+        // A working Agent's arc is due its next step: a millisecond early,
+        // the wake for it is not missed.
+        if self.next_step.is_some_and(|due| Instant::now() + Duration::from_millis(1) >= due) {
+            self.next_step = None;
+            view.request_frame();
+        }
         // A PNG read meanwhile is drawn now.
         if self.renderer.take_read() {
             view.request_frame();
@@ -1123,6 +1171,8 @@ impl Viewer {
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
             Some(bar) if let Some(id) = bar.entry_at(x, y) => Some(Pressed::Entry(id)),
+            Some(bar) if let Some(button) = bar.button_at(x, y) => Some(Pressed::Button(button)),
+            Some(bar) if bar.moves_window(x, y) => Some(Pressed::Chrome),
             Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false, by_row: true }),
             Some(bar) if let Some(divider) = bar.divider_at(x, y) => Some(Pressed::Divider(divider)),
             Some(bar) if let Some(id) = bar.header_at(x, y) => Some(Pressed::Row { id: Some(id), at: (x, y), dragged: false, by_row: false }),
@@ -1154,6 +1204,18 @@ impl Viewer {
         }
         self.link = found;
         self.point(x, y);
+    }
+
+    /// Moves the window with the pointer, from a press `clicks` clicks long,
+    /// as its title bar would. In control mode it keeps the press instead,
+    /// for the control channel's `moves`: a synthesized press is no event
+    /// AppKit is handling.
+    fn move_window(&mut self, view: View, clicks: usize) {
+        if self.control {
+            self.moves.push(clicks);
+        } else {
+            view.move_window();
+        }
     }
 
     /// Opens a link to the web or to mail as macOS does; any other it
@@ -1397,6 +1459,11 @@ impl Viewer {
         }
         // Rows that move glide to their places, a step each frame.
         let gliding = self.bar.as_mut().is_some_and(|bar| bar.glide(started));
+        let step = if self.turning { self.step_at(started) } else { self.stilled };
+        if let Some(bar) = &mut self.bar {
+            bar.spin(step);
+            bar.measure(&mut self.glyphs);
+        }
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
         let mut over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
         if let Some(hint) = self.hint() {
@@ -1467,6 +1534,28 @@ impl Viewer {
         if let Some(result) = captured {
             reply(result);
         }
+        self.turn(view, started);
+    }
+
+    /// The step of its turn a working Agent's arc is at, at `now`.
+    fn step_at(&self, now: Instant) -> u8 {
+        let steps = now.saturating_duration_since(self.turned).as_micros() / icons::STEP.as_micros();
+        (steps % u128::from(icons::TURN)) as u8
+    }
+
+    /// Wakes the window when a working Agent's arc is due its next step,
+    /// for as long as it shows one turning on screen: the window draws a
+    /// frame for each step, some 24 a second, and none while it is hidden.
+    fn turn(&mut self, view: View, now: Instant) {
+        let shown = self.control || view.on_screen();
+        if !self.turning || !shown || self.next_step.is_some() || !self.bar.as_ref().is_some_and(Bar::spinning) {
+            return;
+        }
+        let step = icons::STEP.as_micros();
+        let into = now.saturating_duration_since(self.turned).as_micros() % step;
+        let delay = Duration::from_micros((step - into) as u64);
+        self.next_step = Some(now + delay);
+        view.waker().wake_after(delay);
     }
 
     fn resized(&mut self, view: View, width: usize, height: usize, scale: f64) {
@@ -1574,6 +1663,7 @@ impl Viewer {
                 None => reply(Ok(())),
             },
             ["links"] => reply_text(&self.links_opened.join("\n")),
+            ["moves"] => reply_text(&self.moves.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
             ["bundle"] => reply_text(&appkit::bundle().unwrap_or_default()),
             ["surfaces"] => reply_text(&view.surfaces().to_string()),
             ["restorable"] => reply_text(&view.restorable().to_string()),
@@ -1690,6 +1780,21 @@ impl Viewer {
                 };
                 reply(self.app.set_appearance(dark));
             }
+            // Turns a working Agent's arc as the clock goes, or stills it.
+            ["animate", how @ ("on" | "off")] => {
+                self.turning = *how == "on";
+                view.request_frame();
+                reply(Ok(()));
+            }
+            // Stills it at a step of its turn.
+            ["spin", step] => match step.parse::<u8>() {
+                Ok(step) => {
+                    self.stilled = step;
+                    view.request_frame();
+                    reply(Ok(()));
+                }
+                Err(_) => reply(Err(format!("not a step: {step}"))),
+            },
             ["theme", name] => match Theme::named(name) {
                 Some(theme) => {
                     self.theme = theme;

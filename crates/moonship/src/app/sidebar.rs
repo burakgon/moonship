@@ -9,8 +9,9 @@ use std::time::Instant;
 
 use macos::appkit::Waker;
 
-use super::glyphs::Style;
+use super::glyphs::{Glyphs, Style};
 use super::alerts::Heard;
+use super::icons::{self, Icon};
 use super::renderer::{Align, Mark};
 use super::theme::{Rgb, Rgba, Theme};
 use crate::cli;
@@ -26,6 +27,16 @@ pub enum Drop {
     /// Beside a Pane the Main area shows, on a side: `zone` is that half.
     Pane { target: u32, side: Side, zone: Rect },
 }
+
+/// A button at the Sidebar's head, beside the window's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    /// Opens a Terminal, as ⌘T does.
+    New,
+}
+
+/// The head's buttons, from its end.
+const BUTTONS: [Button; 1] = [Button::New];
 
 /// A divider between two parts of a row or a column the Main area shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -113,66 +124,82 @@ pub struct Drag {
 /// three of these seconds.
 const GLIDE: f64 = 0.06;
 
-/// The Quiet design's sizes, in points.
+/// The design's sizes, in points.
 mod size {
-    /// The Sidebar's margin from the window's edges, its width and its
-    /// corners.
-    pub const INSET: f64 = 8.0;
-    pub const WIDTH: f64 = 266.0;
-    pub const RADIUS: f64 = 16.0;
-    /// Above the rows: room for the window's buttons.
-    pub const HEAD: f64 = 46.0;
-    /// The list's margin from the Sidebar's sides, and above its first row.
-    pub const PAD: f64 = 8.0;
-    pub const TOP: f64 = 2.0;
-    /// Inside a row: its margins, its corners, the Status's column and the
-    /// gap after it, and the Status's dot.
-    pub const ROW_X: f64 = 8.0;
-    pub const ROW_Y: f64 = 7.0;
+    /// The Sidebar's width; above its rows, the room the window's buttons
+    /// take; the margin its rows keep from its sides.
+    pub const WIDTH: f64 = 260.0;
+    pub const HEAD: f64 = 44.0;
+    pub const PAD: f64 = 10.0;
+    /// A button at the head, a square centered on the line the window's
+    /// buttons are.
+    pub const BUTTON: f64 = 26.0;
+    pub const BUTTON_LINE: f64 = 16.0;
+    /// A row: as high as a title alone, or a title with a message under
+    /// it; the room between two rows, its corners and its margin.
+    pub const ROW: f64 = 36.0;
+    pub const ROW_TALL: f64 = 52.0;
+    pub const ROW_GAP: f64 = 2.0;
     pub const ROW_RADIUS: f64 = 9.0;
-    pub const MARK: f64 = 10.0;
-    pub const GAP: f64 = 8.0;
-    pub const DOT: f64 = 8.0;
-    /// A title's line and its baseline; a message's line, with the point
-    /// above it, and its baseline.
-    pub const TITLE: f64 = 16.0;
-    pub const TITLE_BASE: f64 = 12.5;
-    pub const MESSAGE: f64 = 16.0;
-    pub const MESSAGE_BASE: f64 = 12.5;
+    pub const ROW_X: f64 = 6.0;
+    /// The square a row's icon is drawn on, its corners, and the room after
+    /// it.
+    pub const TILE: f64 = 26.0;
+    pub const TILE_RADIUS: f64 = 7.0;
+    pub const TILE_GAP: f64 = 9.0;
+    /// The Status's dot, on the square's lower right corner and this far
+    /// past it, in a ring of what is under the row.
+    pub const DOT: f64 = 9.0;
+    pub const DOT_OUT: f64 = 2.0;
+    pub const DOT_RING: f64 = 2.0;
+    /// A title's baseline, and a message's under it.
+    pub const TITLE_BASE: f64 = 22.5;
+    pub const MESSAGE_BASE: f64 = 39.0;
+    /// The least room between a title and its folder, and the least a
+    /// folder is written in.
+    pub const FOLDER_GAP: f64 = 8.0;
+    pub const FOLDER_LEAST: f64 = 28.0;
     /// The rule after the pinned rows, with its margins above and below.
     pub const RULE: f64 = 13.0;
+    /// The box a Split's rows share: how far it reaches round them, its
+    /// corners, and the room above and below it.
+    pub const GROUP: f64 = 4.0;
+    pub const GROUP_RADIUS: f64 = 12.0;
+    pub const GROUP_GAP: f64 = 2.0;
     /// The Attention strip: its card's padding, corners and margin below
     /// it; its heading's line and baseline; an entry's line, baseline and
-    /// margins, and the room kept for its Status.
+    /// margins, and its Status's dot; the capsule its Status is written in,
+    /// and the room each side of the word.
     pub const STRIP_PAD: f64 = 6.0;
     pub const STRIP_RADIUS: f64 = 12.0;
-    pub const STRIP_GAP: f64 = 8.0;
-    pub const STRIP_HEAD: f64 = 20.0;
-    pub const STRIP_HEAD_BASE: f64 = 13.0;
-    pub const ENTRY: f64 = 26.0;
-    pub const ENTRY_BASE: f64 = 17.0;
-    pub const ENTRY_X: f64 = 6.0;
-    pub const ENTRY_STATUS: f64 = 52.0;
-    /// A Split's rows, right of its bracket; the bracket's line; the room
-    /// above and below the Split.
-    pub const INDENT: f64 = 14.0;
-    pub const BRACKET: f64 = 7.0;
-    pub const TICK: f64 = 15.0;
-    pub const SPLIT_GAP: f64 = 2.0;
-    /// The Main area's title, above its Terminals, and the margins around
-    /// them; between a Split's Panes, and above each.
-    pub const TITLE_BAR: f64 = 40.0;
-    pub const DIVIDER: f64 = 1.0;
-    pub const HEADER: f64 = 26.0;
+    pub const STRIP_GAP: f64 = 10.0;
+    pub const STRIP_HEAD: f64 = 22.0;
+    pub const STRIP_HEAD_BASE: f64 = 15.0;
+    pub const ENTRY: f64 = 28.0;
+    pub const ENTRY_BASE: f64 = 18.5;
+    pub const ENTRY_X: f64 = 8.0;
+    pub const ENTRY_DOT: f64 = 8.0;
+    pub const PILL: f64 = 18.0;
+    pub const PILL_X: f64 = 7.0;
+    /// The Main area: its margin from the window's edges, and between two
+    /// cards, its Terminals'; their corners; the header at the top of
+    /// each, with its margin, its icon and its baseline; the margins
+    /// round a Terminal's cells.
+    pub const MARGIN: f64 = 8.0;
+    pub const GUTTER: f64 = 8.0;
+    pub const CARD_RADIUS: f64 = 10.0;
+    pub const HEADER: f64 = 34.0;
+    pub const HEADER_X: f64 = 12.0;
+    pub const HEADER_BASE: f64 = 21.5;
+    pub const MAIN_X: f64 = 12.0;
+    pub const MAIN_TOP: f64 = 2.0;
+    pub const MAIN_BOTTOM: f64 = 10.0;
     /// The least a divider dragged leaves a Pane, across or down.
     pub const LEAST: f64 = 80.0;
-    pub const MAIN_X: f64 = 12.0;
-    pub const MAIN_TOP: f64 = 8.0;
-    pub const MAIN_BOTTOM: f64 = 10.0;
 }
 
 /// Where the Main area starts, in points from the window's left.
-const SIDE: f64 = size::INSET + size::WIDTH + size::INSET;
+const SIDE: f64 = size::WIDTH;
 
 /// What the Core has told of the Sidebar: shared by the thread that hears
 /// it and the window that draws it.
@@ -241,14 +268,14 @@ impl std::fmt::Display for Rect {
     }
 }
 
-/// A Terminal the Main area shows: where its header is drawn, if it shares
-/// the Main area, and the room for its cells.
+/// A Terminal the Main area shows: its card, the header at the card's
+/// top, and the room for its cells under it.
 #[derive(Debug, Clone, Copy)]
 pub struct Shown {
     pub id: u32,
-    pub header: Option<Rect>,
+    pub header: Rect,
     pub room: Rect,
-    /// All of its part of the Main area.
+    /// All of its part of the Main area: its card.
     part: Rect,
 }
 
@@ -297,6 +324,18 @@ pub struct Bar {
     /// each, and whether it is pinned. The room left where it would go.
     slots: Vec<(f64, bool)>,
     room: Option<Rect>,
+    /// The step of its turn a working Agent's arc is drawn at.
+    spin: u8,
+    /// The user's home folder, and for each Terminal whose folder is known,
+    /// what its row calls that folder and how wide that is, in pixels.
+    home: String,
+    folders: HashMap<u32, (String, i32)>,
+    /// For each Terminal with a row, its name, and how wide that is in its
+    /// row and in its card's header, in pixels.
+    names: HashMap<u32, (String, i32, i32)>,
+    /// How wide each Status's name is written, in pixels: idle, working,
+    /// blocked, done, error.
+    words: [i32; 5],
 }
 
 impl Bar {
@@ -321,7 +360,148 @@ impl Bar {
             glided: None,
             slots: Vec::new(),
             room: None,
+            spin: 0,
+            // As the system finds it, through any link on the way: as a
+            // program's folder is told.
+            home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
+            folders: HashMap::new(),
+            names: HashMap::new(),
+            words: [0; 5],
         }
+    }
+
+    /// Measures each Terminal's name and what its row calls its folder, as
+    /// they change, and the Statuses' names, once.
+    pub fn measure(&mut self, glyphs: &mut Glyphs) {
+        let lines = &self.lines;
+        self.names.retain(|id, _| lines.iter().any(|line| line.id == *id));
+        for i in 0..self.lines.len() {
+            let id = self.lines[i].id;
+            if self.names.get(&id).is_some_and(|(known, ..)| *known == self.name(id)) {
+                continue;
+            }
+            let name = self.name(id).into_owned();
+            let mut width = |style| (glyphs.width(&name, style) * self.scale).ceil() as i32;
+            let (row, header) = (width(Style::Title), width(Style::Heading));
+            self.names.insert(id, (name, row, header));
+        }
+        if self.words[0] == 0 {
+            for (word, name) in self.words.iter_mut().zip(STATUSES) {
+                *word = (glyphs.width(name, Style::Note) * self.scale).ceil() as i32;
+            }
+        }
+        let facts = &self.facts;
+        self.folders.retain(|id, _| facts.get(id).is_some_and(|facts| !facts.folder.is_empty()));
+        for facts in self.facts.values().filter(|facts| !facts.folder.is_empty()) {
+            let name = folder_name(&facts.folder, &self.home);
+            if self.folders.get(&facts.id).is_none_or(|(shown, _)| *shown != name) {
+                let width = (glyphs.width(&name, Style::Note) * self.scale).ceil() as i32;
+                self.folders.insert(facts.id, (name, width));
+            }
+        }
+    }
+
+    /// Where a row drawn at `rect` shows its Terminal's folder, on its
+    /// title's line at its end, and what it calls it: in what room its
+    /// title leaves, if that is enough for a short name.
+    fn folder(&self, id: u32, rect: Rect) -> Option<(Rect, &str)> {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let end = rect.x + rect.width - px(size::ROW_X + 4.0);
+        let title = self.names.get(&id).map_or(0, |&(_, width, _)| width);
+        let (name, width) = self.folder_in(id, end - self.text_x(rect) - title - px(size::FOLDER_GAP))?;
+        let base = rect.y + self.title_base(id);
+        Some((Rect { x: end - width, y: base - px(13.0), width, height: px(17.0) }, name))
+    }
+
+    /// What a Terminal's folder is called, and how wide it is written in
+    /// `room` pixels: whole if it fits, else cut short, or left out if the
+    /// room is too little for that.
+    fn folder_in(&self, id: u32, room: i32) -> Option<(&str, i32)> {
+        let (name, width) = self.folders.get(&id)?;
+        let fits = *width <= room || room >= (size::FOLDER_LEAST * self.scale).round() as i32;
+        fits.then_some((name.as_str(), (*width).min(room)))
+    }
+
+    /// Where a row drawn at `rect` starts its title and message.
+    fn text_x(&self, rect: Rect) -> i32 {
+        rect.x + ((size::ROW_X + size::TILE + size::TILE_GAP) * self.scale).round() as i32
+    }
+
+    /// How far down a Terminal's row its title's baseline is: in the
+    /// middle of a row with a title alone, above the message in another.
+    fn title_base(&self, id: u32) -> i32 {
+        let middle = if self.message(id).is_empty() { size::ROW / 2.0 + 4.5 } else { size::TITLE_BASE };
+        (middle * self.scale).round() as i32
+    }
+
+    /// The square a row drawn at `rect` draws its icon on: at its start,
+    /// in the middle of its height.
+    fn tile(&self, rect: Rect) -> Rect {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let side = px(size::TILE);
+        Rect { x: rect.x + px(size::ROW_X), y: rect.y + (rect.height - side) / 2, width: side, height: side }
+    }
+
+    /// Where a row drawn at `rect` shows its Agent's Status: a dot on its
+    /// square's lower right corner.
+    fn badge(&self, rect: Rect) -> Rect {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let (tile, side) = (self.tile(rect), px(size::DOT));
+        let out = px(size::DOT_OUT);
+        Rect { x: tile.x + tile.width - side + out, y: tile.y + tile.height - side + out, width: side, height: side }
+    }
+
+    /// Draws a working Agent's arc at a step of its turn.
+    pub fn spin(&mut self, step: u8) {
+        self.spin = step % icons::TURN;
+    }
+
+    /// Whether the window shows a working Agent's arc, which turns: in its
+    /// row, or in the header of its card.
+    pub fn spinning(&self) -> bool {
+        let height = self.size.1 as i32;
+        self.lines.iter().any(|line| line.rect.y < height && self.working(line.id)) || self.shown.iter().any(|shown| self.working(shown.id))
+    }
+
+    /// Whether an Agent reported it is working: shown by an arc that
+    /// turns, as long as it works.
+    fn working(&self, id: u32) -> bool {
+        self.agent(id).is_some_and(|facts| facts.status == "working" && !facts.inferred)
+    }
+
+    /// Where a working Agent's arc is drawn, in a row drawn at `rect`: in
+    /// the middle of its square, in place of its icon.
+    fn spinner(&self, rect: Rect) -> Rect {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let (width, height) = icons::size(Icon::Spinner(0));
+        let (tile, width, height) = (self.tile(rect), px(width), px(height));
+        Rect { x: tile.x + (tile.width - width) / 2, y: tile.y + (tile.height - height) / 2, width, height }
+    }
+
+    /// Where a button of the head is: at its end, on the line of the
+    /// window's own buttons.
+    fn button(&self, button: Button) -> Rect {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let (side, index) = (px(size::BUTTON), BUTTONS.iter().position(|&b| b == button).unwrap_or(0) as i32);
+        let end = px(size::WIDTH - size::PAD) - index * side;
+        Rect { x: end - side, y: px(size::BUTTON_LINE) - side / 2, width: side, height: side }
+    }
+
+    /// The button at a pixel of the window.
+    pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
+        BUTTONS.into_iter().find(|&button| self.button(button).contains(x, y))
+    }
+
+    /// Whether a press at a pixel of the window, on none of the head's
+    /// buttons, moves the window, as its title bar would: the Sidebar's
+    /// head; the margin above the Main area's cards; the header of a
+    /// Terminal alone there, which no drag takes out of a Split.
+    pub fn moves_window(&self, x: f64, y: f64) -> bool {
+        let px = |points: f64| points * self.scale;
+        let head = x < px(SIDE) && y < px(size::HEAD);
+        let margin = x >= px(SIDE) && y < px(size::MARGIN);
+        let alone = matches!(self.shown.as_slice(), [shown] if shown.header.contains(x, y));
+        head || margin || alone
     }
 
     /// The divider at a pixel of the window, or a few points from it.
@@ -336,9 +516,10 @@ impl Bar {
             .copied()
     }
 
-    /// The Pane whose header is at a pixel of the window.
+    /// The Pane whose header is at a pixel of the window: by its header,
+    /// unless it moves the window, it is dragged out of its Split.
     pub fn header_at(&self, x: f64, y: f64) -> Option<u32> {
-        self.shown.iter().find(|shown| shown.header.is_some_and(|h| h.contains(x, y))).map(|shown| shown.id)
+        self.shown.iter().find(|shown| shown.header.contains(x, y)).map(|shown| shown.id)
     }
 
     /// Starts dragging Terminal `id`, pressed at `press`: by its row, which
@@ -460,11 +641,12 @@ impl Bar {
         self.focus.filter(|&id| self.sidebar.rows.iter().any(|row| row.contains(id))).or(first.first().copied())
     }
 
-    /// The Main area: beside the Sidebar, under the title bar.
+    /// The Main area: beside the Sidebar, a margin in from the window's
+    /// other edges.
     pub fn main_area(&self) -> Rect {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (x, y) = (px(SIDE), px(size::TITLE_BAR));
-        Rect { x, y, width: (self.size.0 as i32 - x).max(0), height: (self.size.1 as i32 - y).max(0) }
+        let (x, y) = (px(SIDE), px(size::MARGIN));
+        Rect { x, y, width: (self.size.0 as i32 - x - px(size::MARGIN)).max(1), height: (self.size.1 as i32 - y - px(size::MARGIN)).max(1) }
     }
 
     /// The Helpers Terminal `id` opened, that are still open.
@@ -535,20 +717,17 @@ impl Bar {
     /// shares say.
     fn lay_out_main(&mut self) {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (width, height) = (self.size.0 as i32, self.size.1 as i32);
-        let area = Rect { x: px(SIDE), y: px(size::TITLE_BAR), width: (width - px(SIDE)).max(1), height: (height - px(size::TITLE_BAR)).max(1) };
+        let area = self.main_area();
         let (mut parts, mut dividers) = (Vec::new(), Vec::new());
         let focus = self.focus();
         if let Some(row) = self.sidebar.rows.iter().find(|row| focus.is_some_and(|id| row.contains(id))) {
-            divide(row, area, px(size::DIVIDER).max(1), px(size::LEAST), &mut parts, &mut dividers);
+            divide(row, area, px(size::GUTTER).max(1), px(size::LEAST), &mut parts, &mut dividers);
         }
-        let alone = parts.len() == 1;
         self.shown = parts
             .into_iter()
             .map(|(id, rect)| {
-                let header = (!alone).then(|| Rect { height: px(size::HEADER).min(rect.height), ..rect });
-                let top = rect.y + header.map_or(0, |h| h.height);
-                let (x, y) = (rect.x + px(size::MAIN_X), top + px(size::MAIN_TOP));
+                let header = Rect { height: px(size::HEADER).min(rect.height), ..rect };
+                let (x, y) = (rect.x + px(size::MAIN_X), rect.y + header.height + px(size::MAIN_TOP));
                 let room = Rect { x, y, width: (rect.x + rect.width - px(size::MAIN_X) - x).max(1), height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y).max(1) };
                 Shown { id, header, room, part: rect }
             })
@@ -559,12 +738,18 @@ impl Bar {
     /// Lays the rows out for a window `size` pixels, `scale` pixels to a
     /// point.
     pub fn lay_out(&mut self, size: (usize, usize), scale: f64) {
+        // At another scale, what was measured in pixels is measured anew.
+        if scale != self.scale {
+            self.folders.clear();
+            self.names.clear();
+            self.words = [0; 5];
+        }
         (self.size, self.scale) = (size, scale);
         let px = |points: f64| (points * scale).round() as i32;
         let (mut lines, mut slots, mut rule, mut room) = (Vec::new(), Vec::new(), None, None);
-        let left = px(size::INSET + size::PAD);
+        let left = px(size::PAD);
         let width = px(size::WIDTH - 2.0 * size::PAD);
-        let mut y = px(size::INSET + size::HEAD + size::TOP);
+        let mut y = px(size::HEAD);
         // The Attention strip, above the rows: the Agents that need the
         // user, in the Sidebar's order.
         let (mut strip, mut entries) = (None, Vec::new());
@@ -604,10 +789,11 @@ impl Bar {
             .collect();
         // How far the room has moved the rows after it down.
         let mut shift = 0;
+        let gap = px(size::ROW_GAP);
         let leave_room = |y: &mut i32, shift: &mut i32, room: &mut Option<Rect>, drag: &Drag| {
             *room = Some(Rect { x: left, y: *y, width, height: drag.size.1 });
-            *y += drag.size.1;
-            *shift += drag.size.1;
+            *y += drag.size.1 + gap;
+            *shift += drag.size.1 + gap;
         };
         let mut last_pinned = None;
         for k in 0..=rows.len() {
@@ -618,27 +804,29 @@ impl Bar {
                 leave_room(&mut y, &mut shift, &mut room, &drag);
             }
             if last_pinned == Some(true) && here.is_some_and(|row| !row.1) {
-                rule = Some(Rect { x: left + px(10.0), y: y + px(6.0), width: width - px(20.0), height: px(1.0).max(1) });
-                y += px(size::RULE);
+                rule = Some(Rect { x: left + px(10.0), y: y + px(6.0) - gap, width: width - px(20.0), height: px(1.0).max(1) });
+                y += px(size::RULE) - gap;
             }
             if let Some(drag) = wanted_here.filter(|drag| !drag.pinned) {
                 leave_room(&mut y, &mut shift, &mut room, &drag);
             }
             let Some((i, row_pinned, ids)) = here else { break };
+            // A Split's rows lie in a box they share, a little in from its
+            // edges.
             let split = ids.len() > 1;
             if split {
-                y += px(size::SPLIT_GAP);
+                y += px(size::GROUP_GAP + size::GROUP);
             }
             let top = y;
-            let (x, w) = if split { (left + px(size::INDENT), width - px(size::INDENT)) } else { (left, width) };
+            let (x, w) = if split { (left + px(size::GROUP), width - 2 * px(size::GROUP)) } else { (left, width) };
             for &id in ids {
-                let height = px(size::ROW_Y * 2.0 + size::TITLE) + if self.message(id).is_empty() { 0 } else { px(size::MESSAGE) };
+                let height = px(if self.message(id).is_empty() { size::ROW } else { size::ROW_TALL });
                 lines.push(Line { id, rect: Rect { x, y, width: w, height }, split: split.then_some(*i) });
-                y += height;
+                y += height + gap;
             }
-            slots.push((f64::from(top + y) / 2.0 - f64::from(shift), *row_pinned));
+            slots.push((f64::from(top + y - gap) / 2.0 - f64::from(shift), *row_pinned));
             if split {
-                y += px(size::SPLIT_GAP);
+                y += px(size::GROUP + size::GROUP_GAP);
             }
             last_pinned = Some(*row_pinned);
         }
@@ -675,40 +863,71 @@ impl Bar {
         Rect { x: x.round() as i32, y: y.round() as i32, ..line.rect }
     }
 
-    /// What a Terminal's row shows, drawn at `rect`: over the row keys go
-    /// to, or an unseen Agent's, a tint; an Agent's Status and message.
-    fn row<'a>(&'a self, id: u32, rect: Rect, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+    /// A Terminal's icon, and its color: a working Agent's arc turning,
+    /// another Agent's star, any other program's prompt.
+    fn icon(&self, id: u32, theme: &Theme) -> (Icon, Rgb) {
+        match self.status(id) {
+            Some(status) if self.working(id) => (Icon::Spinner(self.spin), theme.chrome.status[status]),
+            Some(_) => (Icon::Agent, theme.chrome.secondary),
+            None => (Icon::Prompt, theme.chrome.secondary),
+        }
+    }
+
+    /// What a Terminal's row shows, drawn at `rect` over `under`: over the
+    /// row keys go to, a fill; its icon on a square, its Agent's Status on
+    /// the square's corner; its title and folder, and what its Agent says.
+    fn row<'a>(&'a self, id: u32, rect: Rect, under: Rgb, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
         let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
-        let unseen = self.needs(id);
-        let hue = self.status(id).map(|s| chrome.status[s]);
+        let mut under = under;
         if self.focus() == Some(id) {
-            marks.push(filled(rect, size::ROW_RADIUS, chrome.focus));
-        } else if unseen && let Some([r, g, b]) = hue {
-            marks.push(filled(rect, size::ROW_RADIUS, [r, g, b, 26]));
-        }
-        let (x, y) = (rect.x + px(size::ROW_X), rect.y + px(size::ROW_Y));
-        if let Some(rgb @ [r, g, b]) = hue {
-            let dot = Rect { x: x + px((size::MARK - size::DOT) / 2.0), y: y + px(4.0), width: px(size::DOT), height: px(size::DOT) };
-            if unseen {
-                let halo = Rect { x: dot.x - px(3.0), y: dot.y - px(3.0), width: dot.width + px(6.0), height: dot.height + px(6.0) };
-                marks.push(filled(halo, size::DOT / 2.0 + 3.0, [r, g, b, 61]));
+            if chrome.focus_shadow[3] > 0 {
+                let (width, height) = (rect.width.max(0) as u16, rect.height.max(0) as u16);
+                marks.push(Mark::Shadow { x: rect.x, y: rect.y + px(1.0), width, height, radius: px(size::ROW_RADIUS) as u16, soft: px(3.0) as u16, color: chrome.focus_shadow });
             }
-            status_dot(dot, rgb, self.guessed(id), self.scale, marks);
+            marks.push(filled(rect, size::ROW_RADIUS, chrome.focus));
+            under = blend(under, chrome.focus);
         }
-        let text_x = x + px(size::MARK + size::GAP);
-        let room = (rect.x + rect.width - px(size::ROW_X) - text_x).max(0) as u16;
-        marks.push(Mark::Label { text: self.name(id), style: Style::Title, x: text_x, y: y + px(size::TITLE_BASE), width: room, align: Align::Start, color: chrome.label });
+        let tile = self.tile(rect);
+        marks.push(filled(tile, size::TILE_RADIUS, chrome.tile));
+        let (icon, [r, g, b]) = self.icon(id, theme);
+        let (width, height) = icons::size(icon);
+        marks.push(Mark::Icon { icon, x: tile.x + (tile.width - px(width)) / 2, y: tile.y + (tile.height - px(height)) / 2, color: [r, g, b, 255] });
+        // The Agent's Status, unless its arc shows it: a dot on the
+        // square's corner in a ring of what the row lies on, tinted with
+        // the Status's color while the Agent waits for the user.
+        let unseen = self.needs(id);
+        if let Some(status) = self.status(id).filter(|_| !self.working(id)) {
+            let (rgb @ [r, g, b], guessed) = (chrome.status[status], self.guessed(id));
+            let (dot, ring) = (self.badge(rect), px(size::DOT_RING));
+            let around = Rect { x: dot.x - ring, y: dot.y - ring, width: dot.width + 2 * ring, height: dot.height + 2 * ring };
+            let [r, g, b] = if unseen && !guessed { blend(under, [r, g, b, 0x66]) } else { under };
+            marks.push(Mark::Rect { x: around.x, y: around.y, width: around.width as u16, height: around.height as u16, radius: (around.width / 2) as u16, color: [r, g, b, 255] });
+            status_dot(dot, rgb, guessed, self.scale, marks);
+        }
+        let text_x = self.text_x(rect);
+        let room = (rect.x + rect.width - px(size::ROW_X + 4.0) - text_x).max(0) as u16;
+        let base = rect.y + self.title_base(id);
+        // The folder, at the title's end: the title is cut short before it.
+        let title_room = match self.folder(id, rect) {
+            Some((at, name)) => {
+                marks.push(Mark::Label { text: Cow::Borrowed(name), style: Style::Note, x: at.x, y: base, width: at.width.max(0) as u16, align: Align::End, color: chrome.secondary });
+                (at.x - px(size::FOLDER_GAP) - text_x).max(0) as u16
+            }
+            None => room,
+        };
+        marks.push(Mark::Label { text: self.name(id), style: Style::Title, x: text_x, y: base, width: title_room, align: Align::Start, color: chrome.label });
         let message = self.message(id);
         if !message.is_empty() {
             let color = if unseen { chrome.label } else { chrome.secondary };
-            marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: y + px(size::TITLE + size::MESSAGE_BASE), width: room, align: Align::Start, color });
+            marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: rect.y + px(size::MESSAGE_BASE), width: room, align: Align::Start, color });
         }
     }
 
     /// The Attention strip: a card with a heading that counts the Agents
-    /// that need the user, and an entry for each with its Status.
+    /// that need the user, and an entry for each, its Status written in a
+    /// capsule of its color.
     fn strip_marks<'a>(&'a self, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
         let Some(card) = self.strip else { return };
         let px = |points: f64| (points * self.scale).round() as i32;
@@ -725,20 +944,51 @@ impl Bar {
         marks.push(Mark::Label { text: heading, style: Style::Caption, x, y: card.y + px(size::STRIP_PAD + size::STRIP_HEAD_BASE), width: room, align: Align::Start, color: chrome.secondary });
         for &(id, entry) in &self.entries {
             let x = entry.x + px(size::ENTRY_X);
-            let hue = self.status(id).map(|s| chrome.status[s]);
-            if let Some(rgb) = hue {
-                let dot = Rect { x: x + px((size::MARK - size::DOT) / 2.0), y: entry.y + px((size::ENTRY - size::DOT) / 2.0), width: px(size::DOT), height: px(size::DOT) };
-                status_dot(dot, rgb, self.guessed(id), self.scale, marks);
+            let side = px(size::ENTRY_DOT);
+            let status = self.status(id);
+            if let Some(status) = status {
+                let dot = Rect { x, y: entry.y + (entry.height - side) / 2, width: side, height: side };
+                status_dot(dot, chrome.status[status], self.guessed(id), self.scale, marks);
             }
-            let text_x = x + px(size::MARK + size::GAP);
-            let end = entry.x + entry.width - px(size::ENTRY_X);
-            let status_x = end - px(size::ENTRY_STATUS);
+            let text_x = x + side + px(8.0);
+            let end = entry.x + entry.width - px(size::ENTRY_X - 4.0);
             let baseline = entry.y + px(size::ENTRY_BASE);
-            marks.push(Mark::Label { text: self.name(id), style: Style::Entry, x: text_x, y: baseline, width: (status_x - px(size::GAP) - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
-            if let (Some(facts), Some(color)) = (self.agent(id), hue) {
-                marks.push(Mark::Label { text: Cow::Borrowed(&facts.status), style: Style::Note, x: status_x, y: baseline, width: px(size::ENTRY_STATUS) as u16, align: Align::End, color });
+            let mut name_end = end;
+            if let (Some(facts), Some(status)) = (self.agent(id), status) {
+                let [r, g, b] = chrome.status[status];
+                let word = if self.words[status] > 0 { self.words[status] } else { px(40.0) };
+                let height = px(size::PILL);
+                let pill = Rect { x: end - word - 2 * px(size::PILL_X), y: entry.y + (entry.height - height) / 2, width: word + 2 * px(size::PILL_X), height };
+                marks.push(filled(pill, size::PILL / 2.0, [r, g, b, 0x2e]));
+                marks.push(Mark::Label { text: Cow::Borrowed(&facts.status), style: Style::Note, x: pill.x, y: pill.y + px(size::PILL / 2.0 + 4.0), width: pill.width.max(0) as u16, align: Align::Center, color: [r, g, b] });
+                name_end = pill.x - px(8.0);
             }
+            marks.push(Mark::Label { text: self.name(id), style: Style::Entry, x: text_x, y: baseline, width: (name_end - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
         }
+    }
+
+    /// A Terminal's card in the Main area, and the header at its top: its
+    /// icon, its name, and at its end, its folder.
+    fn card<'a>(&'a self, shown: &Shown, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let chrome = &theme.chrome;
+        card_face(shown.part, self.scale, theme, marks);
+        let header = shown.header;
+        let (icon, [r, g, b]) = self.icon(shown.id, theme);
+        let (x, (width, height)) = (header.x + px(size::HEADER_X), icons::size(icon));
+        marks.push(Mark::Icon { icon, x, y: header.y + (header.height - px(height)) / 2, color: [r, g, b, 255] });
+        let text_x = x + px(width + 8.0);
+        let end = header.x + header.width - px(size::HEADER_X);
+        let base = header.y + px(size::HEADER_BASE);
+        let name = self.names.get(&shown.id).map_or(0, |&(_, _, width)| width);
+        let name_end = match self.folder_in(shown.id, end - text_x - name - px(size::FOLDER_GAP)) {
+            Some((folder, width)) => {
+                marks.push(Mark::Label { text: Cow::Borrowed(folder), style: Style::Note, x: end - width, y: base, width: width as u16, align: Align::End, color: chrome.secondary });
+                end - width - px(size::FOLDER_GAP)
+            }
+            None => end,
+        };
+        marks.push(Mark::Label { text: self.name(shown.id), style: Style::Heading, x: text_x, y: base, width: (name_end - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
     }
 
     /// The Terminal whose row is at a pixel of the window.
@@ -779,26 +1029,32 @@ impl Bar {
     /// An Agent's Status, as an index into the theme's colors.
     fn status(&self, id: u32) -> Option<usize> {
         let facts = self.agent(id)?;
-        ["idle", "working", "blocked", "done", "error"].iter().position(|&s| s == facts.status)
+        STATUSES.iter().position(|&s| s == facts.status)
     }
 
-    /// What the window draws for the Sidebar and the Main area's title.
+    /// What the window draws under its Terminals: the window, the Sidebar
+    /// on it, and the cards the Main area shows them on.
     pub fn marks(&self, theme: &Theme) -> Vec<Mark<'_>> {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
         let mut marks = Vec::new();
-        let height = self.size.1 as i32;
+        let (width, height) = (self.size.0 as i32, self.size.1 as i32);
         let rect = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
-        let opaque = |[r, g, b]: Rgb| [r, g, b, 255];
-        marks.push(rect(Rect { x: 0, y: 0, width: px(SIDE), height }, 0.0, opaque(chrome.window)));
-        let card = Rect { x: px(size::INSET), y: px(size::INSET), width: px(size::WIDTH), height: height - 2 * px(size::INSET) };
-        marks.push(rect(card, size::RADIUS, opaque(chrome.sidebar)));
+        let [r, g, b] = chrome.window;
+        marks.push(rect(Rect { x: 0, y: 0, width, height }, 0.0, [r, g, b, 255]));
+        for button in BUTTONS {
+            let (at, icon) = (self.button(button), match button {
+                Button::New => Icon::Plus,
+            });
+            let (w, h) = icons::size(icon);
+            let [r, g, b] = chrome.secondary;
+            marks.push(Mark::Icon { icon, x: at.x + (at.width - px(w)) / 2, y: at.y + (at.height - px(h)) / 2, color: [r, g, b, 255] });
+        }
         if let Some(rule) = self.rule {
             marks.push(rect(rule, 0.0, chrome.rule));
         }
         self.strip_marks(theme, &mut marks);
-        let focus = self.focus();
-        // The bracket that joins a Split's rows, where they are drawn.
+        // The box a Split's rows share, where they are drawn.
         let mut i = 0;
         while i < self.lines.len() {
             let Some(split) = self.lines[i].split else {
@@ -808,67 +1064,44 @@ impl Bar {
             let rows: Vec<Rect> = self.lines[i..].iter().take_while(|line| line.split == Some(split)).map(|line| self.drawn(line)).collect();
             i += rows.len();
             let (first, last) = (rows[0], rows[rows.len() - 1]);
-            let x = first.x - px(size::INDENT) + px(size::BRACKET);
-            let (top, bottom) = (first.y + px(size::TICK), last.y + px(size::TICK));
-            marks.push(rect(Rect { x, y: top, width: px(1.5), height: bottom - top + px(1.5) }, 0.0, chrome.bracket));
-            for row in &rows {
-                marks.push(rect(Rect { x, y: row.y + px(size::TICK), width: px(6.0), height: px(1.5) }, 0.0, chrome.bracket));
-            }
+            let reach = px(size::GROUP);
+            let group = Rect { x: first.x - reach, y: first.y - reach, width: first.width + 2 * reach, height: last.y + last.height - first.y + 2 * reach };
+            marks.push(rect(group, size::GROUP_RADIUS, chrome.group));
         }
+        let grouped = blend(chrome.window, chrome.group);
         for line in &self.lines {
-            self.row(line.id, self.drawn(line), theme, &mut marks);
-        }
-        // Between a Split's Panes, and above each, its name.
-        for divider in &self.dividers {
-            marks.push(rect(divider.rect, 0.0, opaque(chrome.divider)));
+            self.row(line.id, self.drawn(line), if line.split.is_some() { grouped } else { chrome.window }, theme, &mut marks);
         }
         for shown in &self.shown {
-            let Some(header) = shown.header else { continue };
-            let focused = focus == Some(shown.id);
-            marks.push(rect(header, 0.0, opaque(if focused { chrome.header_focus } else { chrome.header })));
-            let hairline = px(1.0).max(1) / 2;
-            marks.push(rect(Rect { y: header.y + header.height - hairline.max(1), height: hairline.max(1), ..header }, 0.0, chrome.rule));
-            let room = (header.width - 2 * px(30.0)).max(0) as u16;
-            let color = if focused { chrome.label } else { chrome.secondary };
-            marks.push(Mark::Label { text: self.name(shown.id), style: Style::Message, x: header.x + px(30.0), y: header.y + px(size::HEADER / 2.0 + 4.0), width: room, align: Align::Center, color });
+            self.card(shown, theme, &mut marks);
         }
-        // The Main area's title: what it shows.
-        let main_x = px(SIDE);
-        let main_width = (self.size.0 as i32 - main_x).max(0);
-        let names: Vec<Cow<'_, str>> = self.shown.iter().map(|shown| self.name(shown.id)).collect();
-        if !names.is_empty() {
-            let text = Cow::Owned(names.join(" \u{b7} "));
-            let room = (main_width - 2 * px(20.0)).max(0) as u16;
-            marks.push(Mark::Label { text, style: Style::Heading, x: main_x + px(20.0), y: px(size::TITLE_BAR / 2.0 + 4.5), width: room, align: Align::Center, color: chrome.label });
+        // With no Terminal to show, the Main area is an empty card.
+        if self.shown.is_empty() {
+            card_face(self.main_area(), self.scale, theme, &mut marks);
         }
-        let hairline = px(1.0).max(1) / 2;
-        marks.push(rect(Rect { x: main_x, y: px(size::TITLE_BAR) - hairline.max(1), width: main_width, height: hairline.max(1) }, 0.0, chrome.rule));
-        marks.push(rect(Rect { x: main_x, y: 0, width: hairline.max(1), height }, 0.0, chrome.rule));
         marks
     }
 
     /// What is drawn over the Terminals: the Panes keys do not go to,
-    /// dimmed; and a Terminal being dragged, where it would go and its row
-    /// under the pointer.
+    /// faded toward the window; and a Terminal being dragged, where it would
+    /// go and its row under the pointer.
     pub fn over(&self, theme: &Theme) -> Vec<Mark<'_>> {
+        let px = |points: f64| (points * self.scale).round() as i32;
         let focus = self.focus();
-        let [r, g, b] = theme.background;
+        let [r, g, b] = theme.chrome.window;
         let mut marks: Vec<Mark<'_>> = self
             .shown
             .iter()
             .filter(|shown| self.shown.len() > 1 && focus != Some(shown.id))
             .map(|shown| {
-                let top = shown.header.map_or(shown.room.y, |h| h.y + h.height);
-                let (x, width) = (shown.header.map_or(shown.room.x, |h| h.x), shown.header.map_or(shown.room.width, |h| h.width));
-                let height = shown.room.y + shown.room.height - top + (self.scale * size::MAIN_BOTTOM).round() as i32;
-                Mark::Rect { x, y: top, width: width.max(0) as u16, height: height.max(0) as u16, radius: 0, color: [r, g, b, theme.chrome.dim] }
+                let part = shown.part;
+                Mark::Rect { x: part.x, y: part.y, width: part.width.max(0) as u16, height: part.height.max(0) as u16, radius: px(size::CARD_RADIUS) as u16, color: [r, g, b, theme.chrome.dim] }
             })
             .collect();
         if let Some(drag) = self.drag {
-            let px = |points: f64| (points * self.scale).round() as i32;
             if let Some(Drop::Pane { zone, .. }) = drag.drop {
                 let [r, g, b] = theme.cursor;
-                marks.push(Mark::Rect { x: zone.x, y: zone.y, width: zone.width.max(0) as u16, height: zone.height.max(0) as u16, radius: px(10.0) as u16, color: [r, g, b, 0x33] });
+                marks.push(Mark::Rect { x: zone.x, y: zone.y, width: zone.width.max(0) as u16, height: zone.height.max(0) as u16, radius: px(8.0) as u16, color: [r, g, b, 0x33] });
             }
             // The row taken up, under the pointer, casting a shadow.
             let rect = Rect { x: (drag.at.0 - drag.grab.0).round() as i32, y: (drag.at.1 - drag.grab.1).round() as i32, width: drag.size.0, height: drag.size.1 };
@@ -876,7 +1109,7 @@ impl Bar {
             marks.push(Mark::Shadow { x: rect.x, y: rect.y + px(6.0), width, height, radius, soft: px(14.0) as u16, color: theme.chrome.shadow });
             let [r, g, b] = theme.chrome.lifted;
             marks.push(Mark::Rect { x: rect.x, y: rect.y, width, height, radius, color: [r, g, b, 255] });
-            self.row(drag.id, rect, theme, &mut marks);
+            self.row(drag.id, rect, theme.chrome.lifted, theme, &mut marks);
         }
         marks
     }
@@ -887,11 +1120,31 @@ impl Bar {
         // `strip <id> ...`: the entry in the Attention strip that points to
         // Terminal <id>.
         let mut text: String = self.entries.iter().map(|(id, rect)| format!("strip {id} {rect}\n")).collect();
+        // `button <name> ...`: a button at the head.
+        for button in BUTTONS {
+            let name = match button {
+                Button::New => "new",
+            };
+            text += &format!("button {name} {}\n", self.button(button));
+        }
         text.extend(self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)));
-        for shown in &self.shown {
-            if let Some(header) = shown.header {
-                text += &format!("header {} {header}\n", shown.id);
+        // `folder <id> ... <name>`: what a row calls its Terminal's folder.
+        for line in &self.lines {
+            if let Some((at, name)) = self.folder(line.id, line.rect) {
+                text += &format!("folder {} {at} {name}\n", line.id);
             }
+        }
+        // `spinner <id> ... <step>`: a working Agent's arc, at a step of
+        // its turn; `status <id> ... <status>`: another's dot.
+        for line in &self.lines {
+            match self.status(line.id) {
+                Some(_) if self.working(line.id) => text += &format!("spinner {} {} {}\n", line.id, self.spinner(line.rect), self.spin),
+                Some(status) => text += &format!("status {} {} {}\n", line.id, self.badge(line.rect), STATUSES[status]),
+                None => {}
+            }
+        }
+        for shown in &self.shown {
+            text += &format!("header {} {}\n", shown.id, shown.header);
         }
         // `divider <id>.<side> ...`: on that side of the part Terminal <id>
         // begins.
@@ -907,6 +1160,35 @@ impl Bar {
         }
         text
     }
+}
+
+/// The Statuses an Agent reports, in the order of the theme's colors.
+const STATUSES: [&str; 5] = ["idle", "working", "blocked", "done", "error"];
+
+/// A color seen through another laid over it.
+fn blend([r, g, b]: Rgb, [r2, g2, b2, a]: Rgba) -> Rgb {
+    let mix = |under: u8, over: u8| ((u32::from(under) * (255 - u32::from(a)) + u32::from(over) * u32::from(a) + 127) / 255) as u8;
+    [mix(r, r2), mix(g, g2), mix(b, b2)]
+}
+
+/// A card the Main area shows a Terminal on: a hairline edge, then its
+/// face, of the Terminals' background.
+fn card_face(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+    let px = |points: f64| (points * scale).round() as i32;
+    let (edge, radius) = (px(0.5).max(1), size::CARD_RADIUS);
+    let rect = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
+    marks.push(rect(Rect { x: card.x - edge, y: card.y - edge, width: card.width + 2 * edge, height: card.height + 2 * edge }, radius + 0.5, theme.chrome.edge));
+    let [r, g, b] = theme.background;
+    marks.push(rect(card, radius, [r, g, b, 255]));
+}
+
+/// What a row calls a folder: the last part of its path, as a shell's
+/// prompt does; the home folder `~`.
+fn folder_name(folder: &str, home: &str) -> String {
+    if folder == home {
+        return "~".into();
+    }
+    folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("/").into()
 }
 
 /// Divides `rect` among a row's Terminals as its shares say, `gap` pixels
@@ -963,5 +1245,44 @@ fn status_dot(dot: Rect, [r, g, b]: Rgb, guessed: bool, scale: f64, marks: &mut 
         let (x, y) = (middle.0 + ring * angle.cos() - bead / 2.0, middle.1 + ring * angle.sin() - bead / 2.0);
         let width = bead as u16;
         marks.push(Mark::Rect { x: x.round() as i32, y: y.round() as i32, width, height: width, radius: width / 2, color });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use macos::font::Font;
+
+    fn glyphs(scale: f64) -> Glyphs {
+        Glyphs::new(Font::monospaced(13.0).expect("monospaced font"), scale)
+    }
+
+    #[test]
+    fn what_is_measured_in_pixels_is_measured_again_at_another_scale() {
+        let mut bar = Bar::new(Shared::default());
+        bar.facts.insert(1, Facts { id: 1, folder: "/somewhere/moonship".into(), ..Facts::default() });
+        bar.lay_out((2200, 1400), 2.0);
+        bar.measure(&mut glyphs(2.0));
+        let (at_two, words) = (bar.folders[&1].1, bar.words);
+        // The window moved to a display of a point to a pixel.
+        bar.lay_out((1100, 700), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        let at_one = bar.folders[&1].1;
+        assert!((at_one * 2 - at_two).abs() <= 2, "{at_one} pixels at one, {at_two} at two");
+        assert!(bar.words.iter().zip(words).all(|(&one, two)| (one * 2 - two).abs() <= 2), "{:?} at one, {words:?} at two", bar.words);
+    }
+
+    #[test]
+    fn a_folder_is_written_whole_where_it_fits_cut_short_where_there_is_room_and_left_out_where_there_is_not() {
+        let mut bar = Bar::new(Shared::default());
+        bar.lay_out((2200, 1400), 2.0);
+        bar.folders.insert(1, ("~".into(), 16));
+        bar.folders.insert(2, ("moonship".into(), 120));
+        assert_eq!(bar.folder_in(1, 20), Some(("~", 16)), "whole, in less room than a name cut short needs");
+        assert_eq!(bar.folder_in(2, 120), Some(("moonship", 120)));
+        // Cut short, a name needs 28 points: 56 pixels at two to a point.
+        assert_eq!(bar.folder_in(2, 80), Some(("moonship", 80)));
+        assert_eq!(bar.folder_in(2, 56), Some(("moonship", 56)));
+        assert_eq!(bar.folder_in(2, 55), None);
     }
 }

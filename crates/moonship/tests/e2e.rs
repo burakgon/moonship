@@ -1536,6 +1536,21 @@ fn render_lets_a_symbol_wider_than_its_cell_use_a_blank_after_it() {
 }
 
 #[test]
+fn the_app_draws_the_colors_a_program_gives_its_cells_over_their_card() {
+    let ms = Moonship::new();
+    // Cells on red at the top left, and nothing else.
+    let id = ms.open(&["sh", "-c", r"printf '\033[?25l\033[41m      \033[0m'; exec cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("pane", &id).is_some());
+    let [x, y, ..] = described.find("pane", &id).unwrap();
+    let (width, _, _) = app.frame(&ms);
+    // The dark theme's red, where the first cell is, on the card the Main
+    // area shows the Terminal on.
+    let red = [0xff, 0x45, 0x3a];
+    app.frame_until(&ms, |pixels| pixels[((y + 2) * width + x + 2) * 4..][..3] == red);
+}
+
+#[test]
 fn the_app_shows_a_terminal_as_render_draws_it() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[38;2;250;160;20mhello \\342\\224\\200\\342\\224\\200 ok'; read y"]);
@@ -4000,17 +4015,57 @@ fn the_sidebar_shows_each_agents_status_in_its_color_and_what_it_says() {
     }
     let mut app = AppWindow::open_app(&ms);
     // What it says takes a line of its own under its title.
-    let described = app.describe_until(|d| matches!((d.find("row", &agent), d.find("row", &shell)), (Some(a), Some(s)) if a[3] > s[3]));
+    let described = app.describe_until(|d| matches!((d.find("row", &agent), d.find("row", &shell)), (Some(a), Some(s)) if a[3] > s[3]) && d.find("status", &agent).is_some());
+    assert!(described.0.iter().any(|(kind, id, _)| kind == "status" && id == &agent), "{:?}", described.0);
+    assert_eq!(described.find("status", &shell), None, "a shell has no Status");
     let (width, _, pixels) = app.frame(&ms);
     let colors_in = |[x, y, w, h]: [usize; 4]| -> Vec<[u8; 3]> {
         (y..y + h).flat_map(|row| (x..x + w).map(move |col| (row, col))).map(|(row, col)| <[u8; 3]>::try_from(&pixels[(row * width + col) * 4..][..3]).unwrap()).collect()
     };
-    // The dark theme's colors for each Status.
+    // The dark theme's colors for each Status: the Agent's dot is done's,
+    // whole in its middle.
     let statuses = [[0x8e, 0x8e, 0x93], [0x0a, 0x84, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]];
-    let done = statuses[3];
-    assert!(colors_in(described.find("row", &agent).unwrap()).contains(&done), "the Agent's row shows done's color");
-    let shell_colors = colors_in(described.find("row", &shell).unwrap());
-    assert!(statuses.iter().all(|status| !shell_colors.contains(status)), "a shell's row shows no Status");
+    let dot @ [x, y, w, h] = described.find("status", &agent).unwrap();
+    assert_eq!(colors_in([x + w / 2, y + h / 2, 1, 1]), [statuses[3]], "the Agent's dot is done's color");
+    // Where the shell's row would show one, as far from its middle, none.
+    let (a, s) = (described.find("row", &agent).unwrap(), described.find("row", &shell).unwrap());
+    let place = [s[0] + dot[0] - a[0], s[1] + s[3] / 2 + dot[1] - (a[1] + a[3] / 2), w, h];
+    assert!(statuses.iter().all(|status| !colors_in(place).contains(status)), "a shell's row shows no Status");
+}
+
+#[test]
+fn the_ring_round_an_agents_dot_takes_its_color_while_it_waits_for_the_user_unless_guessed() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    // Before anyone looked: an Agent that reports it is done, and a program
+    // that asked for attention, guessed to wait for the user.
+    let agent = ms.open(&["sh", "-c", r"printf '\033]7501;state=done:app=test-agent\033\\'; exec cat"]);
+    let guessed = ms.open(&["sh", "-c", r"printf '\033]9;Ready\033\\'; exec cat"]);
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent} {guessed}\n")));
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    // In the ring round a dot, out from its left; their rows lie on the
+    // window, keys going to the shell.
+    let ring = |app: &mut AppWindow, id: &str| -> [u8; 3] {
+        app.describe_until(|d| d.find("status", id).is_some() && d.find("pane", &shell).is_some());
+        app.settles();
+        let [x, y, _, h] = app.describe().find("status", id).unwrap();
+        let (width, _, pixels) = app.frame(&ms);
+        let scale = width / 1100;
+        <[u8; 3]>::try_from(&pixels[((y + h / 2) * width + x - 3 * scale / 2) * 4..][..3]).unwrap()
+    };
+    // The dark theme's window, and its color for Done, of which the ring
+    // takes 40%.
+    let (window, done) = ([0x2c, 0x2c, 0x2f], [0x30, 0xd1, 0x58]);
+    let tinted = ring(&mut app, &agent);
+    let near = |i: usize| (f64::from(tinted[i]) - (0.6 * f64::from(window[i]) + 0.4 * f64::from(done[i]))).abs() <= 3.0;
+    assert!((0..3).all(near), "waiting, its ring is tinted: {tinted:?}");
+    assert_eq!(ring(&mut app, &guessed), window, "a guessed Status's ring is not");
+    // Looked at, it waits no more.
+    ms.ok(&["focus", &agent]);
+    ms.ok(&["focus", &shell]);
+    wait_for_layout(&ms, |l| l.contains(&format!("unseen {guessed}\n")));
+    assert_eq!(ring(&mut app, &agent), window, "seen, its ring is not");
 }
 
 #[test]
@@ -4146,6 +4201,8 @@ fn a_row_dragged_up_the_sidebar_is_moved_there() {
     let mut app = AppWindow::open_app(&ms);
     let described = app.describe_until(|d| d.find("row", &c).is_some());
     let [x, y, _, h] = described.find("row", &a).unwrap();
+    // The rows stand apart by a little.
+    let gap = described.find("row", &b).unwrap()[1] - y - h;
     // Dragged above the first row: while it is dragged, it leaves its place
     // and the rows make room where it would go; let go of, it goes there,
     // the rows gliding to their places, and nothing else moves.
@@ -4153,7 +4210,7 @@ fn a_row_dragged_up_the_sidebar_is_moved_there() {
     let dragging = app.describe();
     let room = dragging.find("drop", "1").unwrap_or_else(|| panic!("the App shows where the row will go: {:?}", dragging.0));
     assert_eq!((room[1], room[3]), (y, h), "room at the top, as tall as the row: {:?}", dragging.0);
-    assert_eq!(dragging.find("row", &a).map(|r| r[1]), Some(y + h), "the first row makes room: {:?}", dragging.0);
+    assert_eq!(dragging.find("row", &a).map(|r| r[1]), Some(y + h + gap), "the first row makes room: {:?}", dragging.0);
     assert!(dragging.find("row", &c).is_none(), "the row dragged leaves its place: {:?}", dragging.0);
     let before = app.frames();
     app.let_go((x + 40, y + 2));
@@ -4306,11 +4363,13 @@ fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
     app.settles();
     assert_eq!(middle(&app.describe(), &bc, true), Some(to.0), "the divider stays where it was let go of");
 
-    // The column's divider, a quarter of the way down it.
+    // The column's divider, a quarter of the way down it. The row's dividers
+    // reach the bottom of the room the Panes share.
     let described = app.describe();
     let [x_cd, _, w_cd, h_cd] = described.find("divider", &cd).unwrap();
     let top = described.find("header", &c).unwrap()[1];
-    let to = (x_cd + w_cd / 2, top + (height - top - h_cd) / 4 + h_cd / 2);
+    let bottom = described.find("divider", &ab).map(|[_, y, _, h]| y + h).unwrap();
+    let to = (x_cd + w_cd / 2, top + (bottom - top - h_cd) / 4 + h_cd / 2);
     app.drag((to.0, described.find("divider", &cd).unwrap()[1] + h_cd / 2), to);
     app.describe_until(|d| middle(d, &cd, false) == Some(to.1));
 
@@ -4321,7 +4380,7 @@ fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
     app.describe_until(|d| d.find("header", &a).is_some_and(|h| h[2] == 80 * scale));
     let [x_cd, y_cd, w_cd, h_cd] = app.describe().find("divider", &cd).unwrap();
     app.drag((x_cd + w_cd / 2, y_cd + h_cd / 2), (x_cd + w_cd / 2, height + 50));
-    app.describe_until(|described| described.find("header", &d).is_some_and(|h| h[1] == height - 80 * scale));
+    app.describe_until(|described| described.find("header", &d).is_some_and(|h| h[1] == bottom - 80 * scale));
     app.settles();
 }
 
@@ -5227,6 +5286,72 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
 }
 
 #[test]
+fn the_plus_at_the_head_of_the_sidebar_opens_a_shell_and_shows_it() {
+    let ms = Moonship::new();
+    let first = ms.open(&["sh", "-c", "exec cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("pane", &first).is_some());
+    // At the head's end, on the line the window's own buttons are centered
+    // on, sixteen points down.
+    let (width, _, _) = app.frame(&ms);
+    let scale = width / 1100;
+    let [x, y, w, h] = described.find("button", "new").unwrap_or_else(|| panic!("no plus: {:?}", described.0));
+    let row = described.find("row", &first).unwrap();
+    assert_eq!(y + h / 2, 16 * scale, "{:?}", described.0);
+    assert_eq!(x + w, row[0] + row[2], "{:?}", described.0);
+    // Pressed, and let go of elsewhere, it does nothing; clicked, it opens a
+    // shell at the end of the Sidebar, and shows it.
+    let (cx, cy) = described.center("button", "new");
+    app.drag((cx, cy), (cx, cy + 200));
+    app.settles();
+    assert_eq!(rows(&app.describe()), [first.as_str()]);
+    app.click_at((cx, cy));
+    let shown = app.describe_until(|d| rows(d).len() == 2 && d.find("pane", &rows(d)[1]).is_some());
+    assert_eq!(rows(&shown)[0], first);
+}
+
+#[test]
+fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
+    let ms = Moonship::new();
+    let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    ms.ok(&["focus", &a]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("header", &a).is_some() && d.find("row", &b).is_some());
+    // In control mode the App keeps the presses that would move its window
+    // with the pointer, and how many clicks each was.
+    let moves = |app: &mut AppWindow| app.ask("moves");
+    assert_eq!(moves(&mut app), "ok");
+    // The Sidebar's head, left of its button, which is the button's own: as
+    // soon as it is pressed, as a title bar is.
+    let [x, y, _, h] = described.find("button", "new").unwrap();
+    let head = (x - 40, y + h / 2);
+    assert_eq!(app.ask(&format!("mouse down 0 {} {}", head.0, head.1)), "ok");
+    assert_eq!(moves(&mut app), "ok 1");
+    assert_eq!(app.ask(&format!("mouse up 0 {} {}", head.0, head.1)), "ok");
+    app.click_at(described.center("button", "new"));
+    assert_eq!(moves(&mut app), "ok 1");
+    // The header of a Terminal alone in the Main area, which no drag takes
+    // out of a Split; twice, as a double click on a title bar.
+    let (hx, hy) = described.center("header", &a);
+    for kind in ["down", "up"] {
+        assert_eq!(app.ask(&format!("mouse {kind} 0 {hx} {hy} 2")), "ok");
+    }
+    assert_eq!(moves(&mut app), "ok 1,2");
+    // The margin above the cards, which the title bar runs along.
+    app.click_at((hx, described.find("header", &a).unwrap()[1] / 2));
+    assert_eq!(moves(&mut app), "ok 1,2,1");
+    // A row, and the cells, are the App's.
+    app.click_at(described.center("row", &b));
+    app.click_at(described.center("pane", &a));
+    assert_eq!(moves(&mut app), "ok 1,2,1");
+    // A Pane's header in a Split is dragged to take it out.
+    ms.ok(&["join", &b, &a, "right"]);
+    let described = app.describe_until(|d| d.find("header", &a).is_some() && d.find("header", &b).is_some());
+    app.click_at(described.center("header", &b));
+    assert_eq!(moves(&mut app), "ok 1,2,1");
+}
+
+#[test]
 fn keys_go_through_the_sidebars_terminals_and_a_splits_panes() {
     let ms = Moonship::new();
     // Programs that ask for keys as kitty sends them, which tell Command
@@ -5809,6 +5934,144 @@ fn the_app_shows_a_guessed_status_as_a_ring_of_dots_and_a_reported_one_whole() {
         assert!(!whole.is_empty() && !hollow(&whole) && groups(&whole) == 1, "{kind}: a reported Status is one whole dot: {whole:?}");
         assert!(!ring.is_empty() && hollow(&ring) && groups(&ring) >= 4, "{kind}: a guessed one, a ring of dots: {ring:?}");
     }
+}
+
+/// Where the Sidebar shows the folder Terminal `id` works in, beside its
+/// title, and what it shows: `folder <id> <x> <y> <width> <height> <text>`.
+fn folder_shown(app: &mut AppWindow, id: &str) -> Option<([usize; 4], String)> {
+    let described = app.ask("describe");
+    let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
+    let line = text.lines().find(|line| line.starts_with(&format!("folder {id} ")))?;
+    let words: Vec<&str> = line.splitn(7, ' ').collect();
+    Some(([2, 3, 4, 5].map(|i| words[i].parse().unwrap()), words[6].to_owned()))
+}
+
+#[test]
+fn the_sidebar_shows_beside_each_title_the_folder_its_terminal_works_in() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let folder = home.join("projects").join("moonship");
+    std::fs::create_dir_all(&folder).unwrap();
+    let open_in = |at: &std::path::Path, command: &[&str]| {
+        let args: Vec<&str> = ["open", "--"].iter().chain(command).copied().collect();
+        let out = ms.command(&args).current_dir(at).output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    // A shell in a project's folder, and programs in the home folder: one
+    // with a title that needs all of its row.
+    let shell = open_in(&folder, &["sh", "-i"]);
+    let other = open_in(&home, &["sh", "-c", "exec cat"]);
+    let long = open_in(&home, &["sh", "-c", r"printf '\033]0;a title long enough to need the whole of its row\007'; exec cat"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    let mut app = AppWindow::open_app(&ms);
+    let until = |app: &mut AppWindow, id: &str, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match folder_shown(app, id) {
+                Some((rect, text)) if text == wanted => return rect,
+                shown => assert!(Instant::now() < deadline, "terminal {id} shows {shown:?}, not {wanted}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let chip = until(&mut app, &shell, "moonship");
+    // The home folder is called as a shell calls it.
+    until(&mut app, &other, "~");
+    // On the title's line, at the row's end.
+    let [x, y, w, h] = app.describe().find("row", &shell).unwrap();
+    assert_eq!(chip[1], y + 19, "on the title's line");
+    assert_eq!(chip[3], 34);
+    assert_eq!(chip[0] + chip[2], x + w - 20, "at the row's end");
+    assert!(chip[2] > 40 && chip[2] < w / 2, "as wide as its name: {chip:?}");
+    assert!(h > 0);
+    // A title that needs the room keeps it: the folder is left out.
+    app.describe_until(|d| d.find("row", &long).is_some());
+    assert_eq!(folder_shown(&mut app, &long), None);
+    // A shell that moves to another folder shows that one.
+    ms.ok(&["write", &shell, "cd ..\r"]);
+    until(&mut app, &shell, "projects");
+    ms.ok(&["write", &shell, "cd\r"]);
+    until(&mut app, &shell, "~");
+}
+
+#[test]
+fn the_app_shows_a_working_agent_as_an_arc_that_turns_and_draws_only_while_it_turns() {
+    let ms = Moonship::new();
+    // A shell, shown, and beside it in the Sidebar an Agent at work.
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    let agent = ms.open(&["sh", "-c", DONES]);
+    wait_for_status(&ms, &agent, "working");
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("spinner", &agent).is_some() && d.find("row", &shell).is_some());
+    assert_eq!(described.find("spinner", &shell), None, "only an Agent at work has one");
+    let [x, y, w, h] = described.find("spinner", &agent).unwrap();
+    assert_eq!((w, h), (28, 28));
+    // In place of its icon: in the middle of the square at its row's start.
+    let [rx, ry, ..] = described.find("row", &agent).unwrap();
+    assert_eq!((x - rx, y - ry), (24, 22));
+    // The dark theme's working blue, over the Sidebar.
+    let blue = [0x0a, 0x84, 0xff];
+    let shares = |app: &mut AppWindow| {
+        let (width, _, pixels) = app.frame(&ms);
+        let pixel = |(px, py): (usize, usize)| <[u8; 3]>::try_from(&pixels[((y + py) * width + x + px) * 4..][..3]).unwrap();
+        let background = pixel((0, 0));
+        // How much of the blue a pixel of the arc's box takes, by its blue.
+        let share = |at| (f64::from(pixel(at)[2]) - f64::from(background[2])) / (f64::from(blue[2]) - f64::from(background[2]));
+        // Its left, and its bottom.
+        (share((4, 14)), share((14, 24)))
+    };
+    // Still in a test, it is turned as asked: at first its head is at the
+    // top and the arc runs down the left, the ring's bottom faint.
+    let (left, bottom) = shares(&mut app);
+    assert!(left > 0.85 && (0.15..0.45).contains(&bottom), "left {left}, bottom {bottom}");
+    assert_eq!(app.ask("spin 18"), "ok");
+    let (left, bottom) = shares(&mut app);
+    assert!(bottom > 0.85 && (0.15..0.45).contains(&left), "half a turn on: left {left}, bottom {bottom}");
+    // Not asked to turn, it draws nothing of itself.
+    app.settles();
+    // Turning, it draws some 24 frames a second, and no more.
+    assert_eq!(app.ask("animate on"), "ok");
+    let step = |app: &mut AppWindow| {
+        let described = app.ask("describe");
+        let lines = described.strip_prefix("ok").unwrap().trim_start().split("\\n");
+        lines.filter(|line| line.starts_with("spinner ")).map(|line| line.rsplit(' ').next().unwrap().to_owned()).next()
+    };
+    let (frames, first) = (app.frames(), step(&mut app));
+    std::thread::sleep(Duration::from_millis(500));
+    let (drawn, then) = (app.frames() - frames, step(&mut app));
+    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
+    assert_ne!(first, then, "it turned");
+    // Done, the Agent has a dot again: nothing turns, nothing is drawn.
+    ms.ok(&["write", &agent, "\r"]);
+    app.describe_until(|d| d.find("spinner", &agent).is_none());
+    app.settles();
+}
+
+#[test]
+fn a_working_agents_arc_turns_only_while_its_row_or_its_card_is_in_sight() {
+    let ms = Moonship::new();
+    let shells: Vec<String> = (0..5).map(|_| ms.open(&["sh", "-c", "exec cat"])).collect();
+    let agent = ms.open(&["sh", "-c", DONES]);
+    wait_for_status(&ms, &agent, "working");
+    ms.ok(&["focus", &agent]);
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 900 200"), "ok");
+    app.describe_until(|d| d.find("pane", &agent).is_some());
+    // Its row lies below the window's bottom; its card shows it, with its
+    // arc in the header.
+    let (_, height, _) = app.frame(&ms);
+    app.describe_until(|d| d.find("row", &agent).is_some_and(|row| row[1] >= height));
+    app.settles();
+    assert_eq!(app.ask("animate on"), "ok");
+    let frames = app.frames();
+    std::thread::sleep(Duration::from_millis(500));
+    let drawn = app.frames() - frames;
+    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
+    // Its card gone, and its row still out of sight, nothing turns.
+    ms.ok(&["focus", &shells[0]]);
+    app.describe_until(|d| d.find("pane", &shells[0]).is_some() && d.find("row", &agent).is_some_and(|row| row[1] >= height));
+    app.settles();
 }
 
 #[test]

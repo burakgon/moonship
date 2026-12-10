@@ -1,0 +1,247 @@
+//! The App's icons, drawn by Moonship itself rather than taken from a font:
+//! a few strokes and fills each, as coverage that a color tints. Each is
+//! drawn once for each size and kept in the atlas with the glyphs.
+
+use std::f64::consts::TAU;
+use std::time::Duration;
+
+/// An icon, in its own box of points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Icon {
+    /// Opens a Terminal.
+    Plus,
+    /// A working Agent: an arc going round a faint ring, at one of `TURN`
+    /// steps of its turn; at the first, its head is at the top.
+    Spinner(u8),
+    /// A Terminal running a shell, or any program but an Agent: a prompt.
+    Prompt,
+    /// An Agent: a star of four points.
+    Agent,
+}
+
+/// The steps of the spinner's turn, and how long each is shown: a turn
+/// takes a second and a half.
+pub const TURN: u8 = 36;
+pub const STEP: Duration = Duration::from_micros(41_667);
+
+/// The coverage of an icon at `scale` pixels to a point: its width and
+/// height in pixels, and a byte a pixel, rows top to bottom. Each pixel is
+/// covered as far as its middle lies inside a part, smoothed over a pixel
+/// at the part's edge; where parts meet, by the one covering it most.
+pub fn draw(icon: Icon, scale: f64) -> (usize, usize, Vec<u8>) {
+    let ((width, height), parts) = shape(icon);
+    let (w, h) = ((width * scale).ceil() as usize, (height * scale).ceil() as usize);
+    let mut data = vec![0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let at = ((x as f64 + 0.5) / scale, (y as f64 + 0.5) / scale);
+            let ink = parts.iter().map(|part| part.ink * (0.5 - part.distance(at) * scale).clamp(0.0, 1.0)).fold(0.0, f64::max);
+            data[y * w + x] = (ink * 255.0).round() as u8;
+        }
+    }
+    (w, h, data)
+}
+
+/// What a part of an icon is: a line or an arc, drawn with a pen of a width
+/// with round ends, or a shape filled.
+enum Form {
+    Line { from: (f64, f64), to: (f64, f64), width: f64 },
+    /// Round `center`, clockwise from angle `from` to `to`, in radians from
+    /// the right, down being a quarter turn.
+    Arc { center: (f64, f64), radius: f64, from: f64, to: f64, width: f64 },
+    Fill(Vec<(f64, f64)>),
+}
+
+/// A part of an icon, and how much of its color it takes.
+struct Part {
+    form: Form,
+    ink: f64,
+}
+
+impl Part {
+    /// How far a point is outside the part, in points: less than zero
+    /// inside it.
+    fn distance(&self, p: (f64, f64)) -> f64 {
+        match &self.form {
+            &Form::Line { from, to, width } => segment(p, from, to) - width / 2.0,
+            &Form::Arc { center, radius, from, to, width } => {
+                let v = (p.0 - center.0, p.1 - center.1);
+                let along = (v.1.atan2(v.0) - from).rem_euclid(TAU);
+                let end = |angle: f64| (center.0 + radius * angle.cos(), center.1 + radius * angle.sin());
+                let off = if along <= to - from { (v.0.hypot(v.1) - radius).abs() } else { length(p, end(from)).min(length(p, end(to))) };
+                off - width / 2.0
+            }
+            Form::Fill(points) => {
+                let edges = points.iter().zip(points.iter().cycle().skip(1));
+                let mut inside = false;
+                let mut near = f64::MAX;
+                for (&a, &b) in edges {
+                    near = near.min(segment(p, a, b));
+                    if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0) {
+                        inside = !inside;
+                    }
+                }
+                if inside { -near } else { near }
+            }
+        }
+    }
+}
+
+fn length(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// How far a point is from the line from `a` to `b`.
+fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (ab, ap) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
+    let t = ((ap.0 * ab.0 + ap.1 * ab.1) / (ab.0 * ab.0 + ab.1 * ab.1)).clamp(0.0, 1.0);
+    length(p, (a.0 + ab.0 * t, a.1 + ab.1 * t))
+}
+
+/// An icon's box, in points.
+pub fn size(icon: Icon) -> (f64, f64) {
+    match icon {
+        Icon::Plus | Icon::Prompt | Icon::Agent | Icon::Spinner(_) => (14.0, 14.0),
+    }
+}
+
+/// An icon's box, in points, and its parts, drawn in points.
+fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
+    let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
+    let parts = match icon {
+        Icon::Plus => vec![line((7.0, 2.2), (7.0, 11.8), 1.6), line((2.2, 7.0), (11.8, 7.0), 1.6)],
+        Icon::Spinner(step) => {
+            let (center, radius, width) = ((7.0, 7.0), 5.2, 1.8);
+            let head = -TAU / 4.0 + TAU * f64::from(step % TURN) / f64::from(TURN);
+            let ring = Part { form: Form::Arc { center, radius, from: 0.0, to: TAU, width }, ink: 0.28 };
+            let arc = Part { form: Form::Arc { center, radius, from: head - 0.3 * TAU, to: head, width }, ink: 1.0 };
+            vec![ring, arc]
+        }
+        Icon::Prompt => vec![line((3.0, 3.8), (6.6, 7.2), 1.6), line((6.6, 7.2), (3.0, 10.6), 1.6), line((8.0, 10.6), (11.4, 10.6), 1.6)],
+        Icon::Agent => {
+            // Four points six points out from the middle, each side between
+            // two a curve drawn in toward it.
+            let tips = [(7.0, 1.0), (13.0, 7.0), (7.0, 13.0), (1.0, 7.0)];
+            let pull = |(x, y): (f64, f64)| (7.0 + (x - 7.0) * 0.12, 7.0 + (y - 7.0) * 0.12);
+            let mut outline = Vec::new();
+            for (i, &from) in tips.iter().enumerate() {
+                let to = tips[(i + 1) % 4];
+                let control = pull((from.0 + to.0 - 7.0, from.1 + to.1 - 7.0));
+                for step in 0..8 {
+                    let t = f64::from(step) / 8.0;
+                    let (a, b, c) = ((1.0 - t) * (1.0 - t), 2.0 * (1.0 - t) * t, t * t);
+                    outline.push((a * from.0 + b * control.0 + c * to.0, a * from.1 + b * control.1 + c * to.1));
+                }
+            }
+            vec![Part { form: Form::Fill(outline), ink: 1.0 }]
+        }
+    };
+    (size(icon), parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The coverage at a point of the icon's box, in points.
+    fn at(icon: Icon, scale: f64, (x, y): (f64, f64)) -> u8 {
+        let (width, _, data) = draw(icon, scale);
+        data[(y * scale) as usize * width + (x * scale) as usize]
+    }
+
+    #[test]
+    fn an_icon_fills_its_box_at_any_scale() {
+        assert_eq!(draw(Icon::Plus, 2.0).0, 28);
+        assert_eq!(draw(Icon::Plus, 2.0).1, 28);
+        assert_eq!(draw(Icon::Agent, 1.0).0, 14);
+        let (width, height, data) = draw(Icon::Prompt, 3.0);
+        assert_eq!((width, height, data.len()), (42, 42, 1764));
+    }
+
+    #[test]
+    fn a_stroke_covers_its_middle_and_nothing_far_from_it() {
+        // The plus's bars cross at the middle of its box.
+        assert_eq!(at(Icon::Plus, 2.0, (7.0, 7.0)), 255);
+        assert_eq!(at(Icon::Plus, 2.0, (7.0, 3.0)), 255);
+        assert_eq!(at(Icon::Plus, 2.0, (0.5, 0.5)), 0);
+        assert_eq!(at(Icon::Plus, 2.0, (3.0, 3.0)), 0);
+    }
+
+    #[test]
+    fn an_edge_is_smoothed_by_how_much_of_a_pixel_it_covers() {
+        // The plus's upright bar is 1.6 points wide around x = 7: at 2
+        // pixels to a point it covers pixels 12.4 to 15.6 across, so pixel
+        // 12 is 60% covered, as is pixel 15.
+        let (width, _, data) = draw(Icon::Plus, 2.0);
+        let row = 6 * width;
+        assert_eq!(data[row + 11], 0);
+        assert!((150..=156).contains(&data[row + 12]), "{}", data[row + 12]);
+        assert_eq!(data[row + 13], 255);
+        assert!((150..=156).contains(&data[row + 15]), "{}", data[row + 15]);
+        assert_eq!(data[row + 16], 0);
+    }
+
+    #[test]
+    fn the_spinner_turns_its_arc_round_a_faint_ring() {
+        let scale = 2.0;
+        // At the first step the arc's head is at the top, and the arc lies
+        // behind it, to the left; the ring's bottom is faint.
+        let (top, bottom, left, right) = ((7.0, 1.8), (7.0, 12.2), (1.8, 7.0), (12.2, 7.0));
+        let faint = at(Icon::Spinner(0), scale, bottom);
+        assert!((40..=90).contains(&faint), "{faint}");
+        assert_eq!(at(Icon::Spinner(0), scale, left), 255);
+        assert_eq!(at(Icon::Spinner(0), scale, (7.0, 7.0)), 0);
+        // Half a turn on, the arc is at the bottom, right of it.
+        let half = TURN / 2;
+        assert_eq!(at(Icon::Spinner(half), scale, bottom), 255);
+        assert_eq!(at(Icon::Spinner(half), scale, right), 255);
+        assert_eq!(at(Icon::Spinner(half), scale, top), faint);
+        // Each step turns it: no two steps look the same.
+        let steps: Vec<Vec<u8>> = (0..TURN).map(|step| draw(Icon::Spinner(step), scale).2).collect();
+        for (i, a) in steps.iter().enumerate() {
+            assert!(steps[i + 1..].iter().all(|b| a != b), "step {i} looks like a later one");
+        }
+        // A step past the turn is the step it comes round to.
+        assert_eq!(draw(Icon::Spinner(TURN + 3), scale), draw(Icon::Spinner(3), scale));
+    }
+
+    #[test]
+    fn the_prompt_is_a_chevron_and_a_line_after_it() {
+        let prompt = |p| at(Icon::Prompt, 2.0, p);
+        // The chevron's point and its arms' ends; nothing inside it.
+        assert_eq!(prompt((6.0, 7.0)), 255);
+        assert_eq!(prompt((3.5, 4.5)), 255);
+        assert_eq!(prompt((3.5, 9.5)), 255);
+        assert_eq!(prompt((3.5, 7.0)), 0);
+        // The line, along the chevron's foot, and nothing above it.
+        assert_eq!(prompt((9.5, 10.0)), 255);
+        assert_eq!(prompt((9.5, 7.0)), 0);
+    }
+
+    #[test]
+    fn the_agent_is_a_star_of_four_points() {
+        let star = |p| at(Icon::Agent, 2.0, p);
+        assert_eq!(star((7.0, 7.0)), 255);
+        for point in [(7.0, 4.0), (10.0, 7.0), (7.0, 10.0), (4.0, 7.0)] {
+            assert_eq!(star(point), 255, "{point:?}");
+        }
+        for between in [(3.0, 3.0), (11.0, 3.0), (11.0, 11.0), (3.0, 11.0)] {
+            assert_eq!(star(between), 0, "{between:?}");
+        }
+    }
+
+    #[test]
+    fn an_icons_box_is_the_one_it_is_drawn_in() {
+        for icon in [Icon::Plus, Icon::Spinner(0), Icon::Prompt, Icon::Agent] {
+            let (width, height) = size(icon);
+            assert_eq!(draw(icon, 2.0).0, (width * 2.0).ceil() as usize, "{icon:?}");
+            assert_eq!(draw(icon, 2.0).1, (height * 2.0).ceil() as usize, "{icon:?}");
+        }
+    }
+
+    #[test]
+    fn a_turn_of_steps_takes_a_second_and_a_half() {
+        let turn = STEP * u32::from(TURN);
+        assert!(turn.abs_diff(Duration::from_millis(1500)) < Duration::from_millis(1), "{turn:?}");
+    }
+}

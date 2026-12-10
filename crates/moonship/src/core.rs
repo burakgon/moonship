@@ -483,6 +483,8 @@ impl Core {
                 {
                     self.memory_changed = true;
                     self.restore_changed = true;
+                    // Its followers are told where it works now.
+                    self.changed.insert(id);
                 }
             }
             // No follower needs to hear of it.
@@ -1635,7 +1637,8 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let (status, kind, app, message, inferred) =
         agent.map(|a| (a.status, a.kind, a.app, a.message, a.inferred)).unwrap_or_default();
     let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
-    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred }
+    let folder = layout.folder(id).unwrap_or_default().to_owned();
+    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder }
 }
 
 fn status_word(status: vt::Status) -> &'static str {

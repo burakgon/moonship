@@ -576,8 +576,9 @@ say the word and it changes.
   emptied and the frame is laid out again, keeping only what it shows. A
   program printing thousands of different emoji takes 45 MiB more than a
   screen of one letter (measured), not 156 MiB.
-- **The themes' colors are Apple's system colors**, as in the Quiet
-  design: light, dark (#1c1c1e) and OLED (#000000).
+- **The themes' colors are Apple's system colors** for text and for the
+  Statuses: Terminals on light, dark (#1c1c1e) and OLED (#000000), on a
+  window of #f2f2f5, #2c2c2f and black.
 - **`moonship render <id> <file.png>`** draws a Terminal as the App shows
   it, for tests, bug reports and screenshots.
 - **The App is `moonship app`**: the Sidebar, and the Main area beside it
@@ -588,20 +589,20 @@ say the word and it changes.
 - **The Sidebar is drawn by the App's renderer**, in Metal, like the
   Terminals: no AppKit table, so it costs no views and draws in the same
   frame. Its text is SF Pro, cut off with an ellipsis at its end; a title
-  with emoji is drawn in color. Its sizes are the Quiet prototype's.
+  with emoji is drawn in color. Its look is the one after Rex's, below.
 - **What a row is called**: the title its program set, else the name of the
   program it runs, else `Terminal N`. An Agent is a program that reports a
-  Status: its row has the Status's dot and its message, tinted while
-  unseen.
+  Status: its row has the Status's dot, on its icon's corner, and its
+  message.
 - **The Main area follows the Core's focus**: whoever moves it (a click, or
   `moonship focus` from a script or an Agent), the App shows it. A click
   shows the row at once and tells the Core, which keeps it; before anything
   is looked at, the first row is shown.
-- **A Split fills the Main area as its shares say**, a hairline between
-  its Panes and a header above each with its name, brighter for the Pane
-  keys go to; the other Panes are dimmed (to 62%, as the Quiet design and
-  Ghostty's default do). A press on a Pane looks at it and goes to its
-  program too. A Pane alone has no header.
+- **A Split fills the Main area as its shares say**, each Pane on a card
+  of its own, 8 points from the next, with a header at its top; the Panes
+  keys do not go to fade toward the window (by 32%: Ghostty's default
+  dims them to 70%). A press on a Pane looks at it and goes to its program
+  too. A Terminal alone in the Main area has a header as well.
 - **Only Terminals on screen are attached**: a Terminal whose row is not
   shown sends the App nothing, and its thread ends when it leaves the
   screen; showing it again attaches anew, and the Core sends its screen.
@@ -625,12 +626,13 @@ say the word and it changes.
   do; reordering the Sidebar looks at nothing.
 - **The Attention strip** is a card at the top of the Sidebar, as in the
   Quiet prototype: "N Agents need you", then an entry for each Agent, in
-  the Sidebar's order, with its Status's dot, its name and its Status in
-  its color. A click on an entry looks at its Terminal. The rows below
-  make room for it.
+  the Sidebar's order, with its Status's dot, its name and its Status
+  written in a capsule of its color. A click on an entry looks at its
+  Terminal. The rows below make room for it.
 - **What the user looks at, they have seen.** Looked at means: the window
   is at the front and the Terminal has its keys. Such a Terminal never
-  waits in the strip, nor is tinted; the App tells the Core it is seen.
+  waits in the strip, nor has its dot lit; the App tells the Core it is
+  seen.
   One shown without keys waits in the strip, silently. The prototype had
   no window at the back: with it at the back, nothing is looked at, and
   everything waits and sounds; coming back to the front, the Terminal
@@ -733,14 +735,20 @@ say the word and it changes.
   sent the whole atlas, up to 16 MB at its largest; now it sends the rows
   it is drawn in, a few kilobytes. A texture made new (the atlas grew, or
   was emptied) gets every row, since a new texture holds nothing defined.
-- **Nothing on screen animates for ever by drawing frames.** Measured on
-  this Mac: the moment any process has the GPU draw, even a 256-pixel
-  clear, the graphics driver holds about 175 MB for it (130 MB for a
-  compute pass), and frees it about a second after the GPU goes idle. The
-  App at rest is 46 MB; while drawing, 220 MB. So the cursor does not
-  blink, and the breathing dot of a working Agent, when it comes, will be
-  a Core Animation layer that the window server animates, the App drawing
-  nothing for it (not measured yet: to be measured when it is built).
+- **Nothing on screen animates for ever by drawing frames, but a working
+  Agent's arc, which the owner chose knowing its cost.** Measured on this
+  Mac: the moment any process has the GPU draw, even a 256-pixel clear,
+  the graphics driver holds about 175 MB for it (130 MB for a compute
+  pass), and frees it about a second after the GPU goes idle. The App at
+  rest is 46 MB; while drawing, 220 MB. So the cursor does not blink. The
+  arc turns in 36 steps a second and a half, a frame drawn for each (24 a
+  second), and only while one shows on screen: in a row within the
+  window, or in the header of a card shown; never while the window is
+  hidden, minimized or covered whole. Its step is a function of the time,
+  so frames drawn for anything else show it where it would be. Measured
+  with a working Agent shown, in a window that never shows: while its arc
+  turns, the App draws 24 frames a second, takes 1.8 to 1.9% of a core,
+  and holds 252 MB; still, it draws none, takes 0.01%, and holds 62 MB.
 - **The pointer shows what it is over**: a resize pointer over a divider
   (macOS 15's column and row resize pointers), and while one is dragged;
   a text pointer over a Terminal's text, unless its program takes the
@@ -761,6 +769,56 @@ say the word and it changes.
   Core hears only the latest. Let go of, the divider's middle stays on the
   pixel under the pointer. It stops 80 points short of the next divider or
   the Split's edge, so no Pane is dragged away to nothing.
+- **The look is after Rex's**, which the owner held up as the mark to
+  reach. The window is one color; the Sidebar lies on it with no edge of
+  its own, and the Main area shows its Terminals beside it on cards, as
+  Rex does: rounded by 10 points, 8 points apart and 8 from the window's
+  edges, each with a header of 34 points (the Terminal's icon, its title
+  and its folder) over its cells, which start 12 points in. Asked while
+  it was built, the owner chose a working Agent's arc that turns, over a
+  still mark; an opaque Sidebar, over one the desktop shows through; ⌘T
+  opening a Terminal in the folder of the one with keys (still to
+  build); and the look first, then ⌘J and ⌘P, then the Find bar's count,
+  then ⌘T.
+- **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
+  and 2 points from the next. It starts with an icon on a square of its
+  own: a prompt for a program, a star of four points for an Agent, the
+  turning arc for one at work. Its title follows, and the folder its
+  program works in ends the title's line, in the secondary color. The
+  title wins: a folder that does not fit whole is cut short where 28
+  points are left for it, and left out where fewer are. The row with keys
+  lies on a fill (white on light, white at 9% on dark), as Rex's chosen
+  row does. An Agent's Status is a 9-point dot on the square's lower
+  right corner, ringed in what the row lies on; the ring is tinted with
+  the Status's color while the Agent waits for the user, unless its
+  Status was guessed. A Split's rows lie together in a faintly shaded box.
+- **The Sidebar's head** is 44 points: the window's own buttons, and on
+  their line, at its end, a + that opens a Terminal.
+- **The icons are Moonship's own**: a few strokes and fills, each pixel
+  shaded by its distance from them, kept in the glyph atlas at the
+  display's scale. SF Symbols are not offered through CoreText, which
+  draws the rest of the App's text.
+- **Cards lie under the cells**: the renderer draws the window, the
+  Sidebar and the cards first, then the cells' backgrounds and their
+  text, so a program's colors cover its card as they would a terminal's
+  window.
+- **The window moves only where a title bar would be**: by the Sidebar's
+  head (left of its +), the margin above the cards, or the header of a
+  Terminal alone in the Main area, as the press starts; a double click
+  there does what the user's setting for a title bar's double click says
+  (zoom, minimize or nothing). The App's view tells AppKit that a press
+  never moves the window, and the App moves it with AppKit's own drag:
+  so a Pane's header in a Split, under the title bar too, drags the Pane
+  and not the window. A program with the same window showed that AppKit
+  hands such presses to the view.
+- **What the look costs**, measured against the build before it, in
+  turns, in windows that never show: a frame of a screen that changes all
+  over, with one Terminal, takes 70 µs to record against 65 (the median;
+  199 against 151 at the 99th percentile), the cards' pass under the
+  cells added; output goes as fast (307 MB/s against 302, the median of
+  18 `cat`s of 98.75 MB), the App taking 0.014 s of the processor a `cat`
+  either way; at rest it holds 46.1 MB against 45.9. Its code is 22.6 KB
+  more, the binary one 16 KiB page more (1,599,664 bytes).
 
 - **A Pane asks the Core for the size its room makes when that size is
   not the one it asked for last**, rather than when it is not the
@@ -1719,11 +1777,14 @@ Things only you can do or decide:
 To look at on your screen (the tests draw in windows that never show, so
 these are checked only in pictures of them):
 
-- The window drags by its top band and zooms when it is double-clicked
-  there; AppKit's title bar sits over the top 28 points of the App's own
-  40-point band, so the lowest 12 points may not drag.
-- The traffic lights sit over the Sidebar's card, inset as in the
-  prototype.
+- The window moves when dragged by the Sidebar's head (left of its +), by
+  the margin above the cards, or by the header of a Terminal alone in the
+  Main area, and a double click there does what your setting for a title
+  bar's double click says. The + opens a Terminal; a Pane's header in a
+  Split drags the Pane out. The tests hand these presses to the view; a
+  real pointer goes through AppKit first, which was checked only in a test
+  program of the same window, not with your pointer.
+- The traffic lights at the Sidebar's top left, on the line of its +.
 - Rows gliding while a row is dragged, at your display's refresh rate.
 - The settings screen (⌘,): its look in each theme, and Settings… in the
   app menu. AppKit fits a menu's keys to the keyboard layout chosen, so on
@@ -1791,7 +1852,7 @@ To decide:
   Ghostty lets its users unbind them.
 - The View menu's eight items (the text's size, and scrolling), and the
   File menu's "New Pane to the Right" and "New Pane Below": their words,
-  and whether the Quiet design wants menus that full.
+  and whether the App's look wants menus that full.
 - ⌘K types Control-L into a shell at its prompt, for it to draw its
   prompt anew: a shell without a line editor shows `^L`.
 - Whether ⌘ held over a link should show where it leads: a link a program

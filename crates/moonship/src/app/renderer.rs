@@ -10,6 +10,7 @@ use macos::metal::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture
 use vt::{Attrs, CursorShape, Underline};
 
 use super::glyphs::{Atlas, Glyph, Glyphs, Style};
+use super::icons::Icon;
 use super::theme::{Rgb, Rgba, Theme};
 
 const SHADERS: &str = include_str!("shaders.metal");
@@ -67,6 +68,8 @@ pub enum Mark<'a> {
     /// Text in one of the App's styles, cut off with an ellipsis to fit
     /// `width` pixels from `x`, or centered in them; its baseline at `y`.
     Label { text: std::borrow::Cow<'a, str>, style: Style, x: i32, y: i32, width: u16, align: Align, color: Rgb },
+    /// One of the App's icons, its box's top left at a pixel, in a color.
+    Icon { icon: Icon, x: i32, y: i32, color: Rgba },
 }
 
 /// A screen's place in the target: the shaders' `Grid`, as words.
@@ -243,14 +246,15 @@ impl Renderer {
     /// Records a frame that draws `marks`, then `views`, then `over` them,
     /// into `target`, `size` pixels, cleared to the theme's background.
     /// Commit it to draw it. Marks never cover a view's cells: the cells'
-    /// backgrounds are drawn first.
+    /// backgrounds are drawn over them.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>], over: &[Mark<'_>]) -> Result<&Frame, String> {
         let mut colors: Vec<u32> = Vec::new();
         let mut grids = Vec::new();
         let mut quads: Vec<Quad> = Vec::new();
-        // How many quads are drawn before the marks over the views.
-        let mut under_over = 0;
+        // How many quads are drawn before the views' text, and before the
+        // marks over the views.
+        let (mut under_views, mut under_over) = (0, 0);
         glyphs.begin_frame();
         let emptied = glyphs.emptied;
         for pass in 0..2 {
@@ -265,6 +269,7 @@ impl Renderer {
             for mark in marks {
                 draw_mark(mark, glyphs, &mut quads);
             }
+            under_views = quads.len();
             for view in views {
                 grids.push((colors.len(), view_grid(view, glyphs)));
                 layout(view, theme, glyphs, &mut colors, &mut quads);
@@ -344,6 +349,7 @@ impl Renderer {
             e.strips(4, quads.len());
         };
         let frame = self.device.frame(target, [background[0], background[1], background[2], 1.0], |e| {
+            draw_ink(e, 0..under_views);
             e.pipeline(backgrounds);
             for &(offset, grid) in &grids {
                 let Some((x, y, width, height)) = within(grid, size) else { continue };
@@ -354,7 +360,7 @@ impl Renderer {
             }
             e.scissor(0, 0, size.0, size.1);
             draw_layer(e, 0);
-            draw_ink(e, 0..under_over);
+            draw_ink(e, under_views..under_over);
             draw_layer(e, 1);
             draw_ink(e, under_over..quads.len());
         })?;
@@ -602,6 +608,11 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
                     Align::End => x + spare,
                 };
                 quads.push(place(&g, x, *y, pack(*color)));
+            }
+        }
+        &Mark::Icon { icon, x, y, color } => {
+            if let Some(g) = glyphs.icon(icon) {
+                quads.push(place(&g, x, y, u32::from_le_bytes(color)));
             }
         }
     }

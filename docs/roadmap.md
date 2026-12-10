@@ -242,11 +242,14 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
      So the benchmarks give memory at rest and while drawing, summed over
      every process of each app (an Electron app draws in a helper).
 7. The App itself. Done: the Sidebar, followed from the Core and drawn by
-   the renderer in the Quiet design (rounded rows, the Status's dot and an
-   Agent's message, the unseen tint, the Pins' rule, a Split's bracket);
+   the renderer in a look after Rex's (rows with an icon on a square of
+   their own, a working Agent's arc turning in it, the Status's dot on its
+   corner, an Agent's message and the folder each works in, the Pins'
+   rule, a Split's rows grouped in a box; the Terminals on cards, the +
+   that opens one, the window moved where a title bar would be);
    a click on a row shows its Terminal in the Main area; a Split shows as
    Panes with their shares, headers and dividers, the Panes keys do not go
-   to dimmed. Drag and drop: rows up and down the Sidebar, the others
+   to faded. Drag and drop: rows up and down the Sidebar, the others
    gliding aside; a row onto a Pane's side to join its Split; a Pane by
    its header back to the Sidebar; dividers. The pointer shows what it is
    over. The Attention strip, and what the user looks at is seen. Alerts:
@@ -305,7 +308,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 - **The App** (AppKit + Metal through our own bindings), starting with a
   feasibility spike: a window, a Metal layer, one CoreText glyph, an
   offscreen render to PNG, binary size and latency measured. Then the
-  Quiet design with light, dark and OLED themes, the Sidebar, drag and
+  look (the Quiet prototype's first, now one after Rex's) with light,
+  dark and OLED themes, the Sidebar, drag and
   drop, Alerts, notifications, the Dock badge, settings, restore and
   updates.
 - **Benchmarks**: the seven metrics of the README, reproducible with one

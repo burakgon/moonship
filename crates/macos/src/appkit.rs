@@ -147,6 +147,9 @@ pub enum Event {
     Scroll(Scroll),
     /// The window became the key window, or stopped being it.
     Focus(bool),
+    /// Some of the window came to show on a screen, or none of it shows
+    /// any more: hidden, minimized, or covered whole by other windows.
+    Visible(bool),
     /// Paste was chosen: the text on the pasteboard.
     Paste(String),
     /// Files or text were dropped on the view, at a pixel of it: each file
@@ -216,6 +219,12 @@ pub trait Handler {
 
 methods! {
     fn shared_application() -> Id = Class c"NSApplication" c"sharedApplication";
+    fn current_event() -> Id = Instance c"NSApplication" c"currentEvent";
+    fn perform_window_drag(event: Id) = Instance c"NSWindow" c"performWindowDragWithEvent:";
+    fn zoom(sender: Id) = Instance c"NSWindow" c"zoom:";
+    fn miniaturize(sender: Id) = Instance c"NSWindow" c"miniaturize:";
+    fn standard_user_defaults() -> Id = Class c"NSUserDefaults" c"standardUserDefaults";
+    fn string_for_key(key: Id) -> Id = Instance c"NSUserDefaults" c"stringForKey:";
     fn main_bundle() -> Id = Class c"NSBundle" c"mainBundle";
     fn bundle_identifier() -> Id = Instance c"NSBundle" c"bundleIdentifier";
     fn set_activation_policy(policy: isize) -> bool = Instance c"NSApplication" c"setActivationPolicy:";
@@ -246,6 +255,7 @@ methods! {
     fn set_content_size(size: CGSize) = Instance c"NSWindow" c"setContentSize:";
     fn backing_scale_factor() -> f64 = Instance c"NSWindow" c"backingScaleFactor";
     fn is_visible() -> bool = Instance c"NSWindow" c"isVisible";
+    fn occlusion_state() -> usize = Instance c"NSWindow" c"occlusionState";
     fn convert_rect_to_screen(rect: CGRect) -> CGRect = Instance c"NSWindow" c"convertRectToScreen:";
     fn init_view(frame: CGRect) -> Id = Instance c"NSView" c"initWithFrame:";
     fn set_wants_layer(wants: bool) = Instance c"NSView" c"setWantsLayer:";
@@ -679,6 +689,49 @@ impl View {
         if let Some(link) = state.link.borrow().as_ref() {
             // SAFETY: a live display link.
             unsafe { set_paused(link.id(), false) }
+        }
+    }
+
+    /// Moves the window with the pointer from the press of the left button
+    /// being handled, as its title bar would; pressed twice, does what the
+    /// user's settings say a double click on a title bar does: zooms the
+    /// window, minimizes it, or nothing. Whether a press was being handled.
+    pub fn move_window(self) -> bool {
+        // NSEventTypeLeftMouseDown.
+        const PRESS: usize = 1;
+        let (Some(app), Some(defaults)) = (objc::class(c"NSApplication"), objc::class(c"NSUserDefaults")) else { return false };
+        // SAFETY: the application's event being handled, if any, a live
+        // view's live window, and the user's defaults, whose string, if
+        // any, is read at once.
+        unsafe {
+            let event = current_event(shared_application(app));
+            if event.is_null() || event_type(event) != PRESS {
+                return false;
+            }
+            let window = view_window(self.0);
+            if click_count(event) < 2 {
+                perform_window_drag(window, event);
+                return true;
+            }
+            let action = cf::string("AppleActionOnDoubleClick").ok().map(|key| string_for_key(standard_user_defaults(defaults), key.as_id()));
+            match action.filter(|action| !action.is_null()).map(|action| string_of(action)).as_deref() {
+                Some("Minimize") => miniaturize(window, std::ptr::null_mut()),
+                Some("None") => {}
+                _ => zoom(window, std::ptr::null_mut()),
+            }
+            true
+        }
+    }
+
+    /// Whether some of the window shows on a screen: it is not hidden,
+    /// minimized, or covered whole by other windows.
+    pub fn on_screen(self) -> bool {
+        // NSWindowOcclusionStateVisible.
+        const SHOWN: usize = 1 << 1;
+        // SAFETY: a live view in a live window.
+        unsafe {
+            let window = view_window(self.0);
+            is_visible(window) && occlusion_state(window) & SHOWN != 0
         }
     }
 
@@ -1282,6 +1335,7 @@ macro_rules! callbacks {
 callbacks! {
     fn accepts_first_responder() -> bool = Instance c"NSResponder" c"acceptsFirstResponder";
     fn is_flipped() -> bool = Instance c"NSView" c"isFlipped";
+    fn mouse_down_can_move_window() -> bool = Instance c"NSView" c"mouseDownCanMoveWindow";
     fn key_down(event: Id) = Instance c"NSResponder" c"keyDown:";
     fn key_equivalent(event: Id) -> bool = Instance c"NSView" c"performKeyEquivalent:";
     fn key_up(event: Id) = Instance c"NSResponder" c"keyUp:";
@@ -1302,6 +1356,7 @@ callbacks! {
     fn window_will_close(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillClose:";
     fn window_did_become_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidBecomeKey:";
     fn window_did_resign_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
+    fn window_did_change_occlusion_state(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidChangeOcclusionState:";
     fn mouse_down(event: Id) = Instance c"NSResponder" c"mouseDown:";
     fn mouse_up(event: Id) = Instance c"NSResponder" c"mouseUp:";
     fn mouse_dragged(event: Id) = Instance c"NSResponder" c"mouseDragged:";
@@ -1353,6 +1408,12 @@ extern "C" fn accepts_first_responder(_: Id, _: Sel) -> bool {
 /// Rows count down from the top, as a terminal's do.
 extern "C" fn is_flipped(_: Id, _: Sel) -> bool {
     true
+}
+
+/// A press never moves the window by itself, even under the title bar:
+/// the handler moves it where it has nothing there, by `move_window`.
+extern "C" fn mouse_down_can_move_window(_: Id, _: Sel) -> bool {
+    false
 }
 
 /// A key event, as the view's handler is told of it.
@@ -1554,6 +1615,10 @@ extern "C" fn window_did_become_key(this: Id, _: Sel, _: Id) {
 
 extern "C" fn window_did_resign_key(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Focus(false));
+}
+
+extern "C" fn window_did_change_occlusion_state(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::Visible(View(this).on_screen()));
 }
 
 extern "C" fn mouse_down(this: Id, _: Sel, event: Id) {

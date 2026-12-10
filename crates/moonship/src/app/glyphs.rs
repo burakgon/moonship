@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use macos::font::{Bitmap, Font};
 
+use super::icons::{self, Icon};
 use super::sprites::sprite;
 
 /// Where a glyph lies in its atlas, and where it is drawn, in pixels from
@@ -168,6 +169,7 @@ pub struct Glyphs {
     /// The App's fonts, made when first used, and its labels.
     ui: [Option<Font>; Style::ALL.len()],
     labels: HashMap<LabelKey, Option<Glyph>>,
+    icons: HashMap<Icon, Option<Glyph>>,
     /// Counts the times the atlases were emptied, each time taking every
     /// glyph handed out before with them.
     pub emptied: u64,
@@ -208,6 +210,7 @@ impl Glyphs {
             clusters: Default::default(),
             ui: Default::default(),
             labels: HashMap::new(),
+            icons: HashMap::new(),
             emptied: 0,
             emptied_this_frame: false,
         }
@@ -267,13 +270,7 @@ impl Glyphs {
         if let Some(&glyph) = self.labels.get(&key) {
             return glyph;
         }
-        let index = Style::ALL.iter().position(|&s| s == style)?;
-        if self.ui[index].is_none() {
-            let (size, weight) = style.font();
-            let font = if style == Style::Code { Font::monospaced(size) } else { Font::system(size, weight) };
-            self.ui[index] = Some(font.ok()?);
-        }
-        let font = self.ui[index].clone()?;
+        let font = self.ui_font(style)?;
         let scale = self.scale;
         let line = font.line(text)?.truncated(room as f64 / scale, &font);
         let (advance, ascent, descent) = line.bounds();
@@ -293,6 +290,35 @@ impl Glyphs {
         let glyph = self.store(&bitmap, bitmap.left, -bitmap.top).ok()?;
         self.labels.insert(key, glyph);
         glyph
+    }
+
+    /// One of the App's icons, at the glyphs' scale: to be placed with its
+    /// box's top left at the point it is drawn at. None for one there is no
+    /// room for this frame.
+    pub fn icon(&mut self, icon: Icon) -> Option<Glyph> {
+        if let Some(&glyph) = self.icons.get(&icon) {
+            return glyph;
+        }
+        let (width, height, data) = icons::draw(icon, self.scale);
+        let glyph = self.store(&Bitmap { width, height, left: 0, top: 0, color: false, data }, 0, 0).ok()?;
+        self.icons.insert(icon, glyph);
+        glyph
+    }
+
+    /// How wide text in one of the App's styles is, in points, uncut.
+    pub fn width(&mut self, text: &str, style: Style) -> f64 {
+        self.ui_font(style).and_then(|font| font.line(text)).map_or(0.0, |line| line.bounds().0)
+    }
+
+    /// The font of one of the App's styles, made when first asked for.
+    fn ui_font(&mut self, style: Style) -> Option<Font> {
+        let index = Style::ALL.iter().position(|&s| s == style)?;
+        if self.ui[index].is_none() {
+            let (size, weight) = style.font();
+            let font = if style == Style::Code { Font::monospaced(size) } else { Font::system(size, weight) };
+            self.ui[index] = Some(font.ok()?);
+        }
+        self.ui[index].clone()
     }
 
     fn make(&mut self, c: char, cols: usize, room: usize, face: usize) -> Result<Option<Glyph>, NoRoom> {
@@ -336,6 +362,15 @@ impl Glyphs {
         self.store(&bitmap, 0, 0)
     }
 
+    /// Forgets where every glyph was, once the atlases are emptied.
+    fn forget(&mut self) {
+        self.ascii = [[None; 95]; 4];
+        self.cache.clear();
+        self.clusters.iter_mut().for_each(HashMap::clear);
+        self.labels.clear();
+        self.icons.clear();
+    }
+
     /// Puts a bitmap in its atlas, to be drawn `left` and `top` pixels from
     /// its cell's top left corner: None if it has no pixels.
     fn store(&mut self, bitmap: &Bitmap, left: i32, top: i32) -> Result<Option<Glyph>, NoRoom> {
@@ -349,10 +384,7 @@ impl Glyphs {
                 // Full: start over, keeping only what is drawn from now on.
                 self.mono.empty();
                 self.color.empty();
-                self.ascii = [[None; 95]; 4];
-                self.cache.clear();
-                self.clusters.iter_mut().for_each(HashMap::clear);
-                self.labels.clear();
+                self.forget();
                 (self.emptied, self.emptied_this_frame) = (self.emptied + 1, true);
                 let atlas = if bitmap.color { &mut self.color } else { &mut self.mono };
                 atlas.place(bitmap.width, bitmap.height).ok_or(NoRoom)?
@@ -447,6 +479,30 @@ mod tests {
         let wide = glyphs.text("=", 1, 2, false, false);
         assert_eq!(glyphs.ascii[0][usize::from(b'=' - b' ')], None);
         assert_eq!(glyphs.cache.get(&('=', 0b100)), Some(&wide));
+    }
+
+    #[test]
+    fn an_icon_is_drawn_once_kept_and_drawn_again_once_the_atlas_is_emptied() {
+        let mut glyphs = test_glyphs();
+        let plus = glyphs.icon(Icon::Plus).expect("a plus");
+        assert_eq!((plus.width, plus.height, plus.left, plus.top, plus.color), (28, 28, 0, 0, false));
+        let (_, _, coverage) = icons::draw(Icon::Plus, 2.0);
+        let row = |y: usize| &glyphs.mono.pixels[(usize::from(plus.y) + y) * glyphs.mono.size + usize::from(plus.x)..][..28];
+        assert!((0..28).all(|y| row(y) == &coverage[y * 28..(y + 1) * 28]));
+        // Asked again, it is where it was, drawn no more.
+        glyphs.mono.changed = None;
+        assert_eq!(glyphs.icon(Icon::Plus), Some(plus));
+        assert!(glyphs.mono.changed.is_none());
+        // Each step of the spinner is an icon of its own.
+        let (first, next) = (glyphs.icon(Icon::Spinner(0)).unwrap(), glyphs.icon(Icon::Spinner(1)).unwrap());
+        assert_ne!((first.x, first.y), (next.x, next.y));
+        // Emptied, the atlas forgets it: it is drawn anew where it next fits.
+        glyphs.mono.empty();
+        glyphs.forget();
+        assert!(glyphs.icons.is_empty());
+        glyphs.mono.changed = None;
+        assert!(glyphs.icon(Icon::Plus).is_some());
+        assert!(glyphs.mono.changed.is_some());
     }
 
     #[test]

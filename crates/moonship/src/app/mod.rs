@@ -10,6 +10,7 @@ mod card;
 mod close_card;
 mod find_bar;
 mod hook_card;
+pub mod icons;
 mod menus;
 mod settings_screen;
 mod sidebar;

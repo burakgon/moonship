@@ -163,6 +163,9 @@ pub struct Facts {
     pub marks: u64,
     /// The Status was guessed, not reported.
     pub inferred: bool,
+    /// The folder the Terminal's program was last seen working in, a path
+    /// from the root; empty if not known.
+    pub folder: String,
 }
 
 impl Facts {
@@ -171,6 +174,7 @@ impl Facts {
         w.u32(u32::from(self.exited.is_some())).u32(self.exited.unwrap_or(0) as u32);
         w.str(&self.status).str(&self.kind).str(&self.app).str(&self.message).u64(self.marks);
         w.u32(u32::from(self.inferred));
+        w.str(&self.folder);
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -187,8 +191,9 @@ impl Facts {
             app: r.str()?,
             message: r.str()?,
             marks: r.u64()?,
-            // An older Core guessed nothing.
+            // An older Core guessed nothing, and told no folder.
             inferred: r.u32().is_some_and(|inferred| inferred != 0),
+            folder: r.str().unwrap_or_default(),
         })
     }
 }
@@ -666,6 +671,30 @@ mod tests {
         let mut extra = message.to_vec();
         extra.push(0);
         assert_eq!(Reply::output(&extra), None);
+    }
+
+    #[test]
+    fn facts_tell_the_folder_a_terminal_works_in_and_an_older_cores_tell_none() {
+        let facts = Facts {
+            id: 3,
+            title: "notes".into(),
+            program: "sh".into(),
+            exited: None,
+            status: "working".into(),
+            kind: String::new(),
+            app: "claude".into(),
+            message: "Reading".into(),
+            marks: 2,
+            inferred: false,
+            folder: "/Users/someone/moonship".into(),
+        };
+        let encoded = Reply::Facts(facts.clone()).encode();
+        assert_eq!(Reply::decode(&encoded[4..]), Some(Reply::Facts(facts.clone())));
+        // An older Core's Facts end where `inferred` does: read the same,
+        // in no folder.
+        let mut older = encoded[4..].to_vec();
+        older.truncate(older.len() - 4 - facts.folder.len());
+        assert_eq!(Reply::decode(&older), Some(Reply::Facts(Facts { folder: String::new(), ..facts })));
     }
 
     #[test]

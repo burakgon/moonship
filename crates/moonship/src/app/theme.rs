@@ -1,5 +1,5 @@
-//! The App's themes: light, dark and OLED (pure black), in the Quiet
-//! design's colors, which are Apple's system colors.
+//! The App's themes: light, dark and OLED (pure black): Apple's system
+//! colors for text and Statuses, around Terminals shown on cards.
 
 use vt::{Color, ColorKind};
 
@@ -12,30 +12,30 @@ pub type Rgba = [u8; 4];
 /// The App's own colors, around its Terminals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chrome {
-    /// Behind the Sidebar, and the Sidebar itself.
+    /// The window under everything: the Sidebar lies on it, and the cards
+    /// the Main area shows its Terminals in.
     pub window: Rgb,
-    pub sidebar: Rgb,
     /// A row's title, and an Agent's message.
     pub label: Rgb,
     pub secondary: Rgb,
-    /// Over the row of the Terminal keys go to.
+    /// The row of the Terminal keys go to, and the shadow under it.
     pub focus: Rgba,
-    /// Lines that part things, and the bracket that joins a Split's rows.
+    pub focus_shadow: Rgba,
+    /// The square behind a row's icon, and the box a Split's rows share.
+    pub tile: Rgba,
+    pub group: Rgba,
+    /// Lines that part things, and the edge of a Terminal's card.
     pub rule: Rgba,
-    pub bracket: Rgba,
-    /// Between a Split's Panes; above each, its header, brighter for the
-    /// Pane keys go to; and how much the others are dimmed.
-    pub divider: Rgb,
-    pub header: Rgb,
-    pub header_focus: Rgb,
+    pub edge: Rgba,
+    /// How much the Panes keys do not go to are dimmed.
     pub dim: u8,
     /// The Statuses' colors: idle, working, blocked, done, error.
     pub status: [Rgb; 5],
     /// A row taken up by the pointer, and the shadow it casts.
     pub lifted: Rgb,
     pub shadow: Rgba,
-    /// A card on the Sidebar, as the Attention strip's: the prototype's
-    /// light tint over the Sidebar's color, opaque.
+    /// A card on the Sidebar, as the Attention strip's, and the cards shown
+    /// over the window: opaque.
     pub card: Rgb,
     /// The chosen segment of a segmented control, as AppKit draws it.
     pub chosen: Rgb,
@@ -80,21 +80,20 @@ pub const LIGHT: Theme = Theme {
         [0xf2, 0xf2, 0xf7],
     ],
     chrome: Chrome {
-        window: [0xf4, 0xf4, 0xf7],
-        sidebar: [0xf9, 0xf9, 0xfb],
+        window: [0xf2, 0xf2, 0xf5],
         label: [0x1d, 0x1d, 0x1f],
         secondary: [0x6e, 0x6e, 0x73],
-        focus: [0x00, 0x7a, 0xff, 0x24],
+        focus: [0xff, 0xff, 0xff, 0xff],
+        focus_shadow: [0, 0, 0, 0x24],
+        tile: [0, 0, 0, 0x0e],
+        group: [0, 0, 0, 0x07],
         rule: [0, 0, 0, 0x14],
-        bracket: [0x3c, 0x3c, 0x43, 0x5c],
-        divider: [0xe3, 0xe3, 0xe8],
-        header: [0xfa, 0xfa, 0xfc],
-        header_focus: [0xff, 0xff, 0xff],
-        dim: 0x61,
+        edge: [0, 0, 0, 0x1a],
+        dim: 0x52,
         status: [[0x8e, 0x8e, 0x93], [0x00, 0x7a, 0xff], [0xff, 0x95, 0x00], [0x34, 0xc7, 0x59], [0xff, 0x3b, 0x30]],
         lifted: [0xff, 0xff, 0xff],
         shadow: [0, 0, 0, 0x2e],
-        card: [0xfd, 0xfd, 0xfe],
+        card: [0xff, 0xff, 0xff],
         chosen: [0xff, 0xff, 0xff],
     },
 };
@@ -107,21 +106,20 @@ pub const DARK: Theme = Theme {
     selection: [0x3f, 0x63, 0x8b],
     palette: DARK_PALETTE,
     chrome: Chrome {
-        window: [0x16, 0x16, 0x18],
-        sidebar: [0x26, 0x26, 0x29],
+        window: [0x2c, 0x2c, 0x2f],
         label: [0xf5, 0xf5, 0xf7],
         secondary: [0x98, 0x98, 0x9d],
-        focus: [0x0a, 0x84, 0xff, 0x48],
+        focus: [0xff, 0xff, 0xff, 0x17],
+        focus_shadow: [0, 0, 0, 0],
+        tile: [0xff, 0xff, 0xff, 0x14],
+        group: [0xff, 0xff, 0xff, 0x0a],
         rule: [0xff, 0xff, 0xff, 0x14],
-        bracket: [0xeb, 0xeb, 0xf5, 0x4d],
-        divider: [0x38, 0x38, 0x3a],
-        header: [0x23, 0x23, 0x25],
-        header_focus: [0x2c, 0x2c, 0x2e],
-        dim: 0x61,
+        edge: [0xff, 0xff, 0xff, 0x12],
+        dim: 0x52,
         status: [[0x8e, 0x8e, 0x93], [0x0a, 0x84, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]],
-        lifted: [0x32, 0x32, 0x35],
+        lifted: [0x3d, 0x3d, 0x41],
         shadow: [0, 0, 0, 0x80],
-        card: [0x33, 0x33, 0x36],
+        card: [0x38, 0x38, 0x3b],
         chosen: [0x5c, 0x5c, 0x60],
     },
 };
@@ -131,7 +129,19 @@ pub const OLED: Theme = Theme {
     name: "oled",
     background: [0, 0, 0],
     foreground: [0xe5, 0xe5, 0xea],
-    chrome: Chrome { window: [0, 0, 0], sidebar: [0, 0, 0], label: [0xe5, 0xe5, 0xea], secondary: [0x8e, 0x8e, 0x93], focus: [0x0a, 0x84, 0xff, 0x52], divider: [0x2c, 0x2c, 0x2e], header: [0, 0, 0], header_focus: [0x1c, 0x1c, 0x1e], lifted: [0x24, 0x24, 0x26], card: [0x0f, 0x0f, 0x0f], chosen: [0x3a, 0x3a, 0x3c], ..DARK.chrome },
+    chrome: Chrome {
+        window: [0, 0, 0],
+        label: [0xe5, 0xe5, 0xea],
+        secondary: [0x8e, 0x8e, 0x93],
+        focus: [0xff, 0xff, 0xff, 0x1c],
+        tile: [0xff, 0xff, 0xff, 0x1c],
+        group: [0xff, 0xff, 0xff, 0x0d],
+        edge: [0xff, 0xff, 0xff, 0x26],
+        lifted: [0x24, 0x24, 0x26],
+        card: [0x16, 0x16, 0x17],
+        chosen: [0x3a, 0x3a, 0x3c],
+        ..DARK.chrome
+    },
     ..DARK
 };
 
