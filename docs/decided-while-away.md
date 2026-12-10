@@ -1203,8 +1203,12 @@ at `50930a4`; the protocol is
   scroll off the top, and show them when the history is scrolled back;
   here a place wholly above the screen goes at the next command, and the
   history shows text alone.
-- **A query (`a=q`) is not answered yet**: told OK, programs such as yazi
-  send images, which waits for the budget to be chosen.
+- **A query (`a=q`) is answered as kitty answers it**: OK for an image
+  sent directly that would be kept, its error otherwise, nothing kept,
+  before the device attributes asked after it; none without an id, which
+  kitty drops. So `icat` and yazi, which ask so, know they may send
+  images; a query of a file or of shared memory is an error, as only data
+  sent directly is read.
 - **Places shown elsewhere than at the cursor are refused, EINVAL,
   rather than drawn where they do not belong**: Unicode placeholders with
   their virtual places (`U=1`), and places relative to another (`P`).

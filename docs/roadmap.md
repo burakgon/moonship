@@ -75,8 +75,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 - **Images** (2026-12-10): the kitty graphics protocol read, kept within
   bounds, placed, moved with the text, deleted, and carried by snapshots
   to a new Core and to a window, which draws them under the text or over
-  it; tested on kitty's own vectors and pixel by pixel. Programs are not
-  yet told they may send them (`a=q`).
+  it; answered as kitty answers, so that `icat` and yazi send them;
+  tested on kitty's own vectors and pixel by pixel.
 - **Moonship.app** (2026-12-10): `tools/bundle.sh` makes it from a
   binary, signed ad hoc (1.36 MB); opened from the Finder or the Dock it
   is the App, and the App in it knows its bundle.
@@ -240,9 +240,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, notifications, images (kitty graphics, sixel).
-- **Images, the rest**: answering `a=q`, so that programs know they may
-  send images; images in the history, which kitty and Ghostty show as it
-  is scrolled back; Unicode placeholders and places relative to another,
+- **Images, the rest**: images in the history, which kitty and Ghostty
+  show as it is scrolled back; Unicode placeholders and places relative to another,
   refused now; a window keeping its images through a resize rather than
   being sent them anew, worth it only if programs come to fill screens
   with raw pixels (measured: 13 to 30 ms for what yazi and `icat` keep,

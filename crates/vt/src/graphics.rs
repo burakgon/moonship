@@ -396,7 +396,7 @@ impl Images {
         // Not one byte more than a screen keeps, however it comes.
         if data.len() > IMAGE_BYTES {
             let error = ("ENOMEM", "the image is larger than a screen keeps".to_owned());
-            let reply = reply(&first, first.id, Some(Err(error.clone())));
+            let reply = answer(&first, first.id, Err(error.clone()));
             return (first, Err(error), reply);
         }
         if first.more {
@@ -406,15 +406,15 @@ impl Images {
         let image = match self.image(&first, data) {
             Ok(image) => image,
             Err(error) => {
-                let reply = if first.action == b'q' { None } else { reply(&first, first.id, Some(Err(error.clone()))) };
+                let reply = answer(&first, first.id, Err(error.clone()));
                 return (first, Err(error), reply);
             }
         };
-        // A query checks the image, and keeps nothing; it is not answered
-        // yet: a program answered OK sends its images, which no window
-        // draws yet.
+        // A query checks the image, and keeps nothing, nor puts an image of
+        // its id out of the way.
         if first.action == b'q' {
-            return (first, Ok(None), None);
+            let reply = answer(&first, first.id, Ok(()));
+            return (first, Ok(None), reply);
         }
         let serial = self.keep(image);
         let id = self.images.get(&serial).map_or(0, |image| image.id);
@@ -940,6 +940,15 @@ fn write_image(out: &mut Vec<u8>, image: &Image, length: usize) {
         crate::write_base64(out, piece);
         out.extend_from_slice(b"\x1b\\");
     }
+}
+
+/// The answer to a transmission, if it gets one: as `reply` gives it, but
+/// none to a query without an id, which kitty drops.
+fn answer(command: &Command, id: u32, result: Result<(), Error>) -> Option<Vec<u8>> {
+    if command.action == b'q' && command.id == 0 {
+        return None;
+    }
+    reply(command, id, Some(result))
 }
 
 /// The width and height a PNG's header gives, if `data` begins as one.

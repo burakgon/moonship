@@ -5072,6 +5072,17 @@ fn an_image_sent_before_the_last_checkpoint_is_gone_after_a_crash_and_a_program_
 }
 
 #[test]
+fn a_program_asking_whether_it_may_send_images_hears_yes_before_its_device_attributes() {
+    let ms = Moonship::new();
+    // As icat and yazi ask: a query of one pixel sent directly, then DA1;
+    // both answers, twelve bytes and nine, shown without their escapes.
+    let script = r#"stty raw -echo; printf '\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\\033[c'; r=$(dd bs=1 count=21 2>/dev/null); stty sane; printf '%s\n' "$r" | tr -d '\033'; exec sleep 60"#;
+    let id = ms.open(&["sh", "-c", script]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("_G")));
+    assert_eq!(ms.ok(&["read", &id]).lines().next(), Some("_Gi=31;OK\\[?62;22c"));
+}
+
+#[test]
 fn a_core_crash_brings_back_a_screen_and_output_too_big_for_one_message() {
     let ms = Moonship::new();
     // A screen of some fifty megabytes, which the Core checkpoints whole,

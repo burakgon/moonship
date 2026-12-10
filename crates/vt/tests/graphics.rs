@@ -172,11 +172,27 @@ fn a_screen_keeps_so_many_images_forgetting_the_least_used() {
 }
 
 #[test]
-fn a_query_is_not_answered_yet() {
-    // A program answered OK sends its images, which nothing draws yet.
+fn a_query_checks_an_image_and_is_answered_and_keeps_nothing() {
+    // The protocol's own example, as icat and yazi send it, then DA1, which
+    // is answered after it: OK, nothing kept (kitty_tests/graphics_tests.json,
+    // line 31).
     let mut s = Screen::new(10, 5);
-    assert_eq!(answers(&mut s, &g("i=31,s=1,v=1,a=q,t=d,f=24", "AAAA")), "");
+    assert_eq!(answers(&mut s, &format!("{}\x1b[c", g("i=31,s=1,v=1,a=q,t=d,f=24", "AAAA"))), "\x1b_Gi=31;OK\x1b\\\x1b[?62;22c");
     assert_eq!(images(&s), []);
+    // What this does not read is an error, as icat's queries of a file and
+    // of shared memory are; so is an image short of its pixels.
+    assert_eq!(answers(&mut s, &g("i=32,s=1,v=1,a=q,t=t,f=24", "L3RtcC94")), "\x1b_Gi=32;EINVAL:only data sent directly is read\x1b\\");
+    assert_eq!(answers(&mut s, &g("i=33,s=1,v=1,a=q,t=s,f=24,S=3", "eA")), "\x1b_Gi=33;EINVAL:only data sent directly is read\x1b\\");
+    assert_eq!(answers(&mut s, &g("i=34,s=2,v=1,a=q,f=24,q=1", "AAAA")), "\x1b_Gi=34;ENODATA:Insufficient image data: 3 < 6\x1b\\");
+    // Quiet as any command; and without an id not answered at all, as kitty
+    // drops it.
+    assert_eq!(answers(&mut s, &g("i=35,s=1,v=1,a=q,f=24,q=1", "AAAA")), "");
+    assert_eq!(answers(&mut s, &g("I=7,s=1,v=1,a=q,f=24", "AAAA")), "");
+    assert_eq!(answers(&mut s, &g("s=2,v=1,a=q,f=24", "AAAA")), "");
+    // An image under the query's id stays as it was.
+    s.feed(g("a=t,i=31,f=24,s=1,v=1,q=2", "////").as_bytes());
+    assert_eq!(answers(&mut s, &g("i=31,s=1,v=1,a=q,f=24", "AAAA")), "\x1b_Gi=31;OK\x1b\\");
+    assert_eq!(images(&s), [(31, 0, ImageFormat::Rgb, 1, 1, vec![255, 255, 255])]);
 }
 
 /// Where each image is put: its id and placement id, row and column, the
