@@ -1233,6 +1233,10 @@ at `50930a4`; the protocol is
   shows stay, so that a Terminal shown again draws at once. A PNG is read
   on a thread of its own, as a 4K one takes 55 ms, three to seven frames:
   the window draws on, and the image the frame after it is read.
+- **What icat, yazi, chafa and timg send is replayed as tests**, byte for
+  byte as their sources write it: each image drawn, nothing typed back
+  into the program, the cursor where the program expects it. No client is
+  installed here to run itself.
 - **Images in the history**: a place scrolled off the top stays with its
   rows, and the window shows it when the history is scrolled back, as
   kitty and Ghostty do; so does one a region from the top scrolls into the
@@ -1240,7 +1244,7 @@ at `50930a4`; the protocol is
   history keeps, counted as lines even where the history's bytes keep
   fewer; on the alternate screen, which keeps no history, as it leaves
   the top. Deleting the places on the screen leaves those in the
-  history, as kitty does. Laid out at another width, the history's
+  history, as kitty does; erasing the history (ED 3) takes them. Laid out at another width, the history's
   places go (kitty keeps them put; Ghostty moves them with their cells).
 - **A query (`a=q`) is answered as kitty answers it**: OK for an image
   sent directly that would be kept, its error otherwise, nothing kept,
