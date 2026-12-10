@@ -1029,9 +1029,23 @@ say the word and it changes.
   the App opens a Terminal of its own instead. Proven by a test of the
   App and one under a Core of before, against 5 deliberately broken
   builds.
-- **A program's exit removes nothing.** Its Terminal stays, its screen
-  readable and its exit code reported, until it is closed: a Helper that
-  failed must still show why.
+- **A program's exit removes nothing in the Core.** Its Terminal stays,
+  its screen readable and its exit code reported, until it is closed: a
+  Helper that failed must still show why, and a script or an Agent that
+  types with `moonship write` may `read` or `wait` after.
+- **A program the user ends in the App closes its Terminal** (2026-12-11,
+  asked by the owner, whose Terminals ended with Control-C stayed on,
+  dead). Done within 3 seconds of a key they typed to it, or of text they
+  pasted or dropped on it (Control-C, /exit, `exit`, q), the Terminal is
+  closed as ⌘W closes it, and the App shows the one beside it. One whose
+  program ends on its own stays, to show how it ended; so does one the
+  mouse only pointed at or scrolled over just before, and one typed to
+  once its program was over. The App decides, as only it knows that a
+  person typed: closing on `moonship write` would race the `wait` or
+  `read` a script sends next. It closes only once the Core tells that the
+  Terminal's output ended, never when it merely lost its stream or could
+  not read a frame, while the program may run on. Proven by a test of the
+  App and one of the Pane against 11 deliberately broken builds.
 - **A Helper opens beside its Agent the first time, and beside the
   Agent's latest Helper after that**, so that the Agent keeps its place
   and its Helpers share the rest. It opens below when the Pane it splits

@@ -5464,6 +5464,47 @@ fn command_w_closes_a_terminal_at_once_unless_that_would_end_a_programs_work() {
 }
 
 #[test]
+fn a_terminal_whose_program_the_user_ends_closes_and_one_whose_program_ends_on_its_own_stays() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", "echo shell; exec cat"]);
+    let interrupted = ms.open(&["sh", "-c", "echo interrupted; exec sleep 60"]);
+    // Shown beside it, a program that hears the mouse and fails once a
+    // file is there.
+    let go = ms.dir.join("go");
+    let script = format!("printf 'failed\\n\\033[?1003h\\033[?1006h'; while [ ! -e '{}' ]; do sleep 0.01; done; echo; echo cannot go on; exit 3", go.display());
+    let failed = ms.open(&["sh", "-c", &script]);
+    ms.ok(&["join", &failed, &interrupted, "right"]);
+    let mut app = AppWindow::open_app(&ms);
+    ms.ok(&["focus", &interrupted]);
+    let shown = app.describe_until(|d| d.find("pane", &interrupted).is_some() && d.find("pane", &failed).is_some());
+    for (id, first) in [(&interrupted, "interrupted"), (&failed, "failed")] {
+        ms.wait_for_screen(id, |rows| rows[0] == first);
+    }
+    // Pointed at and scrolled over, which it is told, just before it ends.
+    let (x, y) = shown.center("pane", &failed);
+    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+    assert_eq!(app.ask(&format!("wheel {x} {y} -1")), "ok");
+    ms.wait_for_screen(&failed, |rows| rows[1].matches("^[[<").count() == 2);
+    std::fs::write(&go, "").unwrap();
+    assert_eq!(ms.run(&["wait", &failed]).status.code(), Some(3));
+    ms.ok(&["watch", &failed]);
+    // Control-C, typed in the App, ends the program as the user ends one:
+    // its Terminal closes, and the App shows the one beside it.
+    key(&mut app, "down", 0x08, CONTROL, ["\x03", "c", "C"]);
+    let shown = app.describe_until(|d| d.find("pane", &interrupted).is_none());
+    // The one that ended on its own stays, to show how.
+    assert_eq!(rows(&shown), [shell.clone(), failed.clone()]);
+    assert!(shown.find("pane", &failed).is_some(), "{:?}", shown.0);
+    assert!(ms.ok(&["read", &failed]).lines().any(|row| row == "cannot go on"));
+    // Typed to once its program is over, it stays all the same: the App
+    // asks for a new Terminal after any close it asked for.
+    key(&mut app, "down", 0x07, 0, ["x", "x", "X"]);
+    assert_eq!(app.ask("new-terminal"), "ok");
+    let shown = app.describe_until(|d| rows(d).len() == 3);
+    assert_eq!(rows(&shown)[..2], [shell, failed]);
+}
+
+#[test]
 fn closing_an_agent_asks_whether_its_helpers_close_too() {
     let ms = Moonship::new();
     // An Agent that opens a Helper when told to, then runs `then`.

@@ -108,6 +108,11 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   first, saying which place of how many it shows; `moonship find` from
   the command line. Not yet: regular expressions, the alternate screen,
   across Terminals.
+- **A Terminal the user ends goes** (2026-12-11): its program done within
+  3 seconds of what they typed to it in the App (Control-C, /exit, `exit`,
+  q), it closes as ⌘W closes it, and the App shows the one beside it; one
+  whose program ends on its own stays, to show how it ended. A resumed
+  Agent ended with Control-C leaves its shell, under zsh and ksh too.
 - **Reflow** (2026-12-10): a narrower or wider screen lays its lines out
   anew, the history's too, the cursor keeping its place in its line; the
   history keeps 10,000 lines rather than rows, so that a narrower screen

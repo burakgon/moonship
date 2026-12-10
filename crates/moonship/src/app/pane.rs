@@ -22,6 +22,10 @@ pub static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 /// was before it is drawn anyway.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 
+/// A program that ends this soon after the user typed to it was ended by
+/// them: Control-C, /exit, `exit`, q.
+const ENDED_BY_TYPING: Duration = Duration::from_secs(3);
+
 /// What the thread that reads the screen's changes shares with the main
 /// thread.
 pub struct Live {
@@ -33,6 +37,9 @@ pub struct Live {
     pub changed: bool,
     /// The Terminal is gone.
     pub done: bool,
+    /// The Core told that the Terminal's output ended, its program's or
+    /// its own: what a lost stream or a frame not understood never tells.
+    ended: bool,
     /// The text its program last set the clipboard to, still to be set.
     pub clipboard: Option<String>,
     /// How many times its thread has connected to a Core: a Core started
@@ -281,6 +288,11 @@ pub struct Pane {
     finding: Option<Finding>,
     /// The screen's version when the history shown was asked for.
     seen: u64,
+    /// When the user last typed to its program, or pasted or dropped what
+    /// it was sent.
+    typed: Option<Instant>,
+    /// The Core told that its Terminal's output ended.
+    over: bool,
 }
 
 /// Attaches to Terminal `id`: the stream its changes come on, and the
@@ -295,7 +307,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, resized: 0, version: 0 };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, ended: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, resized: 0, version: 0 };
     Ok((stream, Arc::new(Mutex::new(live))))
 }
 
@@ -381,7 +393,8 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                     anew = true;
                 }
                 Some(Reply::Numbered { first }) => live.first = first,
-                Some(Reply::Done | Reply::Failed { .. }) => live.done = true,
+                Some(Reply::Done) => (live.done, live.ended) = (true, true),
+                Some(Reply::Failed { .. }) => live.done = true,
                 _ => {}
             }
         }
@@ -440,7 +453,19 @@ impl Pane {
             told: None,
             colors: None,
             asked: None,
+            typed: None,
+            over: false,
         }
+    }
+
+    /// Whether the user ended its program: the Core told that its output
+    /// ended a moment after they typed to it. Told once, as it is first
+    /// told.
+    pub fn ended_by_user(&mut self) -> bool {
+        if !lock(&self.live).ended || std::mem::replace(&mut self.over, true) {
+            return false;
+        }
+        self.typed.is_some_and(|at| at.elapsed() < ENDED_BY_TYPING)
     }
 
     /// Takes in what its threads brought, showing history that came; then
@@ -789,7 +814,7 @@ impl Pane {
         let (x, y) = ((mouse.x - self.at.0 as f64) as u32, (mouse.y - self.at.1 as f64) as u32);
         let event = vt::Mouse { event, col, row, x, y, modifiers: keys::held(mouse.modifiers) };
         if let Some(bytes) = modes.mouse(event) {
-            self.send(bytes);
+            self.report(bytes);
         }
     }
 
@@ -845,7 +870,7 @@ impl Pane {
                 continue;
             }
             match modes.mouse(event) {
-                Some(bytes) => (0..count).for_each(|_| self.send(bytes.clone())),
+                Some(bytes) => (0..count).for_each(|_| self.report(bytes.clone())),
                 // The main screen's history scrolls instead.
                 None if !modes.alt_screen && matches!(wheel, vt::Wheel::Up | vt::Wheel::Down) => {
                     let rows = count as i64 * if wheel == vt::Wheel::Up { 1 } else { -1 };
@@ -912,8 +937,18 @@ impl Pane {
         }
     }
 
-    /// Sends input to the program.
-    pub fn send(&self, bytes: Vec<u8>) {
+    /// Sends the program what the user typed, pasted or dropped: were it
+    /// to end a moment after, the user ended it.
+    pub fn send(&mut self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.typed = Some(Instant::now());
+        }
+        self.report(bytes);
+    }
+
+    /// Tells the program what the mouse did, which ends nothing: the user
+    /// may point at a program as it ends.
+    fn report(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
             let _ = self.requests.send((Request::Write { id: self.id, bytes }, None));
         }
@@ -941,6 +976,7 @@ mod tests {
             owed,
             changed,
             done: false,
+            ended: false,
             clipboard: None,
             connections: 1,
             detached: false,
@@ -1078,6 +1114,38 @@ mod tests {
         assert!(!take(&mut inbox, &live, || wakes += 1));
         assert_eq!(wakes, 2);
         assert_eq!(lock(&live).screen.all_text(), "first second!");
+    }
+
+    #[test]
+    fn a_program_typed_to_was_ended_by_the_user_only_once_the_core_tells_its_output_ended() {
+        let typed_to = |live: &Shared| {
+            let mut pane = Pane::new(7, live.clone(), mpsc::channel().0, (10, 20), 2.0);
+            pane.send(b"\x03".to_vec());
+            pane
+        };
+        // A frame not understood, or a refusal, ends what the Pane hears,
+        // not its program, which may run on.
+        let refused = Reply::Failed { reason: "no".to_owned() }.encode();
+        for frame in [&[0xff; 4][..], &refused] {
+            let live = test_live(0, false);
+            let mut pane = typed_to(&live);
+            let mut inbox = Queue::default();
+            inbox.push(frame);
+            assert!(take(&mut inbox, &live, || {}));
+            assert!(!pane.ended_by_user());
+        }
+        // Its output ended, typed to a moment before: the user ended it,
+        // which is told once.
+        let live = test_live(0, false);
+        let mut pane = typed_to(&live);
+        let mut alone = Pane::new(8, live.clone(), mpsc::channel().0, (10, 20), 2.0);
+        let mut inbox = Queue::default();
+        inbox.push(&Reply::Done.encode());
+        assert!(take(&mut inbox, &live, || {}));
+        assert!(pane.ended_by_user());
+        assert!(!pane.ended_by_user());
+        // Not typed to, it ended on its own.
+        assert!(!alone.ended_by_user());
     }
 
     #[test]

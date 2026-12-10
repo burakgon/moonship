@@ -1129,6 +1129,11 @@ impl Viewer {
                 view.request_frame();
             }
             gone |= done;
+            // A program the user ended closes its Terminal, as ⌘W does; one
+            // that ended on its own stays, to show how it ended.
+            if pane.ended_by_user() {
+                let _ = self.requests.send((Request::Close { id: pane.id, helpers: false }, None));
+            }
         }
         // A window onto one Terminal closes with it; the App shows another.
         if gone && !self.control && self.bar.is_none() {
