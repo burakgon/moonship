@@ -50,7 +50,7 @@ fn sample(random: &mut Random) -> Vec<u8> {
             2 if out.len() > 4 => {
                 let from = random.below(out.len());
                 let take = (1 + random.below(258)).min(out.len() - from);
-                out.extend_from_slice(&out[from..from + take].to_vec());
+                out.extend_from_within(from..from + take);
             }
             _ => out.push(b"abcde"[random.below(5)]),
         }
@@ -64,7 +64,7 @@ fn a_stream_inflates_to_what_zlib_compressed() {
     let mut random = Random(7);
     for case in 0..400 {
         let data = sample(&mut random);
-        let level = (case % 10) as i32;
+        let level = case % 10;
         let compressed = compress(&data, level);
         assert_eq!(vt::inflate(&compressed, data.len()).as_deref(), Some(&data[..]), "case {case}, {} bytes at level {level}", data.len());
         // Not one byte more than allowed; nothing after the stream.
@@ -80,7 +80,7 @@ fn a_stream_cut_short_or_spoiled_inflates_to_nothing_and_never_hangs() {
     let mut random = Random(11);
     for case in 0..60 {
         let data = sample(&mut random);
-        let compressed = compress(&data, (case % 10) as i32);
+        let compressed = compress(&data, case % 10);
         // Every stream cut short is none.
         for cut in 0..compressed.len() {
             assert_eq!(vt::inflate(&compressed[..cut], 1 << 20), None, "case {case} cut at {cut}");
