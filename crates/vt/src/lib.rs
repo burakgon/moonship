@@ -2168,7 +2168,12 @@ impl Grid {
                     _ => self.erase_line(how),
                 }
             }
-            3 => self.history.clear(),
+            // The history, and the places in it, of the main screen's
+            // images, whichever is shown.
+            3 => {
+                self.history.clear();
+                self.images_of(Rows::Main).prune(0);
+            }
             _ => {}
         }
     }

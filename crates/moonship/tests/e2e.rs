@@ -1628,6 +1628,115 @@ fn the_app_shows_a_png_once_it_has_read_it_aside() {
     assert!(middle(&pixels)[..3].iter().all(|c| c.abs_diff(77) <= 4), "{:?}", middle(&pixels));
 }
 
+/// A client's stream, run in a Terminal of 40 by 10 its window shows, so
+/// that the size of cells is known: an `X` printed where it leaves the
+/// cursor, then `done` below. The screen's text once the window draws as
+/// `drawn` wants, `drawn` given the pixels, the window's width and a cell's
+/// size.
+fn as_a_client_sends(ms: &Moonship, stream: &[u8], drawn: impl Fn(&[u8], usize, (usize, usize)) -> bool) -> String {
+    let file = ms.dir.join("stream");
+    std::fs::write(&file, [&b"\x1b[?25l\x1b[2J\x1b[H"[..], stream, b"X\x1b[10;1Hdone"].concat()).unwrap();
+    let id = ms.open(&["sh", "-c", r#"read go; cat "$1"; read wait"#, "sh", file.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "40", "10"]);
+    let (cw, ch) = Picture::render(ms, &id, 40, 10).cell;
+    let mut app = AppWindow::open(ms, &id);
+    app.frame_until(ms, |pixels| pixels.len() >= 40 * cw * 10 * ch * 4);
+    app.settles();
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(ms, &id, "done", 30);
+    app.frame_until(ms, |pixels| drawn(pixels, 40 * cw, (cw, ch)));
+    ms.ok(&["read", &id])
+}
+
+/// The pixel at `(x, y)` of a frame `width` pixels wide.
+fn pixel_at(pixels: &[u8], width: usize, (x, y): (usize, usize)) -> [u8; 4] {
+    <[u8; 4]>::try_from(&pixels[(y * width + x) * 4..][..4]).unwrap()
+}
+
+#[test]
+fn an_image_icat_sends_is_drawn_at_its_own_size_and_answers_nothing() {
+    let ms = Moonship::new();
+    // As icat sends a PNG: a=T, quiet, its size, three pixels into its
+    // cell to center it, no id; natural size, so the cells it covers come
+    // from the size of cells.
+    let row = [255u8, 0, 0].repeat(6);
+    let image = png(6, 6, 8, 2, &[&row[..]; 6], None);
+    let stream = kitty("a=T,f=100,q=2,s=6,v=6,X=3", &image);
+    let screen = as_a_client_sends(&ms, &stream, |pixels, width, (cw, _)| pixel_at(pixels, width, (cw.min(3 + 3), 3)) == [255, 0, 0, 255]);
+    assert!(!screen.contains("_G"), "an answer was typed: {screen}");
+    // Six pixels three into the first cell: one cell, the cursor after it.
+    assert_eq!(screen.lines().next(), Some(" X"), "{screen}");
+}
+
+#[test]
+fn an_image_yazi_sends_is_drawn_cell_by_cell_and_answers_nothing() {
+    let ms = Moonship::new();
+    // As yazi sends one, once its query is answered (as a program asking
+    // whether it may send images hears): the image in chunks of 4096 bytes
+    // of base64, quiet on the first; then each cell put by itself, its part
+    // of the image, the cursor staying.
+    // Large enough for two chunks: the second without q, as yazi sends it.
+    let pixels: Vec<u8> = [0u8, 0, 255].repeat(40 * 40);
+    let mut stream = Vec::new();
+    let text = base64(&pixels);
+    let chunks: Vec<&[u8]> = text.as_bytes().chunks(4096).collect();
+    for (n, chunk) in chunks.iter().enumerate() {
+        let keys = if n == 0 { format!("a=t,i=7,f=24,s=40,v=40,q=2,m={}", u8::from(chunks.len() > 1)) } else { format!("m={}", u8::from(n + 1 < chunks.len())) };
+        stream.extend_from_slice(format!("\x1b_G{keys};").as_bytes());
+        stream.extend_from_slice(chunk);
+        stream.extend_from_slice(b"\x1b\\");
+    }
+    for (row, col) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        stream.extend_from_slice(format!("\x1b[{};{}H", row + 1, col + 1).as_bytes());
+        stream.extend_from_slice(&kitty(&format!("a=p,i=7,p={},x={},y={},w=20,h=20,c=1,r=1,C=1,q=2", row * 2 + col + 1, col * 20, row * 20), &[]));
+    }
+    stream.extend_from_slice(b"\x1b[3;1H");
+    let screen = as_a_client_sends(&ms, &stream, |pixels, width, (cw, ch)| {
+        [(0, 0), (1, 0), (0, 1), (1, 1)].iter().all(|&(col, row)| pixel_at(pixels, width, (col * cw + cw / 2, row * ch + ch / 2)) == [0, 0, 255, 255])
+    });
+    assert!(!screen.contains("_G"), "an answer was typed: {screen}");
+}
+
+#[test]
+fn an_image_chafa_sends_is_drawn_stretched_and_answers_nothing() {
+    let ms = Moonship::new();
+    // As chafa sends one: a=T with no payload, quiet, cells given; chunks of
+    // 680 bytes of base64; then an empty last chunk.
+    let pixels: Vec<u8> = [0u8, 255, 0, 255].repeat(8 * 8);
+    let mut stream = kitty("a=T,f=32,s=8,v=8,c=3,r=2,m=1,q=2", &[]);
+    for chunk in base64(&pixels).as_bytes().chunks(680) {
+        stream.extend_from_slice(b"\x1b_Gm=1;");
+        stream.extend_from_slice(chunk);
+        stream.extend_from_slice(b"\x1b\\");
+    }
+    stream.extend_from_slice(b"\x1b_Gm=0;\x1b\\");
+    let screen = as_a_client_sends(&ms, &stream, |pixels, width, (cw, ch)| pixel_at(pixels, width, (2 * cw + cw / 2, ch + ch / 2)) == [0, 255, 0, 255]);
+    assert!(!screen.contains("_G"), "an answer was typed: {screen}");
+    // Three columns and two rows: the cursor on its last row, past it.
+    assert_eq!(screen.lines().nth(1), Some("   X"), "{screen}");
+}
+
+#[test]
+fn an_image_timg_sends_is_drawn_and_answers_nothing() {
+    let ms = Moonship::new();
+    // As timg sends a PNG: a=T with an id, quiet, in chunks of 4096 bytes of
+    // base64, the later ones quiet too.
+    let row = [255u8, 255, 0].repeat(4);
+    let image = png(4, 4, 8, 2, &[&row[..]; 4], None);
+    let text = base64(&image);
+    let chunks: Vec<&[u8]> = text.as_bytes().chunks(4096).collect();
+    let mut stream = Vec::new();
+    for (n, chunk) in chunks.iter().enumerate() {
+        let more = u8::from(n + 1 < chunks.len());
+        let keys = if n == 0 { format!("a=T,i=12,q=2,f=100,m={more}") } else { format!("q=2,m={more}") };
+        stream.extend_from_slice(format!("\x1b_G{keys};").as_bytes());
+        stream.extend_from_slice(chunk);
+        stream.extend_from_slice(b"\x1b\\");
+    }
+    let screen = as_a_client_sends(&ms, &stream, |pixels, width, _| pixel_at(pixels, width, (2, 2)) == [255, 255, 0, 255]);
+    assert!(!screen.contains("_G"), "an answer was typed: {screen}");
+}
+
 #[test]
 fn the_app_fits_its_terminal_to_its_window() {
     let ms = Moonship::new();

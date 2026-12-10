@@ -780,6 +780,13 @@ fn places_scrolled_into_the_history_stay_while_it_keeps_their_rows() {
     // Deleting every place on the screen leaves those in the history.
     s.feed(g("a=d,d=a", "").as_bytes());
     assert_eq!(from(&s, -2), [(0, 2)]);
+    // Erasing the history (ED 3) takes them with it, on the alternate
+    // screen too; the screen's stay.
+    let mut erased = screen_with_an_image();
+    put(&mut erased, 1, 1);
+    put(&mut erased, 5, 2);
+    erased.feed(b"\x1b[5;1H\n\x1b[?1049h\x1b[3J\x1b[?1049l");
+    assert_eq!((from(&erased, -1), rows_and_cols(&erased)), (vec![(4, 1)], vec![(3, 1)]));
     // Past the rows the history keeps, it goes.
     s.feed(b"\n\n");
     prune(&mut s);
