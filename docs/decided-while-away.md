@@ -1146,6 +1146,9 @@ Things only you can do or decide:
 - A trademark search on "Moonship" before launch.
 - A lawyer's review of the CLA and the commercial license.
 - `/setup-matt-pocock-skills` and `/wayfinder`, which only you can run.
+- The benchmarks' other columns (Ghostty, Herdr, Rex and the rest): the
+  work never starts another's processes, so Moonship's own were measured
+  alone (see Benchmarks).
 - After your next restart with claude open in Moonship and the hook
   installed (`moonship hooks install`): claude should come back in its
   conversation. Seen with Claude Code itself, but with none of your
