@@ -1244,8 +1244,10 @@ at `50930a4`; the protocol is
   history keeps, counted as lines even where the history's bytes keep
   fewer; on the alternate screen, which keeps no history, as it leaves
   the top. Deleting the places on the screen leaves those in the
-  history, as kitty does; erasing the history (ED 3) takes them. Laid out at another width, the history's
-  places go (kitty keeps them put; Ghostty moves them with their cells).
+  history, as kitty does; erasing the history (ED 3) takes them. Laid
+  out at another width, the history keeps each place on the cell its
+  corner is in, as the screen does, as many cells into its line (kitty
+  keeps them put; Ghostty moves them with their cells).
 - **A query (`a=q`) is answered as kitty answers it**: OK for an image
   sent directly that would be kept, its error otherwise, nothing kept,
   before the device attributes asked after it; none without an id, which

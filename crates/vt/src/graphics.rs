@@ -659,21 +659,24 @@ impl Images {
 
     /// Where each place put on a screen of `rows` rows is, as row and
     /// column, by its index: what laying the screen's lines out anew moves.
-    pub fn anchors(&self, rows: usize) -> Vec<(usize, (usize, usize))> {
+    pub fn anchors(&self, rows: usize) -> Vec<(usize, (i64, usize))> {
         let scrolls = self.scrolls;
-        self.placements.iter().enumerate().filter_map(|(i, p)| usize::try_from(p.line - scrolls).ok().filter(|&row| row < rows).map(|row| (i, (row, p.col)))).collect()
+        self.placements.iter().enumerate().map(|(i, p)| (i, (p.line - scrolls, p.col))).filter(|&(_, (row, _))| row < rows as i64).collect()
     }
 
-    /// Moves each place to where its anchor went, as `anchors` gave them;
-    /// the rest go, off the screen laid out anew.
-    pub fn anchored(&mut self, moved: &[(usize, (usize, usize))]) {
+    /// Moves each place to where its anchor went, as `anchors` gave them,
+    /// a row above the top in the history; the rest go, off the screen and
+    /// the history laid out anew.
+    pub fn anchored(&mut self, moved: &[(usize, (i64, usize))]) {
         let scrolls = self.scrolls;
         let mut kept = Vec::with_capacity(moved.len());
         for &(i, (row, col)) in moved {
             if let Some(p) = self.placements.get(i) {
-                kept.push(Placement { line: scrolls + row as i64, col, ..p.clone() });
+                kept.push(Placement { line: scrolls + row, col, ..p.clone() });
             }
         }
+        // As they were, so that the oldest goes first past the most kept.
+        kept.sort_by_key(|p| p.serial);
         self.placements = kept;
     }
 

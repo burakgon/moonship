@@ -836,3 +836,43 @@ fn a_place_scrolled_into_the_history_by_a_region_from_the_top_stays_with_its_row
     // The status line's place stays where it was.
     assert_eq!(rows_and_cols(&s), [(4, 5)]);
 }
+
+#[test]
+fn a_place_in_the_history_keeps_its_cell_as_the_history_is_laid_out_anew() {
+    let from = |s: &Screen, first: i64| s.placements_from(first).iter().map(|p| (p.row, p.col)).collect::<Vec<_>>();
+    // A full row of ten with a place on its sixth cell, scrolled into the
+    // history; the cursor's row below it.
+    let mut s = screen_with_an_image();
+    s.feed(b"abcdefghij");
+    put(&mut s, 1, 6);
+    s.feed(b"\x1b[5;1H\n");
+    assert_eq!((s.history(), from(&s, -1)), (vec!["abcdefghij".to_owned()], vec![(0, 5)]));
+    // Five wide, the row is two, and the place on the second's first cell.
+    s.resize(5, 5);
+    assert_eq!(s.history()[..2], ["abcde", "fghij"]);
+    let first = -(s.history().len() as i64);
+    assert_eq!(from(&s, first)[..1], [(1, 0)]);
+    // Ten wide again, back where it was.
+    s.resize(10, 5);
+    assert_eq!((s.history(), from(&s, -1)), (vec!["abcdefghij".to_owned()], vec![(0, 5)]));
+    // A line that went on onto the screen comes back onto it whole, and the
+    // place on its part in the history with it.
+    let mut s = screen_with_an_image();
+    s.feed(b"abcdefghijklmno");
+    put(&mut s, 1, 3);
+    s.feed(b"\x1b[5;1H\n");
+    assert_eq!((s.history(), from(&s, -1)), (vec!["abcdefghij".to_owned()], vec![(0, 2)]));
+    s.resize(20, 5);
+    assert_eq!((s.rows()[0].as_str(), rows_and_cols(&s)), ("abcdefghijklmno", vec![(0, 2)]));
+    // Laid out into rows that cost more than the history keeps, each row
+    // costing its bytes and some, the oldest go, and a place keeps its cell
+    // in what is left.
+    let mut s = screen_with_an_image();
+    s.set_history_bytes(30);
+    s.feed(b"abcdefghij");
+    put(&mut s, 1, 8);
+    s.feed(b"\x1b[5;1H\n\n");
+    assert_eq!(from(&s, -2), [(0, 7)]);
+    s.resize(5, 5);
+    assert_eq!((s.history()[0].as_str(), from(&s, -2)), ("fghij", vec![(0, 2)]));
+}

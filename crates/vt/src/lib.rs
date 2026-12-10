@@ -1972,19 +1972,29 @@ impl Grid {
         }
         let saved = self.saved_of(which).map(|saved| (saved.row, saved.col));
         places.extend(saved);
-        // Images keep the cells their top left corners are in: those on
-        // the screen; any above it go, as no line is laid out there.
+        // Images keep the cells their top left corners are in, on the screen
+        // and in the history: those of rows taken back onto the screen go
+        // with them.
         let len = self.rows_of(which).len();
-        let anchors = self.images_of(which).anchors(len);
+        let (on_screen, in_history): (Vec<_>, Vec<_>) = self.images_of(which).anchors(len).into_iter().partition(|&(_, (row, _))| row >= 0);
         let first_anchor = places.len();
-        places.extend(anchors.iter().map(|&(_, place)| place));
+        let mut screen_anchors: Vec<usize> = on_screen.iter().map(|&(i, _)| i).collect();
+        places.extend(on_screen.iter().map(|&(_, (row, col))| (row as usize, col)));
+        // In the history, by its row: the oldest kept is 0.
+        let kept = self.history.len() as i64;
+        let mut history_anchors: Vec<(usize, usize, usize)> = in_history.iter().filter(|&&(_, (row, _))| row >= -kept).map(|&(i, (row, col))| (i, (kept + row) as usize, col)).collect();
         while self.history.rows.back().is_some_and(|kept| kept.wrapped) && self.take_back(which, &mut decoder) {
             places.iter_mut().for_each(|place| place.0 += 1);
+            let last = self.history.len();
+            for &(i, _, col) in history_anchors.iter().filter(|&&(_, row, _)| row == last) {
+                screen_anchors.push(i);
+                places.push((0, col));
+            }
+            history_anchors.retain(|&(_, row, _)| row < last);
         }
         let rows = reflow::reflow(self.rows_of(which), cols, &mut places);
         *self.rows_of(which) = rows;
-        let moved: Vec<(usize, (usize, usize))> = anchors.iter().zip(&places[first_anchor..]).map(|(&(i, _), &place)| (i, place)).collect();
-        self.images_of(which).anchored(&moved);
+        let mut moved: Vec<(usize, (i64, usize))> = screen_anchors.iter().zip(&places[first_anchor..]).map(|(&i, &(row, col))| (i, (row as i64, col))).collect();
         let mut places = places.into_iter();
         if let Rows::Shown = which {
             (self.row, self.col) = places.next().expect("the cursor's place");
@@ -1992,7 +2002,10 @@ impl Grid {
         if let (Some(place), Some(saved)) = (places.next().filter(|_| saved.is_some()), self.saved_of(which)) {
             (saved.row, saved.col) = place;
         }
-        self.rewrap_history(old, cols);
+        self.rewrap_history(old, cols, &mut history_anchors);
+        let kept = self.history.len() as i64;
+        moved.extend(history_anchors.iter().map(|&(i, row, col)| (i, (row as i64 - kept, col))));
+        self.images_of(which).anchored(&moved);
     }
 
     /// The cursor `which` rows' screen saved.
@@ -2007,10 +2020,15 @@ impl Grid {
     /// those autowrap continued and rows wider, by printing each line's
     /// rows on a screen that wide, as a snapshot would print them; its rows
     /// are `old` columns wide. None of its rows goes on in the screen's.
-    fn rewrap_history(&mut self, old: usize, cols: usize) {
+    /// Lays the history's lines out anew at `cols` columns from `old`, and
+    /// with them `anchors`, places in it by row and column, a row and a
+    /// column each within its line; those of rows the history no longer
+    /// keeps go.
+    fn rewrap_history(&mut self, old: usize, cols: usize, anchors: &mut Vec<(usize, usize, usize)>) {
         if self.history.rows.iter().all(|kept| !kept.wrapped && usize::from(kept.cols) <= cols) {
             return;
         }
+        let mut mapped: Vec<(usize, usize, usize)> = Vec::with_capacity(anchors.len());
         let forgotten = self.history_total - self.history.len() as u64;
         let mut reader = Screen::decoder(old);
         let mut printer = Screen::new(cols as u16, 1);
@@ -2024,9 +2042,11 @@ impl Grid {
                 last += 1;
             }
             let kept = self.history.rows[first];
+            let start = rewrapped.len();
             if first == last && usize::from(kept.cols) <= cols {
                 let (a, b) = self.history.row(first);
                 rewrapped.push(a, b, kept.cols, false);
+                mapped.extend(anchors.iter().filter(|&&(_, row, _)| row == first).map(|&(i, _, col)| (i, start, col.min(cols - 1))));
             } else {
                 for row in first..=last {
                     let (mut a, mut b) = self.history.row(row);
@@ -2061,12 +2081,22 @@ impl Grid {
                     let (a, b) = printed.row(row);
                     rewrapped.push(a, b, printed.rows[row].cols, printed.rows[row].wrapped);
                 }
+                // A place's cell is as many cells into the line as before,
+                // the line now as wide as `cols`.
+                let rows = printed.len().max(1);
+                for &(i, row, col) in anchors.iter().filter(|&&(_, row, _)| (first..=last).contains(&row)) {
+                    let into = (row - first) * old + col;
+                    mapped.push((i, start + (into / cols).min(rows - 1), into % cols));
+                }
                 printed.clear();
             }
             first = last + 1;
         }
         self.history = rewrapped;
+        let laid = self.history.len();
         self.history.keep(self.history_lines, self.history_bytes);
+        let gone = laid - self.history.len();
+        *anchors = mapped.into_iter().filter_map(|(i, row, col)| Some((i, row.checked_sub(gone)?, col))).collect();
         self.history_total = forgotten + self.history.len() as u64;
     }
 
