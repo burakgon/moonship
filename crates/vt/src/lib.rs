@@ -120,6 +120,16 @@ pub enum Event {
 /// the 2048 bytes the Program Resume Protocol has every terminal take.
 pub const RESUME_MAX: usize = 8 * 2048;
 
+/// Text found in a screen's history or main screen: the cells its first
+/// and last characters take, as (row, column), rows numbered as
+/// [`Screen::history_total`] numbers them. A wide character ends in its
+/// second cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found {
+    pub first: (u64, usize),
+    pub last: (u64, usize),
+}
+
 /// A web address written in a screen's text, with its first and last
 /// cells, as (row, column).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -648,6 +658,103 @@ impl Screen {
         None
     }
 
+    /// Where `text` is written in the history and the main screen, the one
+    /// underneath the alternate screen if that is shown, nearest `from`: a
+    /// row and column numbered as [`Screen::history_total`] numbers them.
+    /// Backwards, the last place that starts before it; else the first that
+    /// starts at or after it. Text is found within a line, the rows
+    /// autowrap made of it one; its letters in either case if it has no
+    /// capital, else as written: I as i or ı, and İ as i, for Turkish.
+    /// Nothing is found for blanks alone.
+    pub fn find(&self, text: &str, from: (u64, usize), backwards: bool) -> Option<Found> {
+        let needle: Vec<char> = text.chars().collect();
+        if needle.iter().all(|&c| c == ' ') {
+            return None;
+        }
+        let exact = needle.iter().any(|&c| fold(c) != c);
+        let same = |want: char, c: char| want == c || !exact && (fold(c) == want || want == 'ı' && c == 'I');
+        // What a line it is in holds as the history keeps it, which keeps
+        // blanks not as its cells show them: its characters but blanks.
+        let key: Vec<char> = needle.iter().copied().filter(|&c| c != ' ').collect();
+        let g = &self.grid;
+        let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
+        let (start, total) = (self.history_start(), g.history_total);
+        let end = total + main.len() as u64;
+        let wrapped = |n: u64| match n.checked_sub(total) {
+            Some(row) => main[row as usize].last().is_some_and(Cell::wrapped),
+            None => g.history.wrapped((n - start) as usize),
+        };
+        let mut decoder = Screen::decoder(g.cols());
+        let (mut bytes, mut chars, mut at) = (Vec::new(), Vec::new(), Vec::new());
+        // The line `from` is on, then each further on.
+        let mut n = from.0.clamp(start, end - 1);
+        loop {
+            let (mut first, mut last) = (n, n);
+            while first > start && wrapped(first - 1) {
+                first -= 1;
+            }
+            while last + 1 < end && wrapped(last) {
+                last += 1;
+            }
+            // The cells of rows of the history are read back only for a line
+            // whose text there, but for blanks, holds it so.
+            let maybe = last >= total || {
+                bytes.clear();
+                (first..=last).for_each(|n| g.history.text_into((n - start) as usize, &mut bytes));
+                chars.clear();
+                chars.extend(String::from_utf8_lossy(&bytes).chars().filter(|&c| c != ' '));
+                places(&chars, &key, same).next().is_some()
+            };
+            if maybe {
+                chars.clear();
+                at.clear();
+                let mut spacer = false;
+                for n in first..=last {
+                    let (cells, grid): (&[Cell], &Grid) = match n.checked_sub(total) {
+                        Some(row) => (&main[row as usize], g),
+                        None => {
+                            let (a, b) = g.history.row((n - start) as usize);
+                            decoder.decode(a, b);
+                            (&decoder.grid.cells[0], &decoder.grid)
+                        }
+                    };
+                    // The blank a wide cluster left as it went whole to this
+                    // row is no text.
+                    if spacer && cells.first().is_some_and(|cell| cell.width() == 2) {
+                        chars.pop();
+                        at.pop();
+                    }
+                    for (col, cell) in cells.iter().enumerate().filter(|(_, cell)| cell.width() > 0) {
+                        for c in grid.text(cell).chars() {
+                            chars.push(c);
+                            at.push((n, col, cell.width()));
+                        }
+                    }
+                    spacer = cells.last().is_some_and(|cell| cell.unwrapped() == Cell::BLANK);
+                }
+                while chars.last() == Some(&' ') {
+                    chars.pop();
+                    at.pop();
+                }
+                let starts = |&i: &usize| (at[i].0, at[i].1);
+                let mut found = places(&chars, &needle, same);
+                let place = match backwards {
+                    true => found.filter(|i| starts(i) < from).last(),
+                    false => found.find(|i| starts(i) >= from),
+                };
+                if let Some(i) = place {
+                    let (row, col, width) = at[i + needle.len() - 1];
+                    return Some(Found { first: starts(&i), last: (row, col + width - 1) });
+                }
+            }
+            match backwards {
+                true if first > start => n = first - 1,
+                false if last + 1 < end => n = last + 1,
+                _ => return None,
+            }
+        }
+    }
+
     /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
         (0..self.grid.history.len()).map(|i| self.grid.history.text(i)).collect()
@@ -901,9 +1008,16 @@ impl History {
     /// The text of row `i`: its bytes but for their escape sequences,
     /// without the blanks at its end.
     fn text(&self, i: usize) -> String {
+        let mut text = Vec::new();
+        self.text_into(i, &mut text);
+        String::from_utf8(text).unwrap_or_default().trim_end().to_owned()
+    }
+
+    /// Puts the text of row `i` at the end of `out`: its bytes but for their
+    /// escape sequences, to its last cell that is not blank.
+    fn text_into(&self, i: usize, out: &mut Vec<u8>) {
         let (a, b) = self.row(i);
         let mut bytes = a.iter().chain(b).copied();
-        let mut text = Vec::new();
         while let Some(byte) = bytes.next() {
             match byte {
                 // SGR, a link, or an escape sequence that does nothing:
@@ -914,10 +1028,9 @@ impl History {
                     Some(b']') => drop(bytes.by_ref().find(|&b| b == 0x1b).and_then(|_| bytes.next())),
                     _ => {}
                 },
-                _ => text.push(byte),
+                _ => out.push(byte),
             }
         }
-        String::from_utf8(text).unwrap_or_default().trim_end().to_owned()
     }
 
     /// Puts a row of `cols` columns at the end, forgetting the oldest rows
@@ -1014,6 +1127,25 @@ pub(crate) fn write_cell(out: &mut Vec<u8>, links: &Links, text: &str, cell: &Ce
     }
     write_pen(out, links, style, cell.style);
     out.extend_from_slice(text.as_bytes());
+}
+
+/// A letter as its small one, where that is one character: İ as i.
+fn fold(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    let mut small = c.to_lowercase();
+    match (small.next(), small.next()) {
+        (Some(small), None) => small,
+        _ if c == 'İ' => 'i',
+        _ => c,
+    }
+}
+
+/// Where each place `needle` is in `hay` starts, as `same` tells a
+/// character wanted from one there.
+fn places<'a>(hay: &'a [char], needle: &'a [char], same: impl Fn(char, char) -> bool + 'a) -> impl Iterator<Item = usize> + 'a {
+    (0..(hay.len() + 1).saturating_sub(needle.len())).filter(move |&at| needle.iter().zip(&hay[at..]).all(|(&want, &c)| same(want, c)))
 }
 
 /// Changes the pen written from `from` to `to`: its link by OSC 8, the

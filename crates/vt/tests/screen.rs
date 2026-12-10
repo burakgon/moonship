@@ -2504,3 +2504,33 @@ fn a_snapshot_rebuilds_every_long_cluster_however_many_there_are() {
     assert_eq!(rebuilt.rows(), original.rows());
     assert_eq!(rebuilt.rows().concat(), written);
 }
+
+/// Text is found alike on the screen, from its cells, and in the history,
+/// from the bytes it keeps a row as: each place found on the screen is
+/// found again, by the same numbers, once its rows have scrolled off.
+#[test]
+fn text_is_found_alike_on_the_screen_and_in_the_history() {
+    const PIECES: [&str; 24] = [
+        "a", "b", "ab", "A", "B", "I", "ı", "İ", "i", "日", "本", "e\u{301}", " ", "  ", "\t", "\r\n", "\x1b[1m", "\x1b[0m", "\x1b[41m",
+        "\x1b]8;;http://a\x1b\\", "\x1b]8;;\x1b\\", "\x1b[K", "\x1b[3G", "\x1b[2C",
+    ];
+    const NEEDLES: [&str; 16] = ["a", "b", "ab", "ba", "A", "AB", "i", "ı", "I", "日", "本", "日本", "e\u{301}", "a b", "b  a", "b日"];
+    let (seed, cases) = search(11, 3000);
+    let mut random = Random(seed);
+    for case in 0..cases {
+        let (cols, rows) = (3 + random.below(10) as u16, 2 + random.below(5) as u16);
+        let mut s = Screen::new(cols, rows);
+        let text: String = (0..random.below(120)).map(|_| PIECES[random.below(PIECES.len())]).collect();
+        s.feed(text.as_bytes());
+        let end = s.history_total() + u64::from(rows);
+        let froms: Vec<(u64, usize)> = (0..4).map(|_| (random.below(end as usize + 1) as u64, random.below(usize::from(cols)))).chain([(0, 0), (end, 0)]).collect();
+        let finds = |s: &Screen| -> Vec<Option<vt::Found>> {
+            let each = NEEDLES.iter().flat_map(|needle| froms.iter().flat_map(move |&from| [true, false].map(|back| (needle, from, back))));
+            each.map(|(needle, from, back)| s.find(needle, from, back)).collect()
+        };
+        let on_screen = finds(&s);
+        s.feed(format!("\x1b[{rows};1H{}", "\n".repeat(usize::from(rows))).as_bytes());
+        assert_eq!(s.history_total(), end, "case {case}");
+        assert_eq!(finds(&s), on_screen, "case {case}: {cols}x{rows} {text:?}");
+    }
+}
