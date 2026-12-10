@@ -32,9 +32,16 @@ const PRINTABLE_TEXT: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOP
 pub const HISTORY_LINES: usize = 10_000;
 
 /// The most bytes the history keeps its rows in, as the bytes that draw
-/// them: ten thousand rows of 200 columns of plain text take 2 MB, so only
-/// output styled at nearly every cell keeps fewer rows.
+/// them and [`HISTORY_ROW_BYTES`] for each: ten thousand rows of 200
+/// columns of plain text take 2 MB, so only output styled at nearly every
+/// cell keeps fewer rows.
 pub const HISTORY_BYTES: usize = 8 << 20;
+
+/// What keeping a row of the history takes besides the bytes that draw it:
+/// where they end, the columns it takes and whether it goes on in the
+/// next. Counted in the history's bound, so that rows of a few bytes each,
+/// as a narrow screen makes of long lines, cannot take its memory past it.
+pub const HISTORY_ROW_BYTES: usize = std::mem::size_of::<Kept>();
 
 /// The longest title a program can give its terminal, in bytes of UTF-8:
 /// far more than a sidebar row shows.
@@ -369,8 +376,8 @@ impl Screen {
     }
 
     /// Keeps the history's rows in at most `bytes` bytes from now on (at
-    /// first, [`HISTORY_BYTES`]; never more than 4 GiB), forgetting the
-    /// oldest rows beyond them.
+    /// first, [`HISTORY_BYTES`]; never more than 4 GiB), each row's bytes and
+    /// [`HISTORY_ROW_BYTES`], forgetting the oldest rows beyond them.
     pub fn set_history_bytes(&mut self, bytes: usize) {
         let g = &mut self.grid;
         g.history_bytes = bytes.min(u32::MAX as usize);
@@ -418,36 +425,63 @@ impl Screen {
         let start = self.history_start();
         let mut out = b"\x1b[?25l".to_vec();
         let mut style = Style::DEFAULT;
+        // Whether the row written last goes on in the next.
+        let mut goes_on = false;
         for (place, n) in (top..).take(g.cells.len()).enumerate() {
             let Some(i) = n.checked_sub(start).map(|i| i as usize) else { continue };
             let on_screen = i.checked_sub(g.history.len());
             if on_screen.is_some_and(|row| row >= main.len()) {
                 break;
             }
-            out.extend_from_slice(format!("\x1b[{};1H", place + 1).as_bytes());
-            match on_screen {
-                Some(row) => drop(g.write_row(&mut out, &main[row], &mut style)),
-                None => drop(g.history.write(&mut out, i)),
+            // A row the one before goes on in is reached by wrapping, as in
+            // a snapshot, its first cluster joining nothing before it: the
+            // line is one again where it is shown.
+            match goes_on {
+                true => out.extend_from_slice(b"\x1b\\"),
+                false => out.extend_from_slice(format!("\x1b[{};1H", place + 1).as_bytes()),
             }
+            goes_on = match on_screen {
+                Some(row) => {
+                    g.write_row(&mut out, &main[row], &mut style);
+                    main[row].last().is_some_and(Cell::wrapped)
+                }
+                None => {
+                    g.history.write(&mut out, i);
+                    g.history.wrapped(i)
+                }
+            };
         }
         write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
         out
     }
 
     /// The text of the visible cells from `from` to `to`, both included, as
-    /// (row, column): each row ends without its trailing blanks, and a wide
-    /// character is given by its first cell alone.
+    /// (row, column): each line ends without its trailing blanks, and a wide
+    /// character is given by its first cell alone. A row that goes on in the
+    /// next is one line with it: its blanks are text, but for the one a wide
+    /// cluster left as it went whole to the next row.
     pub fn text_between(&self, from: (usize, usize), to: (usize, usize)) -> String {
         let g = &self.grid;
         let last_row = to.0.min(g.cells.len() - 1);
-        let mut rows = Vec::new();
+        let mut text = String::new();
         for row in from.0..=last_row {
+            let cells = &g.cells[row];
+            let goes_on = row < last_row && cells.last().is_some_and(Cell::wrapped);
+            let spacer = goes_on && cells.last().is_some_and(|end| end.spacer_before(g.cells[row + 1].first()));
             let first = if row == from.0 { from.1 } else { 0 };
-            let last = if row == to.0 { to.1 } else { g.cols() - 1 };
-            let line = g.cells[row].iter().take(last + 1).skip(first);
-            rows.push(line.map(|cell| g.text(cell)).collect::<String>().trim_end().to_owned());
+            let last = if row == to.0 { to.1 + 1 } else { g.cols() - usize::from(spacer) };
+            let part: String = cells.iter().take(last).skip(first).map(|cell| g.text(cell)).collect();
+            match goes_on {
+                true => text.push_str(&part),
+                false => {
+                    text.push_str(part.trim_end());
+                    if row < last_row {
+                        text.push('\n');
+                    }
+                }
+            }
         }
-        rows.join("\n")
+        text
     }
 
     /// The first and last columns of the word at a visible cell: a run of
@@ -758,13 +792,18 @@ impl History {
     /// `max_bytes` are kept: a row larger alone is not kept, and neither is
     /// any other.
     fn add(&mut self, row: &[u8], cols: u16, wrapped: bool, max_lines: usize, max_bytes: usize) {
-        let ending = usize::from(!wrapped);
-        while !self.rows.is_empty() && (self.ends + ending > max_lines || self.bytes.len() + row.len() > max_bytes) {
+        let (ending, cost) = (usize::from(!wrapped), row.len() + HISTORY_ROW_BYTES);
+        while !self.rows.is_empty() && (self.ends + ending > max_lines || self.cost() + cost > max_bytes) {
             self.forget_oldest();
         }
-        if row.len() <= max_bytes {
+        if cost <= max_bytes {
             self.push(row, &[], cols, wrapped);
         }
+    }
+
+    /// The bytes the rows kept take: what draws them, and what keeps them.
+    fn cost(&self) -> usize {
+        self.bytes.len() + self.rows.len() * HISTORY_ROW_BYTES
     }
 
     fn push(&mut self, a: &[u8], b: &[u8], cols: u16, wrapped: bool) {
@@ -796,7 +835,7 @@ impl History {
     /// Forgets the oldest rows until at most `max_lines` lines of at most
     /// `max_bytes` are kept; with no line, no row.
     fn keep(&mut self, max_lines: usize, max_bytes: usize) {
-        while !self.rows.is_empty() && (self.ends > max_lines || max_lines == 0 || self.bytes.len() > max_bytes) {
+        while !self.rows.is_empty() && (self.ends > max_lines || max_lines == 0 || self.cost() > max_bytes) {
             self.forget_oldest();
         }
     }

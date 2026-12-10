@@ -1614,20 +1614,23 @@ fn a_screen_rebuilt_from_a_snapshot_numbers_its_history_as_the_original_did() {
 
 #[test]
 fn the_history_keeps_its_rows_in_at_most_so_many_bytes() {
+    let row = vt::HISTORY_ROW_BYTES;
     let mut s = Screen::new(5, 2);
-    s.set_history_bytes(8);
-    // A row takes the bytes that draw it: here, its text alone. "111",
-    // "22" and "3" fit in 6 bytes; with "4444" the oldest must go.
+    // A row takes the bytes that draw it, here its text alone, and those
+    // that keep it. "111", "22" and "3" fit in 6 bytes and three rows'; with
+    // "4444" the oldest must go.
+    s.set_history_bytes(8 + 3 * row);
     s.feed(b"111\r\n22\r\n3\r\n4444\r\n5\r\n6");
     assert_eq!(s.history(), ["22", "3", "4444"]);
-    // A row larger than that alone, its color and all, is not kept, and
-    // neither is any other; every row is counted all the same.
+    // A row larger than the bound alone, its color and all (16 bytes), is
+    // not kept, and neither is any other; every row is counted all the same.
+    s.set_history_bytes(15 + row);
     s.feed(b"\r\n\x1b[31m77777\x1b[0m\r\n8\r\n");
     assert_eq!((s.history(), s.history_total()), (Vec::<String>::new(), 7));
     s.feed(b"9\r\nx\r\n");
     assert_eq!(s.history(), ["8", "9"]);
     // A smaller bound forgets the oldest at once.
-    s.set_history_bytes(1);
+    s.set_history_bytes(1 + row);
     assert_eq!(s.history(), ["9"]);
 }
 
@@ -1640,7 +1643,7 @@ fn a_rebuilt_screen_that_keeps_fewer_rows_numbers_them_as_the_original_did() {
     assert_eq!((original.history_start(), original.history_total()), (0, 8));
     // Rows 1 to 8 come in the snapshot; the rebuilt screen keeps three.
     let mut rebuilt = Screen::new(5, 2);
-    rebuilt.set_history_bytes(3);
+    rebuilt.set_history_bytes(3 * (1 + vt::HISTORY_ROW_BYTES));
     rebuilt.feed(&original.snapshot());
     rebuilt.number_history_from(original.history_start());
     assert_eq!((rebuilt.history(), rebuilt.history_start(), rebuilt.history_total()), (vec!["6".to_owned(), "7".to_owned(), "8".to_owned()], 5, 8));
@@ -1987,6 +1990,30 @@ fn a_url_in_the_text_is_found_where_the_pointer_is() {
     for line in [&b"ftp://example.com"[..], b"xhttps://example.com", b"https://", b"https:// x"] {
         assert_eq!(url(line, 40, (0, 2)), None, "{:?}", String::from_utf8_lossy(line));
     }
+}
+
+#[test]
+fn a_wrapped_line_copies_and_scrolls_back_as_one_line() {
+    // A line of 23 columns on a screen of 10: "see a url" ends the first
+    // row with a space, the URL goes on in the next.
+    let mut s = Screen::new(10, 4);
+    s.feed(b"see a url https://e.com/x/y\r\nnext");
+    assert_eq!(s.rows(), ["see a url", "https://e.", "com/x/y", "next"]);
+    // Copied, it is one line: the space where it wrapped kept, no line
+    // break but where the line ended.
+    assert_eq!(s.text_between((0, 0), (3, 3)), "see a url https://e.com/x/y\nnext");
+    // A wide character that went whole to the next row leaves no blank.
+    let wide = screen(5, 2, "abcd日本".as_bytes());
+    assert_eq!(wide.text_between((0, 0), (1, 3)), "abcd日本");
+    // Scrolled back to, the history shows the line as one too: the URL is
+    // found whole, and copies whole.
+    s.feed(b"\r\n1\r\n2\r\n3\r\n4");
+    let mut back = Screen::new(10, 4);
+    back.feed(&s.viewport(0));
+    assert_eq!(back.rows(), ["see a url", "https://e.", "com/x/y", "next"]);
+    let found = back.url_at(2, 1).map(|url| url.text);
+    assert_eq!(found.as_deref(), Some("https://e.com/x/y"));
+    assert_eq!(back.text_between((0, 0), (2, 6)), "see a url https://e.com/x/y");
 }
 
 #[test]

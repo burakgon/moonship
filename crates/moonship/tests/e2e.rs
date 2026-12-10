@@ -4546,7 +4546,7 @@ fn the_history_keeps_as_many_rows_as_fit_in_its_bytes() {
     wait_for_line(&ms, &id, "printed", 60);
     let history = ms.ok(&["read", &id, "--all"]);
     // The history's, then the screen's above "printed" and the cursor's.
-    assert_eq!(history.lines().filter(|row| *row == "─".repeat(1024)).count(), vt::HISTORY_BYTES / 3072 + 38);
+    assert_eq!(history.lines().filter(|row| *row == "─".repeat(1024)).count(), vt::HISTORY_BYTES / (3072 + vt::HISTORY_ROW_BYTES) + 38);
 }
 
 #[test]
@@ -6125,4 +6125,54 @@ fn a_command_click_opens_a_url_in_the_text_though_it_wraps() {
     assert!(changed.iter().any(|&(_, y)| y < ch) && changed.iter().any(|&(_, y)| y >= ch), "both its rows");
     assert_eq!(app.ask(&format!("click {} 0 command", at(5, 1))), "ok");
     assert_eq!(app.ask("links"), "ok https://example.com/a/long/path");
+}
+
+/// Holds ⌘ over a point of the window until the link the App finds there
+/// is `wanted` ("ok" for none): the history it shows comes from the Core.
+fn hover_until(app: &mut AppWindow, ms: &Moonship, at: &str, wanted: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.frame(ms);
+        assert_eq!(app.ask(&format!("mouse move 0 {at} 1 command")), "ok");
+        let link = app.ask("link");
+        if link == wanted {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the link at {at} stays {link:?}, not {wanted:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_command_click_opens_a_wrapped_url_in_the_history_scrolled_back_to() {
+    let ms = Moonship::new();
+    // Four rows, a URL that wraps onto the next, then eight lines more: all
+    // of it goes into the history of a screen of five rows.
+    let script = "read x; printf '\\033[?25l\\033[H\\033[2Ja\\nb\\nc\\nd\\ngo https://example.com/a/long/path ok\\n'; i=1; while [ $i -le 8 ]; do echo \"line $i\"; i=$((i+1)); done; printf end; read y; printf '\\033[5;1H\\033[2Ksee https://e.com/xy'; read z";
+    let id = ms.open(&["sh", "-c", script]);
+    ms.ok(&["resize", &id, "20", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4] == "end");
+    let (cw, ch) = Picture::render(&ms, &id, 20, 5).cell;
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // Nine rows back, from "b": the URL's rows are the fourth and the fifth,
+    // and the part of it on the fifth leads to all of it.
+    assert_eq!(app.ask("wheel 10 10 9"), "ok");
+    let url = "ok https://example.com/a/long/path";
+    hover_until(&mut app, &ms, &at(5, 4), url);
+    assert_eq!(app.ask(&format!("click {} 0 command", at(5, 4))), "ok");
+    assert_eq!(app.ask("links"), url);
+    // One more, from "a": its first row is the last shown, and reaches the
+    // last cell: it may go on below, so it is no link, rather than part of
+    // one.
+    assert_eq!(app.ask("wheel 10 10 1"), "ok");
+    hover_until(&mut app, &ms, &at(5, 4), "ok");
+    // On the screen nothing goes on below the last row: a URL that ends in
+    // its last cell is one.
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4] == "see https://e.com/xy");
+    assert_eq!(app.ask("wheel 10 10 -100"), "ok");
+    hover_until(&mut app, &ms, &at(6, 4), "ok https://e.com/xy");
 }

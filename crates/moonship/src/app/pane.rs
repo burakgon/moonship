@@ -394,16 +394,20 @@ impl Pane {
 
     /// The link at a point, as shown, on the screen or in the history
     /// scrolled back to: one a program marked, else a URL in the text; and
-    /// where it leads.
+    /// where it leads. Scrolled back, a URL that reaches the last cell shown
+    /// may go on in a row not shown: it is none, rather than part of one,
+    /// which could lead elsewhere.
     pub fn link_at(&self, x: f64, y: f64) -> Option<(Marked, String)> {
         let (col, row) = self.cell_at(x, y);
         let (row, col) = (usize::from(row), usize::from(col));
         let live = lock(&self.live);
         let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
         let cell = shown.line(row).get(col)?;
+        let (cols, rows) = shown.size();
+        let corner = (usize::from(rows) - 1, usize::from(cols) - 1);
         match shown.link(cell) {
             Some(uri) => Some((Marked::Link(cell.style.link), uri.to_owned())),
-            None => shown.url_at(row, col).map(|url| (Marked::Text(url.first, url.last), url.text)),
+            None => shown.url_at(row, col).filter(|url| self.back.is_none() || url.last != corner).map(|url| (Marked::Text(url.first, url.last), url.text)),
         }
     }
 

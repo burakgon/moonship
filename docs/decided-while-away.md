@@ -49,11 +49,14 @@ say the word and it changes.
   change only saves a read, so no test can tell it from the old one.
 - **The history keeps at most 10,000 lines, in at most 8 MiB.** A line
   is a row and the rows autowrap continued it on, so that a narrower
-  screen, which makes more rows of the same lines, forgets none (until
-  2026-12-10 the bound was 10,000 rows, and a screen made half as wide
-  forgot half its history). A row enters it as the bytes that draw it,
-  from the default pen back to it: its text and SGR, as a snapshot writes
-  it. Ten thousand rows of 200 columns of plain text take 2 MB, where
+  screen, which makes more rows of the same lines, forgets none while its
+  bytes are not full (until 2026-12-10 the bound was 10,000 rows, and a
+  screen made half as wide forgot half its history). A row enters it as
+  the bytes that draw it, from the default pen back to it: its text and
+  SGR, as a snapshot writes it. Each row also costs the 8 bytes that keep
+  it (where its bytes end, its columns, whether it goes on), counted in
+  the 8 MiB: a screen made 2 columns wide made 4 million rows of a full
+  history, whose records took 33 MB past the bound. Ten thousand rows of 200 columns of plain text take 2 MB, where
   their cells took 40 MB, so the bound in bytes only binds output styled
   at nearly every cell: rows of 200 cells each in its own color keep some
   2,000 rows, and Ghostty keeps
@@ -123,8 +126,20 @@ say the word and it changes.
   the cursor's own row went into the history, and the cursor stood on
   another line). What is lost: a line that ends in blanks of a color,
   wrapped on by a pen with that background, keeps them only where they
-  fit below the cursor. Measured on 10,000 lines of 205 columns, laying
-  them out anew takes 9 to 17 ms; when no line needs it, 30 µs. Proven by
+  fit below the cursor; and once the history's 8 MiB are full, the
+  oldest lines, as a narrower screen's rows each cost 8 bytes more, and a
+  styled row its pen again: 8 MiB of lines of 1024 columns made 20
+  columns wide kept 72% of them, in colors changing every 8 cells 71%.
+  Measured on 10,000 lines of 205 columns, laying them out anew takes 9
+  to 17 ms; when no line needs it, 30 µs; 8 MiB of lines of 1024 columns
+  made 20 columns wide, 54 to 89 ms, and 2 columns wide, 125 to 220 ms.
+  Scrolled back to, a line is one again too: the rows the Core sends the
+  App reach the rows their line goes on in by wrapping, and copying a
+  line breaks it only where it ended, keeping a space where it wrapped
+  and leaving out the blank a wide character left. A URL that reaches
+  the last cell of the history shown is no link, as it may go on in a
+  row not shown, where it could lead elsewhere: at
+  `https://example.c`. Proven by
   a randomized test that a screen made narrower and as wide again shows
   what it showed, rows, history and which rows go on alike (it found the
   cursor counted twice when a line before its row moved it; spacers that
