@@ -487,6 +487,16 @@ say the word and it changes.
   pace: a display link wakes it at the next refresh and pauses once
   nothing more has changed, so an idle window costs no CPU. A window not
   on the screen draws at once, as no display paces it.
+- **A Pane's reader wakes the window once a change is whole, not at
+  every read.** Output read while a frame waits for the display is drawn
+  with that frame; the window is woken again once a frame has taken the
+  screen and it changes, once the Terminal ends, or once the Core sends
+  the screen anew. A read that brings only part of a frame changes
+  nothing, and whole frames are taken where they lie, never copied out;
+  printable ASCII finds its glyph by its byte, without hashing. In the
+  same rounds the App took 0.083 to 0.105 s of the processor for a `cat`
+  of 98.75 MB, where it took 0.122 to 0.140, and output went as fast.
+  Gemini's work.
 - **At rest, nothing of Moonship's own wakes.** The Keeper and the Core
   wait on their kqueues with no timer, and the App's threads on their
   sockets: over a minute at rest, with one Terminal or twenty, the Keeper

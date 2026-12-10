@@ -141,6 +141,11 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 - **The Core passes output on without copying it** (2026-12-10), and
   judges a Terminal only when output changed what it is judged by: the
   Core takes some 18% less of the processor a `cat`, output as fast.
+- **The App takes some 30% less of the processor for output**
+  (2026-12-10): a Pane's reader takes output where it lies and wakes the
+  window once a change is whole, not at every read, and printable ASCII
+  finds its glyph by its byte: 0.083 to 0.105 s a `cat` where it took
+  0.122 to 0.140, output as fast. Gemini's work.
 - **At rest, nothing of Moonship's own wakes** (2026-12-10): AppKit keeps
   no state of the window and offers no tabs of its own, and the settings
   file wakes the App only when it changes; what wakes it is the Metal
