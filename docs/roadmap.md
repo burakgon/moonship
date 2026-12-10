@@ -234,8 +234,7 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 - **Terminal engine, long tail**, ordered by what real programs send
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
-  OSC titles, a clipboard set by a Terminal no Pane shows, notifications,
-  images (kitty graphics, sixel).
+  OSC titles, notifications, images (kitty graphics, sixel).
 - **Restore after a reboot, the rest**: titles.
 - **Keys, the rest**: whether `keyUp:` arrives while Command is held is to
   be checked (Control with Return and with `/` are taken in

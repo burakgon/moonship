@@ -1063,8 +1063,10 @@ say the word and it changes.
   do by default: a program may not read what was copied elsewhere, a
   password among it. Text that is no base64 or no UTF-8, and none, sets
   nothing, rather than empty the clipboard as xterm does. The App sets it
-  from the Panes it shows; the Core, which has no clipboard, lets it go,
-  so a Terminal no Pane shows cannot set it yet. Proven by tests of the
+  from the Panes it shows; the Core, which has no clipboard, lets it go:
+  a Terminal no Pane shows does not set it, as a program you cannot see
+  should not change what you paste (iTerm2 asks before letting programs
+  near the clipboard at all). Proven by tests of the
   engine and of the App (in control mode the App has a clipboard of its
   own, so the tests never touch yours), against 9 deliberately broken
   builds; one got through at first, as no test had a `+` in its base64.
