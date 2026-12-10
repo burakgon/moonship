@@ -482,6 +482,18 @@ say the word and it changes.
   pace: a display link wakes it at the next refresh and pauses once
   nothing more has changed, so an idle window costs no CPU. A window not
   on the screen draws at once, as no display paces it.
+- **At rest, nothing of Moonship's own wakes.** The Keeper and the Core
+  wait on their kqueues with no timer, and the App's threads on their
+  sockets: over a minute at rest, with one Terminal or twenty, the Keeper
+  and the Core took no processor at all. The App is woken only by the
+  Metal driver's own timer, every 3 s once anything has been drawn
+  (`com.apple.AGXMetal.MemoryPoolDecay`, by which Terminal.app and
+  Ghostty are woken alike): some 1 ms of the processor a minute. AppKit
+  keeps no state of the window for a relaunch and offers no tabs of its
+  own, which woke the App after launch and as focus changed; the
+  settings file wakes the App only when it changes, not when another
+  file is written beside it. Gemini's work, each wakeup traced to the
+  queue it came from.
 - **Text an input method is composing is drawn over the cells from the
   cursor on**, underlined, with the input method's own cursor as a bar
   where it says; the Terminal's cursor is hidden meanwhile. Nothing is

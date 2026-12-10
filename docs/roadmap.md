@@ -141,6 +141,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 - **The Core passes output on without copying it** (2026-12-10), and
   judges a Terminal only when output changed what it is judged by: the
   Core takes some 18% less of the processor a `cat`, output as fast.
+- **At rest, nothing of Moonship's own wakes** (2026-12-10): AppKit keeps
+  no state of the window and offers no tabs of its own, and the settings
+  file wakes the App only when it changes; what wakes it is the Metal
+  driver's timer, as it wakes Terminal.app and Ghostty.
 - **The App asks once whether to add Claude Code's hook** (2026-12-10):
   at its first launch with Claude Code there and the hook not, a card
   shows the file and the exact command `moonship hooks install` would add

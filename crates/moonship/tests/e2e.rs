@@ -7296,6 +7296,17 @@ fn the_window_draws_in_two_surfaces_at_most() {
 }
 
 #[test]
+fn appkit_keeps_no_state_of_the_window_and_offers_no_tabs_of_its_own() {
+    // Moonship keeps its Terminals and its tabs itself: AppKit, left to do
+    // either, does work for it while the App rests.
+    let ms = Moonship::new();
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("restorable"), "ok false");
+    // NSWindowTabbingModeDisallowed.
+    assert_eq!(app.ask("tabbing"), "ok 2");
+}
+
+#[test]
 fn a_program_in_a_window_is_told_the_size_of_its_cells_in_pixels() {
     let ms = Moonship::new();
     // It waits until the kernel tells it its window's size in pixels, as

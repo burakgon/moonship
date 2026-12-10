@@ -232,6 +232,10 @@ methods! {
     fn set_badge_label(label: Id) = Instance c"NSDockTile" c"setBadgeLabel:";
     fn init_window(rect: CGRect, style: usize, backing: usize, defer: bool) -> Id = Instance c"NSWindow" c"initWithContentRect:styleMask:backing:defer:";
     fn set_released_when_closed(released: bool) = Instance c"NSWindow" c"setReleasedWhenClosed:";
+    fn set_restorable(restorable: bool) = Instance c"NSWindow" c"setRestorable:";
+    fn is_restorable() -> bool = Instance c"NSWindow" c"isRestorable";
+    fn set_tabbing_mode(mode: isize) = Instance c"NSWindow" c"setTabbingMode:";
+    fn tabbing_mode() -> isize = Instance c"NSWindow" c"tabbingMode";
     fn set_title(title: Id) = Instance c"NSWindow" c"setTitle:";
     fn set_titlebar_appears_transparent(transparent: bool) = Instance c"NSWindow" c"setTitlebarAppearsTransparent:";
     fn set_title_visibility(visibility: isize) = Instance c"NSWindow" c"setTitleVisibility:";
@@ -548,6 +552,13 @@ impl Window {
                 let style = if seamless { 15 | 1 << 15 } else { 15 };
                 let window = Retained::take(init_window(cf::alloc(window_class), rect, style, 2, false)).ok_or("no window")?;
                 set_released_when_closed(window.id(), false);
+                // Moonship keeps its Terminals and its tabs itself: AppKit,
+                // left to keep the window's state for a relaunch and to
+                // offer tabs of its own, does work for them while the App
+                // rests.
+                set_restorable(window.id(), false);
+                // NSWindowTabbingModeDisallowed.
+                set_tabbing_mode(window.id(), 2);
                 set_title(window.id(), title.as_id());
                 if seamless {
                     set_titlebar_appears_transparent(window.id(), true);
@@ -682,6 +693,18 @@ impl View {
     pub fn surfaces(self) -> usize {
         // SAFETY: a live layer.
         unsafe { maximum_drawable_count(state_of(self.0).layer.id()) }
+    }
+
+    /// Whether AppKit keeps the window's state for a relaunch.
+    pub fn restorable(self) -> bool {
+        // SAFETY: a live view, in its window.
+        unsafe { is_restorable(view_window(self.0)) }
+    }
+
+    /// How the window takes to AppKit's tabs: 2 when it is offered none.
+    pub fn tabbing_mode(self) -> isize {
+        // SAFETY: a live view, in its window.
+        unsafe { tabbing_mode(view_window(self.0)) }
     }
 
     /// The view's size in pixels, and pixels to a point.
