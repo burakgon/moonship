@@ -106,7 +106,11 @@ say the word and it changes.
     or four times as many reads without them, 333 and 321). The memory
     of the output since a checkpoint stays while output comes, and goes
     back once a checkpoint covers all of it, as the one after a burst
-    does. These came from a second opinion, Gemini's, asked as the work
+    does, or leaves less than the 64 KiB a quiet Terminal is checkpointed
+    for: a burst that ended just past a checkpoint left its megabytes
+    with the Keeper for good (28.7 MB at rest, from 16 MiB of output)
+    until Gemini found it, with the test that shows it. These came from a
+    second opinion, Gemini's, asked as the work
     went; its ring for that output, with a timer giving its memory back,
     went no faster (325 MB/s to 326) and was left out.
 - **The history keeps at most 10,000 lines, in at most 8 MiB.** A line

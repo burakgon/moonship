@@ -1693,7 +1693,7 @@ const SETTLE: usize = 0;
 const QUIET: u64 = 4 << 10;
 /// The least output owed since a checkpoint that a quiet Terminal is
 /// checkpointed for.
-const SETTLE_OWED: u64 = 64 << 10;
+pub const SETTLE_OWED: u64 = 64 << 10;
 
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.

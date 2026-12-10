@@ -6861,6 +6861,41 @@ fn the_keeper_holds_little_more_than_a_checkpoint_once_output_stops() {
 }
 
 #[test]
+fn the_keeper_gives_back_its_buffer_when_a_burst_ends_just_past_a_checkpoint() {
+    let ms = Moonship::new();
+    // First burst fills the 8 MiB history so that the Core checkpoints every
+    // 16 MiB (half the Keeper's limit). A resize checkpoints it at once so
+    // the second burst starts from zero owed; it crosses 16 MiB by a few
+    // kilobytes and then prints a short tail, less than the 64 KiB a quiet
+    // Terminal is checkpointed for, so no quiet checkpoint follows.
+    let fill = ms.dir.join("fill");
+    let burst = ms.dir.join("burst");
+    std::fs::write(&fill, ("─".repeat(1024) + "\n").repeat(3000)).unwrap();
+    // 5460 rows of 3074 bytes after ONLCR: 16,784,040 bytes, 6.8 KiB past 16 MiB.
+    std::fs::write(&burst, ("─".repeat(1024) + "\n").repeat(5460)).unwrap();
+    let script = r#"until [ "$(stty size)" = '40 1024' ]; do sleep 0.01; done; cat "$1"; echo filled; read again; cat "$2"; sleep 0.05; echo done; exec sleep 60"#;
+    let id = ms.open(&["sh", "-c", script, "sh", fill.to_str().unwrap(), burst.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "1024", "40"]);
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let most = (vt::HISTORY_BYTES >> 10) as u64 + (10 << 10);
+    wait_for_line(&ms, &id, "filled", 60);
+    // Checkpoint the full history now so the next burst starts at zero owed.
+    ms.ok(&["resize", &id, "1024", "40"]);
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(&ms, &id, "done", 60);
+    let (started, mut seen) = (Instant::now(), Vec::new());
+    loop {
+        let kb = footprint_kb(&keeper);
+        if kb < most {
+            break;
+        }
+        seen.push((started.elapsed().as_millis(), kb));
+        assert!(started.elapsed() < Duration::from_secs(5), "done, the Keeper held at rest, in KB after ms: {seen:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
 fn shutdown_returns_once_moonship_has_stopped() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "echo up; exec sleep 60"]);

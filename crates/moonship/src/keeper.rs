@@ -121,13 +121,16 @@ impl Terminal {
     /// if it covers what this Terminal holds: the output before it is
     /// forgotten. The memory that held it is kept while output goes on
     /// coming, for what comes next, and given back once a checkpoint
-    /// covers all of it, as the one that follows a burst does: given back
-    /// and taken anew at each checkpoint of a burst, it held up the reads.
+    /// covers all of it or leaves less than the Core settles a quiet
+    /// Terminal for: otherwise a burst that ends just past a checkpoint
+    /// would leave its megabytes behind for good.
     fn checkpointed(&mut self, upto: u64, screen: Vec<u8>) -> bool {
         let Some(covered) = upto.checked_sub(self.upto).filter(|&n| n as usize <= self.since.len()) else { return false };
         self.since.drain(..covered as usize);
         if self.since.is_empty() {
             self.since = Vec::new();
+        } else if self.since.len() < crate::core::SETTLE_OWED as usize && self.since.capacity() >= sys::BIG {
+            self.since.shrink_to_fit();
         }
         self.upto = upto;
         self.checkpoint = screen;
@@ -758,6 +761,11 @@ impl Keeper {
     /// kqueue again for each KiB while the program waits on both. Output that
     /// fits a read goes at once.
     fn read_terminal(&mut self, id: u32) {
+        // An event before this one, of the same batch, may have paused or
+        // ended it, or watched its PTY again: then this read is not owed.
+        if !self.should_read(id) {
+            return;
+        }
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let (mut read, mut ended, mut spins) = (0, false, 0);
         while read < ROUND {
