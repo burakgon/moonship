@@ -246,8 +246,8 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
         // as one runs until it is handed off: it is told the size alone.
         let refused = matches!(Reply::decode(&reply), Some(Reply::Failed { reason }) if reason == "malformed request");
         let reply = match request {
-            Request::Resize { id, cols, rows, cell: Some(_) } if refused => {
-                exchange(&mut stream, &Request::Resize { id, cols, rows, cell: None }.encode()).unwrap_or(reply)
+            Request::Resize { id, cols, rows, cell: Some(_), .. } if refused => {
+                exchange(&mut stream, &Request::Resize { id, cols, rows, cell: None, colors: None }.encode()).unwrap_or(reply)
             }
             _ => reply,
         };
@@ -1135,6 +1135,7 @@ impl Viewer {
     fn place(&mut self) {
         let (width, height) = self.size;
         let (cell, scale) = (self.glyphs.cell, self.glyphs.scale);
+        let colors = vt::Colors { foreground: self.theme.foreground, background: self.theme.background, cursor: self.theme.cursor };
         if let Some(screen) = &mut self.screen {
             screen.lay_out(self.size, scale, &self.settings, &self.problems);
         }
@@ -1147,7 +1148,7 @@ impl Viewer {
         let Some(bar) = &mut self.bar else {
             for pane in &mut self.panes {
                 pane.at = (0, 0);
-                pane.fit(width, height, cell, scale);
+                pane.fit(width, height, cell, scale, colors);
             }
             return;
         };
@@ -1156,7 +1157,7 @@ impl Viewer {
             let Some(shown) = bar.panes().iter().find(|shown| shown.id == pane.id) else { continue };
             let room = shown.room;
             pane.at = (room.x.max(0) as usize, room.y.max(0) as usize);
-            pane.fit(room.width.max(1) as usize, room.height.max(1) as usize, cell, scale);
+            pane.fit(room.width.max(1) as usize, room.height.max(1) as usize, cell, scale, colors);
         }
     }
 

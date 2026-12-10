@@ -118,6 +118,15 @@ say the word and it changes.
   change only what it is answered. Proven by the randomized snapshot
   tests, which now give screens a size of cells, or none, and ask for it,
   and by a test of a Core crashed after its window had gone.
+- **A program asking the colors hears the window's** (OSC 10, 11 and 12
+  with `?`: foreground, background, cursor), in xterm's form and ended as
+  it asked, as vim and Neovim ask to choose a light or a dark scheme. The
+  window tells the Core its theme's colors with the size of its cells, and
+  again as the theme or the system's appearance changes; snapshots carry
+  them. A Terminal no window has shown answers nothing, as before: a
+  program goes on as it would. Setting a color (OSC 11 with one) is let
+  go: a Terminal is drawn in its theme. The palette (OSC 4) is not
+  answered.
 - **A program saves the title and puts it back as it leaves** (`CSI 22 t`
   and `CSI 23 t`), as vim does: the Sidebar shows the shell's title again
   once vim is gone. The window's title alone, which is all a Terminal

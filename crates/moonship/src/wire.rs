@@ -32,9 +32,10 @@ pub enum Request {
     /// The way the Terminal's program exits, once it has.
     Wait { id: u32 },
     /// A new size for a Terminal, in columns and rows; from a window, the
-    /// size of its cells in pixels, width and height, which the command
-    /// line does not know: it keeps the one known.
-    Resize { id: u32, cols: u16, rows: u16, cell: Option<(u16, u16)> },
+    /// size of its cells in pixels, width and height, and the colors it
+    /// draws with, which the command line does not know: it keeps those
+    /// known.
+    Resize { id: u32, cols: u16, rows: u16, cell: Option<(u16, u16)>, colors: Option<vt::Colors> },
     /// The Terminal's screen as it is, then every byte its program writes
     /// and every resize, in order, until it is done writing.
     Attach { id: u32 },
@@ -199,12 +200,18 @@ impl Request {
             Request::Handoff => w.tag(5),
             Request::Watch { id } => w.tag(6).u32(*id),
             Request::Wait { id } => w.tag(7).u32(*id),
-            Request::Resize { id, cols, rows, cell } => {
+            Request::Resize { id, cols, rows, cell, colors } => {
                 w.tag(8).u32(*id).u32(u32::from(*cols) << 16 | u32::from(*rows));
                 // Last, and only when told, so that a Core of before reads a
-                // resize from the command line.
+                // resize from the command line; the colors only after a size
+                // of cells.
                 if let Some((width, height)) = cell {
                     w.u32(u32::from(*width) << 16 | u32::from(*height));
+                    if let Some(vt::Colors { foreground, background, cursor }) = colors {
+                        for [r, g, b] in [foreground, background, cursor] {
+                            w.u32(u32::from(*r) << 16 | u32::from(*g) << 8 | u32::from(*b));
+                        }
+                    }
                 }
                 &mut w
             }
@@ -242,7 +249,12 @@ impl Request {
             8 => {
                 let (id, size) = (r.u32()?, r.u32()?);
                 let cell = r.u32().map(|cell| ((cell >> 16) as u16, cell as u16)).filter(|&(w, h)| w > 0 && h > 0);
-                Request::Resize { id, cols: (size >> 16) as u16, rows: size as u16, cell }
+                let rgb = |n: u32| [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+                let colors = match (r.u32(), r.u32(), r.u32()) {
+                    (Some(foreground), Some(background), Some(cursor)) => Some(vt::Colors { foreground: rgb(foreground), background: rgb(background), cursor: rgb(cursor) }),
+                    _ => None,
+                };
+                Request::Resize { id, cols: (size >> 16) as u16, rows: size as u16, cell, colors }
             }
             9 => Request::Attach { id: r.u32()? },
             10 => Request::Status,

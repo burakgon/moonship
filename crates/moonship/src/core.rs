@@ -678,12 +678,16 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Write { id, .. } => Reply::Failed { reason: format!("no terminal {id}") },
-            Request::Resize { id, cols, rows, cell } => match self.terminals.get_mut(&id) {
+            Request::Resize { id, cols, rows, cell, colors } => match self.terminals.get_mut(&id) {
                 Some(t) => {
-                    // A window tells the size of its cells; the command line
-                    // keeps the one known.
+                    // A window tells the size of its cells, and its colors,
+                    // which programs may ask; the command line keeps those
+                    // known.
                     if cell.is_some() {
                         t.screen.set_cell_pixels(cell);
+                    }
+                    if colors.is_some() {
+                        t.screen.set_colors(colors);
                     }
                     t.screen.resize(cols, rows);
                     (t.cols, t.rows) = t.screen.size();

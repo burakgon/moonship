@@ -196,7 +196,7 @@ impl Session {
         if size.ws_col > 0 && size.ws_row > 0 && (size.ws_col, size.ws_row) != self.screen.size() {
             // The size of a cell in pixels, if this terminal tells its own.
             let cell = (size.ws_xpixel > 0 && size.ws_ypixel > 0).then(|| (size.ws_xpixel / size.ws_col, size.ws_ypixel / size.ws_row));
-            self.ask(&Request::Resize { id: self.id, cols: size.ws_col, rows: size.ws_row, cell })?;
+            self.ask(&Request::Resize { id: self.id, cols: size.ws_col, rows: size.ws_row, cell, colors: None })?;
         }
         Ok(())
     }

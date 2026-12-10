@@ -335,7 +335,7 @@ fn pin(id: &str, pinned: bool) -> Result<(), String> {
 fn resize(id: &str, cols: &str, rows: &str) -> Result<(), String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
     let size = |n: &str| n.parse::<u16>().ok().filter(|&n| n > 0).ok_or(format!("not a size: {n}"));
-    match cli::ask(&Request::Resize { id, cols: size(cols)?, rows: size(rows)?, cell: None }) {
+    match cli::ask(&Request::Resize { id, cols: size(cols)?, rows: size(rows)?, cell: None, colors: None }) {
         Ok(Reply::Done) => Ok(()),
         other => Err(failure(other)),
     }

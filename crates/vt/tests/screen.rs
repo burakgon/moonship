@@ -882,6 +882,42 @@ fn a_program_saves_the_title_and_puts_it_back_as_it_leaves() {
     assert_eq!(s.title(), "y");
 }
 
+#[test]
+fn a_program_asking_the_colors_hears_the_windows_once_it_tells_them() {
+    let ask = |s: &mut Screen, bytes: &[u8]| {
+        s.feed(bytes);
+        s.take_events().into_iter().filter_map(|e| if let vt::Event::Reply(r) = e { Some(String::from_utf8(r).unwrap()) } else { None }).collect::<String>()
+    };
+    // Before a window tells them, nothing: a program goes on as it would.
+    let mut s = Screen::new(10, 2);
+    assert_eq!(ask(&mut s, b"\x1b]11;?\x07"), "");
+    // Then each of the foreground, background and cursor, as xterm answers,
+    // ended as the question was.
+    s.set_colors(Some(vt::Colors { foreground: [0xe5, 0xe5, 0xea], background: [0x1c, 0x1c, 0x1e], cursor: [0x0a, 0x84, 0xff] }));
+    assert_eq!(ask(&mut s, b"\x1b]11;?\x07"), "\x1b]11;rgb:1c1c/1c1c/1e1e\x07");
+    assert_eq!(ask(&mut s, b"\x1b]10;?\x1b\\"), "\x1b]10;rgb:e5e5/e5e5/eaea\x1b\\");
+    assert_eq!(ask(&mut s, b"\x1b]12;?\x07"), "\x1b]12;rgb:0a0a/8484/ffff\x07");
+    // Setting a color is not asking: no answer, nothing changed.
+    assert_eq!(ask(&mut s, b"\x1b]11;#ffffff\x07\x1b]11;?\x07"), "\x1b]11;rgb:1c1c/1c1c/1e1e\x07");
+    // A snapshot carries them, the one without images too.
+    for snapshot in [s.snapshot(), s.snapshot_without_history(), s.snapshot_without_images()] {
+        let mut copy = Screen::new(10, 2);
+        copy.feed(&snapshot);
+        assert_eq!(ask(&mut copy, b"\x1b]10;?\x07"), "\x1b]10;rgb:e5e5/e5e5/eaea\x07");
+    }
+    // Told none again, none are told.
+    s.set_colors(None);
+    assert_eq!(ask(&mut s, b"\x1b]11;?\x07"), "");
+    // The record a snapshot writes them in: three colors of six digits,
+    // or none.
+    s.feed(b"\x1b_moonship:colors=010203,0a0b0c,ff00ff\x1b\\");
+    assert_eq!(s.colors(), Some(vt::Colors { foreground: [1, 2, 3], background: [10, 11, 12], cursor: [255, 0, 255] }));
+    for record in [&b"010203,0a0b0c"[..], b"010203,0a0b0c,ff00ff,000000", b"010203,0a0b0c,ff00fg", b""] {
+        s.feed(&[&b"\x1b_moonship:colors="[..], record, b"\x1b\\"].concat());
+        assert_eq!(s.colors(), None, "{:?}", String::from_utf8_lossy(record));
+    }
+}
+
 /// A small deterministic generator (SplitMix64), so that every run of the
 /// randomized tests sees the same inputs and a failure can be replayed.
 struct Random(u64);
@@ -960,7 +996,7 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
             let commands = [
                 "0;", "1;", "2;", "2", "7;file:///x", "8;;", "52;c;", "7501;", "133;A", "",
                 "7501;state=working:id=a:progress=5", "7501;state=blocked:kind=auth", "7501;state=done:msg=YWI",
-                "7501;state=clear", "7501;state=clear:id=a", "7501;?",
+                "7501;state=clear", "7501;state=clear:id=a", "7501;?", "10;?", "11;?", "12;?", "11;#fff",
             ];
             out.extend_from_slice(pick(random, &commands).as_bytes());
             for _ in 0..random.below(5) {
@@ -976,7 +1012,7 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
             out.push(*pick(random, b"78DEHMcZ=>\\0B"));
         }
         8 => {
-            out.extend_from_slice(pick(random, &["\x1bP", "\x1bP1$q", "\x1bP+q", "\x1bPq", "\x1b_G", "\x1b^", "\x1bX", "\x1b_moonship:cell=9x17", "\x1b_moonship:cell="]).as_bytes());
+            out.extend_from_slice(pick(random, &["\x1bP", "\x1bP1$q", "\x1bP+q", "\x1bPq", "\x1b_G", "\x1b^", "\x1bX", "\x1b_moonship:cell=9x17", "\x1b_moonship:cell=", "\x1b_moonship:colors=a1b2c3,000000,ffffff", "\x1b_moonship:colors="]).as_bytes());
             for _ in 0..random.below(5) {
                 out.push(*pick(random, b"am;\x07\x01#"));
             }
@@ -1079,8 +1115,10 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
         Kept::AllButImages => s.snapshot_without_images(),
     };
     let mut original = Screen::new(cols, rows);
-    // A size of cells, as a window tells it, or none, as before any does.
+    // A size of cells, as a window tells it, or none, as before any does;
+    // and so the colors.
     original.set_cell_pixels((!cols.is_multiple_of(3)).then_some((6 + cols, 11 + rows)));
+    original.set_colors((!rows.is_multiple_of(2)).then_some(vt::Colors { foreground: [cols as u8, 2, 3], background: [4, rows as u8, 6], cursor: [7, 8, 9] }));
     let mut from = 0;
     if let Some((at, cols, rows)) = resize.filter(|&(at, ..)| at <= split) {
         original.feed(&bytes[..at]);

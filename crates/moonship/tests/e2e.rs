@@ -4619,6 +4619,42 @@ fn the_app_follows_the_systems_appearance_from_one_theme_to_the_other() {
 }
 
 #[test]
+fn a_program_asking_the_background_hears_the_one_its_window_draws() {
+    let ms = Moonship::new();
+    write_settings(&ms, "theme = light/dark\n");
+    // Each time it is told, asks the background and shows the answer
+    // without its escapes: 24 bytes, BEL last.
+    let script = "while read go; do stty raw -echo; printf '\\033]11;?\\007'; r=$(dd bs=1 count=24 2>/dev/null); stty sane; printf '%s\\n' \"$r\" | tr -d '\\033\\007'; done";
+    let id = ms.open(&["sh", "-c", script]);
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    let answered = |ms: &Moonship, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            ms.ok(&["write", &id, "\r"]);
+            let deadline_line = Instant::now() + Duration::from_secs(2);
+            let mut last = String::new();
+            while Instant::now() < deadline_line {
+                last = ms.ok(&["read", &id]).lines().filter(|l| l.starts_with("]11;")).last().unwrap_or_default().to_owned();
+                if !last.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if last == wanted {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the last answer was {last:?}, not {wanted:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    // Dark until told otherwise, in control mode: the dark theme's.
+    answered(&ms, "]11;rgb:1c1c/1c1c/1e1e");
+    assert_eq!(app.ask("appearance light"), "ok");
+    answered(&ms, "]11;rgb:ffff/ffff/ffff");
+}
+
+#[test]
 fn terminals_are_drawn_in_the_font_the_settings_name() {
     let ms = Moonship::new();
     let settings = |ms: &Moonship| {

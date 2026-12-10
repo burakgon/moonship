@@ -175,9 +175,11 @@ pub struct Pane {
     /// A cell's size in pixels, and pixels to a point.
     cell: (usize, usize),
     scale: f64,
-    /// The size of cells the Core was last told, and over which of the
-    /// thread's connections.
-    told: Option<(u64, (usize, usize))>,
+    /// The size of cells and the colors the Core was last told, and over
+    /// which of the thread's connections.
+    told: Option<(u64, (usize, usize), vt::Colors)>,
+    /// The colors the screen is drawn with, which programs may ask.
+    colors: Option<vt::Colors>,
     /// The size the Core was last asked for, which the screen takes only
     /// once the Core answers.
     asked: Option<(u16, u16)>,
@@ -314,6 +316,7 @@ impl Pane {
             link: None,
             wanted: None,
             told: None,
+            colors: None,
             asked: None,
         }
     }
@@ -326,9 +329,11 @@ impl Pane {
             let changed = live.changed && live.owed == 0;
             (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections)
         };
-        // A Core started anew knows the size of no cells.
-        if self.told.is_some_and(|(told, _)| told != connections) {
-            self.fit(self.room.0, self.room.1, self.cell, self.scale);
+        // A Core started anew knows the size of no cells, and no colors.
+        if self.told.is_some_and(|(told, ..)| told != connections)
+            && let Some(colors) = self.colors
+        {
+            self.fit(self.room.0, self.room.1, self.cell, self.scale, colors);
         }
         if let Some(viewport) = viewport
             && self.wanted.is_some()
@@ -401,19 +406,21 @@ impl Pane {
     }
 
     /// Sizes the screen to `width` by `height` pixels, with cells of a new
-    /// size: asks the Core to resize the Terminal if that changes it.
-    pub fn fit(&mut self, width: usize, height: usize, cell: (usize, usize), scale: f64) {
-        (self.cell, self.scale, self.room) = (cell, scale, (width, height));
+    /// size, drawn in `colors`: asks the Core to resize the Terminal if
+    /// that changes it.
+    pub fn fit(&mut self, width: usize, height: usize, cell: (usize, usize), scale: f64, colors: vt::Colors) {
+        (self.cell, self.scale, self.room, self.colors) = (cell, scale, (width, height), Some(colors));
         let (cols, rows) = ((width / cell.0).max(1) as u16, (height / cell.1).max(1) as u16);
         let connections = lock(&self.live).connections;
         // A size not asked for last: not the screen's, which the Core may
         // not yet have answered a size asked since. The Core is told the
         // size of the cells too, for the program to be told its window's
-        // size in pixels: once a connection, and as it changes.
-        if self.asked != Some((cols, rows)) || self.told != Some((connections, cell)) {
+        // size in pixels, and the colors, for a program that asks them:
+        // once a connection, and as they change.
+        if self.asked != Some((cols, rows)) || self.told != Some((connections, cell, colors)) {
             let pixels = (u16::try_from(cell.0).unwrap_or(u16::MAX), u16::try_from(cell.1).unwrap_or(u16::MAX));
-            let _ = self.requests.send((Request::Resize { id: self.id, cols, rows, cell: Some(pixels) }, None));
-            (self.asked, self.told) = (Some((cols, rows)), Some((connections, cell)));
+            let _ = self.requests.send((Request::Resize { id: self.id, cols, rows, cell: Some(pixels), colors: Some(colors) }, None));
+            (self.asked, self.told) = (Some((cols, rows)), Some((connections, cell, colors)));
         }
     }
 

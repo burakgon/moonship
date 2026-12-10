@@ -63,6 +63,20 @@ const CLUSTERS_MIN: usize = 4096;
 /// The most titles kept saved, as xterm keeps.
 const TITLES_MAX: usize = 10;
 
+/// What opens the APC a snapshot tells a window's colors in, as
+/// `ESC _ moonship:colors=<foreground>,<background>,<cursor> ESC \`, each
+/// six hexadecimal digits.
+const COLORS: &str = "moonship:colors=";
+
+/// The colors a window draws a screen with, which programs may ask: red,
+/// green and blue each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colors {
+    pub foreground: [u8; 3],
+    pub background: [u8; 3],
+    pub cursor: [u8; 3],
+}
+
 /// What opens the APC a snapshot tells the size of cells in, as
 /// `ESC _ moonship:cell=<width>x<height> ESC \`: private to this engine,
 /// which other terminals ignore as they ignore any APC they do not know.
@@ -144,6 +158,7 @@ impl Screen {
                 keyboard: Vec::new(),
                 underneath: None,
                 charsets: Charsets::default(),
+                colors: None,
                 title: String::new(),
                 titles: Vec::new(),
                 records: Vec::new(),
@@ -324,6 +339,16 @@ impl Screen {
     /// What the program calls its terminal; empty until it says.
     pub fn title(&self) -> &str {
         &self.grid.title
+    }
+
+    /// Tells the screen the colors a window draws it with, which programs
+    /// may ask; or that none are known.
+    pub fn set_colors(&mut self, colors: Option<Colors>) {
+        self.grid.colors = colors;
+    }
+
+    pub fn colors(&self) -> Option<Colors> {
+        self.grid.colors
     }
 
     /// What the program reported about its work (OSC 7501), the least
@@ -661,6 +686,11 @@ impl Screen {
         // follows, and is fed after, may depend on it.
         if let Some((width, height)) = g.cell_pixels {
             out.extend_from_slice(format!("\x1b_{CELL_PIXELS}{width}x{height}\x1b\\").as_bytes());
+        }
+        // And the colors a window told, which no terminal output sets.
+        if let Some(Colors { foreground: f, background: b, cursor: c }) = g.colors {
+            let hex = |[r, g, b]: [u8; 3]| format!("{r:02x}{g:02x}{b:02x}");
+            out.extend_from_slice(format!("\x1b_{COLORS}{},{},{}\x1b\\", hex(f), hex(b), hex(c)).as_bytes());
         }
         // The titles saved, each set and saved in turn; then the title.
         let write_title = |out: &mut Vec<u8>, title: &str| {
@@ -1166,6 +1196,9 @@ struct Grid {
     underneath: Option<Box<Underneath>>,
     /// The character sets printing draws from.
     charsets: Charsets,
+    /// The colors a window draws with, as it told them, for programs that
+    /// ask.
+    colors: Option<Colors>,
     /// What the program calls its terminal, without control characters.
     title: String,
     /// The titles programs saved to put back as they leave, oldest first.
@@ -2533,6 +2566,20 @@ impl Actions for Grid {
             b"7501" if text == b"?" => {
                 self.reply(if bell { b"\x1b]7501;?\x07" } else { b"\x1b]7501;?\x1b\\" });
             }
+            // The foreground, background and cursor colors, as the window
+            // told them, in xterm's form and ended as asked; none before.
+            b"10" | b"11" | b"12" if text == b"?" => {
+                if let Some(colors) = self.colors {
+                    let [r, g, b] = match command {
+                        b"10" => colors.foreground,
+                        b"11" => colors.background,
+                        _ => colors.cursor,
+                    };
+                    let end: &str = if bell { "\x07" } else { "\x1b\\" };
+                    let answer = format!("\x1b]{};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}", String::from_utf8_lossy(command));
+                    self.reply(answer.as_bytes());
+                }
+            }
             b"7501" => {
                 let len = 2 + data.len() + if bell { 1 } else { 2 };
                 match status::parse(text, len) {
@@ -2600,6 +2647,20 @@ impl Actions for Grid {
         if let Some(size) = data.strip_prefix(CELL_PIXELS.as_bytes()) {
             let number = |digits: &[u8]| std::str::from_utf8(digits).ok()?.parse::<u16>().ok().filter(|&n| n > 0);
             self.cell_pixels = size.iter().position(|&b| b == b'x').and_then(|x| Some((number(&size[..x])?, number(&size[x + 1..])?)));
+            return;
+        }
+        // The colors a snapshot carries: none if it says none.
+        if let Some(colors) = data.strip_prefix(COLORS.as_bytes()) {
+            let rgb = |hex: &[u8]| -> Option<[u8; 3]> {
+                let hex = std::str::from_utf8(hex).ok().filter(|hex| hex.len() == 6)?;
+                let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+                Some([byte(0)?, byte(2)?, byte(4)?])
+            };
+            let mut parts = colors.split(|&b| b == b',').map(rgb);
+            self.colors = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+                (Some(Some(foreground)), Some(Some(background)), Some(Some(cursor)), None) => Some(Colors { foreground, background, cursor }),
+                _ => None,
+            };
             return;
         }
         // And the images, in records of its own.
