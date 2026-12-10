@@ -1210,6 +1210,13 @@ say the word and it changes.
   the shell's own; when the agent ends, an interactive login shell takes
   its place. Only shells whose `-c` follows POSIX (sh, bash, zsh, dash,
   ksh, mksh): under fish or another, an Agent comes back as a shell.
+  Control-C reaches the shell as well as the agent, and zsh and ksh end
+  with a program it ended: the shell catches it, which the agent does not
+  inherit, so that its shell still takes its place (2026-12-11; until then
+  a resumed Agent ended with Control-C under zsh, a Mac's shell, took its
+  Terminal's program with it). Proven under zsh and ksh, against the
+  wrapper of before and one that ignores Control-C, which the agent would
+  inherit.
 - **Which, when several told**: the nearest to the Terminal's own program
   of those that can resume, as the protocol prefers; of programs equally
   near, the one that told last.

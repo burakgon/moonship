@@ -6678,6 +6678,32 @@ fn each_terminal_gives_its_programs_a_secret_of_its_own_which_moonship_shows_now
 }
 
 #[test]
+fn control_c_ends_a_resumed_agent_alone_and_its_shell_takes_its_place() {
+    use std::os::unix::fs::PermissionsExt;
+    // zsh, a Mac's shell, and ksh end a script whose program Control-C
+    // ended, as their own Control-C: with the agent, unless told not to.
+    for (name, starts) in [("zsh", "/bin/zsh -f"), ("ksh", "/bin/ksh")] {
+        let ms = Moonship::with_agents();
+        let shell = ms.dir.join("shell").join(name);
+        std::fs::write(&shell, format!("#!/bin/sh\nexport PS1='$ '\nexec {starts} \"$@\"\n")).unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let a = ms.open(&["sh", "-i"]);
+        ms.wait_for_screen(&a, at_prompt);
+        ms.ok(&["write", &a, "cd ~ && claude\r"]);
+        ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.starts_with("reported")));
+        ms.reboot();
+        let out = ms.command(&["restore"]).env("SHELL", &shell).output().unwrap();
+        let id = String::from_utf8(out.stdout).unwrap();
+        let id = id.trim();
+        ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+        ms.ok(&["write", id, "\x03"]);
+        ms.wait_for_screen(id, at_prompt);
+        ms.ok(&["write", id, "echo still $0\r"]);
+        ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("still ") && row.ends_with(name)));
+    }
+}
+
+#[test]
 fn under_a_shell_whose_words_moonship_does_not_know_an_agent_comes_back_as_a_shell() {
     let ms = Moonship::with_agents();
     // fish, say: its -c reads its arguments its own way.

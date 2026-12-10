@@ -141,15 +141,17 @@ pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
 /// The user's shell running `command` once its startup files have run, as
 /// a login shell would, each element of `command` one argument and none
 /// read as the shell's own words; when it ends, an interactive login shell
-/// takes its place. Only for the shells whose `-c` takes its arguments as
-/// POSIX says.
+/// takes its place, even when Control-C ended it: the shell, which hears
+/// Control-C too, catches it, where zsh or ksh would end; `command` does
+/// not inherit the catch. Only for the shells whose `-c` takes its
+/// arguments as POSIX says.
 pub fn wrapped(shell: &str, command: Vec<String>) -> Option<Vec<String>> {
     const POSIX: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "mksh"];
     let name = shell.rsplit('/').next()?;
     if !shell.starts_with('/') || !POSIX.contains(&name) {
         return None;
     }
-    let script = r#""$@"; exec "$0" -l"#;
+    let script = r#"trap : INT; "$@"; exec "$0" -l"#;
     Some([shell, "-l", "-i", "-c", script, shell].into_iter().map(str::to_owned).chain(command).collect())
 }
 
