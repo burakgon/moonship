@@ -16,11 +16,28 @@ use std::time::{Duration, Instant};
 pub fn new_shell() -> (Vec<String>, String, Vec<String>) {
     let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| "/bin/zsh".to_owned());
     let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
-    let env = std::env::vars()
+    let mut env: Vec<String> = std::env::vars()
         .filter(|(name, _)| !["MOONSHIP_TERMINAL", "PWD", "OLDPWD", "SHLVL"].contains(&name.as_str()))
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
+    // A program needs a language to read and write UTF-8, as Turkish letters
+    // do; launchd, which starts the App from the Finder or the Dock, sets
+    // none. The user's, as macOS has it, if there is a locale for it.
+    let set = |name: &str| std::env::var(name).is_ok_and(|value| !value.is_empty());
+    if !["LANG", "LC_ALL", "LC_CTYPE"].into_iter().any(set) {
+        env.push(format!("LANG={}", language()));
+    }
     (vec![shell, "-l".to_owned()], home, env)
+}
+
+/// The user's language as a locale of UTF-8, as macOS names it: theirs if
+/// there is a locale for it (`tr_TR.UTF-8`), else U.S. English.
+fn language() -> String {
+    let identifier = macos::cf::locale().unwrap_or_default();
+    let identifier = identifier.split('@').next().unwrap_or_default();
+    let locale = format!("{identifier}.UTF-8");
+    let known = !identifier.is_empty() && std::path::Path::new("/usr/share/locale").join(&locale).is_dir();
+    if known { locale } else { "en_US.UTF-8".to_owned() }
 }
 
 /// Asks the Core and waits for its reply, starting Moonship if it is not

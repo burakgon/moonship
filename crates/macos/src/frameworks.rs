@@ -81,6 +81,9 @@ framework! {
         fn CFArrayGetCount(array: CFTypeRef) -> CFIndex;
         fn CFArrayGetValueAtIndex(array: CFTypeRef, index: CFIndex) -> CFTypeRef;
         fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+        fn CFLocaleCopyCurrent() -> CFTypeRef;
+        fn CFLocaleGetIdentifier(locale: CFTypeRef) -> CFTypeRef;
+        fn CFStringGetCString(string: CFTypeRef, buffer: *mut u8, size: CFIndex, encoding: u32) -> u8;
     }
     const {
         kCFBooleanTrue: CFTypeRef;

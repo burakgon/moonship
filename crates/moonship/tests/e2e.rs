@@ -6461,3 +6461,18 @@ fn a_program_in_a_window_is_told_the_size_of_its_cells_in_pixels() {
     let answers = format!("^[[6;{ch};{cw}t^[[4;{};{}t^[[8;24;80t", 24 * ch, 80 * cw);
     ms.wait_for_screen(&id, |rows| rows[2] == answers);
 }
+
+#[test]
+fn a_shell_the_app_opens_with_no_language_set_reads_and_writes_utf_8() {
+    // The App opened from the Finder or the Dock has launchd's environment,
+    // which sets no language: a program in a Terminal it opens must still
+    // read and write UTF-8, as Turkish letters need.
+    let ms = Moonship::new();
+    let mut child = ms.command(&["app", "--control"]).env_remove("LANG").env_remove("LC_ALL").env_remove("LC_CTYPE").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut app = AppWindow { child, replies };
+    // With no Terminal, it opens a shell.
+    app.describe_until(|d| d.find("pane", "1").is_some());
+    ms.ok(&["write", "1", "printf '%s %s\\n' \"$(locale charmap)\" \"$LANG\"\r"]);
+    ms.wait_for_screen("1", |rows| rows.iter().any(|row| row.starts_with("UTF-8 ") && row.ends_with(".UTF-8")));
+}

@@ -78,6 +78,26 @@ pub fn data(bytes: &[u8]) -> Result<Cf, String> {
     unsafe { Cf::take(data) }.ok_or_else(|| "cannot hold the bytes".into())
 }
 
+/// The identifier of the user's locale, as macOS has it, such as `tr_TR`:
+/// through CoreFoundation alone, which any process may load without the
+/// rest of the frameworks.
+pub fn locale() -> Option<String> {
+    let cf = crate::frameworks::CoreFoundation::load().ok()?;
+    // SAFETY: an owned result of a Copy function; the identifier it holds,
+    // read into a buffer of the length given, before the locale is let go.
+    unsafe {
+        let locale = (cf.CFLocaleCopyCurrent)();
+        if locale.is_null() {
+            return None;
+        }
+        let mut buffer = [0u8; 128];
+        let read = (cf.CFStringGetCString)((cf.CFLocaleGetIdentifier)(locale), buffer.as_mut_ptr(), buffer.len() as isize, UTF8);
+        (cf.CFRelease)(locale);
+        let len = buffer.iter().position(|&b| b == 0).filter(|_| read != 0)?;
+        String::from_utf8(buffer[..len].to_vec()).ok()
+    }
+}
+
 /// A file URL, which is also an `NSURL`.
 pub fn url(path: &Path) -> Result<Cf, String> {
     use std::os::unix::ffi::OsStrExt;

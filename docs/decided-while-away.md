@@ -1080,6 +1080,17 @@ say the word and it changes.
 
 ## Moonship.app
 
+- **A shell the App opens reads and writes UTF-8 though no language is
+  set**, as launchd, which starts the App from the Finder or the Dock,
+  sets none: the shell then fell back to US-ASCII, and Turkish letters
+  broke. It is given the user's language as macOS has it, as a locale of
+  UTF-8 (`tr_TR.UTF-8` here), or U.S. English where macOS has no locale
+  for it (`en_TR`), as Terminal.app and kitty do; a `LANG`, `LC_ALL` or
+  `LC_CTYPE` already set is left alone. Read through CoreFoundation alone,
+  so that no process loads more for it. Checked with the environment
+  launchd gives an app, and proven by a test through the App.
+
+
 - **`tools/bundle.sh <binary> <folder>` makes Moonship.app**, signed ad
   hoc: by no one's identity, so it runs on the Mac that made it; a release
   for others waits for your Developer ID and notarization. Its identifier
