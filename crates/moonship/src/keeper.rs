@@ -40,6 +40,14 @@ pub fn run() -> io::Result<()> {
         Ok(fd) => Keeper::restore(runtime, handoff::parse_fd(&fd)?)?,
         Err(_) => {
             sys::close_inherited(&[])?;
+            // A Keeper started anew goes on in a process of its own, whose
+            // parent is launchd once the one started exits, as it does at
+            // once: whatever started it, as the App does, never waits to
+            // collect it, nor holds it among its processes. A Keeper handed
+            // off to stays the process it was, its programs' parent.
+            if !sys::fork_apart()? {
+                return Ok(());
+            }
             match Keeper::start(runtime)? {
                 Some(keeper) => keeper,
                 None => return Ok(()), // another Keeper already holds this runtime directory

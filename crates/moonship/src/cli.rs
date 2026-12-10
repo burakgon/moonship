@@ -109,5 +109,7 @@ fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     unsafe {
         command.pre_exec(sys::detach);
     }
-    command.spawn().map(drop)
+    // The process started goes on as the Keeper in another, and ends at
+    // once: collected here, it leaves nothing behind.
+    command.spawn()?.wait().map(drop)
 }

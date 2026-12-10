@@ -237,9 +237,6 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   OSC titles, a clipboard set by a Terminal no Pane shows, notifications,
   images (kitty graphics, sixel).
 - **Restore after a reboot, the rest**: titles.
-- **A Keeper the App starts is the App's child**: once it ends, it waits
-  to be collected until the App ends. It should start a fork apart, so
-  that launchd collects it.
 - **Keys, the rest**: whether `keyUp:` arrives while Command is held is to
   be checked (Control with Return and with `/` are taken in
   `performKeyEquivalent:` since 2026-12-10, to be seen on a keyboard). Menu keys in the tests depend on the layout the machine has

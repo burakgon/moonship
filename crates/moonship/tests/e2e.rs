@@ -2943,7 +2943,7 @@ fn a_window_resizes_a_terminal_under_the_previous_versions_keeper() {
         ms.ok(&["write", &a, "\r"]);
         std::thread::sleep(Duration::from_millis(50));
         let screen = ms.ok(&["read", &a]);
-        if screen.lines().filter(|row| !row.is_empty()).last() == Some(size.as_str()) {
+        if screen.lines().rfind(|row| !row.is_empty()) == Some(size.as_str()) {
             break;
         }
         assert!(Instant::now() < deadline, "the program's size is not {size}: {screen}");
@@ -6173,17 +6173,20 @@ fn shutdown_returns_once_moonship_has_stopped() {
 }
 
 #[test]
-fn shutdown_returns_at_once_though_the_keeper_waits_to_be_collected() {
-    // A Keeper started by a program that goes on running, as the App
-    // does, waits for it to collect its exit once it ends.
+fn the_keeper_is_no_child_of_the_program_that_starts_it() {
+    // The App starts Moonship when none runs, and goes on running: the
+    // Keeper it starts is launchd's, so that it never waits for the App to
+    // collect it, and the App's processes hold nothing of Moonship's.
     let ms = Moonship::new();
-    let mut keeper = ms.command(&["keeper"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    let id = ms.open(&["sh", "-c", "echo up; exec sleep 60"]);
-    ms.wait_for_screen(&id, |rows| rows.contains(&"up"));
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", "1").is_some());
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let parent = |pid: &str| String::from_utf8(Command::new("ps").args(["-o", "ppid=", "-p", pid.trim()]).output().unwrap().stdout).unwrap().trim().to_owned();
+    assert_eq!(parent(&keeper), "1");
     let started = Instant::now();
     ms.ok(&["shutdown"]);
     assert!(started.elapsed() < Duration::from_secs(2), "shutdown took {:?}", started.elapsed());
-    keeper.wait().unwrap();
+    assert_eq!(parent(&keeper), "", "the Keeper is gone");
 }
 
 #[test]

@@ -481,6 +481,19 @@ pub fn detach() -> io::Result<()> {
     check(unsafe { setsid() }).map(drop)
 }
 
+/// Goes on in a new process, which launchd collects once this one exits,
+/// as it is to at once: `true` in the new process, `false` in this one.
+/// Only while the process has one thread, before it has made anything.
+pub fn fork_apart() -> io::Result<bool> {
+    // SAFETY: the process has one thread, so the new one has all it had,
+    // locks and memory in a state its one thread left them.
+    match unsafe { fork() } {
+        -1 => Err(io::Error::last_os_error()),
+        0 => Ok(true),
+        _ => Ok(false),
+    }
+}
+
 /// A kernel event queue.
 #[derive(Debug)]
 pub struct Kqueue(OwnedFd);

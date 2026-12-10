@@ -858,6 +858,14 @@ say the word and it changes.
 - **`moonship shutdown` keeps the file**: Moonship quit is a reboot to
   it, and the next start finds the Terminals waiting. Closing them first
   leaves nothing to bring back.
+- **A Keeper started anew forks apart**, while it has one thread and
+  nothing made, and the process started ends at once: launchd is the
+  Keeper's parent, not the App that started it, which never waits to
+  collect it and holds nothing of Moonship's among its processes; the
+  command that started it collects the process that ended. A Keeper
+  handed off to stays the process it was, as its programs' parent must.
+  Proven by a test in which the App starts Moonship, and by the tests of
+  Handoffs from and to a version of before.
 - **`moonship shutdown` returns once the Keeper and the Core have
   ended.** It returned as soon as the Core answered, while the Keeper had
   yet to hear it must stop: a command right after it, as `moonship
