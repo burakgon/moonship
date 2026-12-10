@@ -7497,3 +7497,49 @@ fn clear_scrollback_in_the_app_forgets_the_history_and_shows_the_screen() {
     let cells = cleared.rgba.len();
     app.frame_until(&ms, |pixels| pixels[..cells] == cleared.rgba[..]);
 }
+
+#[test]
+fn the_view_menu_scrolls_the_history_a_page_at_a_time_and_to_either_end() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[2J'; seq 1 40; printf end; read y; printf '\\033[?1049h\\033[H\\033[?25lfull'; read z"]);
+    ms.ok(&["resize", &id, "10", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4] == "end");
+    // What the window must show: lines from `first` on, five of them.
+    let picture = |first: u32| {
+        let text: Vec<String> = (first..first + 5).map(|n| n.to_string()).collect();
+        let reference = ms.open(&["sh", "-c", &format!("read x; printf '\\033[?25l\\033[H\\033[2J{}'; read y", text.join("\\r\\n"))]);
+        ms.ok(&["resize", &reference, "10", "5"]);
+        ms.ok(&["write", &reference, "\r"]);
+        ms.wait_for_screen(&reference, |shown| shown == text);
+        Picture::render(&ms, &reference, 10, 5)
+    };
+    let (top, second, page_back) = (picture(1), picture(6), picture(32));
+    let screen = Picture::render(&ms, &id, 10, 5);
+    let cells = top.rgba.len();
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    let shows = |picture: &Picture| {
+        let expected = picture.rgba.clone();
+        move |pixels: &[u8]| pixels[..cells] == expected[..]
+    };
+    // ⌘Home: the oldest row; ⌘PageDown: a screen on.
+    assert_eq!(app.ask("scroll-to-top"), "ok");
+    app.frame_until(&ms, shows(&top));
+    assert_eq!(app.ask("page-down"), "ok");
+    app.frame_until(&ms, shows(&second));
+    // ⌘End: the screen; ⌘PageUp: a screen back from it.
+    assert_eq!(app.ask("scroll-to-bottom"), "ok");
+    app.frame_until(&ms, shows(&screen));
+    assert_eq!(app.ask("page-up"), "ok");
+    app.frame_until(&ms, shows(&page_back));
+    // On the alternate screen, as the wheel, nothing.
+    assert_eq!(app.ask("scroll-to-bottom"), "ok");
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "full");
+    let full = Picture::render(&ms, &id, 10, 5);
+    app.frame_until(&ms, shows(&full));
+    assert_eq!(app.ask("page-up"), "ok");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(shows(&full)(&app.frame(&ms).2), "the alternate screen stays");
+}

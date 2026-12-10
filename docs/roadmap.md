@@ -94,7 +94,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 - **A Mac's keys for moving in a line** (2026-12-10): ⌘← ⌘→ ⌘⌫ ⌥← ⌥→, as
   Terminal.app and Ghostty send them.
 - **The text's size** (2026-12-10): ⌘+, ⌘- and ⌘0 from a View menu, in
-  every Pane at once, never written to the settings.
+  every Pane at once, never written to the settings; the history scrolled
+  from it a page at a time or to either end.
 - **Find** (2026-12-10): ⌘F, a find bar over the Pane keys go to, finding
   in its Terminal's history and main screen within lines, the newest
   first; `moonship find` from the command line. Not yet: regular

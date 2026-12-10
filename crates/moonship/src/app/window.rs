@@ -516,6 +516,17 @@ impl Viewer {
                                 let _ = self.requests.send((Request::Clear { id: pane.id }, None));
                             }
                         }
+                        Command::ScrollToTop | Command::PageUp | Command::PageDown | Command::ScrollToBottom => {
+                            let pages = match command {
+                                Command::ScrollToTop => i64::MAX,
+                                Command::PageUp => 1,
+                                Command::PageDown => -1,
+                                _ => i64::MIN,
+                            };
+                            if let Some(pane) = self.panes.get_mut(self.focused) {
+                                pane.page(view, pages);
+                            }
+                        }
                         Command::Bigger => self.zoom(view, 1.0),
                         Command::Smaller => self.zoom(view, -1.0),
                         Command::ActualSize => self.zoom(view, 0.0),
@@ -1518,7 +1529,7 @@ impl Viewer {
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
-            [what @ ("find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear")] => {
+            [what @ ("find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom")] => {
                 let command = match *what {
                     "find" => Command::Find,
                     "find-next" => Command::FindNext,
@@ -1526,7 +1537,11 @@ impl Viewer {
                     "bigger" => Command::Bigger,
                     "smaller" => Command::Smaller,
                     "actual-size" => Command::ActualSize,
-                    _ => Command::ClearScrollback,
+                    "clear" => Command::ClearScrollback,
+                    "scroll-to-top" => Command::ScrollToTop,
+                    "page-up" => Command::PageUp,
+                    "page-down" => Command::PageDown,
+                    _ => Command::ScrollToBottom,
                 };
                 self.handle(view, Event::Command(command as isize));
                 reply(Ok(()));

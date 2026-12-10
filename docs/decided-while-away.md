@@ -1200,6 +1200,11 @@ say the word and it changes.
   starts from it again. Proven by a test of the App, against 4
   deliberately broken builds; one survived at first, as no test made the
   text smaller after the settings chose a size.
+- **The View menu scrolls the history too**, as Terminal.app's does: Scroll
+  to Top (⌘Home), Page Up (⌘PageUp), Page Down (⌘PageDown) and Scroll to
+  Bottom (⌘End), a screen at a time; on a laptop's keyboard, fn and the
+  arrows with ⌘. Nothing while the alternate screen is shown, as the
+  wheel. Proven by a test of the App against 4 deliberately broken builds.
 
 ## Clear Scrollback
 
@@ -1529,7 +1534,8 @@ these are checked only in pictures of them):
   browser. The tests never open one: in control mode the App only tells
   what it would open.
 - ⌘+, ⌘- and ⌘0 on your keyboard: on Turkish-QWERTY the plus is a key of
-  its own, and AppKit fits the menu's keys to the layout.
+  its own, and AppKit fits the menu's keys to the layout. ⌘K, and ⌘ with
+  fn and the arrows for the View menu's scrolling.
 - The find bar (⌘F), in each theme: what is found in orange under dark
   ink, the bar's own look over the Pane's top right, and its keys on your
   keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.

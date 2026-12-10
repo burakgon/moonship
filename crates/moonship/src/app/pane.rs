@@ -735,6 +735,19 @@ impl Pane {
         }
     }
 
+    /// Shows the history `pages` screens further back (forward if
+    /// negative), from its oldest row at most, back to the screen at the
+    /// end; nothing while the alternate screen is shown, as the wheel.
+    pub fn page(&mut self, view: View, pages: i64) {
+        let (rows, alternate) = {
+            let live = lock(&self.live);
+            (i64::from(live.screen.size().1), live.screen.modes().alt_screen)
+        };
+        if !alternate {
+            self.scroll_back(view, pages.saturating_mul(rows).max(-i64::MAX));
+        }
+    }
+
     /// Shows the history `rows` rows further back (forward if negative),
     /// back to the screen at the end.
     fn scroll_back(&mut self, view: View, rows: i64) {

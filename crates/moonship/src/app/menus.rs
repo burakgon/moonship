@@ -26,10 +26,16 @@ pub enum Command {
     ActualSize,
     /// Forget what scrolled off the Terminal keys go to.
     ClearScrollback,
+    /// Show the history of the Terminal keys go to from its oldest row, a
+    /// screen further back or on, or the screen again.
+    ScrollToTop,
+    PageUp,
+    PageDown,
+    ScrollToBottom,
 }
 
 impl Command {
-    const ALL: [Command; 14] = [
+    const ALL: [Command; 18] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -44,6 +50,10 @@ impl Command {
         Command::Smaller,
         Command::ActualSize,
         Command::ClearScrollback,
+        Command::ScrollToTop,
+        Command::PageUp,
+        Command::PageDown,
+        Command::ScrollToBottom,
     ];
 
     /// The command a menu item gives by its number.
@@ -81,8 +91,10 @@ const EDIT: Menu = Menu {
     ],
 };
 
-/// The text's size, as Terminal.app's View menu has it: ⌘= makes it
-/// bigger too, as the plus is shifted on most keyboards.
+/// The text's size, and the history shown, as Terminal.app's View menu
+/// has them: ⌘= makes the text bigger too, as the plus is shifted on most
+/// keyboards. The keys are Home, Page Up, Page Down and End: fn and the
+/// arrows on a laptop's keyboard.
 const VIEW: Menu = Menu {
     title: "View",
     items: &[
@@ -90,6 +102,11 @@ const VIEW: Menu = Menu {
         Hidden(Command::Bigger as isize, "=", COMMAND),
         Do("Smaller", Command::Smaller as isize, "-", COMMAND),
         Do("Actual Size", Command::ActualSize as isize, "0", COMMAND),
+        Separator,
+        Do("Scroll to Top", Command::ScrollToTop as isize, "\u{f729}", COMMAND),
+        Do("Page Up", Command::PageUp as isize, "\u{f72c}", COMMAND),
+        Do("Page Down", Command::PageDown as isize, "\u{f72d}", COMMAND),
+        Do("Scroll to Bottom", Command::ScrollToBottom as isize, "\u{f72b}", COMMAND),
     ],
 };
 
