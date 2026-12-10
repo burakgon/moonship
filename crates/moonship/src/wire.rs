@@ -90,6 +90,10 @@ pub enum Request {
     /// Forget Terminal `id`'s history, as ⌘K asks, and the rows above its
     /// cursor: a shell at its prompt is told to draw its screen anew.
     Clear { id: u32 },
+    /// Open a Terminal running `argv` in the folder Terminal `id`'s program
+    /// works in, or in `cwd` if that is not known, as a Pane on a side of
+    /// it (as `Join` numbers sides), and look at it: answered `Opened`.
+    Beside { id: u32, side: u32, argv: Vec<String>, cwd: String, env: Vec<String> },
 }
 
 #[derive(Debug, PartialEq)]
@@ -244,6 +248,7 @@ impl Request {
             Request::Report { id, body } => w.tag(24).u32(*id).bytes(body),
             Request::Find { id, text, row, col, backwards } => w.tag(25).u32(*id).str(text).u64(*row).u32(*col).u32(u32::from(*backwards)),
             Request::Clear { id } => w.tag(26).u32(*id),
+            Request::Beside { id, side, argv, cwd, env } => w.tag(27).u32(*id).u32(*side).strs(argv).str(cwd).strs(env),
         };
         w.finish()
     }
@@ -287,6 +292,7 @@ impl Request {
             24 => Request::Report { id: r.u32()?, body: r.bytes()?.to_vec() },
             25 => Request::Find { id: r.u32()?, text: r.str()?, row: r.u64()?, col: r.u32()?, backwards: r.u32()? != 0 },
             26 => Request::Clear { id: r.u32()? },
+            27 => Request::Beside { id: r.u32()?, side: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             _ => return None,
         };
         r.end(request)

@@ -89,6 +89,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   through snapshots, the history, reflow and `attach`; ⌘ held over one
   underlines it, ⌘-click opens it, to the web or to mail only. A URL in
   the text is one too, wrapped or not.
+- **Panes opened beside** (2026-12-10): ⌘D and ⇧⌘D, a shell on the right
+  of the Terminal keys go to or below it, in its folder.
 - **Clear Scrollback** (2026-12-10): ⌘K forgets the history and the rows
   above the cursor; a shell at its prompt draws it anew.
 - **A Mac's keys for moving in a line** (2026-12-10): ⌘← ⌘→ ⌘⌫ ⌥← ⌥→, as

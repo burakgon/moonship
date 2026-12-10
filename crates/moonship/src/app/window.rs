@@ -251,6 +251,11 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
         // runs until it is handed off: each is told what it reads.
         let refused = |reply: &[u8]| matches!(Reply::decode(reply), Some(Reply::Failed { reason }) if reason == "malformed request");
         let reply = match request {
+            // A Core of before Panes opened beside opens a Terminal of its own.
+            Request::Beside { argv, cwd, env, .. } if refused(&reply) => {
+                waiting.push_front((Request::Open { argv, cwd, env }, Some(Asker::Show)));
+                reply
+            }
             Request::Resize { id, cols, rows, cell: Some(cell), colors } if refused(&reply) => {
                 let reply = match colors {
                     Some(_) => exchange(&mut stream, &Request::Resize { id, cols, rows, cell: Some(cell), colors: None }.encode()).unwrap_or(reply),
@@ -493,6 +498,8 @@ impl Viewer {
                     match command {
                         Command::CloseTerminal => self.ask_to_close(),
                         Command::NewTerminal => self.new_terminal(),
+                        Command::NewPaneRight => self.new_pane(1),
+                        Command::NewPaneBelow => self.new_pane(3),
                         Command::NextTerminal => self.step_terminal(view, 1),
                         Command::PreviousTerminal => self.step_terminal(view, -1),
                         Command::NextPane => self.step_pane(view, 1),
@@ -1146,6 +1153,14 @@ impl Viewer {
         let _ = self.requests.send((Request::Open { argv, cwd, env }, Some(Asker::Show)));
     }
 
+    /// Opens a shell beside the Terminal keys go to, in its folder, on a
+    /// side as `Join` numbers them, and shows it; a new Terminal with none.
+    fn new_pane(&self, side: u32) {
+        let Some(pane) = self.panes.get(self.focused) else { return self.new_terminal() };
+        let (argv, cwd, env) = cli::new_shell();
+        let _ = self.requests.send((Request::Beside { id: pane.id, side, argv, cwd, env }, None));
+    }
+
     /// Shows the Terminal `by` rows after the one keys go to in the Sidebar,
     /// or before it, coming round at either end.
     fn step_terminal(&mut self, view: View, by: isize) {
@@ -1529,7 +1544,7 @@ impl Viewer {
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
-            [what @ ("find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom")] => {
+            [what @ ("find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {
                     "find" => Command::Find,
                     "find-next" => Command::FindNext,
@@ -1541,7 +1556,9 @@ impl Viewer {
                     "scroll-to-top" => Command::ScrollToTop,
                     "page-up" => Command::PageUp,
                     "page-down" => Command::PageDown,
-                    _ => Command::ScrollToBottom,
+                    "scroll-to-bottom" => Command::ScrollToBottom,
+                    "new-pane-right" => Command::NewPaneRight,
+                    _ => Command::NewPaneBelow,
                 };
                 self.handle(view, Event::Command(command as isize));
                 reply(Ok(()));

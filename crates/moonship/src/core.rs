@@ -612,6 +612,24 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            Request::Beside { id, side, argv, cwd, env } => {
+                let (Some(side), Some(t)) = (layout::side_from_code(side), self.terminals.get(&id)) else {
+                    return Reply::Failed { reason: format!("no terminal {id}, or no such side") };
+                };
+                // Where its shell works now, as the kernel tells it.
+                let folder = sys::folder(t.pid).unwrap_or(cwd);
+                match self.open(&argv, &folder, &env) {
+                    Ok(new) => {
+                        let placed = self.layout.join(new, id, side).and_then(|()| self.layout.focus(new));
+                        self.keep_layout_now();
+                        match placed {
+                            Ok(()) => Reply::Opened { id: new },
+                            Err(reason) => Reply::Failed { reason },
+                        }
+                    }
+                    Err(e) => Reply::Failed { reason: e.to_string() },
+                }
+            }
             Request::Clear { id } => match self.terminals.get_mut(&id) {
                 // The alternate screen's program keeps it as it drew it.
                 Some(t) if t.screen.modes().alt_screen => Reply::Done,

@@ -814,6 +814,18 @@ say the word and it changes.
 
 ## Layout
 
+- **⌘D opens a shell on the right of the Terminal keys go to, ⇧⌘D below
+  it**, as New Pane to the Right and New Pane Below in the File menu, as
+  Ghostty's and iTerm2's ⌘D split: a Tab becomes a Split with it, a Pane
+  gains one beside it; it is looked at. It opens in the folder the
+  Terminal's program works in, as the kernel tells it, as Ghostty opens a
+  split where its shell is; in the home folder if that is not known.
+  Dragging a Tab into a Split stays the way to join Terminals already
+  open. One request, Beside, so that the Core opens, joins and looks at it
+  at once and the layout changes once; a Core of before refuses it, and
+  the App opens a Terminal of its own instead. Proven by a test of the
+  App and one under a Core of before, against 5 deliberately broken
+  builds.
 - **A program's exit removes nothing.** Its Terminal stays, its screen
   readable and its exit code reported, until it is closed: a Helper that
   failed must still show why.
@@ -1518,7 +1530,7 @@ these are checked only in pictures of them):
   launch: its look in each theme; Add writes your own
   `~/.claude/settings.json`, after Rex's hooks, as `moonship hooks
   install` would.
-- The menus (File, Window) and their keys on your keyboard: ⌘T, ⌘W, ⌃⇥,
+- The menus (File, Window) and their keys on your keyboard: ⌘T, ⌘D, ⇧⌘D, ⌘W, ⌃⇥,
   ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
   Terminal at work.
 - A guessed Status's ring of beads beside a reported dot, in each theme.

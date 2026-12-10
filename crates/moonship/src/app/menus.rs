@@ -32,10 +32,14 @@ pub enum Command {
     PageUp,
     PageDown,
     ScrollToBottom,
+    /// Open a shell beside the Terminal keys go to, in its folder: on its
+    /// right, or below it.
+    NewPaneRight,
+    NewPaneBelow,
 }
 
 impl Command {
-    const ALL: [Command; 18] = [
+    const ALL: [Command; 20] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -54,6 +58,8 @@ impl Command {
         Command::PageUp,
         Command::PageDown,
         Command::ScrollToBottom,
+        Command::NewPaneRight,
+        Command::NewPaneBelow,
     ];
 
     /// The command a menu item gives by its number.
@@ -116,7 +122,13 @@ pub const APP: [Menu; 5] = [
     MOONSHIP,
     Menu {
         title: "File",
-        items: &[Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND), Separator, Do("Close Terminal", Command::CloseTerminal as isize, "w", COMMAND)],
+        items: &[
+            Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND),
+            Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
+            Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
+            Separator,
+            Do("Close Terminal", Command::CloseTerminal as isize, "w", COMMAND),
+        ],
     },
     EDIT,
     VIEW,

@@ -3369,6 +3369,9 @@ const BEFORE_COLORS: &str = "95a4bb7";
 /// The version before Find: its Core refuses the request as malformed.
 const BEFORE_FIND: &str = "11ea6fe";
 
+/// The version before Panes opened beside a Terminal.
+const BEFORE_BESIDE: &str = "1e76917";
+
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
 fn previous_version() -> PathBuf {
@@ -7542,4 +7545,50 @@ fn the_view_menu_scrolls_the_history_a_page_at_a_time_and_to_either_end() {
     assert_eq!(app.ask("page-up"), "ok");
     std::thread::sleep(Duration::from_millis(200));
     assert!(shows(&full)(&app.frame(&ms).2), "the alternate screen stays");
+}
+
+#[test]
+fn a_new_pane_opens_beside_the_terminal_in_its_folder_and_is_looked_at() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let work = home.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    // A shell that moved to another folder.
+    let first = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&first, at_prompt);
+    ms.ok(&["write", &first, "cd ~/work\r"]);
+    ms.wait_for_screen(&first, |rows| rows.iter().any(|row| row.ends_with("cd ~/work")) && at_prompt(rows));
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &first).is_some());
+    // ⌘D: a shell on its right, in its folder, looked at.
+    assert_eq!(app.ask("new-pane-right"), "ok");
+    let layout = wait_for_layout(&ms, |layout| layout.starts_with("split row("));
+    let second = layout.split(['(', ':', ',']).nth(3).unwrap().to_owned();
+    assert_eq!(layout, format!("split row({first}:1,{second}:1)\nfocus {second}\n"));
+    ms.wait_for_screen(&second, at_prompt);
+    ms.ok(&["write", &second, "pwd\r"]);
+    let folder = work.canonicalize().unwrap();
+    // The path, though a narrow Pane wraps it.
+    ms.wait_for_screen(&second, |rows| rows.concat().contains(folder.to_str().unwrap()));
+    // ⇧⌘D: one below the one looked at.
+    assert_eq!(app.ask("new-pane-below"), "ok");
+    let layout = wait_for_layout(&ms, |layout| layout.contains("column("));
+    assert!(layout.starts_with(&format!("split row({first}:1,column({second}:1,")), "{layout}");
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn a_new_pane_under_a_core_of_before_opens_as_a_terminal_of_its_own_previous_version() {
+    let ms = Moonship::new();
+    let old = version_at(BEFORE_BESIDE);
+    let opened = ms.command_from(&old, &["open", "--", "sh", "-i"]).output().unwrap();
+    let first = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&first, at_prompt);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &first).is_some());
+    // The Core refuses to open it beside: it opens as a Tab, looked at.
+    assert_eq!(app.ask("new-pane-right"), "ok");
+    let layout = wait_for_layout(&ms, |layout| layout.lines().count() == 3);
+    let second = layout.lines().nth(1).unwrap().strip_prefix("tab ").unwrap().to_owned();
+    assert_eq!(layout, format!("tab {first}\ntab {second}\nfocus {second}\n"));
 }
