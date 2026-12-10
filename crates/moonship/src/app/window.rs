@@ -27,7 +27,7 @@ use super::sounds::Player;
 use super::glyphs::{Glyphs, Style};
 use super::keys::Keyboard;
 use super::menus::{self, Command};
-use super::pane::{self, Ask, Asker, Pane, lock};
+use super::pane::{self, Ask, Asker, Marked, Pane, lock};
 use super::renderer::{Align, Mark, Renderer};
 use super::sidebar::{self, Bar, Divider, Rect};
 use super::theme::{DARK, Theme};
@@ -357,7 +357,7 @@ struct Viewer {
     pointer: Pointer,
     /// The link the pointer is over with ⌘ held: its Pane, its number in
     /// the screen the Pane shows, and where it leads.
-    link: Option<(usize, vt::Link, String)>,
+    link: Option<(usize, Marked, String)>,
     /// Where the pointer was last.
     pointed: (f64, f64),
     /// The links a ⌘-click would have opened, in control mode, which opens
@@ -968,7 +968,7 @@ impl Viewer {
             (true, Some(Pressed::Pane(i))) => self.panes.get(i).and_then(|pane| pane.link_at(x, y)).map(|(link, uri)| (i, link, uri)),
             _ => None,
         };
-        let at = |link: &Option<(usize, vt::Link, String)>| link.as_ref().map(|&(i, link, _)| (i, link));
+        let at = |link: &Option<(usize, Marked, String)>| link.as_ref().map(|&(i, link, _)| (i, link));
         if at(&self.link) != at(&found) {
             for (i, pane) in self.panes.iter_mut().enumerate() {
                 pane.link = found.as_ref().filter(|&&(at, ..)| at == i).map(|&(_, link, _)| link);

@@ -1963,6 +1963,33 @@ fn the_history_keeps_every_row_exactly_as_the_screen_showed_it() {
 }
 
 #[test]
+fn a_url_in_the_text_is_found_where_the_pointer_is() {
+    let url = |bytes: &[u8], cols: u16, (row, col): (usize, usize)| {
+        let s = screen(cols, 4, bytes);
+        s.url_at(row, col)
+    };
+    let found = |text: &str, first: (usize, usize), last: (usize, usize)| Some((text.to_owned(), first, last));
+    // Without the full stop after it; at any of its cells.
+    let line = b"see https://example.com/a?b=1&c. ok";
+    assert_eq!(url(line, 40, (0, 4)), found("https://example.com/a?b=1&c", (0, 4), (0, 30)));
+    assert_eq!(url(line, 40, (0, 30)), found("https://example.com/a?b=1&c", (0, 4), (0, 30)));
+    assert_eq!(url(line, 40, (0, 31)), None);
+    assert_eq!(url(line, 40, (0, 3)), None);
+    // Its own brackets kept, the ones around it not.
+    assert_eq!(url(b"(http://example.com/x_(y)) [http://a.b/]", 60, (0, 3)), found("http://example.com/x_(y)", (0, 1), (0, 24)));
+    assert_eq!(url(b"(http://example.com/x_(y)) [http://a.b/]", 60, (0, 30)), found("http://a.b/", (0, 28), (0, 38)));
+    // Nor the angle brackets mail and markup put around it; after wide
+    // characters.
+    assert_eq!(url("日本 <https://example.com/x> ok".as_bytes(), 60, (0, 9)), found("https://example.com/x", (0, 6), (0, 26)));
+    // Wrapped onto the next rows, it is one.
+    assert_eq!(url(b"go https://example.com/a/long/path now", 10, (2, 1)), found("https://example.com/a/long/path", (0, 3), (3, 3)));
+    // No other scheme, none glued to a word, none without a host.
+    for line in [&b"ftp://example.com"[..], b"xhttps://example.com", b"https://", b"https:// x"] {
+        assert_eq!(url(line, 40, (0, 2)), None, "{:?}", String::from_utf8_lossy(line));
+    }
+}
+
+#[test]
 fn a_program_sets_the_clipboard_but_never_reads_it() {
     let events = |bytes: &[u8]| {
         let mut s = Screen::new(10, 2);

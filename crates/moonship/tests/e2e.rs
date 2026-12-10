@@ -6102,3 +6102,27 @@ fn a_program_shown_sets_the_clipboard_and_cannot_read_it() {
     ms.ok(&["write", &id, "z"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("0000000") && row.trim_end().ends_with('z')));
 }
+
+#[test]
+fn a_command_click_opens_a_url_in_the_text_though_it_wraps() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf 'see https://example.com/a/long/path.\\n'; exec sleep 60"]);
+    ms.wait_for_screen(&id, |rows| rows[0].starts_with("see"));
+    // Made narrower, the line wraps: the URL goes on in the next row.
+    ms.ok(&["resize", &id, "20", "3"]);
+    ms.wait_for_screen(&id, |rows| rows[1] == "com/a/long/path.");
+    let (cw, ch) = Picture::render(&ms, &id, 20, 3).cell;
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, plain) = app.frame(&ms);
+    assert_eq!(app.ask(&format!("mouse move 0 {} 1 command", at(5, 1))), "ok");
+    assert_eq!((app.ask("pointer"), app.ask("link")), ("ok link".to_owned(), "ok https://example.com/a/long/path".to_owned()));
+    // Underlined from its first cell to its last, the full stop not.
+    let (_, _, hovered) = app.frame(&ms);
+    let changed: Vec<(usize, usize)> = (0..plain.len() / 4).filter(|&i| plain[i * 4..][..4] != hovered[i * 4..][..4]).map(|i| (i % width, i / width)).collect();
+    let in_url = |&(x, y): &(usize, usize)| (y < ch && x >= 4 * cw) || (y >= ch && y < 2 * ch && x < 15 * cw);
+    assert!(!changed.is_empty() && changed.iter().all(in_url), "{} pixels changed, among them {:?}", changed.len(), changed.iter().find(|p| !in_url(p)));
+    assert!(changed.iter().any(|&(_, y)| y < ch) && changed.iter().any(|&(_, y)| y >= ch), "both its rows");
+    assert_eq!(app.ask(&format!("click {} 0 command", at(5, 1))), "ok");
+    assert_eq!(app.ask("links"), "ok https://example.com/a/long/path");
+}

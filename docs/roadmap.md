@@ -74,7 +74,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   and never reads it.
 - **Hyperlinks** (2026-12-10): OSC 8 links kept with the text they mark,
   through snapshots, the history, reflow and `attach`; ⌘ held over one
-  underlines it, ⌘-click opens it, to the web or to mail only.
+  underlines it, ⌘-click opens it, to the web or to mail only. A URL in
+  the text is one too, wrapped or not.
 - **Reflow** (2026-12-10): a narrower or wider screen lays its lines out
   anew, the history's too, the cursor keeping its place in its line; the
   history keeps 10,000 lines rather than rows, so that a narrower screen
@@ -220,8 +221,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 - **Terminal engine, long tail**, ordered by what real programs send
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
-  OSC titles, bare URLs made links, a clipboard set by a Terminal no Pane
-  shows, notifications, images (kitty graphics, sixel).
+  OSC titles, a clipboard set by a Terminal no Pane shows, notifications,
+  images (kitty graphics, sixel).
 - **Restore after a reboot, the rest**: titles.
 - **A Keeper the App starts is the App's child**: once it ends, it waits
   to be collected until the App ends. It should start a fork apart, so

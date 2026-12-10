@@ -468,7 +468,64 @@ impl Screen {
         (head(first), last)
     }
 
-    /// The text of each row that has scrolled off the top, oldest first.
+    /// The web address written at a visible cell, as text no program marked
+    /// a link: an http or https URL with a host, at a word's start, on the
+    /// cell's line and the rows autowrap continued it on; without what
+    /// ends a sentence after it, or a bracket around it. With its first and
+    /// last cells.
+    pub fn url_at(&self, row: usize, col: usize) -> Option<(String, (usize, usize), (usize, usize))> {
+        let g = &self.grid;
+        let goes_on = |row: usize| g.cells[row].last().is_some_and(Cell::wrapped);
+        let (mut first, mut last) = (row, row);
+        while first > 0 && goes_on(first - 1) {
+            first -= 1;
+        }
+        while last + 1 < g.cells.len() && goes_on(last) {
+            last += 1;
+        }
+        // The line's text, a byte a cell: ASCII, else none, which no URL
+        // holds, as a wide character's second half; with where each came
+        // from.
+        let (mut text, mut at) = (Vec::new(), Vec::new());
+        for r in first..=last {
+            for (c, cell) in g.cells[r].iter().enumerate() {
+                text.push(cell.unwrapped().as_ascii().unwrap_or(0));
+                at.push((r, c));
+            }
+        }
+        let here = at.iter().position(|&place| place == (row, col))?;
+        let url = |b: &u8| (0x21..0x7f).contains(b) && !b"\"<>`".contains(b);
+        let mut start = 0;
+        while start < text.len() {
+            let scheme = [&b"https://"[..], b"http://"].into_iter().find(|scheme| text[start..].starts_with(scheme));
+            let (Some(scheme), true) = (scheme, start == 0 || !text[start - 1].is_ascii_alphanumeric()) else {
+                start += 1;
+                continue;
+            };
+            let mut end = start + text[start..].iter().position(|b| !url(b)).unwrap_or(text.len() - start);
+            // What ends a sentence, and a closing bracket the URL did not
+            // open, are not its.
+            loop {
+                let span = &text[start..end];
+                let unopened = |open: u8, close: u8| span.iter().filter(|&&b| b == close).count() > span.iter().filter(|&&b| b == open).count();
+                match span.last() {
+                    Some(b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'') => end -= 1,
+                    Some(b')') if unopened(b'(', b')') => end -= 1,
+                    Some(b']') if unopened(b'[', b']') => end -= 1,
+                    Some(b'}') if unopened(b'{', b'}') => end -= 1,
+                    _ => break,
+                }
+            }
+            let host = text.get(start + scheme.len()).is_some_and(u8::is_ascii_alphanumeric);
+            if host && (start..end).contains(&here) {
+                return Some((String::from_utf8(text[start..end].to_vec()).ok()?, at[start], at[end - 1]));
+            }
+            start = end.max(start + 1);
+        }
+        None
+    }
+
+    /// The text of each row that has scrolled off the top, oldest first.    /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
         (0..self.grid.history.len()).map(|i| self.grid.history.text(i)).collect()
     }

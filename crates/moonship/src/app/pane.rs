@@ -56,6 +56,25 @@ impl Live {
 
 pub type Shared = Arc<Mutex<Live>>;
 
+/// A link a Pane underlines: one a program marked, by its number in the
+/// screen shown; or a URL in the text, by its first and last cells, as
+/// (row, column).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Marked {
+    Link(vt::Link),
+    Text((usize, usize), (usize, usize)),
+}
+
+impl Marked {
+    /// Whether a cell, in `style`, at `row` and `col`, is the link's.
+    pub fn covers(self, style: &vt::Style, row: usize, col: usize) -> bool {
+        match self {
+            Marked::Link(link) => link == style.link,
+            Marked::Text(first, last) => (first..=last).contains(&(row, col)),
+        }
+    }
+}
+
 pub fn lock(live: &Shared) -> std::sync::MutexGuard<'_, Live> {
     live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -164,9 +183,8 @@ pub struct Pane {
     /// The history shown in place of the screen, if it is scrolled back,
     /// and the row asked for last.
     back: Option<Back>,
-    /// The link under the pointer with ⌘ held, by its number in the screen
-    /// shown: underlined.
-    pub link: Option<vt::Link>,
+    /// The link under the pointer with ⌘ held: underlined.
+    pub link: Option<Marked>,
     wanted: Option<u64>,
 }
 
@@ -374,14 +392,19 @@ impl Pane {
         (col as u16, row as u16)
     }
 
-    /// The link of the cell at a point, as shown, on the screen or in the
-    /// history scrolled back to: its number there and where it leads.
-    pub fn link_at(&self, x: f64, y: f64) -> Option<(vt::Link, String)> {
+    /// The link at a point, as shown, on the screen or in the history
+    /// scrolled back to: one a program marked, else a URL in the text; and
+    /// where it leads.
+    pub fn link_at(&self, x: f64, y: f64) -> Option<(Marked, String)> {
         let (col, row) = self.cell_at(x, y);
+        let (row, col) = (usize::from(row), usize::from(col));
         let live = lock(&self.live);
         let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
-        let cell = shown.line(usize::from(row)).get(usize::from(col))?;
-        Some((cell.style.link, shown.link(cell)?.to_owned()))
+        let cell = shown.line(row).get(col)?;
+        match shown.link(cell) {
+            Some(uri) => Some((Marked::Link(cell.style.link), uri.to_owned())),
+            None => shown.url_at(row, col).map(|(url, first, last)| (Marked::Text(first, last), url)),
+        }
     }
 
     /// Gives the mouse to the program, if it tracks it and Shift is not

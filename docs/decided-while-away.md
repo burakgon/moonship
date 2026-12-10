@@ -982,8 +982,16 @@ say the word and it changes.
   mouse. Proven by tests on the control channel (in control mode the App
   only tells what it would open) and on the pixels of the frames, against
   9 deliberately broken builds; two survived, which changed code that
-  could never matter, now gone. Links in text that no program marked,
-  bare URLs, are yet to come.
+  could never matter, now gone.
+- **A URL in the text is a link too**, though no program marked it, as
+  Claude Code prints them: http and https only, with a host, at a word's
+  start, found on the cell's line and the rows autowrap continued it on,
+  so that a URL a narrow Pane wrapped is one; without the full stop or
+  comma after it, a bracket it did not open, or the angle brackets around
+  it. ⌘ held over it underlines it from its first cell to its last, and
+  ⌘-click opens it. Proven by tests of the engine and of the App, against
+  10 deliberately broken builds; the one that survived only scans a URL
+  found again for another inside it, which finds none it does not hold.
 
 ## Clipboard
 
