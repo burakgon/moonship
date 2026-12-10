@@ -1273,6 +1273,19 @@ at `50930a4`; the protocol is
   busy Mac, where the bare binary's came in 100, and 393 ms the first time
   macOS saw the newly signed code.
 
+## Crash reports
+
+- **A crash of any of Moonship's processes leaves a report of its own** in
+  `~/Library/Logs/Moonship`, which never leaves the Mac: what the panic
+  said, where in the source, which process it was (App, Core, Keeper or
+  a command) and its version, and the backtrace. macOS keeps a report of
+  every process that dies, but not what a panic said nor where. Twenty
+  are kept, the oldest going first, each named by when it came, to the
+  millisecond. Release builds keep no symbols, so their backtraces are
+  addresses alone; the panic's place in the source is there all the same.
+  `MOONSHIP_CRASH=app` (or `core`, `keeper`, `cli`) crashes that process
+  at once, to see what a crash leaves behind; the tests use it.
+
 ## Benchmarks
 
 - **Moonship's own, with one command** (`cargo test --release --test e2e

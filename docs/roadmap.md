@@ -80,6 +80,9 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 - **Moonship.app** (2026-12-10): `tools/bundle.sh` makes it from a
   binary, signed ad hoc (1.36 MB); opened from the Finder or the Dock it
   is the App, and the App in it knows its bundle.
+- **Crash reports** (2026-12-10): a crash of any process leaves what its
+  panic said, where, and how it got there in `~/Library/Logs/Moonship`,
+  twenty kept; nothing is sent anywhere.
 - **The clipboard** (2026-12-10): a program shown sets it with OSC 52,
   and never reads it.
 - **Hyperlinks** (2026-12-10): OSC 8 links kept with the text they mark,
@@ -264,8 +267,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   feasibility spike: a window, a Metal layer, one CoreText glyph, an
   offscreen render to PNG, binary size and latency measured. Then the
   Quiet design with light, dark and OLED themes, the Sidebar, drag and
-  drop, Alerts, notifications, the Dock badge, settings, restore, updates
-  and local crash reports.
+  drop, Alerts, notifications, the Dock badge, settings, restore and
+  updates.
 - **Benchmarks**: the seven metrics of the README, reproducible with one
   command. Moonship's own are (2026-12-10): `cargo test --release --test
   e2e benchmark -- --ignored --nocapture`, all but frame pacing, which

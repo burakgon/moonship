@@ -497,6 +497,44 @@ fn a_handoff_whose_exec_fails_leaves_the_running_core_serving_and_leaking_nothin
 }
 
 #[test]
+fn a_crash_leaves_a_report_of_what_went_wrong_in_the_users_logs() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let logs = ms.dir.join("home/Library/Logs/Moonship");
+    let crash = || {
+        let out = ms.command(&["app", &id, "--control"]).env("MOONSHIP_CRASH", "app").stdin(Stdio::null()).output().unwrap();
+        assert!(!out.status.success(), "the App crashed");
+    };
+    let reports = || {
+        let mut names: Vec<String> = std::fs::read_dir(&logs).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    crash();
+    let names = reports();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let report = std::fs::read_to_string(logs.join(&names[0])).unwrap();
+    // What it is, what it said, where; then how it got there.
+    let mut lines = report.lines();
+    let first = lines.next().unwrap();
+    assert!(first.starts_with(&format!("Moonship {} (app), process ", env!("CARGO_PKG_VERSION"))) && first.ends_with(" UTC"), "{first}");
+    assert!(names[0].ends_with(".txt") && names[0].contains("-app-"), "{names:?}");
+    assert!(report.contains("panicked at crates/moonship/src/") && report.contains("a crash MOONSHIP_CRASH asked for"), "{report}");
+    assert!(report.contains("backtrace"), "{report}");
+    // Only the role named crashes.
+    let out = ms.command(&["status"]).env("MOONSHIP_CRASH", "core").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(reports().len(), 1);
+    // Twenty are kept at most, the oldest going first.
+    for _ in 0..21 {
+        crash();
+    }
+    let kept = reports();
+    assert_eq!(kept.len(), 20);
+    assert!(!kept.contains(&names[0]), "the first report is gone");
+}
+
+#[test]
 fn programs_survive_a_core_crash_and_their_screens_come_back() {
     let ms = Moonship::new();
     let id = ms.open(&["cat"]);

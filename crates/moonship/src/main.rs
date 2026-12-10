@@ -7,6 +7,7 @@ mod attach;
 mod claude;
 mod cli;
 mod core;
+mod crash;
 mod handoff;
 mod json;
 mod keeper;
@@ -28,6 +29,15 @@ static MEMORY: sys::Memory = sys::Memory;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let role = match args.as_slice() {
+        ["app", ..] => "app",
+        [] if bundled() => "app",
+        ["core", ..] => "core",
+        ["keeper", ..] => "keeper",
+        _ => "cli",
+    };
+    crash::report_panics(role);
+    crash::if_asked(role);
     let result = match args.as_slice() {
         ["open", "--", command @ ..] | ["open", command @ ..] if !command.is_empty() => open(command),
         ["read", id] => read(id, false),
