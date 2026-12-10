@@ -7710,3 +7710,23 @@ fn the_bundles_build_of_before_select_all_hands_off_or_starts_this_core_previous
         assert!(ms.ok(&["find", &shell, "after"]).starts_with(|c: char| c.is_ascii_digit()));
     }
 }
+
+#[test]
+fn a_file_dropped_on_a_pane_is_pasted_there_as_its_path_escaped_for_a_shell() {
+    let ms = Moonship::new();
+    // Two programs side by side, the left one looked at; the right one
+    // asked for bracketed paste.
+    let left = ms.open(&["sh", "-c", "stty raw -echo; printf 'left\\r\\n'; exec cat -v"]);
+    let right = ms.open(&["sh", "-c", "printf '\\033[?2004h'; stty raw -echo; printf 'right\\r\\n'; exec cat -v"]);
+    ms.ok(&["join", &right, &left, "right"]);
+    ms.ok(&["focus", &left]);
+    ms.wait_for_screen(&right, |rows| rows[0] == "right");
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("pane", &right).is_some());
+    let (x, y) = described.center("pane", &right);
+    // A file with what a shell would take otherwise in its name, and text:
+    // pasted where they were dropped, as Ghostty pastes them.
+    assert_eq!(app.ask(&format!("drop {x} {y}\tfile:/tmp/a b(1)$&.png\ttext:hello")), "ok");
+    ms.wait_for_screen(&right, |rows| rows[1] == "^[[200~/tmp/a\\ b\\(1\\)\\$\\&.png hello^[[201~");
+    assert_eq!(ms.ok(&["read", &left]).lines().nth(1), Some(""));
+}

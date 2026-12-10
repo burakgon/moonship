@@ -89,6 +89,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   through snapshots, the history, reflow and `attach`; ⌘ held over one
   underlines it, ⌘-click opens it, to the web or to mail only. A URL in
   the text is one too, wrapped or not.
+- **Files dropped** (2026-12-10): a file dragged onto a Pane is pasted
+  there as its path, escaped for a shell, as Ghostty does.
 - **Select All** (2026-12-10): ⌘A, the whole Terminal; ⌘C copies its
   history too, lines whole.
 - **Panes opened beside** (2026-12-10): ⌘D and ⇧⌘D, a shell on the right

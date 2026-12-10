@@ -1146,6 +1146,21 @@ say the word and it changes.
   10 deliberately broken builds; the one that survived only scans a URL
   found again for another inside it, which finds none it does not hold.
 
+## Dropping files
+
+- **A file dropped on a Pane is pasted there as its path, escaped for a
+  shell**, as Ghostty does (its `SurfaceView_AppKit.swift`,
+  `NSPasteboard+Extension.swift` and `Ghostty.Shell.swift`, read at
+  50930a4): a backslash before each of `\ ()[]{}<>"'`!#$&;|*?` and tab;
+  text dropped is pasted as it is; several, a space between; as a paste,
+  bracketed if the program asked, as dropped text is no more trusted than
+  the clipboard. Into the Pane it is dropped on, not the one keys go to;
+  nothing past the settings screen or a card. This is how a file or an
+  image is given to Claude Code or Codex from the Finder. Proven by a test
+  of the App through the control channel, against 4 deliberately broken
+  builds; the drag itself, AppKit's, is to be seen on screen, its methods'
+  types held to the runtime's by the declarations' test.
+
 ## Select All
 
 - **⌘A selects the whole Terminal keys go to, its history too**, as Select
@@ -1582,6 +1597,8 @@ these are checked only in pictures of them):
   what it would open.
 - ⌘+, ⌘- and ⌘0 on your keyboard, as AppKit fits the menu's keys to the
   layout; ⌘K; and ⌘ with fn and the arrows for the View menu's scrolling.
+- A file dragged from the Finder onto a Pane: its path, escaped, where it
+  was dropped; an image so given to Claude Code.
 - In a shell: ⌥← and ⌥→ a word back and on, ⌘← and ⌘→ to the line's ends,
   ⌘⌫ erasing it; ⌘K at a prompt (the prompt drawn anew at the top) and
   while a program prints (the rows above it blank, it going on below).

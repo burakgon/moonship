@@ -149,6 +149,9 @@ pub enum Event {
     Focus(bool),
     /// Paste was chosen: the text on the pasteboard.
     Paste(String),
+    /// Files or text were dropped on the view, at a pixel of it: each file
+    /// by its path, each piece of text as it is, in the order dragged.
+    Drop { items: Vec<Dropped>, x: f64, y: f64 },
     /// Copy was chosen.
     Copy,
     /// The view's appearance changed: its window's, the application's or
@@ -157,6 +160,13 @@ pub enum Event {
     /// One of the application's commands was chosen, from a menu or by its
     /// key.
     Command(isize),
+}
+
+/// What was dropped on the view: a file, by its path, or text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dropped {
+    File(String),
+    Text(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,6 +302,15 @@ methods! {
     fn general_pasteboard() -> Id = Class c"NSPasteboard" c"generalPasteboard";
     fn pasteboard_with_name(name: Id) -> Id = Class c"NSPasteboard" c"pasteboardWithName:";
     fn string_for_type(kind: Id) -> Id = Instance c"NSPasteboard" c"stringForType:";
+    fn register_for_dragged_types(types: Id) = Instance c"NSView" c"registerForDraggedTypes:";
+    fn dragging_pasteboard() -> Id = Protocol c"NSDraggingInfo" c"draggingPasteboard";
+    fn dragging_location() -> CGPoint = Protocol c"NSDraggingInfo" c"draggingLocation";
+    fn pasteboard_items() -> Id = Instance c"NSPasteboard" c"pasteboardItems";
+    fn array_count() -> usize = Instance c"NSArray" c"count";
+    fn array_object_at(index: usize) -> Id = Instance c"NSArray" c"objectAtIndex:";
+    fn item_string_for_type(kind: Id) -> Id = Instance c"NSPasteboardItem" c"stringForType:";
+    fn url_path() -> Id = Instance c"NSURL" c"path";
+    fn is_file_url() -> bool = Instance c"NSURL" c"isFileURL";
     fn clear_contents() -> isize = Instance c"NSPasteboard" c"clearContents";
     fn set_string_for_type(string: Id, kind: Id) -> bool = Instance c"NSPasteboard" c"setString:forType:";
     fn release_globally() = Instance c"NSPasteboard" c"releaseGlobally";
@@ -566,6 +585,11 @@ impl Window {
                 set_window_delegate(window.id(), view.id());
                 make_first_responder(window.id(), view.id());
                 set_accepts_mouse_moved_events(window.id(), true);
+                // Files and text may be dropped on it, as on any terminal.
+                let array = objc::class(c"NSArray").ok_or("no NSArray")?;
+                let mut types = [cf::string(FILE_URL)?, cf::string(PLAIN_TEXT)?];
+                let mut ids = types.iter_mut().map(|t| t.as_id()).collect::<Vec<_>>();
+                register_for_dragged_types(view.id(), array_with_objects(array, ids.as_mut_ptr(), ids.len()));
                 let link = Retained::retain(display_link(view.id(), view.id(), objc::sel(c"step:"))).ok_or("no display link")?;
                 let run_loop = main_run_loop(objc::class(c"NSRunLoop").ok_or("no NSRunLoop")?);
                 add_to_run_loop(link.id(), run_loop, loaded().cf.kCFRunLoopCommonModes.cast_mut().cast());
@@ -893,6 +917,12 @@ impl View {
         // SAFETY: a live view, which implements the method.
         unsafe { paste_message(self.0, std::ptr::null_mut()) };
         Ok(())
+    }
+
+    /// Drops files or text on the view at a pixel of it, as a drag would:
+    /// for tests.
+    pub fn pretend_drop(self, items: Vec<Dropped>, x: f64, y: f64) {
+        deliver(self.0, Event::Drop { items, x, y });
     }
 
     /// Chooses Copy, as the menu would: for tests.
@@ -1243,6 +1273,8 @@ callbacks! {
     fn mouse_moved(event: Id) = Instance c"NSResponder" c"mouseMoved:";
     fn scroll_wheel(event: Id) = Instance c"NSResponder" c"scrollWheel:";
     fn paste(sender: Id) = Instance c"NSTextView" c"paste:";
+    fn dragging_entered(sender: Id) -> usize = Protocol c"NSDraggingDestination" c"draggingEntered:";
+    fn perform_drag_operation(sender: Id) -> bool = Protocol c"NSDraggingDestination" c"performDragOperation:";
     fn copy(sender: Id) = Instance c"NSTextView" c"copy:";
     fn view_did_change_effective_appearance() = Instance c"NSView" c"viewDidChangeEffectiveAppearance";
 }
@@ -1561,6 +1593,54 @@ extern "C" fn paste(this: Id, _: Sel, _: Id) {
 
 extern "C" fn copy(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Copy);
+}
+
+/// The pasteboard type of a file's URL, as AppKit names it.
+const FILE_URL: &str = "public.file-url";
+
+/// `NSDragOperationCopy`: what is dropped is copied, the pointer says.
+const DRAG_COPY: usize = 1;
+
+extern "C" fn dragging_entered(_: Id, _: Sel, _: Id) -> usize {
+    DRAG_COPY
+}
+
+/// Takes what is dropped: each item a file, by its path, or text.
+extern "C" fn perform_drag_operation(this: Id, _: Sel, sender: Id) -> bool {
+    let scale = state_of(this).size.get().2;
+    let dropped = objc::autoreleasepool(|| -> Option<(Vec<Dropped>, CGPoint)> {
+        let (file_url, text) = (cf::string(FILE_URL).ok()?, cf::string(PLAIN_TEXT).ok()?);
+        let url_class = objc::class(c"NSURL")?;
+        // SAFETY: a live dragging session's pasteboard and its items, and
+        // the strings and URLs they give, autoreleased, are read within the
+        // pool; the view is live.
+        unsafe {
+            let items = pasteboard_items(dragging_pasteboard(sender));
+            if items.is_null() {
+                return None;
+            }
+            let mut dropped = Vec::new();
+            for i in 0..array_count(items) {
+                let item = array_object_at(items, i);
+                let url = item_string_for_type(item, file_url.as_id());
+                let url = if url.is_null() { url } else { url_with_string(url_class, url) };
+                if !url.is_null() && is_file_url(url) && !url_path(url).is_null() {
+                    dropped.push(Dropped::File(string_of(url_path(url))));
+                } else if let Some(string) = Some(item_string_for_type(item, text.as_id())).filter(|s| !s.is_null()) {
+                    dropped.push(Dropped::Text(string_of(string)));
+                }
+            }
+            let point = convert_point_from_view(this, dragging_location(sender), std::ptr::null_mut());
+            Some((dropped, point))
+        }
+    });
+    match dropped {
+        Some((items, point)) if !items.is_empty() => {
+            deliver(this, Event::Drop { items, x: point.x * scale, y: point.y * scale });
+            true
+        }
+        _ => false,
+    }
 }
 
 /// The pasteboard's type for plain text, `NSPasteboardTypeString`.

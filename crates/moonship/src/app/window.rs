@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use macos::appkit::{self, App, Event, Handler, KeyKind, MouseKind, Pointer, Policy, View, Waker, Window, modifiers};
+use macos::appkit::{self, App, Dropped, Event, Handler, KeyKind, MouseKind, Pointer, Policy, View, Waker, Window, modifiers};
 use macos::metal::Target;
 
 use super::alerts::{self, Alert, Alerts};
@@ -303,6 +303,21 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
             None => {}
         }
     }
+}
+
+/// A path as a shell reads it, one word, as Ghostty writes a file dropped
+/// on it (`Ghostty.Shell.escape`): a backslash before each character a
+/// shell would take otherwise.
+fn shell_escaped(path: &str) -> String {
+    const SPECIAL: &str = "\\ ()[]{}<>\"'`!#$&;|*?\t";
+    let mut escaped = String::with_capacity(path.len());
+    for c in path.chars() {
+        if SPECIAL.contains(c) {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
 }
 
 /// Whether a request makes an earlier one needless: a Terminal's size, the
@@ -769,6 +784,28 @@ impl Viewer {
                 self.key = focused;
                 if self.tell_focus() {
                     view.request_frame();
+                }
+            }
+            // Nothing dropped goes past the settings screen or a card either.
+            Event::Drop { .. } if self.screen.is_some() || self.closing.is_some() || self.hooking.is_some() => {}
+            // What is dropped is pasted into the Pane it was dropped on, as
+            // Ghostty pastes it: a file by its path, escaped for a shell.
+            Event::Drop { items, x, y } => {
+                let target = match self.target(x, y) {
+                    Some(Pressed::Pane(i)) => i,
+                    _ => self.focused,
+                };
+                let text: Vec<String> = items
+                    .into_iter()
+                    .map(|item| match item {
+                        Dropped::File(path) => shell_escaped(&path),
+                        Dropped::Text(text) => text,
+                    })
+                    .collect();
+                if let Some(pane) = self.panes.get_mut(target) {
+                    let bytes = lock(&pane.live).screen.modes().paste(&text.join(" "));
+                    pane.leave_history(view);
+                    pane.send(bytes);
                 }
             }
             Event::Paste(text) => {
@@ -1541,6 +1578,20 @@ impl Viewer {
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
+            // What a drag drops at a pixel: items after a tab each, `file:`
+            // and a path or `text:` and text.
+            ["drop", ..] => match line.split('\t').next().unwrap_or_default().split(' ').skip(1).map(str::parse).collect::<Vec<Result<f64, _>>>()[..] {
+                [Ok(x), Ok(y)] => {
+                    let items = line.split('\t').skip(1).filter_map(|item| match item.split_once(':') {
+                        Some(("file", path)) => Some(Dropped::File(path.to_owned())),
+                        Some(("text", text)) => Some(Dropped::Text(text.to_owned())),
+                        _ => None,
+                    });
+                    view.pretend_drop(items.collect(), x, y);
+                    reply(Ok(()));
+                }
+                _ => reply(Err(format!("not a place: {line}"))),
+            },
             ["focus", how @ ("in" | "out")] => {
                 view.focus(*how == "in");
                 reply(Ok(()));
