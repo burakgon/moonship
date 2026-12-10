@@ -2455,6 +2455,116 @@ fn the_screen_is_the_same_however_its_output_is_split() {
     }
 }
 
+/// Writes lines as `cat` of a file prints them, printable ASCII ending in
+/// CR LF (some as wide as the screen, some wider, some empty, some ending
+/// in spaces), and now and then anything else: what changes where text
+/// goes or how (margins ending above the bottom row with the cursor on it,
+/// the alternate screen, insert mode, no autowrap, DEC's graphics, a pen,
+/// a link, the cursor saved and put back, a character repeated), or any
+/// token at all.
+fn flood(random: &mut Random, cols: u16, rows: u16, out: &mut Vec<u8>) {
+    for _ in 0..random.below(40) {
+        match random.below(14) {
+            0 => token(random, out),
+            1 => text_or_token(random, out),
+            2 | 3 => {
+                let states = [
+                    format!("\x1b[1;{}r\x1b[{rows};1H", 1 + random.below(usize::from(rows))),
+                    format!("\x1b[r\x1b[{rows};1H"),
+                    "\x1b[?1049h".into(),
+                    "\x1b[?1049l".into(),
+                    "\x1b[?47h".into(),
+                    "\x1b[?47l".into(),
+                    "\x1b[4h".into(),
+                    "\x1b[4l".into(),
+                    "\x1b[?7l".into(),
+                    "\x1b[?7h".into(),
+                    "\x1b(0".into(),
+                    "\x1b(B".into(),
+                    "\x0e".into(),
+                    "\x0f".into(),
+                    "\x1b[41m".into(),
+                    "\x1b[0m".into(),
+                    "\x1b]8;;https://example.com\x1b\\".into(),
+                    "\x1b]8;;\x1b\\".into(),
+                    "\x1b7".into(),
+                    "\x1b8".into(),
+                    "\x1b[2b".into(),
+                    " \x1b[?7l\r".into(),
+                ];
+                out.extend_from_slice(states[random.below(states.len())].as_bytes());
+            }
+            _ => {
+                let cols = usize::from(cols);
+                let width = match random.below(4) {
+                    0 => cols,
+                    1 => cols + 1 + random.below(3),
+                    2 => 0,
+                    _ => random.below(cols + 1),
+                };
+                for _ in 0..width {
+                    out.push(b' ' + random.below(95) as u8);
+                }
+                if random.below(4) == 0 {
+                    out.extend_from_slice(b"  ");
+                }
+                out.extend_from_slice(b"\r\n");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_flood_of_lines_leaves_the_screen_and_history_as_lines_printed_one_by_one_do() {
+    let (seed, cases) = search(7505, 20_000);
+    let mut random = Random(seed);
+    for case in 0..cases {
+        let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(5) as u16);
+        // No history, as the App's screens; two rows; or as many as come.
+        let kept = random.below(3);
+        let mut bytes = Vec::new();
+        flood(&mut random, cols, rows, &mut bytes);
+        let made = || {
+            let mut s = Screen::new(cols, rows);
+            match kept {
+                0 => s.set_history_lines(0),
+                1 => s.set_history_lines(2),
+                _ => {}
+            }
+            s
+        };
+        let mut whole = made();
+        whole.feed(&bytes);
+        let mut bytewise = made();
+        for &byte in &bytes {
+            bytewise.feed(&[byte]);
+        }
+        let said = || format!("case {case}, {cols}x{rows}, history {kept}: {:?}", String::from_utf8_lossy(&bytes));
+        assert_eq!(bytewise.snapshot(), whole.snapshot(), "{}", said());
+        assert_eq!(bytewise.history(), whole.history(), "{}", said());
+        let counts = |s: &Screen| (s.scrolled(), s.history_total(), s.history_start(), s.history_len());
+        assert_eq!(counts(&bytewise), counts(&whole), "{}", said());
+        assert_eq!(bytewise.take_events(), whole.take_events(), "{}", said());
+    }
+}
+
+#[test]
+fn lines_printed_many_at_a_time_forget_the_character_before_them_as_one_at_a_time_do() {
+    // One column without autowrap: the cursor stays on the space it
+    // printed, and a delete keeps it the character a mark taking no column
+    // would join; a line's carriage return ends that, however many lines
+    // come at once.
+    let bytes = "\r\n\x1b[?7l \x7fa\r\nb\r\n\u{301}".as_bytes();
+    let mut whole = Screen::new(1, 2);
+    whole.feed(bytes);
+    let mut bytewise = Screen::new(1, 2);
+    for &byte in bytes {
+        bytewise.feed(&[byte]);
+    }
+    assert_eq!(whole.snapshot(), bytewise.snapshot());
+    assert_eq!(whole.rows(), ["b", ""]);
+}
+
 #[test]
 fn text_that_is_not_utf_8_goes_through_as_fast_as_any() {
     // A binary file printed to the terminal: bytes no UTF-8 sequence

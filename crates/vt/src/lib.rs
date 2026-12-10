@@ -31,6 +31,33 @@ const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7e;
 /// byte.
 const PRINTABLE_TEXT: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 
+/// How many bytes at the start of `bytes` are printable ASCII: sixteen at a
+/// time while all are, as most of a program's output is.
+fn printable_run(bytes: &[u8]) -> usize {
+    let mut run = 0;
+    for chunk in bytes.as_chunks::<16>().0 {
+        if chunk.iter().fold(0, |outside, &byte| outside | u8::from(byte.wrapping_sub(b' ') > b'~' - b' ')) != 0 {
+            break;
+        }
+        run += 16;
+    }
+    run + bytes[run..].iter().position(|byte| !PRINTABLE.contains(byte)).unwrap_or(bytes.len() - run)
+}
+
+/// The lines at the start of `bytes` that are printable ASCII no wider than
+/// `cols`, each ending in CR LF: without their ends.
+fn plain_lines(bytes: &[u8], cols: usize) -> impl Iterator<Item = &[u8]> {
+    let mut rest = bytes;
+    std::iter::from_fn(move || {
+        let (line, after) = rest.split_at(printable_run(rest));
+        let ended = line.len() <= cols && after.starts_with(b"\r\n");
+        ended.then(|| {
+            rest = &after[2..];
+            line
+        })
+    })
+}
+
 /// The most rows a Screen keeps above its top. Bounded, so that memory and
 /// every snapshot stay bounded however long a program runs.
 pub const HISTORY_LINES: usize = 10_000;
@@ -194,7 +221,13 @@ impl Screen {
                 // Printable ASCII, most of what programs write, is printed a
                 // run at a time.
                 if PRINTABLE.contains(&byte) {
-                    let run = rest.iter().position(|b| !PRINTABLE.contains(b)).unwrap_or(rest.len());
+                    // Lines of plain text at the foot of the screen, as
+                    // `cat` of a file prints them, many at a time.
+                    if let Some(taken) = self.grid.flood(rest) {
+                        rest = &rest[taken..];
+                        continue;
+                    }
+                    let run = printable_run(rest);
                     self.grid.print_ascii(&rest[..run]);
                     rest = &rest[run..];
                     continue;
@@ -2122,6 +2155,18 @@ impl Grid {
         cols as u16
     }
 
+    /// A row printed from `text`, printable ASCII in the default pen, leaves
+    /// the top of the main screen for the history: kept as its bytes but
+    /// for the spaces at its end, as encoding its cells gives.
+    fn enter_history_text(&mut self, text: &[u8]) {
+        self.history_total += 1;
+        if self.history_lines == 0 {
+            return;
+        }
+        let end = text.iter().rposition(|&byte| byte != b' ').map_or(0, |last| last + 1);
+        self.history.add(&text[..end], end as u16, false, self.history_lines, self.history_bytes);
+    }
+
     /// A row leaves the top of the main screen for the history: counted,
     /// and kept unless no row is.
     fn enter_history(&mut self, row: &[Cell]) {
@@ -2637,6 +2682,52 @@ impl Grid {
         } else if self.row + 1 < self.cells.len() {
             self.row += 1;
         }
+    }
+
+    /// Prints lines of printable ASCII no wider than the screen, each ending
+    /// in CR LF, as `cat` of a file does: when the cursor starts them at
+    /// the start of the bottom row of the main screen, blank, in the
+    /// default pen and without DEC's graphics, the whole screen scrolling.
+    /// (Neither insert mode nor autowrap changes what such lines leave on a
+    /// blank row.) The rows they push off the top go into the history, and
+    /// the lines that would only pass through the screen go there as their
+    /// bytes, never made into cells; the screen is left as printing each
+    /// would leave it. Returns how many bytes it took, if any.
+    fn flood(&mut self, bytes: &[u8]) -> Option<usize> {
+        let (rows, cols) = (self.cells.len(), self.cols());
+        let plain = self.row == rows - 1 && self.col == 0 && self.top == 0 && self.bottom == rows - 1;
+        if !plain || self.pen != Style::DEFAULT || self.charsets.graphics() || self.underneath.is_some() {
+            return None;
+        }
+        let (count, taken) = plain_lines(bytes, cols).fold((0, 0), |(count, taken), line| (count + 1, taken + line.len() + 2));
+        if count == 0 || self.cells[rows - 1].iter().any(|cell| *cell != Cell::BLANK) {
+            return None;
+        }
+        // The rows that leave are the first `count` of the screen's rows
+        // above the cursor's and the lines after them: the screen's own,
+        // then lines that never show.
+        let shown = count.min(rows - 1);
+        for row in 0..shown {
+            let cells = std::mem::take(&mut self.cells[row]);
+            self.enter_history(&cells);
+            self.cells[row] = cells;
+        }
+        let mut lines = plain_lines(bytes, cols);
+        for line in lines.by_ref().take(count - shown) {
+            self.enter_history_text(line);
+        }
+        // The rest stay above the cursor's row, which is left blank.
+        self.cells.rotate_left(shown);
+        for (row, line) in self.cells[rows - 1 - shown..].iter_mut().zip(lines.map(Some).chain([None])) {
+            row.clear();
+            row.extend(line.unwrap_or_default().iter().map(|&byte| Cell::ascii(byte, Style::DEFAULT)));
+            row.resize(cols, Cell::BLANK);
+        }
+        self.scrolled += count as u64;
+        self.images.scrolls += count as i64;
+        // As each line's carriage return left it.
+        self.last = None;
+        Some(taken)
     }
 
     /// Up one row, scrolling the region down when at its top.
