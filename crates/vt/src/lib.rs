@@ -10,7 +10,7 @@ mod status;
 mod unicode;
 mod unicode_data;
 
-pub use cell::{Attrs, Cell, Color, Style, Underline};
+pub use cell::{Attrs, Cell, Color, Link, Style, Underline};
 pub use input::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
 pub use paint::Painter;
 pub use parser::STRING_MAX;
@@ -48,6 +48,15 @@ pub const CLUSTER_MAX: usize = 32;
 /// How many clusters a screen names before it renumbers them, forgetting
 /// those no cell shows; it does again each time their number doubles.
 const CLUSTERS_MIN: usize = 4096;
+
+/// How many links a screen numbers before it numbers anew those its cells
+/// and pens still hold.
+const LINKS_MIN: usize = 256;
+
+/// The longest link kept, in bytes: far longer than any URL a browser
+/// takes (some 2,000 bytes), short enough that a runaway program cannot
+/// make a screen's memory grow by them.
+pub const LINK_MAX: usize = 8192;
 
 /// The largest screen: more than the widest and tallest display shows at
 /// its smallest font, so that memory and snapshots stay bounded.
@@ -111,6 +120,7 @@ impl Screen {
                 scrolled: 0,
                 history_total: 0,
                 clusters: Clusters::default(),
+                links: Links::default(),
             },
         }
     }
@@ -219,7 +229,16 @@ impl Screen {
     /// stays the same, two of its cells are equal exactly when they show
     /// the same.
     pub fn compactions(&self) -> u64 {
-        self.grid.clusters.renumbered
+        self.grid.clusters.renumbered + self.grid.links.renumbered
+    }
+
+    /// The hyperlink a cell of this screen leads to, if any.
+    pub fn link(&self, cell: &Cell) -> Option<&str> {
+        self.grid.links.uri(cell.style.link)
+    }
+
+    pub(crate) fn links(&self) -> &Links {
+        &self.grid.links
     }
 
     fn row_text(&self, row: &[Cell]) -> String {
@@ -288,12 +307,14 @@ impl Screen {
     }
 
     /// What each cell shows of a row that has scrolled off the top, the
-    /// oldest first: its text, style and width.
-    pub fn history_line(&self, i: usize) -> Vec<(String, Style, usize)> {
+    /// oldest first: its text, its style but for its link, its width and
+    /// its link.
+    pub fn history_line(&self, i: usize) -> Vec<(String, Style, usize, Option<String>)> {
         let mut decoder = Screen::decoder(self.grid.cols());
         let (a, b) = self.grid.history.row(i);
         let cells = decoder.decode(a, b).to_vec();
-        cells.iter().map(|cell| (decoder.text(cell).to_owned(), cell.style, cell.width())).collect()
+        let shown = |cell: &Cell| (decoder.text(cell).to_owned(), cell.style.unlinked(), cell.width(), decoder.link(cell).map(str::to_owned));
+        cells.iter().map(shown).collect()
     }
 
     /// Whether row `i` of the history, the oldest first, goes on in the
@@ -396,9 +417,7 @@ impl Screen {
                 None => drop(g.history.write(&mut out, i)),
             }
         }
-        if style != Style::DEFAULT {
-            out.extend_from_slice(b"\x1b[0m");
-        }
+        write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
         out
     }
 
@@ -490,8 +509,7 @@ impl Screen {
                 // A row scrolled in takes the pen's background: the rebuilt
                 // screen must scroll in plain rows, as the original did.
                 if style.bg != Color::Default {
-                    style = Style::DEFAULT;
-                    out.extend_from_slice(b"\x1b[0m");
+                    write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
                 }
                 // A row the one before goes on in is reached by wrapping, its
                 // first cluster joining nothing before it.
@@ -504,10 +522,7 @@ impl Screen {
             };
             if goes_on {
                 let blank = out.len() == at;
-                if style != Style::DEFAULT {
-                    style = Style::DEFAULT;
-                    out.extend_from_slice(b"\x1b[0m");
-                }
+                write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
                 // A blank row still wraps there; and a row scrolled in by
                 // wrapping took the pen of the cluster that wrapped, which
                 // the rest of it never had.
@@ -537,10 +552,7 @@ impl Screen {
             // the alternate screen's rows, each placed: nothing may scroll.
             if let Some(saved) = main.saved {
                 g.write_place(&mut out, &mut style, &mut origin, saved.origin, saved.row, saved.col);
-                if style != saved.pen {
-                    write_sgr(&mut out, &saved.pen);
-                    style = saved.pen;
-                }
+                write_pen(&mut out, &g.links, &mut style, saved.pen);
                 out.extend_from_slice(b"\x1b7");
             }
             for flags in &main.keyboard {
@@ -560,16 +572,11 @@ impl Screen {
         }
         if let Some(saved) = g.saved {
             g.write_place(&mut out, &mut style, &mut origin, saved.origin, saved.row, saved.col);
-            if style != saved.pen {
-                write_sgr(&mut out, &saved.pen);
-                style = saved.pen;
-            }
+            write_pen(&mut out, &g.links, &mut style, saved.pen);
             out.extend_from_slice(b"\x1b7");
         }
         g.write_place(&mut out, &mut style, &mut origin, g.modes.origin, g.row, g.col);
-        if style != g.pen {
-            write_sgr(&mut out, &g.pen);
-        }
+        write_pen(&mut out, &g.links, &mut style, g.pen);
         // Last, so that none of them changed how the rows were written.
         g.write_modes(&mut out);
         // REP repeats the cluster just printed, and the next code point may
@@ -663,12 +670,14 @@ impl History {
         let mut text = Vec::new();
         while let Some(byte) = bytes.next() {
             match byte {
-                // SGR, or an escape sequence that does nothing: ESC \.
-                0x1b => {
-                    if bytes.next() == Some(b'[') {
-                        bytes.by_ref().find(|b| (0x40..=0x7e).contains(b));
-                    }
-                }
+                // SGR, a link, or an escape sequence that does nothing:
+                // ESC \.
+                0x1b => match bytes.next() {
+                    Some(b'[') => drop(bytes.by_ref().find(|b| (0x40..=0x7e).contains(b))),
+                    // Up to ST: a link's URI has no ESC in it.
+                    Some(b']') => drop(bytes.by_ref().find(|&b| b == 0x1b).and_then(|_| bytes.next())),
+                    _ => {}
+                },
                 _ => text.push(byte),
             }
         }
@@ -758,15 +767,26 @@ enum Rows {
 
 /// Prints one cell, first changing the pen if the cell needs another
 /// style; the second half of a wide character was printed with the first.
-pub(crate) fn write_cell(out: &mut Vec<u8>, text: &str, cell: &Cell, style: &mut Style) {
+pub(crate) fn write_cell(out: &mut Vec<u8>, links: &Links, text: &str, cell: &Cell, style: &mut Style) {
     if cell.width() == 0 {
         return;
     }
-    if cell.style != *style {
-        write_sgr(out, &cell.style);
-        *style = cell.style;
-    }
+    write_pen(out, links, style, cell.style);
     out.extend_from_slice(text.as_bytes());
+}
+
+/// Changes the pen written from `from` to `to`: its link by OSC 8, the
+/// rest by SGR.
+pub(crate) fn write_pen(out: &mut Vec<u8>, links: &Links, from: &mut Style, to: Style) {
+    if from.link != to.link {
+        out.extend_from_slice(b"\x1b]8;;");
+        out.extend_from_slice(links.uri(to.link).unwrap_or_default().as_bytes());
+        out.extend_from_slice(b"\x1b\\");
+    }
+    if from.unlinked() != to.unlinked() {
+        write_sgr(out, &to);
+    }
+    *from = to;
 }
 
 /// Leaves a row going on in the next as it did before its cells changed:
@@ -888,6 +908,8 @@ struct Grid {
     records_version: u64,
     /// The text of clusters too long for their cells.
     clusters: Clusters,
+    /// The hyperlinks cells and pens hold.
+    links: Links,
     /// The most lines the history keeps, each the rows autowrap made of it.
     history_lines: usize,
     /// The most bytes it keeps them in.
@@ -912,6 +934,23 @@ struct Clusters {
     kept: usize,
     /// How many times they were renumbered.
     renumbered: u64,
+}
+
+/// The hyperlinks of a screen's cells and pens, numbered as clusters are.
+#[derive(Debug, Default)]
+pub(crate) struct Links {
+    uris: Vec<Box<str>>,
+    index: HashMap<Box<str>, usize>,
+    /// How many links were kept when they were last renumbered.
+    kept: usize,
+    /// How many times they were renumbered.
+    renumbered: u64,
+}
+
+impl Links {
+    pub(crate) fn uri(&self, link: Link) -> Option<&str> {
+        link.index().and_then(|i| self.uris.get(i)).map(|uri| &**uri)
+    }
 }
 
 /// What the main screen keeps of its own while the alternate one is shown;
@@ -1071,7 +1110,7 @@ impl Grid {
         };
         out.extend_from_slice(format!("\x1b[{};{}H", row.saturating_sub(first) + 1, at + 1).as_bytes());
         if col == cols {
-            write_cell(out, self.text(&line[at]), &line[at], style);
+            write_cell(out, &self.links, self.text(&line[at]), &line[at], style);
         }
     }
 
@@ -1259,6 +1298,65 @@ impl Grid {
         Cell::indexed(index, style, width)
     }
 
+    /// OSC 8: the pen leads to a link, `params;URI`, from now on; to none if
+    /// the URI is empty, or no URI: printable ASCII, at most `LINK_MAX`
+    /// bytes. A link is its URI: the params, an id, are not kept.
+    fn set_link(&mut self, text: &[u8]) {
+        let uri = text.splitn(2, |&b| b == b';').nth(1).unwrap_or_default();
+        let fits = !uri.is_empty() && uri.len() <= LINK_MAX && uri.iter().all(|b| (0x21..0x7f).contains(b));
+        self.pen.link = match std::str::from_utf8(uri) {
+            Ok(uri) if fits => self.intern_link(uri),
+            _ => Link::NONE,
+        };
+    }
+
+    fn intern_link(&mut self, uri: &str) -> Link {
+        if let Some(&index) = self.links.index.get(uri) {
+            return Link::of(index);
+        }
+        if self.links.uris.len() >= LINKS_MIN.max(2 * self.links.kept) {
+            self.renumber_links();
+        }
+        // As many as a number holds; with more, a link is none.
+        let index = self.links.uris.len();
+        if index >= usize::from(u16::MAX) - 1 {
+            return Link::NONE;
+        }
+        self.links.uris.push(uri.into());
+        self.links.index.insert(uri.into(), index);
+        Link::of(index)
+    }
+
+    /// Forgets the links no cell or pen holds any more, numbering the rest
+    /// anew: on the screen, under the alternate screen, and in every pen.
+    fn renumber_links(&mut self) {
+        let old = std::mem::take(&mut self.links);
+        let mut new = Links { renumbered: old.renumbered + 1, ..Links::default() };
+        let mut map = vec![Link::NONE; old.uris.len()];
+        let mut keep = |link: &mut Link| {
+            if let Some(index) = link.index() {
+                if map[index] == Link::NONE {
+                    map[index] = Link::of(new.uris.len());
+                    new.index.insert(old.uris[index].clone(), new.uris.len());
+                    new.uris.push(old.uris[index].clone());
+                }
+                *link = map[index];
+            }
+        };
+        for row in self.cells.iter_mut().chain(self.underneath.iter_mut().flat_map(|main| main.cells.iter_mut())) {
+            row.iter_mut().for_each(|cell| keep(&mut cell.style.link));
+        }
+        keep(&mut self.pen.link);
+        if let Some(saved) = &mut self.saved {
+            keep(&mut saved.pen.link);
+        }
+        if let Some(saved) = self.underneath.as_deref_mut().and_then(|main| main.saved.as_mut()) {
+            keep(&mut saved.pen.link);
+        }
+        new.kept = new.uris.len();
+        self.links = new;
+    }
+
     /// Forgets the clusters no cell shows any more, numbering the rest
     /// anew in every row: on the screen, under the alternate screen and in
     /// history.
@@ -1320,7 +1418,7 @@ impl Grid {
             {
                 out.extend_from_slice(b"\x1b\\");
             }
-            write_cell(out, text, cell, style);
+            write_cell(out, &self.links, text, cell, style);
             before = Some(text);
         }
         end
@@ -1331,9 +1429,7 @@ impl Grid {
     fn encode(&self, row: &[Cell], out: &mut Vec<u8>) -> u16 {
         let mut style = Style::DEFAULT;
         let cols = self.write_row(out, row, &mut style);
-        if style != Style::DEFAULT {
-            out.extend_from_slice(b"\x1b[0m");
-        }
+        write_pen(out, &self.links, &mut style, Style::DEFAULT);
         cols as u16
     }
 
@@ -1361,10 +1457,15 @@ impl Grid {
             self.history_total -= 1;
             let decoder = decoder.get_or_insert_with(|| Box::new(Screen::decoder(self.cols())));
             let mut row = decoder.decode(&bytes, &[]).to_vec();
-            // A cluster too long for its cell takes its number here once the
-            // row is in place, where renumbering finds it.
-            let mut long = Vec::new();
+            // A cluster too long for its cell, and a link, take their
+            // numbers here once the row is in place, where renumbering finds
+            // them.
+            let (mut long, mut linked) = (Vec::new(), Vec::new());
             for (col, cell) in row.iter_mut().enumerate() {
+                if let Some(uri) = decoder.link(cell) {
+                    linked.push((col, uri.to_owned()));
+                    cell.style.link = Link::NONE;
+                }
                 if cell.index().is_some() {
                     long.push((col, decoder.text(cell).to_owned(), cell.style, cell.width()));
                     *cell = Cell::BLANK;
@@ -1374,6 +1475,10 @@ impl Grid {
             for (col, text, style, width) in long {
                 let cell = self.store(&text, style, width);
                 self.rows_of(which)[0][col] = cell;
+            }
+            for (col, uri) in linked {
+                let link = self.intern_link(&uri);
+                self.rows_of(which)[0][col].style.link = link;
             }
             // Its bytes have no way to say it goes on in the next row.
             if let (true, Some(last)) = (wrapped, self.rows_of(which)[0].last_mut()) {
@@ -1989,6 +2094,7 @@ impl Actions for Grid {
             b"133" if text.first() == Some(&b'A') && matches!(text.get(1), None | Some(b';')) => {
                 self.drop_unfinished_records();
             }
+            b"8" => self.set_link(text),
             b"9" if !conemu(text) => self.notify(text),
             b"777" => {
                 if let Some((b"notify", rest)) = split_at_first(text, b';')
@@ -2275,8 +2381,10 @@ impl Grid {
     /// Select Graphic Rendition: sets the pen.
     fn sgr(&mut self, seq: &Csi) {
         let n = seq.len();
+        // SGR resets all but the link, which OSC 8 sets.
+        let reset = Style { link: self.pen.link, ..Style::DEFAULT };
         if n == 0 {
-            self.pen = Style::DEFAULT;
+            self.pen = reset;
         }
         let pen = &mut self.pen;
         let mut i = 0;
@@ -2288,7 +2396,7 @@ impl Grid {
             }
             let subs = next - i - 1;
             match seq.get(i) {
-                0 => *pen = Style::DEFAULT,
+                0 => *pen = reset,
                 1 => pen.attrs.set(Attrs::BOLD, true),
                 2 => pen.attrs.set(Attrs::DIM, true),
                 3 => pen.attrs.set(Attrs::ITALIC, true),

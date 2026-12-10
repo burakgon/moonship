@@ -3,7 +3,7 @@
 //! terminal encodes keys, pastes and the mouse follow the program's.
 
 use crate::unicode::joins;
-use crate::{write_cell, write_sgr, Cell, CursorShape, Modes, MouseFormat, MouseTracking, Screen, Style};
+use crate::{write_cell, write_pen, Cell, CursorShape, Modes, MouseFormat, MouseTracking, Screen, Style};
 
 /// Remembers what the other terminal shows, so that each frame writes only
 /// what changed.
@@ -58,23 +58,18 @@ impl Painter {
                     if place || (!before.is_empty() && joins(before, first)) {
                         out.extend_from_slice(format!("\x1b[{}G", col + 1).as_bytes());
                     }
-                    write_cell(&mut out, text, cell, &mut style);
+                    write_cell(&mut out, screen.links(), text, cell, &mut style);
                     place = cell.width() == 2 || text.chars().nth(1).is_some();
                     before = text;
                 }
                 if end < row.len() {
-                    if style != Style::DEFAULT {
-                        write_sgr(&mut out, &Style::DEFAULT);
-                        style = Style::DEFAULT;
-                    }
+                    write_pen(&mut out, screen.links(), &mut style, Style::DEFAULT);
                     out.extend_from_slice(b"\x1b[K");
                 }
             }
             new_rows.push(row.to_vec());
         }
-        if style != Style::DEFAULT {
-            out.extend_from_slice(b"\x1b[0m");
-        }
+        write_pen(&mut out, screen.links(), &mut style, Style::DEFAULT);
         write_mode_changes(&mut out, old_modes.as_ref(), &modes);
         match old_modes {
             // Pushed, so that letting go pops back to the other terminal's.

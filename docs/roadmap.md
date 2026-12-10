@@ -70,6 +70,9 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **Hyperlinks in the engine** (2026-12-10): OSC 8 links kept with the
+  text they mark, through snapshots, the history, reflow and `attach`. The
+  App is yet to open them.
 - **Reflow** (2026-12-10): a narrower or wider screen lays its lines out
   anew, the history's too, the cursor keeping its place in its line; the
   history keeps 10,000 lines rather than rows, so that a narrower screen

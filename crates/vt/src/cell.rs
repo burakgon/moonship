@@ -113,7 +113,8 @@ impl Cell {
     }
 }
 
-/// How text is drawn: the pen a program sets with SGR.
+/// How text is drawn: the pen a program sets with SGR, and the hyperlink
+/// it sets with OSC 8.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Style {
     pub fg: Color,
@@ -121,6 +122,7 @@ pub struct Style {
     pub underline_color: Color,
     pub underline: Underline,
     pub attrs: Attrs,
+    pub link: Link,
 }
 
 impl Style {
@@ -130,7 +132,30 @@ impl Style {
         underline_color: Color::Default,
         underline: Underline::None,
         attrs: Attrs::NONE,
+        link: Link::NONE,
     };
+
+    /// The style but for its link: what SGR sets.
+    pub fn unlinked(self) -> Self {
+        Self { link: Link::NONE, ..self }
+    }
+}
+
+/// A hyperlink, by its number among its screen's links (see
+/// `Screen::link`); a screen's numbers mean nothing to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct Link(u16);
+
+impl Link {
+    pub const NONE: Self = Self(0);
+
+    pub(crate) fn of(index: usize) -> Self {
+        Self(index as u16 + 1)
+    }
+
+    pub(crate) fn index(self) -> Option<usize> {
+        self.0.checked_sub(1).map(usize::from)
+    }
 }
 
 /// A color as the program named it; the theme decides what the default

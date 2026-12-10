@@ -82,6 +82,22 @@ say the word and it changes.
   back, which with today's limits only keeps a few clusters a moment
   longer; the blank stays, so that no row ever holds the numbers of
   another screen's clusters.
+- **A hyperlink (OSC 8) is its URI**, printable ASCII of at most 8 KiB:
+  anything else is no link, and the id a program may give is not kept, as
+  a link is told by where it leads. It is part of the pen, so the text
+  printed while it is set leads there, and the blanks erasing leaves do
+  not; SGR, which resets the rest of the pen, leaves it, as in every
+  terminal that reads OSC 8. A screen numbers its links as it does its
+  long clusters, anew once they are many, keeping those its cells and
+  pens hold; a snapshot, the history's bytes and `moonship attach` write
+  them as OSC 8. Proven by tests of links set, ended, erased, too long and
+  numbered anew while the pen, a saved pen and the cells hold them, by
+  the randomized tests, which print links too and now compare them, and
+  against 16 deliberately broken builds. Two survived: one clears a link
+  from a row coming back from the history before it is in place, which
+  with today's limits only keeps a link a moment longer; one refuses a
+  65,535th link held at once, which a screen of 524,288 cells could hold.
+  Both stay, so that no cell holds another screen's numbers.
 - **A narrower or wider screen lays its lines out anew** (reflow), the
   history's too, as Ghostty, kitty, iTerm2 and Alacritty do: dragging a
   Terminal into a Split halves its width, and cut rows were lost for good.

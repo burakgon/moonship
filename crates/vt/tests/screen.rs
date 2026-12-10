@@ -92,10 +92,11 @@ fn malformed_utf8_shows_one_replacement_for_each_maximal_subpart() {
     }
 }
 
-/// Cells as what they show, to compare screens by: their text, style and
-/// width.
-fn texts(s: &Screen, cells: &[vt::Cell]) -> Vec<(String, vt::Style, usize)> {
-    cells.iter().map(|cell| (s.text(cell).to_owned(), cell.style, cell.width())).collect()
+/// Cells as what they show, to compare screens by: their text, style but
+/// for its link, width, and link, as a screen's links are numbered its own
+/// way.
+fn texts(s: &Screen, cells: &[vt::Cell]) -> Vec<(String, vt::Style, usize, Option<String>)> {
+    cells.iter().map(|cell| (s.text(cell).to_owned(), cell.style.unlinked(), cell.width(), s.link(cell).map(str::to_owned))).collect()
 }
 
 /// Everything a Screen shows: every cell of its rows and its history, and
@@ -992,7 +993,7 @@ fn whole(s: &Screen) -> Result<(), String> {
     let (_, rows) = s.size();
     let lines = (0..usize::from(rows)).map(|r| texts(s, s.line(r))).chain((0..s.history_len()).map(|i| s.history_line(i)));
     for (row, line) in lines.enumerate() {
-        for (col, (text, _, width)) in line.iter().enumerate() {
+        for (col, (text, _, width, _)) in line.iter().enumerate() {
             let next = line.get(col + 1).map(|cell| cell.2);
             let before = col.checked_sub(1).map(|c| line[c].2);
             let broken = match width {
@@ -1072,6 +1073,7 @@ fn sgr_reads_up_to_32_parameters() {
         underline_color: Color::Rgb(7, 8, 9),
         underline: Underline::Curly,
         attrs: Attrs::BOLD | Attrs::DIM | Attrs::ITALIC | Attrs::BLINK | Attrs::INVERSE | Attrs::HIDDEN | Attrs::STRIKE | Attrs::OVERLINE,
+        ..Style::DEFAULT
     };
     assert_eq!(s.line(0)[0].style, everything);
 }
@@ -1788,6 +1790,79 @@ fn a_row_no_longer_goes_on_once_the_row_it_went_on_in_moves_away() {
 }
 
 #[test]
+fn a_link_marks_the_text_printed_while_it_is_set() {
+    let mut s = Screen::new(10, 2);
+    s.feed(b"a\x1b]8;;https://example.com/x\x1b\\link\x1b]8;;\x1b\\b\x1b]8;id=1;https://example.com/a;b\x07c");
+    let links: Vec<_> = s.line(0).iter().map(|cell| s.link(cell).map(str::to_owned)).collect();
+    let x = Some("https://example.com/x".to_owned());
+    assert_eq!(links[..7], [None, x.clone(), x.clone(), x.clone(), x, None, Some("https://example.com/a;b".to_owned())]);
+    // Erasing leaves none; the history's text is the text alone, the
+    // links a snapshot carries for it apart.
+    s.feed(b"\x1b[1;7H\x1b[K");
+    assert_eq!(s.line(0)[6..].iter().map(|cell| s.link(cell)).collect::<Vec<_>>(), [None; 4]);
+    s.feed(b"\r\n\r\n");
+    assert_eq!(s.history(), ["alinkb"]);
+    assert_eq!(s.history_line(0)[1].3.as_deref(), Some("https://example.com/x"));
+    // A link that is no URI, or longer than any, is none.
+    s.feed(b"\x1b]8;;not a uri\x1b\\d\x1b]8;;\x1b\\");
+    assert_eq!(s.link(&s.line(1)[0]), None);
+    let longest = "h".repeat(vt::LINK_MAX);
+    s.feed(format!("\x1b]8;;{longest}\x1b\\e\x1b]8;;{longest}h\x1b\\f").as_bytes());
+    assert_eq!((s.link(&s.line(1)[1]), s.link(&s.line(1)[2])), (Some(longest.as_str()), None));
+}
+
+#[test]
+fn links_stay_right_when_the_screen_numbers_them_anew() {
+    // A thousand links, a row each, on a screen of four rows: those no row
+    // shows are forgotten, the rest numbered anew; and the pen's own, a
+    // link still open, and the one DECSC saved, are kept too.
+    let mut s = Screen::new(12, 4);
+    s.feed(b"\x1b]8;;https://example.com/saved\x1b\\\x1b7");
+    for n in 0..1000 {
+        s.feed(format!("\x1b]8;;https://example.com/{n}\x1b\\{n}\r\n").as_bytes());
+    }
+    s.feed(b"\x1b]8;;https://example.com/open\x1b\\o");
+    assert!(s.compactions() > 0);
+    let links: Vec<_> = (0..4).map(|r| s.link(&s.line(r)[0]).map(str::to_owned)).collect();
+    let link = |n: &str| Some(format!("https://example.com/{n}"));
+    assert_eq!(links, [link("997"), link("998"), link("999"), link("open")]);
+    s.feed(b"p\x1b8q");
+    assert_eq!((s.link(&s.line(3)[1]), s.link(&s.line(0)[0])), (link("open").as_deref(), link("saved").as_deref()));
+}
+
+#[test]
+fn links_held_while_the_screen_numbers_them_anew_are_kept() {
+    let link = |n: &str| Some(format!("https://example.com/{n}"));
+    // The pen's link, as rows that each bring a link of their own come
+    // back from the history.
+    let mut s = Screen::new(12, 1);
+    for n in 0..300 {
+        s.feed(format!("\x1b]8;;https://example.com/{n}\x1b\\{n}\r\n").as_bytes());
+    }
+    s.feed(b"\x1b]8;;https://example.com/pen\x1b\\");
+    let before = s.compactions();
+    s.resize(12, 302);
+    assert!(s.compactions() > before);
+    s.feed(b"p");
+    let cursor = s.cursor();
+    assert_eq!(s.link(&s.line(cursor.row)[cursor.col - 1]).map(str::to_owned), link("pen"));
+    // The main screen's saved pen, as the alternate screen fills with links.
+    let mut s = Screen::new(12, 4);
+    s.feed(b"\x1b]8;;https://example.com/saved\x1b\\\x1b[?1049h");
+    for n in 0..1000 {
+        s.feed(format!("\x1b]8;;https://example.com/{n}\x1b\\{n}\r\n").as_bytes());
+    }
+    s.feed(b"\x1b[?1049lq");
+    assert_eq!(s.link(&s.line(0)[0]).map(str::to_owned), link("saved"));
+    // A link set again is the same link: nothing to number anew.
+    let mut s = Screen::new(12, 4);
+    for _ in 0..1000 {
+        s.feed(b"\x1b]8;;https://example.com/same\x1b\\x");
+    }
+    assert_eq!(s.compactions(), 0);
+}
+
+#[test]
 fn a_screen_made_narrower_and_as_wide_again_shows_what_it_showed() {
     let (seed, cases) = search(7504, 3000);
     let mut random = Random(seed);
@@ -1805,13 +1880,13 @@ fn a_screen_made_narrower_and_as_wide_again_shows_what_it_showed() {
     }
 }
 
-/// What a row shows: each cell's text, style and width.
-type Shown = Vec<(String, vt::Style, usize)>;
+/// What a row shows: each cell's text, style, width and link.
+type Shown = Vec<(String, vt::Style, usize, Option<String>)>;
 
 /// What a blank cell shows: a screen adds them on growing wider, and puts
 /// one where it cuts a wide character in half.
-fn blank() -> (String, vt::Style, usize) {
-    (" ".to_owned(), vt::Style::DEFAULT, 1)
+fn blank() -> (String, vt::Style, usize, Option<String>) {
+    (" ".to_owned(), vt::Style::DEFAULT, 1, None)
 }
 
 #[test]
