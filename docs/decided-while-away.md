@@ -1359,6 +1359,13 @@ these are checked only in pictures of them):
   ⌘ over it underlines it and shows a hand; ⌘-click opens it in your
   browser. The tests never open one: in control mode the App only tells
   what it would open.
+- Images from a real program: none was installed here, and installing one
+  is yours to do. `kitten icat some.png` (kitty's), or yazi previewing an
+  image, in a Terminal: the image should show where the program put it,
+  under text with a negative z and over it otherwise, dimmed with an
+  unfocused Pane, and the text after it where it was, through a resize, a
+  crash of the Core and a Handoff. Scrolled back, the history shows text
+  alone for now.
 
 To decide:
 
