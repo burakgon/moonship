@@ -1616,6 +1616,19 @@ fn a_window_scrolled_back_shows_the_images_in_the_history_with_their_rows() {
 }
 
 #[test]
+fn the_app_shows_a_png_once_it_has_read_it_aside() {
+    let ms = Moonship::new();
+    // A grey pixel as a PNG, over four columns and two rows.
+    let output = kitty("a=T,f=100,c=4,r=2,C=1,q=2", &png(1, 1, 8, 0, &[&[77]], None));
+    let id = showing(&ms, &output, 20, 4);
+    let (cw, ch) = Picture::render(&ms, &id, 20, 4).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    let middle = |pixels: &[u8]| <[u8; 4]>::try_from(&pixels[(ch * 20 * cw + 2 * cw) * 4..][..4]).unwrap();
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| middle(pixels)[0].abs_diff(77) <= 4);
+    assert!(middle(&pixels)[..3].iter().all(|c| c.abs_diff(77) <= 4), "{:?}", middle(&pixels));
+}
+
+#[test]
 fn the_app_fits_its_terminal_to_its_window() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "trap 'stty size' WINCH; while :; do sleep 0.05; done"]);

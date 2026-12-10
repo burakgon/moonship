@@ -871,6 +871,10 @@ impl Viewer {
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
         }
+        // A PNG read meanwhile is drawn now.
+        if self.renderer.take_read() {
+            view.request_frame();
+        }
         let controls = std::mem::take(&mut *self.controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for line in controls {
             self.obey(view, &line);
@@ -1182,6 +1186,12 @@ impl Viewer {
     }
 
     fn draw(&mut self, view: View) {
+        // PNGs are read aside, the window woken as each is read.
+        if !self.renderer.reads_aside() {
+            let waker = view.waker();
+            self.renderer.read_aside(move || waker.wake());
+        }
+        self.renderer.take_read();
         let shared: Vec<_> = self.panes.iter().map(|pane| pane.live.clone()).collect();
         let lives: Vec<_> = shared.iter().map(lock).collect();
         let mut ready = true;

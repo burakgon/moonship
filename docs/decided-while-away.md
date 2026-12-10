@@ -1226,7 +1226,9 @@ at `50930a4`; the protocol is
 - **The window keeps an image's pixels on the GPU** from the first time it
   draws it, by Terminal and serial: a screen rebuilt, as on every resize,
   draws without reading them again. Up to 128 MiB of images no frame
-  shows stay, so that a Terminal shown again draws at once.
+  shows stay, so that a Terminal shown again draws at once. A PNG is read
+  on a thread of its own, as a 4K one takes 55 ms, three to seven frames:
+  the window draws on, and the image the frame after it is read.
 - **Images in the history**: a place scrolled off the top stays with its
   rows, and the window shows it when the history is scrolled back, as
   kitty and Ghostty do. It goes once its rows are past the lines the

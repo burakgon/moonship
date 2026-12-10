@@ -4,6 +4,7 @@
 //! text if their z is below 0, over it otherwise.
 
 use std::collections::HashMap;
+use std::sync::mpsc;
 
 use macos::metal::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
 use vt::{Attrs, CursorShape, Underline};
@@ -137,6 +138,18 @@ struct Kept {
 /// Terminal shown again draws without reading its images anew.
 const KEPT_UNSHOWN: usize = 128 << 20;
 
+/// An image's pixels as a texture holds them, read, or why not.
+type Pixels = Result<(usize, usize, Vec<u8>), String>;
+
+/// Reads PNGs on a thread of its own, as a large one takes tens of
+/// milliseconds: the window draws on meanwhile, without it until it is
+/// read.
+#[derive(Debug)]
+struct Reader {
+    ask: mpsc::Sender<(Key, Vec<u8>)>,
+    read: mpsc::Receiver<(Key, Pixels)>,
+}
+
 #[derive(Debug)]
 struct Slot {
     colors: Buffer,
@@ -162,6 +175,8 @@ pub struct Renderer {
     /// The images of the Terminals drawn.
     kept: HashMap<Key, Kept>,
     frames: u64,
+    /// Where PNGs are read, if not on this thread.
+    reader: Option<Reader>,
 }
 
 impl Renderer {
@@ -176,12 +191,46 @@ impl Renderer {
         for _ in 0..IN_FLIGHT {
             slots.push(Slot { colors: device.buffer(64 << 10)?, quads: device.buffer(256 << 10)?, pictures: device.buffer(4 << 10)?, frame: None });
         }
-        Ok(Renderer { device, backgrounds, ink, images, mono, color, slots, next: 0, emptied: 0, uploaded: 0, kept: HashMap::new(), frames: 0 })
+        Ok(Renderer { device, backgrounds, ink, images, mono, color, slots, next: 0, emptied: 0, uploaded: 0, kept: HashMap::new(), frames: 0, reader: None })
     }
 
     /// Bytes of the atlases sent to the GPU so far.
     pub fn uploaded(&self) -> u64 {
         self.uploaded
+    }
+
+    /// From now on reads PNGs on a thread of its own, calling `wake` as
+    /// each is read, for the window to take it in.
+    pub fn read_aside(&mut self, wake: impl Fn() + Send + 'static) {
+        let (ask, asked) = mpsc::channel::<(Key, Vec<u8>)>();
+        let (answer, read) = mpsc::channel();
+        std::thread::spawn(move || {
+            for (key, png) in asked {
+                if answer.send((key, macos::png::render(&png, vt::IMAGE_BYTES / 4))).is_err() {
+                    return;
+                }
+                wake();
+            }
+        });
+        self.reader = Some(Reader { ask, read });
+    }
+
+    pub fn reads_aside(&self) -> bool {
+        self.reader.is_some()
+    }
+
+    /// Takes in the PNGs read meanwhile, as textures to draw; whether there
+    /// were any.
+    pub fn take_read(&mut self) -> bool {
+        let Some(reader) = &self.reader else { return false };
+        let mut any = false;
+        while let Ok((key, pixels)) = reader.read.try_recv() {
+            if let Some(kept) = self.kept.get_mut(&key) {
+                kept.texture = picture_texture(&self.device, pixels);
+                any = true;
+            }
+        }
+        any
     }
 
     pub fn device(&self) -> &Device {
@@ -318,9 +367,16 @@ impl Renderer {
         let (screen, first) = view.pictures;
         for placed in screen.placements_from(first) {
             let key = (view.id, view.connection, placed.image.serial);
-            let frames = self.frames;
-            let device = &self.device;
-            let kept = self.kept.entry(key).or_insert_with(|| Kept { texture: texture(device, placed.image), drawn: frames });
+            let (frames, device, reader) = (self.frames, &self.device, &self.reader);
+            // A PNG is read aside, if it may be, and drawn once it is; the
+            // rest are as quick to take as to copy.
+            let kept = self.kept.entry(key).or_insert_with(|| match (reader, placed.image.format) {
+                (Some(reader), vt::ImageFormat::Png) => {
+                    let _ = reader.ask.send((key, placed.image.data.clone()));
+                    Kept { texture: None, drawn: frames }
+                }
+                _ => Kept { texture: picture_texture(device, pixels(placed.image)), drawn: frames },
+            });
             kept.drawn = frames;
             let [sx, sy, sw, sh] = placed.source.map(|n| n as f32);
             let (dx, dy) = (placed.offset.0 as f32, placed.offset.1 as f32);
@@ -383,23 +439,22 @@ fn within(grid: GridUniforms, size: (usize, usize)) -> Option<(usize, usize, usi
     Some((x, y, width, height))
 }
 
-/// An image's texture: its pixels four bytes each, red, green, blue and
-/// alpha, the colors multiplied by alpha as the shaders lay them over
-/// what is drawn; none if they cannot be read.
-fn texture(device: &Device, image: &vt::Image) -> Option<Texture> {
+/// An image's pixels as a texture holds them: four bytes each, red, green,
+/// blue and alpha, the colors multiplied by alpha as the shaders lay them
+/// over what is drawn.
+fn pixels(image: &vt::Image) -> Pixels {
     let (width, height) = (image.width as usize, image.height as usize);
     let premultiplied = |c: u8, a: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-    let (width, height, pixels) = match image.format {
-        vt::ImageFormat::Rgb => (width, height, image.data.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect()),
-        vt::ImageFormat::Rgba => (width, height, image.data.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [premultiplied(r, a), premultiplied(g, a), premultiplied(b, a), a]).collect()),
-        vt::ImageFormat::Png => match macos::png::render(&image.data, vt::IMAGE_BYTES / 4) {
-            Ok(rendered) => rendered,
-            Err(reason) => {
-                eprintln!("moonship: cannot read an image: {reason}");
-                return None;
-            }
-        },
-    };
+    match image.format {
+        vt::ImageFormat::Rgb => Ok((width, height, image.data.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect())),
+        vt::ImageFormat::Rgba => Ok((width, height, image.data.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [premultiplied(r, a), premultiplied(g, a), premultiplied(b, a), a]).collect())),
+        vt::ImageFormat::Png => macos::png::render(&image.data, vt::IMAGE_BYTES / 4),
+    }
+}
+
+/// A texture of an image's pixels; none if they could not be read.
+fn picture_texture(device: &Device, pixels: Pixels) -> Option<Texture> {
+    let (width, height, pixels) = pixels.map_err(|reason| eprintln!("moonship: cannot read an image: {reason}")).ok()?;
     let texture = device.texture(PixelFormat::Rgba8, width, height, false).ok()?;
     texture.write(0, 0, width, height, &pixels);
     Some(texture)
