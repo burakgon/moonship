@@ -1506,19 +1506,19 @@ at `50930a4`; the protocol is
   over the App, the Core and the Keeper, at rest, at least 3 seconds after
   the last frame. On 2026-12-10, an M5 Max with macOS 27.2.1, busy with
   other work (load average 4 to 7, so the times are longer than they
-  would be); the later run, with images, line drawing and the rest of the
-  day's work in:
+  would be); the latest run, with find, Select All, Clear Scrollback,
+  dropping files and the rest of the day's work in:
 
   | Measure | Moonship |
   |---|---|
-  | Binary | 1.50 MB (1.37 before images) |
-  | Moonship.app | 1.49 MB |
-  | Launch to first frame | 91 ms (median; 104 before) |
-  | Key to the frame that shows its echo | 0.24 to 0.39 ms (median), 0.6 to 0.7 ms (99th percentile), and a display's refresh |
+  | Binary | 1.57 MB (1.50 before the day's last features, 1.37 before images) |
+  | Moonship.app | 1.56 MB |
+  | Launch to first frame | 107 ms (median; 91 in a quieter run before), 139 ms from Moonship.app |
+  | Key to the frame that shows its echo | 0.24 to 0.41 ms (median), 0.6 to 1.7 ms (99th percentile), and a display's refresh |
   | A frame | 0.05 to 0.17 ms (median) |
-  | Output through a Terminal the App shows | 169 MB/s (155 to 159 before strings were read a run at a time) |
+  | Output through a Terminal the App shows | 140 to 169 MB/s, as busy as the Mac was |
   | Memory at rest, 1 Terminal | 53 MB: App 49 (25 of it the window's surfaces), Core 1.8, Keeper 1.5 |
-  | Memory at rest, 20 Terminals | 69 MB: App 64 (38 of it the window's surfaces), Core 3.4, Keeper 2.0 |
+  | Memory at rest, 20 Terminals | 69 MB: App 63 (38 of it the window's surfaces), Core 3.4, Keeper 2.0 |
   | Processor at rest, 20 Terminals | 0.002% to 0.013% of a core |
   | Handoff to a new version, 20 Terminals | 127 to 161 ms |
   | Frame pacing | not measured: needs a window on screen |
