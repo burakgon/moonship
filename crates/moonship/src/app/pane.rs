@@ -54,6 +54,9 @@ pub struct Live {
     /// How many times the Core has sent the screen anew, as after a resize:
     /// the rows are numbered anew.
     sent: u64,
+    /// How many times the screen has changed: a change drawn is still one
+    /// the history shown may not show yet.
+    version: u64,
 }
 
 impl Live {
@@ -235,6 +238,8 @@ pub struct Pane {
     wanted: Option<u64>,
     /// The text its find bar looks for, while the bar is open.
     finding: Option<Finding>,
+    /// The screen's version when the history shown was asked for.
+    seen: u64,
 }
 
 /// Attaches to Terminal `id`: the stream its changes come on, and the
@@ -248,7 +253,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, sent: 0 };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, sent: 0, version: 0 };
     Ok((stream, Arc::new(Mutex::new(live))))
 }
 
@@ -318,6 +323,7 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                 _ => {}
             }
             live.changed = true;
+            live.version += 1;
         }
         let done = live.done;
         drop(live);
@@ -365,6 +371,7 @@ impl Pane {
             link: None,
             wanted: None,
             finding: None,
+            seen: 0,
             told: None,
             colors: None,
             asked: None,
@@ -374,10 +381,11 @@ impl Pane {
     /// Takes in what its threads brought, showing history that came; then
     /// whether it must be drawn again, and whether the Terminal is gone.
     pub fn woken(&mut self, view: View) -> (bool, bool) {
-        let (changed, done, viewport, top, size, connections, found, sent) = {
+        let (changed, done, viewport, top, size, connections, found, sent, version) = {
             let mut live = lock(&self.live);
             let changed = live.changed && live.owed == 0;
-            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.sent)
+            let version = if live.owed == 0 { live.version } else { self.seen };
+            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.sent, version)
         };
         let found = self.take_found(view, found, sent);
         // A Core started anew knows the size of no cells, and no colors.
@@ -400,8 +408,9 @@ impl Pane {
             view.request_frame();
         }
         // History shown with the screen's rows below it shows them as they
-        // are now.
-        if changed
+        // are now: asked for again as the screen changes, whether or not a
+        // frame drew the change first.
+        if version != self.seen
             && let Some(back) = &self.back
             && back.top + u64::from(size.1) > top
         {
@@ -744,6 +753,7 @@ impl Pane {
 
     fn want(&mut self, top: u64) {
         self.wanted = Some(top);
+        self.seen = lock(&self.live).version;
         let _ = self.requests.send((Request::Scrollback { id: self.id, top }, Some(Asker::Pane(self.live.clone()))));
     }
 
