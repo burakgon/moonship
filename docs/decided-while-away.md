@@ -118,6 +118,13 @@ say the word and it changes.
   change only what it is answered. Proven by the randomized snapshot
   tests, which now give screens a size of cells, or none, and ask for it,
   and by a test of a Core crashed after its window had gone.
+- **A full reset (RIS, `ESC c`, as `reset` sends) makes the screen new**:
+  blank, the cursor home, the pen, modes, margins, tab stops and keyboard
+  flags as at first, the main screen shown, and no images. Until
+  2026-12-10 it did nothing. What scrolled into the history stays, and the
+  title and what the program told of its Agent: a program's reset is no
+  reason to lose them (kitty clears its scrollback too). Proven by a test
+  and against deliberately broken builds.
 - **A hyperlink (OSC 8) is its URI**, printable ASCII of at most 8 KiB:
   anything else is no link, and the id a program may give is not kept, as
   a link is told by where it leads. It is part of the pen, so the text

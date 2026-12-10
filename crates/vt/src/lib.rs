@@ -1143,6 +1143,7 @@ struct Underneath {
     cells: Vec<Vec<Cell>>,
     saved: Option<Saved>,
     keyboard: Vec<u8>,
+    images: graphics::Images,
 }
 
 /// The cursor as DECSC saves it.
@@ -1531,6 +1532,23 @@ impl Grid {
         }
     }
 
+    /// RIS: the screen as new, of its size: blank, the cursor home; the
+    /// pen, modes, margins, tab stops and keyboard flags as at first; the
+    /// main screen shown, and no images. What scrolled into the history
+    /// stays, as do the title and what the program told of its Agent: a
+    /// program's reset, as `reset` sends, is no reason to lose them.
+    fn full_reset(&mut self) {
+        let (cols, rows) = (self.cols(), self.cells.len());
+        self.underneath = None;
+        self.cells = vec![vec![Cell::BLANK; cols]; rows];
+        (self.row, self.col, self.pen, self.last) = (0, 0, Style::DEFAULT, None);
+        (self.top, self.bottom) = (0, rows - 1);
+        (self.modes, self.saved) = (Modes::default(), None);
+        self.tabs = (0..cols).map(|col| col % 8 == 0).collect();
+        self.keyboard.clear();
+        self.images = graphics::Images::default();
+    }
+
     /// Puts image `serial` at the cursor, and moves the cursor past it as
     /// kitty does, unless `C=1`: to the image's last row, just right of it,
     /// wrapping at the edge, scrolling at the bottom as line feeds do, at
@@ -1729,6 +1747,8 @@ impl Grid {
                 }
             }
             self.rows_of(which).insert(0, row);
+            // The rows below move down, and the places on them.
+            self.images_of(which).scrolls -= 1;
             for (col, text, style, width) in long {
                 let cell = self.store(&text, style, width);
                 self.rows_of(which)[0][col] = cell;
@@ -1757,19 +1777,26 @@ impl Grid {
         if let Rows::Shown = which {
             places.push((self.row, self.col));
         }
-        if let Some(saved) = self.saved_of(which) {
-            places.push((saved.row, saved.col));
-        }
+        let saved = self.saved_of(which).map(|saved| (saved.row, saved.col));
+        places.extend(saved);
+        // Images keep the cells their top left corners are in: those on
+        // the screen; any above it go, as no line is laid out there.
+        let len = self.rows_of(which).len();
+        let anchors = self.images_of(which).anchors(len);
+        let first_anchor = places.len();
+        places.extend(anchors.iter().map(|&(_, place)| place));
         while self.history.rows.back().is_some_and(|kept| kept.wrapped) && self.take_back(which, &mut decoder) {
             places.iter_mut().for_each(|place| place.0 += 1);
         }
         let rows = reflow::reflow(self.rows_of(which), cols, &mut places);
         *self.rows_of(which) = rows;
+        let moved: Vec<(usize, (usize, usize))> = anchors.iter().zip(&places[first_anchor..]).map(|(&(i, _), &place)| (i, place)).collect();
+        self.images_of(which).anchored(&moved);
         let mut places = places.into_iter();
         if let Rows::Shown = which {
             (self.row, self.col) = places.next().expect("the cursor's place");
         }
-        if let (Some(place), Some(saved)) = (places.next(), self.saved_of(which)) {
+        if let (Some(place), Some(saved)) = (places.next().filter(|_| saved.is_some()), self.saved_of(which)) {
             (saved.row, saved.col) = place;
         }
         self.rewrap_history(old, cols);
@@ -1850,6 +1877,14 @@ impl Grid {
         self.history_total = forgotten + self.history.len() as u64;
     }
 
+    /// The images of the screen `which` rows are.
+    fn images_of(&mut self, which: Rows) -> &mut graphics::Images {
+        match (which, self.underneath.as_deref_mut()) {
+            (Rows::Main, Some(main)) => &mut main.images,
+            _ => &mut self.images,
+        }
+    }
+
     fn rows_of(&mut self, which: Rows) -> &mut Vec<Vec<Cell>> {
         match (which, self.underneath.as_deref_mut()) {
             (Rows::Main, Some(main)) => &mut main.cells,
@@ -1872,9 +1907,12 @@ impl Grid {
             if history {
                 self.enter_history(&gone);
             }
+            // The rows below move up, and the places on them.
+            self.images_of(which).scrolls += 1;
             row -= 1;
         }
         self.rows_of(which).truncate(rows);
+        self.images_of(which).cut_below(rows);
         // The last row goes on in none.
         if let Some(last) = self.rows_of(which).last_mut().and_then(|row| row.last_mut()) {
             *last = last.unwrapped();
@@ -1930,8 +1968,11 @@ impl Grid {
                 for row in lines {
                     self.erase(row, 0, cols);
                 }
-                if how != 2 {
-                    self.erase_line(how);
+                match how {
+                    // Clearing the screen clears its images, so that `clear`
+                    // does; the history's stay, as kitty keeps them.
+                    2 => self.images.clear_shown(rows),
+                    _ => self.erase_line(how),
                 }
             }
             3 => self.history.clear(),
@@ -2078,10 +2119,12 @@ impl Grid {
             self.save_cursor();
         }
         let blank = vec![vec![Cell::BLANK; self.cols()]; self.cells.len()];
+        // The alternate screen's images begin with none, as its rows do.
         self.underneath = Some(Box::new(Underneath {
             cells: std::mem::replace(&mut self.cells, blank),
             saved: self.saved.take(),
             keyboard: std::mem::take(&mut self.keyboard),
+            images: std::mem::take(&mut self.images),
         }));
     }
 
@@ -2090,7 +2133,7 @@ impl Grid {
     fn leave_alternate(&mut self, restore_cursor: bool) {
         let Some(main) = self.underneath.take() else { return };
         let main = *main;
-        (self.cells, self.saved, self.keyboard) = (main.cells, main.saved, main.keyboard);
+        (self.cells, self.saved, self.keyboard, self.images) = (main.cells, main.saved, main.keyboard, main.images);
         self.col = self.col.min(self.cols());
         if restore_cursor {
             self.restore_cursor();
@@ -2160,14 +2203,17 @@ impl Grid {
     fn scroll_up(&mut self, n: usize) {
         let (top, bottom) = (self.top, self.bottom);
         let (blank, cols) = (self.blank(), self.cols());
-        for _ in 0..n.min(bottom - top + 1) {
+        let n = n.min(bottom - top + 1);
+        // The whole screen scrolls: every place with it, untouched, by its
+        // count; a region moves the places in it, and those it moves out go.
+        match top == 0 && bottom == self.cells.len() - 1 {
+            true => self.images.scrolls += n as i64,
+            false => self.images.moved((top, bottom), -(n as i64)),
+        }
+        for _ in 0..n {
             let mut row = self.cells.remove(top);
             if top == 0 {
                 self.scrolled += 1;
-                // The whole screen scrolls: every place with it, untouched.
-                if bottom == self.cells.len() {
-                    self.images.scrolls += 1;
-                }
                 if self.underneath.is_none() {
                     self.enter_history(&row);
                 }
@@ -2186,7 +2232,9 @@ impl Grid {
     /// blank rows at `from`; rows pushed past the bottom are lost.
     fn scroll_down_from(&mut self, from: usize, n: usize) {
         let blank = vec![self.blank(); self.cols()];
-        for _ in 0..n.min(self.bottom - from + 1) {
+        let n = n.min(self.bottom - from + 1);
+        self.images.moved((from, self.bottom), n as i64);
+        for _ in 0..n {
             self.cells.remove(self.bottom);
             self.cells.insert(from, blank.clone());
         }
@@ -2212,6 +2260,7 @@ impl Grid {
     fn delete_rows(&mut self, from: usize, n: usize) {
         let blank = vec![self.blank(); self.cols()];
         let n = n.min(self.bottom - from + 1);
+        self.images.moved((from, self.bottom), -(n as i64));
         for _ in 0..n {
             self.cells.remove(from);
             self.cells.insert(self.bottom, blank.clone());
@@ -2419,6 +2468,7 @@ impl Actions for Grid {
             (None, b'>') => self.modes.app_keypad = false,
             (None, b'7') => self.save_cursor(),
             (None, b'8') => self.restore_cursor(),
+            (None, b'c') => self.full_reset(),
             _ => {}
         }
     }

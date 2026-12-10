@@ -274,3 +274,104 @@ fn offsets_stay_inside_the_first_cell_and_count_toward_the_cells_covered() {
     s.feed(g("a=p,i=1,C=1", "").as_bytes());
     assert_eq!((places(&s)[2].2, places(&s)[2].3), (4, 9));
 }
+
+/// A screen of 10 columns by 5 rows, cells of 10 by 20 pixels, image 1 a
+/// cell of them, kept.
+fn screen_with_an_image() -> Screen {
+    let mut s = Screen::new(10, 5);
+    s.set_cell_pixels(Some((10, 20)));
+    s.feed(g("a=t,i=1,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    s
+}
+
+/// Puts image 1 at a row and a column, counted from 1, as `CUP` does.
+fn put(s: &mut Screen, row: usize, col: usize) {
+    s.feed(format!("\x1b[{row};{col}H").as_bytes());
+    s.feed(g("a=p,i=1,C=1,q=2", "").as_bytes());
+}
+
+fn rows_and_cols(s: &Screen) -> Vec<(i64, usize)> {
+    s.placements().iter().map(|p| (p.row, p.col)).collect()
+}
+
+#[test]
+fn places_scroll_with_their_text_and_leave_a_region_with_it() {
+    let mut s = screen_with_an_image();
+    put(&mut s, 2, 1);
+    put(&mut s, 3, 2);
+    put(&mut s, 5, 3);
+    // A region of rows 2 to 4 scrolls up one: the place on its top row
+    // leaves it, the one below moves up, the one under the region stays.
+    s.feed(b"\x1b[2;4r\x1b[S");
+    assert_eq!(rows_and_cols(&s), [(1, 1), (4, 2)]);
+    // Down one: the place moves down.
+    s.feed(b"\x1b[T");
+    assert_eq!(rows_and_cols(&s), [(2, 1), (4, 2)]);
+    // A row inserted above places moves them down, the one on the last row
+    // off the screen; a row deleted at a place takes it.
+    s.feed(b"\x1b[r");
+    put(&mut s, 2, 5);
+    s.feed(b"\x1b[1;1H\x1b[L");
+    assert_eq!(rows_and_cols(&s), [(3, 1), (2, 4)]);
+    s.feed(b"\x1b[4;1H\x1b[M");
+    assert_eq!(rows_and_cols(&s), [(2, 4)]);
+    // The whole screen scrolls: every place with it.
+    s.feed(b"\x1b[5;1H\n\n");
+    assert_eq!(rows_and_cols(&s), [(0, 4)]);
+}
+
+#[test]
+fn clearing_the_screen_or_resetting_it_takes_its_places_and_other_erasing_does_not() {
+    let mut s = screen_with_an_image();
+    put(&mut s, 1, 1);
+    put(&mut s, 3, 3);
+    s.feed(b"\x1b[J\x1b[1J\x1b[K\x1b[2K");
+    assert_eq!(rows_and_cols(&s).len(), 2);
+    s.feed(b"\x1b[2J");
+    assert_eq!(rows_and_cols(&s), []);
+    // The image is kept, to be put again.
+    put(&mut s, 2, 2);
+    assert_eq!(rows_and_cols(&s), [(1, 1)]);
+    s.feed(b"\x1bc");
+    assert_eq!((rows_and_cols(&s), s.images().len()), (vec![], 0));
+}
+
+#[test]
+fn the_alternate_screen_has_images_of_its_own_and_the_main_screens_wait_for_it() {
+    let mut s = screen_with_an_image();
+    put(&mut s, 2, 2);
+    s.feed(b"\x1b[?1049h");
+    assert_eq!((rows_and_cols(&s), s.images().len()), (vec![], 0));
+    s.feed(g("a=T,i=2,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    assert_eq!(s.images().len(), 1);
+    s.feed(b"\x1b[?1049l");
+    assert_eq!((rows_and_cols(&s), s.images().iter().map(|i| i.id).collect::<Vec<_>>()), (vec![(1, 1)], vec![1]));
+}
+
+#[test]
+fn a_place_follows_its_cell_as_lines_are_laid_out_anew_and_rows_come_and_go() {
+    let mut s = screen_with_an_image();
+    // A line of twelve: "AB" goes on in the second row, the image after it.
+    s.feed(b"0123456789AB");
+    s.feed(g("a=p,i=1,C=1,q=2", "").as_bytes());
+    assert_eq!(rows_and_cols(&s), [(1, 2)]);
+    s.resize(20, 5);
+    assert_eq!(rows_and_cols(&s), [(0, 12)]);
+    s.resize(10, 5);
+    assert_eq!(rows_and_cols(&s), [(1, 2)]);
+    // Shorter, with the cursor on the last row: the top rows go into the
+    // history, and the place up with its row, above the screen; taller,
+    // back down.
+    s.feed(b"\x1b[5;1H");
+    s.resize(10, 3);
+    assert_eq!(rows_and_cols(&s), []);
+    s.resize(10, 5);
+    assert_eq!(rows_and_cols(&s), [(1, 2)]);
+    // Shorter, with the cursor at the top: the rows below it go, and a
+    // place on them, for good.
+    put(&mut s, 5, 1);
+    s.feed(b"\x1b[1;1H");
+    s.resize(10, 3);
+    s.resize(10, 5);
+    assert_eq!(rows_and_cols(&s), [(1, 2)]);
+}

@@ -524,6 +524,58 @@ impl Images {
         placed
     }
 
+    /// Moves the places put on rows `top..=bottom` by `by` rows, as a region
+    /// of the screen scrolls; those it moves out of them go, as their text
+    /// does.
+    pub fn moved(&mut self, (top, bottom): (usize, usize), by: i64) {
+        let (top, bottom, scrolls) = (top as i64, bottom as i64, self.scrolls);
+        self.placements.retain_mut(|p| {
+            let row = p.line - scrolls;
+            if row < top || row > bottom {
+                return true;
+            }
+            p.line += by;
+            (top..=bottom).contains(&(row + by))
+        });
+    }
+
+    /// Forgets the places with any of their rows on a screen of `rows`
+    /// rows, as clearing it does; the images stay, to be put again.
+    pub fn clear_shown(&mut self, rows: usize) {
+        let scrolls = self.scrolls;
+        self.placements.retain(|p| {
+            let row = p.line - scrolls;
+            row + i64::from(p.rows) <= 0 || row >= rows as i64
+        });
+    }
+
+    /// Forgets the places put on row `rows` or below, which a screen made
+    /// shorter no longer has.
+    pub fn cut_below(&mut self, rows: usize) {
+        let scrolls = self.scrolls;
+        self.placements.retain(|p| p.line - scrolls < rows as i64);
+    }
+
+    /// Where each place put on a screen of `rows` rows is, as row and
+    /// column, by its index: what laying the screen's lines out anew moves.
+    pub fn anchors(&self, rows: usize) -> Vec<(usize, (usize, usize))> {
+        let scrolls = self.scrolls;
+        self.placements.iter().enumerate().filter_map(|(i, p)| usize::try_from(p.line - scrolls).ok().filter(|&row| row < rows).map(|row| (i, (row, p.col)))).collect()
+    }
+
+    /// Moves each place to where its anchor went, as `anchors` gave them;
+    /// the rest go, off the screen laid out anew.
+    pub fn anchored(&mut self, moved: &[(usize, (usize, usize))]) {
+        let scrolls = self.scrolls;
+        let mut kept = Vec::with_capacity(moved.len());
+        for &(i, (row, col)) in moved {
+            if let Some(p) = self.placements.get(i) {
+                kept.push(Placement { line: scrolls + row as i64, col, ..p.clone() });
+            }
+        }
+        self.placements = kept;
+    }
+
     /// Forgets the places wholly above the screen's top, and the images
     /// with no id left with no place, as kitty does.
     pub fn prune(&mut self) {

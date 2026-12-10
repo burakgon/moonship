@@ -2019,6 +2019,23 @@ fn a_wrapped_line_copies_and_scrolls_back_as_one_line() {
 }
 
 #[test]
+fn a_full_reset_clears_the_screen_and_its_modes_and_keeps_the_history_and_title() {
+    // As `reset` sends it: the screen as new, but for what scrolled off it
+    // and what the program told of itself.
+    let mut s = Screen::new(10, 3);
+    s.feed(b"\x1b]2;title\x07one\r\ntwo\r\nthree\r\nfour\x1b[?25l\x1b[?1049halt\x1b[2;3r\x1b[4h\x1b[31m\x1b7");
+    let history = s.history();
+    s.feed(b"\x1bc");
+    assert_eq!((s.rows(), s.cursor(), s.history(), s.title()), (vec![String::new(); 3], vt::Cursor { row: 0, col: 0 }, history, "title"));
+    assert_eq!(s.modes(), Screen::new(10, 3).modes());
+    // A plain pen, no margins, the main screen: a line feed at the bottom
+    // scrolls the whole screen into the history; restoring a cursor never
+    // saved goes home.
+    s.feed(b"x\x1b[3;1H\ny\x1b8");
+    assert_eq!((s.line(2)[0].style, s.rows(), s.history().last().map(String::as_str), s.cursor()), (vt::Style::DEFAULT, vec![String::new(), String::new(), "y".to_owned()], Some("x"), vt::Cursor { row: 0, col: 0 }));
+}
+
+#[test]
 fn a_program_asks_the_size_of_the_screen_and_its_cells() {
     let replies = |s: &mut Screen, query: &[u8]| {
         s.feed(query);
