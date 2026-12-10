@@ -159,6 +159,9 @@ pub struct Glyphs {
     light: usize,
     pub mono: Atlas,
     pub color: Atlas,
+    /// Printable ASCII, 0x20 to 0x7e, in each face: found by byte without
+    /// hashing.
+    ascii: [[Option<Option<Glyph>>; 95]; 4],
     cache: HashMap<(char, u8), Option<Glyph>>,
     /// Clusters of more than one code point, in each face.
     clusters: [HashMap<Box<str>, Option<Glyph>>; 4],
@@ -200,6 +203,7 @@ impl Glyphs {
             // 6K display, and a bound on what a program's output can take.
             mono: Atlas::new(512, 4096, 1),
             color: Atlas::new(256, 2048, 4),
+            ascii: [[None; 95]; 4],
             cache: HashMap::new(),
             clusters: Default::default(),
             ui: Default::default(),
@@ -220,6 +224,20 @@ impl Glyphs {
     /// blanks after it); None for text without ink.
     pub fn text(&mut self, text: &str, cols: usize, room: usize, bold: bool, italic: bool) -> Option<Glyph> {
         let face = usize::from(bold) | usize::from(italic) << 1;
+        if let &[b @ b' '..=b'~'] = text.as_bytes() {
+            let slot = usize::from(b - b' ');
+            if let Some(glyph) = self.ascii[face][slot] {
+                return glyph;
+            }
+            // The face's own glyph keeps to its cell, whatever room there
+            // is; one the face lacks is drawn as any other character.
+            if self.faces[face].glyph(char::from(b)).is_some() {
+                // A glyph there was no room for is asked for again next frame.
+                let glyph = self.make(char::from(b), cols, cols, face).ok()?;
+                self.ascii[face][slot] = Some(glyph);
+                return glyph;
+            }
+        }
         let mut chars = text.chars();
         if let (Some(c), None) = (chars.next(), chars.next()) {
             // Only a symbol may take more room than its cells.
@@ -331,6 +349,7 @@ impl Glyphs {
                 // Full: start over, keeping only what is drawn from now on.
                 self.mono.empty();
                 self.color.empty();
+                self.ascii = [[None; 95]; 4];
                 self.cache.clear();
                 self.clusters.iter_mut().for_each(HashMap::clear);
                 self.labels.clear();
@@ -357,4 +376,127 @@ impl Glyphs {
 /// How much something `need` long must shrink to fit in `room`.
 fn fit(room: f64, need: f64) -> f64 {
     if need > room { room / need } else { 1.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_glyphs() -> Glyphs {
+        let font = Font::monospaced(13.0).expect("monospaced font");
+        Glyphs::new(font, 2.0)
+    }
+
+    #[test]
+    fn printable_ascii_is_cached_directly_in_all_four_faces_without_hashing() {
+        let mut glyphs = test_glyphs();
+        // Every printable ASCII byte in every face caches in the direct table,
+        // never in the HashMap, and reuses the exact atlas placement on repeat.
+        for bold in [false, true] {
+            for italic in [false, true] {
+                let face = usize::from(bold) | usize::from(italic) << 1;
+                for byte in b' '..=b'~' {
+                    let bytes = [byte];
+                    let s = std::str::from_utf8(&bytes).unwrap();
+                    let first = glyphs.text(s, 1, 2, bold, italic);
+                    if byte == b' ' {
+                        assert_eq!(first, None);
+                    } else {
+                        assert!(first.is_some(), "missing glyph for {s:?} face {face}");
+                    }
+                    assert_eq!(glyphs.ascii[face][usize::from(byte - b' ')], Some(first));
+                    glyphs.mono.changed = None;
+                    let second = glyphs.text(s, 1, 2, bold, italic);
+                    assert_eq!(second, first);
+                    assert!(glyphs.mono.changed.is_none());
+                }
+            }
+        }
+        assert!(glyphs.cache.is_empty());
+
+        // Distinct faces and characters have distinct placements in the atlas.
+        let regular_a = glyphs.text("A", 1, 1, false, false).unwrap();
+        let bold_a = glyphs.text("A", 1, 1, true, false).unwrap();
+        let italic_a = glyphs.text("A", 1, 1, false, true).unwrap();
+        let bold_italic_a = glyphs.text("A", 1, 1, true, true).unwrap();
+        let regular_b = glyphs.text("B", 1, 1, false, false).unwrap();
+        assert_ne!((regular_a.x, regular_a.y), (bold_a.x, bold_a.y));
+        assert_ne!((regular_a.x, regular_a.y), (italic_a.x, italic_a.y));
+        assert_ne!((regular_a.x, regular_a.y), (bold_italic_a.x, bold_italic_a.y));
+        assert_ne!((regular_a.x, regular_a.y), (regular_b.x, regular_b.y));
+
+        // Edges outside printable ASCII and multi-codepoint clusters still use
+        // the map and cluster caches.
+        let _ = glyphs.text("\x1f", 1, 1, false, false);
+        let _ = glyphs.text("\x7f", 1, 1, false, false);
+        let box_char = glyphs.text("─", 1, 1, false, false);
+        assert!(box_char.is_some());
+        assert!(!glyphs.cache.is_empty());
+        let cluster = glyphs.text("a\u{0301}", 1, 1, false, false);
+        assert!(cluster.is_some());
+        assert!(!glyphs.clusters[0].is_empty());
+    }
+
+    #[test]
+    fn printable_ascii_a_face_lacks_is_drawn_as_any_other_character() {
+        // A font of emoji has no equals sign, a symbol: drawn by another
+        // font, it may take the room of a blank after it.
+        let font = Font::named("Apple Color Emoji", 13.0).unwrap().expect("Apple Color Emoji");
+        assert_eq!(font.glyph('='), None);
+        let mut glyphs = Glyphs::new(font, 2.0);
+        let wide = glyphs.text("=", 1, 2, false, false);
+        assert_eq!(glyphs.ascii[0][usize::from(b'=' - b' ')], None);
+        assert_eq!(glyphs.cache.get(&('=', 0b100)), Some(&wide));
+    }
+
+    #[test]
+    fn emptying_the_atlas_clears_the_ascii_table_and_no_room_is_not_cached() {
+        let mut glyphs = test_glyphs();
+        // A tiny atlas that fills up quickly and cannot grow.
+        let (cw, ch) = glyphs.cell;
+        let side = (cw.max(ch) * 2).next_power_of_two();
+        glyphs.mono = Atlas::new(side, side, 1);
+        glyphs.begin_frame();
+
+        let before = glyphs.text("A", 1, 1, false, false).unwrap();
+        assert_eq!(glyphs.emptied, 0);
+
+        // Fill until the atlas empties once.
+        for byte in b'B'..=b'~' {
+            let bytes = [byte];
+            let s = std::str::from_utf8(&bytes).unwrap();
+            let _ = glyphs.text(s, 1, 1, false, false);
+            if glyphs.emptied > 0 {
+                break;
+            }
+        }
+        assert_eq!(glyphs.emptied, 1);
+        // 'A' was cleared from the ASCII table when the atlas emptied.
+        assert_eq!(glyphs.ascii[0][usize::from(b'A' - b' ')], None);
+
+        // Filling the rest of the frame's atlas triggers NoRoom; the glyph that
+        // did not fit must not be cached as None.
+        let mut unplaced = None;
+        for byte in b'!'..=b'~' {
+            if glyphs.ascii[0][usize::from(byte - b' ')].is_some() {
+                continue;
+            }
+            let bytes = [byte];
+            let s = std::str::from_utf8(&bytes).unwrap();
+            if glyphs.text(s, 1, 1, false, false).is_none() {
+                unplaced = Some(byte);
+                break;
+            }
+        }
+        let byte = unplaced.expect("tiny atlas should run out of room within one frame");
+        assert_eq!(glyphs.ascii[0][usize::from(byte - b' ')], None);
+
+        // Next frame can empty again and draw that glyph.
+        glyphs.begin_frame();
+        let bytes = [byte];
+        let s = std::str::from_utf8(&bytes).unwrap();
+        let placed = glyphs.text(s, 1, 1, false, false);
+        assert!(placed.is_some());
+        assert!(before.width > 0);
+    }
 }
