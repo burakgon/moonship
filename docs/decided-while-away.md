@@ -985,6 +985,20 @@ say the word and it changes.
   could never matter, now gone. Links in text that no program marked,
   bare URLs, are yet to come.
 
+## Clipboard
+
+- **A program sets the clipboard (OSC 52) and never reads it.** Its text,
+  in base64 padded or not, for any selection, as macOS has one clipboard;
+  asked for the clipboard, a screen answers nothing, as Ghostty and kitty
+  do by default: a program may not read what was copied elsewhere, a
+  password among it. Text that is no base64 or no UTF-8, and none, sets
+  nothing, rather than empty the clipboard as xterm does. The App sets it
+  from the Panes it shows; the Core, which has no clipboard, lets it go,
+  so a Terminal no Pane shows cannot set it yet. Proven by tests of the
+  engine and of the App (in control mode the App has a clipboard of its
+  own, so the tests never touch yours), against 9 deliberately broken
+  builds; one got through at first, as no test had a `+` in its base64.
+
 ## Waiting for you
 
 Things only you can do or decide:
@@ -1020,6 +1034,8 @@ these are checked only in pictures of them):
   ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
   Terminal at work.
 - A guessed Status's ring of beads beside a reported dot, in each theme.
+- A program setting your clipboard (OSC 52), as Neovim's `"+y` does over
+  SSH: the text should be on your clipboard, ready to paste anywhere.
 - A link (OSC 8, as `ls --hyperlink` or Claude Code prints them): held
   ⌘ over it underlines it and shows a hand; ⌘-click opens it in your
   browser. The tests never open one: in control mode the App only tells

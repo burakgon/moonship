@@ -1962,6 +1962,26 @@ fn the_history_keeps_every_row_exactly_as_the_screen_showed_it() {
     }
 }
 
+#[test]
+fn a_program_sets_the_clipboard_but_never_reads_it() {
+    let events = |bytes: &[u8]| {
+        let mut s = Screen::new(10, 2);
+        s.feed(bytes);
+        s.take_events()
+    };
+    let set = |text: &str| vec![vt::Event::Clipboard(text.to_owned())];
+    // OSC 52, its text in base64, for the clipboard or any other selection.
+    assert_eq!(events(b"\x1b]52;c;aGVsbG8gd29ybGQ=\x07"), set("hello world"));
+    assert_eq!(events(b"\x1b]52;;w6l0w6k=\x1b\\"), set("\u{e9}t\u{e9}"));
+    assert_eq!(events(b"\x1b]52;p;YQ\x07"), set("a"));
+    assert_eq!(events(b"\x1b]52;c;Pj4+Pz8/\x07"), set(">>>???"));
+    // Asked for, it answers nothing; text that is no base64, or no UTF-8,
+    // sets nothing; nor does none.
+    for bytes in [&b"\x1b]52;c;?\x07"[..], b"\x1b]52;c;a$b=\x07", b"\x1b]52;c;YWJjZ\x07", b"\x1b]52;c;/w==\x07", b"\x1b]52;c;\x07", b"\x1b]52;c\x07"] {
+        assert_eq!(events(bytes), [], "{bytes:?}");
+    }
+}
+
 /// The notifications a program asks for when fed `bytes`.
 fn notifications(bytes: &[u8]) -> Vec<String> {
     let mut s = Screen::new(80, 24);

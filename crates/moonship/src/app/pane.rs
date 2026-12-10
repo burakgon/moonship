@@ -33,6 +33,8 @@ pub struct Live {
     pub changed: bool,
     /// The Terminal is gone.
     pub done: bool,
+    /// The text its program last set the clipboard to, still to be set.
+    pub clipboard: Option<String>,
     /// The window no longer shows it: its thread stops.
     detached: bool,
     /// The stream its thread reads now, to end when it is no longer shown:
@@ -179,7 +181,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None };
     Ok((stream, Arc::new(Mutex::new(live))))
 }
 
@@ -229,8 +231,12 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                 Some(Reply::Output { bytes }) => {
                     live.screen.feed(&bytes);
                     // Answers to the program's queries come from the Core,
-                    // never from here.
-                    live.screen.take_events();
+                    // never from here; the clipboard it sets, from here.
+                    for event in live.screen.take_events() {
+                        if let vt::Event::Clipboard(text) = event {
+                            live.clipboard = Some(text);
+                        }
+                    }
                     live.owed = live.owed.saturating_sub(bytes.len() as u64);
                 }
                 // The Core starts over: after a resize, or when this fell

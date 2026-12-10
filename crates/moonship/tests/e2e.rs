@@ -6079,3 +6079,26 @@ fn a_link_is_underlined_only_in_the_pane_the_pointer_is_over_and_a_command_click
     app.frame(&ms);
     assert_eq!(sent(&ms, &a), "^[[<0;1;1M^[[<0;1;1m");
 }
+
+#[test]
+fn a_program_shown_sets_the_clipboard_and_cannot_read_it() {
+    let ms = Moonship::new();
+    // It asks for the clipboard first, then sets it, then shows what came
+    // back: nothing.
+    let script = r"stty raw -echo; printf 'ready\r\n'; head -c 1 >/dev/null; printf '\033]52;c;?\007\033]52;c;aGVsbG8gZnJvbSBhIHByb2dyYW0=\007'; head -c 1 | od -c | head -1";
+    let id = ms.open(&["sh", "-c", script]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"ready"));
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    assert_eq!(app.ask("pasteboard"), "ok");
+    ms.ok(&["write", &id, "\r"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("pasteboard") != "ok hello from a program" {
+        assert!(Instant::now() < deadline, "the clipboard was never set: {}", app.ask("pasteboard"));
+        app.frame(&ms);
+    }
+    // No answer to the question came: the first byte the program reads is
+    // the one written next.
+    ms.ok(&["write", &id, "z"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("0000000") && row.trim_end().ends_with('z')));
+}

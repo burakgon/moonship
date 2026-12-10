@@ -1230,6 +1230,12 @@ impl Viewer {
         drop((views, marks, over));
         for mut live in lives {
             live.changed = false;
+            // What a program shown set the clipboard to.
+            if let Some(text) = live.clipboard.take()
+                && let Err(reason) = view.set_pasteboard_text(&text)
+            {
+                eprintln!("moonship: cannot set the clipboard: {reason}");
+            }
         }
         let copy = self.capture.is_some().then(|| drawable.copy(frame));
         drawable.present(frame);
@@ -1308,6 +1314,7 @@ impl Viewer {
                 None => reply(Ok(())),
             },
             ["links"] => reply_text(&self.links_opened.join("\n")),
+            ["pasteboard"] => reply_text(&view.pasteboard_text().unwrap_or_default()),
             // Answered with what was copied, once Copy is handled: after this.
             ["copy"] => {
                 self.copy_wanted = true;

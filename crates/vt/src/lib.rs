@@ -77,6 +77,10 @@ pub enum Event {
     /// How to resume the program after the terminal restarts (OSC 7577):
     /// the report's body as sent, which only its terminal can check.
     Resume(Vec<u8>),
+    /// The program set the clipboard (OSC 52) to this text. Asked for the
+    /// clipboard, a screen answers nothing: a program may not read what was
+    /// copied elsewhere.
+    Clipboard(String),
 }
 
 /// The longest body of a report of how to resume a program: eight times
@@ -787,6 +791,32 @@ pub(crate) fn write_pen(out: &mut Vec<u8>, links: &Links, from: &mut Style, to: 
         write_sgr(out, &to);
     }
     *from = to;
+}
+
+/// The bytes base64 text holds, padded or not; none if it is no base64, as
+/// `?` is.
+fn base64(text: &[u8]) -> Option<Vec<u8>> {
+    let text = text.strip_suffix(b"==").or_else(|| text.strip_suffix(b"=")).unwrap_or(text);
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut held, mut bits) = (0u32, 0);
+    for &c in text {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        held = held << 6 | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+        }
+    }
+    // A last character alone holds no byte.
+    (bits < 6).then_some(out)
 }
 
 /// Leaves a row going on in the next as it did before its cells changed:
@@ -2095,6 +2125,14 @@ impl Actions for Grid {
                 self.drop_unfinished_records();
             }
             b"8" => self.set_link(text),
+            b"52" => {
+                if let Some((_, data)) = split_at_first(text, b';')
+                    && let Some(text) = base64(data).and_then(|bytes| String::from_utf8(bytes).ok())
+                    && !text.is_empty()
+                {
+                    self.events.push(Event::Clipboard(text));
+                }
+            }
             b"9" if !conemu(text) => self.notify(text),
             b"777" => {
                 if let Some((b"notify", rest)) = split_at_first(text, b';')

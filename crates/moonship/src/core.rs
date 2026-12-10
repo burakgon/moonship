@@ -989,6 +989,9 @@ impl Core {
                 vt::Event::Bell => self.attention(id, None),
                 vt::Event::Notification(text) => self.attention(id, Some(text)),
                 vt::Event::Resume(body) => self.heard_resume(id, &body),
+                // The clipboard is the App's, which sets it from the Panes
+                // it shows.
+                vt::Event::Clipboard(_) => {}
             }
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
