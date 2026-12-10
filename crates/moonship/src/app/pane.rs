@@ -305,28 +305,43 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
         };
         inbox.push(&buf[..n]);
         READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut live = lock(live);
-        loop {
-            let frame = match inbox.take_frame(wire::MAX_FRAME) {
-                Ok(Some(frame)) => frame,
-                Ok(None) => break,
-                Err(()) => {
-                    live.done = true;
-                    break;
+        if take(&mut inbox, live, || waker.wake()) {
+            return;
+        }
+    }
+    lock(live).done = true;
+    waker.wake();
+}
+
+/// Takes every whole frame from `inbox` into `live`, waking the window if
+/// needed; returns whether the Terminal is done.
+fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
+    if matches!(inbox.peek_frame(wire::MAX_FRAME), Ok(None)) {
+        return false;
+    }
+    let mut live = lock(live);
+    loop {
+        let frame = match inbox.peek_frame(wire::MAX_FRAME) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break,
+            Err(()) => {
+                live.done = true;
+                break;
+            }
+        };
+        let len = frame.len();
+        if let Some(bytes) = Reply::output(frame) {
+            live.screen.feed(bytes);
+            // Answers to the program's queries come from the Core,
+            // never from here; the clipboard it sets, from here.
+            for event in live.screen.take_events() {
+                if let vt::Event::Clipboard(text) = event {
+                    live.clipboard = Some(text);
                 }
-            };
-            match Reply::decode(&frame) {
-                Some(Reply::Output { bytes }) => {
-                    live.screen.feed(&bytes);
-                    // Answers to the program's queries come from the Core,
-                    // never from here; the clipboard it sets, from here.
-                    for event in live.screen.take_events() {
-                        if let vt::Event::Clipboard(text) = event {
-                            live.clipboard = Some(text);
-                        }
-                    }
-                    live.owed = live.owed.saturating_sub(bytes.len() as u64);
-                }
+            }
+            live.owed = live.owed.saturating_sub(bytes.len() as u64);
+        } else {
+            match Reply::decode(frame) {
                 // The Core starts over: after a resize, or when this fell
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
@@ -337,18 +352,15 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                 Some(Reply::Done | Reply::Failed { .. }) => live.done = true,
                 _ => {}
             }
-            live.changed = true;
-            live.version += 1;
         }
-        let done = live.done;
-        drop(live);
-        waker.wake();
-        if done {
-            return;
-        }
+        inbox.consume_frame(len);
+        live.changed = true;
+        live.version += 1;
     }
-    lock(live).done = true;
-    waker.wake();
+    let done = live.done;
+    drop(live);
+    wake();
+    done
 }
 
 /// Takes in where find number `asked` found the text: nowhere if the Core
@@ -841,5 +853,129 @@ impl Drop for Pane {
         if let Some(stream) = live.stream.take() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_live(owed: u64, changed: bool) -> Shared {
+        Arc::new(Mutex::new(Live {
+            screen: screen(20, 5),
+            owed,
+            changed,
+            done: false,
+            clipboard: None,
+            connections: 1,
+            detached: false,
+            stream: None,
+            first: 0,
+            viewport: None,
+            found: None,
+            sent: 0,
+            version: 0,
+        }))
+    }
+
+    #[test]
+    fn a_partial_frame_does_not_wake_the_window() {
+        let live = test_live(0, false);
+        let mut inbox = Queue::default();
+        let frame = Reply::Output { bytes: b"hello world".to_vec() }.encode();
+        let mut wakes = 0;
+
+        // Less than the four-byte length header.
+        inbox.push(&frame[..2]);
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 0);
+
+        // Header arrived, payload still incomplete.
+        inbox.push(&frame[2..frame.len() - 1]);
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 0);
+        assert!(!lock(&live).changed);
+        assert_eq!(lock(&live).version, 0);
+
+        // Final byte completes the frame.
+        inbox.push(&frame[frame.len() - 1..]);
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 1);
+        let shared = lock(&live);
+        assert_eq!(shared.screen.all_text(), "hello world");
+        assert!(shared.changed);
+        assert_eq!(shared.version, 1);
+    }
+
+    #[test]
+    fn output_updates_screen_owed_and_clipboard_and_control_frames_still_decode() {
+        let live = test_live(5, false);
+        let mut inbox = Queue::default();
+        let mut wakes = 0;
+
+        // Output with OSC 52 clipboard ("hi" -> "aGk=") and more bytes than owed.
+        let bytes = b"hello\x1b]52;c;aGk=\x07!".to_vec();
+        inbox.push(&Reply::Output { bytes }.encode());
+        inbox.push(&Reply::Numbered { first: 42 }.encode());
+        // Malformed tag-6 frame (length says 5 bytes, only 2 present) is skipped cleanly.
+        let mut bad = Vec::new();
+        bad.extend_from_slice(&7u32.to_le_bytes());
+        bad.push(6);
+        bad.extend_from_slice(&5u32.to_le_bytes());
+        bad.extend_from_slice(b"ab");
+        inbox.push(&bad);
+        inbox.push(&Reply::Output { bytes: b"ok".to_vec() }.encode());
+
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 1);
+        {
+            let shared = lock(&live);
+            assert_eq!(shared.screen.all_text(), "hello!ok");
+            assert_eq!(shared.owed, 0);
+            assert_eq!(shared.clipboard.as_deref(), Some("hi"));
+            assert_eq!(shared.first, 42);
+            assert!(shared.changed);
+            assert_eq!(shared.version, 4);
+        }
+
+        // Attached resets screen, owed, first, and increments sent.
+        inbox.push(&Reply::Attached { cols: 10, rows: 3, len: 7 }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 2);
+        {
+            let shared = lock(&live);
+            assert_eq!(shared.screen.size(), (10, 3));
+            assert_eq!(shared.owed, 7);
+            assert_eq!(shared.first, 0);
+            assert_eq!(shared.sent, 1);
+        }
+
+        // Output reduces owed without underflowing.
+        inbox.push(&Reply::Output { bytes: b"abc".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(lock(&live).owed, 4);
+
+        // Done and Failed mark the pane done.
+        inbox.push(&Reply::Done.encode());
+        assert!(take(&mut inbox, &live, || wakes += 1));
+        assert!(lock(&live).done);
+
+        let live2 = test_live(0, false);
+        inbox.push(&Reply::Failed { reason: "gone".into() }.encode());
+        assert!(take(&mut inbox, &live2, || wakes += 1));
+        assert!(lock(&live2).done);
+    }
+
+    #[test]
+    fn an_oversized_frame_ends_the_pane_and_wakes_the_window() {
+        let live = test_live(0, false);
+        let mut inbox = Queue::default();
+        let mut wakes = 0;
+        let too_big = (wire::MAX_FRAME as u32) + 1;
+        inbox.push(&too_big.to_le_bytes());
+
+        assert!(take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 1);
+        assert!(lock(&live).done);
     }
 }

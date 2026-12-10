@@ -416,6 +416,17 @@ impl Reply {
         };
         r.end(reply)
     }
+
+    /// The bytes of an `Output` reply, without copying them; None for any
+    /// other reply, or a malformed one.
+    pub fn output(message: &[u8]) -> Option<&[u8]> {
+        let mut r = Reader(message);
+        if r.u8()? != 6 {
+            return None;
+        }
+        let bytes = r.bytes()?;
+        r.end(bytes)
+    }
 }
 
 /// Bytes received and not yet taken, or owed and not yet sent: added at the
@@ -628,5 +639,63 @@ impl<'a> Reader<'a> {
     /// The message must have been read to its last byte.
     pub fn end<T>(self, value: T) -> Option<T> {
         self.0.is_empty().then_some(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_borrows_bytes_from_the_message_and_rejects_other_or_malformed_ones() {
+        let encoded = Reply::Output { bytes: b"hello".to_vec() }.encode();
+        let message = &encoded[4..];
+        let borrowed = Reply::output(message).unwrap();
+        assert_eq!(borrowed, b"hello");
+        assert_eq!(borrowed.as_ptr(), message[5..].as_ptr());
+
+        let empty = Reply::Output { bytes: Vec::new() }.encode();
+        assert_eq!(Reply::output(&empty[4..]), Some(&[][..]));
+
+        // Empty message, other reply tags, truncated fields and trailing bytes.
+        assert_eq!(Reply::output(&[]), None);
+        assert_eq!(Reply::output(&Reply::Done.encode()[4..]), None);
+        assert_eq!(Reply::output(&Reply::Attached { cols: 80, rows: 24, len: 0 }.encode()[4..]), None);
+        assert_eq!(Reply::output(&[6, 1, 0]), None);
+        assert_eq!(Reply::output(&[6, 5, 0, 0, 0, b'a', b'b']), None);
+        let mut extra = message.to_vec();
+        extra.push(0);
+        assert_eq!(Reply::output(&extra), None);
+    }
+
+    #[test]
+    fn queue_peeks_and_consumes_whole_frames_and_rejects_oversized_ones() {
+        let first = Reply::Output { bytes: b"one".to_vec() }.encode();
+        let second = Reply::Done.encode();
+        let mut queue = Queue::default();
+
+        // Fewer than four bytes of length header.
+        queue.push(&first[..3]);
+        assert_eq!(queue.peek_frame(100), Ok(None));
+
+        // Length arrived, body incomplete.
+        queue.push(&first[3..first.len() - 1]);
+        assert_eq!(queue.peek_frame(100), Ok(None));
+        assert_eq!(queue.peek_frame(first.len() - 5), Err(()));
+
+        // Complete first frame plus second frame; exact max succeeds.
+        queue.push(&first[first.len() - 1..]);
+        queue.push(&second);
+        let msg = queue.peek_frame(first.len() - 4).unwrap().unwrap();
+        assert_eq!(msg, &first[4..]);
+        let len = msg.len();
+        // Peeking twice without consuming returns the same frame.
+        assert_eq!(queue.peek_frame(100), Ok(Some(&first[4..])));
+        queue.consume_frame(len);
+
+        assert_eq!(queue.peek_frame(100), Ok(Some(&second[4..])));
+        assert_eq!(queue.take_frame(100), Ok(Some(second[4..].to_vec())));
+        assert!(queue.is_empty());
+        assert_eq!(queue.take_frame(100), Ok(None));
     }
 }
