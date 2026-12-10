@@ -795,3 +795,21 @@ fn places_scrolled_into_the_history_stay_while_it_keeps_their_rows() {
     prune(&mut s);
     assert_eq!(from(&s, -1), []);
 }
+
+#[test]
+fn a_chunk_without_q_keeps_the_quiet_the_first_chunk_asked() {
+    // As icat and yazi send them: q on the first chunk alone. kitty takes a
+    // later chunk's q only when it is not 0 (kitty/graphics.c, line 3159),
+    // and so does Ghostty (graphics_exec.zig, lines 89 to 102).
+    let mut s = Screen::new(10, 5);
+    assert_eq!(answers(&mut s, &g("a=t,i=1,f=24,s=1,v=2,q=2,m=1", "////")), "");
+    assert_eq!(answers(&mut s, &g("m=0", "////")), "");
+    assert_eq!(s.images().len(), 1);
+    // A later chunk's q of 1 or more is heeded: Ghostty's own vector, OK
+    // left unanswered (graphics_exec.zig, lines 1550 to 1579).
+    assert_eq!(answers(&mut s, &g("a=t,f=24,t=d,s=1,v=2,c=10,r=1,m=1,i=2,q=0", "////")), "");
+    assert_eq!(answers(&mut s, &g("m=0,q=1", "////")), "");
+    // An error still is, if the first chunk let it be.
+    assert_eq!(answers(&mut s, &g("a=t,i=3,f=24,s=2,v=2,q=1,m=1", "////")), "");
+    assert_eq!(answers(&mut s, &g("m=0", "////")), "\x1b_Gi=3;ENODATA:Insufficient image data: 6 < 12\x1b\\");
+}

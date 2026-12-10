@@ -1154,7 +1154,11 @@ at `50930a4`; the protocol is
   inflated by the engine's own inflate, checked against zlib's output.
   Answers are kitty's, `CODE:detail`; one to a command naming an image by
   number alone has no leading comma, as Ghostty writes it (kitty writes
-  one: `kitty/graphics.c#L1164-L1165`).
+  one: `kitty/graphics.c#L1164-L1165`). A later chunk's `q` is heeded only
+  if it is 1 or more: a chunk without keeps the first chunk's, as kitty
+  and Ghostty keep it (`graphics.c#L3159`, `graphics_exec.zig#L89-L102`),
+  so a program that asks for quiet on its first chunk alone, as icat and
+  yazi do, hears nothing typed into it.
 - **What it refuses, answering EINVAL**: files, temporary files and shared
   memory (`t=f`, `t=t`, `t=s`): a Terminal's program may run on another
   machine, and the Core reading paths for it would be a door left open;

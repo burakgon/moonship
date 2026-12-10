@@ -380,11 +380,15 @@ impl Images {
     /// whole the image kept, if it is, or why not; and the reply, if any.
     pub fn transmit(&mut self, command: Command) -> (Command, Result<Option<u64>, Error>, Option<Vec<u8>>) {
         // A direct transmission while one is coming in chunks is its next
-        // chunk, whatever its other keys say; its `q` is the one answered.
+        // chunk, whatever its other keys say; its `q` is the one answered,
+        // if it gives one: a chunk without keeps the first chunk's, as kitty
+        // and Ghostty keep it.
         let (first, data) = match self.loading.take() {
             Some(Loading { command: mut first, mut data }) => {
                 data.extend_from_slice(&command.payload);
-                first.quiet = command.quiet;
+                if command.quiet != 0 {
+                    first.quiet = command.quiet;
+                }
                 first.more = command.more;
                 (first, data)
             }

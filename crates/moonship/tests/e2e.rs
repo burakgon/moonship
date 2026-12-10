@@ -2481,9 +2481,9 @@ fn images_of(count: u32, shade: u8) -> Vec<u8> {
         for (n, chunk) in chunks.iter().enumerate() {
             let keys = match n {
                 0 => format!("a=t,i={},f=32,s=1024,v=1024,q=2,m=1", i + 1),
-                // The last chunk's q is the one heeded.
-                last if last + 1 == chunks.len() => "m=0,q=2".to_owned(),
-                _ => "m=1,q=2".to_owned(),
+                // q on the first chunk alone, as icat and yazi send it.
+                last if last + 1 == chunks.len() => "m=0".to_owned(),
+                _ => "m=1".to_owned(),
             };
             out.extend_from_slice(format!("\x1b_G{keys};").as_bytes());
             out.extend_from_slice(chunk);
