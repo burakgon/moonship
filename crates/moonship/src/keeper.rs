@@ -31,6 +31,16 @@ const PAUSE_ABOVE: usize = 4 << 20;
 const RESUME_BELOW: usize = 1 << 20;
 /// The most output read from one Terminal before the others get a turn.
 const ROUND: usize = 256 << 10;
+/// A round that has read this much found the terminal's queue full: its
+/// program writes faster than it is read. On macOS a terminal gives at most
+/// 1 KiB a read, and less once carriage returns are added to its lines: a
+/// full queue reads as some 1021 bytes, so half of it marks one.
+const SATURATED: usize = 512;
+/// How many reads at once bridge the gap while such a program refills the
+/// queue, which takes it microseconds, before the kqueue is asked again:
+/// Ghostty's number (its `termio/Exec.zig`, which measured 8 to 16 to catch
+/// over 90% of the gaps and nearly double what is drained).
+const SPINS: usize = 16;
 /// The kqueue timer that restarts a Core.
 const RESTART: usize = 1;
 
@@ -223,7 +233,7 @@ impl Keeper {
             sys::EVFILT_TIMER if ev.ident == RESTART => self.start_core(),
             sys::EVFILT_READ => match self.sources.get(&fd).copied() {
                 Some(Source::Core) => self.read_core(),
-                Some(Source::Terminal(id)) => self.read_terminal(id, usize::try_from(ev.data).unwrap_or(0)),
+                Some(Source::Terminal(id)) => self.read_terminal(id),
                 None => {}
             },
             sys::EVFILT_WRITE => match self.sources.get(&fd).copied() {
@@ -250,6 +260,8 @@ impl Keeper {
 
     fn try_start_core(&mut self) -> io::Result<()> {
         let (ours, theirs) = UnixStream::pair()?;
+        sys::socket_buffers(ours.as_raw_fd())?;
+        sys::socket_buffers(theirs.as_raw_fd())?;
         let listener = self.listener.as_raw_fd();
         sys::set_cloexec(theirs.as_raw_fd(), false)?;
         sys::set_cloexec(listener, false)?;
@@ -600,6 +612,8 @@ impl Keeper {
         let core_pid = match state.core {
             Some(c) => {
                 let stream = UnixStream::from(sys::adopt(c.fd)?);
+                // A Keeper of before made the socket with the system's 8 KiB.
+                sys::socket_buffers(c.fd)?;
                 keeper.kq.change(c.fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
                 keeper.sources.insert(c.fd, Source::Core);
                 let started = Instant::now().checked_sub(c.age).unwrap_or_else(Instant::now);
@@ -703,13 +717,17 @@ impl Keeper {
         }
     }
 
-    /// Reads what Terminal `id`'s program wrote, up to a round: until it has
-    /// the `available` bytes the kqueue told of, rather than until a read
-    /// finds nothing, which would cost a read every time.
-    fn read_terminal(&mut self, id: u32, available: usize) {
+    /// Reads what Terminal `id`'s program wrote, up to a round: until a read
+    /// finds nothing. A terminal gives at most 1 KiB a read on macOS, and a
+    /// program writing on refills it within microseconds of its being read:
+    /// once a round finds the queue full, a few reads more bridge each such
+    /// gap, as Ghostty's do, rather than send the Core a message and ask the
+    /// kqueue again for each KiB while the program waits on both. Output that
+    /// fits a read goes at once.
+    fn read_terminal(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let mut output = Vec::new();
-        let mut ended = false;
+        let (mut ended, mut spins) = (false, 0);
         while output.len() < ROUND {
             match t.master.read(&mut self.buffer) {
                 Ok(0) => {
@@ -718,10 +736,9 @@ impl Keeper {
                 }
                 Ok(n) => {
                     output.extend_from_slice(&self.buffer[..n]);
-                    if output.len() >= available {
-                        break;
-                    }
+                    spins = 0;
                 }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && output.len() >= SATURATED && spins < SPINS => spins += 1,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 // EIO: every process has closed its side of the terminal.

@@ -4,6 +4,7 @@ use crate::runtime::Runtime;
 use crate::sys;
 use crate::wire::{self, Reply, Request};
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -86,6 +87,15 @@ fn exchange(stream: &mut UnixStream, request: &Request) -> io::Result<Reply> {
     wire::send(stream, &request.encode())?;
     let message = wire::receive(stream, wire::MAX_FRAME)?;
     Reply::decode(&message).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed reply"))
+}
+
+/// Has a connection that a Terminal's output is to stream on, as a
+/// viewer's or a watcher's, hold [`sys::SOCKET_BUFFER`] bytes on its way:
+/// the Core's side is set as it starts sending. Connections that ask and
+/// are answered, or follow the Sidebar, keep the system's 8 KiB, so that a
+/// follower that falls behind is found behind soon, and hears the latest.
+pub fn for_output(stream: &UnixStream) {
+    let _ = sys::socket_buffers(stream.as_raw_fd());
 }
 
 fn connect_to(start: bool) -> io::Result<Option<UnixStream>> {

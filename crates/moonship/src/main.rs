@@ -386,6 +386,7 @@ fn watch(id: &str) -> Result<(), String> {
     use std::io::Write as _;
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
     let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    cli::for_output(&stream);
     wire::send(&mut stream, &Request::Watch { id }.encode()).map_err(|e| e.to_string())?;
     let mut stdout = std::io::stdout().lock();
     loop {

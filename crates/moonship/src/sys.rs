@@ -4,7 +4,7 @@
 //! the macOS SDK headers. This is the only module allowed to use `unsafe`.
 #![allow(unsafe_code)]
 
-use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_ulong, c_void};
+use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_uint, c_ulong, c_void};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -92,6 +92,7 @@ const LOCK_NB: c_int = 4;
 const NSIG: c_int = 32;
 
 unsafe extern "C" {
+    fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, len: c_uint) -> c_int;
     fn posix_openpt(oflag: c_int) -> c_int;
     fn grantpt(fd: c_int) -> c_int;
     fn unlockpt(fd: c_int) -> c_int;
@@ -304,6 +305,28 @@ unsafe impl std::alloc::GlobalAlloc for Memory {
 pub fn uid() -> u32 {
     // SAFETY: getuid cannot fail.
     unsafe { getuid() }
+}
+
+/// How much a socket between Moonship's processes holds each way: macOS
+/// gives a Unix socket 8 KiB, which had a Terminal's output go from the
+/// Keeper to the Core, and from the Core to the App, 8 KiB a wakeup of
+/// each. Only what is in flight takes memory.
+pub const SOCKET_BUFFER: c_int = 1 << 20;
+
+/// Lets socket `fd` hold [`SOCKET_BUFFER`] bytes each way.
+pub fn socket_buffers(fd: RawFd) -> io::Result<()> {
+    const SOL_SOCKET: c_int = 0xffff;
+    const SO_SNDBUF: c_int = 0x1001;
+    const SO_RCVBUF: c_int = 0x1002;
+    for option in [SO_SNDBUF, SO_RCVBUF] {
+        let size = SOCKET_BUFFER;
+        // SAFETY: an int, by its address and size, which setsockopt reads.
+        let set = unsafe { setsockopt(fd, SOL_SOCKET, option, (&raw const size).cast(), size_of::<c_int>() as c_uint) };
+        if set != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 /// The working folder of process `pid`, if it still runs and its path is

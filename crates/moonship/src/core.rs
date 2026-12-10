@@ -220,6 +220,8 @@ impl Core {
     /// Terminal missing.
     fn start(runtime: Runtime) -> io::Result<Self> {
         let mut keeper = UnixStream::from(inherited(KEEPER_FD_VAR)?);
+        // A Keeper of before made the socket with the system's 8 KiB.
+        sys::socket_buffers(keeper.as_raw_fd())?;
         let listener = UnixListener::from(inherited(LISTENER_FD_VAR)?);
         let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("the Keeper did not {what}"));
         let hello = ToCore::decode(&wire::receive(&mut keeper, link::MAX_FRAME)?);
@@ -728,6 +730,7 @@ impl Core {
                 Some(t) if t.ended => Reply::Done,
                 Some(t) => {
                     t.watchers.push(client);
+                    let _ = sys::socket_buffers(client);
                     Reply::Watching
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
@@ -886,6 +889,8 @@ impl Core {
         let Some(t) = self.terminals.get_mut(&id) else {
             return Some(Reply::Failed { reason: format!("no terminal {id}") });
         };
+        // Its output streams on this connection from now on.
+        let _ = sys::socket_buffers(client);
         let ended = t.ended;
         if !ended {
             t.viewers.push(client);
@@ -1424,7 +1429,9 @@ impl Core {
         let state = State::decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
         let listener = UnixListener::from(sys::adopt(state.listener)?);
-        let mut keeper = Peer::new(UnixStream::from(sys::adopt(state.keeper)?));
+        let keeper = UnixStream::from(sys::adopt(state.keeper)?);
+        sys::socket_buffers(keeper.as_raw_fd())?;
+        let mut keeper = Peer::new(keeper);
         keeper.inbox = Queue::from(state.keeper_inbox);
         keeper.outbox = Queue::from(state.keeper_outbox);
         let mut core = Core::new(runtime, listener, keeper, state.next_id)?;

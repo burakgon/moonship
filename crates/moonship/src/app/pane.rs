@@ -260,6 +260,7 @@ pub struct Pane {
 /// screen they come to.
 pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
     let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    cli::for_output(&stream);
     wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
     let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
     let (cols, rows, owed) = match Reply::decode(&first) {
@@ -285,7 +286,7 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                     return;
                 }
                 inbox.clear();
-                let attached = cli::reconnect().and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
+                let attached = cli::reconnect().inspect(cli::for_output).and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
                 match attached {
                     Some(next) => {
                         let mut shared = lock(live);

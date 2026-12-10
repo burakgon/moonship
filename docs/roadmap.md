@@ -123,10 +123,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   in at most 8 MiB, and blocks of a megabyte or more go back to the
   kernel when freed. A Terminal of 200 columns that printed 12,000 rows
   left the Core at 7.3 MB, where it took 52 MB.
-- **Output as fast as macOS's PTY gives it** (2026-12-10): 135 MB of
-  base64 text through a Terminal in 0.83 s with the release build, about
-  163 MB/s (from 80), where a C program that does nothing but read the
-  same PTY gets 175 MB/s.
+- **Output at some 260 MB/s** (2026-12-10): from 80, then 163, where a
+  plain reader of the PTY stops at 175; the sockets output streams on hold
+  1 MiB rather than macOS's 8 KiB, and the Keeper bridges the PTY's 1 KiB
+  reads as Ghostty's reader does.
 - **The App asks once whether to add Claude Code's hook** (2026-12-10):
   at its first launch with Claude Code there and the hook not, a card
   shows the file and the exact command `moonship hooks install` would add

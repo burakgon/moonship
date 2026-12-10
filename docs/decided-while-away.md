@@ -26,7 +26,8 @@ say the word and it changes.
   `attach` write at most 16 per sequence, which every terminal reads.
 - **An escape sequence with two intermediates is ignored**, as no known
   sequence has two.
-- **Output goes through as fast as macOS's PTY gives it.** 135 MB of
+- **Output went through as fast as a plain reader of the PTY gets it**
+  (see the next point: that was not the PTY's limit). 135 MB of
   base64 text (lines of 76 columns, `cat` in a Terminal) takes 0.83 s
   with the release build, about 163 MB/s, where it took 1.7 s; a C
   program that only reads the same PTY gets 175 MB/s with a terminal's
@@ -37,16 +38,40 @@ say the word and it changes.
   time through the parser; a snapshot (each checkpoint, and what a viewer
   is first sent) writes such text as its bytes; a row scrolled out of a
   full history comes back as the blank row at the bottom, so scrolling
-  allocates nothing. The Keeper also stops reading once it has read what
-  the kqueue said was there, saving the read that would find nothing:
-  what that is worth is lost in the noise of these measurements. The Core
-  and the Keeper now each wait for the PTY about half the time. Proven by a randomized test that the screen is the same
+  allocates nothing. The Keeper also stopped reading once it had read
+  what the kqueue said was there, saving the read that would find
+  nothing; it no longer does (see the next point). The Core and the
+  Keeper then each waited for the PTY about half the time. Proven by a randomized test that the screen is the same
   however its output is split (it found the one case the first version
   missed: a cluster filled to the brim by repeating a Prepend character
   holds on to the ASCII character after it), and against 22 deliberately
   broken builds, all caught but one that could never matter (it read a
   control character in a cell as text; no cell holds one). The Keeper's
   change only saves a read, so no test can tell it from the old one.
+- **Output goes through at some 260 MB/s, past what a plain reader of the
+  PTY gets.** Two things held it at 150, neither the PTY:
+  - **macOS gives a Unix socket 8 KiB each way**, so a Terminal's output
+    went from the Keeper to the Core, and on to the App, 8 KiB a wakeup of
+    each. The sockets output streams on (the Keeper's to the Core, a
+    viewer's, a watcher's) now hold 1 MiB; the others keep 8 KiB, so that
+    a Sidebar follower that falls behind is found behind soon, and hears
+    the latest: its test caught that when the first try gave every
+    connection 1 MiB. Only what is in flight takes memory.
+  - **A PTY's master gives at most 1 KiB a read on macOS** (some 1021
+    bytes once line feeds gain carriage returns), and a program writing
+    on refills it within microseconds: once a round has read half a KiB,
+    the Keeper reads at once up to 16 times more before asking the kqueue
+    again, as Ghostty's reader does (its `termio/Exec.zig`, read at
+    50930a4, which measured it). A Rust program reading a PTY so gets 355
+    MB/s here, 185 with blocking reads. Output that fits one read goes at
+    once: a key's echo still takes 0.40 ms (median).
+  Measured on a busy Mac: the Keeper and the Core alone, 150 to 270 MB/s;
+  through a Terminal the App shows, 120 to 140 before, 215 to 260 now
+  (one run of seven, 140), where Ghostty measured 293 in the same harness.
+  Tried and not kept: running the Keeper and the Core as user-initiated
+  work (no change), and waiting up to a millisecond for the next refill,
+  as Ghostty's reader does while its parser is busy (slower here, where
+  the parser is another process).
 - **The history keeps at most 10,000 lines, in at most 8 MiB.** A line
   is a row and the rows autowrap continued it on, so that a narrower
   screen, which makes more rows of the same lines, forgets none while its
@@ -1520,7 +1545,7 @@ at `50930a4`; the protocol is
   | Launch to first frame | 107 ms (median; 91 in a quieter run before), 139 ms from Moonship.app |
   | Key to the frame that shows its echo | 0.24 to 0.41 ms (median), 0.6 to 1.7 ms (99th percentile), and a display's refresh |
   | A frame | 0.05 to 0.17 ms (median) |
-  | Output through a Terminal the App shows | 140 to 169 MB/s, as busy as the Mac was |
+  | Output through a Terminal the App shows | 259 MB/s (median; 140 to 169 while sockets held 8 KiB) |
   | Memory at rest, 1 Terminal | 53 MB: App 49 (25 of it the window's surfaces), Core 1.8, Keeper 1.5 |
   | Memory at rest, 20 Terminals | 69 MB: App 63 (38 of it the window's surfaces), Core 3.4, Keeper 2.0 |
   | Processor at rest, 20 Terminals | 0.002% to 0.013% of a core |

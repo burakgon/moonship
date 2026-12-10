@@ -25,6 +25,7 @@ const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 
 pub fn run(id: u32) -> Result<(), String> {
     let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+    cli::for_output(&stream);
     wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
     let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
     let (screen, owed) = match Reply::decode(&first) {
