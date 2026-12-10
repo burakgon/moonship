@@ -1,6 +1,6 @@
 //! The App's menus, and the commands they give it.
 
-use macos::appkit::MenuItem::{Action, Command as Do, Separator};
+use macos::appkit::MenuItem::{Action, Command as Do, Hidden, Separator};
 use macos::appkit::Menu;
 use macos::appkit::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
 
@@ -19,10 +19,15 @@ pub enum Command {
     Find,
     FindNext,
     FindPrevious,
+    /// Make the Terminals' text a point bigger or smaller, or as the
+    /// settings have it.
+    Bigger,
+    Smaller,
+    ActualSize,
 }
 
 impl Command {
-    const ALL: [Command; 10] = [
+    const ALL: [Command; 13] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -33,6 +38,9 @@ impl Command {
         Command::Find,
         Command::FindNext,
         Command::FindPrevious,
+        Command::Bigger,
+        Command::Smaller,
+        Command::ActualSize,
     ];
 
     /// The command a menu item gives by its number.
@@ -68,15 +76,28 @@ const EDIT: Menu = Menu {
     ],
 };
 
+/// The text's size, as Terminal.app's View menu has it: ⌘= makes it
+/// bigger too, as the plus is shifted on most keyboards.
+const VIEW: Menu = Menu {
+    title: "View",
+    items: &[
+        Do("Bigger", Command::Bigger as isize, "+", COMMAND),
+        Hidden(Command::Bigger as isize, "=", COMMAND),
+        Do("Smaller", Command::Smaller as isize, "-", COMMAND),
+        Do("Actual Size", Command::ActualSize as isize, "0", COMMAND),
+    ],
+};
+
 /// The App's menus: the Sidebar's Terminals are opened and gone through
 /// from them.
-pub const APP: [Menu; 4] = [
+pub const APP: [Menu; 5] = [
     MOONSHIP,
     Menu {
         title: "File",
         items: &[Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND), Separator, Do("Close Terminal", Command::CloseTerminal as isize, "w", COMMAND)],
     },
     EDIT,
+    VIEW,
     Menu {
         title: "Window",
         items: &[
@@ -93,4 +114,4 @@ pub const APP: [Menu; 4] = [
 ];
 
 /// The menus of a window that shows one Terminal, with no Sidebar.
-pub const ONE: [Menu; 3] = [MOONSHIP, EDIT, Menu { title: "Window", items: &[Action("Minimize", c"performMiniaturize:", "m", COMMAND)] }];
+pub const ONE: [Menu; 4] = [MOONSHIP, EDIT, VIEW, Menu { title: "Window", items: &[Action("Minimize", c"performMiniaturize:", "m", COMMAND)] }];

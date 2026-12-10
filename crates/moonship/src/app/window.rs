@@ -33,7 +33,7 @@ use super::renderer::{Align, Mark, Renderer};
 use super::sidebar::{self, Bar, Divider, Rect};
 use super::theme::{DARK, Theme};
 use super::SCALE;
-use crate::settings::{self, Settings};
+use crate::settings::{self, FONT_SIZES, Settings};
 use crate::{claude, cli};
 use crate::wire::{self, Reply, Request};
 
@@ -137,6 +137,7 @@ fn open(
     let remembered = SettingsScreen::remembered(&settings, DARK);
     let viewer = Viewer {
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
+        zoomed: 0.0,
         focused: 0,
         bar,
         requests,
@@ -371,6 +372,9 @@ const DRAG: f64 = 4.0;
 struct Viewer {
     /// The Terminals shown, in the order they are drawn.
     panes: Vec<Pane>,
+    /// Points the View menu made the Terminals' text bigger by, or smaller:
+    /// never written to the settings, which keep their size.
+    zoomed: f64,
     /// The Pane keys go to.
     focused: usize,
     /// The Sidebar, in the App; none in a window onto one Terminal.
@@ -506,6 +510,9 @@ impl Viewer {
                                 }
                             }
                         }
+                        Command::Bigger => self.zoom(view, 1.0),
+                        Command::Smaller => self.zoom(view, -1.0),
+                        Command::ActualSize => self.zoom(view, 0.0),
                         Command::Settings => {}
                     }
                 }
@@ -905,9 +912,10 @@ impl Viewer {
         if settings == self.settings && theme == self.theme {
             return;
         }
+        // A font the settings choose is taken at their size.
         if (&settings.font, settings.font_size) != (&self.settings.font, self.settings.font_size) {
             match settings.terminal_font() {
-                Ok(font) => self.glyphs = Glyphs::new(font, self.glyphs.scale),
+                Ok(font) => (self.glyphs, self.zoomed) = (Glyphs::new(font, self.glyphs.scale), 0.0),
                 Err(reason) => {
                     eprintln!("moonship: cannot use {} at {} points: {reason}", settings.font, settings.font_size);
                     settings.font.clone_from(&self.settings.font);
@@ -1357,7 +1365,7 @@ impl Viewer {
 
     fn resized(&mut self, view: View, width: usize, height: usize, scale: f64) {
         if scale != self.glyphs.scale
-            && let Ok(font) = self.settings.terminal_font()
+            && let Ok(font) = self.settings.terminal_font_at(self.settings.font_size + self.zoomed)
         {
             self.glyphs = Glyphs::new(font, scale);
         }
@@ -1369,6 +1377,24 @@ impl Viewer {
     fn quit(&self, view: View) {
         view.release_private_pasteboard();
         self.app.terminate();
+    }
+
+    /// Makes the Terminals' text `by` points bigger, or smaller if negative,
+    /// within the sizes the settings allow; as the settings have it with 0.
+    fn zoom(&mut self, view: View, by: f64) {
+        let base = self.settings.font_size;
+        let zoomed = if by == 0.0 { 0.0 } else { (base + self.zoomed + by).clamp(*FONT_SIZES.start(), *FONT_SIZES.end()) - base };
+        if zoomed == self.zoomed {
+            return;
+        }
+        match self.settings.terminal_font_at(base + zoomed) {
+            Ok(font) => {
+                (self.glyphs, self.zoomed) = (Glyphs::new(font, self.glyphs.scale), zoomed);
+                self.place();
+                view.request_frame();
+            }
+            Err(reason) => eprintln!("moonship: cannot use {} at {} points: {reason}", self.settings.font, base + zoomed),
+        }
     }
 
     /// The find bar of the Pane keys go to, laid out, if it is open.
@@ -1484,12 +1510,15 @@ impl Viewer {
                 Some(card) => reply_text(&card.told()),
                 None => reply(Err("no card asks about Claude Code's hook".into())),
             },
-            // What the Find menu items do, for the same reason.
-            [what @ ("find" | "find-next" | "find-previous")] => {
+            // What the Find and View menu items do, for the same reason.
+            [what @ ("find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size")] => {
                 let command = match *what {
                     "find" => Command::Find,
                     "find-next" => Command::FindNext,
-                    _ => Command::FindPrevious,
+                    "find-previous" => Command::FindPrevious,
+                    "bigger" => Command::Bigger,
+                    "smaller" => Command::Smaller,
+                    _ => Command::ActualSize,
                 };
                 self.handle(view, Event::Command(command as isize));
                 reply(Ok(()));

@@ -89,6 +89,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   through snapshots, the history, reflow and `attach`; ⌘ held over one
   underlines it, ⌘-click opens it, to the web or to mail only. A URL in
   the text is one too, wrapped or not.
+- **The text's size** (2026-12-10): ⌘+, ⌘- and ⌘0 from a View menu, in
+  every Pane at once, never written to the settings.
 - **Find** (2026-12-10): ⌘F, a find bar over the Pane keys go to, finding
   in its Terminal's history and main screen within lines, the newest
   first; `moonship find` from the command line. Not yet: regular

@@ -303,6 +303,8 @@ methods! {
     fn set_submenu(menu: Id) = Instance c"NSMenuItem" c"setSubmenu:";
     fn set_key_equivalent_modifier_mask(mask: usize) = Instance c"NSMenuItem" c"setKeyEquivalentModifierMask:";
     fn set_tag(tag: isize) = Instance c"NSMenuItem" c"setTag:";
+    fn set_hidden(hidden: bool) = Instance c"NSMenuItem" c"setHidden:";
+    fn set_allows_key_equivalent_when_hidden(allows: bool) = Instance c"NSMenuItem" c"setAllowsKeyEquivalentWhenHidden:";
     fn tag() -> isize = Instance c"NSMenuItem" c"tag";
     fn set_target(target: Id) = Instance c"NSMenuItem" c"setTarget:";
     fn main_menu() -> Id = Instance c"NSApplication" c"mainMenu";
@@ -490,6 +492,8 @@ pub enum MenuItem {
     /// One of the application's commands, told to the view as
     /// `Event::Command` with its number.
     Command(&'static str, isize, &'static str, usize),
+    /// Another key for a command, which the menu does not show.
+    Hidden(isize, &'static str, usize),
     Separator,
 }
 
@@ -755,14 +759,19 @@ impl View {
                             }
                             MenuItem::Action(title, action, key, mask) => (title, action, key, mask),
                             MenuItem::Command(title, _, key, mask) => (title, c"command:", key, mask),
+                            MenuItem::Hidden(_, key, mask) => ("", c"command:", key, mask),
                         };
                         let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string(key)?.as_id());
                         if mask != modifiers::COMMAND {
                             set_key_equivalent_modifier_mask(added, mask);
                         }
-                        if let MenuItem::Command(_, command, _, _) = *item {
+                        if let MenuItem::Command(_, command, _, _) | MenuItem::Hidden(command, _, _) = *item {
                             set_tag(added, command);
                             set_target(added, self.0);
+                        }
+                        if let MenuItem::Hidden(..) = *item {
+                            set_hidden(added, true);
+                            set_allows_key_equivalent_when_hidden(added, true);
                         }
                     }
                     let holder = Retained::take(new_object(item_class)).ok_or("no menu item")?;

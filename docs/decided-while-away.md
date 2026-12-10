@@ -1176,6 +1176,20 @@ say the word and it changes.
   and 13 broken Apps; 4 survived at first, as no test had three places to
   go between, typed on from an older one, raced the Core, or composed.
 
+## The text's size
+
+- **⌘+ and ⌘- make the Terminals' text a point bigger or smaller, ⌘0 as
+  the settings have it**, from a View menu, as Terminal.app's and every
+  terminal's: in every Pane of the window at once, as one font draws them
+  all, within the 6 to 72 points the settings allow. ⌘= makes it bigger
+  too, from an item the menu does not show, as the plus is shifted on
+  most keyboards. The size is never written to the settings, which the
+  App only writes when you click in its settings screen; a size the
+  settings choose is taken as it is, and what was made bigger or smaller
+  starts from it again. Proven by a test of the App, against 4
+  deliberately broken builds; one survived at first, as no test made the
+  text smaller after the settings chose a size.
+
 ## Clipboard
 
 - **A program sets the clipboard (OSC 52) and never reads it.** Its text,
@@ -1480,6 +1494,8 @@ these are checked only in pictures of them):
   ⌘ over it underlines it and shows a hand; ⌘-click opens it in your
   browser. The tests never open one: in control mode the App only tells
   what it would open.
+- ⌘+, ⌘- and ⌘0 on your keyboard: on Turkish-QWERTY the plus is a key of
+  its own, and AppKit fits the menu's keys to the layout.
 - The find bar (⌘F), in each theme: what is found in orange under dark
   ink, the bar's own look over the Pane's top right, and its keys on your
   keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.

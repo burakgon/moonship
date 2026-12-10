@@ -7380,3 +7380,51 @@ fn the_find_bar_finds_nothing_under_a_core_of_before_find_previous_version() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(ms.ok(&["read", &id]).lines().nth(1), Some(""));
 }
+
+#[test]
+fn the_view_menu_makes_the_text_bigger_and_smaller_and_leaves_the_settings_be() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "while read x; do stty size; done"]);
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // The size the program is told as rows and columns, once it is told
+    // the same twice and `wanted` likes it.
+    let told = |wanted: &dyn Fn((u32, u32)) -> bool| -> (u32, u32) {
+        let (deadline, mut last) = (Instant::now() + Duration::from_secs(5), None);
+        loop {
+            ms.ok(&["write", &id, "\r"]);
+            std::thread::sleep(Duration::from_millis(50));
+            let screen = ms.ok(&["read", &id]);
+            let size = screen.lines().rfind(|row| !row.is_empty()).and_then(|row| row.split_once(' ')).and_then(|(rows, cols)| Some((rows.parse().ok()?, cols.parse().ok()?)));
+            if let Some(size) = size
+                && last == Some(size)
+                && wanted(size)
+            {
+                return size;
+            }
+            last = size;
+            assert!(Instant::now() < deadline, "the program was told {size:?}");
+        }
+    };
+    let first = told(&|_| true);
+    // Two points bigger: fewer rows and columns fit.
+    assert_eq!(app.ask("bigger"), "ok");
+    assert_eq!(app.ask("bigger"), "ok");
+    let bigger = told(&|(rows, cols)| rows < first.0 && cols < first.1);
+    // As the settings have it again; then a point smaller: more fit.
+    assert_eq!(app.ask("actual-size"), "ok");
+    told(&|size| size == first);
+    assert_eq!(app.ask("smaller"), "ok");
+    let smaller = told(&|(rows, cols)| rows > first.0 && cols > first.1);
+    assert!(bigger.1 < first.1 && first.1 < smaller.1);
+    // None of it is written to the settings, which the App never makes.
+    assert!(!ms.dir.join("config").join("settings").exists());
+    // A size the settings choose is taken as it is: two points bigger than
+    // the size at first, as the text was made, not three.
+    write_settings(&ms, "font-size = 15\n");
+    told(&|size| size == bigger);
+    // And made smaller from there: two points smaller is the size at first.
+    assert_eq!(app.ask("smaller"), "ok");
+    assert_eq!(app.ask("smaller"), "ok");
+    told(&|size| size == first);
+}

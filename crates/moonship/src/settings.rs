@@ -82,7 +82,7 @@ impl Settings {
                 self.font = value.into();
             }
             "font-size" => {
-                self.font_size = value.parse().ok().filter(|size: &f64| (6.0..=72.0).contains(size)).ok_or_else(|| format!("font-size is a size in points from 6 to 72, not {value:?}"))?;
+                self.font_size = value.parse().ok().filter(|size: &f64| FONT_SIZES.contains(size)).ok_or_else(|| format!("font-size is a size in points from 6 to 72, not {value:?}"))?;
             }
             "sounds" => {
                 self.sounds = match value {
@@ -155,13 +155,21 @@ pub fn read(path: &Path, now: &Settings) -> Result<Option<(Settings, Vec<Problem
     }
 }
 
+/// The sizes of the Terminals' text, in points.
+pub const FONT_SIZES: std::ops::RangeInclusive<f64> = 6.0..=72.0;
+
 impl Settings {
     /// The Terminals' font, as these settings name it.
     pub fn terminal_font(&self) -> Result<macos::font::Font, String> {
+        self.terminal_font_at(self.font_size)
+    }
+
+    /// The Terminals' font, as these settings name it, at `size` points.
+    pub fn terminal_font_at(&self, size: f64) -> Result<macos::font::Font, String> {
         if self.font.eq_ignore_ascii_case(SYSTEM_FONT) {
-            return macos::font::Font::monospaced(self.font_size);
+            return macos::font::Font::monospaced(size);
         }
-        macos::font::Font::named(&self.font, self.font_size)?.ok_or_else(|| format!("no font called {:?} on this Mac", self.font))
+        macos::font::Font::named(&self.font, size)?.ok_or_else(|| format!("no font called {:?} on this Mac", self.font))
     }
 }
 
