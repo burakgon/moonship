@@ -191,6 +191,12 @@ impl Screen {
                     continue;
                 }
             }
+            // The text of a string, as an image's data is, a run at a time.
+            let taken = self.parser.collect_run(rest);
+            if taken > 0 {
+                rest = &rest[taken..];
+                continue;
+            }
             self.parser.advance(byte, &mut self.grid);
             rest = after;
         }
@@ -956,40 +962,65 @@ pub(crate) fn write_pen(out: &mut Vec<u8>, links: &Links, from: &mut Style, to: 
 
 /// The bytes base64 text holds, padded or not; none if it is no base64, as
 /// `?` is.
+/// The characters of base64, by the six bits each stands for.
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
 /// Writes `bytes` in base64, padded.
 pub(crate) fn write_base64(out: &mut Vec<u8>, bytes: &[u8]) {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     out.reserve(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
-        for i in 0..4 {
-            out.push(if i <= chunk.len() { ALPHABET[(n >> (18 - 6 * i) & 63) as usize] } else { b'=' });
-        }
+    let six = |n: u32, shift: u32| BASE64[(n >> shift & 63) as usize];
+    // Three bytes make four characters.
+    let (whole, rest) = bytes.as_chunks::<3>();
+    for &[a, b, c] in whole {
+        let n = u32::from(a) << 16 | u32::from(b) << 8 | u32::from(c);
+        out.extend_from_slice(&[six(n, 18), six(n, 12), six(n, 6), six(n, 0)]);
+    }
+    let n = rest.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+    match rest.len() {
+        0 => {}
+        1 => out.extend_from_slice(&[six(n, 18), six(n, 12), b'=', b'=']),
+        _ => out.extend_from_slice(&[six(n, 18), six(n, 12), six(n, 6), b'=']),
     }
 }
 
 pub(crate) fn base64(text: &[u8]) -> Option<Vec<u8>> {
-    let text = text.strip_suffix(b"==").or_else(|| text.strip_suffix(b"=")).unwrap_or(text);
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut held, mut bits) = (0u32, 0);
-    for &c in text {
-        let value = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        held = held << 6 | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((held >> bits) as u8);
+    // Each character's six bits; past 63, no character of base64.
+    const SIXES: [u8; 256] = {
+        let (mut table, mut i) = ([0xff; 256], 0);
+        while i < 64 {
+            table[BASE64[i] as usize] = i as u8;
+            i += 1;
         }
+        table
+    };
+    let text = text.strip_suffix(b"==").or_else(|| text.strip_suffix(b"=")).unwrap_or(text);
+    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    // Four characters make three bytes.
+    let (whole, rest) = text.as_chunks::<4>();
+    for quad in whole {
+        let [a, b, c, d] = quad.map(|x| SIXES[usize::from(x)]);
+        if (a | b | c | d) > 63 {
+            return None;
+        }
+        let n = u32::from(a) << 18 | u32::from(b) << 12 | u32::from(c) << 6 | u32::from(d);
+        out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
     }
-    // A last character alone holds no byte.
-    (bits < 6).then_some(out)
+    let mut n = 0u32;
+    for &x in rest {
+        let six = SIXES[usize::from(x)];
+        if six > 63 {
+            return None;
+        }
+        n = n << 6 | u32::from(six);
+    }
+    // A last character alone holds no byte; two hold one, three two.
+    match rest.len() {
+        0 => {}
+        1 => return None,
+        2 => out.push((n >> 4) as u8),
+        _ => out.extend_from_slice(&[(n >> 10) as u8, (n >> 2) as u8]),
+    }
+    Some(out)
 }
 
 /// Leaves a row going on in the next as it did before its cells changed:

@@ -692,3 +692,58 @@ fn places_this_screen_cannot_show_where_they_belong_are_refused_rather_than_put_
     assert_eq!(answers(&mut s, &g("a=T,i=2,f=24,s=1,v=1,U=1,c=1,r=1", "AAAA")), "\x1b_Gi=2;EINVAL:Unicode placeholders are not supported\x1b\\");
     assert_eq!((s.images().len(), places(&s)), (2, vec![]));
 }
+
+/// Base64 as the protocol's payloads are read: padded or not, a last
+/// character alone holding no byte; anything else no payload.
+fn decoded(text: &[u8]) -> Option<Vec<u8>> {
+    let text = text.strip_suffix(b"==").or_else(|| text.strip_suffix(b"=")).unwrap_or(text);
+    let (mut out, mut held, mut bits) = (Vec::new(), 0u32, 0);
+    for &c in text {
+        let value = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().position(|&a| a == c)?;
+        held = held << 6 | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+        }
+    }
+    (bits < 6).then_some(out)
+}
+
+#[test]
+fn payloads_are_read_as_base64_whatever_their_length_and_padding() {
+    // Random payloads of every length up to 40, mostly base64, some of
+    // them not: each answered as the bytes it holds make it, or dropped.
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for case in 0..20_000 {
+        let len = next(41);
+        let mut text: Vec<u8> = (0..len).map(|_| alphabet[next(64)]).collect();
+        match next(8) {
+            0 => text.push(b'='),
+            1 => text.extend_from_slice(b"=="),
+            2 if len > 0 => text[next(len)] = *b"=-_ *\xc3".get(next(6)).unwrap(),
+            _ => {}
+        }
+        // Image 1 of one pixel's three bytes: OK for three, else too few or
+        // too many; nothing at all for no payload.
+        let mut s = Screen::new(10, 5);
+        let answer = answers(&mut s, &format!("\x1b_Ga=t,i=1,f=24,s=1,v=1;{}\x1b\\", String::from_utf8_lossy(&text)));
+        let expected = match decoded(&text) {
+            None => String::new(),
+            Some(bytes) if bytes.len() == 3 => "\x1b_Gi=1;OK\x1b\\".to_owned(),
+            Some(bytes) if bytes.len() < 3 => format!("\x1b_Gi=1;ENODATA:Insufficient image data: {} < 3\x1b\\", bytes.len()),
+            Some(bytes) => format!("\x1b_Gi=1;EINVAL:image data: {} bytes for 3\x1b\\", bytes.len()),
+        };
+        assert_eq!(answer, expected, "case {case}: {:?}", String::from_utf8_lossy(&text));
+        if let Some(bytes) = decoded(&text).filter(|b| b.len() == 3) {
+            assert_eq!(s.images()[0].data, bytes);
+        }
+    }
+}

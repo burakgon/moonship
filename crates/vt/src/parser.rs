@@ -235,6 +235,21 @@ impl Parser {
         }
     }
 
+    /// Takes the start of `bytes` that a string under way, an OSC's or an
+    /// APC's, collects as it is, a byte at a time as `advance` would: every
+    /// byte from a space up. Returns how many it took: none in any other
+    /// state.
+    pub fn collect_run(&mut self, bytes: &[u8]) -> usize {
+        if !matches!(self.state, State::OscString | State::ApcString) {
+            return 0;
+        }
+        let run = bytes.iter().position(|&b| b < 0x20).unwrap_or(bytes.len());
+        let room = STRING_MAX.saturating_sub(self.string.len());
+        self.string.extend_from_slice(&bytes[..run.min(room)]);
+        self.overflow |= run > room;
+        run
+    }
+
     /// Whether a printable ASCII byte would be printed as it is: no
     /// sequence, string or character is under way.
     pub fn in_ground(&self) -> bool {
