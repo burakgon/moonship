@@ -103,6 +103,11 @@ say the word and it changes.
   through the App, the Core, the Keeper and the kernel, and against 10
   deliberately broken builds, the one that got through at first (sending
   the size to a Keeper of before) caught by a test of a window under one.
+  An App of this version may also meet a Core of before, which runs until
+  it is handed off: that Core refuses a resize that tells the size of
+  cells, so the App tells it the size alone, and the panes still fit
+  (they stayed at the size before; what was typed got through either
+  way). Proven by a test of this App with the Core of the version before.
 - **A hyperlink (OSC 8) is its URI**, printable ASCII of at most 8 KiB:
   anything else is no link, and the id a program may give is not kept, as
   a link is told by where it leads. It is part of the pen, so the text

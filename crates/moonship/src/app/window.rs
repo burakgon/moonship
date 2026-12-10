@@ -242,6 +242,15 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 }
             }
         };
+        // A Core of before the size of cells refuses a resize that tells it,
+        // as one runs until it is handed off: it is told the size alone.
+        let refused = matches!(Reply::decode(&reply), Some(Reply::Failed { reason }) if reason == "malformed request");
+        let reply = match request {
+            Request::Resize { id, cols, rows, cell: Some(_) } if refused => {
+                exchange(&mut stream, &Request::Resize { id, cols, rows, cell: None }.encode()).unwrap_or(reply)
+            }
+            _ => reply,
+        };
         match asker {
             Some(Asker::Pane(live)) => {
                 pane::answered(&live, &reply);

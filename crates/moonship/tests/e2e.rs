@@ -2853,19 +2853,29 @@ fn a_core_reads_the_state_every_earlier_version_hands_down() {
 /// The version before layouts, built once into the target directory.
 const PREVIOUS: &str = "fda0a7a";
 
+/// The version before the size of cells: its Core reads no `cell` with a
+/// resize.
+const BEFORE_CELLS: &str = "90b8f69";
+
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
 fn previous_version() -> PathBuf {
+    version_at(PREVIOUS)
+}
+
+/// The binary of the version at `commit`, built from the repository's
+/// history the first time it is asked for.
+fn version_at(commit: &str) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let dir = root.join("target/previous");
-    let binary = dir.join(format!("moonship-{PREVIOUS}"));
+    let binary = dir.join(format!("moonship-{commit}"));
     if binary.exists() {
         return binary;
     }
-    let source = dir.join(format!("source-{PREVIOUS}"));
+    let source = dir.join(format!("source-{commit}"));
     std::fs::create_dir_all(&source).unwrap();
-    let archive = Command::new("git").args(["archive", PREVIOUS]).current_dir(&root).output().unwrap();
-    assert!(archive.status.success(), "git archive {PREVIOUS} failed");
+    let archive = Command::new("git").args(["archive", commit]).current_dir(&root).output().unwrap();
+    assert!(archive.status.success(), "git archive {commit} failed");
     let mut tar = Command::new("tar").args(["-x", "-C"]).arg(&source).stdin(Stdio::piped()).spawn().unwrap();
     tar.stdin.take().unwrap().write_all(&archive.stdout).unwrap();
     assert!(tar.wait().unwrap().success());
@@ -2921,6 +2931,36 @@ fn an_agent_run_from_a_shell_ends_under_the_previous_versions_keeper() {
     ms.crash_core();
     ms.ok(&["write", &shell, "\r"]);
     wait_until_status_is(&ms, "");
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn this_app_resizes_and_types_in_a_terminal_of_the_previous_versions_core() {
+    let ms = Moonship::new();
+    // The version before runs Moonship: its Core reads no size of cells,
+    // which this App tells with each resize, until it is handed off.
+    let old = version_at(BEFORE_CELLS);
+    let opened = ms.command_from(&old, &["open", "--", "sh", "-c", "while read x; do stty size; done"]).output().unwrap();
+    let a = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    let other = Moonship::new();
+    let probe = other.open(&["sleep", "60"]);
+    let (cw, ch) = Picture::render(&other, &probe, 80, 24).cell;
+    let mut app = AppWindow::open_app(&ms);
+    let [_, _, width, height] = app.describe_until(|d| d.find("pane", &a).is_some()).find("pane", &a).unwrap();
+    let size = format!("{} {}", height / ch, width / cw);
+    assert_ne!(size, "24 80");
+    // It still resizes, and what is typed in it still reaches the program.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert_eq!(app.ask("commit x"), "ok");
+        assert_eq!(app.ask("key down 24 0 0d 0d 0d"), "ok");
+        std::thread::sleep(Duration::from_millis(50));
+        let screen = ms.ok(&["read", &a]);
+        if screen.lines().rfind(|row| !row.is_empty()) == Some(size.as_str()) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the program's size is not {size}: {screen}");
+    }
 }
 
 #[test]
