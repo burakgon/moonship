@@ -626,8 +626,9 @@ impl Images {
 
     /// Moves the places put on rows `top..=bottom` by `by` rows, as a region
     /// of the screen scrolls; those it moves out of them go, as their text
-    /// does.
-    pub fn moved(&mut self, (top, bottom): (usize, usize), by: i64) {
+    /// does, but for those it moves above the top `into_history`, as the
+    /// rows of a region from the top go there.
+    pub fn moved(&mut self, (top, bottom): (usize, usize), by: i64, into_history: bool) {
         let (top, bottom, scrolls) = (top as i64, bottom as i64, self.scrolls);
         self.placements.retain_mut(|p| {
             let row = p.line - scrolls;
@@ -635,7 +636,7 @@ impl Images {
                 return true;
             }
             p.line += by;
-            (top..=bottom).contains(&(row + by))
+            (top..=bottom).contains(&(row + by)) || into_history && row + by < top
         });
     }
 

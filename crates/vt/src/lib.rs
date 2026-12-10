@@ -2404,7 +2404,7 @@ impl Grid {
         // count; a region moves the places in it, and those it moves out go.
         match top == 0 && bottom == self.cells.len() - 1 {
             true => self.images.scrolls += n as i64,
-            false => self.images.moved((top, bottom), -(n as i64)),
+            false => self.images.moved((top, bottom), -(n as i64), top == 0 && self.underneath.is_none()),
         }
         for _ in 0..n {
             let mut row = self.cells.remove(top);
@@ -2429,7 +2429,7 @@ impl Grid {
     fn scroll_down_from(&mut self, from: usize, n: usize) {
         let blank = vec![self.blank(); self.cols()];
         let n = n.min(self.bottom - from + 1);
-        self.images.moved((from, self.bottom), n as i64);
+        self.images.moved((from, self.bottom), n as i64, false);
         for _ in 0..n {
             self.cells.remove(self.bottom);
             self.cells.insert(from, blank.clone());
@@ -2456,7 +2456,7 @@ impl Grid {
     fn delete_rows(&mut self, from: usize, n: usize) {
         let blank = vec![self.blank(); self.cols()];
         let n = n.min(self.bottom - from + 1);
-        self.images.moved((from, self.bottom), -(n as i64));
+        self.images.moved((from, self.bottom), -(n as i64), false);
         for _ in 0..n {
             self.cells.remove(from);
             self.cells.insert(self.bottom, blank.clone());

@@ -1235,7 +1235,8 @@ at `50930a4`; the protocol is
   the window draws on, and the image the frame after it is read.
 - **Images in the history**: a place scrolled off the top stays with its
   rows, and the window shows it when the history is scrolled back, as
-  kitty and Ghostty do. It goes once its rows are past the lines the
+  kitty and Ghostty do; so does one a region from the top scrolls into the
+  history, above a status line kept below it. It goes once its rows are past the lines the
   history keeps, counted as lines even where the history's bytes keep
   fewer; on the alternate screen, which keeps no history, as it leaves
   the top. Deleting the places on the screen leaves those in the
@@ -1318,7 +1319,8 @@ at `50930a4`; the protocol is
   millisecond. Release builds keep no symbols, so their backtraces are
   addresses alone; the panic's place in the source is there all the same.
   `MOONSHIP_CRASH=app` (or `core`, `keeper`, `cli`) crashes that process
-  at once, to see what a crash leaves behind; the tests use it.
+  at once, to see what a crash leaves behind; the tests use it. Not to be
+  left set: a Keeper started with `core` sees every Core it starts crash.
 
 ## Benchmarks
 

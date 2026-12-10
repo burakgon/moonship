@@ -813,3 +813,19 @@ fn a_chunk_without_q_keeps_the_quiet_the_first_chunk_asked() {
     assert_eq!(answers(&mut s, &g("a=t,i=3,f=24,s=2,v=2,q=1,m=1", "////")), "");
     assert_eq!(answers(&mut s, &g("m=0", "////")), "\x1b_Gi=3;ENODATA:Insufficient image data: 6 < 12\x1b\\");
 }
+
+#[test]
+fn a_place_scrolled_into_the_history_by_a_region_from_the_top_stays_with_its_row() {
+    // A status line below a region from the top, as many programs keep
+    // one: the region's top rows go into the history, and their places.
+    let from = |s: &Screen, first: i64| s.placements_from(first).iter().map(|p| (p.row, p.col)).collect::<Vec<_>>();
+    let mut s = screen_with_an_image();
+    put(&mut s, 1, 3);
+    put(&mut s, 5, 6);
+    s.feed(b"\x1b[1;4r\x1b[4;1H\n");
+    assert_eq!(s.history().len(), 1);
+    s.feed(g("a=t,i=9,f=24,s=1,v=1,q=2", "AAAA").as_bytes());
+    assert_eq!(from(&s, -1), [(0, 2)]);
+    // The status line's place stays where it was.
+    assert_eq!(rows_and_cols(&s), [(4, 5)]);
+}
