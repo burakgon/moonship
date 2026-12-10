@@ -1488,7 +1488,10 @@ impl Viewer {
         if let Some(card) = &self.hooking {
             card.marks(&self.theme, &mut over);
         }
-        let drawn = self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views, &over);
+        // With the Sidebar, the window is its color under the cards; alone,
+        // a Terminal fills it.
+        let clear = if self.bar.is_some() { self.theme.chrome.window } else { self.theme.background };
+        let drawn = self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), clear, &self.theme, &mut self.glyphs, &marks, &views, &over);
         drop((views, marks, over));
         // Drawn or not, the changes are taken: the next output read wakes
         // the window again, and a frame that could not be drawn is tried
@@ -1668,6 +1671,7 @@ impl Viewer {
             ["surfaces"] => reply_text(&view.surfaces().to_string()),
             ["restorable"] => reply_text(&view.restorable().to_string()),
             ["tabbing"] => reply_text(&view.tabbing_mode().to_string()),
+            ["draggable"] => reply_text(&view.press_moves_window().to_string()),
             ["pasteboard"] => reply_text(&view.pasteboard_text().unwrap_or_default()),
             // Answered with what was copied, once Copy is handled: after this.
             ["copy"] => {

@@ -1032,16 +1032,14 @@ impl Bar {
         STATUSES.iter().position(|&s| s == facts.status)
     }
 
-    /// What the window draws under its Terminals: the window, the Sidebar
-    /// on it, and the cards the Main area shows them on.
+    /// What the window draws under its Terminals, on its own color, which
+    /// the window is cleared to: the Sidebar, and the cards the Main area
+    /// shows them on.
     pub fn marks(&self, theme: &Theme) -> Vec<Mark<'_>> {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
         let mut marks = Vec::new();
-        let (width, height) = (self.size.0 as i32, self.size.1 as i32);
         let rect = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
-        let [r, g, b] = chrome.window;
-        marks.push(rect(Rect { x: 0, y: 0, width, height }, 0.0, [r, g, b, 255]));
         for button in BUTTONS {
             let (at, icon) = (self.button(button), match button {
                 Button::New => Icon::Plus,

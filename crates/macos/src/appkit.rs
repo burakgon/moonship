@@ -257,6 +257,7 @@ methods! {
     fn is_visible() -> bool = Instance c"NSWindow" c"isVisible";
     fn occlusion_state() -> usize = Instance c"NSWindow" c"occlusionState";
     fn convert_rect_to_screen(rect: CGRect) -> CGRect = Instance c"NSWindow" c"convertRectToScreen:";
+    fn can_move_window() -> bool = Instance c"NSView" c"mouseDownCanMoveWindow";
     fn init_view(frame: CGRect) -> Id = Instance c"NSView" c"initWithFrame:";
     fn set_wants_layer(wants: bool) = Instance c"NSView" c"setWantsLayer:";
     fn set_layer(layer: Id) = Instance c"NSView" c"setLayer:";
@@ -758,6 +759,13 @@ impl View {
     pub fn tabbing_mode(self) -> isize {
         // SAFETY: a live view, in its window.
         unsafe { tabbing_mode(view_window(self.0)) }
+    }
+
+    /// Whether AppKit moves the window by a press on the view, as it would
+    /// by its title bar.
+    pub fn press_moves_window(self) -> bool {
+        // SAFETY: a live view.
+        unsafe { can_move_window(self.0) }
     }
 
     /// The view's size in pixels, and pixels to a point.

@@ -813,12 +813,14 @@ say the word and it changes.
   hands such presses to the view.
 - **What the look costs**, measured against the build before it, in
   turns, in windows that never show: a frame of a screen that changes all
-  over, with one Terminal, takes 70 µs to record against 65 (the median;
-  199 against 151 at the 99th percentile), the cards' pass under the
-  cells added; output goes as fast (307 MB/s against 302, the median of
-  18 `cat`s of 98.75 MB), the App taking 0.014 s of the processor a `cat`
-  either way; at rest it holds 46.1 MB against 45.9. Its code is 22.6 KB
-  more, the binary one 16 KiB page more (1,599,664 bytes).
+  over, with one Terminal, takes 78 µs to record against 74 (the median
+  of some 1,450 frames each; 211 against 213 at the 99th percentile), the
+  cards' pass under the cells added; output goes as fast (307 MB/s
+  against 302, the median of 18 `cat`s of 98.75 MB), the App taking 0.014
+  s of the processor a `cat` either way; at rest it holds 46.1 MB against
+  45.9. Its code is 22.6 KB more, the binary one 16 KiB page more
+  (1,599,664 bytes). The window is cleared to its color, not covered with
+  it: a quad as big as the window, drawn each frame, took 3 µs more.
 
 - **A Pane asks the Core for the size its room makes when that size is
   not the one it asked for last**, rather than when it is not the

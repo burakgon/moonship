@@ -4944,12 +4944,14 @@ fn the_app_follows_the_systems_appearance_from_one_theme_to_the_other() {
     ms.ok(&["focus", &shell]);
     let mut app = AppWindow::open_app(&ms);
     let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
-    let (width, _, _) = app.frame(&ms);
-    let at = ((y + h - 4) * width + x + w - 4) * 4;
-    let background_until = |app: &mut AppWindow, wanted: [u8; 3]| {
-        app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted);
+    let (width, height, _) = app.frame(&ms);
+    // The Terminal's background, at its Pane's corner; and the window's
+    // color, under the Sidebar's last row.
+    let (at, window) = (((y + h - 4) * width + x + w - 4) * 4, ((height - 4) * width + 4) * 4);
+    let background_until = |app: &mut AppWindow, (wanted, around): ([u8; 3], [u8; 3])| {
+        app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted && pixels[window..window + 3] == around);
     };
-    let (dark, light, oled) = ([0x1c, 0x1c, 0x1e], [0xff; 3], [0; 3]);
+    let (dark, light, oled) = (([0x1c, 0x1c, 0x1e], [0x2c, 0x2c, 0x2f]), ([0xff; 3], [0xf2, 0xf2, 0xf5]), ([0; 3], [0; 3]));
     // In control mode the App's appearance stands in for the system's,
     // dark until told otherwise.
     background_until(&mut app, oled);
@@ -4962,7 +4964,8 @@ fn the_app_follows_the_systems_appearance_from_one_theme_to_the_other() {
     background_until(&mut app, dark);
     assert_eq!(app.ask("appearance light"), "ok");
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(app.frame(&ms).2[at..at + 3], dark);
+    let pixels = app.frame(&ms).2;
+    assert_eq!((&pixels[at..at + 3], &pixels[window..window + 3]), (&dark.0[..], &dark.1[..]));
 }
 
 #[test]
@@ -5317,6 +5320,9 @@ fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
     ms.ok(&["focus", &a]);
     let mut app = AppWindow::open_app(&ms);
     let described = app.describe_until(|d| d.find("header", &a).is_some() && d.find("row", &b).is_some());
+    // AppKit moves it by no press on the view, under the title bar either:
+    // the App does.
+    assert_eq!(app.ask("draggable"), "ok false");
     // In control mode the App keeps the presses that would move its window
     // with the pointer, and how many clicks each was.
     let moves = |app: &mut AppWindow| app.ask("moves");

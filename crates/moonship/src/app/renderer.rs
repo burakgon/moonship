@@ -244,11 +244,11 @@ impl Renderer {
     }
 
     /// Records a frame that draws `marks`, then `views`, then `over` them,
-    /// into `target`, `size` pixels, cleared to the theme's background.
-    /// Commit it to draw it. Marks never cover a view's cells: the cells'
-    /// backgrounds are drawn over them.
+    /// into `target`, `size` pixels, cleared to `clear`. Commit it to draw
+    /// it. Marks never cover a view's cells: the cells' backgrounds are
+    /// drawn over them.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>], over: &[Mark<'_>]) -> Result<&Frame, String> {
+    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), clear: Rgb, theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>], over: &[Mark<'_>]) -> Result<&Frame, String> {
         let mut colors: Vec<u32> = Vec::new();
         let mut grids = Vec::new();
         let mut quads: Vec<Quad> = Vec::new();
@@ -320,7 +320,7 @@ impl Renderer {
         slot.colors.write(color_bytes);
         slot.quads.write(quad_bytes);
         slot.pictures.write(picture_bytes);
-        let background = theme.background.map(|c| f64::from(c) / 255.0);
+        let clear = clear.map(|c| f64::from(c) / 255.0);
         let (backgrounds, ink, images, mono, color, kept) = (&self.backgrounds, &self.ink, &self.images, &self.mono, &self.color, &self.kept);
         let (slot_colors, slot_quads, slot_pictures) = (&slot.colors, &slot.quads, &slot.pictures);
         let viewport = [(size.0 as f32).to_bits(), (size.1 as f32).to_bits()];
@@ -341,6 +341,9 @@ impl Renderer {
             e.scissor(0, 0, size.0, size.1);
         };
         let draw_ink = |e: &mut macos::metal::Encoder, quads: std::ops::Range<usize>| {
+            if quads.is_empty() {
+                return;
+            }
             e.pipeline(ink);
             e.vertex_bytes(0, bytes_of(&viewport));
             e.vertex_buffer(1, slot_quads, quads.start * QUAD_BYTES);
@@ -348,7 +351,7 @@ impl Renderer {
             e.fragment_texture(1, color);
             e.strips(4, quads.len());
         };
-        let frame = self.device.frame(target, [background[0], background[1], background[2], 1.0], |e| {
+        let frame = self.device.frame(target, [clear[0], clear[1], clear[2], 1.0], |e| {
             draw_ink(e, 0..under_views);
             e.pipeline(backgrounds);
             for &(offset, grid) in &grids {
