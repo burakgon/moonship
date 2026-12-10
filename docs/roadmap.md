@@ -89,6 +89,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   through snapshots, the history, reflow and `attach`; ⌘ held over one
   underlines it, ⌘-click opens it, to the web or to mail only. A URL in
   the text is one too, wrapped or not.
+- **Find** (2026-12-10): ⌘F, a find bar over the Pane keys go to, finding
+  in its Terminal's history and main screen within lines, the newest
+  first; `moonship find` from the command line. Not yet: regular
+  expressions, a count of places, the alternate screen, across Terminals.
 - **Reflow** (2026-12-10): a narrower or wider screen lays its lines out
   anew, the history's too, the cursor keeping its place in its line; the
   history keeps 10,000 lines rather than rows, so that a narrower screen

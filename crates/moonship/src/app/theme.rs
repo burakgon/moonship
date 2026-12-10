@@ -166,6 +166,13 @@ impl Theme {
         self.background.iter().map(|&c| u32::from(c)).sum::<u32>() < 3 * 128
     }
 
+    /// The colors of text the find bar found, ink and background: the
+    /// Blocked orange, as macOS marks what it finds in yellow, under the
+    /// light theme's ink, in every theme.
+    pub fn found(&self) -> (Rgb, Rgb) {
+        (LIGHT.foreground, self.chrome.status[2])
+    }
+
     /// What a color looks like in this theme; `default` stands for
     /// `Color::Default`.
     pub fn color(&self, color: Color, default: Rgb) -> Rgb {

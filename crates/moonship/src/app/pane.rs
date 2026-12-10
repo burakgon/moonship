@@ -48,6 +48,12 @@ pub struct Live {
     first: u64,
     /// Rows of the history the Core sent, not yet shown.
     viewport: Option<Viewport>,
+    /// What the Core answered a find, by the number it was asked by: where
+    /// the text is, if anywhere further.
+    found: Option<(u64, Option<Place>)>,
+    /// How many times the Core has sent the screen anew, as after a resize:
+    /// the rows are numbered anew.
+    sent: u64,
 }
 
 impl Live {
@@ -58,6 +64,34 @@ impl Live {
 }
 
 pub type Shared = Arc<Mutex<Live>>;
+
+/// Where text looked for is: its first and last cells, as (row, column),
+/// rows numbered as the history numbers them.
+pub type Place = ((u64, u32), (u64, u32));
+
+/// The text the find bar looks for in a Pane's Terminal, and what it found.
+#[derive(Debug, Default)]
+pub struct Finding {
+    pub text: String,
+    /// Where the text was found last; none once it was found nowhere.
+    pub place: Option<Place>,
+    /// Nothing was found.
+    pub missing: bool,
+    /// The number the find asked last was asked by, and what it asked.
+    asked: u64,
+    look: Option<Look>,
+    /// The screen sent anew as often as when it was found.
+    sent: u64,
+}
+
+/// A find asked of the Core: from where, which way, and whether to go
+/// round from the far end if nothing is found that way.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    from: (u64, u32),
+    backwards: bool,
+    round: bool,
+}
 
 /// A link a Pane underlines: one a program marked, by its number in the
 /// screen shown; or a URL in the text, by its first and last cells, as
@@ -109,6 +143,8 @@ pub enum Asker {
     /// The window, which would close Terminal `id` once it hears what runs
     /// in it.
     Closing(u32, Foregrounds),
+    /// A Pane's find bar, told where its find, by its number, found the text.
+    Found(Shared, u64),
 }
 
 /// What the Core told of the programs in Terminals the window would close,
@@ -197,6 +233,8 @@ pub struct Pane {
     /// The link under the pointer with ⌘ held: underlined.
     pub link: Option<Marked>,
     wanted: Option<u64>,
+    /// The text its find bar looks for, while the bar is open.
+    finding: Option<Finding>,
 }
 
 /// Attaches to Terminal `id`: the stream its changes come on, and the
@@ -210,7 +248,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, sent: 0 };
     Ok((stream, Arc::new(Mutex::new(live))))
 }
 
@@ -273,6 +311,7 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
                     (live.screen, live.owed, live.first) = (screen(cols, rows), len, 0);
+                    live.sent += 1;
                 }
                 Some(Reply::Numbered { first }) => live.first = first,
                 Some(Reply::Done | Reply::Failed { .. }) => live.done = true,
@@ -289,6 +328,16 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
     }
     lock(live).done = true;
     waker.wake();
+}
+
+/// Takes in where find number `asked` found the text: nowhere if the Core
+/// is of before Find, and refuses it.
+pub fn found(live: &Shared, asked: u64, reply: &[u8]) {
+    let place = match Reply::decode(reply) {
+        Some(Reply::Found { place }) => place,
+        _ => None,
+    };
+    lock(live).found = Some((asked, place));
 }
 
 /// Takes in a reply the Core sent for a Pane.
@@ -315,6 +364,7 @@ impl Pane {
             back: None,
             link: None,
             wanted: None,
+            finding: None,
             told: None,
             colors: None,
             asked: None,
@@ -324,11 +374,12 @@ impl Pane {
     /// Takes in what its threads brought, showing history that came; then
     /// whether it must be drawn again, and whether the Terminal is gone.
     pub fn woken(&mut self, view: View) -> (bool, bool) {
-        let (changed, done, viewport, top, size, connections) = {
+        let (changed, done, viewport, top, size, connections, found, sent) = {
             let mut live = lock(&self.live);
             let changed = live.changed && live.owed == 0;
-            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections)
+            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.sent)
         };
+        let found = self.take_found(view, found, sent);
         // A Core started anew knows the size of no cells, and no colors.
         if self.told.is_some_and(|(told, ..)| told != connections)
             && let Some(colors) = self.colors
@@ -356,7 +407,113 @@ impl Pane {
         {
             self.want(back.top);
         }
-        (changed, done)
+        (changed || found, done)
+    }
+
+    /// The text its find bar looks for, while the bar is open.
+    pub fn finding(&self) -> Option<&Finding> {
+        self.finding.as_ref()
+    }
+
+    /// Opens its find bar, if it is not open.
+    pub fn open_finding(&mut self, view: View) {
+        if self.finding.is_none() {
+            self.finding = Some(Finding { sent: lock(&self.live).sent, ..Finding::default() });
+            view.request_frame();
+        }
+    }
+
+    /// Closes its find bar, leaving the history shown as it is.
+    pub fn close_finding(&mut self, view: View) {
+        if self.finding.take().is_some() {
+            view.request_frame();
+        }
+    }
+
+    /// Looks for `text` in place of what the bar looked for: from where it
+    /// was found on, up, as the text is typed; from the end if it was not.
+    pub fn find_text(&mut self, view: View, text: String) {
+        let Some(finding) = &mut self.finding else { return };
+        let from = finding.place.map_or((u64::MAX, 0), |((row, col), _)| (row, col + 1));
+        finding.text = text;
+        view.request_frame();
+        if finding.text.trim().is_empty() {
+            (finding.place, finding.missing, finding.look) = (None, false, None);
+            return;
+        }
+        self.look(Look { from, backwards: true, round: true });
+    }
+
+    /// Finds the text again: further up, `older`, else further down; round
+    /// from the far end if it is not there.
+    pub fn find_further(&mut self, older: bool) {
+        let Some(finding) = &self.finding else { return };
+        if finding.text.trim().is_empty() {
+            return;
+        }
+        let from = match finding.place {
+            Some(((row, col), _)) if older => (row, col),
+            Some(((row, col), _)) => (row, col + 1),
+            None if older => (u64::MAX, 0),
+            None => (0, 0),
+        };
+        self.look(Look { from, backwards: older, round: true });
+    }
+
+    /// Asks the Core where the text is.
+    fn look(&mut self, look: Look) {
+        let Some(finding) = &mut self.finding else { return };
+        finding.asked += 1;
+        finding.look = Some(look);
+        let (row, col) = look.from;
+        let request = Request::Find { id: self.id, text: finding.text.clone(), row, col, backwards: look.backwards };
+        let _ = self.requests.send((request, Some(Asker::Found(self.live.clone(), finding.asked))));
+    }
+
+    /// Takes in what the Core answered the find asked last, if it did: shows
+    /// the place found, or asks again round from the far end; whether the
+    /// bar changed. A screen sent anew numbers its rows anew: a place found
+    /// before is forgotten.
+    fn take_found(&mut self, view: View, found: Option<(u64, Option<Place>)>, sent: u64) -> bool {
+        let Some(finding) = &mut self.finding else { return false };
+        let mut changed = false;
+        if finding.sent != sent {
+            finding.sent = sent;
+            changed = finding.place.take().is_some();
+        }
+        let Some((_, place)) = found.filter(|&(asked, _)| asked == finding.asked) else { return changed };
+        let Some(look) = finding.look.take() else { return changed };
+        match place {
+            Some(place) => {
+                (finding.place, finding.missing) = (Some(place), false);
+                self.show_row(view, place.0.0);
+            }
+            None if look.round => {
+                let from = if look.backwards { (u64::MAX, 0) } else { (0, 0) };
+                self.look(Look { from, round: false, ..look });
+            }
+            None => (finding.place, finding.missing) = (None, true),
+        }
+        true
+    }
+
+    /// Scrolls the history so that row `row` is shown, in the middle if it
+    /// was not: the screen if it is there.
+    fn show_row(&mut self, view: View, row: u64) {
+        let (top, rows) = {
+            let live = lock(&self.live);
+            (live.top(), u64::from(live.screen.size().1))
+        };
+        let shown = self.wanted.unwrap_or(top);
+        if (shown..shown + rows).contains(&row) {
+            return;
+        }
+        // A selection does not follow the history.
+        self.selection = None;
+        match row.saturating_sub(rows / 2) {
+            to if to >= top => self.leave_history(view),
+            to => self.want(to),
+        }
     }
 
     /// Whether the Pane can be drawn now: its screen has come whole, and
@@ -389,7 +546,25 @@ impl Pane {
         // them above its top.
         let first = self.back.as_ref().map_or(0, |back| back.top as i64 - live.top() as i64);
         let pictures = (&live.screen, first);
-        renderer::View { id: self.id, connection: live.connections, screen: shown, pictures, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection, link: self.link }
+        // What an input method composes goes to the find bar while it is open.
+        let composing = if self.finding.is_some() { ("", 0) } else { composing };
+        let found = self.found_cells(live);
+        renderer::View { id: self.id, connection: live.connections, screen: shown, pictures, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection, link: self.link, found }
+    }
+
+    /// The first and last cells of the screen shown that the find bar found,
+    /// as (row, column), if any are shown.
+    fn found_cells(&self, live: &Live) -> Option<((usize, usize), (usize, usize))> {
+        let ((first, first_col), (last, last_col)) = self.finding.as_ref()?.place?;
+        let top = self.back.as_ref().map_or(live.top(), |back| back.top);
+        let (cols, rows) = live.screen.size();
+        let (rows, cols) = (u64::from(rows), usize::from(cols));
+        if last < top || first >= top + rows {
+            return None;
+        }
+        let first = if first < top { (0, 0) } else { ((first - top) as usize, first_col as usize) };
+        let last = if last >= top + rows { (rows as usize - 1, cols - 1) } else { ((last - top) as usize, last_col as usize) };
+        Some((first, last))
     }
 
     /// The screen shown: the history if it is scrolled back, else the

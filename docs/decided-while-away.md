@@ -1123,6 +1123,59 @@ say the word and it changes.
   10 deliberately broken builds; the one that survived only scans a URL
   found again for another inside it, which finds none it does not hold.
 
+## Find
+
+- **⌘F opens a find bar over the Pane keys go to, and finds in its
+  Terminal's history and main screen**, as Terminal.app, iTerm2 and
+  Ghostty do: Find…, Find Next (⌘G) and Find Previous (⇧⌘G) in the Edit
+  menu; in the bar, return finds the next, shift and return the previous,
+  delete takes back a character, escape closes it. What is found first is
+  the newest place, as the user stands at the end of the history: Next
+  goes up, to what came before, as iTerm2's does; at either end it goes
+  round from the other. Typed on, it stays where it was found while it is
+  found there.
+- **Nothing typed into the bar reaches the program**: the bar takes every
+  key the App's own shortcuts do not, what an input method composes, and
+  what is pasted (its first line). A press on a Pane closes it, as do keys
+  going to another Pane, so that keys go to the program again only when
+  you can see they will. The history is left shown where it was scrolled
+  to; typing to the program shows the screen, as it always did.
+- **Text is found within a line**, the rows autowrap made of it one, so
+  that what a narrow Pane wrapped is found as it was written; a wide
+  character in both its cells. **Letters in either case unless the text
+  has a capital** ("smart case", as vim's and Alacritty's), and for
+  Turkish, I is found as i or ı and İ as i, as std's case folding has
+  none of Turkish; ı is not i. Blanks alone find nothing.
+- **What is found is drawn in the Blocked orange, under dark ink**, in
+  every theme: macOS marks what it finds in yellow, and the themes have
+  no yellow of their own; to be seen on screen.
+- **The Core finds; the App keeps no history.** A new request, Find, asks
+  for the place nearest a row and column, rows numbered as Scrollback
+  numbers them, so that the App scrolls to it as the wheel does; the bar
+  heeds only the answer to its last find, and a find superseded while it
+  waits is never sent. `moonship find <id> <text>` asks the same from the
+  command line. The history is searched in the bytes it keeps, a line read
+  back into cells only when its text, but for blanks, holds what is looked
+  for: 13 ms through a full 8 MiB history, 0.2 ms for a place near its
+  end. A Core of before Find refuses it, which the bar shows as not found.
+- **Left out of the first version**: regular expressions; how many places
+  there are (it takes a look through all of the history at each key, and
+  moves as output comes); what the alternate screen shows; finding across
+  Terminals; and Use Selection for Find (⌘E), which would write the
+  Mac's own find pasteboard, shared with every app.
+- **The control channel gave the menus every key**, a letter alone too, as
+  if AppKit did: AppKit puts Emoji & Symbols in every Edit menu, its key E
+  with fn, and a test's plain E reached it rather than the program, though
+  on a keyboard every app types an e. Now the menus have a key only with
+  Command, Control or fn, as AppKit gives them. Found as the find bar's
+  test typed "apple".
+- Proven by tests of the engine (a randomized one finds every place found
+  on the screen again, by the same numbers, once its rows have scrolled
+  off), of the command line and of the App, against 16 deliberately broken
+  engines, of which two only join a line's rows one way and find the same,
+  and 13 broken Apps; 4 survived at first, as no test had three places to
+  go between, typed on from an older one, raced the Core, or composed.
+
 ## Clipboard
 
 - **A program sets the clipboard (OSC 52) and never reads it.** Its text,
@@ -1427,6 +1480,9 @@ these are checked only in pictures of them):
   ⌘ over it underlines it and shows a hand; ⌘-click opens it in your
   browser. The tests never open one: in control mode the App only tells
   what it would open.
+- The find bar (⌘F), in each theme: what is found in orange under dark
+  ink, the bar's own look over the Pane's top right, and its keys on your
+  keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.
 - Images from a real program: none was installed here, and installing one
   is yours to do. `kitten icat some.png` (kitty's), or yazi previewing an
   image, in a Terminal: the image should show where the program put it,

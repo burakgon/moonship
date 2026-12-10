@@ -42,6 +42,9 @@ pub struct View<'a> {
     pub selection: Option<((usize, usize), (usize, usize))>,
     /// The link under the pointer with ⌘ held: its cells are underlined.
     pub link: Option<super::pane::Marked>,
+    /// The first and last cells of what the find bar found, as (row,
+    /// column).
+    pub found: Option<((usize, usize), (usize, usize))>,
 }
 
 /// Where a label lies in its room: at its start, in its middle or at its
@@ -514,6 +517,9 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             }
             if view.selection.is_some_and(|(first, last)| (first..=last).contains(&(row, col))) {
                 bg = theme.selection;
+            }
+            if view.found.is_some_and(|(first, last)| (first..=last).contains(&(row, col))) {
+                (fg, bg) = theme.found();
             }
             let at_cursor = show_cursor && row == cursor.row && col == cursor.col;
             if at_cursor && shape == CursorShape::Block {

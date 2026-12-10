@@ -38,6 +38,10 @@ _Avoid_: favorite, star
 The band at the top of the Sidebar that points to every Agent that is Blocked, Done or in error, until the user looks at it. Rows never leave their place in the list; the strip only points to them.
 _Avoid_: inbox, notification center, queue
 
+**Find bar**:
+The bar over the Terminal keys go to that finds text in its screen and scrollback, the newest first. While it is open, keys go to it and never to the program.
+_Avoid_: search, filter
+
 ### Agents
 
 **Agent**:

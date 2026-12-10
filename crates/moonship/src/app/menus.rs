@@ -14,10 +14,15 @@ pub enum Command {
     NextPane,
     PreviousPane,
     CloseTerminal,
+    /// Open the find bar of the Pane keys go to; find what it looks for
+    /// further up, or further down.
+    Find,
+    FindNext,
+    FindPrevious,
 }
 
 impl Command {
-    const ALL: [Command; 7] = [
+    const ALL: [Command; 10] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -25,6 +30,9 @@ impl Command {
         Command::NextPane,
         Command::PreviousPane,
         Command::CloseTerminal,
+        Command::Find,
+        Command::FindNext,
+        Command::FindPrevious,
     ];
 
     /// The command a menu item gives by its number.
@@ -46,7 +54,19 @@ const MOONSHIP: Menu = Menu {
     ],
 };
 
-const EDIT: Menu = Menu { title: "Edit", items: &[Action("Copy", c"copy:", "c", COMMAND), Action("Paste", c"paste:", "v", COMMAND)] };
+/// Find Next goes up, to what came before, as iTerm2's does: what is found
+/// first is the newest.
+const EDIT: Menu = Menu {
+    title: "Edit",
+    items: &[
+        Action("Copy", c"copy:", "c", COMMAND),
+        Action("Paste", c"paste:", "v", COMMAND),
+        Separator,
+        Do("Find…", Command::Find as isize, "f", COMMAND),
+        Do("Find Next", Command::FindNext as isize, "g", COMMAND),
+        Do("Find Previous", Command::FindPrevious as isize, "g", COMMAND | SHIFT),
+    ],
+};
 
 /// The App's menus: the Sidebar's Terminals are opened and gone through
 /// from them.

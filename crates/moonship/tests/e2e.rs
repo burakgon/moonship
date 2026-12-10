@@ -3366,6 +3366,9 @@ const BEFORE_CELLS: &str = "90b8f69";
 /// with a resize, and refuses one that tells colors too.
 const BEFORE_COLORS: &str = "95a4bb7";
 
+/// The version before Find: its Core refuses the request as malformed.
+const BEFORE_FIND: &str = "11ea6fe";
+
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
 fn previous_version() -> PathBuf {
@@ -7221,6 +7224,131 @@ fn text_is_found_in_a_terminals_history_and_screen() {
     }
 }
 
+/// What the find bar says, after where it is: `found` and the first and
+/// last cells, or `missing`; then `text` and the text it looks for. None
+/// while it is closed.
+fn find_bar_says(app: &mut AppWindow) -> Option<String> {
+    let reply = app.ask("describe");
+    let text = reply.strip_prefix("ok").unwrap_or_else(|| panic!("describe: {reply}")).trim_start().replace("\\n", "\n");
+    let line = text.lines().find(|line| line.starts_with("find bar "))?;
+    Some(line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned())
+}
+
+/// The find bar, once it says `wanted`.
+fn find_bar_until(app: &mut AppWindow, wanted: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let says = find_bar_says(app);
+        if says.as_deref() == Some(wanted) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the find bar says {says:?}, not {wanted:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l'; echo apple pie; i=0; while [ $i -lt 40 ]; do echo line $i; [ $i = 20 ] && echo an apple; i=$((i+1)); done; echo apple tart; printf end; stty raw -echo; exec cat -v"]);
+    ms.ok(&["resize", &id, "40", "12"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[11] == "end");
+    // Where the command line finds them, from the newest back: apple tart,
+    // an apple, apple pie; each a row and a column.
+    let place = |text: &str| -> (u64, usize) {
+        let words: Vec<usize> = text.split(' ').map(|word| word.trim().parse().unwrap()).collect();
+        (words[0] as u64, words[1])
+    };
+    let tart = place(&ms.ok(&["find", &id, "apple"]));
+    let an = place(&ms.ok(&["find", &id, "apple", "--before", &format!("{}:{}", tart.0, tart.1)]));
+    let pie = place(&ms.ok(&["find", &id, "apple", "--before", &format!("{}:{}", an.0, an.1)]));
+    let says = |(row, col): (u64, usize), text: &str| format!("found {row} {col} {row} {} text {text}", col + text.chars().count() - 1);
+    let (cw, ch) = Picture::render(&ms, &id, 40, 12).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, before) = app.frame(&ms);
+    let screen = ms.ok(&["read", &id]);
+    assert_eq!(app.ask("find"), "ok");
+    find_bar_until(&mut app, "text ");
+    // What is typed goes to the bar, whichever way it comes: the newest
+    // place is found, on the screen, and drawn in the colors of what is
+    // found.
+    assert_eq!(app.ask("commit app"), "ok");
+    key(&mut app, "down", 0x25, 0, ["l"; 3]);
+    key(&mut app, "down", 0x0e, 0, ["e"; 3]);
+    find_bar_until(&mut app, &says(tart, "apple"));
+    let corner = |pixels: &[u8], row: usize, col: usize| pixels[(row * ch * width + col * cw) * 4..][..4].to_vec();
+    let highlighted = |pixels: &[u8], row: usize, first: usize| {
+        let highlight = corner(pixels, row, first);
+        highlight != corner(&before, row, first) && (0..20).all(|c| (corner(pixels, row, c) == highlight) == (first..first + 5).contains(&c))
+    };
+    app.frame_until(&ms, |pixels| highlighted(pixels, 10, tart.1));
+    // Return finds the one before, scrolled back to the middle of the
+    // window; shift and return the one after.
+    key(&mut app, "down", 0x24, 0, RETURN);
+    find_bar_until(&mut app, &says(an, "apple"));
+    app.frame_until(&ms, |pixels| highlighted(pixels, 6, an.1));
+    key(&mut app, "down", 0x24, SHIFT | LEFT_SHIFT, RETURN);
+    find_bar_until(&mut app, &says(tart, "apple"));
+    // Round from the far end at either end.
+    for wanted in [an, pie, tart] {
+        key(&mut app, "down", 0x24, 0, RETURN);
+        find_bar_until(&mut app, &says(wanted, "apple"));
+    }
+    assert_eq!(app.ask("find-previous"), "ok");
+    find_bar_until(&mut app, &says(pie, "apple"));
+    // Typed on, it stays where it was found while it is found there;
+    // taken back, too.
+    assert_eq!(app.ask("commit  "), "ok");
+    find_bar_until(&mut app, &says(pie, "apple "));
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    find_bar_until(&mut app, &says(pie, "apple"));
+    // Found nowhere, then looked for again from the end.
+    assert_eq!(app.ask("commit s"), "ok");
+    find_bar_until(&mut app, "missing text apples");
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    find_bar_until(&mut app, &says(tart, "apple"));
+    // What an input method was composing when a key came is all the key
+    // sends: the bar takes it too.
+    assert_eq!(app.ask("mark 2 xy"), "ok");
+    key(&mut app, "down", 0x0c, 0, ["q"; 3]);
+    find_bar_until(&mut app, "missing text appleq");
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    find_bar_until(&mut app, &says(tart, "apple"));
+    // A paste goes to the bar.
+    assert_eq!(app.ask("paste  tart"), "ok");
+    find_bar_until(&mut app, &says(tart, "apple tart"));
+    // None of it reached the program; escape closes the bar, and keys go
+    // to the program again.
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(ms.ok(&["read", &id]), screen);
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    assert_eq!(find_bar_says(&mut app), None);
+    assert_eq!(app.ask("commit q"), "ok");
+    ms.wait_for_screen(&id, |rows| rows[11] == "endq");
+}
+
+#[test]
+fn the_find_bar_heeds_only_what_the_core_answers_the_last_find() {
+    let ms = Moonship::new();
+    // A long history, its first line alone saying "first": finding it
+    // takes a look through all of it, while more is typed.
+    let id = ms.open(&["sh", "-c", "awk 'BEGIN { print \"first\"; for (i = 0; i < 9000; i++) { s = \"\"; for (j = 0; j < 60; j++) s = s \"word\" j \" \"; print s } print \"done\" }'; stty raw -echo; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"done"));
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    assert_eq!(app.ask("find"), "ok");
+    for _ in 0..3 {
+        assert_eq!(app.ask("commit firs"), "ok");
+        assert_eq!(app.ask("commit x"), "ok");
+        find_bar_until(&mut app, "missing text firsx");
+        for _ in 0..5 {
+            key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+        }
+        find_bar_until(&mut app, "text ");
+    }
+}
+
 #[test]
 fn a_letter_alone_goes_to_the_program_whatever_the_menus_hold() {
     let ms = Moonship::new();
@@ -7234,4 +7362,21 @@ fn a_letter_alone_goes_to_the_program_whatever_the_menus_hold() {
         key(&mut app, "down", code, 0, [c; 3]);
     }
     ms.wait_for_screen(&id, |rows| rows[1] == "elfg");
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn the_find_bar_finds_nothing_under_a_core_of_before_find_previous_version() {
+    let ms = Moonship::new();
+    let old = version_at(BEFORE_FIND);
+    let opened = ms.command_from(&old, &["open", "--", "sh", "-c", "stty raw -echo; printf 'apple\\r\\n'; exec cat -v"]).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows[0] == "apple");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    assert_eq!(app.ask("find"), "ok");
+    assert_eq!(app.ask("commit apple"), "ok");
+    find_bar_until(&mut app, "missing text apple");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(ms.ok(&["read", &id]).lines().nth(1), Some(""));
 }

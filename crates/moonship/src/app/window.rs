@@ -21,6 +21,7 @@ use macos::metal::Target;
 
 use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
+use super::find_bar::FindBar;
 use super::hook_card::{HookCard, HookControl};
 use super::settings_screen::{Control, SettingsScreen};
 use super::sounds::Player;
@@ -222,9 +223,11 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
         waiting.extend(queue.try_iter());
         let Some((request, asker)) = waiting.pop_front() else { continue };
         // A size or a divider asked for again since is not asked for: a
-        // drag asks for many, and only the last matters. A request someone
-        // waits on is always sent.
-        if asker.is_none() && waiting.iter().any(|(later, _)| supersedes(later, &request)) {
+        // drag asks for many, and only the last matters; nor is a find, as
+        // the find bar heeds only the last. Any other request someone waits
+        // on is always sent.
+        let heeded = asker.is_some() && !matches!(request, Request::Find { .. });
+        if !heeded && waiting.iter().any(|(later, _)| supersedes(later, &request)) {
             continue;
         }
         let frame = request.encode();
@@ -270,6 +273,10 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                     waiting.push_front((Request::Focus { id }, None));
                 }
             }
+            Some(Asker::Found(live, asked)) => {
+                pane::found(&live, asked, &reply);
+                waker.wake();
+            }
             Some(Asker::Closing(id, answers)) => {
                 let answer = match Reply::decode(&reply) {
                     Some(Reply::Foreground { name, busy }) => Some((name, busy)),
@@ -283,11 +290,12 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
     }
 }
 
-/// Whether a request makes an earlier one needless: a Terminal's size, or
-/// the same divider, asked for again.
+/// Whether a request makes an earlier one needless: a Terminal's size, the
+/// same divider, or text to find in a Terminal, asked for again.
 fn supersedes(later: &Request, earlier: &Request) -> bool {
     match (later, earlier) {
         (Request::Resize { id: a, .. }, Request::Resize { id: b, .. }) => a == b,
+        (Request::Find { id: a, .. }, Request::Find { id: b, .. }) => a == b,
         (Request::Divide { id: a, side: s, .. }, Request::Divide { id: b, side: t, .. }) => a == b && s == t,
         _ => false,
     }
@@ -320,6 +328,8 @@ enum Pressed {
     /// was pressed; a drag once the pointer has gone far enough from there.
     Row { id: Option<u32>, at: (f64, f64), dragged: bool, by_row: bool },
     Pane(usize),
+    /// The find bar, which a press leaves open.
+    Find,
     /// A divider between Panes, dragged to divide its row or column anew.
     Divider(Divider),
     /// An entry in the Attention strip, which looks at its Agent when let
@@ -340,6 +350,9 @@ const ESCAPE: u16 = 0x35;
 /// Return's, and the keypad's Enter (`kVK_Return`, `kVK_ANSI_KeypadEnter`).
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
+
+/// The delete key's code, which deletes backward (`kVK_Delete`).
+const DELETE: u16 = 0x33;
 
 /// What the Main area says when there is no Terminal.
 const HINT: &str = "⌘T opens a Terminal";
@@ -442,7 +455,13 @@ struct Stats {
 
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
+        let looked_at = self.panes.get(self.focused).map(|pane| pane.id);
         self.handle(view, event);
+        // The find bar is the Pane's keys go to: it closes as they go to
+        // another.
+        if self.panes.get(self.focused).map(|pane| pane.id) != looked_at {
+            self.panes.iter_mut().filter(|pane| Some(pane.id) == looked_at).for_each(|pane| pane.close_finding(view));
+        }
         self.count_waiting();
     }
 }
@@ -474,6 +493,19 @@ impl Viewer {
                         Command::PreviousTerminal => self.step_terminal(view, -1),
                         Command::NextPane => self.step_pane(view, 1),
                         Command::PreviousPane => self.step_pane(view, -1),
+                        Command::Find => {
+                            if let Some(pane) = self.panes.get_mut(self.focused) {
+                                pane.open_finding(view);
+                            }
+                        }
+                        Command::FindNext | Command::FindPrevious => {
+                            if let Some(pane) = self.panes.get_mut(self.focused) {
+                                match pane.finding() {
+                                    Some(_) => pane.find_further(command == Command::FindNext),
+                                    None => pane.open_finding(view),
+                                }
+                            }
+                        }
                         Command::Settings => {}
                     }
                 }
@@ -518,6 +550,12 @@ impl Viewer {
                 if key.kind == Some(KeyKind::Down) && self.shortcut(view, &key) {
                     return;
                 }
+                // The find bar takes every other key: none goes to the
+                // program.
+                if self.panes.get(self.focused).is_some_and(|pane| pane.finding().is_some()) {
+                    self.find_key(view, &key);
+                    return;
+                }
                 // A modifier key goes to the input method while it composes.
                 if key.kind == Some(KeyKind::Modifiers) && !self.marked.0.is_empty() {
                     return;
@@ -531,6 +569,12 @@ impl Viewer {
             }
             // Nothing typed or pasted goes past the settings screen.
             Event::Text(_) | Event::Paste(_) if self.screen.is_some() || self.closing.is_some() || self.hooking.is_some() => {}
+            // Nor past the find bar: it takes the first line.
+            Event::Text(text) | Event::Paste(text) if let Some(pane) = self.panes.get_mut(self.focused) && let Some(finding) = pane.finding() => {
+                let line = text.lines().next().unwrap_or_default();
+                let text = finding.text.clone() + &line.chars().filter(|c| !c.is_control()).collect::<String>();
+                pane.find_text(view, text);
+            }
             Event::Text(text) => self.type_in(view, text.into_bytes()),
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
@@ -644,7 +688,15 @@ impl Viewer {
                             let _ = self.requests.send((divider.to((mouse.x, mouse.y)), None));
                         }
                     }
+                    Some(Pressed::Find) => {}
                     Some(Pressed::Pane(i)) => {
+                        // A press on a Pane closes the find bar of the one keys
+                        // go to: keys go to the Pane again.
+                        if mouse.kind == MouseKind::Down
+                            && let Some(pane) = self.panes.get_mut(self.focused)
+                        {
+                            pane.close_finding(view);
+                        }
                         // A press on a Pane looks at it, and goes to it too.
                         if mouse.kind == MouseKind::Down
                             && i != self.focused
@@ -964,6 +1016,9 @@ impl Viewer {
                 control => Pressed::Setting(control),
             });
         }
+        if self.find_bar().is_some_and(|bar| bar.inside(x, y)) {
+            return Some(Pressed::Find);
+        }
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
             Some(bar) if let Some(id) = bar.entry_at(x, y) => Some(Pressed::Entry(id)),
@@ -1182,7 +1237,8 @@ impl Viewer {
         let hint = self.hint().map(|hint| format!("hint new-terminal {hint}\n")).unwrap_or_default();
         let closing = self.closing.as_ref().map(CloseCard::describe).unwrap_or_default();
         let hooking = self.hooking.as_ref().map(HookCard::describe).unwrap_or_default();
-        rows + &panes + &hint + &screen + &closing + &hooking
+        let finding = self.panes.get(self.focused).and_then(|pane| Some(self.find_bar()?.describe(pane.finding()?))).unwrap_or_default();
+        rows + &panes + &hint + &screen + &closing + &hooking + &finding
     }
 
     /// Where the Main area says how to open a Terminal: when there is none.
@@ -1238,6 +1294,14 @@ impl Viewer {
             let baseline = (14.0 * self.glyphs.scale).round() as i32;
             let text = std::borrow::Cow::Borrowed(HINT);
             over.push(Mark::Label { text, style: Style::Entry, x: hint.x, y: hint.y + baseline, width: hint.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
+        }
+        if let (Some(bar), Some(finding)) = (self.find_bar(), self.panes.get(self.focused).and_then(Pane::finding)) {
+            let text = finding.text.clone() + &self.marked.0;
+            let (_, room) = bar.text_room(finding.missing);
+            let width = self.glyphs.label(&text, Style::Entry, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
+            let caret = bar.caret(width, finding.missing);
+            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
+            bar.marks(&self.theme, finding, std::borrow::Cow::Owned(text), width, &mut over);
         }
         if let Some(screen) = &self.screen {
             screen.marks(&self.theme, &mut over);
@@ -1305,6 +1369,42 @@ impl Viewer {
     fn quit(&self, view: View) {
         view.release_private_pasteboard();
         self.app.terminate();
+    }
+
+    /// The find bar of the Pane keys go to, laid out, if it is open.
+    fn find_bar(&self) -> Option<FindBar> {
+        let pane = self.panes.get(self.focused).filter(|pane| pane.finding().is_some())?;
+        Some(FindBar::new(pane.at, pane.room, self.glyphs.scale))
+    }
+
+    /// A key pressed while the find bar is open: return finds further up,
+    /// with shift further down; escape closes the bar; delete takes back
+    /// the last character; what keys type is looked for after the rest.
+    fn find_key(&mut self, view: View, key: &appkit::Key) {
+        let Some(pane) = self.panes.get_mut(self.focused) else { return };
+        let Some(text) = pane.finding().map(|finding| finding.text.clone()) else { return };
+        if key.kind != Some(KeyKind::Down) {
+            return;
+        }
+        let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
+        // What an input method composed is all a key sends.
+        if key.composing {
+            if !typed.is_empty() {
+                pane.find_text(view, text + &typed);
+            }
+            return;
+        }
+        match key.code {
+            ESCAPE => pane.close_finding(view),
+            RETURN | ENTER => pane.find_further(key.modifiers & modifiers::SHIFT == 0),
+            DELETE => {
+                let mut text = text;
+                text.pop();
+                pane.find_text(view, text);
+            }
+            _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => pane.find_text(view, text + &typed),
+            _ => {}
+        }
     }
 
     /// Sends what the user types to the Pane keys go to, showing its screen
@@ -1384,6 +1484,16 @@ impl Viewer {
                 Some(card) => reply_text(&card.told()),
                 None => reply(Err("no card asks about Claude Code's hook".into())),
             },
+            // What the Find menu items do, for the same reason.
+            [what @ ("find" | "find-next" | "find-previous")] => {
+                let command = match *what {
+                    "find" => Command::Find,
+                    "find-next" => Command::FindNext,
+                    _ => Command::FindPrevious,
+                };
+                self.handle(view, Event::Command(command as isize));
+                reply(Ok(()));
+            }
             // What the Settings menu item does: AppKit matches a key to the
             // menus by the layout the user chose, which a test cannot.
             ["settings"] => {
