@@ -1324,21 +1324,22 @@ at `50930a4`; the protocol is
   (`proc_pid_rusage`; `footprint` rounds to megabytes past ten), summed
   over the App, the Core and the Keeper, at rest, at least 3 seconds after
   the last frame. On 2026-12-10, an M5 Max with macOS 27.2.1, busy with
-  other work (load average 5 to 7, so the times are longer than they
-  would be):
+  other work (load average 4 to 7, so the times are longer than they
+  would be); the later run, with images, line drawing and the rest of the
+  day's work in:
 
   | Measure | Moonship |
   |---|---|
-  | Binary | 1.37 MB |
-  | Moonship.app | 1.36 MB |
-  | Launch to first frame | 104 ms (median) |
-  | Key to the frame that shows its echo | 0.24 to 0.30 ms (median), 0.7 ms (99th percentile), and a display's refresh |
-  | A frame | 0.07 to 0.12 ms (median) |
-  | Output through a Terminal the App shows | 155 to 159 MB/s |
-  | Memory at rest, 1 Terminal | 53 MB: App 50 (25 of it the window's surfaces), Core 1.8, Keeper 1.6 |
-  | Memory at rest, 20 Terminals | 69 MB: App 64 (38 of it the window's surfaces), Core 3.3, Keeper 2.1 |
-  | Processor at rest, 20 Terminals | 0.006% to 0.013% of a core |
-  | Handoff to a new version, 20 Terminals | 130 to 161 ms |
+  | Binary | 1.50 MB (1.37 before images) |
+  | Moonship.app | 1.49 MB |
+  | Launch to first frame | 91 ms (median; 104 before) |
+  | Key to the frame that shows its echo | 0.24 to 0.39 ms (median), 0.6 to 0.7 ms (99th percentile), and a display's refresh |
+  | A frame | 0.05 to 0.17 ms (median) |
+  | Output through a Terminal the App shows | 169 MB/s (155 to 159 before strings were read a run at a time) |
+  | Memory at rest, 1 Terminal | 53 MB: App 49 (25 of it the window's surfaces), Core 1.8, Keeper 1.5 |
+  | Memory at rest, 20 Terminals | 69 MB: App 64 (38 of it the window's surfaces), Core 3.4, Keeper 2.0 |
+  | Processor at rest, 20 Terminals | 0.002% to 0.013% of a core |
+  | Handoff to a new version, 20 Terminals | 127 to 161 ms |
   | Frame pacing | not measured: needs a window on screen |
 
   Past the window's surfaces, each Terminal more costs the App some 95
