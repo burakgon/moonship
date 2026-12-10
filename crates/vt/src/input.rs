@@ -405,9 +405,11 @@ impl Modes {
         if let Key::Char(c) = key {
             let shifted = event.shifted.filter(|&s| alternates && held & Modifiers::SHIFT.0 != 0 && s != c && s >= ' ');
             let base = event.base.filter(|&b| alternates && b != c);
-            // A press with nothing more to report goes out as xterm sends it.
+            // A press with nothing more to report goes out as xterm sends it,
+            // with modifyOtherKeys if the program asked for it.
             if !disambiguate && !all && action == 1 && shifted.is_none() && base.is_none() {
-                return legacy_text(c, event);
+                let typed = if held & Modifiers::SHIFT.0 != 0 { event.shifted.unwrap_or(c) } else { c };
+                return self.modified(typed, held).unwrap_or_else(|| legacy_text(c, event));
             }
             if held == 0 && action == 1 && shifted.is_none() && base.is_none() && !(all && embed && !text.is_empty()) {
                 return if all { format!("\x1b[{}u", u32::from(c)).into_bytes() } else { c.to_string().into_bytes() };
@@ -418,9 +420,31 @@ impl Modes {
             return csi(Form::U(u32::from(c)), (shifted, base), modifiers, action, if all && embed { text } else { "" });
         }
         if !disambiguate && !events && !all {
-            return self.legacy_function(key, held);
+            let code = match key {
+                Key::Enter => Some('\r'),
+                Key::Tab => Some('\t'),
+                Key::Escape => Some('\x1b'),
+                // Control and Backspace stays a backspace, as in xterm.
+                Key::Backspace if held != Modifiers::CONTROL.0 => Some('\x7f'),
+                _ => None,
+            };
+            return code.and_then(|code| self.modified(code, held)).unwrap_or_else(|| self.legacy_function(key, held));
         }
         csi(key.form(), (None, None), event.modifiers.0, action, if all && embed { text } else { "" })
+    }
+
+    /// A key with modifiers as modifyOtherKeys at 2 writes it, as xterm and
+    /// Ghostty do: `CSI 27 ; modifiers ; code ~`, for what it types or for
+    /// Enter, Tab, Escape and Backspace; none at any other level, for a key
+    /// alone, for one Shift alone leaves as it is, and for Command, whose
+    /// keys are the App's.
+    fn modified(&self, code: char, held: u8) -> Option<Vec<u8>> {
+        let (shift, other) = (held & Modifiers::SHIFT.0 != 0, held & !Modifiers::SHIFT.0);
+        if self.modify_other_keys != 2 || held == 0 || held & Modifiers::SUPER.0 != 0 {
+            return None;
+        }
+        let modify = ('\u{40}'..='\u{7f}').contains(&code) || other != 0 || shift && code == ' ' || code < ' ';
+        modify.then(|| format!("\x1b[27;{};{}~", held + 1, u32::from(code)).into_bytes())
     }
 
     /// A key that types nothing, as xterm writes it: modifiers as a

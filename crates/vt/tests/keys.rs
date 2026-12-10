@@ -393,3 +393,46 @@ fn modifier_keys_and_function_keys_up_to_f35() {
         check(1, press(Key::F(n)).with(SHIFT), bytes);
     }
 }
+
+#[test]
+fn modify_other_keys_writes_a_key_with_modifiers_as_xterm_does_once_asked() {
+    // Ghostty's own vectors (src/input/key_encode.zig, function_keys.zig),
+    // once a program asks as vim does: CSI > 4 ; 2 m.
+    let two = b"\x1b[>4;2m";
+    assert_eq!(encode(0, two, char('p').with(CTRL)), b"\x1b[27;5;112~");
+    assert_eq!(encode(0, b"", char('p').with(CTRL)), b"\x10");
+    // At 1, keys go as they would, as Ghostty writes only 2's.
+    assert_eq!(encode(0, b"\x1b[>4;1m", char('p').with(CTRL)), b"\x10");
+    assert_eq!(encode(0, two, char('h').with(CTRL | SHIFT).shifted('H')), b"\x1b[27;6;72~");
+    assert_eq!(encode(0, two, press(Key::Escape).with(ALT)), b"\x1b[27;3;27~");
+    assert_eq!(encode(0, two, press(Key::Backspace).with(CTRL | ALT | SHIFT)), b"\x1b[27;8;127~");
+    assert_eq!(encode(0, two, press(Key::Tab).with(SHIFT)), b"\x1b[27;2;9~");
+    assert_eq!(encode(0, b"", press(Key::Tab).with(SHIFT)), b"\x1b[Z");
+    assert_eq!(encode(0, two, press(Key::Enter).with(ALT)), b"\x1b[27;3;13~");
+    // Control and Backspace stays what it was; so do keys alone, text
+    // typed, and Command keys, the App's.
+    assert_eq!(encode(0, two, press(Key::Backspace).with(CTRL)), b"\x08");
+    assert_eq!(encode(0, two, press(Key::Enter)), b"\r");
+    assert_eq!(encode(0, two, char('h').with(SHIFT).shifted('H').text("H")), b"H");
+    assert_eq!(encode(0, two, char('c').with(SUPER)), b"");
+    // Set back, as vim does as it ends (CSI > 4 ; m), or with no value.
+    assert_eq!(encode(0, b"\x1b[>4;2m\x1b[>4;m", char('p').with(CTRL)), b"\x10");
+    assert_eq!(encode(0, b"\x1b[>4;2m\x1b[>4m", char('p').with(CTRL)), b"\x10");
+    // The kitty keyboard protocol's flags come first.
+    assert_eq!(encode(1, two, char('p').with(CTRL)), b"\x1b[112;5u");
+}
+
+#[test]
+fn a_program_asking_how_other_keys_are_written_hears_it() {
+    // XTQMODKEYS, as vim asks: CSI ? 4 m.
+    let mut s = Screen::new(10, 2);
+    s.feed(b"\x1b[?4m");
+    assert_eq!(s.take_events(), [vt::Event::Reply(b"\x1b[>4;0m".to_vec())]);
+    s.feed(b"\x1b[>4;2m\x1b[?4m");
+    assert_eq!(s.take_events(), [vt::Event::Reply(b"\x1b[>4;2m".to_vec())]);
+    // A snapshot carries it on.
+    let mut copy = Screen::new(10, 2);
+    copy.feed(&s.snapshot());
+    copy.feed(b"\x1b[?4m");
+    assert_eq!(copy.take_events(), [vt::Event::Reply(b"\x1b[>4;2m".to_vec())]);
+}

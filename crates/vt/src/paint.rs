@@ -129,6 +129,7 @@ const NEW: Modes = Modes {
     synchronized: false,
     reverse_video: false,
     keyboard: 0,
+    modify_other_keys: 0,
     alt_screen: false,
 };
 
@@ -152,6 +153,9 @@ fn write_mode_changes(out: &mut Vec<u8>, old: Option<&Modes>, new: &Modes) {
     }
     if unknown || old.app_keypad != new.app_keypad {
         out.extend_from_slice(if new.app_keypad { b"\x1b=" } else { b"\x1b>" });
+    }
+    if unknown || old.modify_other_keys != new.modify_other_keys {
+        out.extend_from_slice(format!("\x1b[>4;{}m", new.modify_other_keys).as_bytes());
     }
     if unknown {
         out.extend_from_slice(b"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l");

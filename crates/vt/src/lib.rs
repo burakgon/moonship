@@ -1369,6 +1369,9 @@ pub struct Modes {
     pub reverse_video: bool,
     /// The kitty keyboard protocol's flags in effect.
     pub keyboard: u8,
+    /// xterm's modifyOtherKeys, 0 to 2, as vim sets it: at 2, a key with
+    /// modifiers is written `CSI 27 ; modifiers ; key ~`.
+    pub modify_other_keys: u8,
     /// The alternate screen is shown: no history, and the main screen waits
     /// underneath.
     pub alt_screen: bool,
@@ -1396,6 +1399,7 @@ impl Default for Modes {
             synchronized: false,
             reverse_video: false,
             keyboard: 0,
+            modify_other_keys: 0,
             alt_screen: false,
         }
     }
@@ -1522,6 +1526,9 @@ impl Grid {
         }
         for flags in &self.keyboard {
             out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
+        }
+        if m.modify_other_keys != 0 {
+            out.extend_from_slice(format!("\x1b[>4;{}m", m.modify_other_keys).as_bytes());
         }
     }
 
@@ -2985,6 +2992,13 @@ impl Actions for Grid {
                 self.erase(self.row, col, col + n);
             }
             (None, None, b'm') => self.sgr(seq),
+            // XTMODKEYS for modifyOtherKeys, as vim sets it and sets it
+            // back; and XTQMODKEYS, which asks it.
+            (Some(b'>'), None, b'm') if seq.get(0) == 4 => self.modes.modify_other_keys = seq.get(1).min(2) as u8,
+            (Some(b'?'), None, b'm') if seq.get(0) == 4 => {
+                let answer = format!("\x1b[>4;{}m", self.modes.modify_other_keys);
+                self.reply(answer.as_bytes());
+            }
             (None, None, b'r') => {
                 let rows = self.cells.len();
                 let top = usize::from(seq.param(0, 1)) - 1;

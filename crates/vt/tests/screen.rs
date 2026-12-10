@@ -175,7 +175,7 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (5, 2, b"xyz\x1b[1G\x1b[4hab\x1b[2b"),
     (5, 2, b"\x1b[?7labcde\x1b[2b"),
     // Every mode a program can set, and the keyboard stack.
-    (5, 2, b"\x1b[?25l\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h\x1b[?1002h\x1b[?1006h\x1b[?1007l\x1b[?2026h\x1b[?5h\x1b[5 q\x1b[?12l\x1b[>1u\x1b[>3u\x1b[=9;2ux"),
+    (5, 2, b"\x1b[?25l\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h\x1b[?1002h\x1b[?1006h\x1b[?1007l\x1b[?2026h\x1b[?5h\x1b[5 q\x1b[?12l\x1b[>1u\x1b[>3u\x1b[=9;2u\x1b[>4;2mx"),
     (5, 2, b"\x1b[?9h\x1b[?1015hx\x1b[?1003h\x1b[?1005h\x1b[?1016hy\x1b[?12h\x1b[4 q"),
     (5, 2, b"\x1b[?12hx\x1b[?12ly"),
     // The alternate screen over a main screen with history, each with its
@@ -749,7 +749,7 @@ fn visible(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
     let lines: Vec<_> = (0..rows as usize).map(|r| texts(s, s.line(r))).collect();
     let m = s.modes();
-    let input = (m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard);
+    let input = (m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard, m.modify_other_keys);
     let look = (m.cursor_visible, m.cursor_shape, m.cursor_blink, m.reverse_video);
     (cols, lines, s.cursor(), input, look)
 }
@@ -774,7 +774,7 @@ fn a_painter_brings_a_terminal_showing_its_last_frame_to_the_screen_as_it_is_now
             let fresh = Screen::new(cols, rows);
             let modes = |s: &Screen| {
                 let m = s.modes();
-                (m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard, m.cursor_visible, m.cursor_shape, m.cursor_blink, m.reverse_video)
+                ((m.app_cursor_keys, m.app_keypad, m.bracketed_paste, m.focus_events, m.mouse, m.mouse_format, m.alternate_scroll, m.keyboard, m.modify_other_keys), (m.cursor_visible, m.cursor_shape, m.cursor_blink, m.reverse_video))
             };
             assert_eq!(modes(&outer), modes(&fresh), "{:?}", String::from_utf8_lossy(bytes));
         }

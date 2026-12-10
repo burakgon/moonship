@@ -646,6 +646,14 @@ say the word and it changes.
 
 ## Keys
 
+- **xterm's modifyOtherKeys is kept as vim asks** (`CSI > 4 ; 2 m`, and
+  `CSI ? 4 m` answered): at 2, with no kitty flag set, a key with Control,
+  Alt or Shift that types no text is written `CSI 27 ; modifiers ; key ~`,
+  as are Enter, Tab, Escape and Backspace with them, but Control and
+  Backspace, which stays a backspace: Ghostty's own vectors and tables
+  (`key_encode.zig`, `function_keys.zig`). At 1 keys go as they would, as
+  Ghostty writes only 2's. Snapshots carry it, and `moonship attach` tells
+  the terminal it paints on. Found by recording what vim sends.
 - **Keys are written as the kitty keyboard protocol's flags ask, or as
   xterm writes them when no flag is set.** The tests are kitty's and
   Ghostty's own assertions, generated from their sources
