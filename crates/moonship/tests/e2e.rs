@@ -3253,6 +3253,10 @@ const PREVIOUS: &str = "fda0a7a";
 /// resize.
 const BEFORE_CELLS: &str = "90b8f69";
 
+/// The version before a window's colors: its Core reads the size of cells
+/// with a resize, and refuses one that tells colors too.
+const BEFORE_COLORS: &str = "95a4bb7";
+
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
 fn previous_version() -> PathBuf {
@@ -3357,6 +3361,22 @@ fn this_app_resizes_and_types_in_a_terminal_of_the_previous_versions_core() {
         }
         assert!(Instant::now() < deadline, "the program's size is not {size}: {screen}");
     }
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn this_app_tells_a_core_of_before_the_colors_the_size_of_its_cells_previous_version() {
+    let ms = Moonship::new();
+    // A Core of before the colors runs Moonship; its program waits to be
+    // told its window's size in pixels, which the kernel gives as the Core
+    // is told the size of cells, and shows it.
+    let old = version_at(BEFORE_COLORS);
+    let winsize = r#"perl -e 'do { select(undef, undef, undef, 0.02); ioctl(STDIN, 0x40087468, $s = "\0" x 8); @w = unpack("S4", $s) } until $w[2]; printf "winsize %d %d %d %d\r\n", @w'; exec sleep 60"#;
+    let opened = ms.command_from(&old, &["open", "--", "sh", "-c", winsize]).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("winsize ")));
 }
 
 #[test]

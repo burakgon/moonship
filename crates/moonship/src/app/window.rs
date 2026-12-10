@@ -242,12 +242,20 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 }
             }
         };
-        // A Core of before the size of cells refuses a resize that tells it,
-        // as one runs until it is handed off: it is told the size alone.
-        let refused = matches!(Reply::decode(&reply), Some(Reply::Failed { reason }) if reason == "malformed request");
+        // A Core of before the colors refuses a resize that tells them, and
+        // one of before the size of cells a resize that tells it, as one
+        // runs until it is handed off: each is told what it reads.
+        let refused = |reply: &[u8]| matches!(Reply::decode(reply), Some(Reply::Failed { reason }) if reason == "malformed request");
         let reply = match request {
-            Request::Resize { id, cols, rows, cell: Some(_), .. } if refused => {
-                exchange(&mut stream, &Request::Resize { id, cols, rows, cell: None, colors: None }.encode()).unwrap_or(reply)
+            Request::Resize { id, cols, rows, cell: Some(cell), colors } if refused(&reply) => {
+                let reply = match colors {
+                    Some(_) => exchange(&mut stream, &Request::Resize { id, cols, rows, cell: Some(cell), colors: None }.encode()).unwrap_or(reply),
+                    None => reply,
+                };
+                match refused(&reply) {
+                    true => exchange(&mut stream, &Request::Resize { id, cols, rows, cell: None, colors: None }.encode()).unwrap_or(reply),
+                    false => reply,
+                }
             }
             _ => reply,
         };
