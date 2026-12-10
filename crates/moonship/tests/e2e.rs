@@ -194,6 +194,12 @@ impl AppWindow {
         AppWindow { child, replies }
     }
 
+    fn open_from(ms: &Moonship, bin: &std::path::Path, id: &str) -> AppWindow {
+        let mut child = ms.command_from(bin, &["app", id, "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+        AppWindow { child, replies }
+    }
+
     /// Gives the App a line, and returns its answer.
     fn ask(&mut self, line: &str) -> String {
         use std::io::{BufRead, Write};
@@ -3526,6 +3532,9 @@ const BEFORE_BESIDE: &str = "1e76917";
 
 /// The version before Select All: its Core cannot tell a Terminal's text.
 const BEFORE_TEXT: &str = "fda297c";
+
+/// The version before Find match counts: its Core and App speak Find without count.
+const BEFORE_FIND_COUNT: &str = "5d976d4";
 
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
@@ -7792,7 +7801,7 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
     let tart = place(&ms.ok(&["find", &id, "apple"]));
     let an = place(&ms.ok(&["find", &id, "apple", "--before", &format!("{}:{}", tart.0, tart.1)]));
     let pie = place(&ms.ok(&["find", &id, "apple", "--before", &format!("{}:{}", an.0, an.1)]));
-    let says = |(row, col): (u64, usize), text: &str| format!("found {row} {col} {row} {} text {text}", col + text.chars().count() - 1);
+    let says = |(row, col): (u64, usize), index: u32, total: u32, text: &str| format!("found {row} {col} {row} {} {index} of {total} text {text}", col + text.chars().count() - 1);
     let (cw, ch) = Picture::render(&ms, &id, 40, 12).cell;
     let mut app = AppWindow::open(&ms, &id);
     let (width, _, before) = app.frame(&ms);
@@ -7805,7 +7814,7 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
     assert_eq!(app.ask("commit app"), "ok");
     key(&mut app, "down", 0x25, 0, ["l"; 3]);
     key(&mut app, "down", 0x0e, 0, ["e"; 3]);
-    find_bar_until(&mut app, &says(tart, "apple"));
+    find_bar_until(&mut app, &says(tart, 1, 3, "apple"));
     let corner = |pixels: &[u8], row: usize, col: usize| pixels[(row * ch * width + col * cw) * 4..][..4].to_vec();
     let highlighted = |pixels: &[u8], row: usize, first: usize| {
         let highlight = corner(pixels, row, first);
@@ -7815,38 +7824,38 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
     // Return finds the one before, scrolled back to the middle of the
     // window; shift and return the one after.
     key(&mut app, "down", 0x24, 0, RETURN);
-    find_bar_until(&mut app, &says(an, "apple"));
+    find_bar_until(&mut app, &says(an, 2, 3, "apple"));
     app.frame_until(&ms, |pixels| highlighted(pixels, 6, an.1));
     key(&mut app, "down", 0x24, SHIFT | LEFT_SHIFT, RETURN);
-    find_bar_until(&mut app, &says(tart, "apple"));
+    find_bar_until(&mut app, &says(tart, 1, 3, "apple"));
     // Round from the far end at either end.
-    for wanted in [an, pie, tart] {
+    for (wanted, index) in [(an, 2), (pie, 3), (tart, 1)] {
         key(&mut app, "down", 0x24, 0, RETURN);
-        find_bar_until(&mut app, &says(wanted, "apple"));
+        find_bar_until(&mut app, &says(wanted, index, 3, "apple"));
     }
     assert_eq!(app.ask("find-previous"), "ok");
-    find_bar_until(&mut app, &says(pie, "apple"));
+    find_bar_until(&mut app, &says(pie, 3, 3, "apple"));
     // Typed on, it stays where it was found while it is found there;
     // taken back, too.
     assert_eq!(app.ask("commit  "), "ok");
-    find_bar_until(&mut app, &says(pie, "apple "));
+    find_bar_until(&mut app, &says(pie, 2, 2, "apple "));
     key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
-    find_bar_until(&mut app, &says(pie, "apple"));
+    find_bar_until(&mut app, &says(pie, 3, 3, "apple"));
     // Found nowhere, then looked for again from the end.
     assert_eq!(app.ask("commit s"), "ok");
     find_bar_until(&mut app, "missing text apples");
     key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
-    find_bar_until(&mut app, &says(tart, "apple"));
+    find_bar_until(&mut app, &says(tart, 1, 3, "apple"));
     // What an input method was composing when a key came is all the key
     // sends: the bar takes it too.
     assert_eq!(app.ask("mark 2 xy"), "ok");
     key(&mut app, "down", 0x0c, 0, ["q"; 3]);
     find_bar_until(&mut app, "missing text appleq");
     key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
-    find_bar_until(&mut app, &says(tart, "apple"));
+    find_bar_until(&mut app, &says(tart, 1, 3, "apple"));
     // A paste goes to the bar.
     assert_eq!(app.ask("paste  tart"), "ok");
-    find_bar_until(&mut app, &says(tart, "apple tart"));
+    find_bar_until(&mut app, &says(tart, 1, 1, "apple tart"));
     // None of it reached the program; escape closes the bar, and keys go
     // to the program again.
     std::thread::sleep(Duration::from_millis(100));
@@ -7855,6 +7864,201 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
     assert_eq!(find_bar_says(&mut app), None);
     assert_eq!(app.ask("commit q"), "ok");
     ms.wait_for_screen(&id, |rows| rows[11] == "endq");
+}
+
+#[test]
+fn the_find_bar_shows_which_match_of_how_many_numbered_from_the_newest() {
+    let ms = Moonship::new();
+    // Five matches of "mint" across history and screen, two on the same line:
+    // oldest to newest: row 0 (5), row 20 col 0 (4), row 20 col 9 (3),
+    // row 31 (2), row 42 (1).
+    let id = ms.open(&[
+        "sh",
+        "-c",
+        "read x; printf '\\033[?25l'; echo mint leaf; i=1; while [ $i -lt 42 ]; do if [ $i = 20 ]; then echo 'mint and mint tea'; elif [ $i = 31 ]; then echo mint cake; else echo line $i; fi; i=$((i+1)); done; echo fresh mint; printf end; stty raw -echo; exec cat -v",
+    ]);
+    ms.ok(&["resize", &id, "40", "12"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[11] == "end");
+
+    let place = |text: &str| -> (u64, usize) {
+        let words: Vec<usize> = text.split(' ').map(|word| word.trim().parse().unwrap()).collect();
+        (words[0] as u64, words[1])
+    };
+    let m1 = place(&ms.ok(&["find", &id, "mint"]));
+    let m2 = place(&ms.ok(&["find", &id, "mint", "--before", &format!("{}:{}", m1.0, m1.1)]));
+    let m3 = place(&ms.ok(&["find", &id, "mint", "--before", &format!("{}:{}", m2.0, m2.1)]));
+    let m4 = place(&ms.ok(&["find", &id, "mint", "--before", &format!("{}:{}", m3.0, m3.1)]));
+    let m5 = place(&ms.ok(&["find", &id, "mint", "--before", &format!("{}:{}", m4.0, m4.1)]));
+    assert_eq!(m3.0, m4.0, "two matches should share the same line");
+    assert!(m3.1 > m4.1, "newest match on a line is rightmost");
+    let says = |(row, col): (u64, usize), index: u32, total: u32, text: &str| format!("found {row} {col} {row} {} {index} of {total} text {text}", col + text.chars().count() - 1);
+
+    let mut app = AppWindow::open(&ms, &id);
+    assert_eq!(app.ask("find"), "ok");
+    find_bar_until(&mut app, "text ");
+    // Locate the find bar rectangle from `describe` so we can inspect pixels
+    // drawn in its right half (where the match count / "Not found" appears).
+    let bar_rect: Vec<usize> = {
+        let reply = app.ask("describe");
+        let text = reply.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
+        let line = text.lines().find(|l| l.starts_with("find bar ")).unwrap();
+        line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect()
+    };
+    let (width, _, empty_frame) = app.frame(&ms);
+    let right_half = |pixels: &[u8]| -> Vec<u8> {
+        let (x, y, w, h) = (bar_rect[0], bar_rect[1], bar_rect[2], bar_rect[3]);
+        let mut out = Vec::new();
+        for row in y + 4..y + h - 4 {
+            let start = (row * width + x + w / 2) * 4;
+            let end = (row * width + x + w - 4) * 4;
+            out.extend_from_slice(&pixels[start..end]);
+        }
+        out
+    };
+    let empty_end = right_half(&empty_frame);
+
+    // First find starts at 1 of 5 (newest), and draws the count at the bar's end.
+    assert_eq!(app.ask("commit mint"), "ok");
+    find_bar_until(&mut app, &says(m1, 1, 5, "mint"));
+    let (_, _, first_frame) = app.frame(&ms);
+    let first_end = right_half(&first_frame);
+    assert!(first_end != empty_end, "count label should draw in the right half of the find bar");
+
+    // Find Next steps 1 -> 2 -> 3 -> 4 -> 5 -> wraps to 1.
+    for (wanted, index) in [(m2, 2), (m3, 3), (m4, 4), (m5, 5), (m1, 1)] {
+        assert_eq!(app.ask("find-next"), "ok");
+        find_bar_until(&mut app, &says(wanted, index, 5, "mint"));
+    }
+    // Find Previous from 1 wraps to 5, then steps back to 4; pixels update.
+    assert_eq!(app.ask("find-previous"), "ok");
+    find_bar_until(&mut app, &says(m5, 5, 5, "mint"));
+    let (_, _, fifth_frame) = app.frame(&ms);
+    assert!(right_half(&fifth_frame) != first_end, "count label pixels should change between 1 of 5 and 5 of 5");
+    assert_eq!(app.ask("find-previous"), "ok");
+    find_bar_until(&mut app, &says(m4, 4, 5, "mint"));
+
+    // Zero matches still shows "Not found" (describe says missing).
+    assert_eq!(app.ask("commit z"), "ok");
+    find_bar_until(&mut app, "missing text mintz");
+    let (_, _, missing_frame) = app.frame(&ms);
+    assert!(right_half(&missing_frame) != empty_end);
+    assert!(right_half(&missing_frame) != first_end);
+
+    // Older App wire compatibility: a Find request without the trailing count
+    // field gets an exact legacy Found reply (no trailing count bytes).
+    let mut sock = std::os::unix::net::UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
+    let tid: u32 = id.parse().unwrap();
+    let mut body = Vec::new();
+    body.push(25u8);
+    body.extend_from_slice(&tid.to_le_bytes());
+    body.extend_from_slice(&4u32.to_le_bytes());
+    body.extend_from_slice(b"mint");
+    body.extend_from_slice(&u64::MAX.to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    body.extend_from_slice(&1u32.to_le_bytes());
+    let mut frame = (body.len() as u32).to_le_bytes().to_vec();
+    frame.extend_from_slice(&body);
+    sock.write_all(&frame).unwrap();
+    let mut len_buf = [0u8; 4];
+    sock.read_exact(&mut len_buf).unwrap();
+    let reply_len = u32::from_le_bytes(len_buf) as usize;
+    // tag(1) + found_flag(4) + row(8) + col(4) + last_row(8) + last_col(4) = 29 bytes.
+    assert_eq!(reply_len, 29, "legacy Find must receive legacy Found without trailing count bytes");
+    let mut reply_buf = vec![0u8; reply_len];
+    sock.read_exact(&mut reply_buf).unwrap();
+    assert_eq!(reply_buf[0], 17);
+    assert_eq!(u32::from_le_bytes(reply_buf[1..5].try_into().unwrap()), 1);
+    assert_eq!(u64::from_le_bytes(reply_buf[5..13].try_into().unwrap()), m1.0);
+    assert_eq!(u32::from_le_bytes(reply_buf[13..17].try_into().unwrap()), m1.1 as u32);
+}
+
+/// Measures counted Find requests through a live Core on a full 8 MiB history,
+/// plus concurrent Core responsiveness while a full-history count runs.
+#[test]
+#[ignore = "a measurement: cargo test --release --test e2e measure_find_count_through_the_core -- --ignored --nocapture"]
+fn measure_find_count_through_the_core() {
+    let ms = Moonship::new();
+    let id = ms.open(&[
+        "sh",
+        "-c",
+        "awk 'BEGIN { for (i = 0; i < 12000; i++) { s = \"\"; for (j = 0; j < 60; j++) s = s sprintf(\"\\033[3%dmword%d-%d \", (i + j) % 8, i % 97, j); print s \"\\033[0m\" } print \"READY\" }'; stty raw -echo; exec cat -v",
+    ]);
+    ms.ok(&["resize", &id, "200", "50"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"READY"));
+    let tid: u32 = id.parse().unwrap();
+
+    let ask_find = move |sock: &mut std::os::unix::net::UnixStream, text: &str, count: bool| -> (u32, u32, f64) {
+        let mut body = Vec::new();
+        body.push(25u8);
+        body.extend_from_slice(&tid.to_le_bytes());
+        body.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&u64::MAX.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&1u32.to_le_bytes());
+        if count {
+            body.extend_from_slice(&1u32.to_le_bytes());
+        }
+        let mut frame = (body.len() as u32).to_le_bytes().to_vec();
+        frame.extend_from_slice(&body);
+        let started = Instant::now();
+        sock.write_all(&frame).unwrap();
+        let mut len_buf = [0u8; 4];
+        sock.read_exact(&mut len_buf).unwrap();
+        let mut reply = vec![0u8; u32::from_le_bytes(len_buf) as usize];
+        sock.read_exact(&mut reply).unwrap();
+        let ms_elapsed = started.elapsed().as_secs_f64() * 1e3;
+        assert_eq!(reply[0], 17);
+        let found = u32::from_le_bytes(reply[1..5].try_into().unwrap()) != 0;
+        let off = if found { 29 } else { 5 };
+        let (index, total) = if count {
+            (u32::from_le_bytes(reply[off..off + 4].try_into().unwrap()), u32::from_le_bytes(reply[off + 4..off + 8].try_into().unwrap()))
+        } else {
+            (0, 0)
+        };
+        (index, total, ms_elapsed)
+    };
+
+    let mut sock = std::os::unix::net::UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
+    for text in ["not-there", "WORD", "worr", "word11-59", "word"] {
+        let mut times = Vec::new();
+        let mut last = (0, 0);
+        for _ in 0..5 {
+            let (idx, tot, dt) = ask_find(&mut sock, text, true);
+            last = (idx, tot);
+            times.push(dt);
+        }
+        times.sort_by(f64::total_cmp);
+        println!("core find_count {text:>10}: {}/{} median {:.2} ms (min {:.2}, max {:.2})", last.0, last.1, times[2], times[0], times[4]);
+    }
+    // Concurrent Status ping while a counted Find for "word" runs repeatedly:
+    // proves the Core stays responsive between 1 ms slices.
+    let path = ms.dir.join("run/core.sock");
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop2 = stop.clone();
+    let finder = std::thread::spawn(move || {
+        let mut s = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        while !stop2.load(std::sync::atomic::Ordering::Relaxed) {
+            ask_find(&mut s, "word", true);
+        }
+    });
+    let mut ping_sock = std::os::unix::net::UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
+    let status_frame = [1u8, 0, 0, 0, 10]; // Request::Status
+    let mut pings = Vec::new();
+    for _ in 0..30 {
+        let started = Instant::now();
+        ping_sock.write_all(&status_frame).unwrap();
+        let mut len_buf = [0u8; 4];
+        ping_sock.read_exact(&mut len_buf).unwrap();
+        let mut reply = vec![0u8; u32::from_le_bytes(len_buf) as usize];
+        ping_sock.read_exact(&mut reply).unwrap();
+        pings.push(started.elapsed().as_secs_f64() * 1e3);
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    finder.join().unwrap();
+    pings.sort_by(f64::total_cmp);
+    println!("concurrent Status latency during full-history 'word' count: median {:.2} ms, p95 {:.2} ms, max {:.2} ms", pings[15], pings[28], pings[29]);
 }
 
 #[test]
@@ -7908,6 +8112,42 @@ fn the_find_bar_finds_nothing_under_a_core_of_before_find_previous_version() {
     find_bar_until(&mut app, "missing text apple");
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(ms.ok(&["read", &id]).lines().nth(1), Some(""));
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn the_find_bar_stays_compatible_both_ways_with_before_find_count_previous_version() {
+    let old = version_at(BEFORE_FIND_COUNT);
+
+    // Newer App -> older Core: falls back to uncounted Find and still finds text.
+    let ms = Moonship::new();
+    let opened = ms.command_from(&old, &["open", "--", "sh", "-c", "stty raw -echo; printf 'apple pie\\r\\napple tart\\r\\n'; exec cat -v"]).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows[1] == "apple tart");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    assert_eq!(app.ask("find"), "ok");
+    assert_eq!(app.ask("commit apple"), "ok");
+    find_bar_until(&mut app, "found 1 0 1 4 text apple");
+    assert_eq!(app.ask("find-next"), "ok");
+    find_bar_until(&mut app, "found 0 0 0 4 text apple");
+    assert_eq!(app.ask("commit s"), "ok");
+    find_bar_until(&mut app, "missing text apples");
+    drop(app);
+
+    // Older App -> newer Core: sends uncounted Find and receives exact legacy Found.
+    let ms2 = Moonship::new();
+    let id2 = ms2.open(&["sh", "-c", "stty raw -echo; printf 'apple pie\\r\\napple tart\\r\\n'; exec cat -v"]);
+    ms2.wait_for_screen(&id2, |rows| rows[1] == "apple tart");
+    let mut old_app = AppWindow::open_from(&ms2, &old, &id2);
+    old_app.frame(&ms2);
+    assert_eq!(old_app.ask("find"), "ok");
+    assert_eq!(old_app.ask("commit apple"), "ok");
+    find_bar_until(&mut old_app, "found 1 0 1 4 text apple");
+    assert_eq!(old_app.ask("find-next"), "ok");
+    find_bar_until(&mut old_app, "found 0 0 0 4 text apple");
+    assert_eq!(old_app.ask("commit s"), "ok");
+    find_bar_until(&mut old_app, "missing text apples");
 }
 
 #[test]

@@ -241,12 +241,12 @@ fn find(id: &str, text: &str, at: Option<(&str, bool)>) -> Result<(), String> {
         None => ((u64::MAX, 0), true),
         Some((at, backwards)) => (place(at).ok_or(format!("not a row and column: {at}"))?, backwards),
     };
-    match cli::ask(&Request::Find { id, text: text.to_owned(), row, col, backwards }) {
-        Ok(Reply::Found { place: Some(((row, col), (last_row, last_col))) }) => {
+    match cli::ask(&Request::Find { id, text: text.to_owned(), row, col, backwards, count: false }) {
+        Ok(Reply::Found { place: Some(((row, col), (last_row, last_col))), .. }) => {
             println!("{row} {col} {last_row} {last_col}");
             Ok(())
         }
-        Ok(Reply::Found { place: None }) => Err("not found".into()),
+        Ok(Reply::Found { place: None, .. }) => Err("not found".into()),
         other => Err(failure(other)),
     }
 }

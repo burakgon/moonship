@@ -52,6 +52,10 @@ const CHECKPOINT_EVERY: u64 = 1 << 20;
 const CHECKPOINT_SHARE: u64 = 4;
 const CHECKPOINT_AT_MOST: u64 = link::SINCE_LIMIT as u64 / 2;
 
+/// How long one turn of the Core's loop spends advancing pending finds,
+/// so a full 8 MiB history never stalls output or input.
+const FIND_SLICE: Duration = Duration::from_millis(1);
+
 /// The variable through which a Core finds the state its previous version
 /// handed down.
 pub const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
@@ -159,6 +163,14 @@ struct Follower {
     due: BTreeSet<u32>,
 }
 
+/// A `Request::Find` still stepping through a Terminal's history.
+struct PendingFind {
+    client: RawFd,
+    id: u32,
+    count: bool,
+    finder: vt::Finder,
+}
+
 /// What a watched file descriptor belongs to.
 #[derive(Clone, Copy)]
 enum Source {
@@ -214,6 +226,8 @@ struct Core {
     /// A Terminal has had output since the Terminals were last asked
     /// whether they had gone quiet: they will be, in a moment.
     settling: bool,
+    /// Finds still stepping through a Terminal's history, one slice a turn.
+    finds: Vec<PendingFind>,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
 }
@@ -455,6 +469,7 @@ impl Core {
             restore_changed: true,
             following: BTreeSet::new(),
             settling: false,
+            finds: Vec::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
         };
         let keeper = std::os::unix::process::parent_id();
@@ -495,9 +510,13 @@ impl Core {
                 self.keep_restorable();
             }
             self.publish();
-            let n = self.kq.wait(&mut events, None)?;
+            let timeout = (!self.finds.is_empty()).then_some(Duration::ZERO);
+            let n = self.kq.wait(&mut events, timeout)?;
             for ev in &events[..n] {
                 self.handle(ev)?;
+            }
+            if !self.finds.is_empty() {
+                self.step_finds();
             }
         }
         self.stop();
@@ -559,9 +578,9 @@ impl Core {
     /// over whatever requests follow it, unanswered.
     fn serve_inbox(&mut self, fd: RawFd) {
         loop {
-            // A client waiting on a Handoff is answered before anything it
-            // asked after it.
-            if self.handoff == Some(Some(fd)) {
+            // A client waiting on a Handoff or an in-progress Find is
+            // answered before anything it asked after it.
+            if self.handoff == Some(Some(fd)) || self.finds.iter().any(|find| find.client == fd) {
                 return;
             }
             let Some(client) = self.clients.get_mut(&fd) else { return };
@@ -575,6 +594,7 @@ impl Core {
                 Some(Request::Wait { id }) => self.wait(fd, id),
                 Some(Request::Attach { id }) => self.attach(fd, id),
                 Some(Request::Sidebar) => self.follow(fd),
+                Some(Request::Find { id, text, row, col, backwards, count }) => self.find(fd, id, &text, (row, col as usize), backwards, count),
                 Some(request) => Some(self.respond(fd, request)),
                 None => Some(Reply::Failed { reason: "malformed request".into() }),
             };
@@ -669,13 +689,7 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
-            Request::Find { id, text, row, col, backwards } => match self.terminals.get(&id) {
-                Some(t) => {
-                    let found = t.screen.find(&text, (row, col as usize), backwards);
-                    Reply::Found { place: found.map(|f| ((f.first.0, f.first.1 as u32), (f.last.0, f.last.1 as u32))) }
-                }
-                None => Reply::Failed { reason: format!("no terminal {id}") },
-            },
+            Request::Find { .. } => unreachable!("handled before respond"),
             Request::Layout => Reply::Sidebar(self.layout.sidebar()),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
@@ -830,6 +844,7 @@ impl Core {
         self.sources.remove(&fd);
         self.clients.remove(&fd);
         self.followers.remove(&fd);
+        self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
         }
@@ -1406,6 +1421,64 @@ impl Core {
         }
     }
 
+    /// Queues a Find to be stepped in `step_finds` so one turn of the Core
+    /// spends at most `FIND_SLICE` on finding, however many clients ask at once.
+    fn find(&mut self, client: RawFd, id: u32, text: &str, from: (u64, usize), backwards: bool, count: bool) -> Option<Reply> {
+        let Some(t) = self.terminals.get(&id) else {
+            return Some(Reply::Failed { reason: format!("no terminal {id}") });
+        };
+        let finder = t.screen.start_find(text, from, backwards, count);
+        self.finds.push(PendingFind { client, id, count, finder });
+        None
+    }
+
+    /// Advances pending finds for at most `FIND_SLICE` in total, replying to
+    /// any that finish and serving any requests queued behind them.
+    fn step_finds(&mut self) {
+        let deadline = Instant::now() + FIND_SLICE;
+        let mut i = 0;
+        while i < self.finds.len() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() && i > 0 {
+                break;
+            }
+            let (client, id, count) = (self.finds[i].client, self.finds[i].id, self.finds[i].count);
+            let reply = match self.terminals.get(&id) {
+                Some(t) => self.finds[i].finder.step(&t.screen, remaining).map(|found| found_reply(found, count)),
+                None => Some(Reply::Failed { reason: format!("no terminal {id}") }),
+            };
+            match reply {
+                Some(reply) => {
+                    self.finds.remove(i);
+                    self.send(client, &reply);
+                    self.serve_inbox(client);
+                }
+                None => {
+                    i += 1;
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Finishes any pending finds synchronously before handing off, so their
+    /// replies travel in each client's outbox.
+    fn finish_finds(&mut self) {
+        for mut find in std::mem::take(&mut self.finds) {
+            let reply = match self.terminals.get(&find.id) {
+                Some(t) => {
+                    let found = find.finder.step(&t.screen, Duration::MAX).unwrap_or(vt::FindCount { found: None, index: 0, total: 0 });
+                    found_reply(found, find.count)
+                }
+                None => Reply::Failed { reason: format!("no terminal {}", find.id) },
+            };
+            self.send(find.client, &reply);
+            self.serve_inbox(find.client);
+        }
+    }
+
     /// Starts a Handoff: checks that the binary now installed can take this
     /// Core over, then lets the Keeper go first. The Core follows once the
     /// Keeper runs the new version, and the new Core answers the client that
@@ -1428,6 +1501,7 @@ impl Core {
     /// The Keeper runs the new version: the Core follows it there.
     fn follow_keeper(&mut self) {
         let Some(requester) = self.handoff.take() else { return };
+        self.finish_finds();
         let state = self.state(requester).encode();
         let mut inherited = vec![self.listener.as_raw_fd(), self.keeper.stream.as_raw_fd()];
         inherited.extend(self.clients.keys());
@@ -1785,4 +1859,9 @@ fn find_program(name: &str, env: &[(String, String)]) -> Option<PathBuf> {
     path.split(':').map(|dir| Path::new(dir).join(name)).find(|p| {
         p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     })
+}
+
+fn found_reply(found: vt::FindCount, count: bool) -> Reply {
+    let place = found.found.map(|f| ((f.first.0, f.first.1 as u32), (f.last.0, f.last.1 as u32)));
+    Reply::Found { place, count: count.then_some((found.index, found.total)) }
 }

@@ -49,8 +49,8 @@ pub struct Live {
     /// Rows of the history the Core sent, not yet shown.
     viewport: Option<Viewport>,
     /// What the Core answered a find, by the number it was asked by: where
-    /// the text is, if anywhere further.
-    found: Option<(u64, Option<Place>)>,
+    /// the text is, if anywhere further, and which match of how many.
+    found: Option<FoundReply>,
     /// How many times the Core has sent the screen anew, as after a resize:
     /// the rows are numbered anew.
     sent: u64,
@@ -72,12 +72,38 @@ pub type Shared = Arc<Mutex<Live>>;
 /// rows numbered as the history numbers them.
 pub type Place = ((u64, u32), (u64, u32));
 
+/// What the Core answered a find request: which request, where the text
+/// matched, and optionally `(index, total)` from the newest.
+struct FoundReply {
+    asked: u64,
+    place: Option<Place>,
+    count: Option<(u32, u32)>,
+}
+
+/// Which match the find bar shows (from 1, the newest) and how many matches
+/// there are in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Count {
+    pub index: u32,
+    pub total: u32,
+}
+
+impl Count {
+    /// How the find bar writes it: e.g. `"3 of 14"`.
+    pub fn label(self) -> String {
+        format!("{} of {}", self.index, self.total)
+    }
+}
+
 /// The text the find bar looks for in a Pane's Terminal, and what it found.
 #[derive(Debug, Default)]
 pub struct Finding {
     pub text: String,
     /// Where the text was found last; none once it was found nowhere.
     pub place: Option<Place>,
+    /// Which match is shown and how many there are; none before a counted
+    /// answer, when nothing was found, or under a Core that does not count.
+    pub count: Option<Count>,
     /// Nothing was found.
     pub missing: bool,
     /// The number the find asked last was asked by, and what it asked.
@@ -376,11 +402,11 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
 /// Takes in where find number `asked` found the text: nowhere if the Core
 /// is of before Find, and refuses it.
 pub fn found(live: &Shared, asked: u64, reply: &[u8]) {
-    let place = match Reply::decode(reply) {
-        Some(Reply::Found { place }) => place,
-        _ => None,
+    let (place, count) = match Reply::decode(reply) {
+        Some(Reply::Found { place, count }) => (place, count),
+        _ => (None, None),
     };
-    lock(live).found = Some((asked, place));
+    lock(live).found = Some(FoundReply { asked, place, count });
 }
 
 /// Takes in a reply the Core sent for a Pane.
@@ -490,15 +516,21 @@ impl Pane {
     /// Looks for `text` in place of what the bar looked for: from where it
     /// was found on, up, as the text is typed; from the end if it was not.
     pub fn find_text(&mut self, view: View, text: String) {
-        let Some(finding) = &mut self.finding else { return };
+        if self.set_find_text(text) {
+            view.request_frame();
+        }
+    }
+
+    fn set_find_text(&mut self, text: String) -> bool {
+        let Some(finding) = &mut self.finding else { return false };
         let from = finding.place.map_or((u64::MAX, 0), |((row, col), _)| (row, col + 1));
         finding.text = text;
-        view.request_frame();
         if finding.text.trim().is_empty() {
-            (finding.place, finding.missing, finding.look) = (None, false, None);
-            return;
+            (finding.place, finding.count, finding.missing, finding.look) = (None, None, false, None);
+            return true;
         }
         self.look(Look { from, backwards: true, round: true });
+        true
     }
 
     /// Finds the text again: further up, `older`, else further down; round
@@ -523,7 +555,7 @@ impl Pane {
         finding.asked += 1;
         finding.look = Some(look);
         let (row, col) = look.from;
-        let request = Request::Find { id: self.id, text: finding.text.clone(), row, col, backwards: look.backwards };
+        let request = Request::Find { id: self.id, text: finding.text.clone(), row, col, backwards: look.backwards, count: true };
         let _ = self.requests.send((request, Some(Asker::Found(self.live.clone(), finding.asked))));
     }
 
@@ -531,12 +563,18 @@ impl Pane {
     /// the place found, or asks again round from the far end; whether the
     /// bar changed. A screen sent anew numbers its rows anew: a place found
     /// before is forgotten.
-    fn take_found(&mut self, view: View, found: Option<(u64, Option<Place>)>, sent: u64) -> bool {
+    fn take_found(&mut self, view: View, found: Option<FoundReply>, sent: u64) -> bool {
+        self.apply_found(found, sent, || view.request_frame())
+    }
+
+    fn apply_found(&mut self, found: Option<FoundReply>, sent: u64, request_frame: impl FnOnce()) -> bool {
         let Some(finding) = &mut self.finding else { return false };
         let mut changed = false;
         if finding.sent != sent {
             finding.sent = sent;
-            changed = finding.place.take().is_some();
+            let had_place = finding.place.take().is_some();
+            let had_count = finding.count.take().is_some();
+            changed = had_place || had_count;
             // A find asked before may be answered in the rows' old numbers,
             // as its answer comes another way than the screen: it is asked
             // again, from the end, and its answer not heeded.
@@ -546,25 +584,28 @@ impl Pane {
                 return true;
             }
         }
-        let Some((_, place)) = found.filter(|&(asked, _)| asked == finding.asked) else { return changed };
+        let Some(FoundReply { place, count, .. }) = found.filter(|reply| reply.asked == finding.asked) else { return changed };
         let Some(look) = finding.look.take() else { return changed };
         match place {
             Some(place) => {
-                (finding.place, finding.missing) = (Some(place), false);
-                self.show_row(view, place.0.0);
+                let count = count.filter(|&(index, total)| index > 0 && index <= total).map(|(index, total)| Count { index, total });
+                (finding.place, finding.count, finding.missing) = (Some(place), count, false);
+                self.show_row_with(place.0.0, request_frame);
             }
-            None if look.round => {
+            // When the Core already counted zero matches across the whole
+            // history, wrapping round from the far end would find nothing too.
+            None if look.round && !matches!(count, Some((_, 0))) => {
                 let from = if look.backwards { (u64::MAX, 0) } else { (0, 0) };
                 self.look(Look { from, round: false, ..look });
             }
-            None => (finding.place, finding.missing) = (None, true),
+            None => (finding.place, finding.count, finding.missing) = (None, None, true),
         }
         true
     }
 
     /// Scrolls the history so that row `row` is shown, in the middle if it
     /// was not: the screen if it is there.
-    fn show_row(&mut self, view: View, row: u64) {
+    fn show_row_with(&mut self, row: u64, request_frame: impl FnOnce()) {
         let (top, rows) = {
             let live = lock(&self.live);
             (live.top(), u64::from(live.screen.size().1))
@@ -576,7 +617,7 @@ impl Pane {
         // A selection does not follow the history.
         self.selection = None;
         match row.saturating_sub(rows / 2) {
-            to if to >= top => self.leave_history(view),
+            to if to >= top => self.leave_history_with(request_frame),
             to => self.want(to),
         }
     }
@@ -853,13 +894,17 @@ impl Pane {
 
     /// Shows the screen again.
     pub fn leave_history(&mut self, view: View) {
+        self.leave_history_with(|| view.request_frame());
+    }
+
+    fn leave_history_with(&mut self, request_frame: impl FnOnce()) {
         // A selection does not follow the history back to the screen.
         if self.back.is_some() {
             self.selection = None;
         }
         let (wanted, back) = (self.wanted.take(), self.back.take());
         if wanted.is_some() || back.is_some() {
-            view.request_frame();
+            request_frame();
         }
     }
 
@@ -1124,5 +1169,105 @@ mod tests {
             pane.drawn(&shared);
         }
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn finding_tracks_match_count_wraps_around_and_handles_older_core_replies() {
+        let live = test_live(0, false);
+        let (tx, rx) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), tx, (10, 20), 2.0);
+        pane.finding = Some(Finding::default());
+
+        // Typing asks the Core for a counted find from the end.
+        pane.set_find_text("apple".into());
+        let (req, asker) = rx.try_recv().expect("expected Find request");
+        assert_eq!(req, Request::Find { id: 7, text: "apple".into(), row: u64::MAX, col: 0, backwards: true, count: true });
+        let asked = match asker {
+            Some(Asker::Found(_, asked)) => asked,
+            _ => panic!("expected Asker::Found"),
+        };
+
+        // Counted match reply stores place and 1-based count.
+        let p1 = ((4, 0), (4, 4));
+        let p2 = ((2, 3), (2, 7));
+        let reply = Reply::Found { place: Some(p1), count: Some((1, 2)) }.encode();
+        found(&live, asked, &reply[4..]);
+        let got = lock(&live).found.take();
+        assert!(pane.apply_found(got, 0, || {}));
+        let f = pane.finding().unwrap();
+        assert_eq!(f.place, Some(p1));
+        assert_eq!(f.count, Some(Count { index: 1, total: 2 }));
+        assert!(!f.missing);
+
+        // Stale reply with an older request number is ignored.
+        let stale = Reply::Found { place: None, count: Some((0, 0)) }.encode();
+        found(&live, asked - 1, &stale[4..]);
+        let got = lock(&live).found.take();
+        assert!(!pane.apply_found(got, 0, || {}));
+        assert_eq!(pane.finding().unwrap().count, Some(Count { index: 1, total: 2 }));
+
+        // Find Next steps backwards; a None reply with total > 0 wraps around.
+        pane.find_further(true);
+        let (req, asker) = rx.try_recv().expect("expected Find Next");
+        assert_eq!(req, Request::Find { id: 7, text: "apple".into(), row: 4, col: 0, backwards: true, count: true });
+        let asked = match asker {
+            Some(Asker::Found(_, asked)) => asked,
+            _ => panic!("expected Asker::Found"),
+        };
+        let reply = Reply::Found { place: None, count: Some((0, 2)) }.encode();
+        found(&live, asked, &reply[4..]);
+        let got = lock(&live).found.take();
+        assert!(pane.apply_found(got, 0, || {}));
+        let (wrap_req, wrap_asker) = rx.try_recv().expect("expected wrap-around Find");
+        assert_eq!(wrap_req, Request::Find { id: 7, text: "apple".into(), row: u64::MAX, col: 0, backwards: true, count: true });
+        let wrap_asked = match wrap_asker {
+            Some(Asker::Found(_, asked)) => asked,
+            _ => panic!("expected Asker::Found"),
+        };
+        let reply = Reply::Found { place: Some(p2), count: Some((2, 2)) }.encode();
+        found(&live, wrap_asked, &reply[4..]);
+        let got = lock(&live).found.take();
+        assert!(pane.apply_found(got, 0, || {}));
+        assert_eq!(pane.finding().unwrap().count, Some(Count { index: 2, total: 2 }));
+
+        // Zero matches reported by the Core marks missing without wrapping around.
+        pane.set_find_text("apples".into());
+        let (_, asker) = rx.try_recv().expect("expected Find for apples");
+        let asked = match asker {
+            Some(Asker::Found(_, asked)) => asked,
+            _ => panic!("expected Asker::Found"),
+        };
+        let reply = Reply::Found { place: None, count: Some((0, 0)) }.encode();
+        found(&live, asked, &reply[4..]);
+        let got = lock(&live).found.take();
+        assert!(pane.apply_found(got, 0, || {}));
+        assert!(rx.try_recv().is_err(), "zero total should not trigger a wrap-around Find");
+        let f = pane.finding().unwrap();
+        assert_eq!(f.place, None);
+        assert_eq!(f.count, None);
+        assert!(f.missing);
+
+        // Older Core (count: None) still highlights matches without a count.
+        pane.set_find_text("apple".into());
+        let (_, asker) = rx.try_recv().expect("expected Find");
+        let asked = match asker {
+            Some(Asker::Found(_, asked)) => asked,
+            _ => panic!("expected Asker::Found"),
+        };
+        let reply = Reply::Found { place: Some(p1), count: None }.encode();
+        found(&live, asked, &reply[4..]);
+        let got = lock(&live).found.take();
+        assert!(pane.apply_found(got, 0, || {}));
+        let f = pane.finding().unwrap();
+        assert_eq!(f.place, Some(p1));
+        assert_eq!(f.count, None);
+        assert!(!f.missing);
+
+        // Blank text clears place, count and missing.
+        pane.set_find_text("   ".into());
+        let f = pane.finding().unwrap();
+        assert_eq!(f.place, None);
+        assert_eq!(f.count, None);
+        assert!(!f.missing);
     }
 }

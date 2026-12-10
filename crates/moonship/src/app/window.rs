@@ -264,6 +264,10 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 waiting.push_front((Request::Open { argv, cwd, env }, Some(Asker::Show)));
                 reply
             }
+            // A Core of before match counts refuses a Find that asks for one.
+            Request::Find { id, text, row, col, backwards, count: true } if refused(&reply) => {
+                exchange(&mut stream, &Request::Find { id, text, row, col, backwards, count: false }.encode()).unwrap_or(reply)
+            }
             Request::Resize { id, cols, rows, cell: Some(cell), colors } if refused(&reply) => {
                 let reply = match colors {
                     Some(_) => exchange(&mut stream, &Request::Resize { id, cols, rows, cell: Some(cell), colors: None }.encode()).unwrap_or(reply),
@@ -1472,12 +1476,14 @@ impl Viewer {
             over.push(Mark::Label { text, style: Style::Entry, x: hint.x, y: hint.y + baseline, width: hint.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
         }
         if let (Some(bar), Some(finding)) = (self.find_bar(), self.panes.get(self.focused).and_then(Pane::finding)) {
+            let status = FindBar::status(finding);
+            let status_width = status.as_deref().and_then(|s| self.glyphs.label(s, Style::Entry, bar.status_max(), self.theme.chrome.secondary)).map_or(0, |glyph| i32::from(glyph.width));
             let text = finding.text.clone() + &self.marked.0;
-            let (_, room) = bar.text_room(finding.missing);
+            let (_, room) = bar.text_room(status_width);
             let width = self.glyphs.label(&text, Style::Entry, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
-            let caret = bar.caret(width, finding.missing);
+            let caret = bar.caret(width, status_width);
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
-            bar.marks(&self.theme, finding, std::borrow::Cow::Owned(text), width, &mut over);
+            bar.marks(&self.theme, status, status_width, std::borrow::Cow::Owned(text), width, &mut over);
         }
         if let Some(screen) = &self.screen {
             screen.marks(&self.theme, &mut over);

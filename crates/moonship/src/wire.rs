@@ -86,7 +86,9 @@ pub enum Request {
     /// nearest row `row`, column `col`, rows numbered as `Scrollback`
     /// numbers them: the last place that starts before it if `backwards`,
     /// else the first that starts at or after it (`vt::Screen::find`).
-    Find { id: u32, text: String, row: u64, col: u32, backwards: bool },
+    /// With `count`, also counts every matching place and numbers this one
+    /// from the newest.
+    Find { id: u32, text: String, row: u64, col: u32, backwards: bool, count: bool },
     /// Forget Terminal `id`'s history, as ⌘K asks, and blank the rows above
     /// its cursor: a shell at its prompt is told to draw its screen anew.
     Clear { id: u32 },
@@ -135,8 +137,10 @@ pub enum Reply {
     /// The Terminals brought back, in the order the Sidebar shows them.
     Restored { ids: Vec<u32> },
     /// Where text asked for is, by its first and last cells as (row,
-    /// column); none if it is nowhere further.
-    Found { place: Option<((u64, u32), (u64, u32))> },
+    /// column); none if it is nowhere further. With `count`, which match
+    /// it is (from 1, the newest, or 0 when `place` is None) and how many
+    /// matches there are in all.
+    Found { place: Option<((u64, u32), (u64, u32))>, count: Option<(u32, u32)> },
     Text { text: String },
 }
 
@@ -255,7 +259,16 @@ impl Request {
             Request::Foreground { id } => w.tag(22).u32(*id),
             Request::Restore { argv, cwd, env } => w.tag(23).strs(argv).str(cwd).strs(env),
             Request::Report { id, body } => w.tag(24).u32(*id).bytes(body),
-            Request::Find { id, text, row, col, backwards } => w.tag(25).u32(*id).str(text).u64(*row).u32(*col).u32(u32::from(*backwards)),
+            Request::Find { id, text, row, col, backwards, count } => {
+                w.tag(25).u32(*id).str(text).u64(*row).u32(*col).u32(u32::from(*backwards));
+                // Last, and only when asked, so that a Core of before counts
+                // still answers a plain find and an older App is answered
+                // without trailing fields it would reject.
+                if *count {
+                    w.u32(1);
+                }
+                &mut w
+            }
             Request::Clear { id } => w.tag(26).u32(*id),
             Request::Beside { id, side, argv, cwd, env } => w.tag(27).u32(*id).u32(*side).strs(argv).str(cwd).strs(env),
             Request::Text { id } => w.tag(28).u32(*id),
@@ -300,7 +313,15 @@ impl Request {
             22 => Request::Foreground { id: r.u32()? },
             23 => Request::Restore { argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             24 => Request::Report { id: r.u32()?, body: r.bytes()?.to_vec() },
-            25 => Request::Find { id: r.u32()?, text: r.str()?, row: r.u64()?, col: r.u32()?, backwards: r.u32()? != 0 },
+            25 => Request::Find {
+                id: r.u32()?,
+                text: r.str()?,
+                row: r.u64()?,
+                col: r.u32()?,
+                backwards: r.u32()? != 0,
+                // An older App or command asks for no count.
+                count: r.u32().is_some_and(|count| count != 0),
+            },
             26 => Request::Clear { id: r.u32()? },
             27 => Request::Beside { id: r.u32()?, side: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             28 => Request::Text { id: r.u32()? },
@@ -358,8 +379,16 @@ impl Reply {
                 }
                 &mut w
             }
-            Reply::Found { place: None } => w.tag(17).u32(0),
-            Reply::Found { place: Some(((row, col), (last_row, last_col))) } => w.tag(17).u32(1).u64(*row).u32(*col).u64(*last_row).u32(*last_col),
+            Reply::Found { place, count } => {
+                match place {
+                    None => w.tag(17).u32(0),
+                    Some(((row, col), (last_row, last_col))) => w.tag(17).u32(1).u64(*row).u32(*col).u64(*last_row).u32(*last_col),
+                };
+                if let Some((index, total)) = count {
+                    w.u32(*index).u32(*total);
+                }
+                &mut w
+            }
             Reply::Text { text } => w.tag(18).str(text),
         };
         w.finish()
@@ -412,10 +441,19 @@ impl Reply {
                 }
                 Reply::Restored { ids: (0..n).map(|_| r.u32()).collect::<Option<_>>()? }
             }
-            17 => match r.u32()? {
-                0 => Reply::Found { place: None },
-                _ => Reply::Found { place: Some(((r.u64()?, r.u32()?), (r.u64()?, r.u32()?))) },
-            },
+            // What a newer Core adds at its end is left unread.
+            17 => {
+                let place = match r.u32()? {
+                    0 => None,
+                    _ => Some(((r.u64()?, r.u32()?), (r.u64()?, r.u32()?))),
+                };
+                // An older Core sends no count.
+                let count = match (r.u32(), r.u32()) {
+                    (Some(index), Some(total)) => Some((index, total)),
+                    _ => None,
+                };
+                return Some(Reply::Found { place, count });
+            }
             18 => Reply::Text { text: r.str()? },
             _ => return None,
         };
@@ -726,5 +764,49 @@ mod tests {
         assert_eq!(queue.take_frame(100), Ok(Some(second[4..].to_vec())));
         assert!(queue.is_empty());
         assert_eq!(queue.take_frame(100), Ok(None));
+    }
+
+    #[test]
+    fn find_request_and_reply_stay_compatible_both_ways() {
+        // Older App -> newer Core: a Find request without the trailing count
+        // field decodes with count = false, and encoding count = false omits it.
+        let legacy_req = Writer::default().tag(25).u32(7).str("apple").u64(42).u32(3).u32(1).finish();
+        let req = Request::Find { id: 7, text: "apple".into(), row: 42, col: 3, backwards: true, count: false };
+        assert_eq!(req.encode(), legacy_req);
+        assert_eq!(Request::decode(&legacy_req[4..]), Some(req));
+
+        // Newer App -> newer Core: count = true adds one u32 at the end.
+        let counted_req = Request::Find { id: 7, text: "apple".into(), row: 42, col: 3, backwards: true, count: true };
+        let encoded_req = counted_req.encode();
+        assert_eq!(encoded_req.len(), legacy_req.len() + 4);
+        assert_eq!(Request::decode(&encoded_req[4..]), Some(counted_req));
+
+        // Older App <- newer Core: Found without count has no trailing bytes,
+        // matching the exact format an older App's `r.end` expects.
+        let place = ((10, 2), (10, 6));
+        let legacy_found = Writer::default().tag(17).u32(1).u64(10).u32(2).u64(10).u32(6).finish();
+        let reply = Reply::Found { place: Some(place), count: None };
+        assert_eq!(reply.encode(), legacy_found);
+        assert_eq!(Reply::decode(&legacy_found[4..]), Some(reply));
+
+        let legacy_none = Writer::default().tag(17).u32(0).finish();
+        let reply_none = Reply::Found { place: None, count: None };
+        assert_eq!(reply_none.encode(), legacy_none);
+        assert_eq!(Reply::decode(&legacy_none[4..]), Some(reply_none));
+
+        // Newer App <- newer Core: count is appended at the end for both Some and None.
+        let counted_found = Reply::Found { place: Some(place), count: Some((3, 14)) };
+        let encoded = counted_found.encode();
+        assert_eq!(&encoded[4..legacy_found.len()], &legacy_found[4..]);
+        assert_eq!(Reply::decode(&encoded[4..]), Some(counted_found));
+
+        let counted_none = Reply::Found { place: None, count: Some((0, 14)) };
+        let encoded_none = counted_none.encode();
+        assert_eq!(Reply::decode(&encoded_none[4..]), Some(counted_none));
+
+        // Future Core: extra trailing bytes after count are left unread.
+        let mut future = encoded[4..].to_vec();
+        future.extend_from_slice(&99u32.to_le_bytes());
+        assert_eq!(Reply::decode(&future), Some(Reply::Found { place: Some(place), count: Some((3, 14)) }));
     }
 }
