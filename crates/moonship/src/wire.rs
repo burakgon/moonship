@@ -87,6 +87,9 @@ pub enum Request {
     /// numbers them: the last place that starts before it if `backwards`,
     /// else the first that starts at or after it (`vt::Screen::find`).
     Find { id: u32, text: String, row: u64, col: u32, backwards: bool },
+    /// Forget Terminal `id`'s history, as ⌘K asks, and the rows above its
+    /// cursor: a shell at its prompt is told to draw its screen anew.
+    Clear { id: u32 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -240,6 +243,7 @@ impl Request {
             Request::Restore { argv, cwd, env } => w.tag(23).strs(argv).str(cwd).strs(env),
             Request::Report { id, body } => w.tag(24).u32(*id).bytes(body),
             Request::Find { id, text, row, col, backwards } => w.tag(25).u32(*id).str(text).u64(*row).u32(*col).u32(u32::from(*backwards)),
+            Request::Clear { id } => w.tag(26).u32(*id),
         };
         w.finish()
     }
@@ -282,6 +286,7 @@ impl Request {
             23 => Request::Restore { argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             24 => Request::Report { id: r.u32()?, body: r.bytes()?.to_vec() },
             25 => Request::Find { id: r.u32()?, text: r.str()?, row: r.u64()?, col: r.u32()?, backwards: r.u32()? != 0 },
+            26 => Request::Clear { id: r.u32()? },
             _ => return None,
         };
         r.end(request)

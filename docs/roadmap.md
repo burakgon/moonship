@@ -89,6 +89,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   through snapshots, the history, reflow and `attach`; ⌘ held over one
   underlines it, ⌘-click opens it, to the web or to mail only. A URL in
   the text is one too, wrapped or not.
+- **Clear Scrollback** (2026-12-10): ⌘K forgets the history and the rows
+  above the cursor; a shell at its prompt draws it anew.
+- **A Mac's keys for moving in a line** (2026-12-10): ⌘← ⌘→ ⌘⌫ ⌥← ⌥→, as
+  Terminal.app and Ghostty send them.
 - **The text's size** (2026-12-10): ⌘+, ⌘- and ⌘0 from a View menu, in
   every Pane at once, never written to the settings.
 - **Find** (2026-12-10): ⌘F, a find bar over the Pane keys go to, finding

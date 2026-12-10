@@ -7452,3 +7452,48 @@ fn command_and_option_with_the_arrows_move_in_a_line_as_on_a_mac() {
     key(&mut app, "down", 0x7b, OPTION | SHIFT | ARROWS, left);
     ms.wait_for_screen(&id, |rows| rows[1] == "^A^E^U^[b^[f^[[1;4D");
 }
+
+#[test]
+fn clearing_a_terminal_forgets_its_history_and_keeps_the_line_at_work() {
+    let ms = Moonship::new();
+    let all = |id: &str| ms.ok(&["read", id, "--all"]).trim_end().to_owned();
+    // A program at work: the rows above its cursor go, its line to the top;
+    // so it stays through a crash of the Core, the Keeper holding it so.
+    let id = ms.open(&["sh", "-c", "seq 1 40; printf 'working...'; exec cat"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"working..."));
+    assert!(all(&id).starts_with("1\n2\n"));
+    ms.ok(&["clear", &id]);
+    assert_eq!(all(&id), "working...");
+    ms.crash_core();
+    assert_eq!(all(&id), "working...");
+    // A shell at its prompt draws it anew at the top, whole though it takes
+    // two rows, of which the cursor is on the second.
+    let shell = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    ms.ok(&["write", &shell, "PS1='first row\\n$ '; seq 1 40\r"]);
+    ms.wait_for_screen(&shell, |rows| at_prompt(rows) && rows.contains(&"40"));
+    ms.ok(&["clear", &shell]);
+    ms.wait_for_screen(&shell, |rows| rows[0] == "first row" && at_prompt(&rows[1..2]) && rows[2..].iter().all(|row| row.is_empty()));
+    assert_eq!(all(&shell), "first row\n$");
+}
+
+#[test]
+fn clear_scrollback_in_the_app_forgets_the_history_and_shows_the_screen() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l'; seq 1 30; printf 'working'; exec cat"]);
+    ms.ok(&["resize", &id, "20", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4] == "working");
+    let mut app = AppWindow::open(&ms, &id);
+    let (_, _, first) = app.frame(&ms);
+    // Scrolled back into the history, then cleared, as ⌘K does: the screen
+    // shows again, the line at work at its top, and nothing is above it.
+    assert_eq!(app.ask("wheel 10 10 3"), "ok");
+    app.frame_until(&ms, |pixels| pixels != first);
+    assert_eq!(app.ask("clear"), "ok");
+    ms.wait_for_screen(&id, |rows| rows[0] == "working");
+    assert_eq!(ms.ok(&["read", &id, "--all"]).trim_end(), "working");
+    let cleared = Picture::render(&ms, &id, 20, 5);
+    let cells = cleared.rgba.len();
+    app.frame_until(&ms, |pixels| pixels[..cells] == cleared.rgba[..]);
+}

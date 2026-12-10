@@ -612,6 +612,31 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            Request::Clear { id } => match self.terminals.get_mut(&id) {
+                // The alternate screen's program keeps it as it drew it.
+                Some(t) if t.screen.modes().alt_screen => Reply::Done,
+                Some(t) => {
+                    // The row the cursor is on goes to the top; a shell at its
+                    // prompt is told to draw its screen anew, the prompt whole
+                    // however many rows it takes.
+                    let at_prompt = !t.ended && !foreground(t.pid).1;
+                    t.screen.clear_history(true);
+                    t.checkpointed = t.received;
+                    let (upto, screen) = (t.received, checkpoint(&t.screen));
+                    let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
+                    self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
+                    // Viewers were sent rows the history no longer keeps:
+                    // they start over.
+                    for fd in viewers {
+                        self.send_screen(fd, id);
+                    }
+                    if at_prompt {
+                        self.send_keeper(&ToKeeper::Input { id, bytes: vec![0x0c] });
+                    }
+                    Reply::Done
+                }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
             Request::Find { id, text, row, col, backwards } => match self.terminals.get(&id) {
                 Some(t) => {
                     let found = t.screen.find(&text, (row, col as usize), backwards);

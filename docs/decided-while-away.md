@@ -1201,6 +1201,29 @@ say the word and it changes.
   deliberately broken builds; one survived at first, as no test made the
   text smaller after the settings chose a size.
 
+## Clear Scrollback
+
+- **⌘K forgets what scrolled off the Terminal keys go to, and the rows
+  above its cursor**, as Terminal.app's Clear to Start, iTerm2's Clear
+  Buffer and Ghostty's `super+k` do: the row the cursor is on goes to the
+  top, with what is below it. A shell at its prompt is then sent
+  Control-L, which every shell with a line editor takes as drawing its
+  screen anew, so that a prompt of two rows comes back whole, as Ghostty
+  does at a prompt; a program at work is sent nothing, as Control-L would
+  be input to it. Nothing happens while the alternate screen is shown,
+  as Ghostty: its program keeps the screen as it drew it. The App shows
+  the screen again if its history was shown.
+- **The Core clears, and tells the Keeper at once**: a new checkpoint, as
+  after a resize, so that a crash of the Core does not bring the history
+  back; viewers start over, as they were sent rows no longer kept. A new
+  request, Clear, and `moonship clear <id>`; a Core of before refuses it.
+- Proven by tests of the engine, the command line (through a crash of the
+  Core, and with a prompt of two rows) and the App, against 8
+  deliberately broken builds; one survived at first, which kept the rows
+  above the cursor at a prompt and found the same, as the shell drew the
+  screen anew: now they always go, the better for a shell that does not
+  take Control-L.
+
 ## Clipboard
 
 - **A program sets the clipboard (OSC 52) and never reads it.** Its text,

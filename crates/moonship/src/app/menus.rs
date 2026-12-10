@@ -24,10 +24,12 @@ pub enum Command {
     Bigger,
     Smaller,
     ActualSize,
+    /// Forget what scrolled off the Terminal keys go to.
+    ClearScrollback,
 }
 
 impl Command {
-    const ALL: [Command; 13] = [
+    const ALL: [Command; 14] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -41,6 +43,7 @@ impl Command {
         Command::Bigger,
         Command::Smaller,
         Command::ActualSize,
+        Command::ClearScrollback,
     ];
 
     /// The command a menu item gives by its number.
@@ -73,6 +76,8 @@ const EDIT: Menu = Menu {
         Do("Find…", Command::Find as isize, "f", COMMAND),
         Do("Find Next", Command::FindNext as isize, "g", COMMAND),
         Do("Find Previous", Command::FindPrevious as isize, "g", COMMAND | SHIFT),
+        Separator,
+        Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
     ],
 };
 

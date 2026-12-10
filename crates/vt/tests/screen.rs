@@ -2534,3 +2534,38 @@ fn text_is_found_alike_on_the_screen_and_in_the_history() {
         assert_eq!(finds(&s), on_screen, "case {case}: {cols}x{rows} {text:?}");
     }
 }
+
+#[test]
+fn clearing_the_history_takes_the_rows_above_the_cursor_too_when_asked() {
+    let lines = b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\r\n> x";
+    // Ten lines on four rows: six in the history.
+    let mut s = Screen::new(10, 4);
+    s.feed(lines);
+    assert_eq!(s.history_len(), 6);
+    s.clear_history(false);
+    assert_eq!(s.history_len(), 0);
+    assert_eq!(s.rows(), ["7", "8", "9", "> x"]);
+    // With the rows above the cursor: its row goes to the top, the cursor
+    // with it, and the rows below it.
+    let mut s = Screen::new(10, 4);
+    s.feed(lines);
+    s.clear_history(true);
+    assert_eq!(s.history_len(), 0);
+    assert_eq!(s.rows(), ["> x", "", "", ""]);
+    assert_eq!((s.cursor().row, s.cursor().col), (0, 3));
+    let mut s = Screen::new(10, 4);
+    s.feed(b"a\r\nb\r\nc\r\nd\x1b[2;2H\x1b7\x1b[3;1H");
+    s.clear_history(true);
+    assert_eq!(s.rows(), ["c", "d", "", ""]);
+    assert_eq!(s.cursor().row, 0);
+    // A cursor saved moves with its row, as far as the top.
+    s.feed(b"\x1b8");
+    assert_eq!((s.cursor().row, s.cursor().col), (0, 1));
+    // The alternate screen's program keeps the screen as it drew it, and
+    // the history stays.
+    let mut s = Screen::new(10, 4);
+    s.feed(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[?1049h\x1b[3;1Hx");
+    s.clear_history(true);
+    assert_eq!(s.history_len(), 2);
+    assert_eq!(s.rows(), ["", "", "x", ""]);
+}

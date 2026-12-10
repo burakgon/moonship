@@ -510,6 +510,12 @@ impl Viewer {
                                 }
                             }
                         }
+                        Command::ClearScrollback => {
+                            if let Some(pane) = self.panes.get_mut(self.focused) {
+                                pane.leave_history(view);
+                                let _ = self.requests.send((Request::Clear { id: pane.id }, None));
+                            }
+                        }
                         Command::Bigger => self.zoom(view, 1.0),
                         Command::Smaller => self.zoom(view, -1.0),
                         Command::ActualSize => self.zoom(view, 0.0),
@@ -1510,15 +1516,17 @@ impl Viewer {
                 Some(card) => reply_text(&card.told()),
                 None => reply(Err("no card asks about Claude Code's hook".into())),
             },
-            // What the Find and View menu items do, for the same reason.
-            [what @ ("find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size")] => {
+            // What the Find, Clear Scrollback and View menu items do, for
+            // the same reason.
+            [what @ ("find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear")] => {
                 let command = match *what {
                     "find" => Command::Find,
                     "find-next" => Command::FindNext,
                     "find-previous" => Command::FindPrevious,
                     "bigger" => Command::Bigger,
                     "smaller" => Command::Smaller,
-                    _ => Command::ActualSize,
+                    "actual-size" => Command::ActualSize,
+                    _ => Command::ClearScrollback,
                 };
                 self.handle(view, Event::Command(command as isize));
                 reply(Ok(()));

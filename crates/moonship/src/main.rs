@@ -43,6 +43,7 @@ fn main() -> ExitCode {
         ["read", id] => read(id, false),
         ["read", id, "--all"] => read(id, true),
         ["write", id, text] => write(id, text),
+        ["clear", id] => clear(id),
         ["find", id, text] => find(id, text, None),
         ["find", id, text, "--before", at] => find(id, text, Some((at, true))),
         ["find", id, text, "--after", at] => find(id, text, Some((at, false))),
@@ -120,6 +121,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship read <id> [--all]        print the Terminal's screen; with --all,
                                          everything that scrolled off it first
        moonship write <id> <text>        type text into the Terminal
+       moonship clear <id>               forget what scrolled off the Terminal and the
+                                         rows above its cursor, as ⌘K does; a shell
+                                         at its prompt draws the prompt anew
        moonship find <id> <text> [--before|--after <row>:<col>]
                                          where the text is in the Terminal's history
                                          and screen: its first and last cells, as
@@ -215,6 +219,14 @@ fn read(id: &str, history: bool) -> Result<(), String> {
 fn write(id: &str, text: &str) -> Result<(), String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
     match cli::ask(&Request::Write { id, bytes: text.as_bytes().to_vec() }) {
+        Ok(Reply::Done) => Ok(()),
+        other => Err(failure(other)),
+    }
+}
+
+fn clear(id: &str) -> Result<(), String> {
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    match cli::ask(&Request::Clear { id }) {
         Ok(Reply::Done) => Ok(()),
         other => Err(failure(other)),
     }

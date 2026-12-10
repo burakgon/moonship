@@ -755,6 +755,30 @@ impl Screen {
         }
     }
 
+    /// Forgets the history, as ⌘K asks; and `above` the cursor, the rows
+    /// above it too, its row going to the top with the rows below it and a
+    /// cursor saved. Nothing while the alternate screen is shown: its
+    /// program keeps the screen as it drew it.
+    pub fn clear_history(&mut self, above: bool) {
+        let g = &mut self.grid;
+        if g.underneath.is_some() {
+            return;
+        }
+        let n = if above { g.row } else { 0 };
+        if n > 0 {
+            // The whole screen scrolls, whatever region its program set.
+            let region = (g.top, g.bottom);
+            (g.top, g.bottom) = (0, g.cells.len() - 1);
+            g.scroll_up(n);
+            (g.top, g.bottom) = region;
+            g.row -= n;
+            if let Some(saved) = &mut g.saved {
+                saved.row = saved.row.saturating_sub(n);
+            }
+        }
+        g.erase_display(3);
+    }
+
     /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
         (0..self.grid.history.len()).map(|i| self.grid.history.text(i)).collect()
