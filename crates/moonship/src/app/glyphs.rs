@@ -272,7 +272,11 @@ impl Glyphs {
         }
         let font = self.ui_font(style)?;
         let scale = self.scale;
-        let line = font.line(text)?.truncated(room as f64 / scale, &font);
+        // In less room than an ellipsis takes, nothing is drawn.
+        let Some(line) = font.line(text)?.truncated(room as f64 / scale, &font) else {
+            self.labels.insert(key, None);
+            return None;
+        };
         let (advance, ascent, descent) = line.bounds();
         // A pixel more each side, for what antialiasing draws beyond.
         let (width, height) = ((advance * scale).ceil() as usize + 2, ((ascent + descent) * scale).ceil() as usize + 2);
@@ -503,6 +507,21 @@ mod tests {
         glyphs.mono.changed = None;
         assert!(glyphs.icon(Icon::Plus).is_some());
         assert!(glyphs.mono.changed.is_some());
+    }
+
+    #[test]
+    fn a_label_is_cut_short_to_its_room_and_left_out_where_not_even_an_ellipsis_fits() {
+        let mut glyphs = test_glyphs();
+        let name = "refactor the renderer";
+        let whole = glyphs.label(name, Style::Heading, 2000, [255; 3]).expect("a label").width;
+        // Cut short, it is no wider than its room, with the pixel each side
+        // that antialiasing takes.
+        let cut = glyphs.label(name, Style::Heading, 80, [255; 3]).expect("a label cut short").width;
+        assert!(cut <= 82 && cut < whole, "{cut} of {whole}");
+        // With no room, or less than an ellipsis takes, nothing is drawn:
+        // never the whole name over what lies after it.
+        assert_eq!(glyphs.label(name, Style::Heading, 0, [255; 3]), None);
+        assert_eq!(glyphs.label(name, Style::Heading, 6, [255; 3]), None);
     }
 
     #[test]

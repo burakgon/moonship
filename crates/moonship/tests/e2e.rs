@@ -5519,6 +5519,21 @@ fn the_card_keys_go_to_has_buttons_that_open_a_pane_beside_it_or_close_it() {
     key(&mut app, "down", 0x35, 0, ESCAPE);
     let shown = app.describe_until(|d| d.find("close", "card").is_none());
     assert!(rows(&shown).contains(&second), "{:?}", shown.0);
+    // A right click on it uses nothing; nor does a press on one let go of
+    // over another.
+    let (close, right) = (center(&shown, &second, "close"), center(&shown, &second, "right"));
+    for kind in ["down", "up"] {
+        assert_eq!(app.ask(&format!("mouse {kind} 1 {} {}", close.0, close.1)), "ok");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let shown = app.describe();
+    assert!(shown.find("close", "card").is_none() && rows(&shown).len() == 2, "{:?}", shown.0);
+    assert_eq!(app.ask(&format!("mouse down 0 {} {}", right.0, right.1)), "ok");
+    assert_eq!(app.ask(&format!("mouse drag 0 {} {}", close.0, close.1)), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {} {}", close.0, close.1)), "ok");
+    std::thread::sleep(Duration::from_millis(300));
+    let shown = app.describe();
+    assert!(shown.find("close", "card").is_none() && rows(&shown).len() == 2, "{:?}", shown.0);
     // Pressed, then let go of away from it, it closes nothing, and drags
     // its Pane nowhere.
     let at = center(&shown, &second, "close");

@@ -741,8 +741,10 @@ impl Viewer {
                             self.move_window(view, mouse.clicks);
                         }
                     }
+                    // With the left button alone: a right click on × is no
+                    // way to close a Terminal.
                     Some(Pressed::Button(button)) => {
-                        if mouse.kind == MouseKind::Up && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
+                        if mouse.kind == MouseKind::Up && mouse.button == 0 && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
                             match button {
                                 Button::New => self.new_terminal(),
                                 Button::Right(id) => self.open_beside(id, 1),

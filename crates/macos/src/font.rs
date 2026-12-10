@@ -245,17 +245,18 @@ impl Line {
     }
 
     /// The line cut off at its end to fit `width` points, an ellipsis in
-    /// place of what was cut; the line itself if it fits.
-    pub fn truncated(self, width: f64, font: &Font) -> Line {
+    /// place of what was cut; the line itself if it fits; none where not
+    /// even the ellipsis does, which CoreText answers with no line.
+    pub fn truncated(self, width: f64, font: &Font) -> Option<Line> {
         if self.bounds().0 <= width {
-            return self;
+            return Some(self);
         }
         let os = os_unchecked();
-        let Some(token) = font.line("\u{2026}") else { return self };
+        let token = font.line("\u{2026}")?;
         // SAFETY: two live lines; kCTLineTruncationEnd cuts at the end. A
         // Create function's result is owned.
         let line = unsafe { Cf::take((os.ct.CTLineCreateTruncatedLine)(self.line.as_ptr(), width, TRUNCATE_END, token.line.as_ptr())) };
-        line.map_or(self, |line| Line { line })
+        line.map(|line| Line { line })
     }
 
     /// Whether any of its glyphs is drawn in color, as emoji are.

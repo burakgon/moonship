@@ -804,12 +804,20 @@ say the word and it changes.
   shows such a row on the focused card alone, with a duplicate and a
   maximize that Moonship has nothing behind; so does Moonship, without
   those two. The buttons keep their room in every card, so no title or
-  folder moves as the focus does; in a header too narrow for all three
-  after its icon, the Panes' go first, then ×. A press on one is used when
-  let go of over it, and neither drags the Pane nor moves the window, on
-  a Terminal alone in the Main area too. Proven by a test of the App, one
-  of the layout and two of the icons, against 16 deliberately broken
-  builds.
+  folder moves as the focus does; in a header too narrow for all three,
+  the Panes' go first, as long as the title keeps 28 points, and × once
+  the header's icon is reached; a header lower than they are has none. A
+  press on one is used when let go of over it, with the left button, and
+  neither drags the Pane nor moves the window, on a Terminal alone in the
+  Main area too. Proven by a test of the App, one of the layout and two
+  of the icons, against 16 deliberately broken builds. Gemini's review
+  (2026-12-11) found what those tests missed, now fixed, with a test of
+  the labels too, and proven against 10 more: a title with less room
+  than an ellipsis was drawn whole, over the buttons and the next card,
+  as CoreText cuts no line that short (a label is now left out there);
+  the Panes' buttons left a title no room; a right click used a button;
+  a card lower than the buttons had them stick out of it; and no test
+  looked at what the buttons draw.
 - **The icons are Moonship's own**: a few strokes and fills, each pixel
   shaded by its distance from them, kept in the glyph atlas at the
   display's scale. SF Symbols are not offered through CoreText, which

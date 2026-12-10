@@ -225,6 +225,9 @@ mod size {
     /// header's own is at its start.
     pub const CARD_BUTTON: f64 = 24.0;
     pub const CARD_BUTTON_END: f64 = 7.0;
+    /// The least room a card's title keeps while the Panes' buttons show,
+    /// as a folder cut short does.
+    pub const TITLE_LEAST: f64 = 28.0;
     pub const MAIN_X: f64 = 12.0;
     pub const MAIN_TOP: f64 = 2.0;
     pub const MAIN_BOTTOM: f64 = 10.0;
@@ -537,15 +540,23 @@ impl Bar {
     /// Where the buttons of a card's header go, from its end: closing its
     /// Terminal, then a Pane below it and one to its right, each a square
     /// on the header's middle line. They keep their room in every card,
-    /// shown or not, so that nothing moves as the focus does; in a header
-    /// too narrow for them after its icon, the Panes' go first.
+    /// shown or not, so that nothing moves as the focus does. A header too
+    /// low for them has none; in one too narrow, the Panes' go first, as
+    /// long as the title keeps its least, and × once its icon is reached.
     fn card_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
         let px = |points: f64| (points * self.scale).round() as i32;
         let (header, side) = (shown.header, px(size::CARD_BUTTON));
-        let least = self.header_text_x(header);
+        if header.height < side {
+            return Vec::new();
+        }
+        let text_x = self.header_text_x(header);
         let mut end = header.x + header.width - px(size::CARD_BUTTON_END);
         let mut buttons = Vec::new();
         for button in [Button::Close(shown.id), Button::Below(shown.id), Button::Right(shown.id)] {
+            let least = match button {
+                Button::Close(_) => text_x,
+                _ => text_x + px(size::TITLE_LEAST) + px(size::FOLDER_GAP),
+            };
             if end - side < least {
                 break;
             }
@@ -1381,25 +1392,71 @@ mod tests {
             let first = bar.card_buttons(shown).last().unwrap().1;
             assert!(end <= first.x - 8, "{end} {first:?}");
         }
+        // They are drawn where they are, as what they are, on the card keys
+        // go to alone.
+        let drawn = |bar: &Bar| -> Vec<(Icon, i32, i32)> {
+            let icons = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
+                Mark::Icon { icon: icon @ (Icon::PaneRight | Icon::PaneBelow | Icon::Close), x, y, .. } => Some((icon, x, y)),
+                _ => None,
+            });
+            icons.collect()
+        };
+        let centered = |bar: &Bar| -> Vec<(Icon, i32, i32)> {
+            let icon = |button| match button {
+                Button::Right(_) => Icon::PaneRight,
+                Button::Below(_) => Icon::PaneBelow,
+                _ => Icon::Close,
+            };
+            bar.card_buttons_shown().into_iter().map(|(button, at)| (icon(button), at.x + (at.width - 14) / 2, at.y + (at.height - 14) / 2)).collect()
+        };
+        assert_eq!(drawn(&bar), centered(&bar));
         // Keys going to the other, its card shows them, and nothing moves.
         bar.look_at(2);
         assert_eq!(buttons(&bar), ["2.close", "2.below", "2.right"]);
         assert_eq!(folders(&bar), at_one);
-        // Alone in a narrow Main area, a card's header keeps its icon and as
-        // many buttons as fit after it: the Panes' go first, then closing.
+        assert_eq!(drawn(&bar), centered(&bar));
+        // Alone in a narrow Main area, a card's header keeps its icon, and
+        // after it as many buttons as fit: the Panes' only while the title
+        // keeps 28 points, × while there is room after the icon. The title
+        // ends before them, and no label reaches them. So at two pixels to
+        // a point.
         bar.sidebar.rows = vec![Node::Terminal(1)];
-        let wanted: [(usize, &[&str]); 6] = [
-            (120, &["1.close", "1.below", "1.right"]),
-            (113, &["1.close", "1.below", "1.right"]),
-            (112, &["1.close", "1.below"]),
-            (89, &["1.close", "1.below"]),
-            (70, &["1.close"]),
+        let wanted: [(usize, &[&str]); 8] = [
+            (400, &["1.close", "1.below", "1.right"]),
+            (149, &["1.close", "1.below", "1.right"]),
+            (148, &["1.close", "1.below"]),
+            (125, &["1.close", "1.below"]),
+            (124, &["1.close"]),
+            (65, &["1.close"]),
             (64, &[]),
+            (30, &[]),
         ];
-        for (main, names) in wanted {
-            bar.lay_out((260 + main + 8, 700), 1.0);
+        for scale in [1.0, 2.0] {
+            let px = |points: usize| (points as f64 * scale) as usize;
+            for (main, names) in wanted {
+                bar.lay_out((px(260 + main + 8), px(700)), scale);
+                bar.measure(&mut glyphs(scale));
+                bar.look_at(1);
+                assert_eq!(buttons(&bar), names, "{main} wide at {scale}");
+                let header = bar.shown[0].header;
+                let end = bar.card_buttons_shown().last().map_or(header.x + header.width, |(_, first)| first.x);
+                let labels = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
+                    Mark::Label { x, y, width, .. } if header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width))),
+                    _ => None,
+                });
+                for (x, width) in labels.collect::<Vec<_>>() {
+                    assert!(x + width <= end, "a label to {} past {end}, {main} wide at {scale}", x + width);
+                    if names.len() > 1 {
+                        assert!(width >= px(28) as i32, "a title {width} wide, {main} wide at {scale}");
+                    }
+                }
+            }
+        }
+        // A card too low for them has none.
+        for (high, shown) in [(24, 3), (23, 0)] {
+            bar.lay_out((260 + 400 + 8, 8 + high + 8), 1.0);
             bar.look_at(1);
-            assert_eq!(buttons(&bar), names, "{main} wide");
+            assert_eq!(buttons(&bar).len(), shown, "{high} high");
         }
     }
 
