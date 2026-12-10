@@ -445,10 +445,7 @@ impl Queue {
     /// Queues an `Output` reply of `bytes`, framed as `Reply::encode`
     /// frames one, with no copy of them on the way.
     pub fn push_output(&mut self, bytes: &[u8]) {
-        let len = bytes.len() as u32;
-        self.push(&(len + 5).to_le_bytes());
-        self.push(&[6]);
-        self.push(&len.to_le_bytes());
+        self.push(&output_head(bytes.len()));
         self.push(bytes);
     }
 
@@ -484,9 +481,9 @@ impl Queue {
         self.take(self.len());
     }
 
-    /// Takes the first whole frame off the front, if there is one. `Err`
-    /// means the peer sent a frame larger than `max`.
-    pub fn take_frame(&mut self, max: usize) -> Result<Option<Vec<u8>>, ()> {
+    /// Views the first whole frame on the front without copying it, if there
+    /// is one. `Err` means the peer sent a frame larger than `max`.
+    pub fn peek_frame(&self, max: usize) -> Result<Option<&[u8]>, ()> {
         let held = self.as_slice();
         let Some(len) = held.first_chunk::<4>().map(|b| u32::from_le_bytes(*b) as usize) else {
             return Ok(None);
@@ -494,8 +491,20 @@ impl Queue {
         if len > max {
             return Err(());
         }
-        let Some(message) = held.get(4..4 + len).map(<[u8]>::to_vec) else { return Ok(None) };
+        Ok(held.get(4..4 + len))
+    }
+
+    /// Forgets the frame [`Queue::peek_frame`] viewed, whose message took
+    /// `len` bytes.
+    pub fn consume_frame(&mut self, len: usize) {
         self.take(4 + len);
+    }
+
+    /// Takes the first whole frame off the front, if there is one. `Err`
+    /// means the peer sent a frame larger than `max`.
+    pub fn take_frame(&mut self, max: usize) -> Result<Option<Vec<u8>>, ()> {
+        let Some(message) = self.peek_frame(max)?.map(<[u8]>::to_vec) else { return Ok(None) };
+        self.consume_frame(message.len());
         Ok(Some(message))
     }
 }
@@ -504,6 +513,21 @@ impl From<Vec<u8>> for Queue {
     fn from(bytes: Vec<u8>) -> Self {
         Queue { bytes, start: 0 }
     }
+}
+
+/// How long the head of an `Output` reply is: what comes before its bytes.
+pub const OUTPUT_HEAD: usize = 9;
+
+/// The head of a `Reply::Output` of `len` bytes, framed as `Reply::encode`
+/// frames one: sent ahead of its bytes with `write_vectored` when a client's
+/// outbox is empty, with no copy of them on the way.
+pub fn output_head(len: usize) -> [u8; OUTPUT_HEAD] {
+    let len = len as u32;
+    let mut head = [0; OUTPUT_HEAD];
+    head[..4].copy_from_slice(&(len + 5).to_le_bytes());
+    head[4] = 6;
+    head[5..].copy_from_slice(&len.to_le_bytes());
+    head
 }
 
 /// Writes one frame to a blocking stream.
@@ -567,8 +591,8 @@ impl Writer {
 /// Reads the fields of one message, in the order they were written.
 pub struct Reader<'a>(pub &'a [u8]);
 
-impl Reader<'_> {
-    fn take(&mut self, n: usize) -> Option<&[u8]> {
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         if self.0.len() < n {
             return None;
         }
@@ -585,7 +609,7 @@ impl Reader<'_> {
     pub fn u64(&mut self) -> Option<u64> {
         self.take(8).map(|b| u64::from_le_bytes(b.try_into().unwrap()))
     }
-    pub fn bytes(&mut self) -> Option<&[u8]> {
+    pub fn bytes(&mut self) -> Option<&'a [u8]> {
         let len = self.u32()? as usize;
         self.take(len)
     }

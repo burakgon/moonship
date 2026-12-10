@@ -138,6 +138,9 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   fast or faster (344 MB/s against 339, Ghostty 309 in the same rounds),
   each `cat` takes less of the processor, and frames keep a 120 Hz
   display's pace.
+- **The Core passes output on without copying it** (2026-12-10), and
+  judges a Terminal only when output changed what it is judged by: the
+  Core takes some 18% less of the processor a `cat`, output as fast.
 - **The App asks once whether to add Claude Code's hook** (2026-12-10):
   at its first launch with Claude Code there and the hook not, a card
   shows the file and the exact command `moonship hooks install` would add

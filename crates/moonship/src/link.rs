@@ -186,6 +186,17 @@ impl ToCore {
         w.finish()
     }
 
+    /// The Terminal id and bytes of an `Output` message without copying them,
+    /// if `message` is one.
+    pub fn output(message: &[u8]) -> Option<(u32, &[u8])> {
+        let mut r = Reader(message);
+        if r.u8()? != 4 {
+            return None;
+        }
+        let pair = (r.u32()?, r.bytes()?);
+        r.end(pair)
+    }
+
     pub fn decode(message: &[u8]) -> Option<Self> {
         let mut r = Reader(message);
         let m = match r.u8()? {

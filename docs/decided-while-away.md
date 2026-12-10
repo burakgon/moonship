@@ -130,6 +130,24 @@ say the word and it changes.
   row of the history in two parts dropped as it is laid out anew, which
   no test had reached: a history's bytes go round their buffer, and one
   now does where a new width lays it out anew.
+- **The Core passes output on without copying it, and judges a Terminal
+  only when output changed what it is judged by.** It copied each message
+  from the Keeper out of its inbox, decoded the output into a second copy
+  and encoded a third for its viewers, and zeroed 64 KiB before each read
+  of a socket; output now goes from the bytes the Keeper sent to the
+  engine and into each viewer's socket, its head and bytes in one write,
+  and only what a socket does not take waits. A Terminal's facts were
+  encoded and compared after every piece of output; now only once its
+  records or its title changed, it rang or asked for attention, or its
+  shell had the terminal again. A shell's folder was asked of the kernel
+  after every piece of output once a line had been written to it; now
+  while less than 4 KiB has come since, and once output stops. The Core's
+  share of the processor a `cat`: 0.051 to 0.057 s, now 0.043 to 0.047,
+  output as fast (342.9 MB/s and 341.6, in the same rounds). Gemini's
+  work, proven against 12 deliberately broken builds, all caught; four
+  only once tests were written for them: a Sidebar is told what a program
+  in front of a shell asks for and that it left, and a watcher that falls
+  behind large output now and then misses no byte of it.
 - **The history keeps at most 10,000 lines, in at most 8 MiB.** A line
   is a row and the rows autowrap continued it on, so that a narrower
   screen, which makes more rows of the same lines, forgets none while its

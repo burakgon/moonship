@@ -454,6 +454,42 @@ fn no_output_is_lost_or_repeated_across_a_handoff() {
 }
 
 #[test]
+fn a_watcher_that_falls_behind_large_output_now_and_then_misses_no_byte_of_it() {
+    const N: u32 = 100_000;
+    let ms = Moonship::new();
+    // Written at once, the output is read from the PTY a round at a time,
+    // each larger than what a socket filling up has left: the frame that
+    // does not fit is sent in part, and the rest waits for the watcher.
+    let file = ms.dir.join("lines");
+    std::fs::write(&file, (1..=N).map(|i| format!("{i:0>60}\n")).collect::<String>()).unwrap();
+    let id = ms.open(&["sh", "-c", &format!("read go; cat '{}'", file.display())]);
+    let mut watcher = ms.watch(&id);
+    ms.ok(&["write", &id, "\r"]);
+    // It stops reading at first and after each megabyte, long enough for
+    // every queue on the way to fill.
+    let mut stdout = watcher.stdout.take().unwrap();
+    let (send, all) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut out, mut chunk) = (Vec::new(), vec![0; 64 << 10]);
+        std::thread::sleep(Duration::from_millis(300));
+        while let Ok(n @ 1..) = stdout.read(&mut chunk) {
+            out.extend_from_slice(&chunk[..n]);
+            if out.len() >> 20 != (out.len() - n) >> 20 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let _ = send.send(out);
+    });
+    // A frame short of a byte would leave it waiting for bytes that never come.
+    let out = all.recv_timeout(Duration::from_secs(30)).expect("the watcher never came to the end");
+    assert!(finish(watcher, Duration::from_secs(20)).success(), "the watcher failed");
+    let out = String::from_utf8(out).expect("the output is not what was written");
+    let lines = out.split('\n').map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty());
+    let numbers: Vec<u32> = lines.map(|l| l.parse().unwrap_or_else(|_| panic!("not a line written: {l:?}"))).collect();
+    assert!(numbers.iter().copied().eq(1..=N), "every line arrives once, in order");
+}
+
+#[test]
 fn a_handoff_the_new_version_refuses_leaves_the_running_core_serving() {
     let ms = Moonship::new();
     let id = ms.open(&["cat"]);
@@ -5588,6 +5624,35 @@ fn the_sidebar_hears_at_once_that_an_agent_guessed_to_wait_was_answered() {
 }
 
 #[test]
+fn the_sidebar_hears_what_a_program_in_front_of_a_shell_asks_and_that_it_left() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    let sidebar = ms.follow();
+    assert_eq!(sidebar.next(), format!("tab {shell}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {shell}\t-\tsh\t-\t-\t-\t-\t\t0\n"));
+    // Each what the Sidebar is told of the Terminal next, past its layout.
+    let told = || {
+        (0..3).map(|_| sidebar.next()).find(|told| told.starts_with("terminal ")).expect("nothing told of the Terminal")
+    };
+    // A program in front of the shell asks with a notification; answered,
+    // it is idle, and once its shell has the terminal again the guess ends.
+    ms.ok(&["write", &shell, r#"sh -c "printf '\033]9;Look\033\\\\'; read x""#]);
+    ms.ok(&["write", &shell, "\r"]);
+    assert_eq!(told(), format!("terminal {shell}\t-\tsh\t-\tblocked\t-\t-\tLook\t1\tinferred\n"));
+    ms.ok(&["write", &shell, "\r"]);
+    assert_eq!(told(), format!("terminal {shell}\t-\tsh\t-\tidle\t-\t-\t\t1\tinferred\n"));
+    assert_eq!(told(), format!("terminal {shell}\t-\tsh\t-\t-\t-\t-\t\t1\n"));
+    // A bell, rung when nobody just typed, asks too.
+    ms.ok(&["write", &shell, r#"sh -c "sleep 2.5; printf '\a'; read x""#]);
+    ms.ok(&["write", &shell, "\r"]);
+    assert_eq!(told(), format!("terminal {shell}\t-\tsh\t-\tblocked\t-\t-\t\t2\tinferred\n"));
+    ms.ok(&["write", &shell, "\r"]);
+    assert_eq!(told(), format!("terminal {shell}\t-\tsh\t-\tidle\t-\t-\t\t2\tinferred\n"));
+    assert_eq!(told(), format!("terminal {shell}\t-\tsh\t-\t-\t-\t-\t\t2\n"));
+}
+
+#[test]
 fn the_app_shows_a_guessed_status_as_a_ring_of_dots_and_a_reported_one_whole() {
     let ms = Moonship::new();
     // Both wait for you: one says so, the other only asked for attention.
@@ -5849,6 +5914,39 @@ fn after_a_reboot_the_terminals_come_back_where_they_sat_each_in_its_folder_once
     assert_eq!(ms.ok(&["restore"]), "");
     // Written only when what it tells changes.
     assert_eq!(std::fs::metadata(&file).unwrap().ino(), written);
+}
+
+#[test]
+fn a_shell_that_changes_folder_after_large_output_is_still_followed() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let after = home.join("after");
+    std::fs::create_dir_all(&after).unwrap();
+    let burst = ms.dir.join("burst");
+    std::fs::write(&burst, "x".repeat(32 << 10) + "\n").unwrap();
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    // More than QUIET (4 KiB) of output on the same line before `cd`: the
+    // Core skips per-chunk `proc_pidinfo` during the burst, then catches
+    // the new folder once the Terminal settles.
+    ms.ok(&["write", &id, &format!("cat '{}' && cd ~/after && echo moved\r", burst.display())]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"moved"));
+    // Wait past the 1s settle timer so the restore file records the new folder.
+    let file = ms.dir.join("state/restore");
+    let started = Instant::now();
+    loop {
+        if std::fs::read(&file).is_ok_and(|bytes| bytes.windows(6).any(|w| w == b"/after")) {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "restore file never recorded /after");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ms.reboot();
+    let restored = ms.ok(&["restore"]);
+    let restored = restored.trim();
+    ms.wait_for_screen(restored, at_prompt);
+    ms.ok(&["write", restored, "test . -ef ~/after && echo in-place\r"]);
+    ms.wait_for_screen(restored, |rows| rows.contains(&"in-place"));
 }
 
 #[test]

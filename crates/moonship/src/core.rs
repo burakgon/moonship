@@ -96,9 +96,9 @@ struct Terminal {
     ticked: u64,
     /// When the Terminal was last written to.
     written: Option<Instant>,
-    /// Whether it was last written a line, after which its program may
-    /// work in another folder.
-    line_written: bool,
+    /// The output offset when a line was last written to the Terminal, after
+    /// which a shell may work in another folder.
+    line_at: Option<u64>,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -116,11 +116,11 @@ impl Peer {
         Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0 }
     }
 
-    /// Reads all that is available; `false` once the other side has gone.
-    fn receive(&mut self) -> bool {
-        let mut buf = [0; 64 << 10];
+    /// Reads all that is available into `buf`; `false` once the other side
+    /// has gone.
+    fn receive(&mut self, buf: &mut [u8]) -> bool {
         loop {
-            match self.stream.read(&mut buf) {
+            match self.stream.read(buf) {
                 Ok(0) => return false,
                 Ok(n) => self.inbox.push(&buf[..n]),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return true,
@@ -214,6 +214,8 @@ struct Core {
     /// A Terminal has had output since the Terminals were last asked
     /// whether they had gone quiet: they will be, in a moment.
     settling: bool,
+    /// What sockets are read into, made once.
+    buffer: Box<[u8]>,
 }
 
 impl Core {
@@ -453,6 +455,7 @@ impl Core {
             restore_changed: true,
             following: BTreeSet::new(),
             settling: false,
+            buffer: vec![0; 64 << 10].into_boxed_slice(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -543,7 +546,7 @@ impl Core {
 
     fn read_client(&mut self, fd: RawFd) {
         let Some(client) = self.clients.get_mut(&fd) else { return };
-        let open = client.receive();
+        let open = client.receive(&mut self.buffer);
         self.serve_inbox(fd);
         if !open {
             self.drop_client(fd);
@@ -600,7 +603,7 @@ impl Core {
                 }
                 if let Some(t) = self.terminals.get_mut(&id) {
                     t.written = Some(Instant::now());
-                    t.line_written = bytes.iter().any(|&b| b == b'\r' || b == b'\n');
+                    t.line_at = bytes.iter().any(|&b| b == b'\r' || b == b'\n').then_some(t.received);
                 }
                 if self.layout.infer_answered(id) {
                     self.changed.insert(id);
@@ -649,7 +652,7 @@ impl Core {
                     let at_prompt = !t.ended && !foreground(t.pid).1;
                     t.screen.clear_history(true);
                     t.checkpointed = t.received;
-                    let (upto, screen) = (t.received, checkpoint(&t.screen));
+                    let (upto, screen) = (t.received, checkpoint(&t.screen, t.last_checkpoint as usize));
                     let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
                     self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
                     // Viewers were sent rows the history no longer keeps:
@@ -752,7 +755,7 @@ impl Core {
                     t.screen.resize(cols, rows);
                     (t.cols, t.rows) = t.screen.size();
                     t.checkpointed = t.received;
-                    let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, checkpoint(&t.screen));
+                    let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, checkpoint(&t.screen, t.last_checkpoint as usize));
                     let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
                     // A Keeper of before the size of cells reads no more.
                     let cell = t.screen.cell_pixels().filter(|_| self.keeper_link >= 2);
@@ -987,17 +990,37 @@ impl Core {
     }
 
     fn read_keeper(&mut self) {
-        if !self.keeper.receive() {
+        if !self.keeper.receive(&mut self.buffer) {
             self.stopping = true; // the Keeper is gone, and every Terminal with it
         }
+        // Take the inbox aside so Output frames are fed straight from it
+        // without copying their bytes, putting it back before any other
+        // message (which may hand off and serialize what remains).
+        let mut inbox = std::mem::take(&mut self.keeper.inbox);
         loop {
-            match self.keeper.inbox.take_frame(link::MAX_FRAME) {
-                Ok(Some(message)) => match ToCore::decode(&message) {
-                    Some(message) => self.heard(message),
-                    None => eprintln!("moonship core: ignored a malformed message from the Keeper"),
-                },
-                Ok(None) => return,
+            match inbox.peek_frame(link::MAX_FRAME) {
+                Ok(Some(message)) => {
+                    let len = message.len();
+                    if let Some((id, bytes)) = ToCore::output(message) {
+                        self.output(id, bytes);
+                        inbox.consume_frame(len);
+                    } else {
+                        let decoded = ToCore::decode(message);
+                        inbox.consume_frame(len);
+                        self.keeper.inbox = inbox;
+                        match decoded {
+                            Some(message) => self.heard(message),
+                            None => eprintln!("moonship core: ignored a malformed message from the Keeper"),
+                        }
+                        inbox = std::mem::take(&mut self.keeper.inbox);
+                    }
+                }
+                Ok(None) => {
+                    self.keeper.inbox = inbox;
+                    return;
+                }
                 Err(()) => {
+                    self.keeper.inbox = inbox;
                     eprintln!("moonship core: the Keeper sent an oversized frame");
                     self.stopping = true;
                     return;
@@ -1008,7 +1031,7 @@ impl Core {
 
     fn heard(&mut self, message: ToCore) {
         match message {
-            ToCore::Output { id, bytes } => self.output(id, bytes),
+            ToCore::Output { id, bytes } => self.output(id, &bytes),
             ToCore::Ended { id } => self.output_ended(id),
             ToCore::Exited { id, status } => {
                 let Some(t) = self.terminals.get_mut(&id) else { return };
@@ -1039,33 +1062,42 @@ impl Core {
         }
     }
 
-    fn output(&mut self, id: u32, bytes: Vec<u8>) {
+    fn output(&mut self, id: u32, bytes: &[u8]) {
         if !self.settling {
             self.settling = self.kq.after(SETTLE, Duration::from_secs(1)).is_ok();
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
-        let before = t.screen.records_version();
-        t.screen.feed(&bytes);
+        let (before, before_title) = (t.screen.records_version(), t.screen.title_version());
+        t.screen.feed(bytes);
         t.received += bytes.len() as u64;
         let events = t.screen.take_events();
+        let records_changed = t.screen.records_version() != before;
+        let mut changed = records_changed || t.screen.title_version() != before_title;
         // What a program reports now is no gone program's.
-        if t.screen.records_version() != before {
+        if records_changed {
             self.memory_changed |= self.layout.set_gone(id, false);
         }
         // Written a line, a shell may work in another folder, which its
-        // output follows. Any other program keeps the folder it opened in,
-        // where it comes back to resume.
-        if t.line_written && SHELLS.contains(&self.layout.program(id)) {
+        // small output follows; once output exceeds `QUIET` since that line,
+        // a program is flooding the terminal and folder checks wait for
+        // `settle()`, so `proc_pidinfo` is never called mid-burst.
+        if t.line_at.is_some_and(|at| t.received - at < QUIET) && SHELLS.contains(&self.layout.program(id)) {
             self.following.insert(id);
         }
         // Whatever ran in front and is gone is over before what the output
         // asks for is heard.
-        self.watch_front(id);
+        changed |= self.watch_front(id);
         for event in events {
             match event {
                 vt::Event::Reply(reply) => self.send_keeper(&ToKeeper::Input { id, bytes: reply }),
-                vt::Event::Bell => self.attention(id, None),
-                vt::Event::Notification(text) => self.attention(id, Some(text)),
+                vt::Event::Bell => {
+                    self.attention(id, None);
+                    changed = true;
+                }
+                vt::Event::Notification(text) => {
+                    self.attention(id, Some(text));
+                    changed = true;
+                }
                 vt::Event::Resume(body) => self.heard_resume(id, &body),
                 // The clipboard is the App's, which sets it from the Panes
                 // it shows.
@@ -1081,17 +1113,33 @@ impl Core {
         let due = owed >= CHECKPOINT_EVERY.max(t.last_checkpoint * CHECKPOINT_SHARE).min(CHECKPOINT_AT_MOST) && (!t.screen.image_loading() || owed >= CHECKPOINT_AT_MOST);
         let checkpoint = due.then(|| {
             t.checkpointed = t.received;
-            let screen = checkpoint(&t.screen);
+            let screen = checkpoint(&t.screen, t.last_checkpoint as usize);
             t.last_checkpoint = screen.len() as u64;
             (t.received, screen)
         });
         let watchers = t.watchers.clone();
         let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
         if !viewers.is_empty() || !watchers.is_empty() {
-            let frame = Reply::Output { bytes }.encode();
+            let head = wire::output_head(bytes.len());
             for &fd in viewers.iter().chain(&watchers) {
                 if let Some(client) = self.clients.get_mut(&fd) {
-                    client.outbox.push(&frame);
+                    if client.outbox.is_empty() {
+                        // Straight into the socket without copying into the
+                        // outbox; only what the socket does not take waits there.
+                        let sent = client.stream.write_vectored(&[io::IoSlice::new(&head), io::IoSlice::new(bytes)]).unwrap_or(0);
+                        if sent >= head.len() + bytes.len() {
+                            continue;
+                        }
+                        if sent < head.len() {
+                            client.outbox.push(&head[sent..]);
+                            client.outbox.push(bytes);
+                        } else {
+                            client.outbox.push(&bytes[sent - head.len()..]);
+                        }
+                    } else {
+                        client.outbox.push(&head);
+                        client.outbox.push(bytes);
+                    }
                 }
                 self.flush(fd);
             }
@@ -1109,7 +1157,9 @@ impl Core {
         if let Some((upto, screen)) = checkpoint {
             self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
         }
-        self.judge(id);
+        if changed {
+            self.judge(id);
+        }
     }
 
     /// Whether what runs in front of a Terminal's shell is worth watching:
@@ -1122,20 +1172,24 @@ impl Core {
     /// while it is watched: once the shell has the terminal again, the
     /// program that ran in front of it is gone, and its work under way with
     /// it; what it finished stays.
-    fn watch_front(&mut self, id: u32) {
-        let Some(t) = self.terminals.get(&id) else { return };
+    fn watch_front(&mut self, id: u32) -> bool {
+        let Some(t) = self.terminals.get(&id) else { return false };
         if !self.watched(id, t) {
             // What made it so is kept with the layout.
             self.layout.set_front(id, None);
-            return;
+            return false;
         }
         let Some(program) = sys::process(t.pid).filter(|program| SHELLS.contains(&program.name.as_str())) else {
-            return;
+            return false;
         };
         if program.foreground != t.pid {
             self.memory_changed |= self.layout.set_front(id, Some(program.foreground));
+            false
         } else if self.layout.set_front(id, None) {
             self.program_gone(id);
+            true
+        } else {
+            false
         }
     }
 
@@ -1197,7 +1251,14 @@ impl Core {
             let Some(t) = self.terminals.get_mut(&id) else { continue };
             let recent = t.received - t.ticked;
             t.ticked = t.received;
+            let follow_shell = t.line_at.is_some() && SHELLS.contains(&self.layout.program(id));
+            if recent < QUIET && follow_shell {
+                self.following.insert(id);
+            }
             if t.received - t.checkpointed < SETTLE_OWED {
+                if recent >= QUIET && follow_shell {
+                    busy = true;
+                }
                 continue;
             }
             if recent < QUIET {
@@ -1217,7 +1278,7 @@ impl Core {
     fn checkpoint_now(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.checkpointed = t.received;
-        let (upto, screen) = (t.received, checkpoint(&t.screen));
+        let (upto, screen) = (t.received, checkpoint(&t.screen, t.last_checkpoint as usize));
         t.last_checkpoint = screen.len() as u64;
         self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
     }
@@ -1314,7 +1375,7 @@ impl Core {
                 last_checkpoint: 0,
                 ticked: 0,
                 written: None,
-                line_written: false,
+                line_at: None,
             },
         );
         self.next_id += 1;
@@ -1459,7 +1520,7 @@ impl Core {
                 last_checkpoint: 0,
                 ticked: t.received,
                 written: None,
-                line_written: false,
+                line_at: None,
             };
             core.terminals.insert(t.id, terminal);
         }
@@ -1507,8 +1568,9 @@ impl Core {
 /// and the number of the history's first row, which no terminal output can
 /// say. Images would make every checkpoint up to tens of megabytes: a
 /// screen rebuilt after a crash has only those sent since.
-fn checkpoint(screen: &vt::Screen) -> Vec<u8> {
-    let mut bytes = vec![0];
+fn checkpoint(screen: &vt::Screen, hint: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(hint.saturating_add(4096));
+    bytes.push(0);
     bytes.extend_from_slice(&screen.history_start().to_le_bytes());
     screen.append_snapshot_without_images(&mut bytes);
     bytes
@@ -1552,7 +1614,7 @@ fn rebuild(held: Held) -> Terminal {
         last_checkpoint: held.checkpoint.len() as u64,
         ticked: received,
         written: None,
-        line_written: false,
+        line_at: None,
     }
 }
 
