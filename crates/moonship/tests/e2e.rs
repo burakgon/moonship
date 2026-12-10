@@ -510,9 +510,14 @@ fn a_crash_leaves_a_report_of_what_went_wrong_in_the_users_logs() {
         names.sort();
         names
     };
+    // The day it came, as `date` tells it, before the crash and after.
+    let today = || String::from_utf8(Command::new("date").args(["-u", "+%Y-%m-%d"]).output().unwrap().stdout).unwrap().trim().to_owned();
+    let before = today();
     crash();
+    let after = today();
     let names = reports();
     assert_eq!(names.len(), 1, "{names:?}");
+    assert!(names[0].starts_with(&before) || names[0].starts_with(&after), "{names:?}, {before}");
     let report = std::fs::read_to_string(logs.join(&names[0])).unwrap();
     // What it is, what it said, where; then how it got there.
     let mut lines = report.lines();
