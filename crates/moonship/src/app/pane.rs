@@ -314,12 +314,16 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
 }
 
 /// Takes every whole frame from `inbox` into `live`, waking the window if
-/// needed; returns whether the Terminal is done.
+/// it must draw; returns whether the Terminal is done.
 fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
+    // Part of a frame changes nothing: the screen is not even locked.
     if matches!(inbox.peek_frame(wire::MAX_FRAME), Ok(None)) {
         return false;
     }
     let mut live = lock(live);
+    // Whole and changed, the screen has a frame on its way.
+    let was_ready = live.changed && live.owed == 0;
+    let sent = live.sent;
     loop {
         let frame = match inbox.peek_frame(wire::MAX_FRAME) {
             Ok(Some(frame)) => frame,
@@ -357,9 +361,15 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
         live.changed = true;
         live.version += 1;
     }
+    // The window is woken as the screen becomes whole and changed; what
+    // comes while a frame waits for the display is drawn with that frame.
+    // Woken too when the Terminal ends, or the Core sends the screen anew.
     let done = live.done;
+    let wake_now = (!was_ready && live.owed == 0) || done || live.sent != sent;
     drop(live);
-    wake();
+    if wake_now {
+        wake();
+    }
     done
 }
 
@@ -441,9 +451,20 @@ impl Pane {
             && let Some(back) = &self.back
             && back.top + u64::from(size.1) > top
         {
-            self.want(back.top);
+            self.want_at(back.top, version);
         }
         (changed || found, done)
+    }
+
+    /// History shown with the screen's rows below it shows them as they
+    /// are now: asked for again if the screen changed while a frame waited.
+    pub fn drawn(&mut self, live: &Live) {
+        if live.version != self.seen
+            && let Some(back) = &self.back
+            && back.top + u64::from(live.screen.size().1) > live.top()
+        {
+            self.want_at(back.top, live.version);
+        }
     }
 
     /// The text its find bar looks for, while the bar is open.
@@ -820,8 +841,13 @@ impl Pane {
     }
 
     fn want(&mut self, top: u64) {
+        let version = lock(&self.live).version;
+        self.want_at(top, version);
+    }
+
+    fn want_at(&mut self, top: u64, version: u64) {
         self.wanted = Some(top);
-        self.seen = lock(&self.live).version;
+        self.seen = version;
         let _ = self.requests.send((Request::Scrollback { id: self.id, top }, Some(Asker::Pane(self.live.clone()))));
     }
 
@@ -977,5 +1003,126 @@ mod tests {
         assert!(take(&mut inbox, &live, || wakes += 1));
         assert_eq!(wakes, 1);
         assert!(lock(&live).done);
+    }
+
+    #[test]
+    fn more_output_before_the_frame_draws_does_not_wake_again_and_clearing_changed_wakes_again() {
+        let live = test_live(0, false);
+        let mut inbox = Queue::default();
+        let mut wakes = 0;
+
+        // First output after a quiet spell wakes the window.
+        inbox.push(&Reply::Output { bytes: b"first".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 1);
+
+        // More output arriving before the frame draws does not wake again.
+        inbox.push(&Reply::Output { bytes: b" second".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 1);
+        assert_eq!(lock(&live).screen.all_text(), "first second");
+
+        // Once the frame draws and clears changed, the next byte wakes at once.
+        lock(&live).changed = false;
+        inbox.push(&Reply::Output { bytes: b"!".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 2);
+        assert_eq!(lock(&live).screen.all_text(), "first second!");
+    }
+
+    #[test]
+    fn owed_output_wakes_only_once_whole_and_attached_or_done_always_wake() {
+        // While bytes of an attached screen are still owed, chunks do not wake
+        // until owed reaches zero.
+        let live = test_live(10, true);
+        let mut inbox = Queue::default();
+        let mut wakes = 0;
+
+        inbox.push(&Reply::Output { bytes: b"1234".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 0);
+
+        inbox.push(&Reply::Output { bytes: b"567890".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 1);
+
+        // Even with changed false and bytes still owed, a partial owed chunk does not wake.
+        {
+            let mut shared = lock(&live);
+            shared.changed = false;
+            shared.owed = 6;
+        }
+        inbox.push(&Reply::Output { bytes: b"ab".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 1);
+        inbox.push(&Reply::Output { bytes: b"cdef".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 2);
+
+        // Attached wakes even when the screen was already ready and the new screen owes bytes.
+        inbox.push(&Reply::Attached { cols: 10, rows: 3, len: 5 }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 3);
+
+        // Owed chunks after Attached wait until owed is 0.
+        inbox.push(&Reply::Output { bytes: b"hi".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 3);
+        inbox.push(&Reply::Output { bytes: b"!!!".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 4);
+
+        // Done wakes even when the screen was already ready.
+        inbox.push(&Reply::Done.encode());
+        assert!(take(&mut inbox, &live, || wakes += 1));
+        assert_eq!(wakes, 5);
+
+        // An oversized frame while bytes are owed still sets done and wakes.
+        let live2 = test_live(10, true);
+        let mut wakes2 = 0;
+        inbox.push(&((wire::MAX_FRAME as u32) + 1).to_le_bytes());
+        assert!(take(&mut inbox, &live2, || wakes2 += 1));
+        assert_eq!(wakes2, 1);
+    }
+
+    #[test]
+    fn drawing_while_scrolled_back_refreshes_live_rows_that_changed_before_the_frame() {
+        let live = test_live(0, false);
+        let (tx, rx) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), tx, (10, 20), 2.0);
+        // Screen has 5 rows, top is row 10; scrolled back 2 rows to row 8 so
+        // rows 10..13 of the live screen show below row 9 of history.
+        {
+            let mut shared = lock(&live);
+            shared.first = 10;
+            shared.version = 3;
+        }
+        pane.back = Some(Back { top: 8, start: 0, screen: screen(20, 5) });
+        pane.seen = 2;
+
+        // Live screen changed since history was requested: drawing asks again.
+        {
+            let shared = lock(&live);
+            pane.drawn(&shared);
+        }
+        assert_eq!(pane.seen, 3);
+        let (req, _) = rx.try_recv().expect("expected Scrollback refresh");
+        assert_eq!(req, Request::Scrollback { id: 7, top: 8 });
+
+        // Drawing again with no further change asks for nothing.
+        {
+            let shared = lock(&live);
+            pane.drawn(&shared);
+        }
+        assert!(rx.try_recv().is_err());
+
+        // Scrolled far enough back that no live rows show: drawing asks for nothing.
+        pane.back = Some(Back { top: 5, start: 0, screen: screen(20, 5) });
+        lock(&live).version = 4;
+        {
+            let shared = lock(&live);
+            pane.drawn(&shared);
+        }
+        assert!(rx.try_recv().is_err());
     }
 }

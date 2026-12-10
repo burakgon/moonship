@@ -1421,16 +1421,14 @@ impl Viewer {
         if let Some(card) = &self.hooking {
             card.marks(&self.theme, &mut over);
         }
-        let frame = match self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views, &over) {
-            Ok(frame) => frame,
-            Err(reason) => {
-                eprintln!("moonship: cannot draw: {reason}");
-                return;
-            }
-        };
+        let drawn = self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), &self.theme, &mut self.glyphs, &marks, &views, &over);
         drop((views, marks, over));
-        for mut live in lives {
+        // Drawn or not, the changes are taken: the next output read wakes
+        // the window again, and a frame that could not be drawn is tried
+        // again then.
+        for (pane, mut live) in self.panes.iter_mut().zip(lives) {
             live.changed = false;
+            pane.drawn(&live);
             // What a program shown set the clipboard to.
             if let Some(text) = live.clipboard.take()
                 && let Err(reason) = view.set_pasteboard_text(&text)
@@ -1438,6 +1436,13 @@ impl Viewer {
                 eprintln!("moonship: cannot set the clipboard: {reason}");
             }
         }
+        let frame = match drawn {
+            Ok(frame) => frame,
+            Err(reason) => {
+                eprintln!("moonship: cannot draw: {reason}");
+                return;
+            }
+        };
         let copy = self.capture.is_some().then(|| drawable.copy(frame));
         drawable.present(frame);
         frame.commit();

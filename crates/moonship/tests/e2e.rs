@@ -305,8 +305,34 @@ impl AppWindow {
 
     /// The frames the App has drawn.
     fn frames(&mut self) -> usize {
+        self.counts().0
+    }
+
+    /// The frames the App has drawn, the keys whose echo it drew, and the
+    /// reads of output its Panes made.
+    fn counts(&mut self) -> (usize, usize, u64) {
         let stats = self.ask("stats");
-        stats.split(' ').nth(2).map_or(0, |drawn| drawn.split(',').filter(|time| !time.is_empty()).count())
+        let mut words = stats.split(' ').skip(2);
+        let count = |list: Option<&str>| list.map_or(0, |list| list.split(',').filter(|time| !time.is_empty()).count());
+        (count(words.next()), count(words.next()), words.next().and_then(|reads| reads.parse().ok()).unwrap_or(0))
+    }
+
+    /// The frames the App drew on its own, having drawn all it was woken
+    /// for. A question wakes it, and it draws what it left undrawn after
+    /// answering: asked twice a moment apart, with no output read in
+    /// between, it drew no frame in between.
+    fn drew_alone(&mut self) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let (frames, _, reads) = self.counts();
+            std::thread::sleep(Duration::from_millis(100));
+            let (again, _, read) = self.counts();
+            if read == reads {
+                assert_eq!(again, frames, "the App drew a change only once asked");
+                return frames;
+            }
+            assert!(Instant::now() < deadline, "output kept coming");
+        }
     }
 
     /// Waits for the App to stop drawing: nothing it shows moves.
@@ -2258,6 +2284,84 @@ fn history_shown_with_rows_of_the_screen_shows_them_as_they_are_now() {
     ms.ok(&["write", &id, "\\033[1;1HX\r"]);
     ms.wait_for_screen(&id, |rows| rows == ["X", "4", "5"]);
     app.frame_until(&ms, |pixels| pixels[..cells] == changed.rgba[..]);
+}
+
+#[test]
+fn history_shown_with_rows_of_the_screen_shows_what_they_became_while_a_frame_waited() {
+    let ms = Moonship::new();
+    // Prints each line it reads, escapes and all.
+    let id = ms.open(&["sh", "-c", "stty -echo; read x; printf '\\033[?25l\\033[H\\033[2J1\\r\\n2\\r\\n3\\r\\n4\\r\\n5'; while read -r l; do printf \"$l\"; done"]);
+    ms.ok(&["resize", &id, "10", "3"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows == ["3", "4", "5"]);
+    let picture = |text: &str| {
+        let reference = ms.open(&["sh", "-c", &format!("stty -echo; read x; printf '\\033[?25l\\033[H\\033[2J{text}'; read y")]);
+        ms.ok(&["resize", &reference, "10", "3"]);
+        ms.ok(&["write", &reference, "\r"]);
+        let rows: Vec<String> = text.split("\\r\\n").map(str::to_owned).collect();
+        ms.wait_for_screen(&reference, |shown| shown == rows);
+        Picture::render(&ms, &reference, 10, 3)
+    };
+    let (oldest, back, changed) = (picture("1\\r\\n2\\r\\n3"), picture("2\\r\\n3\\r\\n4"), picture("2\\r\\nB\\r\\n4"));
+    let cells = oldest.rgba.len();
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    assert_eq!(app.ask("wheel 10 10 100"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] == oldest.rgba[..]);
+    // One row back from the screen: its first two rows show below the
+    // history's last.
+    assert_eq!(app.ask("wheel 10 10 -1"), "ok");
+    app.frame_until(&ms, |pixels| pixels[..cells] == back.rgba[..]);
+    app.settles();
+    let drawn = app.frames();
+    // The program changes the screen's first row in a synchronized frame,
+    // and again before it ends the frame: the window, woken by the first
+    // change, holds its frame until then, and asks for the history anew
+    // as it draws.
+    ms.ok(&["write", &id, "\\033[?2026h\\033[1;1HA\r"]);
+    std::thread::sleep(Duration::from_millis(50));
+    ms.ok(&["write", &id, "\\033[1;1HB\\033[?2026l\r"]);
+    ms.wait_for_screen(&id, |rows| rows == ["B", "4", "5"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(app.drew_alone() > drawn);
+    app.frame_until(&ms, |pixels| pixels[..cells] == changed.rgba[..]);
+}
+
+#[test]
+fn the_window_draws_the_end_of_a_flood_output_after_quiet_and_a_keys_echo_unasked() {
+    let ms = Moonship::new();
+    // A flood of 2 MiB ending in FLOOD_END once a byte comes, a Q once
+    // another does, then what is typed.
+    let script = r#"stty raw -echo; printf 'ready\r\n'; dd bs=1 count=1 >/dev/null 2>&1; perl -e 'print (("a" x 76 . "\r\n") x 27000); print "FLOOD_END\r\n"'; dd bs=1 count=1 >/dev/null 2>&1; printf 'Q'; exec cat"#;
+    let id = ms.open(&["sh", "-c", script]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    app.settles();
+    let drawn = app.frames();
+    // Output read while a frame waits for the display wakes nothing: the
+    // frame draws it.
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"FLOOD_END"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(app.drew_alone() > drawn);
+    let flooded = Picture::render(&ms, &id, 80, 24);
+    app.frame_until(&ms, |pixels| pixels == flooded.rgba);
+    // Output after a quiet spell wakes the window.
+    app.settles();
+    let drawn = app.frames();
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"Q"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(app.drew_alone() > drawn);
+    // And a key's echo, drawn as one.
+    let echoes = app.counts().1;
+    key(&mut app, "down", 0x00, 0, ["a", "a", "A"]);
+    key(&mut app, "up", 0x00, 0, ["a", "a", "A"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"Qa"));
+    std::thread::sleep(Duration::from_millis(300));
+    app.drew_alone();
+    assert!(app.counts().1 > echoes);
 }
 
 #[test]
