@@ -57,9 +57,10 @@ fn an_image_sent_directly_is_kept_and_answered_if_it_has_an_id() {
     assert_eq!(answers(&mut s, &g("f=32,s=1,v=1", "/wAA/w")), "");
     assert_eq!(images(&s).len(), 2);
     assert_eq!(images(&s)[1], (0, 0, ImageFormat::Rgba, 1, 1, vec![255, 0, 0, 255]));
-    // Sent again under its id, the image is another, in its place.
+    // Sent again under its id, the image is another, in its place; and
+    // the image with no id, placed nowhere, is let go, as kitty lets it go.
     assert_eq!(answers(&mut s, &g("i=1,f=24,s=1,v=1", "////")), "\x1b_Gi=1;OK\x1b\\");
-    assert_eq!(images(&s).iter().map(|i| (i.0, i.5.clone())).collect::<Vec<_>>(), [(0, vec![255, 0, 0, 255]), (1, vec![255, 255, 255])]);
+    assert_eq!(images(&s).iter().map(|i| (i.0, i.5.clone())).collect::<Vec<_>>(), [(1, vec![255, 255, 255])]);
 }
 
 #[test]
@@ -176,4 +177,100 @@ fn a_query_is_not_answered_yet() {
     let mut s = Screen::new(10, 5);
     assert_eq!(answers(&mut s, &g("i=31,s=1,v=1,a=q,t=d,f=24", "AAAA")), "");
     assert_eq!(images(&s), []);
+}
+
+/// Where each image is put: its id and placement id, row and column, the
+/// cells it covers, the part of it shown, its offsets and z.
+#[allow(clippy::type_complexity)]
+fn places(s: &Screen) -> Vec<(u32, u32, i64, usize, u32, u32, [u32; 4], (u32, u32), i32)> {
+    s.placements().iter().map(|p| (p.image.id, p.id, p.row, p.col, p.cols, p.rows, p.source, p.offset, p.z)).collect()
+}
+
+fn xs(n: usize) -> String {
+    base64(&vec![b'x'; n])
+}
+
+#[test]
+fn an_image_is_placed_at_the_cursor_and_the_cursor_moves_as_kittys_does() {
+    // kitty_tests/graphics_tests.json, lines 325 to 336: a screen of 10
+    // columns and 5 lines, cells of 10 by 20 pixels.
+    let at = |s: &Screen| (s.cursor().col, s.cursor().row);
+    let mut s = Screen::new(10, 5);
+    s.set_cell_pixels(Some((10, 20)));
+    s.feed(g("a=T,f=24,i=1,s=10,v=20", &xs(600)).as_bytes());
+    assert_eq!(at(&s), (1, 0));
+    s.feed(g("a=p,i=1,c=10,r=1,x=2,y=1,w=3,h=5,X=3,Y=1,z=-1,p=17", "").as_bytes());
+    assert_eq!(at(&s), (0, 1));
+    s.feed(g("a=T,f=24,i=2,s=10,v=20,C=1", &xs(600)).as_bytes());
+    assert_eq!(at(&s), (0, 1));
+    // In the order they are drawn: by z, then by image id, then as they
+    // came.
+    assert_eq!(places(&s), [(1, 17, 0, 1, 10, 1, [2, 1, 3, 5], (3, 1), -1), (1, 0, 0, 0, 1, 1, [0, 0, 10, 20], (0, 0), 0), (2, 0, 1, 0, 1, 1, [0, 0, 10, 20], (0, 0), 0)]);
+    let mut s = Screen::new(10, 5);
+    s.set_cell_pixels(Some((10, 20)));
+    s.feed(g("a=T,f=24,i=3,s=20,v=40,c=3", &xs(2400)).as_bytes());
+    assert_eq!(at(&s), (3, 2));
+    let mut s = Screen::new(10, 5);
+    s.set_cell_pixels(Some((10, 20)));
+    s.feed(g("a=T,f=24,i=1,s=10,v=20,X=5,Y=5", &xs(600)).as_bytes());
+    assert_eq!((at(&s), places(&s)[0].4, places(&s)[0].5), ((2, 1), 2, 2));
+    // An image taller than the screen scrolls it, the text above with it:
+    // the cursor ends on the image's last row.
+    let mut s = Screen::new(10, 5);
+    s.set_cell_pixels(Some((10, 20)));
+    s.feed(b"above\r\n");
+    s.feed(g("a=T,f=24,i=1,s=10,v=20,c=1,r=20", &xs(600)).as_bytes());
+    assert_eq!(at(&s), (1, 4));
+    // The screen scrolled 16 rows: the row above the image is 16 from the
+    // history's end.
+    let history = s.history();
+    assert_eq!((places(&s)[0].2, history.len(), history[history.len() - 16].as_str()), (-15, 16, "above"));
+}
+
+#[test]
+fn a_placement_is_answered_and_replaced_by_its_id() {
+    let mut s = Screen::new(10, 5);
+    s.set_cell_pixels(Some((10, 20)));
+    s.feed(g("a=t,i=1,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    assert_eq!(answers(&mut s, &g("a=p,i=1,p=7", "")), "\x1b_Gi=1,p=7;OK\x1b\\");
+    // Placed again under the same id, it moves; with no id, another.
+    s.feed(b"\x1b[3;3H");
+    assert_eq!(answers(&mut s, &g("a=p,i=1,p=7,C=1", "")), "\x1b_Gi=1,p=7;OK\x1b\\");
+    assert_eq!(answers(&mut s, &g("a=p,i=1,C=1", "")), "\x1b_Gi=1;OK\x1b\\");
+    assert_eq!(places(&s).iter().map(|p| (p.1, p.2, p.3)).collect::<Vec<_>>(), [(7, 2, 2), (0, 2, 2)]);
+    // An image there is not.
+    assert_eq!(answers(&mut s, &g("a=p,i=9", "")), "\x1b_Gi=9;ENOENT:no such image\x1b\\");
+    // The newest image by a number.
+    s.feed(g("a=t,I=5,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    s.feed(g("a=t,I=5,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    assert_eq!(answers(&mut s, &g("a=p,I=5,C=1", "")), "\x1b_Gi=3,I=5;OK\x1b\\");
+}
+
+#[test]
+fn an_image_is_not_placed_while_the_size_of_cells_is_unknown_unless_its_cells_are_given() {
+    // No window has told the size of cells: nothing is guessed.
+    let mut s = Screen::new(10, 5);
+    assert_eq!(answers(&mut s, &g("a=T,i=1,f=24,s=10,v=20", &xs(600))), "\x1b_Gi=1;EINVAL:the size of cells is not known\x1b\\");
+    assert_eq!((places(&s), s.cursor().col), (vec![], 0));
+    // With its columns and rows given, it needs none.
+    assert_eq!(answers(&mut s, &g("a=p,i=1,c=2,r=1", "")), "\x1b_Gi=1;OK\x1b\\");
+    assert_eq!((places(&s)[0].4, places(&s)[0].5, s.cursor().col), (2, 1, 2));
+}
+
+#[test]
+fn offsets_stay_inside_the_first_cell_and_count_toward_the_cells_covered() {
+    let mut s = Screen::new(10, 5);
+    s.set_cell_pixels(Some((10, 20)));
+    s.feed(g("a=t,i=1,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    // Offsets past the cell are its last pixel, as Ghostty clamps them.
+    s.feed(g("a=p,i=1,X=99,Y=99,C=1", "").as_bytes());
+    assert_eq!((places(&s)[0].4, places(&s)[0].5, places(&s)[0].7), (2, 2, (9, 19)));
+    // A width in columns alone: the rows follow the image's proportions,
+    // and the offset, as kitty counts them.
+    s.feed(g("a=p,i=1,c=1,X=5,C=1", "").as_bytes());
+    assert_eq!((places(&s)[1].4, places(&s)[1].5), (1, 2));
+    // Put where the cursor waits past the last column: in the last.
+    s.feed(b"\x1b[5;1H0123456789");
+    s.feed(g("a=p,i=1,C=1", "").as_bytes());
+    assert_eq!((places(&s)[2].2, places(&s)[2].3), (4, 9));
 }

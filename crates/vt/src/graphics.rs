@@ -202,11 +202,54 @@ struct Loading {
     data: Vec<u8>,
 }
 
+/// A place an image is put: where its top left corner is, the cells it
+/// covers, the part of it shown, and how far into its first cell it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// The image's serial.
+    pub image: u64,
+    /// The program's id for the place, `p`; 0 if it gave none.
+    pub id: u32,
+    /// Its row, counted by the rows its screen has scrolled up, so that a
+    /// screen scrolling whole moves no place.
+    line: i64,
+    pub col: usize,
+    pub cols: u32,
+    pub rows: u32,
+    /// `x`, `y`, `w`, `h`, within the image.
+    pub source: [u32; 4],
+    /// `X`, `Y`, within the first cell.
+    pub offset: (u32, u32),
+    pub z: i32,
+    /// When it was first put, counted.
+    serial: u64,
+}
+
+/// A place an image is put, on the screen shown: its row may be above the
+/// top, where the rest of it is still on the screen.
+#[derive(Debug)]
+pub struct Placed<'a> {
+    pub image: &'a Image,
+    pub id: u32,
+    pub row: i64,
+    pub col: usize,
+    pub cols: u32,
+    pub rows: u32,
+    pub source: [u32; 4],
+    pub offset: (u32, u32),
+    pub z: i32,
+    serial: u64,
+}
+
 /// A screen's images and the places they are put; and the image coming in
 /// chunks, if one is.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Images {
     images: HashMap<u64, Image>,
+    placements: Vec<Placement>,
+    /// How many rows the screen has scrolled up, whole: a place's row is
+    /// its `line` less this.
+    pub scrolls: i64,
     /// The serial of each image by the program's id.
     ids: HashMap<u32, u64>,
     loading: Option<Loading>,
@@ -396,6 +439,99 @@ impl Images {
             if self.ids.get(&image.id) == Some(&serial) {
                 self.ids.remove(&image.id);
             }
+            self.placements.retain(|p| p.image != serial);
+        }
+    }
+
+    /// The image a command names: by its id, or the newest with its
+    /// number.
+    pub fn named(&self, command: &Command) -> Option<u64> {
+        match (command.id, command.number) {
+            (0, 0) => None,
+            (0, number) => self.images.values().filter(|image| image.number == number).max_by_key(|image| image.serial).map(|image| image.serial),
+            (id, _) => self.ids.get(&id).copied(),
+        }
+    }
+
+    pub fn id_of(&self, serial: u64) -> u32 {
+        self.images.get(&serial).map_or(0, |image| image.id)
+    }
+
+    /// Puts image `serial` at `(row, col)` as `command` asks: the cells it
+    /// covers, which the cursor moves past, or why it cannot be put. Placed
+    /// again under its id, a place moves.
+    pub fn place(&mut self, serial: u64, command: &Command, (row, col): (usize, usize), cell: Option<(u16, u16)>) -> Result<(u32, u32), Error> {
+        let Some(image) = self.images.get_mut(&serial) else { return Err(("ENOENT", "no such image".into())) };
+        // The part of the image shown, within it.
+        let [x, y, w, h] = command.source;
+        let (x, y) = (x.min(image.width), y.min(image.height));
+        let width = if w == 0 { image.width - x } else { w.min(image.width - x) };
+        let height = if h == 0 { image.height - y } else { h.min(image.height - y) };
+        if width == 0 || height == 0 {
+            return Err(("EINVAL", "nothing of the image is shown".into()));
+        }
+        // The cells it covers: as many as its pixels take, or as many as
+        // asked, with the other as the image's proportions make it; both,
+        // and it is stretched, as kitty and Ghostty do. Without the size of
+        // cells, only both.
+        let (c, r) = command.cells;
+        let (cols, rows, offset) = match (cell, c, r) {
+            (_, 1.., 1..) => (c, r, cell.map_or((0, 0), |(cw, ch)| (command.offset.0.min(u32::from(cw) - 1), command.offset.1.min(u32::from(ch) - 1)))),
+            (None, ..) => return Err(("EINVAL", "the size of cells is not known".into())),
+            (Some((cw, ch)), ..) => {
+                let (cw, ch) = (u64::from(cw), u64::from(ch));
+                let (dx, dy) = (u64::from(command.offset.0).min(cw - 1), u64::from(command.offset.1).min(ch - 1));
+                let (sw, sh) = (u64::from(width), u64::from(height));
+                let (cols, rows) = match (c, r) {
+                    (0, 0) => ((sw + dx).div_ceil(cw), (sh + dy).div_ceil(ch)),
+                    (c, 0) => (u64::from(c), ((u64::from(c) * cw + dx) * sh).div_ceil(sw * ch)),
+                    (_, r) => (((u64::from(r) * ch + dy) * sw).div_ceil(sh * cw), u64::from(r)),
+                };
+                (u32::try_from(cols).unwrap_or(u32::MAX), u32::try_from(rows).unwrap_or(u32::MAX), (dx as u32, dy as u32))
+            }
+        };
+        self.clock += 1;
+        image.used = self.clock;
+        let placement = Placement { image: serial, id: command.placement, line: self.scrolls + row as i64, col, cols, rows, source: [x, y, width, height], offset, z: command.z, serial: self.clock };
+        // A place given an id, of an image with one, moves when put again.
+        let again = (command.placement != 0 && image.id != 0).then(|| self.placements.iter().position(|p| p.image == serial && p.id == command.placement)).flatten();
+        match again {
+            Some(at) => self.placements[at] = Placement { serial: self.placements[at].serial, ..placement },
+            None => {
+                if self.placements.len() >= PLACES_MAX {
+                    self.placements.remove(0);
+                }
+                self.placements.push(placement);
+            }
+        }
+        Ok((cols, rows))
+    }
+
+    /// Every place on a screen of `rows` rows, in the order they are drawn:
+    /// by z, then by image id, then as they came.
+    pub fn placements(&self, rows: usize) -> Vec<Placed<'_>> {
+        let mut placed: Vec<Placed> = self
+            .placements
+            .iter()
+            .filter_map(|p| {
+                let row = p.line - self.scrolls;
+                let image = self.images.get(&p.image)?;
+                let placed = Placed { image, id: p.id, row, col: p.col, cols: p.cols, rows: p.rows, source: p.source, offset: p.offset, z: p.z, serial: p.serial };
+                (row + i64::from(p.rows) > 0 && row < rows as i64).then_some(placed)
+            })
+            .collect();
+        placed.sort_by_key(|p| (p.z, p.image.id, p.serial));
+        placed
+    }
+
+    /// Forgets the places wholly above the screen's top, and the images
+    /// with no id left with no place, as kitty does.
+    pub fn prune(&mut self) {
+        let scrolls = self.scrolls;
+        self.placements.retain(|p| p.line - scrolls + i64::from(p.rows) > 0);
+        let unplaced: Vec<u64> = self.images.values().filter(|image| image.id == 0 && !self.placements.iter().any(|p| p.image == image.serial)).map(|image| image.serial).collect();
+        for serial in unplaced {
+            self.forget(serial);
         }
     }
 

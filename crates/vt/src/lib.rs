@@ -13,7 +13,7 @@ mod unicode;
 mod unicode_data;
 
 pub use cell::{Attrs, Cell, Color, Link, Style, Underline};
-pub use graphics::{IMAGE_BYTES, IMAGES_MAX, Image, ImageFormat, PLACES_MAX};
+pub use graphics::{IMAGE_BYTES, IMAGES_MAX, Image, ImageFormat, PLACES_MAX, Placed};
 pub use inflate::inflate;
 pub use input::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
 pub use paint::Painter;
@@ -277,6 +277,12 @@ impl Screen {
     /// The images programs sent the screen shown, in the order they came.
     pub fn images(&self) -> Vec<&Image> {
         self.grid.images.images()
+    }
+
+    /// Where images are put on the screen shown, in the order they are
+    /// drawn; a place's row may be above the top.
+    pub fn placements(&self) -> Vec<Placed<'_>> {
+        self.grid.images.placements(self.grid.cells.len())
     }
 
     /// Whether an image is coming in chunks.
@@ -1481,10 +1487,29 @@ impl Grid {
         if self.images.swallow(&command) {
             return;
         }
+        self.images.prune();
         match command.action {
             b't' | b'T' | b'q' => {
-                let (_, _, reply) = self.images.transmit(command);
+                let (first, kept, reply) = self.images.transmit(command);
+                // `a=T` puts the image once it is whole: if it cannot, that
+                // is the answer, as Ghostty gives it, so that the program
+                // knows its image is not shown.
+                let reply = match (first.action, kept) {
+                    (b'T', Ok(Some(serial))) => match self.put(serial, &first) {
+                        Ok(()) => reply,
+                        Err(error) => graphics::reply(&first, self.images.id_of(serial), Some(Err(error))),
+                    },
+                    _ => reply,
+                };
                 if let Some(reply) = reply {
+                    self.reply(&reply);
+                }
+            }
+            b'p' => {
+                let serial = self.images.named(&command);
+                let result = serial.map_or_else(|| Err(("ENOENT", "no such image".into())), |serial| self.put(serial, &command));
+                let id = serial.map_or(command.id, |serial| self.images.id_of(serial));
+                if let Some(reply) = graphics::reply(&command, id, Some(result)) {
                     self.reply(&reply);
                 }
             }
@@ -1504,6 +1529,30 @@ impl Grid {
             }
             _ => {}
         }
+    }
+
+    /// Puts image `serial` at the cursor, and moves the cursor past it as
+    /// kitty does, unless `C=1`: to the image's last row, just right of it,
+    /// wrapping at the edge, scrolling at the bottom as line feeds do, at
+    /// most a screen and 10,000 rows.
+    fn put(&mut self, serial: u64, command: &graphics::Command) -> Result<(), (&'static str, String)> {
+        let col = self.col.min(self.cols() - 1);
+        let (cols, rows) = self.images.place(serial, command, (self.row, col), self.cell_pixels)?;
+        if command.stay {
+            return Ok(());
+        }
+        let (mut x, mut y) = (col.saturating_add(cols as usize), self.row.saturating_add((rows as usize).saturating_sub(1)));
+        if x >= self.cols() {
+            (x, y) = (0, y.saturating_add(1));
+        }
+        if y > self.bottom {
+            for _ in 0..(y - self.bottom).min(self.cells.len() + 10_000) {
+                self.scroll_up(1);
+            }
+            y = self.bottom;
+        }
+        (self.row, self.col) = (y, x);
+        Ok(())
     }
 
     /// OSC 8: the pen leads to a link, `params;URI`, from now on; to none if
@@ -2115,6 +2164,10 @@ impl Grid {
             let mut row = self.cells.remove(top);
             if top == 0 {
                 self.scrolled += 1;
+                // The whole screen scrolls: every place with it, untouched.
+                if bottom == self.cells.len() {
+                    self.images.scrolls += 1;
+                }
                 if self.underneath.is_none() {
                     self.enter_history(&row);
                 }
