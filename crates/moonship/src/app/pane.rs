@@ -145,7 +145,7 @@ impl Selection {
     /// The first and last cells selected now; None if nothing is, or it
     /// scrolled off the screen.
     fn span(&self, screen: &vt::Screen) -> Option<((usize, usize), (usize, usize))> {
-        let shift = usize::try_from(screen.scrolled() - self.at).unwrap_or(usize::MAX);
+        let shift = usize::try_from(screen.scrolled().saturating_sub(self.at)).unwrap_or(usize::MAX);
         if self.anchor.0 < shift && self.head.0 < shift {
             return None;
         }
@@ -361,16 +361,23 @@ impl Pane {
     /// The Pane as the renderer draws it: the history if it is scrolled
     /// back, else the screen, with what an input method composes.
     pub fn view<'a>(&'a self, live: &'a Live, composing: (&'a str, usize)) -> renderer::View<'a> {
-        let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
+        let shown = self.shown(live);
         let selection = self.selection.and_then(|s| s.span(shown));
         let composing = if self.back.is_some() { ("", 0) } else { composing };
         renderer::View { screen: shown, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection, link: self.link }
     }
 
-    /// What is selected, as text.
+    /// The screen shown: the history if it is scrolled back, else the
+    /// screen. What is selected and what links lead to are read from it.
+    fn shown<'a>(&'a self, live: &'a Live) -> &'a vt::Screen {
+        self.back.as_ref().map_or(&live.screen, |back| &back.screen)
+    }
+
+    /// What is selected, as text: of the history if it is scrolled back.
     pub fn selected(&self) -> Option<String> {
         let live = lock(&self.live);
-        self.selection.and_then(|s| s.span(&live.screen)).map(|(first, last)| live.screen.text_between(first, last))
+        let shown = self.shown(&live);
+        self.selection.and_then(|s| s.span(shown)).map(|(first, last)| shown.text_between(first, last))
     }
 
     /// Sizes the screen to `width` by `height` pixels, with cells of a new
@@ -401,7 +408,7 @@ impl Pane {
         let (col, row) = self.cell_at(x, y);
         let (row, col) = (usize::from(row), usize::from(col));
         let live = lock(&self.live);
-        let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
+        let shown = self.shown(&live);
         let cell = shown.line(row).get(col)?;
         let (cols, rows) = shown.size();
         let corner = (usize::from(rows) - 1, usize::from(cols) - 1);
@@ -456,7 +463,7 @@ impl Pane {
         }
         let (col, row) = self.cell_at(mouse.x, mouse.y);
         let point = (usize::from(row), usize::from(col));
-        let at = lock(&self.live).screen.scrolled();
+        let at = self.shown(&lock(&self.live)).scrolled();
         match mouse.kind {
             MouseKind::Down => {
                 let unit = match mouse.clicks {
@@ -533,6 +540,10 @@ impl Pane {
 
     /// Shows the screen again.
     pub fn leave_history(&mut self, view: View) {
+        // A selection does not follow the history back to the screen.
+        if self.back.is_some() {
+            self.selection = None;
+        }
         let (wanted, back) = (self.wanted.take(), self.back.take());
         if wanted.is_some() || back.is_some() {
             view.request_frame();

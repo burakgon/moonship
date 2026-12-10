@@ -136,7 +136,10 @@ say the word and it changes.
   Scrolled back to, a line is one again too: the rows the Core sends the
   App reach the rows their line goes on in by wrapping, and copying a
   line breaks it only where it ended, keeping a space where it wrapped
-  and leaving out the blank a wide character left. A URL that reaches
+  and leaving out the blank a wide character left. Text selected in the
+  history scrolled back to is what is copied: until 2026-12-10 a copy
+  took the screen's text at the same places, though the history was
+  shown; a selection there no longer follows to the screen. A URL that reaches
   the last cell of the history shown is no link, as it may go on in a
   row not shown, where it could lead elsewhere: at
   `https://example.c`. Proven by
@@ -613,7 +616,11 @@ say the word and it changes.
   The control channel now hands keys as AppKit does, the view first, then
   the menus, then `keyDown:`, so every test of a menu's key also checks
   that the view leaves it. Proven by a test of what the view takes and
-  leaves, against deliberately broken builds (below).
+  leaves, against 9 deliberately broken builds. Two survived, which can
+  make no difference: one has the control channel not ask the view first
+  (the view hands a key it takes to the path `keyDown:` takes it by), one
+  has the view not check it was asked about a key press (AppKit asks only
+  about presses).
 
 ## Agents
 

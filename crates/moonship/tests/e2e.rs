@@ -6336,3 +6336,34 @@ fn control_with_return_or_slash_is_typed_though_appkit_asks_the_view_for_a_key_e
     key(&mut app, "down", 0x00, CONTROL, ["\x01", "a", "A"]);
     wait_until_sent(&ms, &id, "^M^_^_^M^A");
 }
+
+#[test]
+fn text_selected_in_the_history_scrolled_back_to_is_what_is_copied() {
+    let ms = Moonship::new();
+    // Thirty numbered lines on a screen of five: lines 1 to 26 go to its
+    // history, and line 26 to 30 stay on the screen.
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[2J'; i=1; while [ $i -le 30 ]; do echo \"line $i\"; i=$((i+1)); done; printf end; read y"]);
+    ms.ok(&["resize", &id, "20", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4] == "end");
+    let (cw, ch) = Picture::render(&ms, &id, 20, 5).cell;
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // Ten rows back the first row shown is line 17's; the screen's first
+    // is line 27's.
+    assert_eq!(app.ask("wheel 10 10 10"), "ok");
+    hover_until(&mut app, &ms, &at(0, 0), "ok");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        for line in [format!("mouse down 0 {} 1", at(0, 0)), format!("mouse drag 0 {} 1", at(6, 0)), format!("mouse up 0 {} 1", at(6, 0))] {
+            assert_eq!(app.ask(&line), "ok");
+        }
+        let copied = app.ask("copy");
+        if copied == "ok line 17" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "copied {copied:?}, not line 17");
+        app.frame(&ms);
+    }
+}
