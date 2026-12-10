@@ -127,6 +127,12 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   plain reader of the PTY stops at 175; the sockets output streams on hold
   1 MiB rather than macOS's 8 KiB, and the Keeper bridges the PTY's 1 KiB
   reads as Ghostty's reader does.
+- **Output faster than Ghostty, with less of the processor**
+  (2026-12-10): 326 MB/s where Ghostty went at 292 in the same rounds,
+  taking 0.5 s of the processor for a `cat` of 98.75 MB where Ghostty
+  took 0.7. The engine prints plain lines many at a time, ten times as
+  fast, and the Keeper reads output into the message it sends, watches a
+  PTY once, and pauses between empty reads.
 - **The App asks once whether to add Claude Code's hook** (2026-12-10):
   at its first launch with Claude Code there and the hook not, a card
   shows the file and the exact command `moonship hooks install` would add

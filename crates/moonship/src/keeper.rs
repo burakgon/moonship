@@ -41,6 +41,13 @@ const SATURATED: usize = 512;
 /// Ghostty's number (its `termio/Exec.zig`, which measured 8 to 16 to catch
 /// over 90% of the gaps and nearly double what is drained).
 const SPINS: usize = 16;
+/// How many spin-loop hints between two such reads, some 100 ns: each read
+/// of the empty queue takes the terminal's lock, which the program needs to
+/// refill it, and reading again at once held it up. Measured through a
+/// Terminal the App shows, `cat` of a large file, the median of 9: 350 MB/s
+/// with 8, 342 with 4, 332 with 16, and 301 with none (333 with none and
+/// twice the reads, 321 with four times).
+const SPIN_PAUSE: usize = 8;
 /// The kqueue timer that restarts a Core.
 const RESTART: usize = 1;
 
@@ -112,12 +119,16 @@ struct Terminal {
 impl Terminal {
     /// Keeps `screen` as the checkpoint of the output up to offset `upto`,
     /// if it covers what this Terminal holds: the output before it is
-    /// forgotten, and the memory that held it given back, as much as a
-    /// burst of output took.
+    /// forgotten. The memory that held it is kept while output goes on
+    /// coming, for what comes next, and given back once a checkpoint
+    /// covers all of it, as the one that follows a burst does: given back
+    /// and taken anew at each checkpoint of a burst, it held up the reads.
     fn checkpointed(&mut self, upto: u64, screen: Vec<u8>) -> bool {
         let Some(covered) = upto.checked_sub(self.upto).filter(|&n| n as usize <= self.since.len()) else { return false };
         self.since.drain(..covered as usize);
-        self.since.shrink_to_fit();
+        if self.since.is_empty() {
+            self.since = Vec::new();
+        }
         self.upto = upto;
         self.checkpoint = screen;
         true
@@ -161,7 +172,9 @@ struct Keeper {
     /// The layout the Core keeps here, so that it outlives the Core's
     /// crashes: bytes the Keeper never reads.
     layout: Vec<u8>,
-    /// What a Terminal's output is read into, made once.
+    /// What a Terminal's output is read into, made once: just after the
+    /// head of the message that takes it to the Core, so that it goes there
+    /// as it was read.
     buffer: Box<[u8]>,
 }
 
@@ -202,7 +215,7 @@ impl Keeper {
             quick_deaths: 0,
             stopping: false,
             layout: Vec::new(),
-            buffer: vec![0; READ].into_boxed_slice(),
+            buffer: vec![0; link::OUTPUT_HEAD + ROUND + READ].into_boxed_slice(),
         };
         keeper.start_core();
         Ok(Some(keeper))
@@ -233,7 +246,13 @@ impl Keeper {
             sys::EVFILT_TIMER if ev.ident == RESTART => self.start_core(),
             sys::EVFILT_READ => match self.sources.get(&fd).copied() {
                 Some(Source::Core) => self.read_core(),
-                Some(Source::Terminal(id)) => self.read_terminal(id),
+                Some(Source::Terminal(id)) => {
+                    // The kqueue watches it no more until it is asked again.
+                    if let Some(t) = self.terminals.get_mut(&id) {
+                        t.reading = false;
+                    }
+                    self.read_terminal(id);
+                }
                 None => {}
             },
             sys::EVFILT_WRITE => match self.sources.get(&fd).copied() {
@@ -381,6 +400,17 @@ impl Keeper {
             core.outbox.push(&message.encode());
             self.flush_core();
         }
+    }
+
+    /// Sends the Core the first `len` bytes of the buffer, a message: into
+    /// its socket at once when nothing waits to go before it, and to the
+    /// outbox only what the socket does not take.
+    fn send_buffer(&mut self, len: usize) {
+        let Some(core) = self.core.as_mut() else { return };
+        let message = &self.buffer[..len];
+        let sent = if core.outbox.is_empty() { core.stream.write(message).unwrap_or(0) } else { 0 };
+        core.outbox.push(&message[sent..]);
+        self.flush_core();
     }
 
     fn flush_core(&mut self) {
@@ -583,7 +613,7 @@ impl Keeper {
             quick_deaths: state.quick_deaths,
             stopping: false,
             layout: state.layout,
-            buffer: vec![0; READ].into_boxed_slice(),
+            buffer: vec![0; link::OUTPUT_HEAD + ROUND + READ].into_boxed_slice(),
         };
         keeper.by_pid.extend(state.closed);
         for t in state.terminals {
@@ -698,12 +728,15 @@ impl Keeper {
         self.core.is_some() && !self.throttled && !t.ended && !t.paused && t.since.len() < link::SINCE_LIMIT
     }
 
-    /// Watches the PTY of Terminal `id` for output exactly when it should.
+    /// Watches the PTY of Terminal `id` for output exactly when it should:
+    /// until output comes, once. While its output is read the kqueue does
+    /// not watch it, or each KiB the program writes meanwhile would tell
+    /// the kqueue, as it waits for the read to make room.
     fn refresh(&mut self, id: u32) {
         let want = self.should_read(id);
         let Some(t) = self.terminals.get_mut(&id) else { return };
         if want != t.reading {
-            let flags = if want { sys::EV_ADD } else { sys::EV_DELETE };
+            let flags = if want { sys::EV_ADD | sys::EV_ONESHOT } else { sys::EV_DELETE };
             if self.kq.change(t.master.as_raw_fd() as usize, sys::EVFILT_READ, flags, 0).is_ok() || !want {
                 t.reading = want;
             }
@@ -726,19 +759,22 @@ impl Keeper {
     /// fits a read goes at once.
     fn read_terminal(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
-        let mut output = Vec::new();
-        let (mut ended, mut spins) = (false, 0);
-        while output.len() < ROUND {
-            match t.master.read(&mut self.buffer) {
+        let (mut read, mut ended, mut spins) = (0, false, 0);
+        while read < ROUND {
+            let at = link::OUTPUT_HEAD + read;
+            match t.master.read(&mut self.buffer[at..at + READ]) {
                 Ok(0) => {
                     ended = true;
                     break;
                 }
                 Ok(n) => {
-                    output.extend_from_slice(&self.buffer[..n]);
+                    read += n;
                     spins = 0;
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock && output.len() >= SATURATED && spins < SPINS => spins += 1,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && read >= SATURATED && spins < SPINS => {
+                    spins += 1;
+                    (0..SPIN_PAUSE).for_each(|_| std::hint::spin_loop());
+                }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 // EIO: every process has closed its side of the terminal.
@@ -748,9 +784,10 @@ impl Keeper {
                 }
             }
         }
-        if !output.is_empty() {
-            t.since.extend_from_slice(&output);
-            self.send_core(&ToCore::Output { id, bytes: output });
+        if read > 0 {
+            t.since.extend_from_slice(&self.buffer[link::OUTPUT_HEAD..link::OUTPUT_HEAD + read]);
+            self.buffer[..link::OUTPUT_HEAD].copy_from_slice(&link::output_head(id, read));
+            self.send_buffer(link::OUTPUT_HEAD + read);
         }
         if ended {
             if let Some(t) = self.terminals.get_mut(&id) {

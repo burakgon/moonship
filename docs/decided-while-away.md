@@ -72,6 +72,43 @@ say the word and it changes.
   work (no change), and waiting up to a millisecond for the next refill,
   as Ghostty's reader does while its parser is busy (slower here, where
   the parser is another process).
+- **Output goes through faster than Ghostty's, with less of the
+  processor.** In rounds, the contenders in turn, three `cat`s of 98.75
+  MB in each, a Terminal of 99 by 41 shown: 326 MB/s (median of 15)
+  where Ghostty went at 292, the App, the Core and the Keeper taking
+  0.49 to 0.58 s of the processor a `cat` together where Ghostty took
+  0.69 to 0.97; on a Mac busy with other work (load average 5.6 to 6.9).
+  In quieter rounds (2.5 to 4) the same Keeper as first written went at
+  343 to 350 where Ghostty went at 321. Before, 276 to 279. A plain
+  reader of the PTY that does nothing else gets 300 to 350 here. Two
+  things held it:
+  - **The engine wrote each row that left the screen out of its cells.**
+    Sampled, the Core spent most of its time writing rows scrolling into
+    the history, cell by cell, and comparing colors that were enums.
+    Colors are now four bytes, compared as one number; a row of plain
+    text is written at once; and lines of printable ASCII ending in CR
+    LF, printed from the start of a blank bottom row, go to the history
+    as their bytes without becoming cells: only the last screenful does.
+    The engine alone, 99 by 41 with a history: some 340 MB/s, now 3,450
+    to 3,670; without one, as the App's screens are, 670, now 5,500 to
+    6,700. A long history is checkpointed once four times as much output
+    as its last checkpoint took has come, rather than every mebibyte.
+    Proven by randomized tests that feed the same output whole and a
+    byte at a time, and against deliberately broken builds.
+  - **The Keeper copied each byte four times, and the kqueue heard of
+    each KiB.** Output is now read into the message that takes it to the
+    Core, and goes into the socket at once. The kqueue watches a PTY
+    until output comes, once (`EV_ONESHOT`), so that what the program
+    writes as it is read tells nobody. Between two reads that find the
+    queue empty as the program refills it, some 100 ns of spin-loop
+    hints: each such read takes the lock the program needs to refill it
+    (with none, 295 to 301 MB/s; 4, 342; 8, 343 to 350; 16, 332; twice
+    or four times as many reads without them, 333 and 321). The memory
+    of the output since a checkpoint stays while output comes, and goes
+    back once a checkpoint covers all of it, as the one after a burst
+    does. These came from a second opinion, Gemini's, asked as the work
+    went; its ring for that output, with a timer giving its memory back,
+    went no faster (325 MB/s to 326) and was left out.
 - **The history keeps at most 10,000 lines, in at most 8 MiB.** A line
   is a row and the rows autowrap continued it on, so that a narrower
   screen, which makes more rows of the same lines, forgets none while its

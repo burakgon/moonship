@@ -224,6 +224,22 @@ fn unsize(v: u32) -> (u16, u16) {
     ((v >> 16) as u16, v as u16)
 }
 
+/// How long the head of a `ToCore::Output` is: what comes before its bytes.
+pub const OUTPUT_HEAD: usize = 13;
+
+/// The head of a `ToCore::Output` of `len` bytes from Terminal `id`, framed
+/// as `ToCore::encode` frames one: output read in just after it goes to the
+/// Core as it was read, with no copy of it on the way.
+pub fn output_head(id: u32, len: usize) -> [u8; OUTPUT_HEAD] {
+    let len = len as u32;
+    let mut head = [0; OUTPUT_HEAD];
+    head[..4].copy_from_slice(&(len + 9).to_le_bytes());
+    head[4] = 4;
+    head[5..9].copy_from_slice(&id.to_le_bytes());
+    head[9..].copy_from_slice(&len.to_le_bytes());
+    head
+}
+
 /// Queues a `ToKeeper::Piece` of `bytes`, framed as `ToKeeper::encode`
 /// frames one, with no copy of them on the way: a large screen goes to the
 /// Keeper in pieces of a mebibyte.
