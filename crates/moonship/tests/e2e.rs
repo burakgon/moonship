@@ -7154,6 +7154,15 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
 }
 
 #[test]
+fn the_window_draws_in_two_surfaces_at_most() {
+    // Each is the window's size in pixels: a third, made once frames come
+    // one after another, would be kept as long as the window.
+    let ms = Moonship::new();
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("surfaces"), "ok 2");
+}
+
+#[test]
 fn a_program_in_a_window_is_told_the_size_of_its_cells_in_pixels() {
     let ms = Moonship::new();
     // It waits until the kernel tells it its window's size in pixels, as

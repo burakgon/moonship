@@ -1570,6 +1570,7 @@ impl Viewer {
             },
             ["links"] => reply_text(&self.links_opened.join("\n")),
             ["bundle"] => reply_text(&appkit::bundle().unwrap_or_default()),
+            ["surfaces"] => reply_text(&view.surfaces().to_string()),
             ["pasteboard"] => reply_text(&view.pasteboard_text().unwrap_or_default()),
             // Answered with what was copied, once Copy is handled: after this.
             ["copy"] => {

@@ -133,6 +133,11 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   took 0.7. The engine prints plain lines many at a time, ten times as
   fast, and the Keeper reads output into the message it sends, watches a
   PTY once, and pauses between empty reads.
+- **The window draws in two surfaces, not three** (2026-12-10): after a
+  flood of output the App holds 54 MB where it held 69; output goes as
+  fast or faster (344 MB/s against 339, Ghostty 309 in the same rounds),
+  each `cat` takes less of the processor, and frames keep a 120 Hz
+  display's pace.
 - **The App asks once whether to add Claude Code's hook** (2026-12-10):
   at its first launch with Claude Code there and the hook not, a card
   shows the file and the exact command `moonship hooks install` would add

@@ -705,6 +705,21 @@ say the word and it changes.
   Terminal a window shows stands until the window's room for it changes,
   where before the next layout of the window undid it: whoever asked last
   is answered.
+- **The window draws in two surfaces, not three.** Each is the window's
+  size in pixels, 4 bytes a pixel, and AppKit keeps a third, once a run
+  of frames has made it, as long as the window: after a flood of output
+  the App held 69 MB with three, 54 with two. Measured on a 120 Hz
+  display against the build before, six rounds of three `cat`s of a large
+  file, the order turned each round: output went as fast or faster (343.7
+  MB/s against 338.5, the mean; two the faster in five rounds of six), and
+  every round took less of the processor (0.45 to 0.47 s a `cat`, all of
+  Moonship's processes, against 0.47 to 0.51). Frames kept the display's
+  pace: one every 8.33 ms during output, as with three, and some 2.5%
+  late either way. What two cost: some 3 to 4% of frames wait for a
+  surface during a flood, up to 14 ms, where with three almost none do.
+  A test asks the window how many it keeps. Letting go of the Panes'
+  screens while a frame waits for a surface was tried, and measured no
+  different.
 
 ## Keys
 
@@ -1572,30 +1587,32 @@ at `50930a4`; the protocol is
   over the App, the Core and the Keeper, at rest, at least 3 seconds after
   the last frame. On 2026-12-10, an M5 Max with macOS 27.2.1, busy with
   other work (load average 4 to 7, so the times are longer than they
-  would be); the latest run, with find, Select All, Clear Scrollback,
-  dropping files and the rest of the day's work in:
+  would be); the latest runs, with the day's work on output and the
+  window's two surfaces in:
 
   | Measure | Moonship |
   |---|---|
   | Binary | 1.57 MB (1.50 before the day's last features, 1.37 before images) |
   | Moonship.app | 1.56 MB |
-  | Launch to first frame | 107 ms (median; 91 in a quieter run before), 139 ms from Moonship.app |
-  | Key to the frame that shows its echo | 0.24 to 0.41 ms (median), 0.6 to 1.7 ms (99th percentile), and a display's refresh |
+  | Launch to first frame | 87 to 94 ms (median), 115 to 119 ms from Moonship.app |
+  | Key to the frame that shows its echo | 0.41 to 0.44 ms (median), 0.9 to 1.3 ms (99th percentile), and a display's refresh |
   | A frame | 0.05 to 0.17 ms (median) |
-  | Output through a Terminal the App shows | 259 MB/s (median; 140 to 169 while sockets held 8 KiB) |
-  | Memory at rest, 1 Terminal | 53 MB: App 49 (25 of it the window's surfaces), Core 1.8, Keeper 1.5 |
-  | Memory at rest, 20 Terminals | 69 MB: App 63 (38 of it the window's surfaces), Core 3.4, Keeper 2.0 |
-  | Processor at rest, 20 Terminals | 0.002% to 0.013% of a core |
-  | Handoff to a new version, 20 Terminals | 127 to 161 ms |
-  | Frame pacing | not measured: needs a window on screen |
+  | Output through a Terminal the App shows | 341 to 354 MB/s (median; 259 before the Keeper read into the message it sends, 140 to 169 while sockets held 8 KiB) |
+  | Memory at rest, 1 Terminal | 53 MB: App 49 (25 of it the window's surfaces), Core 1.9, Keeper 1.5; 66 MB in one run, a third surface made |
+  | Memory at rest, 20 Terminals | 69 MB: App 64 (38 of it the window's surfaces), Core 3.3 to 3.5, Keeper 2.1 |
+  | Processor at rest, 20 Terminals | 0.002% to 0.003% of a core (0.013% in a run before) |
+  | Handoff to a new version, 20 Terminals | 105 to 161 ms |
+  | Frame pacing | on screen, measured apart: a frame every 8.33 ms during output on a 120 Hz display (90th percentile 8.39), some 2.5% late |
 
   Past the window's surfaces, each Terminal more costs the App some 95
   KB and the Core some 80 KB. The surfaces are the window's size in
-  pixels, 4 bytes each, two or three of them, as many as frames were
-  drawn at once: AppKit keeps them, and gives none back when its limit
-  is lowered or the window resized (measured with a window never shown:
-  lowering the limit to two made it take more). So 20 Terminals measured
-  13 MB more than one only because a third surface was made.
+  pixels, 4 bytes each: AppKit keeps them, and gives none back when the
+  window is resized, nor when the limit of surfaces to draw in is lowered
+  after they were made (that took more). The window is made with a limit
+  of two (see The App), which on screen keeps a third from a flood of
+  output; but in this window, never shown, three were measured with 20
+  Terminals and in one run of four with 1, with the limit and without it.
+  That third is not one to draw in, then; what it is was not found yet.
 
 ## Waiting for you
 
@@ -1695,10 +1712,6 @@ To decide:
 - Under fish, an Agent comes back as a shell: fish reads `-c` its own way,
   and no fish was here to test a wrapper for it.
 - Moonship's icon: Moonship.app has none yet.
-- Whether the window keeps two surfaces to draw in rather than three:
-  12 MB less at its first size, some 59 MB less full screen on a 5K
-  display, but it may wait for a surface while output scrolls, which would
-  halve the frames of a 120 Hz display. To measure on screen first.
 - Whether a program's progress (ConEmu's OSC 9;4, which Ghostty draws in
   its tab) should count as an Inferred Status, as ADR-0004 foresees for a
   program that reports none: now it asks for nothing. Build tools send
