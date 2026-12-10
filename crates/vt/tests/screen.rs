@@ -2712,6 +2712,88 @@ fn all_the_text_is_the_history_and_the_main_screen_a_line_a_line() {
     assert_eq!(Screen::new(4, 2).all_text(), "");
 }
 
+#[test]
+fn a_history_whose_bytes_go_round_their_buffer_loses_no_row_rewrapped() {
+    // Kept to a few kilobytes, the history forgets its oldest rows as new
+    // ones come, and its bytes go round the buffer that holds them: a row
+    // there may be in two parts, its end at the buffer's start. Every
+    // seventh line is wider than the screen, so that a new width lays the
+    // history out anew; the rest are rows of their own at either width.
+    // Laid out anew, it may cost a few bytes more, and forget its oldest
+    // rows to keep within its bytes; no other line changes.
+    let mut s = Screen::new(20, 3);
+    s.set_history_bytes(3000);
+    for i in 0..600 {
+        let x = if i % 7 == 0 { 25 } else { i % 11 };
+        s.feed(format!("line {i} {}\r\n", "x".repeat(x)).as_bytes());
+        if i % 40 == 39 {
+            let before = s.all_text();
+            s.resize(if i % 80 == 39 { 30 } else { 20 }, 3);
+            let after = s.all_text();
+            assert!(before.ends_with(&after) && before.len() - after.len() < 64, "after line {i}: {after:?}\nis not the end of {before:?}");
+        }
+    }
+}
+
+#[test]
+fn each_change_of_the_title_is_counted() {
+    let mut s = Screen::new(20, 4);
+    assert_eq!(s.title_version(), 0);
+    s.feed(b"plain output\r\n");
+    assert_eq!(s.title_version(), 0);
+    s.feed(b"\x1b]0;first\x07");
+    let v1 = s.title_version();
+    assert!(v1 > 0);
+    assert_eq!(s.title(), "first");
+    s.feed(b"\x1b[22;2t\x1b]2;second\x1b\\");
+    let v2 = s.title_version();
+    assert!(v2 > v1);
+    assert_eq!(s.title(), "second");
+    s.feed(b"\x1b[23;2t");
+    assert!(s.title_version() > v2);
+    assert_eq!(s.title(), "first");
+}
+
+#[test]
+fn lines_printed_many_at_a_time_on_a_tall_screen_and_around_every_edge_of_printable_match_one_at_a_time() {
+    // A screen of more than 64 rows keeps the lines that stay on it on the
+    // heap rather than the stack.
+    let mut stream = Vec::new();
+    for i in 0..200 {
+        stream.extend_from_slice(format!("tall line {i:04}   \r\n").as_bytes());
+    }
+    for keep in [0usize, 50, 10_000] {
+        let mut bulk = Screen::new(40, 80);
+        let mut byte = Screen::new(40, 80);
+        bulk.set_history_lines(keep);
+        byte.set_history_lines(keep);
+        bulk.feed(&stream);
+        for &b in &stream {
+            byte.feed(&[b]);
+        }
+        assert_eq!(bulk.snapshot(), byte.snapshot(), "tall screen keep={keep}");
+        assert_eq!(bulk.history_total(), byte.history_total(), "tall screen total keep={keep}");
+    }
+
+    // The bytes either side of printable ASCII's edges, at every place in
+    // the eight bytes read at once and the next eight.
+    let mut mixed = b"a\r\nb\r\nc\r\n".to_vec();
+    for pos in 0..16 {
+        for &edge in &[0x00u8, 0x1f, 0x20, 0x7e, 0x7f, 0x80, 0xff] {
+            mixed.extend(std::iter::repeat_n(b'x', pos));
+            mixed.push(edge);
+            mixed.extend_from_slice(b"tail\r\n");
+        }
+    }
+    let mut bulk = Screen::new(30, 4);
+    let mut byte = Screen::new(30, 4);
+    bulk.feed(&mixed);
+    for &b in &mixed {
+        byte.feed(&[b]);
+    }
+    assert_eq!(bulk.snapshot(), byte.snapshot());
+}
+
 /// How fast a screen takes output that scrolls into its history, as `cat`
 /// of a large file writes it: lines of 80 columns on a screen as wide and
 /// on one of 99 by 41, as a window of 1100 by 700 points is, in pieces of

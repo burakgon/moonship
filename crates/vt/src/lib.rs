@@ -31,15 +31,25 @@ const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7e;
 /// byte.
 const PRINTABLE_TEXT: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 
-/// How many bytes at the start of `bytes` are printable ASCII: sixteen at a
-/// time while all are, as most of a program's output is.
+/// How many bytes at the start of `bytes` are printable ASCII: eight at a
+/// time, finding the first byte outside `0x20..=0x7e` in the word that
+/// stops it rather than scanning the rest byte by byte.
 fn printable_run(bytes: &[u8]) -> usize {
+    const LOW: u64 = 0x2020_2020_2020_2020;
+    const ONE: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
     let mut run = 0;
-    for chunk in bytes.as_chunks::<16>().0 {
-        if chunk.iter().fold(0, |outside, &byte| outside | u8::from(byte.wrapping_sub(b' ') > b'~' - b' ')) != 0 {
-            break;
+    for &chunk in bytes.as_chunks::<8>().0 {
+        let word = u64::from_le_bytes(chunk);
+        // A byte below 0x20, or 0xff, sets its bit 7 once 0x20 is taken
+        // from it; one from 0x7f to 0xfe once 1 is added to it. Printable
+        // bytes neither borrow nor carry, so the lowest bit set is in the
+        // first byte that is not.
+        let outside = (word.wrapping_sub(LOW) | word.wrapping_add(ONE)) & HIGH;
+        if outside != 0 {
+            return run + (outside.trailing_zeros() >> 3) as usize;
         }
-        run += 16;
+        run += 8;
     }
     run + bytes[run..].iter().position(|byte| !PRINTABLE.contains(byte)).unwrap_or(bytes.len() - run)
 }
@@ -197,6 +207,7 @@ impl Screen {
                 charsets: Charsets::default(),
                 colors: None,
                 title: String::new(),
+                title_version: 0,
                 titles: Vec::new(),
                 records: Vec::new(),
                 records_version: 0,
@@ -382,6 +393,11 @@ impl Screen {
     /// What the program calls its terminal; empty until it says.
     pub fn title(&self) -> &str {
         &self.grid.title
+    }
+
+    /// A number that changes whenever the title does.
+    pub fn title_version(&self) -> u64 {
+        self.grid.title_version
     }
 
     /// Tells the screen the colors a window draws it with, which programs
@@ -1151,8 +1167,12 @@ impl History {
             self.rows.reserve_exact(1.max(self.rows.len() / 8));
         }
         let end = self.end().wrapping_add(len as u32);
-        self.bytes.extend(a);
-        self.bytes.extend(b);
+        if !a.is_empty() {
+            self.bytes.extend(a);
+        }
+        if !b.is_empty() {
+            self.bytes.extend(b);
+        }
         self.rows.push_back(Kept { end, cols, wrapped });
         self.ends += usize::from(!wrapped);
     }
@@ -1434,6 +1454,8 @@ struct Grid {
     title: String,
     /// The titles programs saved to put back as they leave, oldest first.
     titles: Vec<String>,
+    /// Counts the changes to `title`.
+    title_version: u64,
     /// The program's status reports, the least recently updated first.
     records: Vec<Record>,
     /// Counts the changes to `records`.
@@ -2699,26 +2721,63 @@ impl Grid {
         if !plain || self.pen != Style::DEFAULT || self.charsets.graphics() || self.underneath.is_some() {
             return None;
         }
-        let (count, taken) = plain_lines(bytes, cols).fold((0, 0), |(count, taken), line| (count + 1, taken + line.len() + 2));
-        if count == 0 || self.cells[rows - 1].iter().any(|cell| *cell != Cell::BLANK) {
+        if self.cells[rows - 1].iter().any(|cell| *cell != Cell::BLANK) {
             return None;
         }
-        // The rows that leave are the first `count` of the screen's rows
-        // above the cursor's and the lines after them: the screen's own,
-        // then lines that never show.
-        let shown = count.min(rows - 1);
-        for row in 0..shown {
-            let cells = std::mem::take(&mut self.cells[row]);
-            self.enter_history(&cells);
-            self.cells[row] = cells;
+        // One pass over the plain lines, keeping a ring of the last `keep`
+        // lines that will stay on the screen: each earlier line leaves for
+        // the history as soon as `keep` lines follow it.
+        let keep = rows - 1;
+        let mut stack = [&b""[..]; 64];
+        let mut heap = Vec::new();
+        let ring: &mut [&[u8]] = if keep <= stack.len() {
+            &mut stack[..keep]
+        } else {
+            heap.resize(keep, &b""[..]);
+            &mut heap
+        };
+        let keeping = self.history_lines > 0;
+        let (mut count, mut taken, mut slot) = (0usize, 0usize, 0usize);
+        for line in plain_lines(bytes, cols) {
+            taken += line.len() + 2;
+            if keep == 0 {
+                if keeping {
+                    self.enter_history_text(line);
+                }
+            } else if count < keep {
+                if keeping {
+                    let cells = std::mem::take(&mut self.cells[count]);
+                    self.enter_history(&cells);
+                    self.cells[count] = cells;
+                }
+                ring[count] = line;
+            } else {
+                if keeping {
+                    self.enter_history_text(ring[slot]);
+                }
+                ring[slot] = line;
+                slot += 1;
+                if slot == keep {
+                    slot = 0;
+                }
+            }
+            count += 1;
         }
-        let mut lines = plain_lines(bytes, cols);
-        for line in lines.by_ref().take(count - shown) {
-            self.enter_history_text(line);
+        if count == 0 {
+            return None;
+        }
+        if !keeping {
+            self.history_total += count as u64;
         }
         // The rest stay above the cursor's row, which is left blank.
+        let shown = count.min(keep);
         self.cells.rotate_left(shown);
-        for (row, line) in self.cells[rows - 1 - shown..].iter_mut().zip(lines.map(Some).chain([None])) {
+        let tail = if count <= keep {
+            ring[..count].iter().chain([].iter())
+        } else {
+            ring[slot..keep].iter().chain(ring[..slot].iter())
+        };
+        for (row, line) in self.cells[rows - 1 - shown..].iter_mut().zip(tail.copied().map(Some).chain([None])) {
             row.clear();
             row.extend(line.unwrap_or_default().iter().map(|&byte| Cell::ascii(byte, Style::DEFAULT)));
             row.resize(cols, Cell::BLANK);
@@ -2989,6 +3048,7 @@ impl Actions for Grid {
                 }
                 self.title.push(c);
             }
+            self.title_version += 1;
         }
     }
 
@@ -3153,6 +3213,7 @@ impl Actions for Grid {
                     (23, _) if matches!(seq.get(1), 0 | 2) => {
                         if let Some(title) = self.titles.pop() {
                             self.title = title;
+                            self.title_version += 1;
                         }
                     }
                     _ => {}

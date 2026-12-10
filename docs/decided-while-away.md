@@ -113,6 +113,23 @@ say the word and it changes.
     second opinion, Gemini's, asked as the work
     went; its ring for that output, with a timer giving its memory back,
     went no faster (325 MB/s to 326) and was left out.
+- **The engine finds where printable ASCII stops eight bytes at a time,
+  and lays a flood of lines out in one pass.** A byte below 0x20, or 0xff,
+  sets its high bit once 0x20 is taken from it, and one from 0x7f to 0xfe
+  once 1 is added to it: one subtraction, one addition and a mask find
+  the first byte of eight that is not printable. A flood's lines were
+  gone over twice, once to count them; now once, the last screenful kept
+  in a ring, and a screen with no history, as the App's are, makes
+  nothing of the lines that only pass through it. The engine alone, 99 by
+  41: with a history, 3,200 to 3,500 MB/s, now 5,700 to 6,100; without
+  one, 6,000 to 6,400, now 13,800 to 14,200. Gemini's work, proven by
+  tests that feed the same output whole and a byte at a time (on a screen
+  of more than 64 rows; with each byte either side of printable ASCII's
+  edges at every place in a word), by the randomized ones, and against
+  11 deliberately broken builds, all caught. One got through at first, a
+  row of the history in two parts dropped as it is laid out anew, which
+  no test had reached: a history's bytes go round their buffer, and one
+  now does where a new width lays it out anew.
 - **The history keeps at most 10,000 lines, in at most 8 MiB.** A line
   is a row and the rows autowrap continued it on, so that a narrower
   screen, which makes more rows of the same lines, forgets none while its
@@ -1613,10 +1630,13 @@ at `50930a4`; the protocol is
   pixels, 4 bytes each: AppKit keeps them, and gives none back when the
   window is resized, nor when the limit of surfaces to draw in is lowered
   after they were made (that took more). The window is made with a limit
-  of two (see The App), which on screen keeps a third from a flood of
-  output; but in this window, never shown, three were measured with 20
-  Terminals and in one run of four with 1, with the limit and without it.
-  That third is not one to draw in, then; what it is was not found yet.
+  of two (see The App): on screen, launched eight times with 1 Terminal,
+  it rested at 55.2 to 55.6 MB each time, where without the limit two
+  launches of eight made a third surface and rested at 68.2. In this
+  window, never shown, three were measured with 20 Terminals and in one
+  run of four with 1, with the limit and without it: logged, the layer of
+  a window never shown handed out three surfaces to draw in though its
+  limit was two. Why, was not found.
 
 ## Waiting for you
 
