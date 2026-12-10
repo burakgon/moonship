@@ -99,7 +99,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 - **Clear Scrollback** (2026-12-10): ⌘K forgets the history and blanks the
   rows above the cursor, as Ghostty; a shell at its prompt draws it anew.
 - **A Mac's keys for moving in a line** (2026-12-10): ⌘← ⌘→ ⌘⌫ ⌥← ⌥→, as
-  Terminal.app and Ghostty send them.
+  Terminal.app and Ghostty send them; ⌘⌦ and ⌥⌦ (2026-12-11), the rest of
+  the line and the word ahead.
 - **The text's size** (2026-12-10): ⌘+, ⌘- and ⌘0 from a View menu, in
   every Pane at once, never written to the settings; the history scrolled
   from it a page at a time or to either end.

@@ -23,18 +23,22 @@ struct Pressed {
 /// by default whatever the program asked for: ⌘← and ⌘→ go to the
 /// line's start and end (Control-A, Control-E), ⌘⌫ erases it (Control-U),
 /// ⌥← and ⌥→ go a word back and on (Escape and B, Escape and F), as shells
-/// and readline take them.
+/// and readline take them. ⌘⌦ erases the rest of the line (Control-K) and
+/// ⌥⌦ the word ahead (Escape and D), as text on a Mac does.
 fn in_line(event: &appkit::Key) -> Option<&'static [u8]> {
     const LEFT: u16 = 0x7b;
     const RIGHT: u16 = 0x7c;
     const DELETE: u16 = 0x33;
+    const FORWARD_DELETE: u16 = 0x75;
     let held = event.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
     match (held, event.code) {
         (modifiers::COMMAND, LEFT) => Some(b"\x01"),
         (modifiers::COMMAND, RIGHT) => Some(b"\x05"),
         (modifiers::COMMAND, DELETE) => Some(b"\x15"),
+        (modifiers::COMMAND, FORWARD_DELETE) => Some(b"\x0b"),
         (modifiers::OPTION, LEFT) => Some(b"\x1bb"),
         (modifiers::OPTION, RIGHT) => Some(b"\x1bf"),
+        (modifiers::OPTION, FORWARD_DELETE) => Some(b"\x1bd"),
         _ => None,
     }
 }

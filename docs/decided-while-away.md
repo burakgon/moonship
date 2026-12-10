@@ -858,7 +858,11 @@ say the word and it changes.
   Command or Alt, which neither zsh nor bash takes; ⌥← on a layout where
   Option types was `CSI 1;3D`, now Escape and B on every layout. With
   Shift or another modifier, they are the arrows as before. Proven by a test of the App,
-  against 6 deliberately broken builds.
+  against 6 deliberately broken builds. Since 2026-12-11, asked for in
+  issue #4, ⌘⌦ erases the rest of the line (Control-K) and ⌥⌦ the word
+  ahead (Escape and D), as text on a Mac does: they were xterm's Delete
+  with Super or Alt, which no shell takes. ⌥⌫ already erased the word
+  behind (Escape and Delete) on every layout, the Turkish one too.
 - **xterm's modifyOtherKeys is kept as vim asks** (`CSI > 4 ; 2 m`, and
   `CSI ? 4 m` answered): at 2, with no kitty flag set, a key with Control,
   Alt or Shift that types no text is written `CSI 27 ; modifiers ; key ~`,
@@ -1886,7 +1890,7 @@ To decide:
   its tab) should count as an Inferred Status, as ADR-0004 foresees for a
   program that reports none: now it asks for nothing. Build tools send
   it too, and output alone never makes a program an Agent.
-- Whether the keys for moving in a line (⌘← ⌘→ ⌘⌫ ⌥← ⌥→) need a way
+- Whether the keys for moving in a line (⌘← ⌘→ ⌘⌫ ⌘⌦ ⌥← ⌥→ ⌥⌦) need a way
   off: they go as a Mac's own whatever a program asked for, so Neovim
   under the kitty keyboard protocol never hears ⌘← or ⌥← as such;
   Ghostty lets its users unbind them.

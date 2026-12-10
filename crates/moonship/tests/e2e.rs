@@ -2143,9 +2143,15 @@ fn keys_typed_in_the_app_reach_the_program_as_xterm_sends_them() {
     assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
     key(&mut app, "down", 0x0c, OPTION, ["@", "q", "Q"]);
     key(&mut app, "down", 0x7b, OPTION, LEFT);
+    // So are Option and Delete, the word behind deleted, Option and Forward
+    // Delete, the word ahead, and Command and Forward Delete, the rest of
+    // the line.
+    key(&mut app, "down", 0x33, OPTION, ["\x7f"; 3]);
+    key(&mut app, "down", 0x75, OPTION, ["\u{f728}"; 3]);
+    key(&mut app, "down", 0x75, COMMAND, ["\u{f728}"; 3]);
     // Command keys are the App's.
     key(&mut app, "down", 0x0b, COMMAND, ["b", "b", "B"]);
-    wait_until_sent(&ms, &id, "a^C^[[A^[^C^[b^[f^[c^['@^[b");
+    wait_until_sent(&ms, &id, "a^C^[[A^[^C^[b^[f^[c^['@^[b^[^?^[d^K");
     // While an input method composes, Option is its own on any layout:
     // here the layout's, which types ∫ with B. Its middle byte, 0x88, is
     // M-^H to `cat -v` in every locale.
@@ -2153,7 +2159,7 @@ fn keys_typed_in_the_app_reach_the_program_as_xterm_sends_them() {
     assert_eq!(app.ask("mark 1 k"), "ok");
     key(&mut app, "down", 0x0b, OPTION, ["∫", "b", "B"]);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !sent(&ms, &id).ends_with("@^[b\u{fffd}M-^H\u{fffd}") && !sent(&ms, &id).ends_with("@^[bM-bM-^HM-+") {
+    while !sent(&ms, &id).ends_with("^[d^K\u{fffd}M-^H\u{fffd}") && !sent(&ms, &id).ends_with("^[d^KM-bM-^HM-+") {
         assert!(Instant::now() < deadline, "sent {:?}", sent(&ms, &id));
         std::thread::sleep(Duration::from_millis(10));
     }
