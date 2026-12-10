@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod inflate;
 mod reflow;
 mod input;
 mod paint;
@@ -11,6 +12,7 @@ mod unicode;
 mod unicode_data;
 
 pub use cell::{Attrs, Cell, Color, Link, Style, Underline};
+pub use inflate::inflate;
 pub use input::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
 pub use paint::Painter;
 pub use parser::STRING_MAX;
