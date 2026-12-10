@@ -43,11 +43,13 @@ const VIEWER_BEHIND: usize = 1 << 20;
 const SCREEN_PIECE: usize = 1 << 20;
 
 /// How much output a Terminal receives between checkpoints, at least: a
-/// Core that dies replays about this much per Terminal. A larger screen
-/// waits for as much output as its last checkpoint took, so that writing
-/// checkpoints costs no more than reading the output did; but never for
-/// half of what the Keeper keeps, which stops reading at that.
+/// Core that dies replays about this much per Terminal. A larger screen, or
+/// a long history, waits for `CHECKPOINT_SHARE` times as much output as its
+/// last checkpoint took, so that writing checkpoints costs at most a
+/// quarter of what reading the output did; but never for half of what the
+/// Keeper keeps, which stops reading at that.
 const CHECKPOINT_EVERY: u64 = 1 << 20;
+const CHECKPOINT_SHARE: u64 = 4;
 const CHECKPOINT_AT_MOST: u64 = link::SINCE_LIMIT as u64 / 2;
 
 /// The variable through which a Core finds the state its previous version
@@ -1076,7 +1078,7 @@ impl Core {
         // taken now would let the rest of it go, and the text after it
         // would come back where the image was.
         let owed = t.received - t.checkpointed;
-        let due = owed >= CHECKPOINT_EVERY.max(t.last_checkpoint).min(CHECKPOINT_AT_MOST) && (!t.screen.image_loading() || owed >= CHECKPOINT_AT_MOST);
+        let due = owed >= CHECKPOINT_EVERY.max(t.last_checkpoint * CHECKPOINT_SHARE).min(CHECKPOINT_AT_MOST) && (!t.screen.image_loading() || owed >= CHECKPOINT_AT_MOST);
         let checkpoint = due.then(|| {
             t.checkpointed = t.received;
             let screen = checkpoint(&t.screen);

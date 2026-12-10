@@ -218,7 +218,7 @@ fn a_snapshot_taken_between_any_two_bytes_continues_exactly_like_the_original() 
 fn sgr_sets_the_style_of_the_text_that_follows() {
     use vt::{Attrs, Color, Style};
     let s = screen(10, 1, b"a\x1b[1;31mb\x1b[0mc");
-    let bold_red = Style { fg: Color::Indexed(1), attrs: Attrs::BOLD, ..Style::default() };
+    let bold_red = Style { fg: Color::indexed(1), attrs: Attrs::BOLD, ..Style::default() };
     let styles: Vec<Style> = s.line(0)[..3].iter().map(|cell| cell.style).collect();
     assert_eq!(styles, [Style::default(), bold_red, Style::default()]);
 }
@@ -254,25 +254,25 @@ fn sgr_understands_every_attribute_color_form_and_reset() {
         ("53;55", d),
         ("1;0", d),
         ("1m\x1b[", d),
-        ("32;45", Style { fg: Color::Indexed(2), bg: Color::Indexed(5), ..d }),
-        ("92;105", Style { fg: Color::Indexed(10), bg: Color::Indexed(13), ..d }),
-        ("38;5;208", fg(Color::Indexed(208))),
-        ("48;5;17", bg(Color::Indexed(17))),
-        ("38;2;1;2;3", fg(Color::Rgb(1, 2, 3))),
-        ("48;2;4;5;6", bg(Color::Rgb(4, 5, 6))),
-        ("38:5:208", fg(Color::Indexed(208))),
-        ("38:2::1:2:3", fg(Color::Rgb(1, 2, 3))),
-        ("38:2:0:1:2:3", fg(Color::Rgb(1, 2, 3))),
-        ("38:2:1:2:3", fg(Color::Rgb(1, 2, 3))),
-        ("58:2::9:8:7", Style { underline_color: Color::Rgb(9, 8, 7), ..d }),
-        ("58;5;3", Style { underline_color: Color::Indexed(3), ..d }),
+        ("32;45", Style { fg: Color::indexed(2), bg: Color::indexed(5), ..d }),
+        ("92;105", Style { fg: Color::indexed(10), bg: Color::indexed(13), ..d }),
+        ("38;5;208", fg(Color::indexed(208))),
+        ("48;5;17", bg(Color::indexed(17))),
+        ("38;2;1;2;3", fg(Color::rgb(1, 2, 3))),
+        ("48;2;4;5;6", bg(Color::rgb(4, 5, 6))),
+        ("38:5:208", fg(Color::indexed(208))),
+        ("38:2::1:2:3", fg(Color::rgb(1, 2, 3))),
+        ("38:2:0:1:2:3", fg(Color::rgb(1, 2, 3))),
+        ("38:2:1:2:3", fg(Color::rgb(1, 2, 3))),
+        ("58:2::9:8:7", Style { underline_color: Color::rgb(9, 8, 7), ..d }),
+        ("58;5;3", Style { underline_color: Color::indexed(3), ..d }),
         ("58;5;3;59", d),
         ("31;39", d),
         ("41;49", d),
         // What follows a color is read as usual.
-        ("38;5;1;1", Style { fg: Color::Indexed(1), attrs: Attrs::BOLD, ..d }),
-        ("38:5:1;1", Style { fg: Color::Indexed(1), attrs: Attrs::BOLD, ..d }),
-        ("38;2;1;2;3;4", Style { fg: Color::Rgb(1, 2, 3), underline: Underline::Single, ..d }),
+        ("38;5;1;1", Style { fg: Color::indexed(1), attrs: Attrs::BOLD, ..d }),
+        ("38:5:1;1", Style { fg: Color::indexed(1), attrs: Attrs::BOLD, ..d }),
+        ("38;2;1;2;3;4", Style { fg: Color::rgb(1, 2, 3), underline: Underline::Single, ..d }),
     ];
     for (params, expected) in cases {
         let s = screen(4, 1, format!("\x1b[{params}mx").as_bytes());
@@ -340,7 +340,7 @@ fn erasing_blanks_cells_in_the_current_background_and_keeps_the_cursor() {
     }
     let s = screen(5, 3, format!("{full}\x1b[1;41m\x1b[K").as_bytes());
     assert_eq!(s.cursor(), Cursor { row: 1, col: 2 });
-    let background = Cell::new(' ', Style { bg: Color::Indexed(1), ..Style::default() });
+    let background = Cell::new(' ', Style { bg: Color::indexed(1), ..Style::default() });
     assert_eq!(s.line(1)[2..], [background; 3], "only the background is kept");
 
     let s = screen(5, 2, b"1\r\n2\r\n3\x1b[3J");
@@ -352,7 +352,7 @@ fn a_line_feed_that_scrolls_brings_in_a_row_of_the_current_background() {
     use vt::{Cell, Color, Style};
     // Background color erase, which xterm-256color's terminfo promises.
     let s = screen(3, 2, b"a\r\nb\x1b[44m\r\n\x1b[0mc");
-    let blue = Cell::new(' ', Style { bg: Color::Indexed(4), ..Style::default() });
+    let blue = Cell::new(' ', Style { bg: Color::indexed(4), ..Style::default() });
     assert_eq!(s.line(1), [Cell::new('c', Style::default()), blue, blue]);
 }
 
@@ -418,7 +418,7 @@ fn origin_mode_counts_from_the_scroll_region_and_the_margins_stop_the_cursor() {
 #[test]
 fn a_saved_cursor_keeps_its_position_pen_origin_mode_and_pending_wrap() {
     use vt::{Color, Style};
-    let red = Style { fg: Color::Indexed(1), ..Style::default() };
+    let red = Style { fg: Color::indexed(1), ..Style::default() };
     // ESC 7 and ESC 8 (DECSC, DECRC), and xterm's CSI s and CSI u.
     for (save, restore) in [("\x1b7", "\x1b8"), ("\x1b[s", "\x1b[u")] {
         let s = screen(5, 3, format!("\x1b[2;3H\x1b[31m{save}\x1b[3;5H\x1b[0m{restore}x").as_bytes());
@@ -489,7 +489,7 @@ fn characters_are_inserted_deleted_and_repeated_within_the_row() {
         assert_eq!(screen(10, 1, bytes).rows(), [row], "{:?}", String::from_utf8_lossy(bytes));
     }
     // What is inserted or pulled in is blank in the pen's background.
-    let blue = Cell::new(' ', Style { bg: Color::Indexed(4), ..Style::default() });
+    let blue = Cell::new(' ', Style { bg: Color::indexed(4), ..Style::default() });
     let s = screen(5, 1, b"abcde\x1b[44m\x1b[2G\x1b[@\x1b[4G\x1b[P");
     assert_eq!(s.line(0)[1], blue);
     assert_eq!(s.line(0)[4], blue);
@@ -1304,9 +1304,9 @@ fn sgr_reads_up_to_32_parameters() {
     use vt::{Attrs, Color, Style, Underline};
     let s = screen(10, 1, b"\x1b[1;2;3;5;7;8;9;53;4:3;38;2;1;2;3;48;2;4;5;6;58:2::7:8:9ma");
     let everything = Style {
-        fg: Color::Rgb(1, 2, 3),
-        bg: Color::Rgb(4, 5, 6),
-        underline_color: Color::Rgb(7, 8, 9),
+        fg: Color::rgb(1, 2, 3),
+        bg: Color::rgb(4, 5, 6),
+        underline_color: Color::rgb(7, 8, 9),
         underline: Underline::Curly,
         attrs: Attrs::BOLD | Attrs::DIM | Attrs::ITALIC | Attrs::BLINK | Attrs::INVERSE | Attrs::HIDDEN | Attrs::STRIKE | Attrs::OVERLINE,
         ..Style::DEFAULT
@@ -2600,4 +2600,27 @@ fn all_the_text_is_the_history_and_the_main_screen_a_line_a_line() {
     s.feed(b"\x1b[?1049hfull");
     assert_eq!(s.all_text(), "a\n\nb");
     assert_eq!(Screen::new(4, 2).all_text(), "");
+}
+
+/// How fast a screen takes output that scrolls into its history, as `cat`
+/// of a large file writes it: lines of 80 columns on a screen as wide and
+/// on one of 99 by 41, as a window of 1100 by 700 points is, in pieces of
+/// 256 KiB, as the Core is given them.
+#[test]
+#[ignore = "a measurement: cargo test --release -p vt --test screen measure_output -- --ignored --nocapture"]
+fn measure_output_scrolling_into_the_history() {
+    let line = "The quick brown fox jumps over the lazy dog, 0123456789 ABCDEFGHIJKLMNOPQRSTUV\r\n";
+    let output = line.repeat(1_250_000);
+    for (cols, rows, keep) in [(99, 41, true), (99, 41, false), (80, 24, true), (99, 41, true), (99, 41, false), (80, 24, true)] {
+        let mut s = Screen::new(cols, rows);
+        if !keep {
+            s.set_history_lines(0);
+        }
+        let started = std::time::Instant::now();
+        for piece in output.as_bytes().chunks(256 << 10) {
+            s.feed(piece);
+        }
+        let took = started.elapsed().as_secs_f64();
+        println!("scrolling output, {cols}x{rows}, history {}: {:.0} MB/s ({:.0} ms for {} MB), {} rows kept", if keep { "kept" } else { "none" }, output.len() as f64 / 1e6 / took, took * 1e3, output.len() / 1_000_000, s.history_len());
+    }
 }

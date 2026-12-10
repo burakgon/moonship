@@ -12,7 +12,7 @@ mod status;
 mod unicode;
 mod unicode_data;
 
-pub use cell::{Attrs, Cell, Color, Link, Style, Underline};
+pub use cell::{Attrs, Cell, Color, ColorKind, Link, Style, Underline};
 pub use graphics::{IMAGE_BYTES, IMAGES_MAX, Image, ImageFormat, PLACES_MAX, Placed};
 pub use inflate::inflate;
 pub use input::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
@@ -894,7 +894,7 @@ impl Screen {
             if i > 0 {
                 // A row scrolled in takes the pen's background: the rebuilt
                 // screen must scroll in plain rows, as the original did.
-                if style.bg != Color::Default {
+                if style.bg != Color::DEFAULT {
                     write_pen(out, &g.links, &mut style, Style::DEFAULT);
                 }
                 // A row the one before goes on in is reached by wrapping, its
@@ -1328,19 +1328,19 @@ pub(crate) fn write_sgr(out: &mut Vec<u8>, style: &Style) {
         Underline::Dashed => Some("4:5"),
     };
     groups.extend(underline.map(Into::into));
-    let color = |color: Color, base: u8, bright: u8, extended: u8| match color {
-        Color::Default => None,
-        Color::Indexed(n @ 0..8) => Some(format!("{}", base + n)),
-        Color::Indexed(n @ 8..16) => Some(format!("{}", bright + n - 8)),
-        Color::Indexed(n) => Some(format!("{extended};5;{n}")),
-        Color::Rgb(r, g, b) => Some(format!("{extended};2;{r};{g};{b}")),
+    let color = |color: Color, base: u8, bright: u8, extended: u8| match color.kind() {
+        ColorKind::Default => None,
+        ColorKind::Indexed(n @ 0..8) => Some(format!("{}", base + n)),
+        ColorKind::Indexed(n @ 8..16) => Some(format!("{}", bright + n - 8)),
+        ColorKind::Indexed(n) => Some(format!("{extended};5;{n}")),
+        ColorKind::Rgb(r, g, b) => Some(format!("{extended};2;{r};{g};{b}")),
     };
     groups.extend(color(style.fg, 30, 90, 38));
     groups.extend(color(style.bg, 40, 100, 48));
-    groups.extend(match style.underline_color {
-        Color::Default => None,
-        Color::Indexed(n) => Some(format!("58:5:{n}")),
-        Color::Rgb(r, g, b) => Some(format!("58:2::{r}:{g}:{b}")),
+    groups.extend(match style.underline_color.kind() {
+        ColorKind::Default => None,
+        ColorKind::Indexed(n) => Some(format!("58:5:{n}")),
+        ColorKind::Rgb(r, g, b) => Some(format!("58:2::{r}:{g}:{b}")),
     });
     let mut params = 0;
     for group in groups {
@@ -2068,9 +2068,25 @@ impl Grid {
     /// cluster before it is set apart by an escape sequence that does
     /// nothing.
     fn write_row(&self, out: &mut Vec<u8>, row: &[Cell], style: &mut Style) -> usize {
-        let end = row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1);
-        let mut before: Option<&str> = None;
-        for cell in &row[..end] {
+        // Printable ASCII in the pen set already, from the row's start, as
+        // most rows a program prints are whole: their bytes alone, which
+        // join nothing, in one go.
+        let pen = *style;
+        let plain = row.iter().position(|cell| cell.ascii_in(&pen).is_none()).unwrap_or(row.len());
+        // The row ends after its last cell that is not blank: a blank is a
+        // space in the default pen, so in a row all plain in it, its last
+        // byte that is not a space.
+        let end = match plain == row.len() && pen == Style::DEFAULT {
+            true => row.iter().rposition(|cell| cell.ascii_byte() != b' ').map_or(0, |last| last + 1),
+            false => row.iter().rposition(|cell| *cell != Cell::BLANK).map_or(0, |last| last + 1),
+        };
+        let plain = plain.min(end);
+        out.extend(row[..plain].iter().map(Cell::ascii_byte));
+        let mut before: Option<&str> = plain.checked_sub(1).and_then(|last| row[last].as_ascii()).map(|byte| {
+            let at = usize::from(byte - b' ');
+            &PRINTABLE_TEXT[at..at + 1]
+        });
+        for cell in &row[plain..end] {
             // Printable ASCII in the pen set already, after ASCII or nothing:
             // the byte alone, which joins nothing.
             if let Some(byte) = cell.as_ascii()
@@ -3258,15 +3274,15 @@ impl Grid {
                 27 => pen.attrs.set(Attrs::INVERSE, false),
                 28 => pen.attrs.set(Attrs::HIDDEN, false),
                 29 => pen.attrs.set(Attrs::STRIKE, false),
-                p @ 30..=37 => pen.fg = Color::Indexed((p - 30) as u8),
-                39 => pen.fg = Color::Default,
-                p @ 40..=47 => pen.bg = Color::Indexed((p - 40) as u8),
-                49 => pen.bg = Color::Default,
+                p @ 30..=37 => pen.fg = Color::indexed((p - 30) as u8),
+                39 => pen.fg = Color::DEFAULT,
+                p @ 40..=47 => pen.bg = Color::indexed((p - 40) as u8),
+                49 => pen.bg = Color::DEFAULT,
                 53 => pen.attrs.set(Attrs::OVERLINE, true),
                 55 => pen.attrs.set(Attrs::OVERLINE, false),
-                59 => pen.underline_color = Color::Default,
-                p @ 90..=97 => pen.fg = Color::Indexed((p - 90 + 8) as u8),
-                p @ 100..=107 => pen.bg = Color::Indexed((p - 100 + 8) as u8),
+                59 => pen.underline_color = Color::DEFAULT,
+                p @ 90..=97 => pen.fg = Color::indexed((p - 90 + 8) as u8),
+                p @ 100..=107 => pen.bg = Color::indexed((p - 100 + 8) as u8),
                 which @ (38 | 48 | 58) => {
                     let color = if subs > 0 {
                         extended_color(seq, i + 1, next, true)
@@ -3296,10 +3312,10 @@ impl Grid {
 fn extended_color(seq: &Csi, from: usize, to: usize, colons: bool) -> Option<Color> {
     let value = |i: usize| u8::try_from(seq.get(i)).ok();
     match (seq.get(from), to - from) {
-        (5, 2..) => value(from + 1).map(Color::Indexed),
+        (5, 2..) => value(from + 1).map(Color::indexed),
         (2, count @ 4..) => {
             let first = if colons && count >= 5 { from + 2 } else { from + 1 };
-            Some(Color::Rgb(value(first)?, value(first + 1)?, value(first + 2)?))
+            Some(Color::rgb(value(first)?, value(first + 1)?, value(first + 2)?))
         }
         _ => None,
     }

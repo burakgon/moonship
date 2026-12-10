@@ -1,7 +1,7 @@
 //! The App's themes: light, dark and OLED (pure black), in the Quiet
 //! design's colors, which are Apple's system colors.
 
-use vt::Color;
+use vt::{Color, ColorKind};
 
 /// An opaque color: red, green, blue.
 pub type Rgb = [u8; 3];
@@ -174,20 +174,20 @@ impl Theme {
     }
 
     /// What a color looks like in this theme; `default` stands for
-    /// `Color::Default`.
+    /// `Color::DEFAULT`.
     pub fn color(&self, color: Color, default: Rgb) -> Rgb {
-        match color {
-            Color::Default => default,
-            Color::Rgb(r, g, b) => [r, g, b],
-            Color::Indexed(i @ 0..16) => self.palette[usize::from(i)],
+        match color.kind() {
+            ColorKind::Default => default,
+            ColorKind::Rgb(r, g, b) => [r, g, b],
+            ColorKind::Indexed(i @ 0..16) => self.palette[usize::from(i)],
             // The 6x6x6 cube, as xterm defines it.
-            Color::Indexed(i @ 16..232) => {
+            ColorKind::Indexed(i @ 16..232) => {
                 let level = |n: u8| if n == 0 { 0 } else { 55 + 40 * n };
                 let i = i - 16;
                 [level(i / 36), level(i / 6 % 6), level(i % 6)]
             }
             // The 24 grays.
-            Color::Indexed(i) => {
+            ColorKind::Indexed(i) => {
                 let gray = 8 + 10 * (i - 232);
                 [gray, gray, gray]
             }
