@@ -268,6 +268,9 @@ pub(crate) type Answer = Option<Result<(), (&'static str, String)>>;
 /// A command's error: its code and what went wrong.
 type Error = (&'static str, String);
 
+/// Which places a delete takes.
+type Which = Box<dyn Fn(&Placement) -> bool>;
+
 impl Images {
     /// Every image, in the order they came.
     pub fn images(&self) -> Vec<&Image> {
@@ -590,7 +593,7 @@ impl Images {
         let cell = (x > 0 && y > 0).then(|| (i64::from(y) - 1, x as usize - 1));
         let named = self.named(command);
         // The images the delete names, whose places all go; or the places.
-        let (images, which): (Vec<u64>, Box<dyn Fn(&Placement) -> bool>) = match command.delete.to_ascii_lowercase() {
+        let (images, which): (Vec<u64>, Which) = match command.delete.to_ascii_lowercase() {
             b'i' | b'n' | b'f' => {
                 let image = named.into_iter().collect();
                 let place = command.placement;
