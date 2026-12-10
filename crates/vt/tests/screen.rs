@@ -844,6 +844,44 @@ fn a_program_names_its_terminal_with_a_title() {
     assert_eq!(s.title(), "");
 }
 
+#[test]
+fn a_program_saves_the_title_and_puts_it_back_as_it_leaves() {
+    // As vim does: the title pushed as it starts, its own set, the one
+    // before put back as it ends.
+    let mut s = screen(10, 2, b"\x1b]2;shell\x07\x1b[22;2t\x1b]2;vim\x07");
+    assert_eq!(s.title(), "vim");
+    s.feed(b"\x1b[23;2t");
+    assert_eq!(s.title(), "shell");
+    // 0 is the icon's and the window's title, of which this keeps the
+    // window's; 1, the icon's alone, keeps nothing.
+    s.feed(b"\x1b[22;0t\x1b]2;a\x07\x1b[22;1t\x1b]2;b\x07\x1b[23;1t");
+    assert_eq!(s.title(), "b");
+    s.feed(b"\x1b[23;0t");
+    assert_eq!(s.title(), "shell");
+    // With none saved, nothing changes.
+    s.feed(b"\x1b[23;2t");
+    assert_eq!(s.title(), "shell");
+    // Ten at most, as xterm keeps: the oldest go.
+    for n in 0..12 {
+        s.feed(format!("\x1b]2;{n}\x07\x1b[22;2t").as_bytes());
+    }
+    s.feed(b"\x1b]2;last\x07");
+    for _ in 0..12 {
+        s.feed(b"\x1b[23;2t");
+    }
+    assert_eq!(s.title(), "2");
+    // A snapshot keeps them; a reset forgets them, keeping the title.
+    let mut s = screen(10, 2, b"\x1b]2;one\x07\x1b[22;2t\x1b]2;two\x07\x1b[22;2t\x1b]2;three\x07");
+    let mut copy = Screen::new(10, 2);
+    copy.feed(&s.snapshot());
+    for screen in [&mut s, &mut copy] {
+        screen.feed(b"\x1b[23;2t\x1b[23;2t");
+    }
+    assert_eq!((s.title(), copy.title()), ("one", "one"));
+    s.feed(b"\x1b]2;x\x07\x1b[22;2t\x1b]2;y\x07\x1bc\x1b[23;2t");
+    assert_eq!(s.title(), "y");
+}
+
 /// A small deterministic generator (SplitMix64), so that every run of the
 /// randomized tests sees the same inputs and a failure can be replayed.
 struct Random(u64);
@@ -882,8 +920,8 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
     fn pick<'a, T>(random: &mut Random, items: &'a [T]) -> &'a T {
         &items[random.below(items.len())]
     }
-    const NUMBERS: [u16; 29] =
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 14, 16, 18, 25, 38, 48, 58, 47, 1000, 1002, 1003, 1004, 1006, 1047, 1049, 2004, 2026, 65535];
+    const NUMBERS: [u16; 31] =
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 14, 16, 18, 22, 23, 25, 38, 48, 58, 47, 1000, 1002, 1003, 1004, 1006, 1047, 1049, 2004, 2026, 65535];
     match random.below(11) {
         0 | 1 => {
             for _ in 0..1 + random.below(6) {

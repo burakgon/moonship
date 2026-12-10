@@ -118,6 +118,12 @@ say the word and it changes.
   change only what it is answered. Proven by the randomized snapshot
   tests, which now give screens a size of cells, or none, and ask for it,
   and by a test of a Core crashed after its window had gone.
+- **A program saves the title and puts it back as it leaves** (`CSI 22 t`
+  and `CSI 23 t`), as vim does: the Sidebar shows the shell's title again
+  once vim is gone. The window's title alone, which is all a Terminal
+  has; 1, the icon's, keeps nothing. Ten are kept, as xterm keeps, the
+  oldest going; snapshots carry them; a reset forgets them and keeps the
+  title.
 - **DEC's special graphics draw lines where letters are sent**, as ncurses
   asks under `TERM=xterm-256color` (`smacs` is `ESC ( 0`): G0 and G1
   designated by `ESC (` and `ESC )`, shifted by SO and SI, saved with the

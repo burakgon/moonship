@@ -60,6 +60,9 @@ pub const CLUSTER_MAX: usize = 32;
 /// those no cell shows; it does again each time their number doubles.
 const CLUSTERS_MIN: usize = 4096;
 
+/// The most titles kept saved, as xterm keeps.
+const TITLES_MAX: usize = 10;
+
 /// What opens the APC a snapshot tells the size of cells in, as
 /// `ESC _ moonship:cell=<width>x<height> ESC \`: private to this engine,
 /// which other terminals ignore as they ignore any APC they do not know.
@@ -142,6 +145,7 @@ impl Screen {
                 underneath: None,
                 charsets: Charsets::default(),
                 title: String::new(),
+                titles: Vec::new(),
                 records: Vec::new(),
                 records_version: 0,
                 history_lines: HISTORY_LINES,
@@ -658,10 +662,18 @@ impl Screen {
         if let Some((width, height)) = g.cell_pixels {
             out.extend_from_slice(format!("\x1b_{CELL_PIXELS}{width}x{height}\x1b\\").as_bytes());
         }
-        if !g.title.is_empty() {
+        // The titles saved, each set and saved in turn; then the title.
+        let write_title = |out: &mut Vec<u8>, title: &str| {
             out.extend_from_slice(b"\x1b]2;");
-            out.extend_from_slice(g.title.as_bytes());
+            out.extend_from_slice(title.as_bytes());
             out.extend_from_slice(b"\x1b\\");
+        };
+        for title in &g.titles {
+            write_title(&mut out, title);
+            out.extend_from_slice(b"\x1b[22;2t");
+        }
+        if !g.title.is_empty() || !g.titles.is_empty() {
+            write_title(&mut out, &g.title);
         }
         for record in &g.records {
             status::write(&mut out, record);
@@ -1156,6 +1168,8 @@ struct Grid {
     charsets: Charsets,
     /// What the program calls its terminal, without control characters.
     title: String,
+    /// The titles programs saved to put back as they leave, oldest first.
+    titles: Vec<String>,
     /// The program's status reports, the least recently updated first.
     records: Vec<Record>,
     /// Counts the changes to `records`.
@@ -1678,6 +1692,7 @@ impl Grid {
         (self.row, self.col, self.pen, self.last) = (0, 0, Style::DEFAULT, None);
         (self.top, self.bottom) = (0, rows - 1);
         (self.modes, self.saved, self.charsets) = (Modes::default(), None, Charsets::default());
+        self.titles.clear();
         self.tabs = (0..cols).map(|col| col % 8 == 0).collect();
         self.keyboard.clear();
         self.images = self.images.after();
@@ -2708,6 +2723,19 @@ impl Actions for Grid {
                     (14, Some((w, h))) => self.reply(format!("\x1b[4;{};{}t", rows * usize::from(h), cols * usize::from(w)).as_bytes()),
                     (16, Some((w, h))) => self.reply(format!("\x1b[6;{h};{w}t").as_bytes()),
                     (18, _) => self.reply(format!("\x1b[8;{rows};{cols}t").as_bytes()),
+                    // The title saved and put back, the window's: 0 is the
+                    // icon's and the window's, 2 the window's alone.
+                    (22, _) if matches!(seq.get(1), 0 | 2) => {
+                        if self.titles.len() == TITLES_MAX {
+                            self.titles.remove(0);
+                        }
+                        self.titles.push(self.title.clone());
+                    }
+                    (23, _) if matches!(seq.get(1), 0 | 2) => {
+                        if let Some(title) = self.titles.pop() {
+                            self.title = title;
+                        }
+                    }
                     _ => {}
                 }
             }
