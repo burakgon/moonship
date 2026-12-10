@@ -586,7 +586,7 @@ impl Screen {
         None
     }
 
-    /// The text of each row that has scrolled off the top, oldest first.    /// The text of each row that has scrolled off the top, oldest first.
+    /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
         (0..self.grid.history.len()).map(|i| self.grid.history.text(i)).collect()
     }
