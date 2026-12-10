@@ -5,14 +5,22 @@
 #
 # Signed ad hoc, by no one's identity: macOS runs it on the Mac that made
 # it. A release for others is signed with a Developer ID and notarized.
+#
+# It is made beside the one it replaces and renamed into its place, as an
+# update is (ADR-0005): a Keeper running from the bundle that starts its
+# Core anew meanwhile finds the old binary or the new, never none but for
+# the instant between two renames, and keeps running the old until a
+# handoff.
 set -eu
 binary=$1
 app=$2/Moonship.app
+made=$2/.bundle-made.$$
+gone=$2/.bundle-gone.$$
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$(dirname "$0")/../Cargo.toml" | head -n 1)
-rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
-cp "$binary" "$app/Contents/MacOS/moonship"
-cat > "$app/Contents/Info.plist" <<PLIST
+trap 'rm -rf "$made" "$gone"' EXIT
+mkdir -p "$made/Moonship.app/Contents/MacOS"
+cp "$binary" "$made/Moonship.app/Contents/MacOS/moonship"
+cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -46,4 +54,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app"
+codesign --force --sign - "$made/Moonship.app"
+if [ -e "$app" ]; then
+	mkdir -p "$gone"
+	mv "$app" "$gone/"
+fi
+mv "$made/Moonship.app" "$app"
