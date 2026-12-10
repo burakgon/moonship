@@ -243,8 +243,10 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, notifications, images (kitty graphics, sixel).
-- **Images, the rest**: places in the history kept through a change of
-  width; Unicode placeholders and places relative to another,
+- **Images, the rest**: a PNG read off the window's thread (a 4K one
+  takes 55 ms, three to seven frames, the first time it is drawn; one
+  of yazi's previews a few); places in the history kept through a change
+  of width; Unicode placeholders and places relative to another,
   refused now; a window keeping its images through a resize rather than
   being sent them anew, worth it only if programs come to fill screens
   with raw pixels (measured: 13 to 30 ms for what yazi and `icat` keep,

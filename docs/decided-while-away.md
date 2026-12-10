@@ -1428,6 +1428,10 @@ To decide:
   12 MB less at its first size, some 59 MB less full screen on a 5K
   display, but it may wait for a surface while output scrolls, which would
   halve the frames of a 120 Hz display. To measure on screen first.
+- Whether a program's progress (ConEmu's OSC 9;4, which Ghostty draws in
+  its tab) should count as an Inferred Status, as ADR-0004 foresees for a
+  program that reports none: now it asks for nothing. Build tools send
+  it too, and output alone never makes a program an Agent.
 - Whether ⌘ held over a link should show where it leads: a link a program
   marks (OSC 8) may lead elsewhere than its text says, and agents print
   what they read.
