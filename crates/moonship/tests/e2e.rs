@@ -3533,8 +3533,9 @@ const BEFORE_BESIDE: &str = "1e76917";
 /// The version before Select All: its Core cannot tell a Terminal's text.
 const BEFORE_TEXT: &str = "fda297c";
 
-/// The version before Find match counts: its Core and App speak Find without count.
-const BEFORE_FIND_COUNT: &str = "5d976d4";
+/// The version before Find counted its matches: its Core refuses a Find
+/// that asks for a count, and its App asks for none.
+const BEFORE_FIND_COUNT: &str = "ed74f12";
 
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
@@ -3555,7 +3556,10 @@ fn version_at(commit: &str) -> PathBuf {
     std::fs::create_dir_all(&source).unwrap();
     let archive = Command::new("git").args(["archive", commit]).current_dir(&root).output().unwrap();
     assert!(archive.status.success(), "git archive {commit} failed");
-    let mut tar = Command::new("tar").args(["-x", "-C"]).arg(&source).stdin(Stdio::piped()).spawn().unwrap();
+    // Its files made now, not when the commit was: cargo, building every
+    // version into one target, takes what a later version built of a crate
+    // for this version's own while the crate's files look older than it.
+    let mut tar = Command::new("tar").args(["-x", "-m", "-C"]).arg(&source).stdin(Stdio::piped()).spawn().unwrap();
     tar.stdin.take().unwrap().write_all(&archive.stdout).unwrap();
     assert!(tar.wait().unwrap().success());
     let target = dir.join("target");
