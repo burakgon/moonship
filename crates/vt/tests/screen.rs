@@ -116,7 +116,7 @@ fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
 /// whether an image is coming in chunks.
 fn pictures(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let images: Vec<_> = s.images().iter().map(|i| (i.serial, i.id, i.number, i.format, i.width, i.height, i.data.clone())).collect();
-    let places: Vec<_> = s.placements().iter().map(|p| (p.image.serial, p.id, p.row, p.col, p.cols, p.rows, p.source, p.offset, p.z)).collect();
+    let places: Vec<_> = s.placements().iter().map(|p| (p.image.serial, p.id, p.row, p.col, p.cols, p.rows, p.source, p.offset, p.fit, p.z)).collect();
     (images, places, s.image_loading())
 }
 
@@ -975,7 +975,7 @@ fn picture(random: &mut Random, out: &mut Vec<u8>) {
             let record = match random.below(4) {
                 0 => format!("image={},{},0,24,1,1,{},{},3", 1 + random.below(12), random.below(3), random.below(2), random.below(20)),
                 1 => format!("data;{}", base64(&vec![b'w'; 1 + random.below(3)])),
-                2 => format!("place={},{},{},{},1,1,0,0,1,1,0,0,{},{}", 1 + random.below(12), random.below(3), random.below(5) as i64 - 2, random.below(6), random.below(3) as i64 - 1, random.below(20)),
+                2 => format!("place={},{},{},{},1,1,0,0,1,1,0,0,{},{},{},{}", 1 + random.below(12), random.below(3), random.below(5) as i64 - 2, random.below(6), random.below(2), random.below(2), random.below(3) as i64 - 1, random.below(20)),
                 _ => format!("clock={}", random.below(30)),
             };
             out.extend_from_slice(format!("\x1b_moonship:{record}\x1b\\").as_bytes());

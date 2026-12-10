@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::cf::{self, Cf};
-use crate::frameworks::{ALPHA_INFO_MASK, ALPHA_NONE_SKIP_FIRST, BYTE_ORDER_32_LITTLE, BYTE_ORDER_MASK, os};
+use crate::frameworks::{ALPHA_INFO_MASK, ALPHA_NONE_SKIP_FIRST, ALPHA_PREMULTIPLIED_LAST, BYTE_ORDER_32_LITTLE, BYTE_ORDER_MASK, CGPoint, CGRect, CGSize, os};
 
 /// Writes an opaque image, its pixels blue, green, red and one ignored
 /// byte, rows top to bottom, as an sRGB PNG.
@@ -66,6 +66,34 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     // SAFETY: an owned result of a Create function.
     let source = unsafe { Cf::take((os.io.CGImageSourceCreateWithData)(data.as_ptr(), std::ptr::null())) }.ok_or("cannot read the image")?;
     pixels(&source)
+}
+
+/// The pixels of an image held in `bytes`, of any kind ImageIO reads, as
+/// a window draws them: red, green, blue and alpha, the colors multiplied
+/// by alpha, in sRGB, rows top to bottom. Grey images, images from a
+/// palette, of sixteen bits a channel, are drawn into these as into any
+/// other; none of more than `most` pixels is.
+pub fn render(bytes: &[u8], most: usize) -> Result<(usize, usize, Vec<u8>), String> {
+    let os = os()?;
+    let data = cf::data(bytes)?;
+    // SAFETY: owned results of Create functions; the context draws into
+    // `pixels`, which holds its rows whole and outlives it.
+    unsafe {
+        let source = Cf::take((os.io.CGImageSourceCreateWithData)(data.as_ptr(), std::ptr::null())).ok_or("cannot read the image")?;
+        let image = Cf::take((os.io.CGImageSourceCreateImageAtIndex)(source.as_ptr(), 0, std::ptr::null())).ok_or("no image")?;
+        let (width, height) = ((os.cg.CGImageGetWidth)(image.as_ptr()), (os.cg.CGImageGetHeight)(image.as_ptr()));
+        if width == 0 || height == 0 || width.saturating_mul(height) > most {
+            return Err(format!("an image of {width} by {height} pixels"));
+        }
+        let space = Cf::take((os.cg.CGColorSpaceCreateWithName)(os.cg.kCGColorSpaceSRGB)).ok_or("no sRGB")?;
+        let mut pixels = vec![0u8; width * height * 4];
+        let context = Cf::take((os.cg.CGBitmapContextCreate)(pixels.as_mut_ptr().cast(), width, height, 8, width * 4, space.as_ptr(), ALPHA_PREMULTIPLIED_LAST))
+            .ok_or("cannot draw the image")?;
+        let rect = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: width as f64, height: height as f64 } };
+        (os.cg.CGContextDrawImage)(context.as_ptr(), rect, image.as_ptr());
+        drop(context);
+        Ok((width, height, pixels))
+    }
 }
 
 /// The first image of an image source, as `read` gives it.

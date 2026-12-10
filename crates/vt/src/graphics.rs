@@ -292,6 +292,9 @@ pub struct Placement {
     pub source: [u32; 4],
     /// `X`, `Y`, within the first cell.
     pub offset: (u32, u32),
+    /// The columns and rows it was asked to fit in, `c` and `r`: 0 for one
+    /// not asked, which the image's own size makes.
+    pub fit: (u32, u32),
     pub z: i32,
     /// When it was first put, counted.
     serial: u64,
@@ -309,6 +312,7 @@ pub struct Placed<'a> {
     pub rows: u32,
     pub source: [u32; 4],
     pub offset: (u32, u32),
+    pub fit: (u32, u32),
     pub z: i32,
     serial: u64,
 }
@@ -583,7 +587,7 @@ impl Images {
         };
         self.clock += 1;
         image.used = self.clock;
-        let placement = Placement { image: serial, id: command.placement, line: self.scrolls + row as i64, col, cols, rows, source: [x, y, width, height], offset, z: command.z, serial: self.clock };
+        let placement = Placement { image: serial, id: command.placement, line: self.scrolls + row as i64, col, cols, rows, source: [x, y, width, height], offset, fit: command.cells, z: command.z, serial: self.clock };
         // A place given an id, of an image with one, moves when put again.
         let again = (command.placement != 0 && image.id != 0).then(|| self.placements.iter().position(|p| p.image == serial && p.id == command.placement)).flatten();
         match again {
@@ -607,7 +611,7 @@ impl Images {
             .filter_map(|p| {
                 let row = p.line - self.scrolls;
                 let image = self.images.get(&p.image)?;
-                let placed = Placed { image, id: p.id, row, col: p.col, cols: p.cols, rows: p.rows, source: p.source, offset: p.offset, z: p.z, serial: p.serial };
+                let placed = Placed { image, id: p.id, row, col: p.col, cols: p.cols, rows: p.rows, source: p.source, offset: p.offset, fit: p.fit, z: p.z, serial: p.serial };
                 (row + i64::from(p.rows) > 0 && row < rows as i64).then_some(placed)
             })
             .collect();
@@ -769,7 +773,7 @@ impl Images {
                 let row = p.line - self.scrolls;
                 out.extend_from_slice(b"\x1b_");
                 out.extend_from_slice(PLACE_RECORD);
-                let fields = format!("{},{},{row},{},{},{},{x},{y},{w},{h},{},{},{},{}", p.image, p.id, p.col, p.cols, p.rows, p.offset.0, p.offset.1, p.z, p.serial);
+                let fields = format!("{},{},{row},{},{},{},{x},{y},{w},{h},{},{},{},{},{},{}", p.image, p.id, p.col, p.cols, p.rows, p.offset.0, p.offset.1, p.fit.0, p.fit.1, p.z, p.serial);
                 out.extend_from_slice(fields.as_bytes());
                 out.extend_from_slice(b"\x1b\\");
             }
@@ -871,9 +875,9 @@ impl Images {
     /// The place a place record gives, if it is one placing could have
     /// made: of an image kept, the part of it shown within it, covering a
     /// cell or more.
-    fn place_record(&self, [image, id, row, col, cols, rows, x, y, w, h, dx, dy, z, serial]: [i64; 14]) -> Option<Placement> {
+    fn place_record(&self, [image, id, row, col, cols, rows, x, y, w, h, dx, dy, c, r, z, serial]: [i64; 16]) -> Option<Placement> {
         let found = self.images.get(&u64::try_from(image).ok()?)?;
-        let [x, y, w, h, cols, rows, id] = [x, y, w, h, cols, rows, id].map(|n| u32::try_from(n).ok());
+        let [x, y, w, h, cols, rows, id, c, r] = [x, y, w, h, cols, rows, id, c, r].map(|n| u32::try_from(n).ok());
         let source = [x?, y?, w?, h?];
         let (cols, rows) = (cols?, rows?);
         if shown(found, source) != Some(source) || cols == 0 || rows == 0 {
@@ -881,7 +885,7 @@ impl Images {
         }
         let offset = (u32::try_from(dx).ok().filter(|&n| n <= u32::from(u16::MAX))?, u32::try_from(dy).ok().filter(|&n| n <= u32::from(u16::MAX))?);
         let col = usize::try_from(col).ok().filter(|&col| col <= usize::from(u16::MAX))?;
-        Some(Placement { image: found.serial, id: id?, line: self.scrolls.checked_add(row)?, col, cols, rows, source, offset, z: i32::try_from(z).ok()?, serial: u64::try_from(serial).ok()? })
+        Some(Placement { image: found.serial, id: id?, line: self.scrolls.checked_add(row)?, col, cols, rows, source, offset, fit: (c?, r?), z: i32::try_from(z).ok()?, serial: u64::try_from(serial).ok()? })
     }
 
     /// Drops an image coming in chunks: any delete does.

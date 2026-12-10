@@ -1103,8 +1103,8 @@ say the word and it changes.
 ## Images
 
 Programs show images by the kitty graphics protocol, which kitty and
-Ghostty read; the engine reads and keeps them, and the window does not
-draw them yet. Lines cited are kitty's at commit `2ea358e` and Ghostty's
+Ghostty read; the engine reads and keeps them, and the window draws them.
+Lines cited are kitty's at commit `2ea358e` and Ghostty's
 at `50930a4`; the protocol is
 <https://sw.kovidgoyal.net/kitty/graphics-protocol/>.
 
@@ -1159,8 +1159,30 @@ at `50930a4`; the protocol is
   with no place go too. An image has no frame past its first, so `d=f`
   deletes nothing and `d=F` the image. A delete is never answered, and
   drops an image coming in chunks.
-- **A query (`a=q`) is not answered yet**: a program told OK sends its
-  images, and the window shows none of them yet.
+- **Drawing**: an image whose z is below 0 goes under the text, any
+  other over it, in the order places are drawn. Two layers where kitty
+  and Ghostty have three: below −1,073,741,824 an image goes under the
+  cells' own backgrounds there too (`kitty/shaders.c#L2524-L2537`); here,
+  under the text with the rest. Each image stays in its Pane and is
+  dimmed with it. Its colors are laid over what is under them by its
+  alpha, as programs send it (`f=32`), not premultiplied; a PNG of any
+  kind, grey, from a palette, of sixteen bits a channel, is read through
+  ImageIO into sRGB. Scaled smoothly, and a part of an image never shows
+  any of the rest at its edges.
+- **How big**: as many pixels as it has, or the cells it was asked to fit
+  in, less how far into the first it starts. Asked for columns alone, or
+  rows, the other keeps the image's proportions exactly, as Ghostty draws
+  it; kitty stretches it to the whole rows it counts.
+- **The window keeps an image's pixels on the GPU** from the first time it
+  draws it, by Terminal and serial: a screen rebuilt, as on every resize,
+  draws without reading them again. Up to 128 MiB of images no frame
+  shows stay, so that a Terminal shown again draws at once.
+- **Not yet: images in the history.** kitty and Ghostty keep places that
+  scroll off the top, and show them when the history is scrolled back;
+  here a place wholly above the screen goes at the next command, and the
+  history shows text alone.
+- **A query (`a=q`) is not answered yet**: told OK, programs such as yazi
+  send images, which waits for the budget to be chosen.
 - **Places shown elsewhere than at the cursor are refused, EINVAL,
   rather than drawn where they do not belong**: Unicode placeholders with
   their virtual places (`U=1`), and places relative to another (`P`).

@@ -459,11 +459,11 @@ fn a_delete_by_number_takes_the_newest_image_with_it() {
 /// Everything a screen holds of images, to compare screens by: each image
 /// with its serial; each place shown, in the order they are drawn, with
 /// its image's serial; and whether an image is coming in chunks.
-type Pictures = (Vec<(u64, u32, u32, ImageFormat, u32, u32, Vec<u8>)>, Vec<(u64, u32, i64, usize, u32, u32, [u32; 4], (u32, u32), i32)>, bool);
+type Pictures = (Vec<(u64, u32, u32, ImageFormat, u32, u32, Vec<u8>)>, Vec<(u64, u32, i64, usize, u32, u32, [u32; 4], (u32, u32), (u32, u32), i32)>, bool);
 
 fn pictures(s: &Screen) -> Pictures {
     let images = s.images().iter().map(|i| (i.serial, i.id, i.number, i.format, i.width, i.height, i.data.clone())).collect();
-    let places = s.placements().iter().map(|p| (p.image.serial, p.id, p.row, p.col, p.cols, p.rows, p.source, p.offset, p.z)).collect();
+    let places = s.placements().iter().map(|p| (p.image.serial, p.id, p.row, p.col, p.cols, p.rows, p.source, p.offset, p.fit, p.z)).collect();
     (images, places, s.image_loading())
 }
 
@@ -627,9 +627,9 @@ fn records_a_program_writes_itself_change_no_more_than_its_commands_could() {
         image("7,5,0,100,2,2,0,1,24", png),
         image("4611686018427387904,5,0,24,1,1,0,1,3", &[0; 3]),
         // A place of more than its image has, of no image, of no cells.
-        record("place=1,0,0,0,1,1,0,0,11,20,0,0,0,5"),
-        record("place=8,0,0,0,1,1,0,0,1,1,0,0,0,5"),
-        record("place=1,0,0,0,0,1,0,0,1,1,0,0,0,5"),
+        record("place=1,0,0,0,1,1,0,0,11,20,0,0,0,0,0,5"),
+        record("place=8,0,0,0,1,1,0,0,1,1,0,0,0,0,0,5"),
+        record("place=1,0,0,0,0,1,0,0,1,1,0,0,0,0,0,5"),
     ];
     for record in records {
         s.feed(record.as_bytes());
@@ -643,12 +643,12 @@ fn records_a_program_writes_itself_change_no_more_than_its_commands_could() {
     // One as a snapshot writes it is kept, and the count goes on past it:
     // past its serial, the stamp of its use, and its place's serial.
     s.feed(image("50,5,0,24,1,1,0,60,3", &[0; 3]).as_bytes());
-    s.feed(record("place=50,2,-1,3,1,4,0,0,1,1,0,0,7,55").as_bytes());
+    s.feed(record("place=50,2,-1,3,1,4,0,0,1,1,0,0,1,4,7,55").as_bytes());
     s.feed(g("a=t,i=6,f=24,s=1,v=1,q=2", "AAAA").as_bytes());
     assert_eq!(s.images().iter().map(|i| (i.serial, i.id)).collect::<Vec<_>>(), [(1, 1), (50, 5), (61, 6)]);
     assert_eq!(places(&s), [(5, 2, -1, 3, 1, 4, [0, 0, 1, 1], (0, 0), 7)]);
     s.feed(format!("{}{}", image("80,8,0,24,1,1,0,1,3", &[0; 3]), g("a=t,i=9,f=24,s=1,v=1,q=2", "AAAA")).as_bytes());
-    s.feed(format!("{}{}", record("place=80,0,0,0,1,1,0,0,1,1,0,0,0,90"), g("a=t,i=10,f=24,s=1,v=1,q=2", "AAAA")).as_bytes());
+    s.feed(format!("{}{}", record("place=80,0,0,0,1,1,0,0,1,1,0,0,0,0,0,90"), g("a=t,i=10,f=24,s=1,v=1,q=2", "AAAA")).as_bytes());
     assert_eq!(s.images().iter().map(|i| i.serial).collect::<Vec<_>>(), [1, 50, 61, 80, 81, 91]);
     // An id taken is taken over, as an image sent under it would.
     s.feed(image("95,1,0,24,1,1,0,95,3", &[0; 3]).as_bytes());

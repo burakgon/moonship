@@ -56,6 +56,7 @@ unsafe impl Encode for CGRect {
 
 pub const UTF8: u32 = 0x0800_0100;
 pub const ALPHA_NONE: u32 = 0;
+pub const ALPHA_PREMULTIPLIED_LAST: u32 = 1;
 pub const ALPHA_PREMULTIPLIED_FIRST: u32 = 2;
 pub const ALPHA_NONE_SKIP_FIRST: u32 = 6;
 pub const ALPHA_INFO_MASK: u32 = 0x1f;
@@ -103,6 +104,7 @@ framework! {
         fn CGContextSetRGBFillColor(context: CFTypeRef, red: f64, green: f64, blue: f64, alpha: f64);
         fn CGContextFillRect(context: CFTypeRef, rect: CGRect);
         fn CGContextClearRect(context: CFTypeRef, rect: CGRect);
+        fn CGContextDrawImage(context: CFTypeRef, rect: CGRect, image: CFTypeRef);
         fn CGContextScaleCTM(context: CFTypeRef, x: f64, y: f64);
         fn CGContextSetTextPosition(context: CFTypeRef, x: f64, y: f64);
         fn CGContextSetShouldAntialias(context: CFTypeRef, antialias: bool);

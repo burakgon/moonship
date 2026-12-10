@@ -1,5 +1,6 @@
 // Moonship's shaders: every cell's background in one pass, then every
-// glyph, line and cursor as a quad laid over it.
+// glyph, line and cursor as a quad laid over it; and the images programs
+// put, under the text or over it.
 
 #include <metal_stdlib>
 using namespace metal;
@@ -95,4 +96,41 @@ fragment float4 ink(Ink in [[stage_in]],
     }
     float alpha = coverage * in.color.a;
     return float4(in.color.rgb * alpha, alpha);
+}
+
+// A part of an image, drawn over a rectangle of the target: both in
+// pixels, left, top, width and height; the part in the texture's own.
+struct Picture {
+    float4 dest;
+    float4 source;
+};
+
+struct Sampled {
+    float4 position [[position]];
+    float2 texel;
+    // Half a texel in from the part's edges: what is sampled never takes
+    // in the image around the part.
+    float4 bounds [[flat]];
+};
+
+vertex Sampled picture(uint id [[vertex_id]],
+                       uint instance [[instance_id]],
+                       constant float2 &viewport [[buffer(0)]],
+                       const device Picture *pictures [[buffer(1)]]) {
+    Picture p = pictures[instance];
+    float2 corner = float2(id & 1, id >> 1);
+    float2 pixel = p.dest.xy + corner * p.dest.zw;
+    Sampled out;
+    out.position = float4(pixel / viewport * float2(2, -2) + float2(-1, 1), 0, 1);
+    out.texel = p.source.xy + corner * p.source.zw;
+    out.bounds = float4(p.source.xy + 0.5, p.source.xy + p.source.zw - 0.5);
+    return out;
+}
+
+// The texture holds its colors premultiplied, laid over what is drawn
+// already; scaled smoothly.
+fragment float4 image(Sampled in [[stage_in]],
+                      texture2d<float> picture [[texture(0)]]) {
+    constexpr sampler smooth(coord::pixel, filter::linear, address::clamp_to_edge);
+    return picture.sample(smooth, clamp(in.texel, in.bounds.xy, in.bounds.zw));
 }

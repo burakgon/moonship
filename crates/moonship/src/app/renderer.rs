@@ -1,6 +1,9 @@
 //! Draws screens with Metal: every cell's background in one pass, then
 //! every glyph, line and cursor as a quad over it, with nothing between a
-//! cell's color and the pixel's.
+//! cell's color and the pixel's. The images programs put go under the
+//! text if their z is below 0, over it otherwise.
+
+use std::collections::HashMap;
 
 use macos::metal::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
 use vt::{Attrs, CursorShape, Underline};
@@ -17,6 +20,8 @@ const IN_FLIGHT: usize = 3;
 /// A screen to draw, with its top-left corner at a pixel of the target.
 #[derive(Debug, Clone, Copy)]
 pub struct View<'a> {
+    /// The Terminal it shows, whose images it knows by their serials.
+    pub id: u32,
     pub screen: &'a vt::Screen,
     pub x: usize,
     pub y: usize,
@@ -92,10 +97,40 @@ const COLOR: u32 = 1;
 const SOLID: u32 = 2;
 const ROUNDED: u32 = 3;
 
+/// A part of an image over a rectangle of the target: the shaders'
+/// `Picture`, in pixels.
+#[derive(Debug, Clone, Copy)]
+struct Picture {
+    dest: [f32; 4],
+    source: [f32; 4],
+}
+
+/// Pictures drawn one after another from one image's texture: those of a
+/// view's layer, from `first` on in the frame's pictures.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    image: (u32, u64),
+    first: usize,
+    count: usize,
+}
+
+/// An image as the GPU holds it, made from its pixels once: none if they
+/// could not be read; and the frame that last drew it.
+#[derive(Debug)]
+struct Kept {
+    texture: Option<Texture>,
+    drawn: u64,
+}
+
+/// The most bytes of images not in a frame the GPU keeps, so that a
+/// Terminal shown again draws without reading its images anew.
+const KEPT_UNSHOWN: usize = 128 << 20;
+
 #[derive(Debug)]
 struct Slot {
     colors: Buffer,
     quads: Buffer,
+    pictures: Buffer,
     frame: Option<Frame>,
 }
 
@@ -104,6 +139,7 @@ pub struct Renderer {
     device: Device,
     backgrounds: Pipeline,
     ink: Pipeline,
+    images: Pipeline,
     mono: Texture,
     color: Texture,
     slots: Vec<Slot>,
@@ -112,6 +148,9 @@ pub struct Renderer {
     emptied: u64,
     /// Bytes of the atlases sent to their textures.
     uploaded: u64,
+    /// The images of the Terminals drawn, by Terminal and serial.
+    kept: HashMap<(u32, u64), Kept>,
+    frames: u64,
 }
 
 impl Renderer {
@@ -120,12 +159,13 @@ impl Renderer {
         let library = device.library(SHADERS)?;
         let backgrounds = device.pipeline(&library, "whole", "backgrounds", PixelFormat::Bgra8, false)?;
         let ink = device.pipeline(&library, "place", "ink", PixelFormat::Bgra8, true)?;
+        let images = device.pipeline(&library, "picture", "image", PixelFormat::Bgra8, true)?;
         let (mono, color) = (device.texture(PixelFormat::R8, 1, 1, false)?, device.texture(PixelFormat::Bgra8, 1, 1, false)?);
         let mut slots = Vec::new();
         for _ in 0..IN_FLIGHT {
-            slots.push(Slot { colors: device.buffer(64 << 10)?, quads: device.buffer(256 << 10)?, frame: None });
+            slots.push(Slot { colors: device.buffer(64 << 10)?, quads: device.buffer(256 << 10)?, pictures: device.buffer(4 << 10)?, frame: None });
         }
-        Ok(Renderer { device, backgrounds, ink, mono, color, slots, next: 0, emptied: 0, uploaded: 0 })
+        Ok(Renderer { device, backgrounds, ink, images, mono, color, slots, next: 0, emptied: 0, uploaded: 0, kept: HashMap::new(), frames: 0 })
     }
 
     /// Bytes of the atlases sent to the GPU so far.
@@ -146,6 +186,8 @@ impl Renderer {
         let mut colors: Vec<u32> = Vec::new();
         let mut grids = Vec::new();
         let mut quads: Vec<Quad> = Vec::new();
+        // How many quads are drawn before the marks over the views.
+        let mut under_over = 0;
         glyphs.begin_frame();
         let emptied = glyphs.emptied;
         for pass in 0..2 {
@@ -164,10 +206,20 @@ impl Renderer {
                 grids.push((colors.len(), view_grid(view, glyphs)));
                 layout(view, theme, glyphs, &mut colors, &mut quads);
             }
+            under_over = quads.len();
             for mark in over {
                 draw_mark(mark, glyphs, &mut quads);
             }
         }
+        // The images each view shows, in two layers, under the text and
+        // over it, each in the order drawn.
+        self.frames += 1;
+        let mut pictures: Vec<Picture> = Vec::new();
+        let mut layers: Vec<[Vec<Run>; 2]> = Vec::new();
+        for view in views {
+            layers.push(self.pictures(view, glyphs.cell, &mut pictures));
+        }
+        self.forget_unshown();
         // Emptied atlases put new glyphs where earlier frames, perhaps not
         // yet drawn, find others: they go to new textures, and those frames
         // keep the old.
@@ -184,44 +236,161 @@ impl Renderer {
         for quad in &quads {
             quad.push(&mut quad_words);
         }
+        let picture_words: Vec<u32> = pictures.iter().flat_map(|p| p.dest.iter().chain(&p.source).map(|f| f.to_bits())).collect();
         let color_bytes = bytes_of(&colors);
         let quad_bytes = bytes_of(&quad_words);
+        let picture_bytes = bytes_of(&picture_words);
         if slot.colors.len() < color_bytes.len() {
             slot.colors = self.device.buffer(color_bytes.len().next_power_of_two())?;
         }
         if slot.quads.len() < quad_bytes.len() {
             slot.quads = self.device.buffer(quad_bytes.len().next_power_of_two())?;
         }
+        if slot.pictures.len() < picture_bytes.len() {
+            slot.pictures = self.device.buffer(picture_bytes.len().next_power_of_two())?;
+        }
         slot.colors.write(color_bytes);
         slot.quads.write(quad_bytes);
+        slot.pictures.write(picture_bytes);
         let background = theme.background.map(|c| f64::from(c) / 255.0);
-        let (backgrounds, ink, mono, color) = (&self.backgrounds, &self.ink, &self.mono, &self.color);
-        let (slot_colors, slot_quads) = (&slot.colors, &slot.quads);
+        let (backgrounds, ink, images, mono, color, kept) = (&self.backgrounds, &self.ink, &self.images, &self.mono, &self.color, &self.kept);
+        let (slot_colors, slot_quads, slot_pictures) = (&slot.colors, &slot.quads, &slot.pictures);
+        let viewport = [(size.0 as f32).to_bits(), (size.1 as f32).to_bits()];
+        // A layer of each view's images, each kept to its view.
+        let draw_layer = |e: &mut macos::metal::Encoder, layer: usize| {
+            e.pipeline(images);
+            e.vertex_bytes(0, bytes_of(&viewport));
+            for (runs, &(_, grid)) in layers.iter().zip(&grids) {
+                let Some((x, y, width, height)) = within(grid, size) else { continue };
+                e.scissor(x, y, width, height);
+                for run in &runs[layer] {
+                    let Some(texture) = kept.get(&run.image).and_then(|kept| kept.texture.as_ref()) else { continue };
+                    e.vertex_buffer(1, slot_pictures, run.first * PICTURE_BYTES);
+                    e.fragment_texture(0, texture);
+                    e.strips(4, run.count);
+                }
+            }
+            e.scissor(0, 0, size.0, size.1);
+        };
+        let draw_ink = |e: &mut macos::metal::Encoder, quads: std::ops::Range<usize>| {
+            e.pipeline(ink);
+            e.vertex_bytes(0, bytes_of(&viewport));
+            e.vertex_buffer(1, slot_quads, quads.start * QUAD_BYTES);
+            e.fragment_texture(0, mono);
+            e.fragment_texture(1, color);
+            e.strips(4, quads.len());
+        };
         let frame = self.device.frame(target, [background[0], background[1], background[2], 1.0], |e| {
             e.pipeline(backgrounds);
             for &(offset, grid) in &grids {
-                let (x, y) = (grid.origin[0] as usize, grid.origin[1] as usize);
-                if x >= size.0 || y >= size.1 {
-                    continue;
-                }
-                let width = (grid.cell[0] as usize * grid.cols as usize).min(size.0 - x);
-                let height = (grid.cell[1] as usize * grid.rows as usize).min(size.1 - y);
+                let Some((x, y, width, height)) = within(grid, size) else { continue };
                 e.scissor(x, y, width, height);
                 e.fragment_bytes(0, bytes_of(&grid.words()));
                 e.fragment_buffer(1, slot_colors, offset * 4);
                 e.triangles(3, 1);
             }
             e.scissor(0, 0, size.0, size.1);
-            e.pipeline(ink);
-            let viewport = [(size.0 as f32).to_bits(), (size.1 as f32).to_bits()];
-            e.vertex_bytes(0, bytes_of(&viewport));
-            e.vertex_buffer(1, slot_quads, 0);
-            e.fragment_texture(0, mono);
-            e.fragment_texture(1, color);
-            e.strips(4, quads.len());
+            draw_layer(e, 0);
+            draw_ink(e, 0..under_over);
+            draw_layer(e, 1);
+            draw_ink(e, under_over..quads.len());
         })?;
         Ok(slot.frame.insert(frame))
     }
+
+    /// The pictures a view shows, added to `pictures`, as runs of each
+    /// layer: under the text, over it. An image is read into a texture the
+    /// first time it is drawn.
+    fn pictures(&mut self, view: &View<'_>, (cw, ch): (usize, usize), pictures: &mut Vec<Picture>) -> [Vec<Run>; 2] {
+        let mut layers: [Vec<Run>; 2] = [Vec::new(), Vec::new()];
+        let (cw, ch) = (cw as f32, ch as f32);
+        for placed in view.screen.placements() {
+            let key = (view.id, placed.image.serial);
+            let frames = self.frames;
+            let device = &self.device;
+            let kept = self.kept.entry(key).or_insert_with(|| Kept { texture: texture(device, placed.image), drawn: frames });
+            kept.drawn = frames;
+            let [sx, sy, sw, sh] = placed.source.map(|n| n as f32);
+            let (dx, dy) = (placed.offset.0 as f32, placed.offset.1 as f32);
+            // As big as its pixels, or as the cells it was asked to fit in,
+            // less how far into the first it starts.
+            let (width, height) = match placed.fit {
+                (0, 0) => (sw, sh),
+                (c, 0) => {
+                    let width = (c as f32 * cw - dx).max(1.0);
+                    (width, width * sh / sw)
+                }
+                (0, r) => {
+                    let height = (r as f32 * ch - dy).max(1.0);
+                    (height * sw / sh, height)
+                }
+                (c, r) => ((c as f32 * cw - dx).max(1.0), (r as f32 * ch - dy).max(1.0)),
+            };
+            let (x, y) = (view.x as f32 + placed.col as f32 * cw + dx, view.y as f32 + placed.row as f32 * ch + dy);
+            let runs = &mut layers[usize::from(placed.z >= 0)];
+            match runs.last_mut() {
+                Some(run) if run.image == key && run.first + run.count == pictures.len() => run.count += 1,
+                _ => runs.push(Run { image: key, first: pictures.len(), count: 1 }),
+            }
+            pictures.push(Picture { dest: [x, y, width, height], source: [sx, sy, sw, sh] });
+        }
+        layers
+    }
+
+    /// Lets go the textures of images this frame did not draw, the least
+    /// lately drawn first, past what is kept of them.
+    fn forget_unshown(&mut self) {
+        let frames = self.frames;
+        let bytes = |kept: &Kept| kept.texture.as_ref().map_or(0, |t| t.width * t.height * 4);
+        let mut unshown: Vec<((u32, u64), u64, usize)> = self.kept.iter().filter(|(_, kept)| kept.drawn != frames).map(|(&key, kept)| (key, kept.drawn, bytes(kept))).collect();
+        let mut total: usize = unshown.iter().map(|&(_, _, bytes)| bytes).sum();
+        unshown.sort_by_key(|&(_, drawn, _)| drawn);
+        for (key, _, bytes) in unshown {
+            if total <= KEPT_UNSHOWN {
+                break;
+            }
+            self.kept.remove(&key);
+            total -= bytes;
+        }
+    }
+}
+
+/// The bytes of a quad and of a picture in their buffers.
+const QUAD_BYTES: usize = 6 * 4;
+const PICTURE_BYTES: usize = 8 * 4;
+
+/// Where a screen lies within the target, if it does: its left, top,
+/// width and height in pixels, cut to the target.
+fn within(grid: GridUniforms, size: (usize, usize)) -> Option<(usize, usize, usize, usize)> {
+    let (x, y) = (grid.origin[0] as usize, grid.origin[1] as usize);
+    if x >= size.0 || y >= size.1 {
+        return None;
+    }
+    let width = (grid.cell[0] as usize * grid.cols as usize).min(size.0 - x);
+    let height = (grid.cell[1] as usize * grid.rows as usize).min(size.1 - y);
+    Some((x, y, width, height))
+}
+
+/// An image's texture: its pixels four bytes each, red, green, blue and
+/// alpha, the colors multiplied by alpha as the shaders lay them over
+/// what is drawn; none if they cannot be read.
+fn texture(device: &Device, image: &vt::Image) -> Option<Texture> {
+    let (width, height) = (image.width as usize, image.height as usize);
+    let premultiplied = |c: u8, a: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+    let (width, height, pixels) = match image.format {
+        vt::ImageFormat::Rgb => (width, height, image.data.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect()),
+        vt::ImageFormat::Rgba => (width, height, image.data.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [premultiplied(r, a), premultiplied(g, a), premultiplied(b, a), a]).collect()),
+        vt::ImageFormat::Png => match macos::png::render(&image.data, vt::IMAGE_BYTES / 4) {
+            Ok(rendered) => rendered,
+            Err(reason) => {
+                eprintln!("moonship: cannot read an image: {reason}");
+                return None;
+            }
+        },
+    };
+    let texture = device.texture(PixelFormat::Rgba8, width, height, false).ok()?;
+    texture.write(0, 0, width, height, &pixels);
+    Some(texture)
 }
 
 fn view_grid(view: &View<'_>, glyphs: &Glyphs) -> GridUniforms {

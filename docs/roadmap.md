@@ -72,10 +72,11 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   deliberately broken builds.
 - **The window's size in pixels** (2026-12-10): told to programs, by the
   kernel and in answer to `CSI 14/16/18 t`; what images will be placed by.
-- **Images, the engine's part** (2026-12-10): the kitty graphics protocol
-  read, kept within bounds, placed, moved with the text, deleted, and
-  carried by snapshots to a new Core and to a window; tested on kitty's own
-  vectors. The window draws none yet.
+- **Images** (2026-12-10): the kitty graphics protocol read, kept within
+  bounds, placed, moved with the text, deleted, and carried by snapshots
+  to a new Core and to a window, which draws them under the text or over
+  it; tested on kitty's own vectors and pixel by pixel. Programs are not
+  yet told they may send them (`a=q`).
 - **Moonship.app** (2026-12-10): `tools/bundle.sh` makes it from a
   binary, signed ad hoc (1.36 MB); opened from the Finder or the Dock it
   is the App, and the App in it knows its bundle.

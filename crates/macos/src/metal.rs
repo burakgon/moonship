@@ -73,6 +73,8 @@ unsafe impl Encode for MTLScissorRect {
 pub enum PixelFormat {
     /// One byte: coverage.
     R8 = 10,
+    /// Four bytes: red, green, blue, alpha.
+    Rgba8 = 70,
     /// Four bytes: blue, green, red, alpha.
     Bgra8 = 80,
 }
@@ -322,7 +324,7 @@ impl Texture {
     fn bytes(&self) -> usize {
         match self.format {
             PixelFormat::R8 => 1,
-            PixelFormat::Bgra8 => 4,
+            PixelFormat::Rgba8 | PixelFormat::Bgra8 => 4,
         }
     }
 

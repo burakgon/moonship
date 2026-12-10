@@ -1186,6 +1186,150 @@ impl Picture {
     }
 }
 
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..chunk.len() + 1 {
+            out.push(char::from(ALPHABET[(n >> (18 - 6 * i) & 63) as usize]));
+        }
+    }
+    out
+}
+
+/// A command of the kitty graphics protocol, its payload in base64.
+fn kitty(keys: &str, payload: &[u8]) -> Vec<u8> {
+    format!("\x1b_G{keys};{}\x1b\\", base64(payload)).into_bytes()
+}
+
+/// A PNG file: its size, bits a sample and color type as its header gives
+/// them, its rows as stored, unfiltered, and a palette if it has one.
+fn png(width: u32, height: u32, depth: u8, color: u8, rows: &[&[u8]], palette: Option<&[u8]>) -> Vec<u8> {
+    use std::ffi::{c_int, c_uint, c_ulong};
+    #[link(name = "z")]
+    unsafe extern "C" {
+        fn compress2(dest: *mut u8, dest_len: *mut c_ulong, source: *const u8, source_len: c_ulong, level: c_int) -> c_int;
+        fn crc32(crc: c_ulong, buffer: *const u8, len: c_uint) -> c_ulong;
+    }
+    let chunk = |out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        // SAFETY: the bytes just written.
+        let crc = unsafe { crc32(0, out[start..].as_ptr(), (out.len() - start) as c_uint) };
+        out.extend_from_slice(&(crc as u32).to_be_bytes());
+    };
+    let raw: Vec<u8> = rows.iter().flat_map(|row| std::iter::once(0).chain(row.iter().copied())).collect();
+    let mut packed = vec![0u8; raw.len() + 64];
+    let mut len = packed.len() as c_ulong;
+    // SAFETY: room for what zlib writes of so few bytes, and their length.
+    assert_eq!(unsafe { compress2(packed.as_mut_ptr(), &mut len, raw.as_ptr(), raw.len() as c_ulong, 6) }, 0);
+    packed.truncate(len as usize);
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let header = [&width.to_be_bytes()[..], &height.to_be_bytes(), &[depth, color, 0, 0, 0]].concat();
+    chunk(&mut out, b"IHDR", &header);
+    if let Some(palette) = palette {
+        chunk(&mut out, b"PLTE", palette);
+    }
+    chunk(&mut out, b"IDAT", &packed);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// A Terminal of `cols` by `rows` showing `output` from its top left, the
+/// cursor hidden, once its program has printed it all and `done` on the
+/// last row.
+fn showing(ms: &Moonship, output: &[u8], cols: usize, rows: usize) -> String {
+    let file = ms.dir.join("output");
+    let done = format!("\x1b[{rows};1Hdone");
+    std::fs::write(&file, [&b"\x1b[?25l\x1b[2J\x1b[H"[..], output, done.as_bytes()].concat()).unwrap();
+    let id = ms.open(&["sh", "-c", r#"read go; cat "$1"; read wait"#, "sh", file.to_str().unwrap()]);
+    ms.ok(&["resize", &id, &cols.to_string(), &rows.to_string()]);
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(ms, &id, "done", 30);
+    id
+}
+
+#[test]
+fn render_draws_an_image_over_the_cells_it_was_put_on_stretched_as_asked() {
+    let ms = Moonship::new();
+    // Four quarters of two by two pixels: red, green; blue, white. Put over
+    // four columns and two rows.
+    let (r, g, b, w) = ([255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]);
+    let pixels: Vec<u8> = [[r, r, g, g], [r, r, g, g], [b, b, w, w], [b, b, w, w]].iter().flatten().flatten().copied().collect();
+    // And its red quarter alone, put again below over four columns.
+    let output = [kitty("a=T,i=1,f=24,s=4,v=4,c=4,r=2,C=1,q=2", &pixels), b"\x1b[3;1H".to_vec(), kitty("a=p,i=1,w=2,h=2,c=4,r=1,C=1,q=2", &[])].concat();
+    let id = showing(&ms, &output, 10, 4);
+    let picture = Picture::render(&ms, &id, 10, 4);
+    let (cw, ch) = picture.cell;
+    // Each quarter its color exactly, away from where it meets the others.
+    assert_eq!(picture.pixel((cw / 2, ch / 4)), [255, 0, 0, 255]);
+    assert_eq!(picture.pixel((3 * cw + cw / 2, ch / 4)), [0, 255, 0, 255]);
+    assert_eq!(picture.pixel((cw / 2, ch + 3 * ch / 4)), [0, 0, 255, 255]);
+    assert_eq!(picture.pixel((3 * cw + cw / 2, ch + 3 * ch / 4)), [255, 255, 255, 255]);
+    // A part of it shows nothing of the rest, up to its edges.
+    assert!(picture.cells(0, 2, 4).all(|p| picture.pixel(p) == [255, 0, 0, 255]), "the red quarter alone");
+    // And none of it past its cells.
+    let background = picture.pixel((9 * cw + cw / 2, ch / 2));
+    assert!(picture.cells(4, 0, 6).chain(picture.cells(4, 2, 6)).all(|p| picture.pixel(p) == background), "the image stays in its cells");
+}
+
+#[test]
+fn render_draws_an_image_of_negative_z_under_the_text_and_others_over_it() {
+    let ms = Moonship::new();
+    // Green text; a red image under its first two cells, one over the next two.
+    let red = [255, 0, 0];
+    let output = [&b"\x1b[38;2;10;200;90mXXXX\x1b[1;1H"[..], &kitty("a=T,f=24,s=1,v=1,c=2,r=1,z=-1,C=1,q=2", &red), b"\x1b[1;3H", &kitty("a=T,f=24,s=1,v=1,c=2,r=1,C=1,q=2", &red)].concat();
+    let id = showing(&ms, &output, 10, 3);
+    let picture = Picture::render(&ms, &id, 10, 3);
+    let (green, red) = ([10, 200, 90, 255], [255, 0, 0, 255]);
+    assert!(picture.cells(0, 0, 2).any(|p| picture.pixel(p) == green), "the text shows over the image under it");
+    assert!(picture.cells(0, 0, 2).any(|p| picture.pixel(p) == red), "the image under the text shows around it");
+    assert!(picture.cells(2, 0, 2).all(|p| picture.pixel(p) == red), "an image over the text hides it");
+}
+
+#[test]
+fn render_lays_an_image_with_alpha_over_what_is_under_it() {
+    let ms = Moonship::new();
+    // Red at half alpha, as programs send it, its color not premultiplied.
+    let id = showing(&ms, &kitty("a=T,f=32,s=1,v=1,c=2,r=1,C=1,q=2", &[255, 0, 0, 128]), 10, 3);
+    let picture = Picture::render(&ms, &id, 10, 3);
+    let (cw, ch) = picture.cell;
+    let background = picture.pixel((9 * cw + cw / 2, ch / 2));
+    let alpha = 128.0 / 255.0;
+    let expected = |c: usize| f64::from([255, 0, 0][c]) * alpha + f64::from(background[c]) * (1.0 - alpha);
+    let p = picture.pixel((cw / 2, ch / 2));
+    assert!((0..3).all(|c| (f64::from(p[c]) - expected(c)).abs() <= 2.0), "{p:?} over {background:?}");
+}
+
+#[test]
+fn render_draws_pngs_of_every_kind() {
+    let ms = Moonship::new();
+    // A pixel each: grey; grey with alpha; from a palette; sixteen bits a
+    // channel; color with alpha.
+    let pngs = [
+        (png(1, 1, 8, 0, &[&[77]], None), [77, 77, 77]),
+        (png(1, 1, 8, 4, &[&[200, 255]], None), [200, 200, 200]),
+        (png(1, 1, 8, 3, &[&[0]], Some(&[200, 100, 50])), [200, 100, 50]),
+        (png(1, 1, 16, 2, &[&[0x80, 0x80, 0x40, 0x40, 0xc0, 0xc0]], None), [128, 64, 192]),
+        (png(1, 1, 8, 6, &[&[10, 20, 30, 255]], None), [10, 20, 30]),
+    ];
+    let mut output = Vec::new();
+    for (i, (png, _)) in pngs.iter().enumerate() {
+        output.extend_from_slice(format!("\x1b[1;{}H", 2 * i + 1).as_bytes());
+        output.extend_from_slice(&kitty("a=T,f=100,c=1,r=1,C=1,q=2", png));
+    }
+    let id = showing(&ms, &output, 12, 3);
+    let picture = Picture::render(&ms, &id, 12, 3);
+    let (cw, ch) = picture.cell;
+    for (i, (_, color)) in pngs.iter().enumerate() {
+        let p = picture.pixel((2 * i * cw + cw / 2, ch / 2));
+        assert!((0..3).all(|c| p[c].abs_diff(color[c]) <= 4), "PNG {i}: {p:?}, not {color:?}");
+    }
+}
+
 /// Whether a pixel blends one color over another, as text's edges do.
 fn between(p: [u8; 4], a: [u8; 4], b: [u8; 4]) -> bool {
     (0..3).all(|c| p[c] >= a[c].min(b[c]) && p[c] <= a[c].max(b[c]))
@@ -1304,6 +1448,42 @@ fn the_app_shows_a_terminal_as_render_draws_it() {
     assert!(pixels[..cells] == rendered.rgba[..], "the window shows the screen exactly as render draws it");
     let background = rendered.pixel((width - 1, 0));
     assert!(pixels[cells..].chunks(4).all(|p| p == background), "and the rest is its background");
+}
+
+#[test]
+fn the_app_shows_the_images_a_terminal_shows_and_one_sent_again_under_its_id_anew() {
+    let ms = Moonship::new();
+    // Image 1 red over four columns and two rows; once told, sent again
+    // green under the same id, and put again.
+    let put = |rgb: [u8; 3], word: &str| [&b"\x1b[?25l\x1b[H"[..], &kitty("a=T,i=1,f=24,s=1,v=1,c=4,r=2,C=1,q=2", &rgb), format!("\x1b[3;1H{word}").as_bytes()].concat();
+    let (first, second) = (ms.dir.join("first"), ms.dir.join("second"));
+    std::fs::write(&first, put([255, 0, 0], "one")).unwrap();
+    // And, the size of cells known from the window, a white cell put four
+    // pixels in and six down.
+    let offset = [&b"\x1b[1;7H"[..], &kitty("a=T,f=24,s=1,v=1,c=1,r=1,X=4,Y=6,C=1,q=2", &[255, 255, 255])].concat();
+    std::fs::write(&second, [put([0, 255, 0], "two"), offset].concat()).unwrap();
+    let script = r#"read go; cat "$1"; read again; cat "$2"; read wait"#;
+    let id = ms.open(&["sh", "-c", script, "sh", first.to_str().unwrap(), second.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "20", "3"]);
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(&ms, &id, "one", 30);
+    let (cw, ch) = Picture::render(&ms, &id, 20, 3).cell;
+    // A pixel in the middle of the image, in a window `cols` cells wide.
+    let middle = |pixels: &[u8], cols: usize| <[u8; 4]>::try_from(&pixels[(ch * cols * cw + 2 * cw) * 4..][..4]).unwrap();
+    // The window opens on the image, sent before it.
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame_until(&ms, |pixels| middle(pixels, 20) == [255, 0, 0, 255]);
+    // Sent again as the window shows it: another image, drawn anew.
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(&ms, &id, "two", 30);
+    let at = |pixels: &[u8], (x, y): (usize, usize)| <[u8; 4]>::try_from(&pixels[(y * 20 * cw + x) * 4..][..4]).unwrap();
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| middle(pixels, 20) == [0, 255, 0, 255] && at(pixels, (6 * cw + 6, 8)) == [255, 255, 255, 255]);
+    assert_ne!(at(&pixels, (6 * cw + 2, 3)), [255, 255, 255, 255], "the white cell starts four pixels in and six down");
+    // A resize brings the window a new screen: the same image on it.
+    assert_eq!(app.ask(&format!("resize {} {}", 30 * cw / 2, 4 * ch / 2)), "ok");
+    ms.wait_for_screen(&id, |rows| rows.len() == 4);
+    let (width, _, pixels) = app.frame_until(&ms, |pixels| pixels.len() == 30 * cw * 4 * ch * 4);
+    assert_eq!((width, middle(&pixels, 30)), (30 * cw, [0, 255, 0, 255]));
 }
 
 #[test]
@@ -3340,6 +3520,37 @@ fn the_sidebar_shows_each_agents_status_in_its_color_and_what_it_says() {
     assert!(colors_in(described.find("row", &agent).unwrap()).contains(&done), "the Agent's row shows done's color");
     let shell_colors = colors_in(described.find("row", &shell).unwrap());
     assert!(statuses.iter().all(|status| !shell_colors.contains(status)), "a shell's row shows no Status");
+}
+
+#[test]
+fn an_image_in_a_pane_keys_do_not_go_to_is_dimmed_with_it() {
+    let ms = Moonship::new();
+    // A white image over the text of the Pane on the right, which keys do
+    // not go to.
+    let image = ms.dir.join("image");
+    std::fs::write(&image, [&b"\x1b[?25l\x1b[H"[..], &kitty("a=T,f=24,s=1,v=1,c=4,r=2,C=1,q=2", &[255, 255, 255]), b"\x1b[3;1Hshown"].concat()).unwrap();
+    // And on the left, a red one far wider than its Pane.
+    let wide = ms.dir.join("wide");
+    std::fs::write(&wide, [&b"\x1b[?25l\x1b[H"[..], &kitty("a=T,f=24,s=1,v=1,c=200,r=1,C=1,q=2", &[255, 0, 0]), b"\x1b[3;1Hleft"].concat()).unwrap();
+    let a = ms.open(&["sh", "-c", r#"cat "$1"; exec cat"#, "sh", wide.to_str().unwrap()]);
+    let b = ms.open(&["sh", "-c", r#"cat "$1"; exec cat"#, "sh", image.to_str().unwrap()]);
+    ms.ok(&["join", &b, &a, "right"]);
+    wait_for_line(&ms, &a, "left", 30);
+    wait_for_line(&ms, &b, "shown", 30);
+    let (cw, ch) = Picture::render(&ms, &a, 80, 24).cell;
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("pane", &b).is_some());
+    let right = described.find("pane", &b).unwrap();
+    let (width, _, _) = app.frame(&ms);
+    let middle = |pixels: &[u8]| <[u8; 4]>::try_from(&pixels[((right[1] + ch) * width + right[0] + 2 * cw) * 4..][..4]).unwrap();
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| middle(pixels)[0] > 128);
+    let pixel = |(x, y): (usize, usize)| <[u8; 4]>::try_from(&pixels[(y * width + x) * 4..][..4]).unwrap();
+    let p = middle(&pixels);
+    assert!(p[0].abs_diff(p[2]) <= 2 && p[0] < 250, "the image is dimmed with its Pane: {p:?}");
+    // The image on the left stays in its Pane: the right one's first row,
+    // past its own image, is its dimmed background, as its last row is.
+    let background = pixel((right[0] + right[2] - 2, right[1] + right[3] - 2));
+    assert_eq!(pixel((right[0] + 10 * cw, right[1] + ch / 2)), background, "the left Pane's image stays in it");
 }
 
 #[test]
