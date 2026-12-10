@@ -7220,3 +7220,18 @@ fn text_is_found_in_a_terminals_history_and_screen() {
         assert_eq!(String::from_utf8_lossy(&out.stderr), "moonship: not found\n");
     }
 }
+
+#[test]
+fn a_letter_alone_goes_to_the_program_whatever_the_menus_hold() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // E is the key of Emoji & Symbols with fn, which AppKit adds to the
+    // Edit menu; F and G those of Find with ⌘.
+    for (code, c) in [(0x0e, "e"), (0x25, "l"), (0x03, "f"), (0x05, "g")] {
+        key(&mut app, "down", code, 0, [c; 3]);
+    }
+    ms.wait_for_screen(&id, |rows| rows[1] == "elfg");
+}

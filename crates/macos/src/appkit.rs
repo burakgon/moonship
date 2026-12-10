@@ -707,7 +707,9 @@ impl View {
                     return Err("no event".to_string());
                 }
                 // As AppKit does, the view has a pressed key held with Command
-                // or Control first, then the menus have any pressed key.
+                // or Control first, then the menus have it, or one held with
+                // fn: a key with none of them is the view's alone, as the
+                // Edit menu's Emoji & Symbols, which AppKit adds, is fn and E.
                 let down = kind == KeyKind::Down;
                 if only_the_view {
                     return Ok(down && view_key_equivalent(self.0, event));
@@ -717,7 +719,8 @@ impl View {
                     return Ok(true);
                 }
                 let menu = main_menu(shared_application(app));
-                if down && !menu.is_null() && perform_key_equivalent(menu, event) {
+                let for_menus = held || key.modifiers & modifiers::FUNCTION != 0;
+                if down && for_menus && !menu.is_null() && perform_key_equivalent(menu, event) {
                     return Ok(true);
                 }
                 message(self.0, event);
