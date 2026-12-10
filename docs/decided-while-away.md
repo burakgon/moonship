@@ -1565,9 +1565,9 @@ these are checked only in pictures of them):
   launch: its look in each theme; Add writes your own
   `~/.claude/settings.json`, after Rex's hooks, as `moonship hooks
   install` would.
-- The menus (File, Window) and their keys on your keyboard: ⌘T, ⌘D, ⇧⌘D, ⌘W, ⌃⇥,
-  ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
-  Terminal at work.
+- The menus (File, Edit, View, Window) and their keys on your keyboard:
+  ⌘T, ⌘D, ⇧⌘D, ⌘W, ⌘A, ⌘K, ⌃⇥, ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card
+  ⌘W shows before closing a Terminal at work.
 - A guessed Status's ring of beads beside a reported dot, in each theme.
 - Moonship.app (`tools/bundle.sh target/release/moonship target`, then
   `target/Moonship.app`): double-clicked, it should open its window in
@@ -1582,6 +1582,9 @@ these are checked only in pictures of them):
   what it would open.
 - ⌘+, ⌘- and ⌘0 on your keyboard, as AppKit fits the menu's keys to the
   layout; ⌘K; and ⌘ with fn and the arrows for the View menu's scrolling.
+- In a shell: ⌥← and ⌥→ a word back and on, ⌘← and ⌘→ to the line's ends,
+  ⌘⌫ erasing it; ⌘K at a prompt (the prompt drawn anew at the top) and
+  while a program prints (the rows above it blank, it going on below).
 - The find bar (⌘F), in each theme: what is found in orange under dark
   ink, the bar's own look over the Pane's top right, and its keys on your
   keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.
