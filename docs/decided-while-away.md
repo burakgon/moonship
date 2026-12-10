@@ -970,6 +970,21 @@ say the word and it changes.
   over the socket longer than the 16 KiB a report may be in a Terminal,
   which a hook sends only for a folder longer than any path.
 
+## Links
+
+- **⌘ held over a link underlines it, and ⌘-click opens it**, as in
+  Ghostty, iTerm2 and kitty: a plain click selects or goes to the program,
+  as a click on text always did. Only links to the web and to mail open
+  (http, https, mailto): a link may lead to a file or a program, which a
+  click should not run. A link is underlined in the Pane the pointer is
+  over, as the screen it shows numbers it; letting go of ⌘ takes the
+  underline away. The ⌘-click goes to no program, though it tracks the
+  mouse. Proven by tests on the control channel (in control mode the App
+  only tells what it would open) and on the pixels of the frames, against
+  9 deliberately broken builds; two survived, which changed code that
+  could never matter, now gone. Links in text that no program marked,
+  bare URLs, are yet to come.
+
 ## Waiting for you
 
 Things only you can do or decide:
@@ -1005,6 +1020,10 @@ these are checked only in pictures of them):
   ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
   Terminal at work.
 - A guessed Status's ring of beads beside a reported dot, in each theme.
+- A link (OSC 8, as `ls --hyperlink` or Claude Code prints them): held
+  ⌘ over it underlines it and shows a hand; ⌘-click opens it in your
+  browser. The tests never open one: in control mode the App only tells
+  what it would open.
 
 To decide:
 

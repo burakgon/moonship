@@ -144,6 +144,9 @@ fn open(
         key: false,
         heard: None,
         pointer: Pointer::Arrow,
+        link: None,
+        pointed: (0.0, 0.0),
+        links_opened: Vec::new(),
         alerts: Alerts::default(),
         sounded: Vec::new(),
         player: Player::default(),
@@ -352,6 +355,14 @@ struct Viewer {
     heard: Option<u32>,
     /// What the pointer looks like.
     pointer: Pointer,
+    /// The link the pointer is over with ⌘ held: its Pane, its number in
+    /// the screen the Pane shows, and where it leads.
+    link: Option<(usize, vt::Link, String)>,
+    /// Where the pointer was last.
+    pointed: (f64, f64),
+    /// The links a ⌘-click would have opened, in control mode, which opens
+    /// none.
+    links_opened: Vec<String>,
     alerts: Alerts,
     /// The Alerts sounded, and when, in control mode, which sounds none.
     sounded: Vec<(Alert, SystemTime)>,
@@ -454,6 +465,9 @@ impl Viewer {
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
+                if key.kind == Some(KeyKind::Modifiers) {
+                    self.hover(view, self.pointed.0, self.pointed.1, key.modifiers);
+                }
                 // The card that asks about Claude Code's hook takes every
                 // key: escape puts it away; return does not add the hook, as
                 // the card comes unasked, but takes away the card that told
@@ -507,6 +521,20 @@ impl Viewer {
             }
             Event::Close => self.quit(view),
             Event::Mouse(mouse) => {
+                // A ⌘-click on a link opens it, and goes nowhere else; nor does
+                // its release, as nothing was pressed.
+                if mouse.kind == MouseKind::Down
+                    && mouse.button == 0
+                    && mouse.modifiers & modifiers::COMMAND != 0
+                    && let Some(Pressed::Pane(i)) = self.target(mouse.x, mouse.y)
+                    && let Some((_, uri)) = self.panes.get(i).and_then(|pane| pane.link_at(mouse.x, mouse.y))
+                {
+                    self.open(&uri);
+                    return;
+                }
+                if matches!(mouse.kind, MouseKind::Moved | MouseKind::Dragged) {
+                    self.hover(view, mouse.x, mouse.y, mouse.modifiers);
+                }
                 let target = match mouse.kind {
                     MouseKind::Down => {
                         self.pressed = self.target(mouse.x, mouse.y);
@@ -932,11 +960,47 @@ impl Viewer {
         }
     }
 
+    /// Underlines the link the pointer is over with ⌘ held, and shows a
+    /// hand over it.
+    fn hover(&mut self, view: View, x: f64, y: f64, held: usize) {
+        self.pointed = (x, y);
+        let found = match (held & modifiers::COMMAND != 0, self.target(x, y)) {
+            (true, Some(Pressed::Pane(i))) => self.panes.get(i).and_then(|pane| pane.link_at(x, y)).map(|(link, uri)| (i, link, uri)),
+            _ => None,
+        };
+        let at = |link: &Option<(usize, vt::Link, String)>| link.as_ref().map(|&(i, link, _)| (i, link));
+        if at(&self.link) != at(&found) {
+            for (i, pane) in self.panes.iter_mut().enumerate() {
+                pane.link = found.as_ref().filter(|&&(at, ..)| at == i).map(|&(_, link, _)| link);
+            }
+            view.request_frame();
+        }
+        self.link = found;
+        self.point(x, y);
+    }
+
+    /// Opens a link to the web or to mail as macOS does; any other it
+    /// leaves, as a link may lead to a program, which a click should not
+    /// run. In control mode it keeps what it would open, for the control
+    /// channel's `opened`.
+    fn open(&mut self, uri: &str) {
+        let scheme = uri.split(':').next().unwrap_or_default().to_ascii_lowercase();
+        if !["http", "https", "mailto"].contains(&scheme.as_str()) {
+            return;
+        }
+        if self.control {
+            self.links_opened.push(uri.to_owned());
+        } else if let Err(reason) = appkit::open_url(uri) {
+            eprintln!("moonship: {reason}");
+        }
+    }
+
     /// Shows what the pointer is over: a resize pointer over a divider, or
     /// dragging one; over a Terminal's text, a text pointer, unless its
     /// program takes the mouse; else an arrow.
     fn point(&mut self, x: f64, y: f64) {
         self.pointer = match self.pressed.or_else(|| self.target(x, y)) {
+            Some(Pressed::Pane(_)) if self.link.is_some() => Pointer::Link,
             Some(Pressed::Divider(divider)) if divider.across() => Pointer::ResizeAcross,
             Some(Pressed::Divider(_)) => Pointer::ResizeDown,
             Some(Pressed::Pane(i)) if self.panes.get(i).is_some_and(|pane| lock(&pane.live).screen.modes().mouse == vt::MouseTracking::None) => Pointer::Text,
@@ -1238,7 +1302,12 @@ impl Viewer {
             },
             ["quit"] => self.quit(view),
             ["click", x, y, rest @ ..] => reply(click(view, x, y, rest)),
-            ["mouse", kind, button, x, y, clicks @ ..] => reply(mouse_control(view, kind, button, x, y, clicks.first().copied().unwrap_or("1"))),
+            ["mouse", kind, button, x, y, rest @ ..] => reply(mouse_control(view, kind, button, x, y, rest)),
+            ["link"] => match &self.link {
+                Some((_, _, uri)) => reply_text(uri),
+                None => reply(Ok(())),
+            },
+            ["links"] => reply_text(&self.links_opened.join("\n")),
             // Answered with what was copied, once Copy is handled: after this.
             ["copy"] => {
                 self.copy_wanted = true;
@@ -1300,6 +1369,7 @@ impl Viewer {
                 Pointer::Text => "text",
                 Pointer::ResizeAcross => "resize-across",
                 Pointer::ResizeDown => "resize-down",
+                Pointer::Link => "link",
             }),
             ["appearance", look @ ("light" | "dark" | "system")] => {
                 let dark = match *look {
@@ -1322,10 +1392,11 @@ impl Viewer {
 }
 
 /// A press and a release of a button: `button` 0 (the default) for the
-/// left one, 1 the right, 2 the middle; then `shift` to hold Shift.
+/// left one, 1 the right, 2 the middle; then `shift` or `command` to hold
+/// that key.
 fn click(view: View, x: &str, y: &str, rest: &[&str]) -> Result<(), String> {
     let button = rest.first().map_or(Ok(0), |b| number(b))?;
-    let held = if rest.get(1) == Some(&"shift") { modifiers::SHIFT } else { 0 };
+    let held = held(rest.get(1).copied())?;
     for kind in [MouseKind::Down, MouseKind::Up] {
         view.mouse(kind, button, number(x)?, number(y)?, held, 1)?;
     }
@@ -1336,7 +1407,21 @@ fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
     word.parse().map_err(|_| format!("not a number: {word}"))
 }
 
-fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, clicks: &str) -> Result<(), String> {
+/// The key held, by its name: none, `shift` or `command`.
+fn held(name: Option<&str>) -> Result<usize, String> {
+    match name {
+        None => Ok(0),
+        Some("shift") => Ok(modifiers::SHIFT),
+        Some("command") => Ok(modifiers::COMMAND),
+        Some(other) => Err(format!("not a key to hold: {other}")),
+    }
+}
+
+/// A mouse event: `kind`, `button`, where, then how many clicks (1 if
+/// left out) and the key held.
+fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, rest: &[&str]) -> Result<(), String> {
+    let clicks = rest.first().copied().unwrap_or("1");
+    let held = held(rest.get(1).copied())?;
     let kind = match kind {
         "down" => MouseKind::Down,
         "up" => MouseKind::Up,
@@ -1344,7 +1429,7 @@ fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, clicks:
         "move" => MouseKind::Moved,
         _ => return Err(format!("not a mouse event: {kind}")),
     };
-    view.mouse(kind, number(button)?, number(x)?, number(y)?, 0, number(clicks)?)
+    view.mouse(kind, number(button)?, number(x)?, number(y)?, held, number(clicks)?)
 }
 
 /// A key as AppKit would hand it to the view: `down`, `repeat`, `up`, or

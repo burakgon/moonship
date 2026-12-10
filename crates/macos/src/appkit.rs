@@ -279,6 +279,10 @@ methods! {
     fn ibeam_cursor() -> Id = Class c"NSCursor" c"IBeamCursor";
     fn column_resize_cursor() -> Id = Class c"NSCursor" c"columnResizeCursor";
     fn row_resize_cursor() -> Id = Class c"NSCursor" c"rowResizeCursor";
+    fn pointing_hand_cursor() -> Id = Class c"NSCursor" c"pointingHandCursor";
+    fn shared_workspace() -> Id = Class c"NSWorkspace" c"sharedWorkspace";
+    fn open_url_in(url: Id) -> bool = Instance c"NSWorkspace" c"openURL:";
+    fn url_with_string(string: Id) -> Id = Class c"NSURL" c"URLWithString:";
     fn set_cursor() = Instance c"NSCursor" c"set";
     fn general_pasteboard() -> Id = Class c"NSPasteboard" c"generalPasteboard";
     fn pasteboard_with_name(name: Id) -> Id = Class c"NSPasteboard" c"pasteboardWithName:";
@@ -327,6 +331,8 @@ pub enum Pointer {
     /// Over a divider between things side by side, or one above the other.
     ResizeAcross,
     ResizeDown,
+    /// Over a link a click opens.
+    Link,
 }
 
 /// Shows the pointer as `pointer` until it is shown otherwise.
@@ -340,6 +346,7 @@ pub fn set_pointer(pointer: Pointer) {
             Pointer::Text => ibeam_cursor(class),
             Pointer::ResizeAcross => column_resize_cursor(class),
             Pointer::ResizeDown => row_resize_cursor(class),
+            Pointer::Link => pointing_hand_cursor(class),
         };
         if !cursor.is_null() {
             set_cursor(cursor);
@@ -413,6 +420,22 @@ impl App {
         unsafe { set_badge_label(dock_tile(self.0), label.as_ref().map_or(std::ptr::null_mut(), |label| label.as_id())) };
         Ok(())
     }
+}
+
+/// Opens `uri` as macOS does: with whatever app handles its scheme, which
+/// comes to the front.
+pub fn open_url(uri: &str) -> Result<(), String> {
+    let (Some(workspace), Some(url_class)) = (crate::objc::class(c"NSWorkspace"), crate::objc::class(c"NSURL")) else {
+        return Err("AppKit cannot open links".into());
+    };
+    let string = cf::string(uri)?;
+    // SAFETY: NSURL answers a string with a URL or nil, autoreleased; the
+    // shared workspace lives as long as the process.
+    let opened = unsafe {
+        let url = url_with_string(url_class, string.as_id());
+        !url.is_null() && open_url_in(shared_workspace(workspace), url)
+    };
+    if opened { Ok(()) } else { Err(format!("macOS cannot open {uri}")) }
 }
 
 /// The names of the light and dark appearances: `NSAppearanceNameAqua`

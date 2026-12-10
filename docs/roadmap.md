@@ -70,9 +70,9 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
-- **Hyperlinks in the engine** (2026-12-10): OSC 8 links kept with the
-  text they mark, through snapshots, the history, reflow and `attach`. The
-  App is yet to open them.
+- **Hyperlinks** (2026-12-10): OSC 8 links kept with the text they mark,
+  through snapshots, the history, reflow and `attach`; ⌘ held over one
+  underlines it, ⌘-click opens it, to the web or to mail only.
 - **Reflow** (2026-12-10): a narrower or wider screen lays its lines out
   anew, the history's too, the cursor keeping its place in its line; the
   history keeps 10,000 lines rather than rows, so that a narrower screen
@@ -218,8 +218,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 - **Terminal engine, long tail**, ordered by what real programs send
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
-  OSC titles, links, clipboard and notifications, images (kitty graphics,
-  sixel).
+  OSC titles, bare URLs made links, clipboard and notifications, images
+  (kitty graphics, sixel).
 - **Restore after a reboot, the rest**: titles.
 - **A Keeper the App starts is the App's child**: once it ends, it waits
   to be collected until the App ends. It should start a fork apart, so

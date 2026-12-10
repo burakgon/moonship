@@ -27,6 +27,9 @@ pub struct View<'a> {
     pub composing: (&'a str, usize),
     /// The first and last selected cells, as (row, column).
     pub selection: Option<((usize, usize), (usize, usize))>,
+    /// The link under the pointer with ⌘ held, which is never none: its
+    /// cells are underlined.
+    pub link: Option<vt::Link>,
 }
 
 /// Where a label lies in its room: at its start, in its middle or at its
@@ -299,6 +302,9 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             let line_color = pack(theme.color(style.underline_color, fg));
             let (top, thick) = (glyphs.underline.0 as i32, glyphs.underline.1 as u16);
             match style.underline {
+                Underline::None if view.link == Some(style.link) => {
+                    quads.push(solid(x, y + top, cw as u16, thick, line_color));
+                }
                 Underline::None => {}
                 Underline::Double => {
                     quads.push(solid(x, y + top, cw as u16, thick, line_color));

@@ -162,6 +162,9 @@ pub struct Pane {
     /// The history shown in place of the screen, if it is scrolled back,
     /// and the row asked for last.
     back: Option<Back>,
+    /// The link under the pointer with ⌘ held, by its number in the screen
+    /// shown: underlined.
+    pub link: Option<vt::Link>,
     wanted: Option<u64>,
 }
 
@@ -274,6 +277,7 @@ impl Pane {
             scrolled: (0.0, 0.0),
             selection: None,
             back: None,
+            link: None,
             wanted: None,
         }
     }
@@ -336,7 +340,7 @@ impl Pane {
         let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
         let selection = self.selection.and_then(|s| s.span(shown));
         let composing = if self.back.is_some() { ("", 0) } else { composing };
-        renderer::View { screen: shown, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection }
+        renderer::View { screen: shown, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection, link: self.link }
     }
 
     /// What is selected, as text.
@@ -362,6 +366,16 @@ impl Pane {
         let col = ((x - self.at.0 as f64).max(0.0) as usize / cw).min(usize::from(cols) - 1);
         let row = ((y - self.at.1 as f64).max(0.0) as usize / ch).min(usize::from(rows) - 1);
         (col as u16, row as u16)
+    }
+
+    /// The link of the cell at a point, as shown, on the screen or in the
+    /// history scrolled back to: its number there and where it leads.
+    pub fn link_at(&self, x: f64, y: f64) -> Option<(vt::Link, String)> {
+        let (col, row) = self.cell_at(x, y);
+        let live = lock(&self.live);
+        let shown = self.back.as_ref().map_or(&live.screen, |back| &back.screen);
+        let cell = shown.line(usize::from(row)).get(usize::from(col))?;
+        Some((cell.style.link, shown.link(cell)?.to_owned()))
     }
 
     /// Gives the mouse to the program, if it tracks it and Shift is not

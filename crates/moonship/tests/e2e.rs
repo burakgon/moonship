@@ -6013,3 +6013,69 @@ fn shutdown_returns_at_once_though_the_keeper_waits_to_be_collected() {
     assert!(started.elapsed() < Duration::from_secs(2), "shutdown took {:?}", started.elapsed());
     keeper.wait().unwrap();
 }
+
+#[test]
+fn a_command_click_opens_a_link_to_the_web_or_to_mail_and_no_other() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]8;;https://example.com/a\033\\web\033]8;;\033\\ \033]8;;file:///etc/hosts\033\\file\033]8;;\033\\\n'; exec sleep 60";
+    let id = ms.open(&["sh", "-c", script]);
+    ms.ok(&["resize", &id, "30", "3"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "web file");
+    let (cw, ch) = Picture::render(&ms, &id, 30, 3).cell;
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // Over a link with no key held, text; with ⌘, the link, and a hand.
+    assert_eq!(app.ask(&format!("mouse move 0 {} 1", at(1, 0))), "ok");
+    assert_eq!((app.ask("pointer"), app.ask("link")), ("ok text".to_owned(), "ok".to_owned()));
+    let (width, _, plain) = app.frame(&ms);
+    assert_eq!(app.ask(&format!("mouse move 0 {} 1 command", at(1, 0))), "ok");
+    assert_eq!((app.ask("pointer"), app.ask("link")), ("ok link".to_owned(), "ok https://example.com/a".to_owned()));
+    // The link's three cells are underlined, and nothing else changes.
+    let (_, _, hovered) = app.frame(&ms);
+    let changed: Vec<(usize, usize)> = (0..plain.len() / 4).filter(|&i| plain[i * 4..][..4] != hovered[i * 4..][..4]).map(|i| (i % width, i / width)).collect();
+    assert!(!changed.is_empty() && changed.iter().all(|&(x, y)| x < 3 * cw && y < ch), "changed {} pixels, among them {:?}", changed.len(), changed.iter().find(|&&(x, y)| x >= 3 * cw || y >= ch));
+    // Letting go of ⌘ takes the underline away.
+    assert_eq!(app.ask("key flags 37 0 - - -"), "ok");
+    assert_eq!((app.ask("link"), app.frame(&ms).2 == plain), ("ok".to_owned(), true));
+    // A ⌘-click opens it; a file link it does not open, nor a ⌘-click on
+    // no link. In control mode nothing opens: the App tells what would.
+    for col in [1, 5, 12] {
+        assert_eq!(app.ask(&format!("click {} 0 command", at(col, 0))), "ok");
+    }
+    assert_eq!(app.ask("links"), "ok https://example.com/a");
+}
+
+#[test]
+fn a_link_is_underlined_only_in_the_pane_the_pointer_is_over_and_a_command_click_goes_to_no_program() {
+    let ms = Moonship::new();
+    // Each prints the same link first, which each screen numbers alike; the
+    // first tracks the mouse.
+    let link = r"printf '\033]8;;https://example.com/a\033\\link\033]8;;\033\\\r\n'";
+    let a = ms.open(&["sh", "-c", &format!(r"{link}; printf '\033[?1000h\033[?1006h'; stty raw -echo; printf 'ready\r\n'; exec cat -v")]);
+    let b = ms.open(&["sh", "-c", &format!("{link}; exec sleep 60")]);
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"ready"));
+    ms.wait_for_screen(&b, |rows| rows[0] == "link");
+    let (cw, ch) = Picture::render(&ms, &a, 80, 24).cell;
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("pane", &b).is_some());
+    let [x, y, ..] = described.find("pane", &a).unwrap();
+    let at = format!("{} {}", x + cw / 2, y + ch / 2);
+    let (width, _, plain) = app.frame(&ms);
+    assert_eq!(app.ask(&format!("mouse move 0 {at} 1 command")), "ok");
+    assert_eq!(app.ask("link"), "ok https://example.com/a");
+    let (_, _, hovered) = app.frame(&ms);
+    let changed: Vec<(usize, usize)> = (0..plain.len() / 4).filter(|&i| plain[i * 4..][..4] != hovered[i * 4..][..4]).map(|i| (i % width, i / width)).collect();
+    let in_link = |&(px, py): &(usize, usize)| (x..x + 4 * cw).contains(&px) && (y..y + ch).contains(&py);
+    assert!(!changed.is_empty() && changed.iter().all(in_link), "{} pixels changed, among them {:?}", changed.len(), changed.iter().find(|p| !in_link(p)));
+    // A click on it with no key held goes to the program; with ⌘, it opens
+    // the link, and neither its press nor its release goes to the program.
+    assert_eq!(app.ask(&format!("click {at}")), "ok");
+    wait_until_sent(&ms, &a, "^[[<0;1;1M^[[<0;1;1m");
+    assert_eq!(app.ask("links"), "ok");
+    assert_eq!(app.ask(&format!("click {at} 0 command")), "ok");
+    assert_eq!(app.ask("links"), "ok https://example.com/a");
+    app.frame(&ms);
+    assert_eq!(sent(&ms, &a), "^[[<0;1;1M^[[<0;1;1m");
+}
