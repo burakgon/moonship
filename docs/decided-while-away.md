@@ -112,7 +112,12 @@ say the word and it changes.
     until Gemini found it, with the test that shows it. These came from a
     second opinion, Gemini's, asked as the work
     went; its ring for that output, with a timer giving its memory back,
-    went no faster (325 MB/s to 326) and was left out.
+    went no faster (325 MB/s to 326) and was left out. Telling each
+    terminal it runs at 38400 baud, as xterm's do, changes nothing here:
+    macOS keeps a terminal's output in a ring of 1024 bytes
+    (`TTYCLSIZE`) whatever its speed, which moves only a high-water mark
+    that a full ring overrides (319 MB/s and 329 in the same rounds, the
+    Keeper taking as much of the processor); it was left out.
 - **The engine finds where printable ASCII stops eight bytes at a time,
   and lays a flood of lines out in one pass.** A byte below 0x20, or 0xff,
   sets its high bit once 0x20 is taken from it, and one from 0x7f to 0xfe
