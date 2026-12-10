@@ -79,8 +79,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   tested on kitty's own vectors and pixel by pixel.
 - **Moonship.app** (2026-12-10): `tools/bundle.sh` makes it from a
   binary, signed ad hoc (1.36 MB then, 1.56 MB with the day's work), beside
-  the bundle it replaces and renamed into its place; opened from the Finder or the Dock it
-  is the App, and the App in it knows its bundle.
+  the bundle it replaces and renamed into its place; opened from the Finder
+  or the Dock it is the App, and the App in it knows its bundle.
 - **Crash reports** (2026-12-10): a crash of any process leaves what its
   panic said, where, and how it got there in `~/Library/Logs/Moonship`,
   twenty kept; nothing is sent anywhere.
