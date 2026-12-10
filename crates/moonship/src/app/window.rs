@@ -28,7 +28,7 @@ use super::sounds::Player;
 use super::glyphs::{Glyphs, Style};
 use super::keys::Keyboard;
 use super::menus::{self, Command};
-use super::pane::{self, Ask, Asker, Marked, Pane, lock};
+use super::pane::{self, Ask, Asker, Copied, Marked, Pane, lock};
 use super::renderer::{Align, Mark, Renderer};
 use super::sidebar::{self, Bar, Divider, Rect};
 use super::theme::{DARK, Theme};
@@ -165,6 +165,7 @@ fn open(
         closing: None,
         hooking: None,
         foregrounds: Arc::default(),
+        copied: Arc::default(),
         opened: None,
         app,
         control,
@@ -283,6 +284,14 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 pane::found(&live, asked, &reply);
                 waker.wake();
             }
+            Some(Asker::Copied(copied)) => {
+                let text = match Reply::decode(&reply) {
+                    Some(Reply::Text { text }) => Some(text),
+                    _ => None,
+                };
+                *copied.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text);
+                waker.wake();
+            }
             Some(Asker::Closing(id, answers)) => {
                 let answer = match Reply::decode(&reply) {
                     Some(Reply::Foreground { name, busy }) => Some((name, busy)),
@@ -377,6 +386,8 @@ const DRAG: f64 = 4.0;
 struct Viewer {
     /// The Terminals shown, in the order they are drawn.
     panes: Vec<Pane>,
+    /// The text of a Terminal selected whole, once the Core tells it.
+    copied: Copied,
     /// Points the View menu made the Terminals' text bigger by, or smaller:
     /// never written to the settings, which keep their size.
     zoomed: f64,
@@ -515,6 +526,11 @@ impl Viewer {
                                     Some(_) => pane.find_further(command == Command::FindNext),
                                     None => pane.open_finding(view),
                                 }
+                            }
+                        }
+                        Command::SelectAll => {
+                            if let Some(pane) = self.panes.get_mut(self.focused) {
+                                pane.select_all(view);
                             }
                         }
                         Command::ClearScrollback => {
@@ -760,6 +776,11 @@ impl Viewer {
                 let bytes = lock(&pane.live).screen.modes().paste(&text);
                 self.type_in(view, bytes);
             }
+            // The whole Terminal's text is the Core's: it goes on the
+            // pasteboard once the Core tells it.
+            Event::Copy if let Some(pane) = self.panes.get(self.focused).filter(|pane| pane.selects_all()) => {
+                let _ = self.requests.send((Request::Text { id: pane.id }, Some(Asker::Copied(self.copied.clone()))));
+            }
             Event::Copy => {
                 let text = self.panes.get(self.focused).and_then(Pane::selected);
                 if let Some(text) = text
@@ -970,6 +991,17 @@ impl Viewer {
         let controls = std::mem::take(&mut *self.controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for line in controls {
             self.obey(view, &line);
+        }
+        let copied = self.copied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        // What the Pane shows, if the Core could not tell the whole.
+        let copied = copied.map(|told| told.unwrap_or_else(|| self.panes.get(self.focused).map(Pane::shown_text).unwrap_or_default()));
+        if let Some(text) = copied {
+            if let Err(reason) = view.set_pasteboard_text(&text) {
+                eprintln!("moonship: cannot copy: {reason}");
+            }
+            if std::mem::take(&mut self.copy_wanted) {
+                reply_text(&view.pasteboard_text().unwrap_or_default());
+            }
         }
         let answers = std::mem::take(&mut *self.foregrounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for (id, answer) in answers {
@@ -1544,9 +1576,10 @@ impl Viewer {
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
-            [what @ ("new-terminal" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
+            [what @ ("new-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {
                     "new-terminal" => Command::NewTerminal,
+                    "select-all" => Command::SelectAll,
                     "find" => Command::Find,
                     "find-next" => Command::FindNext,
                     "find-previous" => Command::FindPrevious,

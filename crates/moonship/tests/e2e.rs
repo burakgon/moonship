@@ -2317,14 +2317,11 @@ fn render_keeps_its_glyphs_in_bounded_memory_whatever_a_program_prints() {
     ms.wait_for_screen(&plain, |rows| rows[0] == "x");
     // The most memory a render takes, in MiB.
     let png = ms.dir.join("screen.png");
+    // In the test's own home and settings, as every command it runs: never
+    // the user's, whose theme would draw it otherwise.
     let peak = |id: &str| -> u64 {
-        let out = Command::new("/usr/bin/time")
-            .arg("-l")
-            .arg(ms.dir.join("moonship"))
-            .args(["render", id, png.to_str().unwrap()])
-            .env("MOONSHIP_RUNTIME_DIR", ms.dir.join("run"))
-            .output()
-            .unwrap();
+        let moonship = ms.dir.join("moonship");
+        let out = ms.command_from(std::path::Path::new("/usr/bin/time"), &["-l", moonship.to_str().unwrap(), "render", id, png.to_str().unwrap()]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let report = String::from_utf8_lossy(&out.stderr);
         let line = report.lines().find(|line| line.contains("peak memory footprint")).unwrap();
@@ -3371,6 +3368,9 @@ const BEFORE_FIND: &str = "11ea6fe";
 
 /// The version before Panes opened beside a Terminal.
 const BEFORE_BESIDE: &str = "1e76917";
+
+/// The version before Select All: its Core cannot tell a Terminal's text.
+const BEFORE_TEXT: &str = "fda297c";
 
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
@@ -7628,4 +7628,50 @@ fn a_shell_the_app_opens_reads_the_users_startup_files_whatever_launchd_gave_it(
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.trim_end().ends_with('%')));
     ms.ok(&["write", &id, "moonship-stand-in-7f3a\r"]);
     ms.wait_for_screen(&id, |rows| rows.contains(&"stand-in ran"));
+}
+
+#[test]
+fn select_all_copies_the_whole_terminal_its_history_too() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty -echo; read x; printf '\\033[?25l'; seq 1 30; printf 'a line long enough to wrap: 0123456789'; read y"]);
+    ms.ok(&["resize", &id, "20", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.ends_with("6789")));
+    let (cw, ch) = Picture::render(&ms, &id, 20, 5).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, before) = app.frame(&ms);
+    // ⌘A: every cell shown is drawn selected, a cell's top left pixel
+    // holding no ink.
+    assert_eq!(app.ask("select-all"), "ok");
+    let corner = |pixels: &[u8], row: usize, col: usize| pixels[(row * ch * width + col * cw) * 4..][..4].to_vec();
+    let (_, _, selected) = app.frame_until(&ms, |pixels| corner(pixels, 0, 0) != corner(&before, 0, 0));
+    let highlight = corner(&selected, 0, 0);
+    assert!((0..5).all(|row| (0..20).all(|col| corner(&selected, row, col) == highlight)));
+    // ⌘C: every line, the history's too, the one autowrap made rows of
+    // whole.
+    let lines: Vec<String> = (1..=30).map(|n| n.to_string()).collect();
+    let all = format!("{}\na line long enough to wrap: 0123456789", lines.join("\n"));
+    // (After the empty line the return echoes, if it comes before `stty`.)
+    let copied = app.ask("copy");
+    assert_eq!(copied.strip_prefix("ok ").unwrap().trim_start_matches("\\n"), all.replace('\n', "\\n"));
+    // A click selects nothing again.
+    assert_eq!(app.ask(&format!("click {} {}", cw / 2, ch / 2)), "ok");
+    app.frame_until(&ms, |pixels| corner(pixels, 0, 0) == corner(&before, 0, 0));
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn select_all_under_a_core_of_before_copies_what_is_shown_previous_version() {
+    let ms = Moonship::new();
+    let old = version_at(BEFORE_TEXT);
+    let opened = ms.command_from(&old, &["open", "--", "sh", "-c", "stty -echo; seq 1 30; printf end; read y"]).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.contains(&"end"));
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // The Core refuses to tell the whole: what the window shows is copied,
+    // and the pasteboard is never emptied.
+    assert_eq!(app.ask("select-all"), "ok");
+    let shown = ms.ok(&["read", &id]).trim_end().replace('\n', "\\n");
+    assert_eq!(app.ask("copy"), format!("ok {shown}"));
 }

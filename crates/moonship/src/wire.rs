@@ -94,6 +94,9 @@ pub enum Request {
     /// works in, or in `cwd` if that is not known, as a Pane on a side of
     /// it (as `Join` numbers sides), and look at it: answered `Opened`.
     Beside { id: u32, side: u32, argv: Vec<String>, cwd: String, env: Vec<String> },
+    /// The text of Terminal `id`'s history and screen, as Select All copies
+    /// it (`vt::Screen::all_text`): answered `Text`.
+    Text { id: u32 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -134,6 +137,7 @@ pub enum Reply {
     /// Where text asked for is, by its first and last cells as (row,
     /// column); none if it is nowhere further.
     Found { place: Option<((u64, u32), (u64, u32))> },
+    Text { text: String },
 }
 
 /// What the Sidebar shows of a Terminal: its title, the program it was
@@ -249,6 +253,7 @@ impl Request {
             Request::Find { id, text, row, col, backwards } => w.tag(25).u32(*id).str(text).u64(*row).u32(*col).u32(u32::from(*backwards)),
             Request::Clear { id } => w.tag(26).u32(*id),
             Request::Beside { id, side, argv, cwd, env } => w.tag(27).u32(*id).u32(*side).strs(argv).str(cwd).strs(env),
+            Request::Text { id } => w.tag(28).u32(*id),
         };
         w.finish()
     }
@@ -293,6 +298,7 @@ impl Request {
             25 => Request::Find { id: r.u32()?, text: r.str()?, row: r.u64()?, col: r.u32()?, backwards: r.u32()? != 0 },
             26 => Request::Clear { id: r.u32()? },
             27 => Request::Beside { id: r.u32()?, side: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
+            28 => Request::Text { id: r.u32()? },
             _ => return None,
         };
         r.end(request)
@@ -349,6 +355,7 @@ impl Reply {
             }
             Reply::Found { place: None } => w.tag(17).u32(0),
             Reply::Found { place: Some(((row, col), (last_row, last_col))) } => w.tag(17).u32(1).u64(*row).u32(*col).u64(*last_row).u32(*last_col),
+            Reply::Text { text } => w.tag(18).str(text),
         };
         w.finish()
     }
@@ -404,6 +411,7 @@ impl Reply {
                 0 => Reply::Found { place: None },
                 _ => Reply::Found { place: Some(((r.u64()?, r.u32()?), (r.u64()?, r.u32()?))) },
             },
+            18 => Reply::Text { text: r.str()? },
             _ => return None,
         };
         r.end(reply)

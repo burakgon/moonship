@@ -148,7 +148,15 @@ pub enum Asker {
     Closing(u32, Foregrounds),
     /// A Pane's find bar, told where its find, by its number, found the text.
     Found(Shared, u64),
+    /// The window, which puts on the pasteboard the text of a Terminal
+    /// selected whole.
+    Copied(Copied),
 }
+
+/// The text of a Terminal selected whole, as the Core told it, for the
+/// pasteboard; None inside if the Core could not tell it, as one of before
+/// Select All cannot.
+pub type Copied = Arc<Mutex<Option<Option<String>>>>;
 
 /// What the Core told of the programs in Terminals the window would close,
 /// by Terminal: the program's name and whether closing ends work; None
@@ -170,6 +178,8 @@ enum Unit {
     Cells,
     Words,
     Lines,
+    /// The whole Terminal: every row shown, and the history's too.
+    All,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -187,6 +197,10 @@ impl Selection {
     /// The first and last cells selected now; None if nothing is, or it
     /// scrolled off the screen.
     fn span(&self, screen: &vt::Screen) -> Option<((usize, usize), (usize, usize))> {
+        let (cols, rows) = screen.size();
+        if self.unit == Unit::All {
+            return Some(((0, 0), (usize::from(rows) - 1, usize::from(cols) - 1)));
+        }
         let shift = usize::try_from(screen.scrolled().saturating_sub(self.at)).unwrap_or(usize::MAX);
         if self.anchor.0 < shift && self.head.0 < shift {
             return None;
@@ -197,7 +211,7 @@ impl Selection {
         match self.unit {
             Unit::Cells => (first != last).then_some((first, last)),
             Unit::Words => Some(((first.0, screen.word_at(first.0, first.1).0), (last.0, screen.word_at(last.0, last.1).1))),
-            Unit::Lines => Some(((first.0, 0), (last.0, usize::from(screen.size().0) - 1))),
+            Unit::Lines | Unit::All => Some(((first.0, 0), (last.0, usize::from(cols) - 1))),
         }
     }
 }
@@ -592,9 +606,29 @@ impl Pane {
 
     /// What is selected, as text: of the history if it is scrolled back.
     pub fn selected(&self) -> Option<String> {
+        if self.selects_all() {
+            return None;
+        }
         let live = lock(&self.live);
         let shown = self.shown(&live);
         self.selection.and_then(|s| s.span(shown)).map(|(first, last)| shown.text_between(first, last))
+    }
+
+    /// Selects the whole Terminal, its history too, which the Core keeps.
+    pub fn select_all(&mut self, view: View) {
+        self.selection = Some(Selection { anchor: (0, 0), head: (0, 0), unit: Unit::All, at: 0 });
+        view.request_frame();
+    }
+
+    /// Whether the whole Terminal is selected: its text is the Core's to tell.
+    pub fn selects_all(&self) -> bool {
+        self.selection.is_some_and(|s| s.unit == Unit::All)
+    }
+
+    /// The text of what it shows: the screen, or the history shown.
+    pub fn shown_text(&self) -> String {
+        let live = lock(&self.live);
+        self.shown(&live).all_text()
     }
 
     /// Sizes the screen to `width` by `height` pixels, with cells of a new

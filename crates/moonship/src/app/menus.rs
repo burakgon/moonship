@@ -36,10 +36,12 @@ pub enum Command {
     /// right, or below it.
     NewPaneRight,
     NewPaneBelow,
+    /// Select the whole of the Terminal keys go to: its history and screen.
+    SelectAll,
 }
 
 impl Command {
-    const ALL: [Command; 20] = [
+    const ALL: [Command; 21] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -60,6 +62,7 @@ impl Command {
         Command::ScrollToBottom,
         Command::NewPaneRight,
         Command::NewPaneBelow,
+        Command::SelectAll,
     ];
 
     /// The command a menu item gives by its number.
@@ -88,6 +91,7 @@ const EDIT: Menu = Menu {
     items: &[
         Action("Copy", c"copy:", "c", COMMAND),
         Action("Paste", c"paste:", "v", COMMAND),
+        Do("Select All", Command::SelectAll as isize, "a", COMMAND),
         Separator,
         Do("Find…", Command::Find as isize, "f", COMMAND),
         Do("Find Next", Command::FindNext as isize, "g", COMMAND),

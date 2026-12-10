@@ -775,6 +775,42 @@ impl Screen {
         g.erase_display(3);
     }
 
+    /// The text of the history and the main screen, the one underneath the
+    /// alternate screen if that is shown, as a selection of all of it
+    /// copies: a line a line, the rows autowrap made of one joined, without
+    /// the blanks at its end; without blank lines at the end.
+    pub fn all_text(&self) -> String {
+        let g = &self.grid;
+        let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
+        let mut decoder = Screen::decoder(g.cols());
+        let (mut text, mut line, mut spacer) = (String::new(), String::new(), false);
+        for i in 0..g.history.len() + main.len() {
+            let (cells, grid, wrapped): (&[Cell], &Grid, bool) = match i.checked_sub(g.history.len()) {
+                Some(row) => (&main[row], g, main[row].last().is_some_and(Cell::wrapped)),
+                None => {
+                    let (a, b) = g.history.row(i);
+                    decoder.decode(a, b);
+                    (&decoder.grid.cells[0], &decoder.grid, g.history.wrapped(i))
+                }
+            };
+            // The blank a wide cluster left as it went whole to this row is
+            // no text.
+            if spacer && cells.first().is_some_and(|cell| cell.width() == 2) {
+                line.pop();
+            }
+            cells.iter().filter(|cell| cell.width() > 0).for_each(|cell| line.push_str(grid.text(cell)));
+            spacer = wrapped && cells.last().is_some_and(|cell| cell.unwrapped() == Cell::BLANK);
+            if !wrapped {
+                text.push_str(line.trim_end());
+                text.push('\n');
+                line.clear();
+            }
+        }
+        text.push_str(line.trim_end());
+        text.truncate(text.trim_end_matches('\n').len());
+        text
+    }
+
     /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
         (0..self.grid.history.len()).map(|i| self.grid.history.text(i)).collect()

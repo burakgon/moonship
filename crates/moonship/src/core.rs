@@ -612,6 +612,10 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            Request::Text { id } => match self.terminals.get(&id) {
+                Some(t) => Reply::Text { text: t.screen.all_text() },
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
             Request::Beside { id, side, argv, cwd, env } => {
                 let (Some(side), Some(t)) = (layout::side_from_code(side), self.terminals.get(&id)) else {
                     return Reply::Failed { reason: format!("no terminal {id}, or no such side") };

@@ -89,6 +89,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   through snapshots, the history, reflow and `attach`; ⌘ held over one
   underlines it, ⌘-click opens it, to the web or to mail only. A URL in
   the text is one too, wrapped or not.
+- **Select All** (2026-12-10): ⌘A, the whole Terminal; ⌘C copies its
+  history too, lines whole.
 - **Panes opened beside** (2026-12-10): ⌘D and ⇧⌘D, a shell on the right
   of the Terminal keys go to or below it, in its folder.
 - **Clear Scrollback** (2026-12-10): ⌘K forgets the history and blanks the
@@ -259,7 +261,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   being sent them anew, worth it only if programs come to fill screens
   with raw pixels (measured: 13 to 30 ms for what yazi and `icat` keep,
   270 to 340 ms for both screens full); sixel.
-- **Restore after a reboot, the rest**: titles.
+- **Restore after a reboot, the rest**: titles, held back for now (see
+  docs/decided-while-away.md, To decide).
 - **Keys, the rest**: whether `keyUp:` arrives while Command is held is to
   be checked (Control with Return and with `/` are taken in
   `performKeyEquivalent:` since 2026-12-10, to be seen on a keyboard). Menu keys in the tests depend on the layout the machine has

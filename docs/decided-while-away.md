@@ -1146,6 +1146,26 @@ say the word and it changes.
   10 deliberately broken builds; the one that survived only scans a URL
   found again for another inside it, which finds none it does not hold.
 
+## Select All
+
+- **⌘A selects the whole Terminal keys go to, its history too**, as Select
+  All does in any Mac app's Edit menu: every cell shown is drawn selected,
+  and ⌘C copies every line of the history and the screen (the main one
+  while the alternate one is shown), the rows autowrap made of a line
+  joined, without blanks at line ends or blank lines at the end, as a
+  selection copies. The App keeps no history, so the Core tells the text
+  (a new request, Text) and the App puts it on the pasteboard once it
+  comes. A click selects nothing again. A Core of before cannot tell it:
+  then what the Pane shows is copied, and the pasteboard never emptied.
+  Proven by tests of the engine (a randomized one: the text is the same on
+  the screen and once in the history), of the App, and of the App under a
+  Core of before, against 6 deliberately broken builds.
+- **A test read your own settings**: the memory measurement of a render ran
+  the command without the test's home and settings, so it drew in the
+  theme you chose (OLED, at 11:41 today) where its references drew in the
+  default, and failed; it runs in the test's own now, as every other
+  command of the tests does.
+
 ## Find
 
 - **⌘F opens a find bar over the Pane keys go to, and finds in its
@@ -1566,6 +1586,10 @@ these are checked only in pictures of them):
   crash of the Core and a Handoff; and in the history, scrolled back.
 
 To decide:
+
+- Titles after a reboot (the roadmap's "Restore, the rest"): not built, as
+  a Terminal brought back runs a shell anew, and the title a program set
+  before would name what no longer runs; an agent resumed sets its own.
 
 - Whether an Agent that only rings a bell or sends a notification should
   be heard as waiting for you (now), or as done; and whether two seconds

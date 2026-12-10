@@ -2528,10 +2528,12 @@ fn text_is_found_alike_on_the_screen_and_in_the_history() {
             let each = NEEDLES.iter().flat_map(|needle| froms.iter().flat_map(move |&from| [true, false].map(|back| (needle, from, back))));
             each.map(|(needle, from, back)| s.find(needle, from, back)).collect()
         };
-        let on_screen = finds(&s);
+        let (on_screen, all) = (finds(&s), s.all_text());
         s.feed(format!("\x1b[{rows};1H{}", "\n".repeat(usize::from(rows))).as_bytes());
         assert_eq!(s.history_total(), end, "case {case}");
         assert_eq!(finds(&s), on_screen, "case {case}: {cols}x{rows} {text:?}");
+        // And its text, all of it, the same.
+        assert_eq!(s.all_text(), all, "case {case}: {cols}x{rows} {text:?}");
     }
 }
 
@@ -2580,4 +2582,22 @@ fn clearing_the_history_blanks_the_rows_above_the_cursor_too_when_asked() {
     s.clear_history(true);
     assert_eq!(s.history_len(), 2);
     assert_eq!(s.rows(), ["", "", "x", ""]);
+}
+
+#[test]
+fn all_the_text_is_the_history_and_the_main_screen_a_line_a_line() {
+    // Lines that scrolled off, one autowrap made two rows of, a wide
+    // character that went whole to the next row, blanks at line ends.
+    let mut s = Screen::new(5, 3);
+    s.feed("one  \r\n0123456789ab\r\nabcd日\r\nlast".as_bytes());
+    assert!(s.history_len() > 0);
+    assert_eq!(s.all_text(), "one\n0123456789ab\nabcd日\nlast");
+    // Blank lines at the end are none of it; blank lines between are.
+    let mut s = Screen::new(10, 5);
+    s.feed(b"a\r\n\r\nb");
+    assert_eq!(s.all_text(), "a\n\nb");
+    // The main screen while the alternate one is shown.
+    s.feed(b"\x1b[?1049hfull");
+    assert_eq!(s.all_text(), "a\n\nb");
+    assert_eq!(Screen::new(4, 2).all_text(), "");
 }
