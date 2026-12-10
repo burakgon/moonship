@@ -1514,7 +1514,10 @@ impl Grid {
                     self.reply(&reply);
                 }
             }
-            b'd' => self.images.abort(),
+            b'd' => {
+                let cursor = (self.row, self.col.min(self.cols() - 1));
+                self.images.delete(&command, cursor, self.cells.len());
+            }
             // Animation is not done here: answered as kitty answers it for
             // images that cannot have frames, unless quiet.
             b'f' | b'c' => {

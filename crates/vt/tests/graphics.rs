@@ -375,3 +375,83 @@ fn a_place_follows_its_cell_as_lines_are_laid_out_anew_and_rows_come_and_go() {
     s.resize(10, 5);
     assert_eq!(rows_and_cols(&s), [(1, 2)]);
 }
+
+/// A screen with images 1 and 2 kept, a cell each, image 1 put at (row 1,
+/// col 1) with placement id 7 and at (3, 4) with z=-1, image 2 at (2, 2)
+/// with z=5; and image 3 kept, put nowhere.
+fn screen_with_places() -> Screen {
+    let mut s = screen_with_an_image();
+    s.feed(g("a=t,i=2,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    s.feed(g("a=t,i=3,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    s.feed(format!("\x1b[1;1H{}\x1b[3;4H{}\x1b[2;2H{}", g("a=p,i=1,p=7,C=1,q=2", ""), g("a=p,i=1,z=-1,C=1,q=2", ""), g("a=p,i=2,z=5,C=1,q=2", "")).as_bytes());
+    s
+}
+
+/// What a screen keeps after a delete: its places, as image ids and
+/// rows, and its images' ids.
+fn after(delete: &str) -> (Vec<(u32, i64)>, Vec<u32>) {
+    let mut s = screen_with_places();
+    assert_eq!(answers(&mut s, &g(&format!("a=d,{delete}"), "")), "", "a delete is never answered");
+    let mut places: Vec<(u32, i64)> = s.placements().iter().map(|p| (p.image.id, p.row)).collect();
+    places.sort();
+    (places, s.images().iter().map(|i| i.id).collect())
+}
+
+#[test]
+fn a_delete_takes_places_and_in_capitals_the_images_left_with_none() {
+    let all = vec![1, 2, 3];
+    // Everything on the screen: a=d alone is d=a.
+    assert_eq!(after("d=a"), (vec![], all.clone()));
+    assert_eq!(after("q=0"), (vec![], all.clone()));
+    assert_eq!(after("d=A"), (vec![], vec![3]));
+    // By image: all its places, or one by its id; in capitals, the image
+    // too once it has none, and one never put; a place id matching none
+    // frees nothing.
+    assert_eq!(after("d=i,i=1"), (vec![(2, 1)], all.clone()));
+    assert_eq!(after("d=i,i=1,p=7"), (vec![(1, 2), (2, 1)], all.clone()));
+    assert_eq!(after("d=I,i=1"), (vec![(2, 1)], vec![2, 3]));
+    assert_eq!(after("d=I,i=1,p=7"), (vec![(1, 2), (2, 1)], all.clone()));
+    assert_eq!(after("d=I,i=1,p=99"), (vec![(1, 0), (1, 2), (2, 1)], all.clone()));
+    assert_eq!(after("d=I,i=3"), (vec![(1, 0), (1, 2), (2, 1)], vec![1, 2]));
+    assert_eq!(after("d=I,i=3,p=5"), (vec![(1, 0), (1, 2), (2, 1)], all.clone()));
+    // At the cursor's cell, which a=p,C=1 left at (2, 2).
+    assert_eq!(after("d=c"), (vec![(1, 0), (1, 2)], all.clone()));
+    assert_eq!(after("d=C"), (vec![(1, 0), (1, 2)], vec![1, 3]));
+    // At a cell, counted from 1; at one with a z.
+    assert_eq!(after("d=p,x=4,y=3"), (vec![(1, 0), (2, 1)], all.clone()));
+    assert_eq!(after("d=p,x=0,y=0"), (vec![(1, 0), (1, 2), (2, 1)], all.clone()));
+    assert_eq!(after("d=q,x=4,y=3,z=-1"), (vec![(1, 0), (2, 1)], all.clone()));
+    assert_eq!(after("d=q,x=4,y=3,z=0"), (vec![(1, 0), (1, 2), (2, 1)], all.clone()));
+    // A column, a row, a z.
+    assert_eq!(after("d=x,x=1"), (vec![(1, 2), (2, 1)], all.clone()));
+    assert_eq!(after("d=y,y=2"), (vec![(1, 0), (1, 2)], all.clone()));
+    assert_eq!(after("d=Z,z=-1"), (vec![(1, 0), (2, 1)], all.clone()));
+    // Images by a range of ids, from 0 if none is given.
+    assert_eq!(after("d=r,x=2,y=3"), (vec![(1, 0), (1, 2)], all.clone()));
+    assert_eq!(after("d=R,y=2"), (vec![], vec![3]));
+    assert_eq!(after("d=R,x=3,y=2"), (vec![(1, 0), (1, 2), (2, 1)], all.clone()));
+    // Frames: with none, f deletes nothing, F the image.
+    assert_eq!(after("d=f,i=1"), (vec![(1, 0), (1, 2), (2, 1)], all.clone()));
+    assert_eq!(after("d=F,i=1"), (vec![(2, 1)], vec![2, 3]));
+}
+
+#[test]
+fn a_delete_at_the_cursor_takes_what_covers_its_cell_alone() {
+    let mut s = screen_with_an_image();
+    put(&mut s, 2, 2);
+    put(&mut s, 2, 6);
+    s.feed(b"\x1b[2;2H");
+    s.feed(g("a=d,d=c", "").as_bytes());
+    assert_eq!(rows_and_cols(&s), [(1, 5)]);
+}
+
+#[test]
+fn a_delete_by_number_takes_the_newest_image_with_it() {
+    let mut s = screen_with_an_image();
+    for _ in 0..2 {
+        s.feed(format!("{}\x1b[1;1H", g("a=T,I=4,f=24,s=10,v=20,q=2", &xs(600))).as_bytes());
+    }
+    assert_eq!(s.images().iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2, 3]);
+    s.feed(g("a=d,d=N,I=4", "").as_bytes());
+    assert_eq!(s.images().iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2]);
+}

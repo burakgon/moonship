@@ -576,6 +576,65 @@ impl Images {
         self.placements = kept;
     }
 
+    /// A delete, `a=d`, on a screen of `rows` rows with the cursor at
+    /// `cursor`: the places `d` names go; in capitals, the images they were
+    /// of too, once they have none left, and with `I`, `N`, `R` and `F`
+    /// images never put. Cells count from 1; one at 0 names none.
+    pub fn delete(&mut self, command: &Command, cursor: (usize, usize), rows: usize) {
+        self.abort();
+        let (scrolls, [x, y, ..], z) = (self.scrolls, command.source, command.z);
+        let covers = |p: &Placement, row: Option<i64>, col: Option<usize>| {
+            let top = p.line - scrolls;
+            row.is_none_or(|row| (top..top + i64::from(p.rows)).contains(&row)) && col.is_none_or(|col| (p.col..p.col + p.cols as usize).contains(&col))
+        };
+        let cell = (x > 0 && y > 0).then(|| (i64::from(y) - 1, x as usize - 1));
+        let named = self.named(command);
+        // The images the delete names, whose places all go; or the places.
+        let (images, which): (Vec<u64>, Box<dyn Fn(&Placement) -> bool>) = match command.delete.to_ascii_lowercase() {
+            b'i' | b'n' | b'f' => {
+                let image = named.into_iter().collect();
+                let place = command.placement;
+                (image, Box::new(move |p: &Placement| Some(p.image) == named && (place == 0 || p.id == place)))
+            }
+            b'r' => {
+                let range = x..=y;
+                let ids: Vec<u64> = self.images.values().filter(|image| image.id != 0 && range.contains(&image.id)).map(|image| image.serial).collect();
+                let set = ids.clone();
+                (ids, Box::new(move |p: &Placement| set.contains(&p.image)))
+            }
+            b'c' => (Vec::new(), Box::new(move |p: &Placement| covers(p, Some(cursor.0 as i64), Some(cursor.1)))),
+            b'p' => (Vec::new(), Box::new(move |p: &Placement| cell.is_some_and(|(row, col)| covers(p, Some(row), Some(col))))),
+            b'q' => (Vec::new(), Box::new(move |p: &Placement| p.z == z && cell.is_some_and(|(row, col)| covers(p, Some(row), Some(col))))),
+            b'x' => (Vec::new(), Box::new(move |p: &Placement| x > 0 && covers(p, None, Some(x as usize - 1)))),
+            b'y' => (Vec::new(), Box::new(move |p: &Placement| y > 0 && covers(p, Some(i64::from(y) - 1), None))),
+            b'z' => (Vec::new(), Box::new(move |p: &Placement| p.z == z)),
+            _ => (Vec::new(), Box::new(move |p: &Placement| (0..rows as i64).any(|row| covers(p, Some(row), None)))),
+        };
+        // Frames: an image has none past its first, so `f` deletes nothing.
+        if command.delete == b'f' {
+            return;
+        }
+        let mut touched: Vec<u64> = self.placements.iter().filter(|p| which(p)).map(|p| p.image).collect();
+        self.placements.retain(|p| !which(p));
+        if command.delete.is_ascii_uppercase() {
+            // Images never put go with a delete by image, unless it named one
+            // place that was not there.
+            let unplaced = matches!(command.delete, b'I' | b'N' | b'F') && command.placement == 0 || command.delete == b'R';
+            if unplaced || command.delete == b'F' {
+                touched.extend(&images);
+            }
+            touched.sort_unstable();
+            touched.dedup();
+            for serial in touched {
+                let placed = self.placements.iter().any(|p| p.image == serial);
+                if !placed || command.delete == b'F' {
+                    self.forget(serial);
+                }
+            }
+        }
+        self.prune();
+    }
+
     /// Forgets the places wholly above the screen's top, and the images
     /// with no id left with no place, as kitty does.
     pub fn prune(&mut self) {
