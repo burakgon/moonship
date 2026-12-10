@@ -4635,7 +4635,7 @@ fn a_program_asking_the_background_hears_the_one_its_window_draws() {
             let deadline_line = Instant::now() + Duration::from_secs(2);
             let mut last = String::new();
             while Instant::now() < deadline_line {
-                last = ms.ok(&["read", &id]).lines().filter(|l| l.starts_with("]11;")).last().unwrap_or_default().to_owned();
+                last = ms.ok(&["read", &id]).lines().rfind(|l| l.starts_with("]11;")).unwrap_or_default().to_owned();
                 if !last.is_empty() {
                     break;
                 }
