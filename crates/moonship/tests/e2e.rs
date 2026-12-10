@@ -5470,6 +5470,74 @@ fn command_w_closes_a_terminal_at_once_unless_that_would_end_a_programs_work() {
 }
 
 #[test]
+fn the_card_keys_go_to_has_buttons_that_open_a_pane_beside_it_or_close_it() {
+    let ms = Moonship::new();
+    let mut app = AppWindow::open_app(&ms);
+    let button = |d: &Described, id: &str, name: &str| d.find("button", &format!("{id}.{name}"));
+    let center = |d: &Described, id: &str, name: &str| d.center("button", &format!("{id}.{name}"));
+    // The shell the App opened, alone in the Main area: at its header's
+    // end, a Pane to its right, one below it, and closing it.
+    let shown = app.describe_until(|d| rows(d).len() == 1 && d.find("pane", &rows(d)[0]).is_some());
+    let first = rows(&shown)[0].clone();
+    let header @ [hx, hy, hw, hh] = shown.find("header", &first).unwrap();
+    let [right, below, close] = ["right", "below", "close"].map(|name| button(&shown, &first, name).unwrap_or_else(|| panic!("no {name}: {:?}", shown.0)));
+    assert!(right[0] + right[2] <= below[0] && below[0] + below[2] <= close[0], "{right:?} {below:?} {close:?}");
+    for [x, y, w, h] in [right, below, close] {
+        assert!(x > hx + hw / 2 && x + w <= hx + hw && y >= hy && y + h <= hy + hh, "{:?} in {header:?}", [x, y, w, h]);
+    }
+    assert!(hx + hw - (close[0] + close[2]) < close[2], "{close:?} at the end of {header:?}");
+    // To its right: a shell opens beside it, and keys go to it, its card
+    // showing the buttons now.
+    app.click_at(center(&shown, &first, "right"));
+    let shown = app.describe_until(|d| rows(d).len() == 2 && rows(d).iter().all(|id| button(d, id, "close").is_some() || d.find("pane", id).is_some()));
+    let second = rows(&shown).into_iter().find(|id| *id != first).unwrap();
+    let shown = app.describe_until(|d| button(d, &second, "close").is_some() && d.find("pane", &first).is_some());
+    let (a, b) = (shown.find("pane", &first).unwrap(), shown.find("pane", &second).unwrap());
+    assert!(b[0] > a[0] + a[2] && b[1] == a[1], "{a:?} {b:?}");
+    assert!(button(&shown, &first, "close").is_none(), "{:?}", shown.0);
+    // Below that one: another, under it.
+    app.click_at(center(&shown, &second, "below"));
+    let shown = app.describe_until(|d| rows(d).len() == 3);
+    let third = rows(&shown).into_iter().find(|id| *id != first && *id != second).unwrap();
+    let shown = app.describe_until(|d| button(d, &third, "close").is_some() && d.find("pane", &second).is_some());
+    let (b, c) = (shown.find("pane", &second).unwrap(), shown.find("pane", &third).unwrap());
+    assert!(c[1] > b[1] + b[3] && c[0] == b[0], "{b:?} {c:?}");
+    // A shell at its prompt closes at once.
+    assert_eq!(app.ask("commit echo ready"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    ms.wait_for_screen(&third, |rows| rows.iter().any(|row| row.trim() == "ready"));
+    app.click_at(center(&shown, &third, "close"));
+    let shown = app.describe_until(|d| !rows(d).contains(&third));
+    assert!(shown.find("close", "card").is_none(), "{:?}", shown.0);
+    // A program at work: the App asks first, as for ⌘W; escape keeps it.
+    ms.ok(&["write", &second, "sh -c 'echo started; exec sleep 60'\r"]);
+    ms.wait_for_screen(&second, |rows| rows.iter().any(|row| row.trim() == "started"));
+    ms.ok(&["focus", &second]);
+    let shown = app.describe_until(|d| button(d, &second, "close").is_some());
+    app.click_at(center(&shown, &second, "close"));
+    app.describe_until(|d| d.find("close", "card").is_some());
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    let shown = app.describe_until(|d| d.find("close", "card").is_none());
+    assert!(rows(&shown).contains(&second), "{:?}", shown.0);
+    // Pressed, then let go of away from it, it closes nothing, and drags
+    // its Pane nowhere.
+    let at = center(&shown, &second, "close");
+    let dragging = app.drag(at, (at.0 - 300, at.1 + 200));
+    assert!(dragging.0.iter().all(|(kind, ..)| kind != "drop"), "{:?}", dragging.0);
+    // A Terminal whose program ended on its own closes at once, alone in
+    // the Main area, where a press on its header moves the window: not on
+    // the button.
+    let over = ms.open(&["sh", "-c", "echo over; exit 3"]);
+    assert_eq!(ms.run(&["wait", &over]).status.code(), Some(3));
+    ms.ok(&["focus", &over]);
+    let shown = app.describe_until(|d| button(d, &over, "close").is_some() && d.find("close", "card").is_none());
+    app.click_at(center(&shown, &over, "close"));
+    let shown = app.describe_until(|d| !rows(d).contains(&over));
+    assert!(shown.find("close", "card").is_none() && rows(&shown).contains(&second), "{:?}", shown.0);
+    assert_eq!(app.ask("moves"), "ok");
+}
+
+#[test]
 fn a_terminal_whose_program_the_user_ends_closes_and_one_whose_program_ends_on_its_own_stays() {
     let ms = Moonship::new();
     let shell = ms.open(&["sh", "-c", "echo shell; exec cat"]);

@@ -549,7 +549,11 @@ impl Viewer {
                         self.toggle_settings(view);
                     }
                     match command {
-                        Command::CloseTerminal => self.ask_to_close(),
+                        Command::CloseTerminal => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                                self.ask_to_close(id);
+                            }
+                        }
                         Command::NewTerminal => self.new_terminal(),
                         Command::NewPaneRight => self.new_pane(1),
                         Command::NewPaneBelow => self.new_pane(3),
@@ -741,6 +745,9 @@ impl Viewer {
                         if mouse.kind == MouseKind::Up && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
                             match button {
                                 Button::New => self.new_terminal(),
+                                Button::Right(id) => self.open_beside(id, 1),
+                                Button::Below(id) => self.open_beside(id, 3),
+                                Button::Close(id) => self.ask_to_close(id),
                             }
                         }
                     }
@@ -893,9 +900,8 @@ impl Viewer {
         }
     }
 
-    /// Asks the Core what runs in the Terminal keys go to, to close it.
-    fn ask_to_close(&self) {
-        let Some(id) = self.bar.as_ref().and_then(Bar::focus) else { return };
+    /// Asks the Core what runs in Terminal `id`, to close it.
+    fn ask_to_close(&self, id: u32) {
         let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, self.foregrounds.clone()))));
     }
 
@@ -1293,12 +1299,20 @@ impl Viewer {
         let _ = self.requests.send((Request::Open { argv, cwd, env }, Some(Asker::Show)));
     }
 
-    /// Opens a shell beside the Terminal keys go to, in its folder, on a
-    /// side as `Join` numbers them, and shows it; a new Terminal with none.
+    /// Opens a shell beside the Terminal keys go to, on a side as `Join`
+    /// numbers them; a new Terminal with none.
     fn new_pane(&self, side: u32) {
-        let Some(pane) = self.panes.get(self.focused) else { return self.new_terminal() };
+        match self.panes.get(self.focused) {
+            Some(pane) => self.open_beside(pane.id, side),
+            None => self.new_terminal(),
+        }
+    }
+
+    /// Opens a shell beside Terminal `id`, in its folder, on a side as
+    /// `Join` numbers them, and shows it.
+    fn open_beside(&self, id: u32, side: u32) {
         let (argv, cwd, env) = cli::new_shell();
-        let _ = self.requests.send((Request::Beside { id: pane.id, side, argv, cwd, env }, None));
+        let _ = self.requests.send((Request::Beside { id, side, argv, cwd, env }, None));
     }
 
     /// Shows the Terminal `by` rows after the one keys go to in the Sidebar,

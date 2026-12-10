@@ -774,7 +774,8 @@ say the word and it changes.
   its own, and the Main area shows its Terminals beside it on cards, as
   Rex does: rounded by 10 points, 8 points apart and 8 from the window's
   edges, each with a header of 34 points (the Terminal's icon, its title
-  and its folder) over its cells, which start 12 points in. Asked while
+  and its folder, and on the card with keys, its buttons) over its cells,
+  which start 12 points in. Asked while
   it was built, the owner chose a working Agent's arc that turns, over a
   still mark; an opaque Sidebar, over one the desktop shows through; ⌘T
   opening a Terminal in the folder of the one with keys (still to
@@ -794,6 +795,21 @@ say the word and it changes.
   Status was guessed. A Split's rows lie together in a faintly shaded box.
 - **The Sidebar's head** is 44 points: the window's own buttons, and on
   their line, at its end, a + that opens a Terminal.
+- **The card with keys has buttons at its header's end** (2026-12-11,
+  asked by the owner, after Rex): a Pane to its right (as ⌘D does), one
+  below it (as ⇧⌘D does), and × to close it (as ⌘W does, asking first
+  when that would end a program's work or leave Helpers behind). Each is
+  a 24-point square, the last one's icon 12 points from the card's edge,
+  as the header's own icon is at its start, in the secondary color. Rex
+  shows such a row on the focused card alone, with a duplicate and a
+  maximize that Moonship has nothing behind; so does Moonship, without
+  those two. The buttons keep their room in every card, so no title or
+  folder moves as the focus does; in a header too narrow for all three
+  after its icon, the Panes' go first, then ×. A press on one is used when
+  let go of over it, and neither drags the Pane nor moves the window, on
+  a Terminal alone in the Main area too. Proven by a test of the App, one
+  of the layout and two of the icons, against 16 deliberately broken
+  builds.
 - **The icons are Moonship's own**: a few strokes and fills, each pixel
   shaded by its distance from them, kept in the glyph atlas at the
   display's scale. SF Symbols are not offered through CoreText, which
@@ -1829,6 +1845,8 @@ these are checked only in pictures of them):
   real pointer goes through AppKit first, which was checked only in a test
   program of the same window, not with your pointer.
 - The traffic lights at the Sidebar's top left, on the line of its +.
+- The buttons at the end of the header of the card with keys: a Pane to
+  the right, one below, and ×.
 - Rows gliding while a row is dragged, at your display's refresh rate.
 - The settings screen (⌘,): its look in each theme, and Settings… in the
   app menu. AppKit fits a menu's keys to the keyboard layout chosen, so on

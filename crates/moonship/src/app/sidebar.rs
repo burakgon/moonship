@@ -28,11 +28,40 @@ pub enum Drop {
     Pane { target: u32, side: Side, zone: Rect },
 }
 
-/// A button at the Sidebar's head, beside the window's own.
+/// A button: at the Sidebar's head, beside the window's own, or at the end
+/// of the header of the card keys go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
     /// Opens a Terminal, as ⌘T does.
     New,
+    /// Opens a shell beside Terminal `id`: to its right, as ⌘D does, or
+    /// below it, as ⇧⌘D does.
+    Right(u32),
+    Below(u32),
+    /// Closes Terminal `id`, as ⌘W does: asking first if that would end a
+    /// program's work.
+    Close(u32),
+}
+
+impl Button {
+    fn icon(self) -> Icon {
+        match self {
+            Button::New => Icon::Plus,
+            Button::Right(_) => Icon::PaneRight,
+            Button::Below(_) => Icon::PaneBelow,
+            Button::Close(_) => Icon::Close,
+        }
+    }
+
+    /// What `describe` calls it: a card's, after its Terminal.
+    fn name(self) -> String {
+        match self {
+            Button::New => "new".into(),
+            Button::Right(id) => format!("{id}.right"),
+            Button::Below(id) => format!("{id}.below"),
+            Button::Close(id) => format!("{id}.close"),
+        }
+    }
 }
 
 /// The head's buttons, from its end.
@@ -191,6 +220,11 @@ mod size {
     pub const HEADER: f64 = 34.0;
     pub const HEADER_X: f64 = 12.0;
     pub const HEADER_BASE: f64 = 21.5;
+    /// A button in a header, a square on its middle line, and the margin
+    /// after the last: its icon is as far from the card's edge as the
+    /// header's own is at its start.
+    pub const CARD_BUTTON: f64 = 24.0;
+    pub const CARD_BUTTON_END: f64 = 7.0;
     pub const MAIN_X: f64 = 12.0;
     pub const MAIN_TOP: f64 = 2.0;
     pub const MAIN_BOTTOM: f64 = 10.0;
@@ -487,9 +521,44 @@ impl Bar {
         Rect { x: end - side, y: px(size::BUTTON_LINE) - side / 2, width: side, height: side }
     }
 
-    /// The button at a pixel of the window.
+    /// The button at a pixel of the window: at the head, or in the header
+    /// of the card keys go to.
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
-        BUTTONS.into_iter().find(|&button| self.button(button).contains(x, y))
+        let head = BUTTONS.into_iter().map(|button| (button, self.button(button)));
+        head.chain(self.card_buttons_shown()).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
+    }
+
+    /// Where a card's header starts its name: after its icon.
+    fn header_text_x(&self, header: Rect) -> i32 {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        header.x + px(size::HEADER_X) + px(icons::size(Icon::Prompt).0 + 8.0)
+    }
+
+    /// Where the buttons of a card's header go, from its end: closing its
+    /// Terminal, then a Pane below it and one to its right, each a square
+    /// on the header's middle line. They keep their room in every card,
+    /// shown or not, so that nothing moves as the focus does; in a header
+    /// too narrow for them after its icon, the Panes' go first.
+    fn card_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let (header, side) = (shown.header, px(size::CARD_BUTTON));
+        let least = self.header_text_x(header);
+        let mut end = header.x + header.width - px(size::CARD_BUTTON_END);
+        let mut buttons = Vec::new();
+        for button in [Button::Close(shown.id), Button::Below(shown.id), Button::Right(shown.id)] {
+            if end - side < least {
+                break;
+            }
+            buttons.push((button, Rect { x: end - side, y: header.y + (header.height - side) / 2, width: side, height: side }));
+            end -= side;
+        }
+        buttons
+    }
+
+    /// The buttons the cards show: those of the card keys go to.
+    fn card_buttons_shown(&self) -> Vec<(Button, Rect)> {
+        let focus = self.focus();
+        self.shown.iter().filter(|shown| focus == Some(shown.id)).flat_map(|shown| self.card_buttons(shown)).collect()
     }
 
     /// Whether a press at a pixel of the window, on none of the head's
@@ -968,17 +1037,29 @@ impl Bar {
     }
 
     /// A Terminal's card in the Main area, and the header at its top: its
-    /// icon, its name, and at its end, its folder.
+    /// icon, its name, and at its end, its folder; then the card's
+    /// buttons, if keys go to it.
     fn card<'a>(&'a self, shown: &Shown, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
         card_face(shown.part, self.scale, theme, marks);
         let header = shown.header;
         let (icon, [r, g, b]) = self.icon(shown.id, theme);
-        let (x, (width, height)) = (header.x + px(size::HEADER_X), icons::size(icon));
+        let (x, height) = (header.x + px(size::HEADER_X), icons::size(icon).1);
         marks.push(Mark::Icon { icon, x, y: header.y + (header.height - px(height)) / 2, color: [r, g, b, 255] });
-        let text_x = x + px(width + 8.0);
-        let end = header.x + header.width - px(size::HEADER_X);
+        let text_x = self.header_text_x(header);
+        let buttons = self.card_buttons(shown);
+        let end = match buttons.last() {
+            Some((_, first)) => first.x - px(size::FOLDER_GAP),
+            None => header.x + header.width - px(size::HEADER_X),
+        };
+        if self.focus() == Some(shown.id) {
+            let [r, g, b] = chrome.secondary;
+            for (button, at) in buttons {
+                let (icon, (w, h)) = (button.icon(), icons::size(button.icon()));
+                marks.push(Mark::Icon { icon, x: at.x + (at.width - px(w)) / 2, y: at.y + (at.height - px(h)) / 2, color: [r, g, b, 255] });
+            }
+        }
         let base = header.y + px(size::HEADER_BASE);
         let name = self.names.get(&shown.id).map_or(0, |&(_, _, width)| width);
         let name_end = match self.folder_in(shown.id, end - text_x - name - px(size::FOLDER_GAP)) {
@@ -1041,9 +1122,7 @@ impl Bar {
         let mut marks = Vec::new();
         let rect = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
         for button in BUTTONS {
-            let (at, icon) = (self.button(button), match button {
-                Button::New => Icon::Plus,
-            });
+            let (at, icon) = (self.button(button), button.icon());
             let (w, h) = icons::size(icon);
             let [r, g, b] = chrome.secondary;
             marks.push(Mark::Icon { icon, x: at.x + (at.width - px(w)) / 2, y: at.y + (at.height - px(h)) / 2, color: [r, g, b, 255] });
@@ -1120,10 +1199,7 @@ impl Bar {
         let mut text: String = self.entries.iter().map(|(id, rect)| format!("strip {id} {rect}\n")).collect();
         // `button <name> ...`: a button at the head.
         for button in BUTTONS {
-            let name = match button {
-                Button::New => "new",
-            };
-            text += &format!("button {name} {}\n", self.button(button));
+            text += &format!("button {} {}\n", button.name(), self.button(button));
         }
         text.extend(self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)));
         // `folder <id> ... <name>`: what a row calls its Terminal's folder.
@@ -1143,6 +1219,11 @@ impl Bar {
         }
         for shown in &self.shown {
             text += &format!("header {} {}\n", shown.id, shown.header);
+        }
+        // `button <id>.<name> ...`: a button the header of Terminal <id>'s
+        // card shows: right, below or close.
+        for (button, rect) in self.card_buttons_shown() {
+            text += &format!("button {} {rect}\n", button.name());
         }
         // `divider <id>.<side> ...`: on that side of the part Terminal <id>
         // begins.
@@ -1268,6 +1349,58 @@ mod tests {
         let at_one = bar.folders[&1].1;
         assert!((at_one * 2 - at_two).abs() <= 2, "{at_one} pixels at one, {at_two} at two");
         assert!(bar.words.iter().zip(words).all(|(&one, two)| (one * 2 - two).abs() <= 2), "{:?} at one, {words:?} at two", bar.words);
+    }
+
+    #[test]
+    fn a_cards_buttons_keep_their_room_as_the_focus_moves_and_a_narrow_header_lets_the_panes_go_first() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows.push(Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(2), 500_000)]));
+        for id in [1, 2] {
+            bar.facts.insert(id, Facts { id, folder: format!("/somewhere/folder-{id}"), ..Facts::default() });
+        }
+        let theme = Theme::named("dark").unwrap();
+        // Where each card's header writes its folder, from its start to its end.
+        let folders = |bar: &Bar| -> Vec<(i32, i32)> {
+            let main = bar.main_area().x;
+            let labels = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
+                Mark::Label { text, x, width, .. } if x >= main && text.starts_with("folder-") => Some((x, x + i32::from(width))),
+                _ => None,
+            });
+            labels.collect()
+        };
+        let buttons = |bar: &Bar| -> Vec<String> { bar.card_buttons_shown().iter().map(|(button, _)| button.name()).collect() };
+        // A point to a pixel, the Main area 1200 wide.
+        bar.lay_out((260 + 1200 + 8, 700), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        bar.look_at(1);
+        assert_eq!(buttons(&bar), ["1.close", "1.below", "1.right"]);
+        let at_one = folders(&bar);
+        assert_eq!(at_one.len(), 2, "{at_one:?}");
+        // Each folder ends before where its card's buttons go, shown or not.
+        for (shown, &(_, end)) in bar.shown.iter().zip(&at_one) {
+            let first = bar.card_buttons(shown).last().unwrap().1;
+            assert!(end <= first.x - 8, "{end} {first:?}");
+        }
+        // Keys going to the other, its card shows them, and nothing moves.
+        bar.look_at(2);
+        assert_eq!(buttons(&bar), ["2.close", "2.below", "2.right"]);
+        assert_eq!(folders(&bar), at_one);
+        // Alone in a narrow Main area, a card's header keeps its icon and as
+        // many buttons as fit after it: the Panes' go first, then closing.
+        bar.sidebar.rows = vec![Node::Terminal(1)];
+        let wanted: [(usize, &[&str]); 6] = [
+            (120, &["1.close", "1.below", "1.right"]),
+            (113, &["1.close", "1.below", "1.right"]),
+            (112, &["1.close", "1.below"]),
+            (89, &["1.close", "1.below"]),
+            (70, &["1.close"]),
+            (64, &[]),
+        ];
+        for (main, names) in wanted {
+            bar.lay_out((260 + main + 8, 700), 1.0);
+            bar.look_at(1);
+            assert_eq!(buttons(&bar), names, "{main} wide");
+        }
     }
 
     #[test]

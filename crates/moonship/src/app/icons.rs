@@ -17,6 +17,12 @@ pub enum Icon {
     Prompt,
     /// An Agent: a star of four points.
     Agent,
+    /// Opens a Pane beside another, to its right or below it: a window
+    /// divided across or down.
+    PaneRight,
+    PaneBelow,
+    /// Closes a Terminal: a cross.
+    Close,
 }
 
 /// The steps of the spinner's turn, and how long each is shown: a turn
@@ -101,7 +107,7 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 /// An icon's box, in points.
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
-        Icon::Plus | Icon::Prompt | Icon::Agent | Icon::Spinner(_) => (14.0, 14.0),
+        Icon::Plus | Icon::Prompt | Icon::Agent | Icon::Spinner(_) | Icon::PaneRight | Icon::PaneBelow | Icon::Close => (14.0, 14.0),
     }
 }
 
@@ -135,6 +141,27 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
             }
             vec![Part { form: Form::Fill(outline), ink: 1.0 }]
         }
+        Icon::PaneRight | Icon::PaneBelow => {
+            // A frame with round corners, divided in its middle.
+            let ((left, top), (right, bottom), radius, width) = ((1.5, 2.5), (12.5, 11.5), 2.2, 1.2);
+            let arc = |center, from: f64| Part { form: Form::Arc { center, radius, from, to: from + TAU / 4.0, width }, ink: 1.0 };
+            let mut frame = vec![
+                line((left + radius, top), (right - radius, top), width),
+                line((left + radius, bottom), (right - radius, bottom), width),
+                line((left, top + radius), (left, bottom - radius), width),
+                line((right, top + radius), (right, bottom - radius), width),
+                arc((left + radius, top + radius), TAU / 2.0),
+                arc((right - radius, top + radius), TAU * 3.0 / 4.0),
+                arc((right - radius, bottom - radius), 0.0),
+                arc((left + radius, bottom - radius), TAU / 4.0),
+            ];
+            frame.push(match icon {
+                Icon::PaneRight => line((7.0, top), (7.0, bottom), width),
+                _ => line((left, 7.0), (right, 7.0), width),
+            });
+            frame
+        }
+        Icon::Close => vec![line((3.2, 3.2), (10.8, 10.8), 1.3), line((10.8, 3.2), (3.2, 10.8), 1.3)],
     };
     (size(icon), parts)
 }
@@ -231,8 +258,39 @@ mod tests {
     }
 
     #[test]
+    fn the_close_button_is_a_cross() {
+        let cross = |p| at(Icon::Close, 2.0, p);
+        for on in [(7.0, 7.0), (4.0, 4.0), (10.0, 4.0), (4.0, 10.0), (10.0, 10.0)] {
+            assert_eq!(cross(on), 255, "{on:?}");
+        }
+        for off in [(7.0, 3.5), (3.5, 7.0), (10.5, 7.0), (7.0, 10.5)] {
+            assert_eq!(cross(off), 0, "{off:?}");
+        }
+    }
+
+    #[test]
+    fn a_pane_buttons_frame_is_divided_across_for_the_right_and_down_for_below() {
+        let (right, below) = (|p| at(Icon::PaneRight, 2.0, p), |p| at(Icon::PaneBelow, 2.0, p));
+        // Both frames: their edges, round at the corners, with nothing past them.
+        for edge in [(7.0, 2.5), (7.0, 11.5), (1.5, 7.0), (12.5, 7.0)] {
+            assert_eq!(right(edge), 255, "{edge:?}");
+            assert_eq!(below(edge), 255, "{edge:?}");
+        }
+        // Where square corners would meet, round ones leave nothing.
+        for corner in [(1.25, 2.25), (12.75, 11.75)] {
+            assert_eq!(right(corner), 0, "{corner:?}");
+            assert_eq!(below(corner), 0, "{corner:?}");
+        }
+        // One divided across, the other down.
+        assert_eq!(right((7.0, 5.0)), 255);
+        assert_eq!(right((4.0, 7.0)), 0);
+        assert_eq!(below((4.0, 7.0)), 255);
+        assert_eq!(below((7.0, 5.0)), 0);
+    }
+
+    #[test]
     fn an_icons_box_is_the_one_it_is_drawn_in() {
-        for icon in [Icon::Plus, Icon::Spinner(0), Icon::Prompt, Icon::Agent] {
+        for icon in [Icon::Plus, Icon::Spinner(0), Icon::Prompt, Icon::Agent, Icon::PaneRight, Icon::PaneBelow, Icon::Close] {
             let (width, height) = size(icon);
             assert_eq!(draw(icon, 2.0).0, (width * 2.0).ceil() as usize, "{icon:?}");
             assert_eq!(draw(icon, 2.0).1, (height * 2.0).ceil() as usize, "{icon:?}");
