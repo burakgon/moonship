@@ -1085,12 +1085,18 @@ impl Core {
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let (before, before_title) = (t.screen.records_version(), t.screen.title_version());
-        t.screen.feed(bytes);
+        // What a program reports now is no gone program's: if these bytes carry
+        // a status report, drop what the gone program left and keep only it.
+        let dropped_gone = if self.layout.gone(id) {
+            t.screen.feed_replacing_records(bytes)
+        } else {
+            t.screen.feed(bytes);
+            false
+        };
         t.received += bytes.len() as u64;
         let events = t.screen.take_events();
         let records_changed = t.screen.records_version() != before;
         let mut changed = records_changed || t.screen.title_version() != before_title;
-        // What a program reports now is no gone program's.
         if records_changed {
             self.memory_changed |= self.layout.set_gone(id, false);
         }
@@ -1100,6 +1106,23 @@ impl Core {
         // `settle()`, so `proc_pidinfo` is never called mid-burst.
         if t.line_at.is_some_and(|at| t.received - at < QUIET) && SHELLS.contains(&self.layout.program(id)) {
             self.following.insert(id);
+        }
+        let records_empty = t.screen.records().is_empty();
+        // A rebuilt screen would replay the gone program's reports: from a
+        // checkpoint taken now, it does not. Its judged Status resets too, so
+        // the next Agent's report is judged afresh.
+        if dropped_gone {
+            // The Keeper hears that they are no gone program's before it
+            // keeps the screen without them: its queue keeps the order, so
+            // a Core after a crash never finds the new records held for a
+            // gone program, which the next bell would forget.
+            if std::mem::take(&mut self.memory_changed) && self.keeper_current {
+                self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
+            }
+            self.checkpoint_now(id);
+            if self.layout.judge(id, None) && records_empty {
+                self.keep_layout();
+            }
         }
         // Whatever ran in front and is gone is over before what the output
         // asks for is heard.

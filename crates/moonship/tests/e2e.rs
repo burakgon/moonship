@@ -6357,6 +6357,83 @@ fn what_a_gone_agent_finished_stays_until_a_new_request_for_attention_supersedes
     assert_eq!(ms.ok(&["status"]), done);
 }
 
+#[test]
+fn a_new_agents_report_replaces_what_a_gone_agent_left() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    let done_claude = format!("{shell}\tdone\t-\tclaude\t\n");
+    let working_codex = format!("{shell}\tworking\t-\tcodex\t\n");
+    // Agent A reports as the root record and exits: its finished Status stays.
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=done:app=claude\\033\\\\\\\\'; echo a-done; read x\"\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"a-done"));
+    assert_eq!(ms.ok(&["status"]), done_claude);
+    ms.ok(&["write", &shell, "\r"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    assert_eq!(ms.ok(&["status"]), done_claude);
+    // Plain output after A leaves does not drop what A finished.
+    ms.ok(&["write", &shell, "echo plain-after-a\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"plain-after-a") && at_prompt(rows));
+    assert_eq!(ms.ok(&["status"]), done_claude);
+    // Agent B reports with a non-empty id: A's gone root record is dropped,
+    // so status and the Sidebar show B alone, also after a Core crash.
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=working:id=main:app=codex\\033\\\\\\\\'; echo b-working; read x\"\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"b-working"));
+    assert_eq!(ms.ok(&["status"]), working_codex);
+    assert_eq!(ms.only_facts(), format!("terminal {shell}\t-\tsh\t-\tworking\t-\tcodex\t\t1\n"));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), working_codex);
+    // Once B leaves, A's gone record does not reappear.
+    ms.ok(&["write", &shell, "\r"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    assert_eq!(ms.ok(&["status"]), "");
+    // Through a crash while A's gone record waits: B's non-root record without
+    // an app does not inherit A's app either.
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=done:app=claude\\033\\\\\\\\'; echo a2-done; read x\"\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"a2-done"));
+    ms.ok(&["write", &shell, "\r"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    assert_eq!(ms.ok(&["status"]), done_claude);
+    ms.crash_core();
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=blocked:id=task/1:kind=question\\033\\\\\\\\'; echo b2-blocked; read x\"\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"b2-blocked"));
+    let blocked_b2 = format!("{shell}\tblocked\tquestion\t-\t\n");
+    assert_eq!(ms.ok(&["status"]), blocked_b2);
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), blocked_b2);
+    ms.ok(&["write", &shell, "\r"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    assert_eq!(ms.ok(&["status"]), "");
+    // A new Agent that reports done right after a gone Agent's seen done is
+    // judged afresh, so it waits unseen again and counts a new mark.
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=done:app=claude\\033\\\\\\\\'; echo a3-done; read x\"\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"a3-done"));
+    assert!(ms.ok(&["layout"]).contains(&format!("unseen {shell}\n")));
+    ms.ok(&["focus", &shell]);
+    assert!(!ms.ok(&["layout"]).contains(&format!("unseen {shell}\n")));
+    ms.ok(&["write", &shell, "\r"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    assert_eq!(ms.ok(&["status"]), done_claude);
+    assert!(!ms.ok(&["layout"]).contains(&format!("unseen {shell}\n")));
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=done:id=main:app=codex\\033\\\\\\\\'; echo b3-done; read x\"\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"b3-done"));
+    assert_eq!(ms.ok(&["status"]), format!("{shell}\tdone\t-\tcodex\t\n"));
+    assert!(ms.ok(&["layout"]).contains(&format!("unseen {shell}\n")), "B must wait unseen again");
+    assert_eq!(ms.only_facts(), format!("terminal {shell}\t-\tsh\t-\tdone\t-\tcodex\t\t5\n"));
+    // Clearing a gone unseen Agent's Status also tells Sidebar followers it no
+    // longer waits unseen.
+    ms.ok(&["write", &shell, "\r"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    let sidebar = ms.follow();
+    assert_eq!(sidebar.next(), format!("tab {shell}\nunseen {shell}\nfocus {shell}\n"));
+    assert_eq!(sidebar.next(), format!("terminal {shell}\t-\tsh\t-\tdone\t-\tcodex\t\t5\n"));
+    ms.ok(&["write", &shell, "printf '\\033]7501;state=clear\\033\\\\'; echo b4-clear\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"b4-clear"));
+    let mut told = [sidebar.next(), sidebar.next()];
+    told.sort();
+    assert_eq!(told, [format!("tab {shell}\nfocus {shell}\n"), format!("terminal {shell}\t-\tsh\t-\t-\t-\t-\t\t5\n")]);
+}
+
 /// The last row with anything on it ends with a shell's prompt.
 fn at_prompt(rows: &[&str]) -> bool {
     rows.iter().rev().find(|row| !row.is_empty()).is_some_and(|row| row.ends_with('$'))

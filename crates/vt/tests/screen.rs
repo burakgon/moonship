@@ -1481,6 +1481,33 @@ fn a_new_prompt_or_the_programs_exit_drops_records_of_work_under_way() {
 }
 
 #[test]
+fn feeding_with_replacement_drops_prior_records_only_when_a_report_arrives() {
+    use vt::{Record, Status};
+    let mut s = Screen::new(10, 2);
+    // With nothing held before, a new report keeps itself and reports nothing dropped.
+    assert!(!s.feed_replacing_records(&report("state=done:app=claude")));
+    let claude = Record { status: Status::Done, app: Some("claude".into()), ..Record::default() };
+    assert_eq!(s.records(), std::slice::from_ref(&claude));
+    let version = s.records_version();
+    // Plain text, a query, a malformed report and a partial sequence keep what was there.
+    assert!(!s.feed_replacing_records(b"hello\x1b]7501;?\x1b\\\x1b]7501;state=bogus\x1b\\\x1b]7501;state=work"));
+    assert_eq!(s.records(), std::slice::from_ref(&claude));
+    assert_eq!(s.records_version(), version);
+    // Finishing the report drops the prior root record and keeps only the new non-root one.
+    assert!(s.feed_replacing_records(b"ing:id=main:app=codex\x1b\\"));
+    let codex = Record { id: "main".into(), status: Status::Working, app: Some("codex".into()), ..Record::default() };
+    assert_eq!(s.records(), [codex]);
+    // Multiple reports in one chunk all stay; prior records leave.
+    let both = [report("state=working:id=a:app=one"), report("state=blocked:id=a/1:kind=question")].concat();
+    assert!(s.feed_replacing_records(&both));
+    let ids: Vec<&str> = s.records().iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["a", "a/1"]);
+    // Clearing an unrelated id still supersedes prior records.
+    assert!(s.feed_replacing_records(&report("state=clear:id=other")));
+    assert_eq!(s.records(), []);
+}
+
+#[test]
 fn a_painter_keeps_any_screen_in_step_and_letting_go_leaves_fresh_modes_and_the_other_programs_keyboard_flags() {
     use vt::Painter;
     let (seed, cases) = search(2026, 3_000);

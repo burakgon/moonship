@@ -1005,8 +1005,20 @@ say the word and it changes.
 - **What a gone Agent finished stays until what runs after it asks**:
   done or error is the last it said, and the Sidebar keeps showing it;
   the next bell or notification, from whatever runs after it, supersedes
-  it with a guess. A new report, from the next program or from the shell
-  itself, is that program's own.
+  it with a guess. A new report (OSC 7501), from the next program or from
+  the shell itself, is that program's own: it drops whatever records the
+  gone program left, even under another id, resets its judged Status so
+  the next Agent is judged afresh (a new done after a seen done waits
+  unseen again), and checkpoints the screen at once so that a crash
+  cannot bring the old records back (until 2026-12-11 a gone root record
+  stayed behind a later Agent's named record). Proven end to end and in
+  the engine, against 6 deliberately broken builds. The Keeper hears that
+  the records are no longer a gone program's before it gets that
+  checkpoint, so a Core restarted after a crash never takes the new
+  report for the gone program's. One that crashes after the Keeper has
+  heard it but before it has the whole checkpoint, a window as long as
+  reading one screen takes, finds the gone program's records again beside
+  the new one.
 - **What the Core saw run in front, and whose records a gone program
   left, are kept with the layout**, so that the Core after a crash or a
   Handoff knows them: one that finds the shell in front again where the

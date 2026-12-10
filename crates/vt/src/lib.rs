@@ -449,6 +449,21 @@ impl Screen {
         }
     }
 
+    /// Feeds output into the screen, dropping any records held before if
+    /// these bytes carry a status report (OSC 7501). Returns whether any
+    /// prior records were dropped.
+    pub fn feed_replacing_records(&mut self, bytes: &[u8]) -> bool {
+        let saved = std::mem::take(&mut self.grid.records);
+        let before = self.grid.records_version;
+        self.feed(bytes);
+        if self.grid.records_version == before {
+            self.grid.records = saved;
+            false
+        } else {
+            !saved.is_empty()
+        }
+    }
+
     /// The modes the program has set.
     pub fn modes(&self) -> Modes {
         let mut modes = self.grid.modes;
