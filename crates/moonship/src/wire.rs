@@ -389,6 +389,22 @@ impl Queue {
         self.bytes.extend_from_slice(bytes);
     }
 
+    /// Makes room for `more` bytes, so that pushing them moves nothing
+    /// held.
+    pub fn reserve(&mut self, more: usize) {
+        self.bytes.reserve(more);
+    }
+
+    /// Queues an `Output` reply of `bytes`, framed as `Reply::encode`
+    /// frames one, with no copy of them on the way.
+    pub fn push_output(&mut self, bytes: &[u8]) {
+        let len = bytes.len() as u32;
+        self.push(&(len + 5).to_le_bytes());
+        self.push(&[6]);
+        self.push(&len.to_le_bytes());
+        self.push(bytes);
+    }
+
     pub fn as_slice(&self) -> &[u8] {
         &self.bytes[self.start..]
     }

@@ -1145,8 +1145,20 @@ at `50930a4`; the protocol is
   place a cell of its preview. Sides of 10,000 pixels at most, as both.
   An image that would not fit has the least used ones forgotten first,
   transient ones (`N=1`) before the rest, as kitty orders them, before it
-  is kept, as Ghostty does it. The budget is to be chosen by measuring a
-  resize with every screen full (see Waiting for you).
+  is kept, as Ghostty does it.
+- **Why 64 MiB, measured** on this Mac, a release build. The budget counts
+  pixels, and it bounds one image too: a 5K screenshot, 59 MB of pixels,
+  fits, where half as much would refuse even a 4K one. A window is sent
+  its Terminal's images anew at every resize, as it is its screen. A
+  window-sized image of raw pixels, 8.5 MB sent, adds 13 to 28 ms to the
+  resize; two 4K PNGs, 9.3 MB sent, 14 to 30 ms. Both screens full of raw
+  pixels, 179 MB sent, which no program known sends, adds 270 to 340 ms.
+  The Core then holds 132 MB, and a Handoff takes 0.2 to 0.4 s; past 4
+  GiB of screens a Handoff is refused, some 24 Terminals so full. The
+  window holds the images of the Terminals it shows, and their pixels on
+  the GPU (68 MB for two 4K images). Reading images was made five times
+  faster for this, and a screen sent to a window is no longer copied on
+  its way.
 - **Placing**: the cursor ends on the image's last row, as both do and
   programs count on, though the protocol says the row below
   (`kitty_tests/graphics_tests.json#L325-L329`); `c` and `r` together
@@ -1361,11 +1373,6 @@ To decide:
   12 MB less at its first size, some 59 MB less full screen on a 5K
   display, but it may wait for a surface while output scrolls, which would
   halve the frames of a 120 Hz display. To measure on screen first.
-- How many bytes of images a screen keeps. Now 64 MiB each, the main
-  and the alternate screen: some 170 MB of a Terminal's in a Handoff,
-  which is refused past 4 GiB of screens (about 24 Terminals full of
-  images), and as much again sent to a window each time it resizes. To be
-  chosen by measuring a resize with every screen full.
 - Whether ⌘ held over a link should show where it leads: a link a program
   marks (OSC 8) may lead elsewhere than its text says, and agents print
   what they read.

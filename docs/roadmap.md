@@ -240,6 +240,13 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, notifications, images (kitty graphics, sixel).
+- **Images, the rest**: answering `a=q`, so that programs know they may
+  send images; images in the history, which kitty and Ghostty show as it
+  is scrolled back; Unicode placeholders and places relative to another,
+  refused now; a window keeping its images through a resize rather than
+  being sent them anew, worth it only if programs come to fill screens
+  with raw pixels (measured: 13 to 30 ms for what yazi and `icat` keep,
+  270 to 340 ms for both screens full); sixel.
 - **Restore after a reboot, the rest**: titles.
 - **Keys, the rest**: whether `keyUp:` arrives while Command is held is to
   be checked (Control with Return and with `/` are taken in

@@ -843,10 +843,13 @@ impl Core {
         let (cols, rows, screen, first) = (t.cols, t.rows, t.screen.snapshot_without_history(), t.screen.history_total());
         let Some(peer) = self.clients.get_mut(&client) else { return };
         let before = peer.outbox.len();
+        // Room for it all at once: a screen with images is tens of
+        // megabytes, which a queue growing as it is filled would hold twice.
+        peer.outbox.reserve(screen.len() + screen.len().div_ceil(SCREEN_PIECE) * 9 + 64);
         peer.outbox.push(&Reply::Attached { cols, rows, len: screen.len() as u64 }.encode());
         peer.outbox.push(&Reply::Numbered { first }.encode());
         for piece in screen.chunks(SCREEN_PIECE) {
-            peer.outbox.push(&Reply::Output { bytes: piece.to_vec() }.encode());
+            peer.outbox.push_output(piece);
         }
         peer.screens += peer.outbox.len() - before;
         self.flush(client);
