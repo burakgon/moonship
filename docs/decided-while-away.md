@@ -141,6 +141,11 @@ say the word and it changes.
   copying and the history give `┌──┐`. Other sets, as the UK one, are
   taken for ASCII: no program known asks for them. Found by recording
   what vim, less, man, top and git send.
+- **A soft reset (DECSTR, `CSI ! p`, as `tput init` and `reset` send)
+  puts back the modes it names**, as xterm does: the cursor shown,
+  replacing, wrapping, origin mode off, plain cursor keys and keypad, no
+  margins, a plain pen, ASCII, the saved cursor home. The text and the
+  cursor stay. Until 2026-12-10 it was let go.
 - **A full reset (RIS, `ESC c`, as `reset` sends) makes the screen new**:
   blank, the cursor home, the pen, modes, margins, tab stops and keyboard
   flags as at first, the main screen shown, and no images. Until

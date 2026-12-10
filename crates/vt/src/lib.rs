@@ -1713,6 +1713,17 @@ impl Grid {
         }
     }
 
+    /// DECSTR, as `tput init` sends it: the modes it names as at first, the
+    /// cursor shown, replacing, wrapping, in origin mode no more, the keys
+    /// and keypad plain; no margins, a plain pen, ASCII; the cursor saved
+    /// home. The text and the cursor stay, as in xterm.
+    fn soft_reset(&mut self) {
+        let m = &mut self.modes;
+        (m.cursor_visible, m.insert, m.origin, m.autowrap, m.app_cursor_keys, m.app_keypad) = (true, false, false, true, false, false);
+        (self.top, self.bottom) = (0, self.cells.len() - 1);
+        (self.pen, self.charsets, self.saved) = (Style::DEFAULT, Charsets::default(), None);
+    }
+
     /// RIS: the screen as new, of its size: blank, the cursor home; the
     /// pen, modes, margins, tab stops and keyboard flags as at first; the
     /// main screen shown, and no images. What scrolled into the history
@@ -2801,6 +2812,7 @@ impl Actions for Grid {
                 }
             }
             (Some(b'>'), None, b'c') if seq.get(0) == 0 => self.reply(b"\x1b[>1;1;0c"),
+            (None, Some(b'!'), b'p') => self.soft_reset(),
             (None, None, b'n') => match seq.get(0) {
                 5 => self.reply(b"\x1b[0n"),
                 6 => {

@@ -2253,6 +2253,23 @@ fn a_wrapped_line_copies_and_scrolls_back_as_one_line() {
 }
 
 #[test]
+fn a_soft_reset_puts_the_modes_back_and_leaves_the_text_and_the_cursor() {
+    // As `tput init` sends it (DECSTR): hidden cursor, insert mode, no
+    // wrapping, origin mode, application keys and keypad, a red pen, DEC's
+    // special graphics, margins, a saved cursor; then the reset.
+    let mut s = screen(10, 3, b"\x1b[31mab\x1b[?25l\x1b[4h\x1b[?7l\x1b[?1h\x1b=\x1b(0\x1b[2;3r\x1b[?6h\x1b[2;4H\x1b7\x1b[1;2H\x1b[!p");
+    assert_eq!(s.modes(), Screen::new(10, 3).modes());
+    // The cursor where origin mode put it, on the margins' first row.
+    assert_eq!((s.rows(), s.cursor()), (vec!["ab".to_owned(), String::new(), String::new()], vt::Cursor { row: 1, col: 1 }));
+    // Printing now replaces, in a plain pen, ASCII; restoring a cursor saved
+    // before goes home; no margins: a line feed on the last row scrolls the
+    // whole screen.
+    s.feed(b"q\x1b8x\x1b[3;1H\n");
+    assert_eq!((s.rows(), s.history()), (vec![" q".to_owned(), String::new(), String::new()], vec!["xb".to_owned()]));
+    assert_eq!(s.line(0)[1].style, vt::Style::DEFAULT);
+}
+
+#[test]
 fn a_full_reset_clears_the_screen_and_its_modes_and_keeps_the_history_and_title() {
     // As `reset` sends it: the screen as new, but for what scrolled off it
     // and what the program told of itself.
