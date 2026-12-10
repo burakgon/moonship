@@ -223,3 +223,15 @@ fn size(cols: u16, rows: u16) -> u32 {
 fn unsize(v: u32) -> (u16, u16) {
     ((v >> 16) as u16, v as u16)
 }
+
+/// Queues a `ToKeeper::Piece` of `bytes`, framed as `ToKeeper::encode`
+/// frames one, with no copy of them on the way: a large screen goes to the
+/// Keeper in pieces of a mebibyte.
+pub fn queue_piece(queue: &mut crate::wire::Queue, id: u32, bytes: &[u8]) {
+    let len = bytes.len() as u32;
+    queue.push(&(len + 9).to_le_bytes());
+    queue.push(&[11]);
+    queue.push(&id.to_le_bytes());
+    queue.push(&len.to_le_bytes());
+    queue.push(bytes);
+}

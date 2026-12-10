@@ -226,8 +226,6 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
 ## Next
 
 - **Core, before the benchmarks**:
-  - The Core's copies of each checkpoint as it writes and sends one: the
-    snapshot, the checkpoint around it, and each piece.
   - The history kept as lines rather than rows, laid out at the screen's
     width only where it is read: a narrower screen would cost nothing,
     where now each row costs 8 bytes more and a styled one its pen again

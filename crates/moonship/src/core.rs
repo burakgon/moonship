@@ -902,8 +902,10 @@ impl Core {
     fn send_keeper_screen(&mut self, id: u32, mut screen: Vec<u8>, complete: impl FnOnce(Vec<u8>) -> ToKeeper) {
         if self.keeper_link >= 1 && screen.len() > link::PIECE {
             let last = (screen.len() - 1) / link::PIECE * link::PIECE;
+            // Room for it all at once, and each piece queued as it is.
+            self.keeper.outbox.reserve(screen.len() + screen.len().div_ceil(link::PIECE) * 13 + 64);
             for piece in screen[..last].chunks(link::PIECE) {
-                self.keeper.outbox.push(&ToKeeper::Piece { id, bytes: piece.to_vec() }.encode());
+                link::queue_piece(&mut self.keeper.outbox, id, piece);
             }
             screen.drain(..last);
         }
@@ -1444,7 +1446,7 @@ impl Core {
 fn checkpoint(screen: &vt::Screen) -> Vec<u8> {
     let mut bytes = vec![0];
     bytes.extend_from_slice(&screen.history_start().to_le_bytes());
-    bytes.extend_from_slice(&screen.snapshot_without_images());
+    screen.append_snapshot_without_images(&mut bytes);
     bytes
 }
 

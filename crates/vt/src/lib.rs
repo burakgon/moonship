@@ -670,6 +670,12 @@ impl Screen {
         self.write_snapshot(true, false)
     }
 
+    /// The same, written after `out`, as a Keeper's checkpoint is: with no
+    /// copy of it to make.
+    pub fn append_snapshot_without_images(&self, out: &mut Vec<u8>) {
+        self.write_snapshot_into(out, true, false);
+    }
+
     /// The same as a snapshot but for the history: what shows the screen
     /// now, far smaller when the history is long. The screen they bring
     /// continues exactly as this one does but for a resize, which brings
@@ -679,8 +685,13 @@ impl Screen {
     }
 
     fn write_snapshot(&self, with_history: bool, with_images: bool) -> Vec<u8> {
-        let g = &self.grid;
         let mut out = Vec::new();
+        self.write_snapshot_into(&mut out, with_history, with_images);
+        out
+    }
+
+    fn write_snapshot_into(&self, out: &mut Vec<u8>, with_history: bool, with_images: bool) {
+        let g = &self.grid;
         let mut style = Style::DEFAULT;
         // The size of cells, which no terminal output carries, first: what
         // follows, and is fed after, may depend on it.
@@ -699,14 +710,14 @@ impl Screen {
             out.extend_from_slice(b"\x1b\\");
         };
         for title in &g.titles {
-            write_title(&mut out, title);
+            write_title(out, title);
             out.extend_from_slice(b"\x1b[22;2t");
         }
         if !g.title.is_empty() || !g.titles.is_empty() {
-            write_title(&mut out, &g.title);
+            write_title(out, &g.title);
         }
         for record in &g.records {
-            status::write(&mut out, record);
+            status::write(out, record);
         }
         // The main screen first, whichever is shown.
         let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
@@ -721,7 +732,7 @@ impl Screen {
                 // A row scrolled in takes the pen's background: the rebuilt
                 // screen must scroll in plain rows, as the original did.
                 if style.bg != Color::Default {
-                    write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
+                    write_pen(out, &g.links, &mut style, Style::DEFAULT);
                 }
                 // A row the one before goes on in is reached by wrapping, its
                 // first cluster joining nothing before it.
@@ -729,12 +740,12 @@ impl Screen {
             }
             let at = out.len();
             let written = match i.checked_sub(history) {
-                Some(row) => g.write_row(&mut out, &main[row], &mut style),
-                None => g.history.write(&mut out, i),
+                Some(row) => g.write_row(out, &main[row], &mut style),
+                None => g.history.write(out, i),
             };
             if goes_on {
                 let blank = out.len() == at;
-                write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
+                write_pen(out, &g.links, &mut style, Style::DEFAULT);
                 // A blank row still wraps there; and a row scrolled in by
                 // wrapping took the pen of the cluster that wrapped, which
                 // the rest of it never had.
@@ -748,7 +759,7 @@ impl Screen {
         }
         // The main screen's images, once its rows are in place: nothing
         // that follows scrolls them.
-        g.underneath.as_deref().map_or(&g.images, |main| &main.images).write(&mut out, with_images);
+        g.underneath.as_deref().map_or(&g.images, |main| &main.images).write(out, with_images);
         let default_tabs = g.tabs.iter().enumerate().all(|(col, &stop)| stop == (col % 8 == 0));
         if !default_tabs {
             out.extend_from_slice(b"\x1b[3g");
@@ -769,11 +780,11 @@ impl Screen {
             // What the main screen keeps of its own, then the switch, then
             // the alternate screen's rows, each placed: nothing may scroll.
             if let Some(saved) = main.saved {
-                g.write_place(&mut out, &mut style, &mut origin, saved.origin, &main.cells, saved.row, saved.col);
-                write_pen(&mut out, &g.links, &mut style, saved.pen);
-                saved.charsets.write(&mut out, &mut charsets);
+                g.write_place(out, &mut style, &mut origin, saved.origin, &main.cells, saved.row, saved.col);
+                write_pen(out, &g.links, &mut style, saved.pen);
+                saved.charsets.write(out, &mut charsets);
                 out.extend_from_slice(b"\x1b7");
-                ascii.write(&mut out, &mut charsets);
+                ascii.write(out, &mut charsets);
             }
             for flags in &main.keyboard {
                 out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
@@ -786,25 +797,25 @@ impl Screen {
             for (i, row) in g.cells.iter().enumerate() {
                 if row.iter().any(|cell| *cell != Cell::BLANK) {
                     out.extend_from_slice(format!("\x1b[{};1H", i + 1).as_bytes());
-                    g.write_row(&mut out, row, &mut style);
+                    g.write_row(out, row, &mut style);
                 }
             }
-            g.images.write(&mut out, with_images);
+            g.images.write(out, with_images);
         }
         if let Some(saved) = g.saved {
-            g.write_place(&mut out, &mut style, &mut origin, saved.origin, &g.cells, saved.row, saved.col);
-            write_pen(&mut out, &g.links, &mut style, saved.pen);
-            saved.charsets.write(&mut out, &mut charsets);
+            g.write_place(out, &mut style, &mut origin, saved.origin, &g.cells, saved.row, saved.col);
+            write_pen(out, &g.links, &mut style, saved.pen);
+            saved.charsets.write(out, &mut charsets);
             out.extend_from_slice(b"\x1b7");
-            ascii.write(&mut out, &mut charsets);
+            ascii.write(out, &mut charsets);
         }
-        g.write_place(&mut out, &mut style, &mut origin, g.modes.origin, &g.cells, g.row, g.col);
-        write_pen(&mut out, &g.links, &mut style, g.pen);
+        g.write_place(out, &mut style, &mut origin, g.modes.origin, &g.cells, g.row, g.col);
+        write_pen(out, &g.links, &mut style, g.pen);
         // Last, so that none of them changed how the rows were written.
-        g.write_modes(&mut out);
+        g.write_modes(out);
         // The sets printing draws from now: the cluster REP repeats, printed
         // again below, was printed from them, which drew it as it is.
-        g.charsets.write(&mut out, &mut charsets);
+        g.charsets.write(out, &mut charsets);
         // REP repeats the cluster just printed, and the next code point may
         // join it: print it again, last, in place. In insert mode a
         // deletion first makes room for it.
@@ -822,7 +833,6 @@ impl Screen {
             out.extend_from_slice(b"\x1b\\");
         }
         out.extend(self.parser.pending());
-        out
     }
 }
 
