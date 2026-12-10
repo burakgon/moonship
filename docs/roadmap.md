@@ -170,8 +170,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
    assertions: presses, repeats, releases and modifier keys, with Option
    as Alt or typing by the layout.
 6. Done: measured on 2026-12-09 (Apple M5 Max, macOS 27.2.1, a release
-   build; `cargo test --release --test e2e measure -- --ignored
-   --nocapture` measures it again):
+   build; `cargo test --release --test e2e benchmark -- --ignored
+   --nocapture` measures it again, with the rest of the benchmarks):
    - The binary: 788 KB, linked to libobjc and libSystem alone; the
      frameworks are opened when first needed.
    - Launch to first frame: 80 ms (median of 10). Of it, AppKit's
@@ -252,7 +252,10 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   drop, Alerts, notifications, the Dock badge, settings, restore, updates
   and local crash reports.
 - **Benchmarks**: the seven metrics of the README, reproducible with one
-  command. Memory is measured as macOS counts it (the physical footprint
+  command. Moonship's own are (2026-12-10): `cargo test --release --test
+  e2e benchmark -- --ignored --nocapture`, all but frame pacing, which
+  needs a window on screen; the other contenders' wait for you, as the
+  work never starts another's processes. Memory is measured as macOS counts it (the physical footprint
   Activity Monitor shows), at rest and while drawing, for every contender
   alike. At rest means at least 3 seconds after the last frame: any
   process that gives the GPU work is charged about 170 MiB of the GPU

@@ -1043,6 +1043,38 @@ say the word and it changes.
   time it is used, so the tests make and release a few, not one an App;
   and an App that has a name for its own never falls back to yours.
 
+## Benchmarks
+
+- **Moonship's own, with one command** (`cargo test --release --test e2e
+  benchmark -- --ignored --nocapture`), as the README's benchmarks are to
+  measure every contender: memory as macOS counts it, read in bytes
+  (`proc_pid_rusage`; `footprint` rounds to megabytes past ten), summed
+  over the App, the Core and the Keeper, at rest, at least 3 seconds after
+  the last frame. On 2026-12-10, an M5 Max with macOS 27.2.1, busy with
+  other work (load average 5 to 7, so the times are longer than they
+  would be):
+
+  | Measure | Moonship |
+  |---|---|
+  | Binary | 1.37 MB |
+  | Launch to first frame | 104 ms (median) |
+  | Key to the frame that shows its echo | 0.24 to 0.30 ms (median), 0.7 ms (99th percentile), and a display's refresh |
+  | A frame | 0.07 to 0.12 ms (median) |
+  | Output through a Terminal the App shows | 155 to 159 MB/s |
+  | Memory at rest, 1 Terminal | 53 MB: App 50 (25 of it the window's surfaces), Core 1.8, Keeper 1.6 |
+  | Memory at rest, 20 Terminals | 69 MB: App 64 (38 of it the window's surfaces), Core 3.3, Keeper 2.1 |
+  | Processor at rest, 20 Terminals | 0.006% to 0.013% of a core |
+  | Handoff to a new version, 20 Terminals | 130 to 161 ms |
+  | Frame pacing | not measured: needs a window on screen |
+
+  Past the window's surfaces, each Terminal more costs the App some 95
+  KB and the Core some 80 KB. The surfaces are the window's size in
+  pixels, 4 bytes each, two or three of them, as many as frames were
+  drawn at once: AppKit keeps them, and gives none back when its limit
+  is lowered or the window resized (measured with a window never shown:
+  lowering the limit to two made it take more). So 20 Terminals measured
+  13 MB more than one only because a third surface was made.
+
 ## Waiting for you
 
 Crash reports the work left in `~/Library/Logs/DiagnosticReports`:
@@ -1107,6 +1139,10 @@ To decide:
   as Rex has.
 - Under fish, an Agent comes back as a shell: fish reads `-c` its own way,
   and no fish was here to test a wrapper for it.
+- Whether the window keeps two surfaces to draw in rather than three:
+  12 MB less at its first size, some 59 MB less full screen on a 5K
+  display, but it may wait for a surface while output scrolls, which would
+  halve the frames of a 120 Hz display. To measure on screen first.
 - Whether ⌘ held over a link should show where it leads: a link a program
   marks (OSC 8) may lead elsewhere than its text says, and agents print
   what they read.

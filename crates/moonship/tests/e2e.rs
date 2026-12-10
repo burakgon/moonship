@@ -2089,14 +2089,61 @@ fn render_draws_box_drawing_so_that_every_line_meets_the_next_exactly() {
     }
 }
 
-/// Measures the App: the time from its launch to its first frame, the time
-/// a frame takes to lay out, encode and commit, and the time from a key to
-/// the first frame that shows its echo, which a display adds up to a
-/// refresh to. Run with
-/// `cargo test --release --test e2e measure -- --ignored --nocapture`.
+/// What a process takes now: its physical footprint in bytes, as macOS
+/// counts memory and Activity Monitor shows it (`footprint` rounds it to
+/// megabytes past ten), and the processor time it has used, in
+/// nanoseconds.
+fn usage(pid: u32) -> (u64, u64) {
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+        fn mach_timebase_info(info: *mut [u32; 2]) -> i32;
+    }
+    // A struct rusage_info_v4 (RUSAGE_INFO_V4): 296 bytes.
+    let mut info = [0u64; 37];
+    // SAFETY: the buffer holds the one struct the kernel fills.
+    let told = unsafe { proc_pid_rusage(pid as i32, 4, info.as_mut_ptr()) };
+    assert_eq!(told, 0, "process {pid}: {}", std::io::Error::last_os_error());
+    let mut timebase = [0u32; 2];
+    // SAFETY: it fills a numerator and a denominator.
+    unsafe { mach_timebase_info(&mut timebase) };
+    // The user and system times, at bytes 16 and 24, count the clock's
+    // ticks; the footprint, at byte 72, bytes.
+    (info[9], (info[2] + info[3]) * u64::from(timebase[0]) / u64::from(timebase[1]))
+}
+
+/// The memory the surfaces a process draws its windows in take, in
+/// megabytes, as `vmmap` tells it (IOSurface, dirty).
+fn surfaces_mb(pid: u32) -> f64 {
+    let out = Command::new("vmmap").args(["--summary", &pid.to_string()]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let line = text.lines().find(|line| line.starts_with("IOSurface ")).unwrap_or_default();
+    let size = |word: &str| {
+        let (number, unit) = word.split_at(word.len().saturating_sub(1));
+        number.parse::<f64>().unwrap_or(0.0) * match unit { "K" => 1024.0, "M" => 1024.0 * 1024.0, "G" => 1024.0 * 1024.0 * 1024.0, _ => 0.0 } / 1e6
+    };
+    line.split_whitespace().nth(3).map_or(0.0, size)
+}
+
+/// Moonship's own processes: the App, the Core and the Keeper.
+fn moonship_processes(ms: &Moonship, app: &AppWindow) -> [u32; 3] {
+    let pid = |file: &str| std::fs::read_to_string(ms.dir.join(file)).unwrap().trim().parse().unwrap();
+    [app.child.id(), pid("run/core.pid"), pid("run/keeper.pid")]
+}
+
+/// Moonship measured as the README's benchmarks measure every contender,
+/// on this Mac: the binary's size; the App's launch to its first frame;
+/// the time a frame takes and from a key to the frame that shows its echo
+/// (a display adds up to a refresh); output through a Terminal; memory
+/// with 1 and 20 Terminals at rest, as macOS counts it, at least 3
+/// seconds after the last frame, when the graphics driver has let go of
+/// what drawing took; the processor time it takes at rest; and a Handoff
+/// to a new version with 20 Terminals. Frame pacing needs a window on
+/// screen, which the tests never show. A machine busy with anything else
+/// makes the times longer. Run with
+/// `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
 #[test]
 #[ignore]
-fn measure() {
+fn benchmark() {
     use std::time::{SystemTime, UNIX_EPOCH};
     fn stats(app: &mut AppWindow) -> (u128, Vec<u64>, Vec<u64>) {
         let reply = app.ask("stats");
@@ -2113,11 +2160,20 @@ fn measure() {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    fn report(what: &str, unit: &str, mut values: Vec<u64>) {
+    fn report(what: &str, value: String) {
+        println!("{what:<46} {value}");
+    }
+    fn spread(unit: &str, mut values: Vec<u64>) -> String {
         values.sort_unstable();
         let at = |p: f64| values[((values.len() - 1) as f64 * p).round() as usize];
-        println!("{what}: {} samples, median {} {unit}, 99th percentile {} {unit}, worst {} {unit}", values.len(), at(0.5), at(0.99), at(1.0));
+        format!("median {} {unit}, 99th percentile {} {unit}, worst {} {unit} ({} samples)", at(0.5), at(0.99), at(1.0), values.len())
     }
+    let text = |command: &str, args: &[&str]| String::from_utf8(Command::new(command).args(args).output().unwrap().stdout).unwrap().trim().to_owned();
+    report("Mac", format!("{}, macOS {}", text("sysctl", &["-n", "machdep.cpu.brand_string"]), text("sw_vers", &["-productVersion"])));
+    report("load average before", text("sysctl", &["-n", "vm.loadavg"]));
+    report("binary", format!("{} bytes", std::fs::metadata(env!("CARGO_BIN_EXE_moonship")).unwrap().len()));
+
+    // The App: its launch, its frames, and a key's echo.
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat"]);
     ms.wait_for_screen(&id, |rows| rows[0] == "ready");
@@ -2127,7 +2183,7 @@ fn measure() {
         let mut app = AppWindow::open(&ms, &id);
         launches.push(((first_frame(&mut app) - before) / 1000) as u64);
     }
-    report("launch to first frame", "µs", launches);
+    report("launch to first frame", spread("µs", launches));
     let mut app = AppWindow::open(&ms, &id);
     first_frame(&mut app);
     for _ in 0..200 {
@@ -2136,8 +2192,8 @@ fn measure() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let (_, drawing, echoes) = stats(&mut app);
-    report("key to the frame that shows its echo", "µs", echoes);
-    report("a frame, typing", "µs", drawing);
+    report("key to the frame that shows its echo", spread("µs", echoes));
+    report("a frame, typing", spread("µs", drawing));
     drop(app);
     // A screen that changes all over at every frame.
     let busy = ms.open(&["sh", "-c", "exec yes 'The quick brown fox jumps over the lazy dog, 0123456789 times.'"]);
@@ -2145,7 +2201,77 @@ fn measure() {
     first_frame(&mut app);
     std::thread::sleep(Duration::from_secs(2));
     let (_, drawing, _) = stats(&mut app);
-    report("a frame, scrolling text", "µs", drawing);
+    report("a frame, scrolling text", spread("µs", drawing));
+    drop(app);
+    drop(ms);
+
+    // Output: 135 MB of lines of 76 columns of base64's letters, with
+    // `cat` in a Terminal the App shows.
+    let ms = Moonship::new();
+    let data = ms.dir.join("data");
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut seed = 7u64;
+    let mut bytes = Vec::with_capacity(135_000_000);
+    while bytes.len() < 135_000_000 {
+        for _ in 0..76 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            bytes.push(alphabet[(seed >> 58) as usize]);
+        }
+        bytes.push(b'\n');
+    }
+    std::fs::write(&data, &bytes).unwrap();
+    let mut rates = Vec::new();
+    for _ in 0..3 {
+        let id = ms.open(&["sh", "-c", "read x; exec cat \"$0\"", data.to_str().unwrap()]);
+        let mut app = AppWindow::open(&ms, &id);
+        first_frame(&mut app);
+        let started = Instant::now();
+        ms.ok(&["write", &id, "\r"]);
+        ms.ok(&["wait", &id]);
+        rates.push((bytes.len() as f64 / started.elapsed().as_secs_f64() / 1e6) as u64);
+        drop(app);
+        ms.ok(&["close", &id]);
+    }
+    report("output through a Terminal", spread("MB/s", rates));
+    drop(ms);
+
+    // At rest, with 1 Terminal and with 20, each a shell at its prompt.
+    let ms = Moonship::new();
+    let first = ms.open(&["sh"]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &first).is_some());
+    let at_rest = |app: &mut AppWindow, terminals: usize| {
+        std::thread::sleep(Duration::from_millis(3500));
+        let pids = moonship_processes(&ms, app);
+        let [own, core, keeper] = pids.map(|pid| usage(pid).0);
+        let mb = |bytes: u64| format!("{:.1} MB", bytes as f64 / 1e6);
+        // The window's surfaces, as many as frames were drawn at once
+        // (two or three), are most of the App's.
+        let surfaces = format!("{:.1} MB", surfaces_mb(pids[0]));
+        report(&format!("memory at rest, {terminals} Terminal{}", if terminals == 1 { "" } else { "s" }), format!("{} (App {}, of it the window's surfaces {surfaces}; Core {}, Keeper {})", mb(own + core + keeper), mb(own), mb(core), mb(keeper)));
+    };
+    at_rest(&mut app, 1);
+    let mut ids = vec![first];
+    for _ in 1..20 {
+        ids.push(ms.open(&["sh"]));
+    }
+    let last = ids.last().unwrap().clone();
+    app.describe_until(|d| d.find("row", &last).is_some());
+    at_rest(&mut app, 20);
+    let pids = moonship_processes(&ms, &app);
+    let busy = |pids: &[u32]| pids.iter().map(|&pid| usage(pid).1).sum::<u64>();
+    let (before, started) = (busy(&pids), Instant::now());
+    std::thread::sleep(Duration::from_secs(10));
+    let used = busy(&pids) - before;
+    report("processor at rest, 20 Terminals", format!("{:.3}% of a core ({} µs in {:.1} s)", used as f64 / started.elapsed().as_nanos() as f64 * 100.0, used / 1000, started.elapsed().as_secs_f64()));
+
+    // A Handoff to a new version, every Terminal kept.
+    ms.install_update();
+    let started = Instant::now();
+    ms.ok(&["handoff"]);
+    report("Handoff to a new version, 20 Terminals", format!("{} ms", started.elapsed().as_millis()));
+    report("frame pacing", "needs a window on screen: not measured".to_owned());
+    report("load average after", text("sysctl", &["-n", "vm.loadavg"]));
 }
 
 #[test]
