@@ -914,7 +914,7 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
     };
     let mut original = Screen::new(cols, rows);
     // A size of cells, as a window tells it, or none, as before any does.
-    original.set_cell_pixels((cols % 3 != 0).then_some((6 + cols, 11 + rows)));
+    original.set_cell_pixels((!cols.is_multiple_of(3)).then_some((6 + cols, 11 + rows)));
     let mut from = 0;
     if let Some((at, cols, rows)) = resize.filter(|&(at, ..)| at <= split) {
         original.feed(&bytes[..at]);
