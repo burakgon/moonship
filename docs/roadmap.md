@@ -70,6 +70,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **Reflow** (2026-12-10): a narrower or wider screen lays its lines out
+  anew, the history's too, the cursor keeping its place in its line; the
+  history keeps 10,000 lines rather than rows, so that a narrower screen
+  forgets none.
 - **Text other than ASCII a third faster** (2026-12-10): box-drawing lines
   from about 60 MB/s to 80 or 90, the PTY giving 176; what is left is in
   `docs/decided-while-away.md`.
@@ -212,7 +216,7 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
   (claude, codex, nvim, lazygit, htop recorded into a corpus): alternate
   screen, modes, kitty keyboard protocol, wide characters and graphemes,
   OSC titles, links, clipboard and notifications, images (kitty graphics,
-  sixel), reflow.
+  sixel).
 - **Restore after a reboot, the rest**: titles.
 - **A Keeper the App starts is the App's child**: once it ends, it waits
   to be collected until the App ends. It should start a fork apart, so

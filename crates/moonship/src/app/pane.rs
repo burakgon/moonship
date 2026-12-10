@@ -96,7 +96,7 @@ pub type Foregrounds = Arc<Mutex<Vec<(u32, Option<(String, bool)>)>>>;
 /// in the Core.
 fn screen(cols: u16, rows: u16) -> vt::Screen {
     let mut screen = vt::Screen::new(cols, rows);
-    screen.set_history_rows(0);
+    screen.set_history_lines(0);
     screen
 }
 

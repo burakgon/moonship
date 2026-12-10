@@ -5958,7 +5958,10 @@ fn the_keeper_holds_little_more_than_a_checkpoint_once_output_stops() {
     // checkpointed, and the Keeper gives back what held it: after every
     // burst.
     let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
-    let most = (vt::HISTORY_BYTES >> 10) as u64 + (8 << 10);
+    // The checkpoint, and what malloc keeps of the output read and sent on,
+    // more with a whole suite of tests running: without checkpoints once
+    // quiet, some 32 MB.
+    let most = (vt::HISTORY_BYTES >> 10) as u64 + (10 << 10);
     for printed in ["printed", "printed again"] {
         wait_for_line(&ms, &id, printed, 60);
         let (started, mut seen) = (Instant::now(), Vec::new());

@@ -104,7 +104,10 @@ fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
     let lines: Vec<_> = (0..rows as usize).map(|r| texts(s, s.line(r))).collect();
     let history: Vec<_> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
-    (cols, lines, history, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec())
+    // And which rows go on in the next, as autowrap took their text there.
+    let wrapped: Vec<_> = (0..rows as usize).map(|r| s.line(r).last().is_some_and(vt::Cell::wrapped)).collect();
+    let history_wrapped: Vec<_> = (0..s.history_len()).map(|i| s.history_wrapped(i)).collect();
+    (cols, lines, history, wrapped, history_wrapped, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec())
 }
 
 /// Bytes that exercise the engine; each is cut at every point in turn.
@@ -531,8 +534,8 @@ fn resizing_keeps_the_rows_around_the_cursor_and_moves_history_in_and_out() {
     let cases: [Case; 6] = [
         // Wider: a pending wrap becomes an ordinary column.
         ((5, 2, b"abcde", 8, 2), &["abcdef", ""], &[], (0, 6)),
-        // Narrower: rows are cut, the cursor comes back inside.
-        ((8, 2, b"abcdefg", 5, 2), &["abcdf", ""], &[], (0, 4)),
+        // Narrower: the line wraps anew, the cursor keeping its place in it.
+        ((8, 2, b"abcdefg", 5, 2), &["abcde", "fgf"], &[], (1, 3)),
         // Shorter: blank rows below the cursor go first...
         ((5, 4, b"a\r\nb", 5, 2), &["a", "bf"], &[], (1, 2)),
         // ...then rows above it, into history.
@@ -1340,10 +1343,10 @@ fn erasing_inserting_deleting_and_resizing_never_leave_half_a_wide_character() {
     assert_eq!(screen(6, 1, "日\x1b[1;2H\x1b[@".as_bytes()).rows(), [""]);
     assert_eq!(screen(4, 1, "ab日\x1b[1;1H\x1b[@".as_bytes()).rows(), [" ab"]);
     assert_eq!(screen(4, 1, "ab日\x1b[1;1H\x1b[4hx".as_bytes()).rows(), ["xab"]);
-    // A narrower screen cuts it whole.
+    // A narrower screen moves it whole to the next row.
     let mut s = screen(4, 1, "ab日".as_bytes());
     s.resize(3, 1);
-    assert_eq!(s.rows(), ["ab"]);
+    assert_eq!((s.rows(), s.history()), (vec!["日".to_owned()], vec!["ab".to_owned()]));
 }
 
 #[test]
@@ -1541,10 +1544,10 @@ fn rows_scrolled_off_the_top_are_counted_on_either_screen() {
 #[test]
 fn a_screen_keeps_no_more_history_than_it_is_allowed() {
     let mut s = Screen::new(5, 2);
-    s.set_history_rows(1);
+    s.set_history_lines(1);
     s.feed(b"1\r\n2\r\n3\r\n4");
     assert_eq!(s.history(), ["2"]);
-    s.set_history_rows(0);
+    s.set_history_lines(0);
     s.feed(b"\r\n5");
     assert_eq!((s.history().len(), s.rows()), (0, vec!["4".to_string(), "5".to_string()]));
 }
@@ -1552,7 +1555,7 @@ fn a_screen_keeps_no_more_history_than_it_is_allowed() {
 #[test]
 fn the_history_counts_every_row_that_entered_it_even_those_it_did_not_keep() {
     let mut s = Screen::new(5, 2);
-    s.set_history_rows(0);
+    s.set_history_lines(0);
     s.feed(b"1\r\n2\r\n3\r\n4");
     assert_eq!((s.history_len(), s.history_total(), s.history_start()), (0, 2, 2));
     // Rows a taller screen takes back leave it.
@@ -1582,7 +1585,7 @@ fn a_viewport_shows_the_rows_from_any_row_of_the_history_on() {
     assert!(!view(&s, 0).modes().cursor_visible, "without the cursor");
     // Rows the history no longer keeps are blank, and so are rows past the
     // screen's.
-    s.set_history_rows(1);
+    s.set_history_lines(1);
     assert_eq!(s.history_start(), 1);
     assert_eq!(view(&s, 0).rows(), ["", "2", "3"]);
     assert_eq!(view(&s, 4).rows(), ["5", "", ""]);
@@ -1591,7 +1594,7 @@ fn a_viewport_shows_the_rows_from_any_row_of_the_history_on() {
 #[test]
 fn a_screen_rebuilt_from_a_snapshot_numbers_its_history_as_the_original_did() {
     let mut original = screen(5, 2, b"");
-    original.set_history_rows(3);
+    original.set_history_lines(3);
     for n in 1..=9 {
         original.feed(format!("{n}\r\n").as_bytes());
     }
@@ -1660,6 +1663,148 @@ fn rows_a_taller_screen_takes_back_keep_their_long_clusters_however_many_there_a
     assert_eq!(s.rows(), rows);
 }
 
+/// Output as a shell's commands write it: lines of text, some longer
+/// than the screen is wide, in colors, with wide characters and clusters,
+/// as many as fill the screen and more.
+fn lines(random: &mut Random, rows: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in 0..usize::from(rows) + random.below(8) {
+        if line > 0 {
+            out.extend_from_slice(b"\r\n");
+        }
+        for _ in 0..random.below(5) {
+            match random.below(6) {
+                // No background: a line wrapped by a pen with one ends in
+                // blanks of that color, which a screen too short to show
+                // them below the cursor loses.
+                0 => out.extend_from_slice(["\x1b[31m", "\x1b[1;7m", "\x1b[0m", "\x1b[4:3;38:2::1:2:3m"][random.below(4)].as_bytes()),
+                1 => out.extend_from_slice(["\u{65e5}\u{672c}", "\u{1f315}", "e\u{301}", "\u{1f468}\u{200d}\u{1f469}", "\u{ff21}x"][random.below(5)].as_bytes()),
+                _ => out.extend(std::iter::repeat_n(b"abcdefghij"[random.below(10)], 1 + random.below(14))),
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_narrower_screen_forgets_no_line_of_its_history() {
+    // The history keeps lines, however many rows autowrap makes of them:
+    // five lines here, of a row each, then of two.
+    let mut s = Screen::new(20, 2);
+    s.set_history_lines(5);
+    for n in 0..7 {
+        s.feed(format!("{n}{}\r\n", "x".repeat(19)).as_bytes());
+    }
+    let before = s.history();
+    assert_eq!(before.len(), 5);
+    s.resize(10, 2);
+    // The five lines in ten rows, then the first of the screen's line,
+    // which wraps too, above the cursor's row.
+    assert_eq!((s.history_len(), s.history()[0].as_str()), (11, "1xxxxxxxxx"), "{:?}", s.history());
+    s.resize(20, 2);
+    assert_eq!(s.history(), before);
+}
+
+#[test]
+fn lines_wrapped_in_color_keep_their_colors_however_wide_the_screen() {
+    // A row scrolled in by wrapping takes the pen's background, as do the
+    // blanks after the line's last cluster: the line's own, at any width
+    // where they fit below the cursor (at two columns they take five rows).
+    let bytes = "\x1b[44maaaaaaaaa\r\nffffffffffffhh\x1b[31mfffffffffffff\r\n\x1b[1;44miiiiiiiddddddddddd\r\neeeeeeeeeeeeecccccccccccccc";
+    let mut s = Screen::new(12, 3);
+    s.feed(bytes.as_bytes());
+    let before = format!("{:#?}", observe(&s));
+    for narrower in [5, 7, 9] {
+        s.resize(narrower, 3);
+        s.resize(12, 3);
+        assert_eq!(format!("{:#?}", observe(&s)), before, "through {narrower}");
+    }
+}
+
+#[test]
+fn a_shorter_screen_keeps_the_cursors_row() {
+    // Rows above the cursor go into history first; then the rows below it
+    // that do not fit go.
+    let mut s = screen(5, 3, b"a\r\nb\r\nc\x1b[2;1H");
+    s.resize(5, 1);
+    assert_eq!((s.rows(), s.history(), s.cursor()), (vec!["b".to_owned()], vec!["a".to_owned()], vt::Cursor { row: 0, col: 0 }));
+}
+
+#[test]
+fn a_history_of_no_lines_keeps_no_row() {
+    // Not even a row that goes on in the screen's.
+    let mut s = Screen::new(3, 1);
+    s.feed(b"abcdefg");
+    assert_eq!((s.history_len(), s.history_wrapped(0)), (2, true));
+    s.set_history_lines(0);
+    assert_eq!(s.history_len(), 0);
+}
+
+#[test]
+fn the_cursor_keeps_its_place_past_its_lines_text_and_on_a_wide_characters_second_half() {
+    use vt::Cursor;
+    // Six columns from the start of a line of three: past its text, as a
+    // prompt leaves it.
+    let mut s = screen(10, 2, b"abc   ");
+    s.resize(5, 2);
+    assert_eq!(s.cursor(), Cursor { row: 1, col: 1 });
+    s.resize(10, 2);
+    assert_eq!(s.cursor(), Cursor { row: 0, col: 6 });
+    // On the second half of a wide character.
+    let mut s = screen(10, 1, "ab日\x08".as_bytes());
+    s.resize(9, 1);
+    assert_eq!(s.cursor(), Cursor { row: 0, col: 3 });
+}
+
+#[test]
+fn a_row_goes_on_in_the_next_only_where_autowrap_took_its_text_on_the_main_screen() {
+    let wraps = |s: &Screen| (0..usize::from(s.size().1)).map(|r| s.line(r).last().unwrap().wrapped()).collect::<Vec<_>>();
+    assert_eq!(wraps(&screen(3, 3, b"abcdef")), [true, false, false]);
+    // Not below the scroll region, where wrapping stays on the last row.
+    assert_eq!(wraps(&screen(3, 3, b"\x1b[1;2r\x1b[3;1Habcd")), [false; 3]);
+    // Nor on the alternate screen, which a resize cuts.
+    assert_eq!(wraps(&screen(3, 3, b"\x1b[?1049habcdef")), [false; 3]);
+    // A blank that ends a row before a narrow cluster is text.
+    let mut s = screen(5, 2, b"abcd ef");
+    s.resize(7, 2);
+    assert_eq!(s.rows(), ["abcd ef", ""]);
+}
+
+#[test]
+fn a_row_no_longer_goes_on_once_the_row_it_went_on_in_moves_away() {
+    let wraps = |bytes: &[u8]| {
+        let s = screen(3, 3, bytes);
+        (0..3).map(|r| s.line(r).last().unwrap().wrapped()).collect::<Vec<_>>()
+    };
+    // Its next scrolled down off the screen (the row before it goes on in
+    // it still); a row inserted after it; the row after it deleted; its
+    // next scrolled up out of a region below it; and a row pulled up from a
+    // region whose bottom went on below it.
+    assert_eq!(wraps(b"abcdefghi\x1b[T"), [false, true, false]);
+    assert_eq!(wraps(b"abcdef\x1b[2;1H\x1b[L"), [false; 3]);
+    assert_eq!(wraps(b"abcdef\x1b[2;1H\x1b[M"), [false; 3]);
+    assert_eq!(wraps(b"abcdef\x1b[2;3r\x1b[3;1H\n"), [false; 3]);
+    assert_eq!(wraps(b"\x1b[2;1Habcdef\x1b[1;2r\x1b[1;1H\x1b[M"), [false; 3]);
+}
+
+#[test]
+fn a_screen_made_narrower_and_as_wide_again_shows_what_it_showed() {
+    let (seed, cases) = search(7504, 3000);
+    let mut random = Random(seed);
+    for case in 0..cases {
+        let (cols, rows) = (3 + random.below(10) as u16, 1 + random.below(5) as u16);
+        let bytes = lines(&mut random, rows);
+        let mut s = Screen::new(cols, rows);
+        s.feed(&bytes);
+        let before = format!("{:#?}", observe(&s));
+        let narrower = 2 + random.below(usize::from(cols) - 2) as u16;
+        s.resize(narrower, rows);
+        s.resize(cols, rows);
+        let after = format!("{:#?}", observe(&s));
+        assert!(after == before, "case {case}, {cols}x{rows} through {narrower}: {:?}\nbefore {before}\nafter {after}", String::from_utf8_lossy(&bytes));
+    }
+}
+
 /// What a row shows: each cell's text, style and width.
 type Shown = Vec<(String, vt::Style, usize)>;
 
@@ -1677,7 +1822,7 @@ fn the_history_keeps_every_row_exactly_as_the_screen_showed_it() {
         let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(5) as u16);
         let kept = 1 + random.below(8);
         let mut s = Screen::new(cols, rows);
-        s.set_history_rows(kept);
+        s.set_history_lines(kept);
         let mut fed = Vec::new();
         for step in 0..1 + random.below(6) {
             // Anything; then the main screen, the whole of it scrolling.
@@ -1689,40 +1834,35 @@ fn the_history_keeps_every_row_exactly_as_the_screen_showed_it() {
             s.feed(&bytes);
             fed.extend_from_slice(&bytes);
             let (cols, rows) = (usize::from(s.size().0), usize::from(s.size().1));
-            let shown: Vec<Shown> = (0..rows).map(|r| texts(&s, s.line(r))).collect();
-            let history: Vec<Shown> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
-            let newest = |rows: Vec<Shown>| rows[rows.len().saturating_sub(kept)..].to_vec();
-            let (what, expected, screen) = match random.below(5) {
+            // Each row with whether it goes on in the next.
+            let shown: Vec<(Shown, bool)> = (0..rows).map(|r| (texts(&s, s.line(r)), s.line(r).last().is_some_and(vt::Cell::wrapped))).collect();
+            let history: Vec<(Shown, bool)> = (0..s.history_len()).map(|i| (s.history_line(i), s.history_wrapped(i))).collect();
+            // The newest rows of at most `kept` lines: a row that goes on in
+            // the next ends none.
+            let newest = |rows: Vec<(Shown, bool)>| {
+                let (mut ends, mut first) = (rows.iter().filter(|row| !row.1).count(), 0);
+                while ends > kept {
+                    ends -= usize::from(!rows[first].1);
+                    first += 1;
+                }
+                rows[first..].to_vec()
+            };
+            // A narrower or wider screen lays its lines out anew: see the
+            // tests of reflow.
+            let (what, expected, screen) = match random.below(3) {
                 0 => {
                     // Each row scrolled off enters it as shown.
                     s.feed(format!("\x1b[{rows}S").as_bytes());
                     ("scrolled off", newest([&history[..], &shown[..]].concat()), None)
                 }
                 1 => {
-                    let narrower = 1 + random.below(cols);
-                    s.resize(narrower as u16, rows as u16);
-                    let cut = |row: &Shown| {
-                        let mut row = row[..narrower].to_vec();
-                        if row[narrower - 1].2 == 2 {
-                            row[narrower - 1] = blank();
-                        }
-                        row
-                    };
-                    ("narrower", history.iter().map(cut).collect(), None)
-                }
-                2 => {
-                    let wider = cols + 1 + random.below(5);
-                    s.resize(wider as u16, rows as u16);
-                    let pad = |row: &Shown| [&row[..], &vec![blank(); wider - cols][..]].concat();
-                    ("wider", history.iter().map(pad).collect(), None)
-                }
-                3 => {
                     // The newest rows come back above the screen as they were.
                     let more = 1 + random.below(4);
                     s.resize(cols as u16, (rows + more) as u16);
                     let back = more.min(history.len());
                     let (left, came) = history.split_at(history.len() - back);
-                    let screen = [came, &shown[..], &vec![vec![blank(); cols]; more - back][..]].concat();
+                    let shown: Vec<Shown> = came.iter().chain(&shown).map(|row| row.0.clone()).collect();
+                    let screen = [&shown[..], &vec![vec![blank(); cols]; more - back][..]].concat();
                     ("taller", left.to_vec(), Some(screen))
                 }
                 _ => {
@@ -1735,9 +1875,9 @@ fn the_history_keeps_every_row_exactly_as_the_screen_showed_it() {
                 }
             };
             let said = || format!("case {case} step {step}, {cols}x{rows} {what}: {:?}", String::from_utf8_lossy(&fed));
-            let now: Vec<Shown> = (0..s.history_len()).map(|i| s.history_line(i)).collect();
+            let now: Vec<(Shown, bool)> = (0..s.history_len()).map(|i| (s.history_line(i), s.history_wrapped(i))).collect();
             assert_eq!(now, expected, "history, {}", said());
-            let text = |row: &Shown| row.iter().map(|cell| cell.0.as_str()).collect::<String>().trim_end().to_owned();
+            let text = |row: &(Shown, bool)| row.0.iter().map(|cell| cell.0.as_str()).collect::<String>().trim_end().to_owned();
             assert_eq!(s.history(), expected.iter().map(text).collect::<Vec<_>>(), "history's text, {}", said());
             if let Some(screen) = screen {
                 let now: Vec<Shown> = (0..usize::from(s.size().1)).map(|r| texts(&s, s.line(r))).collect();

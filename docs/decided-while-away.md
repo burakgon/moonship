@@ -47,28 +47,32 @@ say the word and it changes.
   broken builds, all caught but one that could never matter (it read a
   control character in a cell as text; no cell holds one). The Keeper's
   change only saves a read, so no test can tell it from the old one.
-- **The history keeps at most 10,000 rows, in at most 8 MiB.** A row
-  enters it as the bytes that draw it, from the default pen back to it:
-  its text and SGR, as a snapshot writes it. Ten thousand rows of 200
-  columns of plain text take 2 MB, where their cells took 40 MB, so the
-  bound in bytes only binds output styled at nearly every cell: rows of
-  200 cells each in its own color keep some 2,000 rows, and Ghostty keeps
+- **The history keeps at most 10,000 lines, in at most 8 MiB.** A line
+  is a row and the rows autowrap continued it on, so that a narrower
+  screen, which makes more rows of the same lines, forgets none (until
+  2026-12-10 the bound was 10,000 rows, and a screen made half as wide
+  forgot half its history). A row enters it as the bytes that draw it,
+  from the default pen back to it: its text and SGR, as a snapshot writes
+  it. Ten thousand rows of 200 columns of plain text take 2 MB, where
+  their cells took 40 MB, so the bound in bytes only binds output styled
+  at nearly every cell: rows of 200 cells each in its own color keep some
+  2,000 rows, and Ghostty keeps
   10 MB of its own pages by default. 8 MiB is half of the most output a
   Terminal goes without a checkpoint (16 MiB), so a checkpoint, which
   holds the whole history, still never costs more than reading the
   output did, whatever the screen holds too. A snapshot copies the rows as
   they are, and the engine reads one back, as a taller screen takes it
-  back or a narrower one cuts it, by printing its bytes on a screen of one
-  row: the way it is read in every snapshot already. The rows are one ring
+  back, by printing its bytes on a screen of one row: the way it is read
+  in every snapshot already. The rows are one ring
   of bytes that grows an eighth at a time, so a full history takes no new
   memory as rows come and go and at most an eighth more than its rows.
   Measured with a Terminal of 200 columns that printed 12,000 rows: the
   Core took 52 MB and now takes 7.3 MB, of which 1.7 MB is the Core
   itself; output goes through a little faster, 170 MB/s. Proven by a
   randomized test that every row the history keeps, as it enters, as the
-  screen gets narrower, wider, taller and shorter, is the row the screen
-  showed, cell for cell (independent of how rows are kept: it passed
-  before the change), and against 30 deliberately broken builds. Five
+  screen gets taller and shorter, is the row the screen showed, cell for
+  cell (independent of how rows are kept: it passed before the change),
+  and against 30 deliberately broken builds. Five
   survived at first. One only because the test's rows were 64 cells
   wide, so that the clusters were numbered anew at the end of a row;
   rows of 50 catch it. Two changed code that could never matter, now
@@ -78,6 +82,47 @@ say the word and it changes.
   back, which with today's limits only keeps a few clusters a moment
   longer; the blank stays, so that no row ever holds the numbers of
   another screen's clusters.
+- **A narrower or wider screen lays its lines out anew** (reflow), the
+  history's too, as Ghostty, kitty, iTerm2 and Alacritty do: dragging a
+  Terminal into a Split halves its width, and cut rows were lost for good.
+  A line is a row and the rows autowrap continued it on. Whether a row
+  goes on in the next is the row's: kept on its last cell, which writing
+  in the row, inserting or deleting keeps, and erasing its last column
+  ends, as does anything that moves away the row it went on in (scrolling
+  a region, inserting or deleting rows), and the last row of the screen
+  never does. A blank that ends a row before a wide cluster is the blank
+  the cluster left as it went whole to the next row, and no part of the
+  text: a space printed there before one is taken for it, and lost to a
+  resize. Each line the screen shows is laid out from its start, its first
+  rows coming back from the history; the cursor and the one saved keep
+  their places in their lines, a place past the line's text its distance
+  from the line's start. A line of the history is laid out anew only if
+  it is wrapped or wider than the screen, by printing its rows' bytes on
+  a screen that wide. The alternate screen's rows are cut as they were:
+  its program draws it anew. A snapshot reaches a row that the one before
+  goes on in by wrapping, with nothing that joins it to the cluster
+  before, and clears what wrapping scrolled in with a cluster's
+  background. A shorter screen now keeps the cursor's row: rows above it
+  go into the history, then rows below it that do not fit go (until then
+  the cursor's own row went into the history, and the cursor stood on
+  another line). What is lost: a line that ends in blanks of a color,
+  wrapped on by a pen with that background, keeps them only where they
+  fit below the cursor. Measured on 10,000 lines of 205 columns, laying
+  them out anew takes 9 to 17 ms; when no line needs it, 30 µs. Proven by
+  a randomized test that a screen made narrower and as wide again shows
+  what it showed, rows, history and which rows go on alike (it found the
+  cursor counted twice when a line before its row moved it; spacers that
+  no longer stood before a wide cluster; a row scrolled in by wrapping
+  that took the background of the cluster that wrapped; and the cursor's
+  row pushed into the history by a line's own blanks below it), by the
+  snapshot tests, which now compare which rows go on, and by tests of
+  lines in color, the cursor's row and a history of no lines; and against
+  33 deliberately broken builds, all caught but one that changed nothing,
+  now gone. Eleven got through at first, each now caught by a test of its
+  own: the cursor past its line's text and on a wide character's second
+  half, a row that wraps below a scroll region or on the alternate
+  screen, the five ways a row's next moves away, and a blank before a
+  narrow cluster.
 - **Blocks of a megabyte or more come from the kernel and go back to
   it.** macOS 27's malloc keeps every block freed, and the pages under it
   as the process's memory, as much as was ever in use at once:

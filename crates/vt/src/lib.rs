@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod reflow;
 mod input;
 mod paint;
 mod parser;
@@ -28,7 +29,7 @@ const PRINTABLE_TEXT: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOP
 
 /// The most rows a Screen keeps above its top. Bounded, so that memory and
 /// every snapshot stay bounded however long a program runs.
-pub const HISTORY_ROWS: usize = 10_000;
+pub const HISTORY_LINES: usize = 10_000;
 
 /// The most bytes the history keeps its rows in, as the bytes that draw
 /// them: ten thousand rows of 200 columns of plain text take 2 MB, so only
@@ -104,7 +105,7 @@ impl Screen {
                 title: String::new(),
                 records: Vec::new(),
                 records_version: 0,
-                history_rows: HISTORY_ROWS,
+                history_lines: HISTORY_LINES,
                 history_bytes: HISTORY_BYTES,
                 encoded: Vec::new(),
                 scrolled: 0,
@@ -167,20 +168,21 @@ impl Screen {
             return;
         }
         if cols != old_cols {
-            let underneath = g.underneath.iter_mut().flat_map(|main| main.cells.iter_mut());
-            for row in g.cells.iter_mut().chain(underneath) {
-                row.resize(cols, Cell::BLANK);
-                mend(row, cols, Cell::BLANK);
-            }
-            // The history's rows are cut as the screen's are, for good; on
-            // a wider screen they come back with blanks after them.
-            if cols < old_cols {
-                g.cut_history(cols, old_cols);
+            // The main screen's lines are laid out anew, its history's too;
+            // the alternate screen's rows are cut, or get blanks after them:
+            // its program draws it anew.
+            match g.underneath.is_some() {
+                true => {
+                    g.reflow(Rows::Main, cols);
+                    for row in g.cells.iter_mut() {
+                        row.resize(cols, Cell::BLANK);
+                        mend(row, cols, Cell::BLANK);
+                    }
+                    g.col = g.col.min(cols - 1);
+                }
+                false => g.reflow(Rows::Shown, cols),
             }
             g.tabs = (0..cols).map(|col| g.tabs.get(col).copied().unwrap_or(col % 8 == 0)).collect();
-            if g.col >= cols {
-                g.col = cols - 1;
-            }
         }
         // A resize comes between the character and any REP after it.
         g.last = None;
@@ -294,10 +296,16 @@ impl Screen {
         cells.iter().map(|cell| (decoder.text(cell).to_owned(), cell.style, cell.width())).collect()
     }
 
+    /// Whether row `i` of the history, the oldest first, goes on in the
+    /// next, as autowrap took its text there.
+    pub fn history_wrapped(&self, i: usize) -> bool {
+        self.grid.history.wrapped(i)
+    }
+
     /// A screen of one row that rows of a history are read back into.
     fn decoder(cols: usize) -> Self {
         let mut decoder = Screen::new(cols as u16, 1);
-        decoder.set_history_rows(0);
+        decoder.set_history_lines(0);
         decoder
     }
 
@@ -317,12 +325,13 @@ impl Screen {
         &self.grid.cells[row]
     }
 
-    /// Keeps at most `rows` rows of history from now on (at first,
-    /// [`HISTORY_ROWS`]), forgetting the oldest beyond them.
-    pub fn set_history_rows(&mut self, rows: usize) {
+    /// Keeps at most `lines` lines of history from now on (at first,
+    /// [`HISTORY_LINES`]), each the rows autowrap made of it, forgetting the
+    /// oldest beyond them.
+    pub fn set_history_lines(&mut self, lines: usize) {
         let g = &mut self.grid;
-        g.history_rows = rows;
-        g.history.keep(rows, g.history_bytes);
+        g.history_lines = lines;
+        g.history.keep(lines, g.history_bytes);
     }
 
     /// Keeps the history's rows in at most `bytes` bytes from now on (at
@@ -331,7 +340,7 @@ impl Screen {
     pub fn set_history_bytes(&mut self, bytes: usize) {
         let g = &mut self.grid;
         g.history_bytes = bytes.min(u32::MAX as usize);
-        g.history.keep(g.history_rows, bytes);
+        g.history.keep(g.history_lines, bytes);
     }
 
     /// How many rows have scrolled off the top of the screen shown, the
@@ -384,7 +393,7 @@ impl Screen {
             out.extend_from_slice(format!("\x1b[{};1H", place + 1).as_bytes());
             match on_screen {
                 Some(row) => drop(g.write_row(&mut out, &main[row], &mut style)),
-                None => g.history.write(&mut out, i),
+                None => drop(g.history.write(&mut out, i)),
             }
         }
         if style != Style::DEFAULT {
@@ -471,7 +480,12 @@ impl Screen {
         // The main screen first, whichever is shown.
         let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
         let history = if with_history { g.history.len() } else { 0 };
+        let wrapped = |i: usize| match i.checked_sub(history) {
+            Some(row) => main[row].last().is_some_and(Cell::wrapped),
+            None => g.history.wrapped(i),
+        };
         for i in 0..history + main.len() {
+            let goes_on = i > 0 && wrapped(i - 1);
             if i > 0 {
                 // A row scrolled in takes the pen's background: the rebuilt
                 // screen must scroll in plain rows, as the original did.
@@ -479,11 +493,30 @@ impl Screen {
                     style = Style::DEFAULT;
                     out.extend_from_slice(b"\x1b[0m");
                 }
-                out.extend_from_slice(b"\r\n");
+                // A row the one before goes on in is reached by wrapping, its
+                // first cluster joining nothing before it.
+                out.extend_from_slice(if goes_on { b"\x1b\\" } else { b"\r\n" });
             }
-            match i.checked_sub(history) {
-                Some(row) => drop(g.write_row(&mut out, &main[row], &mut style)),
+            let at = out.len();
+            let written = match i.checked_sub(history) {
+                Some(row) => g.write_row(&mut out, &main[row], &mut style),
                 None => g.history.write(&mut out, i),
+            };
+            if goes_on {
+                let blank = out.len() == at;
+                if style != Style::DEFAULT {
+                    style = Style::DEFAULT;
+                    out.extend_from_slice(b"\x1b[0m");
+                }
+                // A blank row still wraps there; and a row scrolled in by
+                // wrapping took the pen of the cluster that wrapped, which
+                // the rest of it never had.
+                if blank {
+                    out.push(b' ');
+                }
+                if written < g.cols() {
+                    out.extend_from_slice(b"\x1b[K");
+                }
             }
         }
         let default_tabs = g.tabs.iter().enumerate().all(|(col, &stop)| stop == (col % 8 == 0));
@@ -570,6 +603,9 @@ struct History {
     rows: VecDeque<Kept>,
     /// Where the first row kept starts, counted as each row's end is.
     start: u32,
+    /// The rows kept that end a line: the lines kept, but for one going on
+    /// in the screen's rows.
+    ends: usize,
 }
 
 /// A row of the history.
@@ -581,6 +617,9 @@ struct Kept {
     end: u32,
     /// The columns its cells take, to the last that is not blank.
     cols: u16,
+    /// It goes on in the next row, as autowrap took its text there: what
+    /// its bytes have no way to say.
+    wrapped: bool,
 }
 
 impl History {
@@ -602,12 +641,18 @@ impl History {
         }
     }
 
+    /// Whether row `i` goes on in the next.
+    fn wrapped(&self, i: usize) -> bool {
+        self.rows[i].wrapped
+    }
+
     /// Writes row `i`, from the default pen back to it: history rows are
-    /// written before any other.
-    fn write(&self, out: &mut Vec<u8>, i: usize) {
+    /// written before any other. Returns the columns it takes.
+    fn write(&self, out: &mut Vec<u8>, i: usize) -> usize {
         let (a, b) = self.row(i);
         out.extend_from_slice(a);
         out.extend_from_slice(b);
+        usize::from(self.rows[i].cols)
     }
 
     /// The text of row `i`: its bytes but for their escape sequences,
@@ -631,19 +676,20 @@ impl History {
     }
 
     /// Puts a row of `cols` columns at the end, forgetting the oldest rows
-    /// first so that at most `max_rows`, at least one, of at most
+    /// first so that at most `max_lines` lines, at least one, of at most
     /// `max_bytes` are kept: a row larger alone is not kept, and neither is
     /// any other.
-    fn add(&mut self, row: &[u8], cols: u16, max_rows: usize, max_bytes: usize) {
-        while !self.rows.is_empty() && (self.rows.len() >= max_rows || self.bytes.len() + row.len() > max_bytes) {
+    fn add(&mut self, row: &[u8], cols: u16, wrapped: bool, max_lines: usize, max_bytes: usize) {
+        let ending = usize::from(!wrapped);
+        while !self.rows.is_empty() && (self.ends + ending > max_lines || self.bytes.len() + row.len() > max_bytes) {
             self.forget_oldest();
         }
         if row.len() <= max_bytes {
-            self.push(row, &[], cols);
+            self.push(row, &[], cols, wrapped);
         }
     }
 
-    fn push(&mut self, a: &[u8], b: &[u8], cols: u16) {
+    fn push(&mut self, a: &[u8], b: &[u8], cols: u16, wrapped: bool) {
         let len = a.len() + b.len();
         // An eighth more at a time, so that at most an eighth is unused.
         if self.bytes.len() + len > self.bytes.capacity() {
@@ -655,7 +701,8 @@ impl History {
         let end = self.end().wrapping_add(len as u32);
         self.bytes.extend(a);
         self.bytes.extend(b);
-        self.rows.push_back(Kept { end, cols });
+        self.rows.push_back(Kept { end, cols, wrapped });
+        self.ends += usize::from(!wrapped);
     }
 
     /// Where the newest row ends.
@@ -668,10 +715,10 @@ impl History {
         count.wrapping_sub(self.start) as usize
     }
 
-    /// Forgets the oldest rows until at most `max_rows` of at most
-    /// `max_bytes` are kept.
-    fn keep(&mut self, max_rows: usize, max_bytes: usize) {
-        while self.rows.len() > max_rows || self.bytes.len() > max_bytes {
+    /// Forgets the oldest rows until at most `max_lines` lines of at most
+    /// `max_bytes` are kept; with no line, no row.
+    fn keep(&mut self, max_lines: usize, max_bytes: usize) {
+        while !self.rows.is_empty() && (self.ends > max_lines || max_lines == 0 || self.bytes.len() > max_bytes) {
             self.forget_oldest();
         }
     }
@@ -680,19 +727,20 @@ impl History {
         if let Some(kept) = self.rows.pop_front() {
             self.bytes.drain(..self.at(kept.end));
             self.start = kept.end;
+            self.ends -= usize::from(!kept.wrapped);
         }
     }
 
-    /// Takes the newest row out, its bytes into `into`.
-    fn pop(&mut self, into: &mut Vec<u8>) -> bool {
-        if self.rows.pop_back().is_none() {
-            return false;
-        }
+    /// Takes the newest row out, its bytes into `into`; tells whether it
+    /// goes on in the next.
+    fn pop(&mut self, into: &mut Vec<u8>) -> Option<bool> {
+        let kept = self.rows.pop_back()?;
+        self.ends -= usize::from(!kept.wrapped);
         let from = self.at(self.end());
         into.clear();
         into.extend(self.bytes.range(from..));
         self.bytes.truncate(from);
-        true
+        Some(kept.wrapped)
     }
 
     fn clear(&mut self) {
@@ -719,6 +767,15 @@ pub(crate) fn write_cell(out: &mut Vec<u8>, text: &str, cell: &Cell, style: &mut
         *style = cell.style;
     }
     out.extend_from_slice(text.as_bytes());
+}
+
+/// Leaves a row going on in the next as it did before its cells changed:
+/// whether it does is the row's, which writing in it, inserting or deleting
+/// keep; erasing its last column ends it.
+fn keep_wrap(line: &mut [Cell], wrapped: bool) {
+    if let (true, Some(last)) = (wrapped, line.last_mut()) {
+        *last = last.ending_wrapped();
+    }
 }
 
 /// Blanks the half of a wide character that something written next to
@@ -831,8 +888,8 @@ struct Grid {
     records_version: u64,
     /// The text of clusters too long for their cells.
     clusters: Clusters,
-    /// The most rows the history keeps.
-    history_rows: usize,
+    /// The most lines the history keeps, each the rows autowrap made of it.
+    history_lines: usize,
     /// The most bytes it keeps them in.
     history_bytes: usize,
     /// A row as it enters the history, or leaves it: kept, so that no row
@@ -1084,17 +1141,18 @@ impl Grid {
         while !rest.is_empty() {
             let cols = self.cols();
             if self.col == cols {
-                self.line_feed();
-                self.col = 0;
+                self.wrap();
             }
             let (col, pen, blank) = (self.col, self.pen, self.blank());
             let n = rest.len().min(cols - col);
             let line = &mut self.cells[self.row];
+            let wrapped = line[cols - 1].wrapped();
             for (cell, &byte) in line[col..col + n].iter_mut().zip(rest) {
                 *cell = Cell::ascii(byte, pen);
             }
             mend(line, col, blank);
             mend(line, col + n, blank);
+            keep_wrap(line, wrapped);
             self.last = Some(col + n - 1);
             self.col = col + n;
             rest = &rest[n..];
@@ -1106,6 +1164,7 @@ impl Grid {
     fn place_cluster(&mut self, col: usize, cell: Cell, width: usize, inserting: bool) {
         let (cols, blank) = (self.cols(), self.blank());
         let line = &mut self.cells[self.row];
+        let wrapped = line[cols - 1].wrapped();
         if self.modes.insert && inserting {
             line[col..].rotate_right(width);
             mend(line, cols, blank);
@@ -1116,6 +1175,7 @@ impl Grid {
         }
         mend(line, col, blank);
         mend(line, col + width, blank);
+        keep_wrap(line, wrapped);
     }
 
     /// Where the cursor goes after a cluster `width` columns wide at `col`:
@@ -1281,13 +1341,14 @@ impl Grid {
     /// and kept unless no row is.
     fn enter_history(&mut self, row: &[Cell]) {
         self.history_total += 1;
-        if self.history_rows == 0 {
+        if self.history_lines == 0 {
             return;
         }
         let mut bytes = std::mem::take(&mut self.encoded);
         bytes.clear();
         let cols = self.encode(row, &mut bytes);
-        self.history.add(&bytes, cols, self.history_rows, self.history_bytes);
+        let wrapped = row.last().is_some_and(Cell::wrapped);
+        self.history.add(&bytes, cols, wrapped, self.history_lines, self.history_bytes);
         self.encoded = bytes;
     }
 
@@ -1295,8 +1356,8 @@ impl Grid {
     /// rows, as it was shown; false if there is none.
     fn take_back(&mut self, which: Rows, decoder: &mut Option<Box<Screen>>) -> bool {
         let mut bytes = std::mem::take(&mut self.encoded);
-        let taken = self.history.pop(&mut bytes);
-        if taken {
+        let wrapped = self.history.pop(&mut bytes);
+        if let Some(wrapped) = wrapped {
             self.history_total -= 1;
             let decoder = decoder.get_or_insert_with(|| Box::new(Screen::decoder(self.cols())));
             let mut row = decoder.decode(&bytes, &[]).to_vec();
@@ -1314,35 +1375,117 @@ impl Grid {
                 let cell = self.store(&text, style, width);
                 self.rows_of(which)[0][col] = cell;
             }
+            // Its bytes have no way to say it goes on in the next row.
+            if let (true, Some(last)) = (wrapped, self.rows_of(which)[0].last_mut()) {
+                *last = last.ending_wrapped();
+            }
         }
         self.encoded = bytes;
-        taken
+        wrapped.is_some()
     }
 
-    /// Cuts every row of the history wider than `cols` columns, as the
-    /// screen's are cut when it gets narrower than `old_cols`.
-    fn cut_history(&mut self, cols: usize, old_cols: usize) {
-        if self.history.rows.iter().all(|kept| usize::from(kept.cols) <= cols) {
+    /// Lays the main screen's lines out anew at `cols` columns, from where
+    /// each starts, the history's too: the rows of a line the screen shows
+    /// come back from the history first. The cursor, and the one saved,
+    /// keep their places in their lines; `which` holds the main screen.
+    fn reflow(&mut self, which: Rows, cols: usize) {
+        let old = self.cols();
+        let mut decoder = None;
+        let mut places: Vec<reflow::Place> = Vec::new();
+        if let Rows::Shown = which {
+            places.push((self.row, self.col));
+        }
+        if let Some(saved) = self.saved_of(which) {
+            places.push((saved.row, saved.col));
+        }
+        while self.history.rows.back().is_some_and(|kept| kept.wrapped) && self.take_back(which, &mut decoder) {
+            places.iter_mut().for_each(|place| place.0 += 1);
+        }
+        let rows = reflow::reflow(self.rows_of(which), cols, &mut places);
+        *self.rows_of(which) = rows;
+        let mut places = places.into_iter();
+        if let Rows::Shown = which {
+            (self.row, self.col) = places.next().expect("the cursor's place");
+        }
+        if let (Some(place), Some(saved)) = (places.next(), self.saved_of(which)) {
+            (saved.row, saved.col) = place;
+        }
+        self.rewrap_history(old, cols);
+    }
+
+    /// The cursor `which` rows' screen saved.
+    fn saved_of(&mut self, which: Rows) -> Option<&mut Saved> {
+        match which {
+            Rows::Shown => self.saved.as_mut(),
+            Rows::Main => self.underneath.as_deref_mut().and_then(|main| main.saved.as_mut()),
+        }
+    }
+
+    /// Wraps anew at `cols` columns the lines of the history that need it,
+    /// those autowrap continued and rows wider, by printing each line's
+    /// rows on a screen that wide, as a snapshot would print them; its rows
+    /// are `old` columns wide. None of its rows goes on in the screen's.
+    fn rewrap_history(&mut self, old: usize, cols: usize) {
+        if self.history.rows.iter().all(|kept| !kept.wrapped && usize::from(kept.cols) <= cols) {
             return;
         }
-        let mut decoder = Screen::decoder(old_cols);
-        let mut cut = History::default();
-        let (mut row, mut out) = (Vec::new(), Vec::new());
-        for i in 0..self.history.len() {
-            let (a, b) = self.history.row(i);
-            let used = self.history.rows[i].cols;
-            if usize::from(used) <= cols {
-                cut.push(a, b, used);
-                continue;
+        let forgotten = self.history_total - self.history.len() as u64;
+        let mut reader = Screen::decoder(old);
+        let mut printer = Screen::new(cols as u16, 1);
+        printer.set_history_lines(usize::MAX);
+        printer.set_history_bytes(usize::MAX);
+        let mut rewrapped = History::default();
+        let mut first = 0;
+        while first < self.history.len() {
+            let mut last = first;
+            while self.history.rows[last].wrapped && last + 1 < self.history.len() {
+                last += 1;
             }
-            row.clear();
-            row.extend_from_slice(&decoder.decode(a, b)[..cols]);
-            mend(&mut row, cols, Cell::BLANK);
-            out.clear();
-            let used = decoder.grid.encode(&row, &mut out);
-            cut.push(&out, &[], used);
+            let kept = self.history.rows[first];
+            if first == last && usize::from(kept.cols) <= cols {
+                let (a, b) = self.history.row(first);
+                rewrapped.push(a, b, kept.cols, false);
+            } else {
+                for row in first..=last {
+                    let (mut a, mut b) = self.history.row(row);
+                    // A blank that ends a row before a wide cluster is the
+                    // spacer that cluster left: no part of the text.
+                    if row < last && b.last().or(a.last()) == Some(&b' ') {
+                        let (c, d) = self.history.row(row + 1);
+                        let next = reader.decode(c, d).first().copied();
+                        if Cell::BLANK.ending_wrapped().spacer_before(next.as_ref()) {
+                            match b.split_last() {
+                                Some((_, rest)) => b = rest,
+                                None => a = a.split_last().map_or(a, |(_, rest)| rest),
+                            }
+                        }
+                    }
+                    printer.feed(a);
+                    printer.feed(b);
+                    // Each next row is reached by wrapping, its first cluster
+                    // joining nothing before it.
+                    if row < last {
+                        printer.feed(b"\x1b\\");
+                    }
+                }
+                // A row scrolled in by wrapping took the pen of the cluster
+                // that wrapped, which the rest of it never had.
+                if printer.grid.col < cols {
+                    printer.feed(b"\x1b[0m\x1b[K");
+                }
+                printer.feed(b"\r\n");
+                let printed = &mut printer.grid.history;
+                for row in 0..printed.len() {
+                    let (a, b) = printed.row(row);
+                    rewrapped.push(a, b, printed.rows[row].cols, printed.rows[row].wrapped);
+                }
+                printed.clear();
+            }
+            first = last + 1;
         }
-        self.history = cut;
+        self.history = rewrapped;
+        self.history.keep(self.history_lines, self.history_bytes);
+        self.history_total = forgotten + self.history.len() as u64;
     }
 
     fn rows_of(&mut self, which: Rows) -> &mut Vec<Vec<Cell>> {
@@ -1354,19 +1497,25 @@ impl Grid {
 
     /// Gives `which` rows a new height around the cursor's `row`, and
     /// returns where that row is then: blank rows below it go first, then
-    /// rows above it, into the history if `history`, from which a taller
-    /// screen takes rows back; else it adds blank rows.
+    /// rows above it, into the history if `history`, then rows below it,
+    /// so that its own stays; from the history a taller screen takes rows
+    /// back, else it adds blank rows.
     fn fit(&mut self, which: Rows, history: bool, mut row: usize, cols: usize, rows: usize) -> usize {
         let cells = self.rows_of(which);
         while cells.len() > rows && row + 1 < cells.len() && cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
             cells.pop();
         }
-        while self.rows_of(which).len() > rows {
+        while self.rows_of(which).len() > rows && row > 0 {
             let gone = self.rows_of(which).remove(0);
             if history {
                 self.enter_history(&gone);
             }
-            row = row.saturating_sub(1);
+            row -= 1;
+        }
+        self.rows_of(which).truncate(rows);
+        // The last row goes on in none.
+        if let Some(last) = self.rows_of(which).last_mut().and_then(|row| row.last_mut()) {
+            *last = last.unwrapped();
         }
         let mut decoder = None;
         while self.rows_of(which).len() < rows {
@@ -1610,6 +1759,20 @@ impl Grid {
 
     /// Down one row, scrolling the region when at its bottom; any pending
     /// wrap is dropped.
+    /// Autowrap: the text goes on at the start of the next row. On the main
+    /// screen the row it leaves is marked as going on there, so that a
+    /// resize can wrap the line anew.
+    fn wrap(&mut self) {
+        let moves = self.row == self.bottom || self.row + 1 < self.cells.len();
+        if moves && self.underneath.is_none() {
+            let last = self.cols() - 1;
+            let cell = &mut self.cells[self.row][last];
+            *cell = cell.ending_wrapped();
+        }
+        self.line_feed();
+        self.col = 0;
+    }
+
     fn line_feed(&mut self) {
         self.col = self.col.min(self.cols() - 1);
         if self.row == self.bottom {
@@ -1649,6 +1812,8 @@ impl Grid {
             row.resize(cols, blank);
             self.cells.insert(bottom, row);
         }
+        // Above the region, a row went on in one now gone.
+        self.unwrap_row(top.wrapping_sub(1));
     }
 
     /// Moves rows `from..=bottom` of the region down by `n`, bringing in
@@ -1659,6 +1824,18 @@ impl Grid {
             self.cells.remove(self.bottom);
             self.cells.insert(from, blank.clone());
         }
+        // The row before `from` went on in a row now below, and the row at
+        // the bottom in a row now gone.
+        self.unwrap_row(from.wrapping_sub(1));
+        self.unwrap_row(self.bottom);
+    }
+
+    /// Row `row`, if there is one, no longer goes on in the next: the row
+    /// it went on in moved away.
+    fn unwrap_row(&mut self, row: usize) {
+        if let Some(last) = self.cells.get_mut(row).and_then(|row| row.last_mut()) {
+            *last = last.unwrapped();
+        }
     }
 
     fn scroll_down(&mut self, n: usize) {
@@ -1668,10 +1845,15 @@ impl Grid {
     /// Removes `n` rows at `from`, pulling the rest of the region up.
     fn delete_rows(&mut self, from: usize, n: usize) {
         let blank = vec![self.blank(); self.cols()];
-        for _ in 0..n.min(self.bottom - from + 1) {
+        let n = n.min(self.bottom - from + 1);
+        for _ in 0..n {
             self.cells.remove(from);
             self.cells.insert(self.bottom, blank.clone());
         }
+        // The row before `from` went on in a row now gone, and the row the
+        // blanks follow in the row below the region.
+        self.unwrap_row(from.wrapping_sub(1));
+        self.unwrap_row(self.bottom.wrapping_sub(n));
     }
 
     fn in_region(&self) -> bool {
@@ -1881,10 +2063,7 @@ impl Actions for Grid {
         }
         if self.col == cols {
             match self.modes.autowrap {
-                true => {
-                    self.line_feed();
-                    self.col = 0;
-                }
+                true => self.wrap(),
                 false => self.col = cols - 1,
             }
         }
@@ -1896,12 +2075,10 @@ impl Actions for Grid {
                 self.last = None;
                 return;
             }
-            let blank = self.blank();
             let line = &mut self.cells[self.row];
-            line[self.col] = blank;
-            mend(line, self.col, blank);
-            self.line_feed();
-            self.col = 0;
+            line[self.col] = Cell::BLANK;
+            mend(line, self.col, Cell::BLANK);
+            self.wrap();
         }
         let col = self.col;
         self.place_cluster(col, Cell::with_width(c, self.pen, width), width, true);
@@ -1968,23 +2145,25 @@ impl Actions for Grid {
             (None, None, b'@') => {
                 let (col, blank, cols) = (self.col.min(self.cols() - 1), self.blank(), self.cols());
                 let line = &mut self.cells[self.row];
-                let n = n.min(cols - col);
+                let (n, wrapped) = (n.min(cols - col), line[cols - 1].wrapped());
                 line[col..].rotate_right(n);
                 line[col..col + n].fill(blank);
                 for at in [col, col + n, cols] {
                     mend(line, at, blank);
                 }
+                keep_wrap(line, wrapped);
                 self.col = col;
             }
             (None, None, b'P') => {
                 let (col, blank, cols) = (self.col.min(self.cols() - 1), self.blank(), self.cols());
                 let line = &mut self.cells[self.row];
-                let n = n.min(cols - col);
+                let (n, wrapped) = (n.min(cols - col), line[cols - 1].wrapped());
                 line[col..].rotate_left(n);
                 line[cols - n..].fill(blank);
                 for at in [col, cols - n] {
                     mend(line, at, blank);
                 }
+                keep_wrap(line, wrapped);
                 self.col = col;
             }
             (None, None, b'H' | b'f') => self.place(usize::from(seq.param(0, 1)) - 1, usize::from(seq.param(1, 1)) - 1),

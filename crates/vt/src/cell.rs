@@ -10,11 +10,14 @@ pub struct Cell {
     pub style: Style,
     /// The columns the cluster takes, in the low two bits: 1, 2 for the
     /// first half of a wide cluster, 0 for its second half. `INDEXED` is
-    /// set when `text` is an index.
+    /// set when `text` is an index; `WRAPPED` on the last cell of a row.
     shape: u8,
 }
 
 const INDEXED: u8 = 4;
+/// The row this cell ends goes on in the next: autowrap took the text
+/// there.
+const WRAPPED: u8 = 8;
 
 impl Cell {
     /// An empty cell: what a fresh screen holds and what erasing leaves.
@@ -58,6 +61,30 @@ impl Cell {
     /// The second half of a wide cluster drawn in `style`.
     pub(crate) fn tail(style: Style) -> Self {
         Self { text: [0; 4], style, shape: 0 }
+    }
+
+    /// Whether the row this cell ends goes on in the next, as autowrap took
+    /// its text there.
+    pub fn wrapped(&self) -> bool {
+        self.shape & WRAPPED != 0
+    }
+
+    /// The cell ending a row that goes on in the next.
+    pub(crate) fn ending_wrapped(self) -> Self {
+        Self { shape: self.shape | WRAPPED, ..self }
+    }
+
+    /// The cell as it is within a line, not ending a row.
+    pub(crate) fn unwrapped(self) -> Self {
+        Self { shape: self.shape & !WRAPPED, ..self }
+    }
+
+    /// Whether this cell, ending a row that `next` goes on, is the blank a
+    /// wide cluster left there as it went whole to the next row, rather
+    /// than text: a blank that ends a row before a wide cluster is taken
+    /// for one, a space printed there before one indistinguishable from it.
+    pub(crate) fn spacer_before(&self, next: Option<&Cell>) -> bool {
+        self.wrapped() && self.unwrapped() == Self::BLANK && next.is_some_and(|next| next.width() == 2)
     }
 
     /// How many columns the cell's cluster takes: 1, 2 for the first half
