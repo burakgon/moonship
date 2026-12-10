@@ -178,20 +178,31 @@ impl Settings {
 const SETTLE: Duration = Duration::from_millis(50);
 
 /// Watches the settings file, and its folder, which may come and go with
-/// it, calling `changed` when they have changed and been still for
+/// it, calling `changed` when the file has changed and been still for
 /// `SETTLE`. Returns only if it cannot watch.
 pub fn watch(path: &Path, changed: impl Fn()) -> std::io::Result<()> {
     let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 4];
     let mut watched = watching(path)?;
+    let mut last = snapshot(path);
     loop {
         let Some((kqueue, _files)) = &watched else { return Ok(()) };
         kqueue.wait(&mut events, None)?;
         while kqueue.wait(&mut events, Some(SETTLE))? > 0 {}
         // Watched anew, the file being perhaps another now, before it is
-        // read: no change goes unseen.
+        // read: no change goes unseen. Another file written in the folder
+        // leaves the settings as they were, and wakes nobody.
         watched = watching(path)?;
-        changed();
+        let now = snapshot(path);
+        if now != last {
+            last = now;
+            changed();
+        }
     }
+}
+
+/// What the settings file holds, or why it cannot be read.
+fn snapshot(path: &Path) -> Result<Vec<u8>, std::io::ErrorKind> {
+    std::fs::read(path).map_err(|e| e.kind())
 }
 
 /// A queue of the changes to the settings file, if it is there, and to the
@@ -283,4 +294,53 @@ pub fn make(path: &Path, settings: &Settings) -> Result<(), String> {
         return Ok(());
     }
     write_whole(path, &format!("{HEADER}{settings}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    #[test]
+    fn the_app_is_woken_only_when_the_settings_file_itself_changes() {
+        let dir = std::env::temp_dir().join(format!("ms-settings-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config").join("settings");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (seen, watched) = (calls.clone(), path.clone());
+        std::thread::spawn(move || watch(&watched, move || _ = seen.fetch_add(1, Ordering::SeqCst)));
+        // How many times it has been woken in all, once it has been `n`
+        // times or two seconds have gone by, and then a while longer.
+        let woken = |n: usize| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while calls.load(Ordering::SeqCst) < n && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            calls.load(Ordering::SeqCst)
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        // With no settings file yet, a file written in the folder watched
+        // for it wakes nothing.
+        std::fs::write(dir.join("restore"), "layout").unwrap();
+        assert_eq!(woken(0), 0);
+        // The file made wakes it once; a file written beside it, or the
+        // same bytes written again, nothing.
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "theme = light\n").unwrap();
+        assert_eq!(woken(1), 1);
+        std::fs::write(path.with_file_name("other"), "noise").unwrap();
+        assert_eq!(woken(1), 1);
+        std::fs::write(&path, "theme = light\n").unwrap();
+        assert_eq!(woken(1), 1);
+        // Changed, or taken away, it wakes it again.
+        std::fs::write(&path, "theme = oled\n").unwrap();
+        assert_eq!(woken(2), 2);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(woken(3), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
