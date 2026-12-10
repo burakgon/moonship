@@ -1253,7 +1253,7 @@ impl Charsets {
 
     /// Writes what brings a screen whose sets are `now` to these.
     fn write(&self, out: &mut Vec<u8>, now: &mut Charsets) {
-        for (set, designate) in [b'(', b')'].into_iter().enumerate() {
+        for (set, designate) in b"()".iter().copied().enumerate() {
             if self.graphics[set] != now.graphics[set] {
                 out.extend_from_slice(&[0x1b, designate, if self.graphics[set] { b'0' } else { b'B' }]);
             }
