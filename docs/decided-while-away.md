@@ -118,6 +118,14 @@ say the word and it changes.
   change only what it is answered. Proven by the randomized snapshot
   tests, which now give screens a size of cells, or none, and ask for it,
   and by a test of a Core crashed after its window had gone.
+- **DEC's special graphics draw lines where letters are sent**, as ncurses
+  asks under `TERM=xterm-256color` (`smacs` is `ESC ( 0`): G0 and G1
+  designated by `ESC (` and `ESC )`, shifted by SO and SI, saved with the
+  cursor, forgotten by a reset, carried by snapshots. Until 2026-12-10 a
+  box drawn so showed as `lqqk`. The cells keep the lines themselves, so
+  copying and the history give `┌──┐`. Other sets, as the UK one, are
+  taken for ASCII: no program known asks for them. Found by recording
+  what vim, less, man, top and git send.
 - **A full reset (RIS, `ESC c`, as `reset` sends) makes the screen new**:
   blank, the cursor home, the pen, modes, margins, tab stops and keyboard
   flags as at first, the main screen shown, and no images. Until

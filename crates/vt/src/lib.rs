@@ -140,6 +140,7 @@ impl Screen {
                 notifying: None,
                 keyboard: Vec::new(),
                 underneath: None,
+                charsets: Charsets::default(),
                 title: String::new(),
                 records: Vec::new(),
                 records_version: 0,
@@ -719,13 +720,18 @@ impl Screen {
             out.extend_from_slice(format!("\x1b[{};{}r", g.top + 1, g.bottom + 1).as_bytes());
         }
         let mut origin = false;
+        // Rows are written, and pending wraps re-armed, in ASCII; a cursor
+        // saved takes its sets with it, and they are ASCII again after.
+        let (mut charsets, ascii) = (Charsets::default(), Charsets::default());
         if let Some(main) = g.underneath.as_deref() {
             // What the main screen keeps of its own, then the switch, then
             // the alternate screen's rows, each placed: nothing may scroll.
             if let Some(saved) = main.saved {
                 g.write_place(&mut out, &mut style, &mut origin, saved.origin, &main.cells, saved.row, saved.col);
                 write_pen(&mut out, &g.links, &mut style, saved.pen);
+                saved.charsets.write(&mut out, &mut charsets);
                 out.extend_from_slice(b"\x1b7");
+                ascii.write(&mut out, &mut charsets);
             }
             for flags in &main.keyboard {
                 out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
@@ -746,12 +752,17 @@ impl Screen {
         if let Some(saved) = g.saved {
             g.write_place(&mut out, &mut style, &mut origin, saved.origin, &g.cells, saved.row, saved.col);
             write_pen(&mut out, &g.links, &mut style, saved.pen);
+            saved.charsets.write(&mut out, &mut charsets);
             out.extend_from_slice(b"\x1b7");
+            ascii.write(&mut out, &mut charsets);
         }
         g.write_place(&mut out, &mut style, &mut origin, g.modes.origin, &g.cells, g.row, g.col);
         write_pen(&mut out, &g.links, &mut style, g.pen);
         // Last, so that none of them changed how the rows were written.
         g.write_modes(&mut out);
+        // The sets printing draws from now: the cluster REP repeats, printed
+        // again below, was printed from them, which drew it as it is.
+        g.charsets.write(&mut out, &mut charsets);
         // REP repeats the cluster just printed, and the next code point may
         // join it: print it again, last, in place. In insert mode a
         // deletion first makes room for it.
@@ -1141,6 +1152,8 @@ struct Grid {
     keyboard: Vec<u8>,
     /// The main screen, while the alternate screen is shown.
     underneath: Option<Box<Underneath>>,
+    /// The character sets printing draws from.
+    charsets: Charsets,
     /// What the program calls its terminal, without control characters.
     title: String,
     /// The program's status reports, the least recently updated first.
@@ -1218,6 +1231,51 @@ struct Saved {
     col: usize,
     pen: Style,
     origin: bool,
+    charsets: Charsets,
+}
+
+/// The character sets a program designated as G0 and G1, and which of them
+/// printing uses: DEC's special graphics, which draws lines where ASCII
+/// letters are sent, or ASCII.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Charsets {
+    /// Whether G0 and G1 are DEC's special graphics.
+    graphics: [bool; 2],
+    /// G1 shifted in, by SO; G0 by SI.
+    shifted: bool,
+}
+
+impl Charsets {
+    /// Whether what is printed now is drawn from DEC's special graphics.
+    fn graphics(&self) -> bool {
+        self.graphics[usize::from(self.shifted)]
+    }
+
+    /// Writes what brings a screen whose sets are `now` to these.
+    fn write(&self, out: &mut Vec<u8>, now: &mut Charsets) {
+        for (set, designate) in [b'(', b')'].into_iter().enumerate() {
+            if self.graphics[set] != now.graphics[set] {
+                out.extend_from_slice(&[0x1b, designate, if self.graphics[set] { b'0' } else { b'B' }]);
+            }
+        }
+        if self.shifted != now.shifted {
+            out.push(if self.shifted { 0x0e } else { 0x0f });
+        }
+        *now = *self;
+    }
+}
+
+/// What DEC's special graphics draws for `c`: lines, corners and symbols
+/// for 0x5f to 0x7e, as the VT100's table has them; anything else as it is.
+fn dec_graphic(c: char) -> char {
+    const DRAWN: [char; 32] = [
+        '\u{a0}', '\u{25c6}', '\u{2592}', '\u{2409}', '\u{240c}', '\u{240d}', '\u{240a}', '\u{b0}', '\u{b1}', '\u{2424}', '\u{240b}', '\u{2518}', '\u{2510}', '\u{250c}', '\u{2514}', '\u{253c}',
+        '\u{23ba}', '\u{23bb}', '\u{2500}', '\u{23bc}', '\u{23bd}', '\u{251c}', '\u{2524}', '\u{2534}', '\u{252c}', '\u{2502}', '\u{2264}', '\u{2265}', '\u{3c0}', '\u{2260}', '\u{a3}', '\u{b7}',
+    ];
+    match c {
+        '\u{5f}'..='\u{7e}' => DRAWN[c as usize - 0x5f],
+        _ => c,
+    }
 }
 
 /// The modes a program sets, which matter to whoever draws its screen or
@@ -1414,6 +1472,10 @@ impl Grid {
     /// turn, placing it a row's worth at a time once no character of it can
     /// join the cluster before it.
     fn print_ascii(&mut self, run: &[u8]) {
+        if self.charsets.graphics() {
+            run.iter().for_each(|&byte| self.print(char::from(byte)));
+            return;
+        }
         let mut rest = run;
         // A cluster holds on to an ASCII character only while it ends in a
         // Prepend one, even full and taking no more; inserting moves what is
@@ -1615,7 +1677,7 @@ impl Grid {
         self.cells = vec![vec![Cell::BLANK; cols]; rows];
         (self.row, self.col, self.pen, self.last) = (0, 0, Style::DEFAULT, None);
         (self.top, self.bottom) = (0, rows - 1);
-        (self.modes, self.saved) = (Modes::default(), None);
+        (self.modes, self.saved, self.charsets) = (Modes::default(), None, Charsets::default());
         self.tabs = (0..cols).map(|col| col % 8 == 0).collect();
         self.keyboard.clear();
         self.images = self.images.after();
@@ -2216,16 +2278,17 @@ impl Grid {
 
     fn save_cursor(&mut self) {
         let (row, col, pen, origin) = (self.row, self.col, self.pen, self.modes.origin);
-        self.saved = Some(Saved { row, col, pen, origin });
+        self.saved = Some(Saved { row, col, pen, origin, charsets: self.charsets });
     }
 
     /// Restores what DECSC saved, or goes home with the default pen.
     fn restore_cursor(&mut self) {
-        let saved = self.saved.unwrap_or(Saved { row: 0, col: 0, pen: Style::DEFAULT, origin: false });
+        let saved = self.saved.unwrap_or(Saved { row: 0, col: 0, pen: Style::DEFAULT, origin: false, charsets: Charsets::default() });
         self.row = saved.row.min(self.cells.len() - 1);
         self.col = saved.col.min(self.cols());
         self.pen = saved.pen;
         self.modes.origin = saved.origin;
+        self.charsets = saved.charsets;
     }
 
     fn go_to_row(&mut self, row: usize) {
@@ -2546,11 +2609,15 @@ impl Actions for Grid {
             (None, b'7') => self.save_cursor(),
             (None, b'8') => self.restore_cursor(),
             (None, b'c') => self.full_reset(),
+            // G0 and G1 designated: DEC's special graphics, or ASCII for
+            // any other set.
+            (Some(set @ (b'(' | b')')), final_byte) => self.charsets.graphics[usize::from(set == b')')] = final_byte == b'0',
             _ => {}
         }
     }
 
     fn print(&mut self, c: char) {
+        let c = if self.charsets.graphics() { dec_graphic(c) } else { c };
         let cols = self.cols();
         let width = unicode::width(c);
         // The cluster `c` may join: the one just printed or, for a code
@@ -2609,6 +2676,9 @@ impl Actions for Grid {
                     self.col = 0;
                 }
             }
+            // Shift out to G1, and back in to G0.
+            0x0e => self.charsets.shifted = true,
+            0x0f => self.charsets.shifted = false,
             _ => {}
         }
     }

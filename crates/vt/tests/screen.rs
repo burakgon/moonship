@@ -712,6 +712,38 @@ fn a_snapshot_on_the_alternate_screen_keeps_the_wide_character_the_main_screens_
     assert_eq!(rebuilt.rows(), original.rows());
 }
 
+#[test]
+fn dec_special_graphics_draw_lines_where_letters_are_sent() {
+    // As ncurses draws a box under TERM=xterm-256color: smacs is ESC ( 0,
+    // rmacs ESC ( B.
+    let s = screen(10, 4, b"\x1b(0lqqk\r\nx  x\r\nmqqj\x1b(Bq");
+    assert_eq!(s.rows(), ["\u{250c}\u{2500}\u{2500}\u{2510}", "\u{2502}  \u{2502}", "\u{2514}\u{2500}\u{2500}\u{2518}q", ""]);
+    // Every character the set changes, as the VT100's table has them: 0x5f
+    // a blank that is no space, then 0x60 to 0x7e.
+    let s = screen(40, 1, b"\x1b(0_`abcdefghijklmnopqrstuvwxyz{|}~");
+    let expected = "\u{a0}\u{25c6}\u{2592}\u{2409}\u{240c}\u{240d}\u{240a}\u{b0}\u{b1}\u{2424}\u{240b}\u{2518}\u{2510}\u{250c}\u{2514}\u{253c}\u{23ba}\u{23bb}\u{2500}\u{23bc}\u{23bd}\u{251c}\u{2524}\u{2534}\u{252c}\u{2502}\u{2264}\u{2265}\u{3c0}\u{2260}\u{a3}\u{b7}";
+    assert_eq!(s.rows(), [expected]);
+    // Letters and digits below 0x5f stay themselves.
+    assert_eq!(screen(10, 1, b"\x1b(0AZ09^").rows(), ["AZ09^"]);
+    // G1, shifted out and back in, as screen's terminfo does it.
+    assert_eq!(screen(10, 1, b"\x1b)0\x0eq\x0fq").rows(), ["\u{2500}q"]);
+    // The sets are saved with the cursor; a reset forgets them.
+    assert_eq!(screen(10, 1, b"\x1b(0\x1b7\x1b(Bq\x1b8q").rows(), ["\u{2500}"]);
+    assert_eq!(screen(10, 1, b"\x1b(0\x1bcq").rows(), ["q"]);
+    // And a snapshot carries them on, the saved ones too.
+    let original = screen(10, 2, b"\x1b)0\x1b7\x1b(0\x0e");
+    let mut rebuilt = Screen::new(10, 2);
+    rebuilt.feed(&original.snapshot());
+    rebuilt.feed(b"q\x0fq\x1b8\x0eq\x0fq");
+    assert_eq!(rebuilt.rows(), ["\u{2500}q", ""]);
+    // The main screen's cursor saved in the special graphics, the alternate
+    // screen's letters stay letters in a snapshot.
+    let original = screen(10, 2, b"\x1b(0\x1b[?1049h\x1b(Bquery");
+    let mut rebuilt = Screen::new(10, 2);
+    rebuilt.feed(&original.snapshot());
+    assert_eq!(rebuilt.rows(), original.rows());
+}
+
 /// What a terminal shows and how it takes input: what painting must carry.
 fn visible(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
