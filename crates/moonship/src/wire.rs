@@ -82,6 +82,11 @@ pub enum Request {
     /// What a program in Terminal `id` would tell it by OSC 7577, from a
     /// program that cannot write to it: the body, signature and all.
     Report { id: u32, body: Vec<u8> },
+    /// Where `text` is written in Terminal `id`'s history and main screen
+    /// nearest row `row`, column `col`, rows numbered as `Scrollback`
+    /// numbers them: the last place that starts before it if `backwards`,
+    /// else the first that starts at or after it (`vt::Screen::find`).
+    Find { id: u32, text: String, row: u64, col: u32, backwards: bool },
 }
 
 #[derive(Debug, PartialEq)]
@@ -119,6 +124,9 @@ pub enum Reply {
     Foreground { name: String, busy: bool },
     /// The Terminals brought back, in the order the Sidebar shows them.
     Restored { ids: Vec<u32> },
+    /// Where text asked for is, by its first and last cells as (row,
+    /// column); none if it is nowhere further.
+    Found { place: Option<((u64, u32), (u64, u32))> },
 }
 
 /// What the Sidebar shows of a Terminal: its title, the program it was
@@ -231,6 +239,7 @@ impl Request {
             Request::Foreground { id } => w.tag(22).u32(*id),
             Request::Restore { argv, cwd, env } => w.tag(23).strs(argv).str(cwd).strs(env),
             Request::Report { id, body } => w.tag(24).u32(*id).bytes(body),
+            Request::Find { id, text, row, col, backwards } => w.tag(25).u32(*id).str(text).u64(*row).u32(*col).u32(u32::from(*backwards)),
         };
         w.finish()
     }
@@ -272,6 +281,7 @@ impl Request {
             22 => Request::Foreground { id: r.u32()? },
             23 => Request::Restore { argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             24 => Request::Report { id: r.u32()?, body: r.bytes()?.to_vec() },
+            25 => Request::Find { id: r.u32()?, text: r.str()?, row: r.u64()?, col: r.u32()?, backwards: r.u32()? != 0 },
             _ => return None,
         };
         r.end(request)
@@ -326,6 +336,8 @@ impl Reply {
                 }
                 &mut w
             }
+            Reply::Found { place: None } => w.tag(17).u32(0),
+            Reply::Found { place: Some(((row, col), (last_row, last_col))) } => w.tag(17).u32(1).u64(*row).u32(*col).u64(*last_row).u32(*last_col),
         };
         w.finish()
     }
@@ -377,6 +389,10 @@ impl Reply {
                 }
                 Reply::Restored { ids: (0..n).map(|_| r.u32()).collect::<Option<_>>()? }
             }
+            17 => match r.u32()? {
+                0 => Reply::Found { place: None },
+                _ => Reply::Found { place: Some(((r.u64()?, r.u32()?), (r.u64()?, r.u32()?))) },
+            },
             _ => return None,
         };
         r.end(reply)

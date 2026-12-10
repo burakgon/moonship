@@ -7202,3 +7202,21 @@ fn a_screen_rebuilt_after_a_crash_knows_the_size_of_its_cells() {
     ms.ok(&["write", &id, "x"]);
     ms.wait_for_screen(&id, |rows| rows[2] == format!("^[[6;{ch};{cw}t"));
 }
+
+#[test]
+fn text_is_found_in_a_terminals_history_and_screen() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf 'apple\\nbanana\\n'; i=0; while [ $i -lt 60 ]; do echo line $i; i=$((i+1)); done; echo Apple pie; read x"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"Apple pie"));
+    // Rows numbered as the history numbers them, from the first: the
+    // newest place, then the one before a place, in the history.
+    assert_eq!(ms.ok(&["find", &id, "apple"]), "62 0 62 4\n");
+    assert_eq!(ms.ok(&["find", &id, "apple", "--before", "62:0"]), "0 0 0 4\n");
+    assert_eq!(ms.ok(&["find", &id, "line 5", "--after", "0:0"]), "7 0 7 5\n");
+    // A capital is found as written; text that is not there, nowhere.
+    for args in [&["find", &id, "Apple", "--before", "62:0"][..], &["find", &id, "cherry"]] {
+        let out = ms.run(args);
+        assert!(!out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "moonship: not found\n");
+    }
+}

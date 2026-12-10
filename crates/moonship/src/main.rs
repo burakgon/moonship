@@ -43,6 +43,9 @@ fn main() -> ExitCode {
         ["read", id] => read(id, false),
         ["read", id, "--all"] => read(id, true),
         ["write", id, text] => write(id, text),
+        ["find", id, text] => find(id, text, None),
+        ["find", id, text, "--before", at] => find(id, text, Some((at, true))),
+        ["find", id, text, "--after", at] => find(id, text, Some((at, false))),
         ["watch", id] => watch(id),
         ["wait", id] => match wait(id) {
             Ok(code) => return ExitCode::from(code),
@@ -117,6 +120,13 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship read <id> [--all]        print the Terminal's screen; with --all,
                                          everything that scrolled off it first
        moonship write <id> <text>        type text into the Terminal
+       moonship find <id> <text> [--before|--after <row>:<col>]
+                                         where the text is in the Terminal's history
+                                         and screen: its first and last cells, as
+                                         row and column, rows counted from the first
+                                         that scrolled off; the newest place, or the
+                                         nearest before or after another; letters
+                                         in either case unless it has a capital
        moonship watch <id>               print everything the Terminal's program writes
                                          from now on, until it is done
        moonship wait <id>                wait for the Terminal's program to exit, and
@@ -206,6 +216,25 @@ fn write(id: &str, text: &str) -> Result<(), String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
     match cli::ask(&Request::Write { id, bytes: text.as_bytes().to_vec() }) {
         Ok(Reply::Done) => Ok(()),
+        other => Err(failure(other)),
+    }
+}
+
+/// Prints where `text` is in a Terminal, nearest the end or a place `at`,
+/// before or after it: first row, first column, last row, last column.
+fn find(id: &str, text: &str, at: Option<(&str, bool)>) -> Result<(), String> {
+    let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
+    let place = |at: &str| at.split_once(':').and_then(|(row, col)| Some((row.parse().ok()?, col.parse().ok()?)));
+    let ((row, col), backwards) = match at {
+        None => ((u64::MAX, 0), true),
+        Some((at, backwards)) => (place(at).ok_or(format!("not a row and column: {at}"))?, backwards),
+    };
+    match cli::ask(&Request::Find { id, text: text.to_owned(), row, col, backwards }) {
+        Ok(Reply::Found { place: Some(((row, col), (last_row, last_col))) }) => {
+            println!("{row} {col} {last_row} {last_col}");
+            Ok(())
+        }
+        Ok(Reply::Found { place: None }) => Err("not found".into()),
         other => Err(failure(other)),
     }
 }

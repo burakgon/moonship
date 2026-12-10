@@ -612,6 +612,13 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            Request::Find { id, text, row, col, backwards } => match self.terminals.get(&id) {
+                Some(t) => {
+                    let found = t.screen.find(&text, (row, col as usize), backwards);
+                    Reply::Found { place: found.map(|f| ((f.first.0, f.first.1 as u32), (f.last.0, f.last.1 as u32))) }
+                }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
             Request::Layout => Reply::Sidebar(self.layout.sidebar()),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
