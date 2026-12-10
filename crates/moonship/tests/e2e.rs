@@ -2055,14 +2055,14 @@ fn keys_typed_in_the_app_reach_the_program_as_xterm_sends_them() {
     assert_eq!(app.ask("layout com.apple.keylayout.USInternational-PC"), "ok");
     key(&mut app, "down", 0x08, OPTION, ["ç", "c", "C"]);
     key(&mut app, "down", 0x27, OPTION, NOTHING);
-    // It types on a Turkish one, where Option and Q is @; but with no
-    // character to type it is Alt: Option and Left is a word back.
+    // It types on a Turkish one, where Option and Q is @; Option and Left
+    // is a word back on any layout, as a Mac's own key (Escape and B).
     assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
     key(&mut app, "down", 0x0c, OPTION, ["@", "q", "Q"]);
     key(&mut app, "down", 0x7b, OPTION, LEFT);
     // Command keys are the App's.
     key(&mut app, "down", 0x0b, COMMAND, ["b", "b", "B"]);
-    wait_until_sent(&ms, &id, "a^C^[[A^[^C^[b^[f^[c^['@^[[1;3D");
+    wait_until_sent(&ms, &id, "a^C^[[A^[^C^[b^[f^[c^['@^[b");
     // While an input method composes, Option is its own on any layout:
     // here the layout's, which types ∫ with B. Its middle byte, 0x88, is
     // M-^H to `cat -v` in every locale.
@@ -2070,7 +2070,7 @@ fn keys_typed_in_the_app_reach_the_program_as_xterm_sends_them() {
     assert_eq!(app.ask("mark 1 k"), "ok");
     key(&mut app, "down", 0x0b, OPTION, ["∫", "b", "B"]);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !sent(&ms, &id).ends_with("^[[1;3D\u{fffd}M-^H\u{fffd}") && !sent(&ms, &id).ends_with("^[[1;3DM-bM-^HM-+") {
+    while !sent(&ms, &id).ends_with("@^[b\u{fffd}M-^H\u{fffd}") && !sent(&ms, &id).ends_with("@^[bM-bM-^HM-+") {
         assert!(Instant::now() < deadline, "sent {:?}", sent(&ms, &id));
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -7427,4 +7427,28 @@ fn the_view_menu_makes_the_text_bigger_and_smaller_and_leaves_the_settings_be() 
     assert_eq!(app.ask("smaller"), "ok");
     assert_eq!(app.ask("smaller"), "ok");
     told(&|size| size == first);
+}
+
+#[test]
+fn command_and_option_with_the_arrows_move_in_a_line_as_on_a_mac() {
+    let ms = Moonship::new();
+    // A program that asked for the kitty keyboard protocol's first flag,
+    // which would have these keys written as escape sequences.
+    let id = ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // As Terminal.app and Ghostty send them: ⌘← and ⌘→ to the line's start
+    // and end, ⌘⌫ to erase it, ⌥← and ⌥→ a word back and on. Arrows come
+    // with fn and the keypad's flag, as AppKit has them.
+    const ARROWS: usize = 1 << 21 | 1 << 23;
+    let (left, right) = (["\u{f702}"; 3], ["\u{f703}"; 3]);
+    key(&mut app, "down", 0x7b, COMMAND | ARROWS, left);
+    key(&mut app, "down", 0x7c, COMMAND | ARROWS, right);
+    key(&mut app, "down", 0x33, COMMAND, ["\u{7f}"; 3]);
+    key(&mut app, "down", 0x7b, OPTION | ARROWS, left);
+    key(&mut app, "down", 0x7c, OPTION | ARROWS, right);
+    // With Shift too, they are the arrows the program asked for.
+    key(&mut app, "down", 0x7b, OPTION | SHIFT | ARROWS, left);
+    ms.wait_for_screen(&id, |rows| rows[1] == "^A^E^U^[b^[f^[[1;4D");
 }

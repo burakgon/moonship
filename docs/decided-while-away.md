@@ -646,6 +646,16 @@ say the word and it changes.
 
 ## Keys
 
+- **A Mac's own keys for moving in a line work in the shell**: ⌘← and ⌘→
+  go to the line's start and end (Control-A, Control-E), ⌘⌫ erases it
+  (Control-U), ⌥← and ⌥→ go a word back and on (Escape and B, Escape and
+  F), whatever the program asked for, as Terminal.app sends them and
+  Ghostty does by default on macOS (its `Config.zig`, "natural text
+  editing"). They were written as the arrows the program asked for, with
+  Command or Alt, which neither zsh nor bash takes; ⌥← on a layout where
+  Option types was `CSI 1;3D`, now Escape and B on every layout. With
+  Shift or another modifier, they are the arrows as before. Proven by a test of the App,
+  against 6 deliberately broken builds.
 - **xterm's modifyOtherKeys is kept as vim asks** (`CSI > 4 ; 2 m`, and
   `CSI ? 4 m` answered): at 2, with no kitty flag set, a key with Control,
   Alt or Shift that types no text is written `CSI 27 ; modifiers ; key ~`,
@@ -682,8 +692,9 @@ say the word and it changes.
   and types on the others**, as in Ghostty: few type the Option characters
   of a U.S. keyboard, and a Turkish one needs Option for @. ABC is the
   U.S. layout under its newer name. A key that types nothing with Option,
-  as Left does, is Alt on every layout. While an input method composes,
-  Option is its own.
+  as Up does, is Alt on every layout; Left and Right are a Mac's own keys
+  for moving a word (see above). While an input method composes, Option
+  is its own.
 - **A release is sent only if its press was**, and as its press was:
   programs never hear of a key they did not see go down, though the
   layout changed while it was down.
