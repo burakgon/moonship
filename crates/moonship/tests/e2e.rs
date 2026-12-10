@@ -6176,3 +6176,37 @@ fn a_command_click_opens_a_wrapped_url_in_the_history_scrolled_back_to() {
     assert_eq!(app.ask("wheel 10 10 -100"), "ok");
     hover_until(&mut app, &ms, &at(6, 4), "ok https://e.com/xy");
 }
+
+#[test]
+fn control_with_return_or_slash_is_typed_though_appkit_asks_the_view_for_a_key_equivalent() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // AppKit may give these two to the view's performKeyEquivalent: alone
+    // (Ghostty finds it so): the view takes them, as keys typed.
+    let equivalent = |app: &mut AppWindow, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]| {
+        let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
+        app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
+    };
+    assert_eq!(equivalent(&mut app, 0x24, CONTROL, ["\r"; 3]), "ok taken");
+    assert_eq!(equivalent(&mut app, 0x2c, CONTROL, ["\x1f", "/", "?"]), "ok taken");
+    // As where the layout types `/` with Shift, as Turkish-Q does.
+    assert_eq!(equivalent(&mut app, 0x1a, CONTROL | SHIFT, ["\x1f", "7", "/"]), "ok taken");
+    wait_until_sent(&ms, &id, "^M^_^_");
+    // Any other it leaves to the menus and to keyDown:: Control with a
+    // letter, Control and Shift with `/`, which types `?`, and ⌘T.
+    assert_eq!(equivalent(&mut app, 0x00, CONTROL, ["\x01", "a", "A"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x2c, CONTROL | SHIFT, ["\x1f", "/", "?"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x11, COMMAND, ["t", "t", "T"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x24, CONTROL | COMMAND, ["\r"; 3]), "ok left");
+    // Return without Control, and the keypad's `/`, which types `/` with
+    // Shift or without: with Control and Shift it is not Control with `/`.
+    assert_eq!(equivalent(&mut app, 0x24, 0, ["\r"; 3]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x4b, CONTROL | SHIFT, ["\x1f", "/", "/"]), "ok left");
+    // Keys handed as AppKit does, the view first, reach the program once.
+    key(&mut app, "down", 0x24, CONTROL, ["\r"; 3]);
+    key(&mut app, "down", 0x00, CONTROL, ["\x01", "a", "A"]);
+    wait_until_sent(&ms, &id, "^M^_^_^M^A");
+}

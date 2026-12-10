@@ -1332,6 +1332,10 @@ impl Viewer {
             },
             ["commit", ..] => reply(view.commit(line.split_once(' ').map_or("", |(_, text)| text))),
             ["key", kind, code, held, characters, base, shifted] => reply(key_control(view, kind, code, held, [characters, base, shifted])),
+            ["key-equivalent", code, held, characters, base, shifted] => match parsed_key("down", code, held, [characters, base, shifted]).and_then(|key| view.key_equivalent(&key)) {
+                Ok(taken) => reply_text(if taken { "taken" } else { "left" }),
+                Err(reason) => reply(Err(reason)),
+            },
             // When the first frame was committed, in nanoseconds since 1970;
             // then the time each frame took and each echo, in microseconds;
             // then the times the Panes' threads took in what the Core sent.
@@ -1443,7 +1447,14 @@ fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, rest: &
 /// `flags` for a modifier key; its virtual key code and modifier flags, in
 /// hexadecimal; and what it types with them, with none, and with Shift
 /// alone, as UTF-8 in hexadecimal, `-` for nothing.
-fn key_control(view: View, kind: &str, code: &str, held: &str, [characters, base, shifted]: [&str; 3]) -> Result<(), String> {
+fn key_control(view: View, kind: &str, code: &str, held: &str, texts: [&str; 3]) -> Result<(), String> {
+    view.key(&parsed_key(kind, code, held, texts)?)
+}
+
+/// A key as the control channel gives it: its kind, its virtual key code
+/// and the modifier flags held, in hexadecimal; what it types with them,
+/// with none and with Shift alone, as UTF-8 in hexadecimal, `-` for none.
+fn parsed_key(kind: &str, code: &str, held: &str, [characters, base, shifted]: [&str; 3]) -> Result<appkit::Key, String> {
     let (kind, repeat) = match kind {
         "down" => (KeyKind::Down, false),
         "repeat" => (KeyKind::Down, true),
@@ -1461,7 +1472,7 @@ fn key_control(view: View, kind: &str, code: &str, held: &str, [characters, base
     };
     let code = u16::try_from(hex(code)?).map_err(|_| format!("not a key code: {code}"))?;
     let (characters, base, shifted) = (text(characters)?, text(base)?, text(shifted)?);
-    view.key(&appkit::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..appkit::Key::default() })
+    Ok(appkit::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..appkit::Key::default() })
 }
 
 /// A path as the user would write it: from `~` in their home folder.

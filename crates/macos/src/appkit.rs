@@ -58,6 +58,9 @@ const KEY_DOWN: usize = 10;
 const KEY_UP: usize = 11;
 const FLAGS_CHANGED: usize = 12;
 
+/// The virtual key code of Return (`kVK_Return`).
+const RETURN_KEY: u16 = 0x24;
+
 /// How the application shows itself (`NSApplicationActivationPolicy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -302,6 +305,7 @@ methods! {
     fn set_target(target: Id) = Instance c"NSMenuItem" c"setTarget:";
     fn main_menu() -> Id = Instance c"NSApplication" c"mainMenu";
     fn perform_key_equivalent(event: Id) -> bool = Instance c"NSMenu" c"performKeyEquivalent:";
+    fn view_key_equivalent(event: Id) -> bool = Instance c"NSView" c"performKeyEquivalent:";
     fn set_main_menu(menu: Id) = Instance c"NSApplication" c"setMainMenu:";
     fn mouse_down_message(event: Id) = Instance c"NSResponder" c"mouseDown:";
     fn mouse_up_message(event: Id) = Instance c"NSResponder" c"mouseUp:";
@@ -528,6 +532,7 @@ impl Window {
                     cursor: Cell::new(CGRect::default()),
                     size: Cell::new((0, 0, 1.0)),
                     wake: Arc::new(Wake { view: view.id() as usize, pending: AtomicBool::new(false) }),
+                    pasteboard_name: RefCell::new(None),
                     pasteboard: RefCell::new(None),
                     option: Cell::new(OptionKey::default()),
                     layout: RefCell::new(None),
@@ -654,6 +659,16 @@ impl View {
     /// that a test passes whatever layout the user has; the text input
     /// methods make its `text`.
     pub fn key(self, key: &Key) -> Result<(), String> {
+        self.hand_key(key, false).map(drop)
+    }
+
+    /// Asks the view alone, as AppKit does before the menus, whether a
+    /// pressed key is one it takes in place of a menu's: whether it took it.
+    pub fn key_equivalent(self, key: &Key) -> Result<bool, String> {
+        self.hand_key(key, true)
+    }
+
+    fn hand_key(self, key: &Key, only_the_view: bool) -> Result<bool, String> {
         let kind = key.kind.ok_or("no kind of key event")?;
         let unmodified = if key.modifiers & modifiers::SHIFT != 0 { &key.shifted } else { &key.base };
         let (characters, unmodified) = (cf::string(&key.characters)?, cf::string(unmodified)?);
@@ -674,13 +689,22 @@ impl View {
                 if event.is_null() {
                     return Err("no event".to_string());
                 }
-                // As AppKit does, the menus have a pressed key first.
+                // As AppKit does, the view has a pressed key held with Command
+                // or Control first, then the menus have any pressed key.
+                let down = kind == KeyKind::Down;
+                if only_the_view {
+                    return Ok(down && view_key_equivalent(self.0, event));
+                }
+                let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) != 0;
+                if down && held && view_key_equivalent(self.0, event) {
+                    return Ok(true);
+                }
                 let menu = main_menu(shared_application(app));
-                if kind == KeyKind::Down && !menu.is_null() && perform_key_equivalent(menu, event) {
-                    return Ok(());
+                if down && !menu.is_null() && perform_key_equivalent(menu, event) {
+                    return Ok(true);
                 }
                 message(self.0, event);
-                Ok(())
+                Ok(true)
             }
         });
         state.pretended.borrow_mut().take();
@@ -766,36 +790,51 @@ impl View {
     }
 
     /// Gives the view a pasteboard of its own for Copy and Paste, named
-    /// `name`, so that tests never touch the user's.
+    /// `name`, so that tests never touch the user's: made the first time
+    /// it is used. Most tests never use one, and the pasteboard server, which
+    /// keeps each one made until it is released, once crashed as one was.
     pub fn use_private_pasteboard(self, name: &str) -> Result<(), String> {
-        let class = objc::class(c"NSPasteboard").ok_or("no NSPasteboard")?;
-        let name = cf::string(name)?;
-        objc::autoreleasepool(|| {
-            // SAFETY: a pasteboard made for the name, retained.
-            let pasteboard = unsafe { Retained::retain(pasteboard_with_name(class, name.as_id())) }.ok_or("no pasteboard")?;
-            *state_of(self.0).pasteboard.borrow_mut() = Some(pasteboard);
-            Ok(())
-        })
+        *state_of(self.0).pasteboard_name.borrow_mut() = Some(name.to_owned());
+        Ok(())
     }
 
-    /// Gives back the view's own pasteboard, if it has one.
+    /// Gives back the view's own pasteboard, if it made one.
     pub fn release_private_pasteboard(self) {
-        if let Some(pasteboard) = state_of(self.0).pasteboard.borrow_mut().take() {
+        let state = state_of(self.0);
+        state.pasteboard_name.borrow_mut().take();
+        if let Some(pasteboard) = state.pasteboard.borrow_mut().take() {
             // SAFETY: a live pasteboard.
             unsafe { release_globally(pasteboard.id()) }
         }
     }
 
+    /// The pasteboard Copy and Paste use: the view's own if it has a name
+    /// for one, made now if it is not yet; else the user's.
+    fn pasteboard(self) -> Result<Id, String> {
+        let state = state_of(self.0);
+        let Some(name) = state.pasteboard_name.borrow().clone() else {
+            let class = objc::class(c"NSPasteboard").ok_or("no NSPasteboard")?;
+            // SAFETY: the shared pasteboard lives as long as the process.
+            return Ok(unsafe { general_pasteboard(class) });
+        };
+        if state.pasteboard.borrow().is_none() {
+            let class = objc::class(c"NSPasteboard").ok_or("no NSPasteboard")?;
+            let name = cf::string(&name)?;
+            // SAFETY: a pasteboard made for the name, retained.
+            let made = objc::autoreleasepool(|| unsafe { Retained::retain(pasteboard_with_name(class, name.as_id())) }).ok_or("no pasteboard")?;
+            *state.pasteboard.borrow_mut() = Some(made);
+        }
+        state.pasteboard.borrow().as_ref().map(Retained::id).ok_or_else(|| "no pasteboard".into())
+    }
+
     /// The text on the pasteboard Paste uses.
     pub fn pasteboard_text(self) -> Option<String> {
         let kind = cf::string(PLAIN_TEXT).ok()?;
-        let general = objc::class(c"NSPasteboard")?;
-        let own = state_of(self.0).pasteboard.borrow();
+        let pasteboard = self.pasteboard().ok()?;
         objc::autoreleasepool(|| {
             // SAFETY: a live pasteboard; the string it returns is
             // autoreleased, read within the pool.
             unsafe {
-                let pasteboard = own.as_ref().map_or_else(|| general_pasteboard(general), Retained::id);
                 let text = string_for_type(pasteboard, kind.as_id());
                 (!text.is_null()).then(|| cf::text(text))
             }
@@ -805,12 +844,10 @@ impl View {
     /// Puts text on the pasteboard Copy uses, as plain text.
     pub fn set_pasteboard_text(self, text: &str) -> Result<(), String> {
         let (kind, string) = (cf::string(PLAIN_TEXT)?, cf::string(text)?);
-        let general = objc::class(c"NSPasteboard").ok_or("no NSPasteboard")?;
-        let own = state_of(self.0).pasteboard.borrow();
+        let pasteboard = self.pasteboard()?;
         objc::autoreleasepool(|| {
             // SAFETY: a live pasteboard and strings.
             unsafe {
-                let pasteboard = own.as_ref().map_or_else(|| general_pasteboard(general), Retained::id);
                 clear_contents(pasteboard);
                 if set_string_for_type(pasteboard, string.as_id(), kind.as_id()) { Ok(()) } else { Err("the pasteboard refused the text".into()) }
             }
@@ -820,7 +857,7 @@ impl View {
     /// Puts text on the view's own pasteboard and chooses Paste, as the
     /// menu would: for tests. Refused without a pasteboard of its own.
     pub fn paste(self, text: &str) -> Result<(), String> {
-        if state_of(self.0).pasteboard.borrow().is_none() {
+        if state_of(self.0).pasteboard_name.borrow().is_none() {
             return Err("no pasteboard of its own".into());
         }
         self.set_pasteboard_text(text)?;
@@ -1026,7 +1063,8 @@ struct State {
     size: Cell<(usize, usize, f64)>,
     wake: Arc<Wake>,
     /// A pasteboard of the view's own, for tests: Copy and Paste use the
-    /// user's otherwise.
+    /// user's otherwise. Its name, and the pasteboard once it is made.
+    pasteboard_name: RefCell<Option<String>>,
     pasteboard: RefCell<Option<Retained>>,
     option: Cell<OptionKey>,
     /// The input source tests pretend is selected.
@@ -1145,6 +1183,7 @@ callbacks! {
     fn accepts_first_responder() -> bool = Instance c"NSResponder" c"acceptsFirstResponder";
     fn is_flipped() -> bool = Instance c"NSView" c"isFlipped";
     fn key_down(event: Id) = Instance c"NSResponder" c"keyDown:";
+    fn key_equivalent(event: Id) -> bool = Instance c"NSView" c"performKeyEquivalent:";
     fn key_up(event: Id) = Instance c"NSResponder" c"keyUp:";
     fn flags_changed(event: Id) = Instance c"NSResponder" c"flagsChanged:";
     fn insert_text(string: Id, replacement: NSRange) = Protocol c"NSTextInputClient" c"insertText:replacementRange:";
@@ -1224,6 +1263,28 @@ fn read_key(this: Id, event: Id, kind: KeyKind) -> Key {
         (key.base, key.shifted) = (base, shifted);
     }
     key
+}
+
+/// AppKit asks the view about a key pressed with Command or Control before
+/// the menus, and may keep Control with Return and Control with `/` from
+/// `keyDown:` altogether, as Ghostty finds: the view takes those two as
+/// keys typed, with `/` wherever the layout has it. Any other it leaves to
+/// the menus and to `keyDown:`.
+extern "C" fn key_equivalent(this: Id, sel: Sel, event: Id) -> bool {
+    // SAFETY: AppKit hands the view live events.
+    if unsafe { event_type(event) } != KEY_DOWN {
+        return false;
+    }
+    let key = read_key(this, event, KeyKind::Down);
+    let (control, shift) = (modifiers::CONTROL, modifiers::SHIFT);
+    let held = key.modifiers & (shift | control | modifiers::OPTION | modifiers::COMMAND);
+    let taken = held & control != 0
+        && held & modifiers::COMMAND == 0
+        && (key.code == RETURN_KEY || held == control && key.base == "/" || held == control | shift && key.shifted == "/" && key.base != "/");
+    if taken {
+        key_down(this, sel, event);
+    }
+    taken
 }
 
 extern "C" fn key_down(this: Id, _: Sel, event: Id) {

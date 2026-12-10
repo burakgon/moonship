@@ -600,6 +600,20 @@ say the word and it changes.
   layout changed while it was down.
 - **What an input method composes or commits is text**, whatever the
   program asked for: modifier keys go to it while it composes.
+- **Control with Return and Control with `/` are taken in
+  `performKeyEquivalent:`**, which AppKit sends a key held with Command or
+  Control before the menus, and where it may keep these two from
+  `keyDown:` altogether, as Ghostty finds. The view takes them there as
+  keys typed, through the same path as any other, `/` wherever the layout
+  has it (with Shift on Turkish-Q), and leaves every other key, ⌘T among
+  them, to the menus and to `keyDown:`. Checked first with a window never
+  shown: `[NSWindow sendEvent:]` hands both to `keyDown:` as it does
+  Control with a letter, so whatever keeps them from it needs the key
+  window, which tests never have; no test pretends AppKit keeps them.
+  The control channel now hands keys as AppKit does, the view first, then
+  the menus, then `keyDown:`, so every test of a menu's key also checks
+  that the view leaves it. Proven by a test of what the view takes and
+  leaves, against deliberately broken builds (below).
 
 ## Agents
 
@@ -1021,8 +1035,22 @@ say the word and it changes.
   engine and of the App (in control mode the App has a clipboard of its
   own, so the tests never touch yours), against 9 deliberately broken
   builds; one got through at first, as no test had a `+` in its base64.
+- **A test's App makes its own clipboard only when it uses one.** macOS's
+  pasteboard server crashed once while the tests ran (2026-12-10, 02:22,
+  in `-[_CFPasteboardStore dealloc]` as a pasteboard was released), and
+  each App the tests started made a clipboard of its own and released it
+  as it quit, though most never copy or paste. Now one is made the first
+  time it is used, so the tests make and release a few, not one an App;
+  and an App that has a name for its own never falls back to yours.
 
 ## Waiting for you
+
+Crash reports the work left in `~/Library/Logs/DiagnosticReports`:
+`pboard-2026-12-10-022248.ips`, macOS's pasteboard server, which crashed
+once as the tests released a clipboard of their own (whatever you had
+copied then may have been lost; see Clipboard); and
+`conc-2026-12-10-011222.ips`, a small C program of mine measuring
+malloc, which crashed on purpose-built stress. Neither is Moonship.
 
 Things only you can do or decide:
 
@@ -1057,6 +1085,8 @@ these are checked only in pictures of them):
   ⌃⇧⇥, ⌘1 to ⌘9, ⌘] and ⌘[; and the card ⌘W shows before closing a
   Terminal at work.
 - A guessed Status's ring of beads beside a reported dot, in each theme.
+- Control-Return and Control-/ on your keyboard, in `cat -v` in a
+  Terminal: they should show `^M` and `^_`.
 - A program setting your clipboard (OSC 52), as Neovim's `"+y` does over
   SSH: the text should be on your clipboard, ready to paste anywhere.
 - A link (OSC 8, as `ls --hyperlink` or Claude Code prints them): held
@@ -1076,6 +1106,9 @@ To decide:
   as Rex has.
 - Under fish, an Agent comes back as a shell: fish reads `-c` its own way,
   and no fish was here to test a wrapper for it.
+- Whether ⌘ held over a link should show where it leads: a link a program
+  marks (OSC 8) may lead elsewhere than its text says, and agents print
+  what they read.
 
 To hear (nothing played a sound while you were away):
 
