@@ -403,7 +403,7 @@ impl Pane {
         let cell = shown.line(row).get(col)?;
         match shown.link(cell) {
             Some(uri) => Some((Marked::Link(cell.style.link), uri.to_owned())),
-            None => shown.url_at(row, col).map(|(url, first, last)| (Marked::Text(first, last), url)),
+            None => shown.url_at(row, col).map(|url| (Marked::Text(url.first, url.last), url.text)),
         }
     }
 

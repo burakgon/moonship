@@ -87,6 +87,15 @@ pub enum Event {
 /// the 2048 bytes the Program Resume Protocol has every terminal take.
 pub const RESUME_MAX: usize = 8 * 2048;
 
+/// A web address written in a screen's text, with its first and last
+/// cells, as (row, column).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Url {
+    pub text: String,
+    pub first: (usize, usize),
+    pub last: (usize, usize),
+}
+
 /// The grid a program draws on by writing bytes to its terminal.
 #[derive(Debug)]
 pub struct Screen {
@@ -471,9 +480,8 @@ impl Screen {
     /// The web address written at a visible cell, as text no program marked
     /// a link: an http or https URL with a host, at a word's start, on the
     /// cell's line and the rows autowrap continued it on; without what
-    /// ends a sentence after it, or a bracket around it. With its first and
-    /// last cells.
-    pub fn url_at(&self, row: usize, col: usize) -> Option<(String, (usize, usize), (usize, usize))> {
+    /// ends a sentence after it, or a bracket around it.
+    pub fn url_at(&self, row: usize, col: usize) -> Option<Url> {
         let g = &self.grid;
         let goes_on = |row: usize| g.cells[row].last().is_some_and(Cell::wrapped);
         let (mut first, mut last) = (row, row);
@@ -518,7 +526,7 @@ impl Screen {
             }
             let host = text.get(start + scheme.len()).is_some_and(u8::is_ascii_alphanumeric);
             if host && (start..end).contains(&here) {
-                return Some((String::from_utf8(text[start..end].to_vec()).ok()?, at[start], at[end - 1]));
+                return Some(Url { text: String::from_utf8(text[start..end].to_vec()).ok()?, first: at[start], last: at[end - 1] });
             }
             start = end.max(start + 1);
         }

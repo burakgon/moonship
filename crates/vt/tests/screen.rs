@@ -1968,7 +1968,7 @@ fn a_url_in_the_text_is_found_where_the_pointer_is() {
         let s = screen(cols, 4, bytes);
         s.url_at(row, col)
     };
-    let found = |text: &str, first: (usize, usize), last: (usize, usize)| Some((text.to_owned(), first, last));
+    let found = |text: &str, first, last| Some(vt::Url { text: text.to_owned(), first, last });
     // Without the full stop after it; at any of its cells.
     let line = b"see https://example.com/a?b=1&c. ok";
     assert_eq!(url(line, 40, (0, 4)), found("https://example.com/a?b=1&c", (0, 4), (0, 30)));
