@@ -1158,8 +1158,12 @@ say the word and it changes.
   nothing past the settings screen or a card. This is how a file or an
   image is given to Claude Code or Codex from the Finder. Proven by a test
   of the App through the control channel, against 4 deliberately broken
-  builds; the drag itself, AppKit's, is to be seen on screen, its methods'
-  types held to the runtime's by the declarations' test.
+  builds, and by one reading a drop's items from a pasteboard of the
+  test's own, as AppKit hands one to the view: a file's URL with a space
+  and Turkish letters in it comes back as its path. The drag itself has
+  never run: AppKit calling the view as a file is dragged over it is to
+  be seen on screen, its methods' types held to the runtime's by the
+  declarations' test.
 
 ## Select All
 

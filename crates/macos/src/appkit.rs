@@ -1608,41 +1608,75 @@ extern "C" fn dragging_entered(_: Id, _: Sel, _: Id) -> usize {
 /// Takes what is dropped: each item a file, by its path, or text.
 extern "C" fn perform_drag_operation(this: Id, _: Sel, sender: Id) -> bool {
     let scale = state_of(this).size.get().2;
-    let dropped = objc::autoreleasepool(|| -> Option<(Vec<Dropped>, CGPoint)> {
-        let (file_url, text) = (cf::string(FILE_URL).ok()?, cf::string(PLAIN_TEXT).ok()?);
-        let url_class = objc::class(c"NSURL")?;
-        // SAFETY: a live dragging session's pasteboard and its items, and
-        // the strings and URLs they give, autoreleased, are read within the
-        // pool; the view is live.
-        unsafe {
-            let items = pasteboard_items(dragging_pasteboard(sender));
-            if items.is_null() {
-                return None;
-            }
-            let mut dropped = Vec::new();
-            for i in 0..array_count(items) {
-                let item = array_object_at(items, i);
-                let url = item_string_for_type(item, file_url.as_id());
-                let url = if url.is_null() { url } else { url_with_string(url_class, url) };
-                if !url.is_null() && is_file_url(url) && !url_path(url).is_null() {
-                    dropped.push(Dropped::File(string_of(url_path(url))));
-                } else if let Some(string) = Some(item_string_for_type(item, text.as_id())).filter(|s| !s.is_null()) {
-                    dropped.push(Dropped::Text(string_of(string)));
-                }
-            }
-            let point = convert_point_from_view(this, dragging_location(sender), std::ptr::null_mut());
-            Some((dropped, point))
-        }
+    // SAFETY: a live dragging session, whose pasteboard and location are
+    // read within the pool; the view is live.
+    let (items, point) = objc::autoreleasepool(|| unsafe {
+        let point = convert_point_from_view(this, dragging_location(sender), std::ptr::null_mut());
+        (dropped_items(dragging_pasteboard(sender)), point)
     });
-    match dropped {
-        Some((items, point)) if !items.is_empty() => {
-            deliver(this, Event::Drop { items, x: point.x * scale, y: point.y * scale });
-            true
+    if items.is_empty() {
+        return false;
+    }
+    deliver(this, Event::Drop { items, x: point.x * scale, y: point.y * scale });
+    true
+}
+
+/// What a pasteboard holds, as a drop gives it: each item a file, by its
+/// path, or text, in order.
+///
+/// # Safety
+/// `pasteboard` is a live pasteboard, or null; called within an
+/// autorelease pool, which takes the objects it makes.
+unsafe fn dropped_items(pasteboard: Id) -> Vec<Dropped> {
+    let (Ok(file_url), Ok(text), Some(url_class)) = (cf::string(FILE_URL), cf::string(PLAIN_TEXT), objc::class(c"NSURL")) else { return Vec::new() };
+    if pasteboard.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: a live pasteboard's items, and the strings and URLs they
+    // give, each null or live.
+    unsafe {
+        let items = pasteboard_items(pasteboard);
+        if items.is_null() {
+            return Vec::new();
         }
-        _ => false,
+        let mut dropped = Vec::new();
+        for i in 0..array_count(items) {
+            let item = array_object_at(items, i);
+            let url = item_string_for_type(item, file_url.as_id());
+            let url = if url.is_null() { url } else { url_with_string(url_class, url) };
+            if !url.is_null() && is_file_url(url) && !url_path(url).is_null() {
+                dropped.push(Dropped::File(string_of(url_path(url))));
+            } else if let Some(string) = Some(item_string_for_type(item, text.as_id())).filter(|s| !s.is_null()) {
+                dropped.push(Dropped::Text(string_of(string)));
+            }
+        }
+        dropped
     }
 }
 
+/// Puts `value` as `kind` (a pasteboard type, such as `public.file-url`)
+/// on a pasteboard of its own named `name`, then reads it back as a drop of
+/// it would, and lets the pasteboard go: for tests, which never touch the
+/// user's clipboard.
+pub fn dropped_through(name: &str, kind: &str, value: &str) -> Result<Vec<Dropped>, String> {
+    let class = objc::class(c"NSPasteboard").ok_or("no NSPasteboard")?;
+    let (name, kind, value) = (cf::string(name)?, cf::string(kind)?, cf::string(value)?);
+    objc::autoreleasepool(|| {
+        // SAFETY: a pasteboard of its own, live within the pool, written,
+        // read and released here.
+        unsafe {
+            let pasteboard = pasteboard_with_name(class, name.as_id());
+            if pasteboard.is_null() {
+                return Err("no pasteboard".to_string());
+            }
+            clear_contents(pasteboard);
+            let put = set_string_for_type(pasteboard, value.as_id(), kind.as_id());
+            let dropped = dropped_items(pasteboard);
+            release_globally(pasteboard);
+            if put { Ok(dropped) } else { Err("the pasteboard took nothing".into()) }
+        }
+    })
+}
 /// The pasteboard's type for plain text, `NSPasteboardTypeString`.
 const PLAIN_TEXT: &str = "public.utf8-plain-text";
 
