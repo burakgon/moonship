@@ -1155,16 +1155,16 @@ say the word and it changes.
   joined, without blanks at line ends or blank lines at the end, as a
   selection copies. The App keeps no history, so the Core tells the text
   (a new request, Text) and the App puts it on the pasteboard once it
-  comes. A click selects nothing again. A Core of before cannot tell it:
+  comes: 26 ms for a full 8 MiB history, 4.7 MB of text, once a copy. A click selects nothing again. A Core of before cannot tell it:
   then what the Pane shows is copied, and the pasteboard never emptied.
   Proven by tests of the engine (a randomized one: the text is the same on
   the screen and once in the history), of the App, and of the App under a
   Core of before, against 6 deliberately broken builds.
-- **A test read your own settings**: the memory measurement of a render ran
-  the command without the test's home and settings, so it drew in the
-  theme you chose (OLED, at 11:41 today) where its references drew in the
-  default, and failed; it runs in the test's own now, as every other
-  command of the tests does.
+- **A test read the user's settings file, when one exists**: the memory
+  measurement of a render ran its command without the test's home and
+  settings, so it drew in the theme a user's settings chose where its
+  references drew in the default, and failed; it runs in the test's own
+  now, as every other command of the tests does.
 
 ## Find
 
@@ -1528,16 +1528,10 @@ had room for. Neither is Moonship. And `moonship-2026-12-10-111453.ips`,
 a test of mine: the App's paging overflowed as it went to the far end of
 the history, found by that test and mended before it was committed.
 
-Your own Moonship, opened from `target/Moonship.app` at 11:40 on
-2026-12-10 (its Keeper and Core still run, your shell in them), runs the
-build of that hour; the bundle has been rebuilt since. To take it to the
-newest without losing a Terminal: `target/Moonship.app/Contents/MacOS/moonship
-handoff`, then open the App again. Until then, ⌘K, ⌘D and ⌘A meet a Core
-that does not know them: ⌘K does nothing, ⌘D opens a Tab, ⌘A copies what
-is shown. In the demo I started, `codex` was not found because I started
-it with a home of its own and the PATH of `/usr/bin` and the like, which
-your `.zshrc` (where `~/.local/bin` comes from) never reached; a test now
-shows a shell the App opens reading the user's own startup files.
+A Moonship that runs from `target/Moonship.app` keeps running the build it
+started with as the bundle is rebuilt: `moonship handoff` takes it to the
+newest without losing a Terminal; until then the App's newest requests
+meet a Core that may not know them, and fall back (see the report).
 
 Things only you can do or decide:
 

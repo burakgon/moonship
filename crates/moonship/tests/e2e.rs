@@ -7675,3 +7675,38 @@ fn select_all_under_a_core_of_before_copies_what_is_shown_previous_version() {
     let shown = ms.ok(&["read", &id]).trim_end().replace('\n', "\\n");
     assert_eq!(app.ask("copy"), format!("ok {shown}"));
 }
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn the_bundles_build_of_before_select_all_hands_off_or_starts_this_core_previous_version() {
+    for crash in [false, true] {
+        let ms = Moonship::new();
+        ms.install(&std::fs::read(version_at(BEFORE_TEXT)).unwrap());
+        let shell = ms.open(&["sh", "-i"]);
+        let busy = ms.open(&["sh", "-c", "i=0; while :; do i=$((i+1)); echo tick $i; sleep 0.1; done"]);
+        ms.wait_for_screen(&shell, at_prompt);
+        ms.ok(&["write", &shell, "echo before\r"]);
+        ms.wait_for_screen(&shell, |rows| rows.contains(&"before"));
+        ms.wait_for_screen(&busy, |rows| rows.iter().any(|row| row.starts_with("tick ")));
+        let old = executable_inode(ms.core_pid().trim());
+        // This version takes over: asked, or as that Keeper starts the Core
+        // anew from the binary now at its path.
+        ms.install_update();
+        match crash {
+            false => drop(ms.ok(&["handoff"])),
+            true => ms.crash_core(),
+        }
+        ms.wait_for_screen(&shell, |rows| rows.contains(&"before"));
+        let new = std::fs::metadata(ms.dir.join("moonship")).unwrap();
+        assert_eq!(executable_inode(ms.core_pid().trim()), std::os::unix::fs::MetadataExt::ino(&new), "crash {crash}");
+        assert_ne!(old, std::os::unix::fs::MetadataExt::ino(&new));
+        // The shell still answers, the program still runs, and what is new
+        // in this version answers too.
+        ms.ok(&["write", &shell, "echo after\r"]);
+        ms.wait_for_screen(&shell, |rows| rows.contains(&"after"));
+        let tick = |rows: &[&str]| rows.iter().rev().find_map(|row| row.strip_prefix("tick ").and_then(|n| n.parse::<u32>().ok()));
+        let now = tick(&ms.ok(&["read", &busy]).lines().collect::<Vec<_>>()).unwrap();
+        ms.wait_for_screen(&busy, |rows| tick(rows).is_some_and(|n| n > now + 2));
+        assert!(ms.ok(&["find", &shell, "after"]).starts_with(|c: char| c.is_ascii_digit()));
+    }
+}

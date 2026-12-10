@@ -142,6 +142,10 @@ fn measure_finding_in_a_full_history() {
     }
     let bytes: usize = (0..s.history_len()).map(|i| s.history_line(i).len()).sum();
     println!("{} rows kept, {} cells", s.history_len(), bytes);
+    // And all of its text, as Select All copies it.
+    let started = std::time::Instant::now();
+    let all = s.all_text();
+    println!("all its text: {} bytes in {:.1} ms", all.len(), started.elapsed().as_secs_f64() * 1e3);
     for (text, wanted) in [("not-there", false), ("word11-59", true), ("WORD", false)] {
         let started = std::time::Instant::now();
         let found = s.find(text, end(&s), true);
