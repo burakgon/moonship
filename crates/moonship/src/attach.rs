@@ -194,7 +194,9 @@ impl Session {
     fn fit(&mut self) -> io::Result<()> {
         let size = sys::window_size(1)?;
         if size.ws_col > 0 && size.ws_row > 0 && (size.ws_col, size.ws_row) != self.screen.size() {
-            self.ask(&Request::Resize { id: self.id, cols: size.ws_col, rows: size.ws_row })?;
+            // The size of a cell in pixels, if this terminal tells its own.
+            let cell = (size.ws_xpixel > 0 && size.ws_ypixel > 0).then(|| (size.ws_xpixel / size.ws_col, size.ws_ypixel / size.ws_row));
+            self.ask(&Request::Resize { id: self.id, cols: size.ws_col, rows: size.ws_row, cell })?;
         }
         Ok(())
     }

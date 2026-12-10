@@ -2925,6 +2925,33 @@ fn an_agent_run_from_a_shell_ends_under_the_previous_versions_keeper() {
 
 #[test]
 #[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn a_window_resizes_a_terminal_under_the_previous_versions_keeper() {
+    let ms = Moonship::new();
+    ms.install(&std::fs::read(previous_version()).unwrap());
+    let a = ms.open(&["sh", "-c", "while read x; do stty size; done"]);
+    let (cw, ch) = Picture::render(&ms, &a, 80, 24).cell;
+    ms.install_update();
+    ms.crash_core();
+    // A window tells this Core the size of its cells too, which that
+    // Keeper cannot read: it is told the size alone, and resizes.
+    let mut app = AppWindow::open_app(&ms);
+    let [_, _, width, height] = app.describe_until(|d| d.find("pane", &a).is_some()).find("pane", &a).unwrap();
+    let size = format!("{} {}", height / ch, width / cw);
+    assert_ne!(size, "24 80");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        ms.ok(&["write", &a, "\r"]);
+        std::thread::sleep(Duration::from_millis(50));
+        let screen = ms.ok(&["read", &a]);
+        if screen.lines().filter(|row| !row.is_empty()).last() == Some(size.as_str()) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the program's size is not {size}: {screen}");
+    }
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
 fn this_version_starts_under_the_previous_versions_keeper() {
     let ms = Moonship::new();
     ms.install(&std::fs::read(previous_version()).unwrap());
@@ -6411,4 +6438,23 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     // Run anywhere else, it is no bundle's.
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("bundle"), "ok");
+}
+
+#[test]
+fn a_program_in_a_window_is_told_the_size_of_its_cells_in_pixels() {
+    let ms = Moonship::new();
+    // It waits until the kernel tells it its window's size in pixels, as
+    // `TIOCGWINSZ` does (none before a window shows the Terminal), then
+    // asks the screen the sizes in pixels and in characters.
+    let winsize = r#"perl -e 'do { select(undef, undef, undef, 0.02); ioctl(STDIN, 0x40087468, $s = "\0" x 8); @w = unpack("S4", $s) } until $w[2]; printf "winsize %d %d %d %d\r\n", @w'"#;
+    let script = format!(r"stty raw -echo; printf 'ready\r\n'; {winsize}; printf '\033[16t\033[14t\033[18t'; exec cat -v");
+    let id = ms.open(&["sh", "-c", &script]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let (cw, ch) = Picture::render(&ms, &id, 80, 24).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    let told = format!("winsize 24 80 {} {}", 80 * cw, 24 * ch);
+    ms.wait_for_screen(&id, |rows| rows[1] == told);
+    let answers = format!("^[[6;{ch};{cw}t^[[4;{};{}t^[[8;24;80t", 24 * ch, 80 * cw);
+    ms.wait_for_screen(&id, |rows| rows[2] == answers);
 }

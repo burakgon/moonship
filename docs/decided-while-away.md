@@ -85,6 +85,24 @@ say the word and it changes.
   back, which with today's limits only keeps a few clusters a moment
   longer; the blank stays, so that no row ever holds the numbers of
   another screen's clusters.
+- **A program is told its window's size in pixels**, as image tools and
+  some interfaces ask: the kernel's window size (`TIOCGWINSZ`) carries it
+  in pixels, and the screen answers XTWINOPS's reports, the text area in
+  pixels (`CSI 14 t`), a cell in pixels (`CSI 16 t`) and the text area in
+  characters (`CSI 18 t`). The App tells the Core the size of its cells
+  with each resize and once a connection; the Core tells the Keeper,
+  which sets the window size; a resize from the command line keeps the
+  size known; `moonship attach` tells its own terminal's, when that
+  terminal tells it. Before any window has shown a Terminal, its size in
+  pixels is unknown, and nothing is guessed: no answer, and zeros in the
+  window size, as before. The size goes over the link to a Keeper of
+  version 2 or later alone, as one of before refuses what it cannot read
+  (tested with a Keeper of a version before); a Handoff carries it
+  (version 6 of the Core's state, which reads 1 to 5 still); after a
+  crash the App, connecting again, tells it again. Proven by a test
+  through the App, the Core, the Keeper and the kernel, and against 10
+  deliberately broken builds, the one that got through at first (sending
+  the size to a Keeper of before) caught by a test of a window under one.
 - **A hyperlink (OSC 8) is its URI**, printable ASCII of at most 8 KiB:
   anything else is no link, and the id a program may give is not kept, as
   a link is told by where it leads. It is part of the pen, so the text

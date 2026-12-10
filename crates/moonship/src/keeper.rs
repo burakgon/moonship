@@ -82,6 +82,10 @@ struct Terminal {
     since: Vec<u8>,
     /// Input the program has not taken yet.
     input: Queue,
+    /// The size of a cell in pixels, once a window has told it: kept for
+    /// the program's window size in pixels at the next resize from the
+    /// command line, which does not know it.
+    cell: Option<(u16, u16)>,
     /// The pieces of a screen the Core is sending, which its next
     /// Checkpoint or Resize completes.
     pending: Vec<u8>,
@@ -455,13 +459,17 @@ impl Keeper {
                     }
                 }
             }
-            ToKeeper::Resize { id, cols, rows, upto, screen } => {
+            ToKeeper::Resize { id, cols, rows, upto, screen, cell } => {
                 if let Some(t) = self.terminals.get_mut(&id) {
                     let screen = completed(&mut t.pending, screen);
                     (t.cols, t.rows) = (cols, rows);
+                    t.cell = cell.or(t.cell);
                     if !t.ended {
-                        // The kernel tells the program's foreground process group.
-                        let size = sys::Winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+                        // The kernel tells the program's foreground process
+                        // group; the window's size in pixels as its cells'
+                        // make it, once a window has told them.
+                        let (width, height) = t.cell.unwrap_or((0, 0));
+                        let size = sys::Winsize { ws_row: rows, ws_col: cols, ws_xpixel: cols.saturating_mul(width), ws_ypixel: rows.saturating_mul(height) };
                         if let Err(e) = sys::set_size(t.master.as_raw_fd(), &size) {
                             eprintln!("moonship keeper: cannot resize terminal {id}: {e}");
                         }
@@ -577,6 +585,7 @@ impl Keeper {
                 since: t.since,
                 input: Queue::from(t.input),
                 pending: Vec::new(),
+                cell: None,
             };
             keeper.terminals.insert(t.id, terminal);
         }
@@ -647,6 +656,7 @@ impl Keeper {
             since: Vec::new(),
             input: Queue::default(),
             pending: Vec::new(),
+            cell: None,
         };
         self.terminals.insert(id, terminal);
         self.refresh(id);

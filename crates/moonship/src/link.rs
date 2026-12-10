@@ -13,9 +13,10 @@ pub const MAX_FRAME: usize = 64 << 20;
 pub const PIECE: usize = 1 << 20;
 
 /// The version of this link a Keeper speaks, which it tells every Core it
-/// starts in `VERSION_VAR`: from 1 it takes screens in pieces. A Core that
-/// hands off follows a Keeper that has, which speaks its own.
-pub const VERSION: u32 = 1;
+/// starts in `VERSION_VAR`: from 1 it takes screens in pieces, from 2 the
+/// size of a Terminal's cells in pixels with a resize. A Core that hands
+/// off follows a Keeper that has, which speaks its own.
+pub const VERSION: u32 = 2;
 pub const VERSION_VAR: &str = "MOONSHIP_LINK";
 
 /// A Terminal with this much output since its last checkpoint is not read
@@ -44,7 +45,10 @@ pub enum ToKeeper {
     /// `upto`: one message, so that the Keeper never holds a size and a
     /// checkpoint that disagree, and the output after `upto` is replayed at
     /// the size it was drawn at.
-    Resize { id: u32, cols: u16, rows: u16, upto: u64, screen: Vec<u8> },
+    /// With the size of a cell in pixels, if a window told it, which the
+    /// Terminal's program is told as its window's size in pixels: sent to
+    /// a Keeper of version 2 or later alone.
+    Resize { id: u32, cols: u16, rows: u16, upto: u64, screen: Vec<u8>, cell: Option<(u16, u16)> },
     /// Hang a Terminal up and forget it; collect its program when it exits.
     Close { id: u32 },
     /// Keep the layout, as `layout::Layout::encode` wrote it, for every
@@ -110,7 +114,13 @@ impl ToKeeper {
             ToKeeper::Resume { id } => w.tag(5).u32(*id),
             ToKeeper::Shutdown => w.tag(6),
             ToKeeper::Handoff => w.tag(7),
-            ToKeeper::Resize { id, cols, rows, upto, screen } => w.tag(8).u32(*id).u32(size(*cols, *rows)).u64(*upto).bytes(screen),
+            ToKeeper::Resize { id, cols, rows, upto, screen, cell } => {
+                w.tag(8).u32(*id).u32(size(*cols, *rows)).u64(*upto).bytes(screen);
+                if let Some((width, height)) = cell {
+                    w.u32(size(*width, *height));
+                }
+                &mut w
+            }
             ToKeeper::Close { id } => w.tag(9).u32(*id),
             ToKeeper::Layout { bytes } => w.tag(10).bytes(bytes),
             ToKeeper::Piece { id, bytes } => w.tag(11).u32(*id).bytes(bytes),
@@ -134,7 +144,9 @@ impl ToKeeper {
             7 => ToKeeper::Handoff,
             8 => {
                 let (id, (cols, rows)) = (r.u32()?, unsize(r.u32()?));
-                ToKeeper::Resize { id, cols, rows, upto: r.u64()?, screen: r.bytes()?.to_vec() }
+                let (upto, screen) = (r.u64()?, r.bytes()?.to_vec());
+                let cell = r.u32().map(unsize).filter(|&(w, h)| w > 0 && h > 0);
+                ToKeeper::Resize { id, cols, rows, upto, screen, cell }
             }
             9 => ToKeeper::Close { id: r.u32()? },
             10 => ToKeeper::Layout { bytes: r.bytes()?.to_vec() },

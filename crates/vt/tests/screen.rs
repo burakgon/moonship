@@ -2017,6 +2017,24 @@ fn a_wrapped_line_copies_and_scrolls_back_as_one_line() {
 }
 
 #[test]
+fn a_program_asks_the_size_of_the_screen_and_its_cells() {
+    let replies = |s: &mut Screen, query: &[u8]| {
+        s.feed(query);
+        s.take_events().into_iter().filter_map(|event| if let vt::Event::Reply(bytes) = event { Some(String::from_utf8(bytes).unwrap()) } else { None }).collect::<String>()
+    };
+    let mut s = Screen::new(80, 24);
+    // In characters, always; in pixels, only once the window that shows
+    // the screen has told the size of its cells: never a guess.
+    assert_eq!(replies(&mut s, b"\x1b[18t\x1b[14t\x1b[16t"), "\x1b[8;24;80t");
+    s.set_cell_pixels(Some((14, 31)));
+    assert_eq!(replies(&mut s, b"\x1b[18t\x1b[14t\x1b[16t"), "\x1b[8;24;80t\x1b[4;744;1120t\x1b[6;31;14t");
+    s.resize(100, 30);
+    assert_eq!(replies(&mut s, b"\x1b[14t"), "\x1b[4;930;1400t");
+    s.set_cell_pixels(None);
+    assert_eq!(replies(&mut s, b"\x1b[16t"), "");
+}
+
+#[test]
 fn a_program_sets_the_clipboard_but_never_reads_it() {
     let events = |bytes: &[u8]| {
         let mut s = Screen::new(10, 2);

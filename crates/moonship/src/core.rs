@@ -678,14 +678,21 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Write { id, .. } => Reply::Failed { reason: format!("no terminal {id}") },
-            Request::Resize { id, cols, rows } => match self.terminals.get_mut(&id) {
+            Request::Resize { id, cols, rows, cell } => match self.terminals.get_mut(&id) {
                 Some(t) => {
+                    // A window tells the size of its cells; the command line
+                    // keeps the one known.
+                    if cell.is_some() {
+                        t.screen.set_cell_pixels(cell);
+                    }
                     t.screen.resize(cols, rows);
                     (t.cols, t.rows) = t.screen.size();
                     t.checkpointed = t.received;
                     let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, checkpoint(&t.screen));
                     let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
-                    self.send_keeper_screen(id, screen, |screen| ToKeeper::Resize { id, cols, rows, upto, screen });
+                    // A Keeper of before the size of cells reads no more.
+                    let cell = t.screen.cell_pixels().filter(|_| self.keeper_link >= 2);
+                    self.send_keeper_screen(id, screen, |screen| ToKeeper::Resize { id, cols, rows, upto, screen, cell });
                     // A resize brings rows back from the history viewers
                     // are never sent: they start over.
                     for fd in viewers {
@@ -1327,6 +1334,7 @@ impl Core {
                     checkpointed: t.checkpointed,
                     screen: t.screen.snapshot(),
                     history_start: t.screen.history_start(),
+                    cell: t.screen.cell_pixels(),
                 })
                 .collect(),
             clients: self
@@ -1354,6 +1362,7 @@ impl Core {
             let mut screen = vt::Screen::new(t.cols, t.rows);
             screen.feed(&t.screen);
             screen.number_history_from(t.history_start);
+            screen.set_cell_pixels(t.cell);
             let terminal = Terminal {
                 pid: t.pid,
                 cols: t.cols,

@@ -35,6 +35,9 @@ pub struct Live {
     pub done: bool,
     /// The text its program last set the clipboard to, still to be set.
     pub clipboard: Option<String>,
+    /// How many times its thread has connected to a Core: a Core started
+    /// anew, after a crash, is told the size of the cells again.
+    connections: u64,
     /// The window no longer shows it: its thread stops.
     detached: bool,
     /// The stream its thread reads now, to end when it is no longer shown:
@@ -172,6 +175,9 @@ pub struct Pane {
     /// A cell's size in pixels, and pixels to a point.
     cell: (usize, usize),
     scale: f64,
+    /// The size of cells the Core was last told, and over which of the
+    /// thread's connections.
+    told: Option<(u64, (usize, usize))>,
     /// When the program began the synchronized frame it is drawing.
     synchronized: Option<Instant>,
     /// The cell the pointer was last reported in: motion is reported once
@@ -199,7 +205,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None };
     Ok((stream, Arc::new(Mutex::new(live))))
 }
 
@@ -225,6 +231,7 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                             return;
                         }
                         shared.stream = next.try_clone().ok();
+                        shared.connections += 1;
                         drop(shared);
                         stream = next;
                         continue;
@@ -303,17 +310,22 @@ impl Pane {
             back: None,
             link: None,
             wanted: None,
+            told: None,
         }
     }
 
     /// Takes in what its threads brought, showing history that came; then
     /// whether it must be drawn again, and whether the Terminal is gone.
     pub fn woken(&mut self, view: View) -> (bool, bool) {
-        let (changed, done, viewport, top, size) = {
+        let (changed, done, viewport, top, size, connections) = {
             let mut live = lock(&self.live);
             let changed = live.changed && live.owed == 0;
-            (changed, live.done, live.viewport.take(), live.top(), live.screen.size())
+            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections)
         };
+        // A Core started anew knows the size of no cells.
+        if self.told.is_some_and(|(told, _)| told != connections) {
+            self.fit(self.room.0, self.room.1, self.cell, self.scale);
+        }
         if let Some(viewport) = viewport
             && self.wanted.is_some()
             && viewport.top < top
@@ -385,8 +397,17 @@ impl Pane {
     pub fn fit(&mut self, width: usize, height: usize, cell: (usize, usize), scale: f64) {
         (self.cell, self.scale, self.room) = (cell, scale, (width, height));
         let (cols, rows) = ((width / cell.0).max(1) as u16, (height / cell.1).max(1) as u16);
-        if (cols, rows) != lock(&self.live).screen.size() {
-            let _ = self.requests.send((Request::Resize { id: self.id, cols, rows }, None));
+        let (size, connections) = {
+            let live = lock(&self.live);
+            (live.screen.size(), live.connections)
+        };
+        // The Core is told the size of the cells too, for the program to
+        // be told its window's size in pixels: once a connection, and as it
+        // changes.
+        if (cols, rows) != size || self.told != Some((connections, cell)) {
+            let pixels = (u16::try_from(cell.0).unwrap_or(u16::MAX), u16::try_from(cell.1).unwrap_or(u16::MAX));
+            let _ = self.requests.send((Request::Resize { id: self.id, cols, rows, cell: Some(pixels) }, None));
+            self.told = Some((connections, cell));
         }
     }
 

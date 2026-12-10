@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -206,6 +206,8 @@ pub struct TerminalState {
     /// The number of the history's first row, which terminal output cannot
     /// carry; see `vt::Screen::history_start`.
     pub history_start: u64,
+    /// The size of a cell in pixels, if a window told it. Since version 6.
+    pub cell: Option<(u16, u16)>,
 }
 
 #[derive(Debug)]
@@ -238,6 +240,7 @@ impl State {
                 }
             }
             w.u64(t.received).u64(t.checkpointed).bytes(&t.screen).u64(t.history_start);
+            w.u32(t.cell.map_or(0, |(width, height)| u32::from(width) << 16 | u32::from(height)));
         }
         w.u32(self.clients.len() as u32);
         for c in &self.clients {
@@ -286,6 +289,8 @@ impl State {
             let (viewers, stale) = if version >= 2 { (fds()?, fds()?) } else { (Vec::new(), Vec::new()) };
             let (received, checkpointed, screen) = (r.u64()?, r.u64()?, r.bytes()?.to_vec());
             let history_start = if version >= 3 { r.u64()? } else { 0 };
+            let cell = if version >= 6 { Some(r.u32()?) } else { None };
+            let cell = cell.map(|cell| ((cell >> 16) as u16, cell as u16)).filter(|&(w, h)| w > 0 && h > 0);
             terminals.push(TerminalState {
                 id,
                 pid,
@@ -302,6 +307,7 @@ impl State {
                 checkpointed,
                 screen,
                 history_start,
+                cell,
             });
         }
         let mut clients = Vec::new();

@@ -31,8 +31,10 @@ pub enum Request {
     Watch { id: u32 },
     /// The way the Terminal's program exits, once it has.
     Wait { id: u32 },
-    /// A new size for a Terminal, in columns and rows.
-    Resize { id: u32, cols: u16, rows: u16 },
+    /// A new size for a Terminal, in columns and rows; from a window, the
+    /// size of its cells in pixels, width and height, which the command
+    /// line does not know: it keeps the one known.
+    Resize { id: u32, cols: u16, rows: u16, cell: Option<(u16, u16)> },
     /// The Terminal's screen as it is, then every byte its program writes
     /// and every resize, in order, until it is done writing.
     Attach { id: u32 },
@@ -197,7 +199,15 @@ impl Request {
             Request::Handoff => w.tag(5),
             Request::Watch { id } => w.tag(6).u32(*id),
             Request::Wait { id } => w.tag(7).u32(*id),
-            Request::Resize { id, cols, rows } => w.tag(8).u32(*id).u32(u32::from(*cols) << 16 | u32::from(*rows)),
+            Request::Resize { id, cols, rows, cell } => {
+                w.tag(8).u32(*id).u32(u32::from(*cols) << 16 | u32::from(*rows));
+                // Last, and only when told, so that a Core of before reads a
+                // resize from the command line.
+                if let Some((width, height)) = cell {
+                    w.u32(u32::from(*width) << 16 | u32::from(*height));
+                }
+                &mut w
+            }
             Request::Attach { id } => w.tag(9).u32(*id),
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
@@ -231,7 +241,8 @@ impl Request {
             7 => Request::Wait { id: r.u32()? },
             8 => {
                 let (id, size) = (r.u32()?, r.u32()?);
-                Request::Resize { id, cols: (size >> 16) as u16, rows: size as u16 }
+                let cell = r.u32().map(|cell| ((cell >> 16) as u16, cell as u16)).filter(|&(w, h)| w > 0 && h > 0);
+                Request::Resize { id, cols: (size >> 16) as u16, rows: size as u16, cell }
             }
             9 => Request::Attach { id: r.u32()? },
             10 => Request::Status,

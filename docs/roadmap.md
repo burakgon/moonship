@@ -70,6 +70,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   after it ends, so a reboot keeps it, and is used once. Proven end to end
   with stand-ins for the agents that sign as the protocol says, against 63
   deliberately broken builds.
+- **The window's size in pixels** (2026-12-10): told to programs, by the
+  kernel and in answer to `CSI 14/16/18 t`; what images will be placed by.
 - **Moonship.app** (2026-12-10): `tools/bundle.sh` makes it from a
   binary, signed ad hoc (1.36 MB); opened from the Finder or the Dock it
   is the App, and the App in it knows its bundle.

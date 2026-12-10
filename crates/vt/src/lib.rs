@@ -141,6 +141,7 @@ impl Screen {
                 history_total: 0,
                 clusters: Clusters::default(),
                 links: Links::default(),
+                cell_pixels: None,
             },
         }
     }
@@ -250,6 +251,17 @@ impl Screen {
     /// the same.
     pub fn compactions(&self) -> u64 {
         self.grid.clusters.renumbered + self.grid.links.renumbered
+    }
+
+    /// Tells the size of a cell in pixels, width and height, as the window
+    /// that shows the screen draws it; none if no window does.
+    pub fn set_cell_pixels(&mut self, cell: Option<(u16, u16)>) {
+        self.grid.cell_pixels = cell;
+    }
+
+    /// The size of a cell in pixels, if a window has told it.
+    pub fn cell_pixels(&self) -> Option<(u16, u16)> {
+        self.grid.cell_pixels
     }
 
     /// The hyperlink a cell of this screen leads to, if any.
@@ -1044,6 +1056,9 @@ struct Grid {
     clusters: Clusters,
     /// The hyperlinks cells and pens hold.
     links: Links,
+    /// The size of a cell in pixels, as the window that shows the screen
+    /// draws it, once it has told it.
+    cell_pixels: Option<(u16, u16)>,
     /// The most lines the history keeps, each the rows autowrap made of it.
     history_lines: usize,
     /// The most bytes it keeps them in.
@@ -2367,6 +2382,18 @@ impl Actions for Grid {
                 }
             }
             (None, None, b'c') if seq.get(0) == 0 => self.reply(b"\x1b[?62;22c"),
+            // XTWINOPS reports: the text area in pixels, a cell in pixels,
+            // the text area in characters. Pixels only once a window has
+            // told them.
+            (None, None, b't') => {
+                let (cols, rows) = (self.cols(), self.cells.len());
+                match (seq.get(0), self.cell_pixels) {
+                    (14, Some((w, h))) => self.reply(format!("\x1b[4;{};{}t", rows * usize::from(h), cols * usize::from(w)).as_bytes()),
+                    (16, Some((w, h))) => self.reply(format!("\x1b[6;{h};{w}t").as_bytes()),
+                    (18, _) => self.reply(format!("\x1b[8;{rows};{cols}t").as_bytes()),
+                    _ => {}
+                }
+            }
             (Some(b'>'), None, b'c') if seq.get(0) == 0 => self.reply(b"\x1b[>1;1;0c"),
             (None, None, b'n') => match seq.get(0) {
                 5 => self.reply(b"\x1b[0n"),
