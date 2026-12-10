@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod graphics;
 mod inflate;
 mod reflow;
 mod input;
@@ -12,6 +13,7 @@ mod unicode;
 mod unicode_data;
 
 pub use cell::{Attrs, Cell, Color, Link, Style, Underline};
+pub use graphics::{IMAGE_BYTES, IMAGES_MAX, Image, ImageFormat, PLACES_MAX};
 pub use inflate::inflate;
 pub use input::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
 pub use paint::Painter;
@@ -149,6 +151,7 @@ impl Screen {
                 clusters: Clusters::default(),
                 links: Links::default(),
                 cell_pixels: None,
+                images: graphics::Images::default(),
             },
         }
     }
@@ -269,6 +272,16 @@ impl Screen {
     /// The size of a cell in pixels, if a window has told it.
     pub fn cell_pixels(&self) -> Option<(u16, u16)> {
         self.grid.cell_pixels
+    }
+
+    /// The images programs sent the screen shown, in the order they came.
+    pub fn images(&self) -> Vec<&Image> {
+        self.grid.images.images()
+    }
+
+    /// Whether an image is coming in chunks.
+    pub fn image_loading(&self) -> bool {
+        self.grid.images.loading()
     }
 
     /// The hyperlink a cell of this screen leads to, if any.
@@ -923,7 +936,7 @@ pub(crate) fn write_pen(out: &mut Vec<u8>, links: &Links, from: &mut Style, to: 
 
 /// The bytes base64 text holds, padded or not; none if it is no base64, as
 /// `?` is.
-fn base64(text: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn base64(text: &[u8]) -> Option<Vec<u8>> {
     let text = text.strip_suffix(b"==").or_else(|| text.strip_suffix(b"=")).unwrap_or(text);
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let (mut held, mut bits) = (0u32, 0);
@@ -1068,6 +1081,9 @@ struct Grid {
     clusters: Clusters,
     /// The hyperlinks cells and pens hold.
     links: Links,
+    /// The images programs sent the screen shown, by the kitty graphics
+    /// protocol.
+    images: graphics::Images,
     /// The size of a cell in pixels, as the window that shows the screen
     /// draws it, once it has told it.
     cell_pixels: Option<(u16, u16)>,
@@ -1457,6 +1473,37 @@ impl Grid {
         self.clusters.texts.push(text.into());
         self.clusters.index.insert(text.into(), index);
         Cell::indexed(index, style, width)
+    }
+
+    /// A command of the kitty graphics protocol: what follows the `G`.
+    fn graphics(&mut self, data: &[u8]) {
+        let Some(command) = graphics::parse(data) else { return };
+        if self.images.swallow(&command) {
+            return;
+        }
+        match command.action {
+            b't' | b'T' | b'q' => {
+                let (_, _, reply) = self.images.transmit(command);
+                if let Some(reply) = reply {
+                    self.reply(&reply);
+                }
+            }
+            b'd' => self.images.abort(),
+            // Animation is not done here: answered as kitty answers it for
+            // images that cannot have frames, unless quiet.
+            b'f' | b'c' => {
+                let what = if command.action == b'f' { "Animation" } else { "Composition" };
+                if let Some(reply) = graphics::reply(&command, command.id, Some(Err(("EINVAL", format!("{what} is not supported"))))) {
+                    self.reply(&reply);
+                }
+            }
+            b'a' if !self.images.images().iter().any(|image| image.id == command.id || image.number == command.number && command.number != 0) => {
+                if let Some(reply) = graphics::reply(&command, command.id, Some(Err(("ENOENT", "no such image".into())))) {
+                    self.reply(&reply);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// OSC 8: the pen leads to a link, `params;URI`, from now on; to none if
@@ -2292,6 +2339,9 @@ impl Actions for Grid {
 
     fn apc(&mut self, data: &[u8]) {
         self.last = None;
+        if let Some(command) = data.strip_prefix(b"G") {
+            return self.graphics(command);
+        }
         // The size of cells a snapshot carries: none if it says none.
         if let Some(size) = data.strip_prefix(CELL_PIXELS.as_bytes()) {
             let number = |digits: &[u8]| std::str::from_utf8(digits).ok()?.parse::<u16>().ok().filter(|&n| n > 0);
