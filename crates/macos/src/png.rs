@@ -53,19 +53,34 @@ pub fn write(path: &Path, width: usize, height: usize, bgrx: &[u8]) -> Result<()
 pub fn read(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
     let os = os()?;
     let url = cf::url(path)?;
+    // SAFETY: an owned result of a Create function.
+    let source = unsafe { Cf::take((os.io.CGImageSourceCreateWithURL)(url.as_ptr(), std::ptr::null())) }.ok_or_else(|| format!("cannot read {}", path.display()))?;
+    pixels(&source).map_err(|reason| format!("{}: {reason}", path.display()))
+}
+
+/// The pixels of an 8-bit image held in `bytes`, as `read` gives them: of
+/// a PNG, or of any other image ImageIO reads.
+pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    let os = os()?;
+    let data = cf::data(bytes)?;
+    // SAFETY: an owned result of a Create function.
+    let source = unsafe { Cf::take((os.io.CGImageSourceCreateWithData)(data.as_ptr(), std::ptr::null())) }.ok_or("cannot read the image")?;
+    pixels(&source)
+}
+
+/// The first image of an image source, as `read` gives it.
+fn pixels(source: &Cf) -> Result<(usize, usize, Vec<u8>), String> {
+    let os = os()?;
     // SAFETY: owned results of Create and Copy functions, read within
     // their lengths.
     unsafe {
-        let source = Cf::take((os.io.CGImageSourceCreateWithURL)(url.as_ptr(), std::ptr::null()))
-            .ok_or_else(|| format!("cannot read {}", path.display()))?;
-        let image = Cf::take((os.io.CGImageSourceCreateImageAtIndex)(source.as_ptr(), 0, std::ptr::null()))
-            .ok_or_else(|| format!("no image in {}", path.display()))?;
+        let image = Cf::take((os.io.CGImageSourceCreateImageAtIndex)(source.as_ptr(), 0, std::ptr::null())).ok_or("no image")?;
         let i = image.as_ptr();
         let (width, height) = ((os.cg.CGImageGetWidth)(i), (os.cg.CGImageGetHeight)(i));
         let (bits, component, stride) = ((os.cg.CGImageGetBitsPerPixel)(i), (os.cg.CGImageGetBitsPerComponent)(i), (os.cg.CGImageGetBytesPerRow)(i));
         let info = (os.cg.CGImageGetBitmapInfo)(i);
         if component != 8 || (bits != 24 && bits != 32) {
-            return Err(format!("{} has {bits} bits a pixel, {component} a component", path.display()));
+            return Err(format!("{bits} bits a pixel, {component} a component"));
         }
         let data = Cf::take((os.cg.CGDataProviderCopyData)((os.cg.CGImageGetDataProvider)(i))).ok_or("no pixels")?;
         let bytes = std::slice::from_raw_parts((os.cf.CFDataGetBytePtr)(data.as_ptr()), (os.cf.CFDataGetLength)(data.as_ptr()) as usize);
