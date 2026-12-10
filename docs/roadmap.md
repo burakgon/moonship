@@ -225,8 +225,8 @@ bindings, with no crate between Moonship and the OS (ADR-0001).
     where now each row costs 8 bytes more and a styled one its pen again
     (8 MiB of lines of 1024 columns made 20 wide keeps 72% of them), and a
     resize would not lay out the whole history (up to 89 ms; a divider
-    dragged lays it out at each step). Until then, resizes the App sends
-    while a divider moves could be taken together.
+    dragged lays it out at each size the Core takes: the App sends only the
+    last size asked for while the Core answers the one before).
   - The Core's handoff state, one frame of every screen: past 4 GiB of
     screens a Handoff is refused, with nothing lost. Each history now
     holds at most 8 MiB, so it takes some 500 full Terminals.
