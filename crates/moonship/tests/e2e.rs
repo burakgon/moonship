@@ -1508,6 +1508,50 @@ fn a_window_resized_and_back_before_the_core_answers_leaves_its_terminal_its_siz
 }
 
 #[test]
+fn a_window_draws_each_image_as_it_was_sent_after_the_core_crashes() {
+    let ms = Moonship::new();
+    // Image 1, blue, put; then, a checkpoint taken, put again, and images
+    // 2, red, and 3, green, sent and put. A Core rebuilt from the
+    // checkpoint has lost image 1, and putting it again counts nothing:
+    // it numbers images 2 and 3 one less than the Core before it did.
+    let put = |keys: &str, at: &str, rgb: &[u8]| [format!("\x1b[{at}H").as_bytes(), &kitty(keys, rgb)].concat();
+    let first = [b"\x1b[?25l".to_vec(), put("a=T,i=1,f=24,s=1,v=1,c=2,r=1,C=1,q=2", "1;1", &[0, 0, 255]), b"\x1b[5;1Hone".to_vec()].concat();
+    let second = [
+        put("a=p,i=1,c=2,r=1,C=1,q=2", "2;1", &[]),
+        kitty("a=t,i=2,f=24,s=1,v=1,q=2", &[255, 0, 0]),
+        kitty("a=t,i=3,f=24,s=1,v=1,q=2", &[0, 255, 0]),
+        put("a=p,i=2,c=2,r=1,C=1,q=2", "3;1", &[]),
+        put("a=p,i=3,c=2,r=1,C=1,q=2", "3;5", &[]),
+        b"\x1b[5;1Htwo".to_vec(),
+    ]
+    .concat();
+    let (one, two) = (ms.dir.join("one"), ms.dir.join("two"));
+    std::fs::write(&one, first).unwrap();
+    std::fs::write(&two, second).unwrap();
+    let script = r#"read go; cat "$1"; read again; cat "$2"; read wait"#;
+    let id = ms.open(&["sh", "-c", script, "sh", one.to_str().unwrap(), two.to_str().unwrap()]);
+    // An even number of rows: a window is a whole number of points tall.
+    ms.ok(&["resize", &id, "20", "6"]);
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(&ms, &id, "one", 30);
+    let (cw, ch) = Picture::render(&ms, &id, 20, 6).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    let width = 24 * cw;
+    let at = |pixels: &[u8], col: usize, row: usize| <[u8; 4]>::try_from(&pixels[((row * ch + ch / 2) * width + col * cw + cw / 2) * 4..][..4]).unwrap();
+    // A window a little wider: the Core takes a checkpoint as it resizes.
+    assert_eq!(app.ask(&format!("resize {} {}", 24 * cw / 2, 6 * ch / 2)), "ok");
+    app.frame_until(&ms, |pixels| pixels.len() == width * 6 * ch * 4 && at(pixels, 0, 0) == [0, 0, 255, 255]);
+    app.settles();
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(&ms, &id, "two", 30);
+    app.frame_until(&ms, |pixels| at(pixels, 0, 2) == [255, 0, 0, 255] && at(pixels, 4, 2) == [0, 255, 0, 255]);
+    ms.crash_core();
+    // The window, which outlived the crash, draws image 3 green still.
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| at(pixels, 0, 2) == [255, 0, 0, 255] && at(pixels, 0, 1) != [0, 0, 255, 255]);
+    assert_eq!(at(&pixels, 4, 2), [0, 255, 0, 255], "image 3 is drawn as it was sent");
+}
+
+#[test]
 fn the_app_fits_its_terminal_to_its_window() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "trap 'stty size' WINCH; while :; do sleep 0.05; done"]);

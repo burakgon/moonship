@@ -1206,9 +1206,12 @@ at `50930a4`; the protocol is
   serial, when it was last used, an id with a number, or a place above the
   top. A program may write such records too, and each is held to what
   sending and placing an image guarantee. One count numbers a screen's
-  images for as long as the terminal lasts, through the alternate screen,
-  resets, crashes and Handoffs, so that a window may keep a picture by its
-  serial.
+  images for as long as the Core lasts, through the alternate screen,
+  resets and Handoffs, so that a window may keep a picture by its serial.
+  A Core rebuilt after a crash counts on from its last checkpoint, and
+  placing an image lost there counts nothing: it may give an image the
+  serial the Core before it gave another. A window, which outlives the
+  crash, knows a picture by the connection it came over too.
 - **A Core rebuilt after a crash has only the images sent since its last
   checkpoint.** Images would make each checkpoint, sent every mebibyte of
   output, up to tens of megabytes. A program putting an older image is

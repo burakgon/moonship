@@ -20,8 +20,11 @@ const IN_FLIGHT: usize = 3;
 /// A screen to draw, with its top-left corner at a pixel of the target.
 #[derive(Debug, Clone, Copy)]
 pub struct View<'a> {
-    /// The Terminal it shows, whose images it knows by their serials.
+    /// The Terminal it shows, whose images it knows by their serials; and
+    /// over which of the connections to the Core the screen came, as a Core
+    /// rebuilt after a crash numbers images anew.
     pub id: u32,
+    pub connection: u64,
     pub screen: &'a vt::Screen,
     pub x: usize,
     pub y: usize,
@@ -105,11 +108,15 @@ struct Picture {
     source: [f32; 4],
 }
 
+/// An image as a view knows it: by its Terminal, the connection its
+/// screen came over, and its serial.
+type Key = (u32, u64, u64);
+
 /// Pictures drawn one after another from one image's texture: those of a
 /// view's layer, from `first` on in the frame's pictures.
 #[derive(Debug, Clone, Copy)]
 struct Run {
-    image: (u32, u64),
+    image: Key,
     first: usize,
     count: usize,
 }
@@ -148,8 +155,8 @@ pub struct Renderer {
     emptied: u64,
     /// Bytes of the atlases sent to their textures.
     uploaded: u64,
-    /// The images of the Terminals drawn, by Terminal and serial.
-    kept: HashMap<(u32, u64), Kept>,
+    /// The images of the Terminals drawn.
+    kept: HashMap<Key, Kept>,
     frames: u64,
 }
 
@@ -305,7 +312,7 @@ impl Renderer {
         let mut layers: [Vec<Run>; 2] = [Vec::new(), Vec::new()];
         let (cw, ch) = (cw as f32, ch as f32);
         for placed in view.screen.placements() {
-            let key = (view.id, placed.image.serial);
+            let key = (view.id, view.connection, placed.image.serial);
             let frames = self.frames;
             let device = &self.device;
             let kept = self.kept.entry(key).or_insert_with(|| Kept { texture: texture(device, placed.image), drawn: frames });
@@ -342,7 +349,7 @@ impl Renderer {
     fn forget_unshown(&mut self) {
         let frames = self.frames;
         let bytes = |kept: &Kept| kept.texture.as_ref().map_or(0, |t| t.width * t.height * 4);
-        let mut unshown: Vec<((u32, u64), u64, usize)> = self.kept.iter().filter(|(_, kept)| kept.drawn != frames).map(|(&key, kept)| (key, kept.drawn, bytes(kept))).collect();
+        let mut unshown: Vec<(Key, u64, usize)> = self.kept.iter().filter(|(_, kept)| kept.drawn != frames).map(|(&key, kept)| (key, kept.drawn, bytes(kept))).collect();
         let mut total: usize = unshown.iter().map(|&(_, _, bytes)| bytes).sum();
         unshown.sort_by_key(|&(_, drawn, _)| drawn);
         for (key, _, bytes) in unshown {
