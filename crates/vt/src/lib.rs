@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod find;
 mod graphics;
 mod inflate;
 mod reflow;
@@ -13,6 +14,7 @@ mod unicode;
 mod unicode_data;
 
 pub use cell::{Attrs, Cell, Color, ColorKind, Link, Style, Underline};
+pub use find::Finder;
 pub use graphics::{IMAGE_BYTES, IMAGES_MAX, Image, ImageFormat, PLACES_MAX, Placed};
 pub use inflate::inflate;
 pub use input::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
@@ -167,6 +169,16 @@ pub struct Found {
     pub last: (u64, usize),
 }
 
+/// What a counted find returns: the place nearest where it looked, its
+/// number from the newest (starting at 1, or 0 when nothing matched), and
+/// how many places match in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FindCount {
+    pub found: Option<Found>,
+    pub index: u32,
+    pub total: u32,
+}
+
 /// A web address written in a screen's text, with its first and last
 /// cells, as (row, column).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,6 +228,7 @@ impl Screen {
                 encoded: Vec::new(),
                 scrolled: 0,
                 history_total: 0,
+                history_epoch: 0,
                 clusters: Clusters::default(),
                 links: Links::default(),
                 cell_pixels: None,
@@ -323,6 +336,7 @@ impl Screen {
             saved.row = saved.row.min(rows - 1);
             saved.col = saved.col.min(cols);
         }
+        g.history_epoch += 1;
     }
 
     /// The text of each visible row, without trailing blanks.
@@ -553,6 +567,7 @@ impl Screen {
         // By the rows that entered the history, as the snapshot had them,
         // though it may keep fewer.
         self.grid.history_total += start;
+        self.grid.history_epoch += 1;
     }
 
     /// Bytes that draw on a fresh screen of this one's size the rows
@@ -716,92 +731,20 @@ impl Screen {
     /// capital, else as written: I as i or ı, and İ as i, for Turkish.
     /// Nothing is found for blanks alone.
     pub fn find(&self, text: &str, from: (u64, usize), backwards: bool) -> Option<Found> {
-        let needle: Vec<char> = text.chars().collect();
-        if needle.iter().all(|&c| c == ' ') {
-            return None;
-        }
-        let exact = needle.iter().any(|&c| fold(c) != c);
-        let same = |want: char, c: char| want == c || !exact && (fold(c) == want || want == 'ı' && c == 'I');
-        // What a line it is in holds as the history keeps it, which keeps
-        // blanks not as its cells show them: its characters but blanks.
-        let key: Vec<char> = needle.iter().copied().filter(|&c| c != ' ').collect();
-        let g = &self.grid;
-        let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
-        let (start, total) = (self.history_start(), g.history_total);
-        let end = total + main.len() as u64;
-        let wrapped = |n: u64| match n.checked_sub(total) {
-            Some(row) => main[row as usize].last().is_some_and(Cell::wrapped),
-            None => g.history.wrapped((n - start) as usize),
-        };
-        let mut decoder = Screen::decoder(g.cols());
-        let (mut bytes, mut chars, mut at) = (Vec::new(), Vec::new(), Vec::new());
-        // The line `from` is on, then each further on.
-        let mut n = from.0.clamp(start, end - 1);
-        loop {
-            let (mut first, mut last) = (n, n);
-            while first > start && wrapped(first - 1) {
-                first -= 1;
-            }
-            while last + 1 < end && wrapped(last) {
-                last += 1;
-            }
-            // The cells of rows of the history are read back only for a line
-            // whose text there, but for blanks, holds it so.
-            let maybe = last >= total || {
-                bytes.clear();
-                (first..=last).for_each(|n| g.history.text_into((n - start) as usize, &mut bytes));
-                chars.clear();
-                chars.extend(String::from_utf8_lossy(&bytes).chars().filter(|&c| c != ' '));
-                places(&chars, &key, same).next().is_some()
-            };
-            if maybe {
-                chars.clear();
-                at.clear();
-                let mut spacer = false;
-                for n in first..=last {
-                    let (cells, grid): (&[Cell], &Grid) = match n.checked_sub(total) {
-                        Some(row) => (&main[row as usize], g),
-                        None => {
-                            let (a, b) = g.history.row((n - start) as usize);
-                            decoder.decode(a, b);
-                            (&decoder.grid.cells[0], &decoder.grid)
-                        }
-                    };
-                    // The blank a wide cluster left as it went whole to this
-                    // row is no text.
-                    if spacer && cells.first().is_some_and(|cell| cell.width() == 2) {
-                        chars.pop();
-                        at.pop();
-                    }
-                    for (col, cell) in cells.iter().enumerate().filter(|(_, cell)| cell.width() > 0) {
-                        for c in grid.text(cell).chars() {
-                            chars.push(c);
-                            at.push((n, col, cell.width()));
-                        }
-                    }
-                    spacer = cells.last().is_some_and(|cell| cell.unwrapped() == Cell::BLANK);
-                }
-                while chars.last() == Some(&' ') {
-                    chars.pop();
-                    at.pop();
-                }
-                let starts = |&i: &usize| (at[i].0, at[i].1);
-                let mut found = places(&chars, &needle, same);
-                let place = match backwards {
-                    true => found.filter(|i| starts(i) < from).last(),
-                    false => found.find(|i| starts(i) >= from),
-                };
-                if let Some(i) = place {
-                    let (row, col, width) = at[i + needle.len() - 1];
-                    return Some(Found { first: starts(&i), last: (row, col + width - 1) });
-                }
-            }
-            match backwards {
-                true if first > start => n = first - 1,
-                false if last + 1 < end => n = last + 1,
-                _ => return None,
-            }
-        }
+        self.start_find(text, from, backwards, false).step(self, std::time::Duration::MAX).and_then(|found| found.found)
+    }
+
+    /// Finds `text` nearest `from`, as [`Screen::find`] does, and counts every
+    /// matching place in the history and main screen, numbering from 1 at the
+    /// newest.
+    pub fn find_count(&self, text: &str, from: (u64, usize), backwards: bool) -> FindCount {
+        self.start_find(text, from, backwards, true).step(self, std::time::Duration::MAX).unwrap_or(FindCount { found: None, index: 0, total: 0 })
+    }
+
+    /// Starts finding `text` nearest `from`, counting every matching place if
+    /// `count` is set, to be advanced a slice at a time with [`Finder::step`].
+    pub fn start_find(&self, text: &str, from: (u64, usize), backwards: bool, count: bool) -> Finder {
+        Finder::new(self, text, from, backwards, count)
     }
 
     /// Forgets the history, as ⌘K asks; and `above` the cursor, blanks the
@@ -1083,9 +1026,14 @@ impl History {
     }
 
     /// The bytes of row `i`, in at most two pieces.
-    fn row(&self, i: usize) -> (&[u8], &[u8]) {
-        let from = self.at(if i == 0 { self.start } else { self.rows[i - 1].end });
-        let to = self.at(self.rows[i].end);
+    pub(crate) fn row(&self, i: usize) -> (&[u8], &[u8]) {
+        self.range(i, i)
+    }
+
+    /// The bytes of rows `first..=last`, in at most two pieces.
+    pub(crate) fn range(&self, first: usize, last: usize) -> (&[u8], &[u8]) {
+        let from = self.at(if first == 0 { self.start } else { self.rows[first - 1].end });
+        let to = self.at(self.rows[last].end);
         let (a, b) = self.bytes.as_slices();
         if to <= a.len() {
             (&a[from..to], &[])
@@ -1097,7 +1045,7 @@ impl History {
     }
 
     /// Whether row `i` goes on in the next.
-    fn wrapped(&self, i: usize) -> bool {
+    pub(crate) fn wrapped(&self, i: usize) -> bool {
         self.rows[i].wrapped
     }
 
@@ -1236,25 +1184,6 @@ pub(crate) fn write_cell(out: &mut Vec<u8>, links: &Links, text: &str, cell: &Ce
     }
     write_pen(out, links, style, cell.style);
     out.extend_from_slice(text.as_bytes());
-}
-
-/// A letter as its small one, where that is one character: İ as i.
-fn fold(c: char) -> char {
-    if c.is_ascii() {
-        return c.to_ascii_lowercase();
-    }
-    let mut small = c.to_lowercase();
-    match (small.next(), small.next()) {
-        (Some(small), None) => small,
-        _ if c == 'İ' => 'i',
-        _ => c,
-    }
-}
-
-/// Where each place `needle` is in `hay` starts, as `same` tells a
-/// character wanted from one there.
-fn places<'a>(hay: &'a [char], needle: &'a [char], same: impl Fn(char, char) -> bool + 'a) -> impl Iterator<Item = usize> + 'a {
-    (0..(hay.len() + 1).saturating_sub(needle.len())).filter(move |&at| needle.iter().zip(&hay[at..]).all(|(&want, &c)| same(want, c)))
 }
 
 /// Changes the pen written from `from` to `to`: its link by OSC 8, the
@@ -1482,6 +1411,9 @@ struct Grid {
     /// Rows that have entered the history, kept or not, less those a
     /// taller screen took back.
     history_total: u64,
+    /// Bumped whenever existing history rows are renumbered or cleared, so
+    /// an incremental find knows to start over.
+    history_epoch: u64,
 }
 
 /// Grapheme clusters too long to fit in a cell, which cells name by
@@ -2490,6 +2422,7 @@ impl Grid {
             // images, whichever is shown.
             3 => {
                 self.history.clear();
+                self.history_epoch += 1;
                 self.images_of(Rows::Main).prune(0);
             }
             _ => {}

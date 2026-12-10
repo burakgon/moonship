@@ -2634,11 +2634,31 @@ fn text_is_found_alike_on_the_screen_and_in_the_history() {
         s.feed(text.as_bytes());
         let end = s.history_total() + u64::from(rows);
         let froms: Vec<(u64, usize)> = (0..4).map(|_| (random.below(end as usize + 1) as u64, random.below(usize::from(cols)))).chain([(0, 0), (end, 0)]).collect();
-        let finds = |s: &Screen| -> Vec<Option<vt::Found>> {
+        let finds = |s: &Screen| -> Vec<vt::FindCount> {
             let each = NEEDLES.iter().flat_map(|needle| froms.iter().flat_map(move |&from| [true, false].map(|back| (needle, from, back))));
-            each.map(|(needle, from, back)| s.find(needle, from, back)).collect()
+            each.map(|(needle, from, back)| {
+                let counted = s.find_count(needle, from, back);
+                assert_eq!(counted.found, s.find(needle, from, back), "case {case}: {needle:?} {from:?} {back}");
+                counted
+            })
+            .collect()
         };
         let (on_screen, all) = (finds(&s), s.all_text());
+        // Stepping backwards from the end visits every counted match 1..=total.
+        for needle in NEEDLES {
+            let mut cursor = (end, 0);
+            let mut visited = Vec::new();
+            while let Some(hit) = s.find(needle, cursor, true) {
+                visited.push(hit);
+                cursor = hit.first;
+            }
+            let total = visited.len() as u32;
+            for (i, &hit) in visited.iter().enumerate() {
+                let from = if i == 0 { (end, 0) } else { visited[i - 1].first };
+                assert_eq!(s.find_count(needle, from, true), vt::FindCount { found: Some(hit), index: i as u32 + 1, total }, "case {case}: {needle:?}");
+            }
+            assert_eq!(s.find_count(needle, cursor, true), vt::FindCount { found: None, index: 0, total }, "case {case}: {needle:?}");
+        }
         s.feed(format!("\x1b[{rows};1H{}", "\n".repeat(usize::from(rows))).as_bytes());
         assert_eq!(s.history_total(), end, "case {case}");
         assert_eq!(finds(&s), on_screen, "case {case}: {cols}x{rows} {text:?}");

@@ -2,7 +2,8 @@
 //! for it: rows numbered as `history_total` numbers them, a line at a time,
 //! the rows autowrap made of a line one.
 
-use vt::{Found, Screen};
+use std::time::Duration;
+use vt::{FindCount, Found, Screen};
 
 /// A screen of `cols` by `rows` that has been sent `bytes`.
 fn screen(cols: u16, rows: u16, bytes: &[u8]) -> Screen {
@@ -149,8 +150,69 @@ fn measure_finding_in_a_full_history() {
     for (text, wanted) in [("not-there", false), ("word11-59", true), ("WORD", false)] {
         let started = std::time::Instant::now();
         let found = s.find(text, end(&s), true);
-        println!("{text:>10}: {:?} in {:.1} ms", found.map(|f| f.first), started.elapsed().as_secs_f64() * 1e3);
+        println!("find       {text:>10}: {:?} in {:.2} ms", found.map(|f| f.first), started.elapsed().as_secs_f64() * 1e3);
         assert_eq!(found.is_some(), wanted);
+    }
+    for text in ["not-there", "WORD", "worr", "m", "word11-59", "word", "w"] {
+        let started = std::time::Instant::now();
+        let counted = s.find_count(text, end(&s), true);
+        let full = started.elapsed().as_secs_f64() * 1e3;
+        // Also measure incremental stepping with a 1 ms per-turn budget.
+        let mut finder = s.start_find(text, end(&s), true, true);
+        let (mut steps, mut worst) = (0usize, 0.0f64);
+        let inc = loop {
+            let t = std::time::Instant::now();
+            let done = finder.step(&s, Duration::from_millis(1));
+            worst = worst.max(t.elapsed().as_secs_f64() * 1e3);
+            steps += 1;
+            if let Some(done) = done {
+                break done;
+            }
+        };
+        assert_eq!(inc, counted);
+        println!("find_count {text:>10}: {}/{} in {:.2} ms (inc: {steps} steps, max {:.2} ms)", counted.index, counted.total, full, worst);
+    }
+    // Plain ASCII full 8 MiB history (no SGR escapes).
+    let mut plain = Screen::new(200, 50);
+    let mut line = 0;
+    while plain.history_len() < 40_000 && line < 10_000 {
+        let words: String = (0..100).map(|w| format!("word{}-{} ", line % 97, w)).collect();
+        plain.feed(format!("{words}\r\n").as_bytes());
+        line += 1;
+    }
+    let plain_cells: usize = (0..plain.history_len()).map(|i| plain.history_line(i).len()).sum();
+    println!("plain: {} rows kept, {} cells", plain.history_len(), plain_cells);
+    for text in ["not-there", "worr", "word11-59", "word"] {
+        let started = std::time::Instant::now();
+        let counted = plain.find_count(text, end(&plain), true);
+        println!("plain      {text:>10}: {}/{} in {:.2} ms", counted.index, counted.total, started.elapsed().as_secs_f64() * 1e3);
+    }
+    // Non-ASCII UTF-8 full 8 MiB history.
+    let mut utf8 = Screen::new(200, 50);
+    let mut line = 0;
+    while line < 10_000 {
+        let words: String = (0..30).map(|w| format!("ırmak{}-{} 日本語 ", line % 97, w)).collect();
+        utf8.feed(format!("{words}\r\n").as_bytes());
+        line += 1;
+    }
+    println!("utf8: {} rows kept", utf8.history_len());
+    for text in ["not-there", "ırmak", "日本語"] {
+        let started = std::time::Instant::now();
+        let counted = utf8.find_count(text, end(&utf8), true);
+        let full = started.elapsed().as_secs_f64() * 1e3;
+        let mut finder = utf8.start_find(text, end(&utf8), true, true);
+        let (mut steps, mut worst) = (0usize, 0.0f64);
+        let inc = loop {
+            let t = std::time::Instant::now();
+            let done = finder.step(&utf8, Duration::from_millis(1));
+            worst = worst.max(t.elapsed().as_secs_f64() * 1e3);
+            steps += 1;
+            if let Some(done) = done {
+                break done;
+            }
+        };
+        assert_eq!(inc, counted);
+        println!("utf8       {text:>10}: {}/{} in {:.2} ms (inc: {steps} steps, max {:.2} ms)", counted.index, counted.total, full, worst);
     }
 }
 
@@ -159,4 +221,129 @@ fn the_main_screen_is_searched_while_the_alternate_one_is_shown() {
     let s = screen(20, 3, b"main\x1b[?1049halternate");
     assert_eq!(s.find("main", end(&s), true), found((0, 0), (0, 3)));
     assert_eq!(s.find("alternate", end(&s), true), None);
+    assert_eq!(s.find_count("main", end(&s), true), FindCount { found: found((0, 0), (0, 3)), index: 1, total: 1 });
+    assert_eq!(s.find_count("alternate", end(&s), true), FindCount { found: None, index: 0, total: 0 });
+}
+
+fn counted(first: (u64, usize), last: (u64, usize), index: u32, total: u32) -> FindCount {
+    FindCount { found: found(first, last), index, total }
+}
+
+#[test]
+fn matches_are_counted_and_numbered_from_the_newest() {
+    // Four matches across history and screen, two on the same line:
+    // oldest to newest: (0,0), (1,0), (1,6), (4,3).
+    let s = screen(20, 2, b"apple\r\napple apple\r\nother\r\nanother\r\nan apple");
+    assert_eq!(s.history_total(), 3);
+    // Backwards from the end: 1, 2, 3, 4, then none (still reporting total 4).
+    assert_eq!(s.find_count("apple", end(&s), true), counted((4, 3), (4, 7), 1, 4));
+    assert_eq!(s.find_count("apple", (4, 3), true), counted((1, 6), (1, 10), 2, 4));
+    assert_eq!(s.find_count("apple", (1, 6), true), counted((1, 0), (1, 4), 3, 4));
+    assert_eq!(s.find_count("apple", (1, 0), true), counted((0, 0), (0, 4), 4, 4));
+    assert_eq!(s.find_count("apple", (0, 0), true), FindCount { found: None, index: 0, total: 4 });
+    // Forwards from the start: 4, 3, 2, 1, then none (still reporting total 4).
+    assert_eq!(s.find_count("apple", (0, 0), false), counted((0, 0), (0, 4), 4, 4));
+    assert_eq!(s.find_count("apple", (0, 1), false), counted((1, 0), (1, 4), 3, 4));
+    assert_eq!(s.find_count("apple", (1, 1), false), counted((1, 6), (1, 10), 2, 4));
+    assert_eq!(s.find_count("apple", (1, 7), false), counted((4, 3), (4, 7), 1, 4));
+    assert_eq!(s.find_count("apple", (4, 4), false), FindCount { found: None, index: 0, total: 4 });
+    // Nothing found, or blanks alone: 0 of 0.
+    assert_eq!(s.find_count("pear", end(&s), true), FindCount { found: None, index: 0, total: 0 });
+    assert_eq!(s.find_count("   ", end(&s), true), FindCount { found: None, index: 0, total: 0 });
+    assert_eq!(s.find_count("", end(&s), true), FindCount { found: None, index: 0, total: 0 });
+}
+
+#[test]
+fn overlapping_wrapped_colored_and_unicode_matches_count_exact_visitable_places() {
+    // Overlapping matches at distinct cells: "aa" in "aaa" has two places.
+    let s = screen(10, 2, b"aaa\r\n\r\n\r\n");
+    assert_eq!(s.find_count("aa", end(&s), true), counted((0, 1), (0, 2), 1, 2));
+    assert_eq!(s.find_count("aa", (0, 1), true), counted((0, 0), (0, 1), 2, 2));
+
+    // A match split by SGR color escapes and autowrap in the history.
+    let s = screen(10, 2, b"01234567\x1b[31m89\x1b[32mab\x1b[0mc\r\n\r\n\r\n");
+    assert_eq!(s.find_count("89ab", end(&s), true), counted((0, 8), (1, 1), 1, 1));
+
+    // Turkish case folding and wide characters across wrapped history rows.
+    let s = screen(10, 2, "IRMAK\r\nırmak\r\nİSTANBUL\r\nabcd日\r\n\r\n\r\n".as_bytes());
+    assert_eq!(s.find_count("ırmak", end(&s), true), counted((1, 0), (1, 4), 1, 2));
+    assert_eq!(s.find_count("ırmak", (1, 0), true), counted((0, 0), (0, 4), 2, 2));
+    assert_eq!(s.find_count("i", end(&s), true), counted((2, 0), (2, 0), 1, 2));
+    assert_eq!(s.find_count("i", (2, 0), true), counted((0, 0), (0, 0), 2, 2));
+    assert_eq!(s.find_count("d日", end(&s), true), counted((3, 3), (3, 5), 1, 1));
+
+    // Two combining marks in one cell start at the same cell and can only be
+    // visited once, so they count as one place.
+    let s = screen(10, 2, "e\u{301}\u{301} e\u{301}".as_bytes());
+    assert_eq!(s.find_count("\u{301}", end(&s), true), counted((0, 2), (0, 2), 1, 2));
+    assert_eq!(s.find_count("\u{301}", (0, 2), true), counted((0, 0), (0, 0), 2, 2));
+    assert_eq!(s.find_count("\u{301}", (0, 0), true), FindCount { found: None, index: 0, total: 2 });
+
+    // Rows forgotten from the history are not counted.
+    let mut s = screen(10, 2, b"");
+    s.set_history_lines(2);
+    s.feed(b"hit\r\nhit\r\nhit\r\nhit\r\nhit");
+    assert_eq!(s.history_start(), 1);
+    assert_eq!(s.find_count("hit", end(&s), true), counted((4, 0), (4, 2), 1, 4));
+    assert_eq!(s.find_count("hit", (0, 0), false), counted((1, 0), (1, 2), 4, 4));
+}
+
+#[test]
+fn incremental_finding_matches_full_count_and_survives_output_resize_and_clear() {
+    let mut s = screen(20, 2, b"");
+    for i in 0..200 {
+        s.feed(format!("\x1b[3{}mitem {i} apple\x1b[0m\r\n", i % 8).as_bytes());
+    }
+    let expected = s.find_count("apple", (150, 0), true);
+    assert_eq!(expected.total, 200);
+    assert_eq!(expected.index, 51);
+    // Stepping with zero budget yields before finishing and still produces
+    // the exact same count and place.
+    let mut finder = s.start_find("apple", (150, 0), true, true);
+    let mut steps = 0;
+    let result = loop {
+        steps += 1;
+        if let Some(done) = finder.step(&s, Duration::ZERO) {
+            break done;
+        }
+        assert!(steps < 1000, "incremental find did not terminate");
+    };
+    assert!(steps > 1, "expected incremental find to yield across steps");
+    assert_eq!(result, expected);
+
+    // Output arriving between steps leaves already-numbered history rows
+    // intact and finishes cleanly.
+    let mut finder = s.start_find("apple", (150, 0), true, true);
+    assert!(finder.step(&s, Duration::ZERO).is_none());
+    s.feed(b"fresh line\r\nmore output\r\n");
+    let result = loop {
+        if let Some(done) = finder.step(&s, Duration::ZERO) {
+            break done;
+        }
+    };
+    assert_eq!(result, expected);
+
+    // Resizing mid-search restarts cleanly with the new row numbers.
+    let mut finder = s.start_find("apple", (u64::MAX, 0), true, true);
+    assert!(finder.step(&s, Duration::ZERO).is_none());
+    s.resize(10, 2);
+    let after_resize = s.find_count("apple", (u64::MAX, 0), true);
+    let result = loop {
+        if let Some(done) = finder.step(&s, Duration::ZERO) {
+            break done;
+        }
+    };
+    assert_eq!(result, after_resize);
+
+    // Clearing the history mid-search restarts cleanly and counts only what stays.
+    let mut finder = s.start_find("apple", (u64::MAX, 0), true, true);
+    assert!(finder.step(&s, Duration::ZERO).is_none());
+    s.clear_history(true);
+    let after_clear = s.find_count("apple", (u64::MAX, 0), true);
+    let result = loop {
+        if let Some(done) = finder.step(&s, Duration::ZERO) {
+            break done;
+        }
+    };
+    assert_eq!(result, after_clear);
 }
