@@ -1002,7 +1002,13 @@ impl Core {
             }
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
-        let checkpoint = (t.received - t.checkpointed >= CHECKPOINT_EVERY.max(t.last_checkpoint).min(CHECKPOINT_AT_MOST)).then(|| {
+        // An image coming in chunks is waited for, up to what the Keeper
+        // keeps: a checkpoint holds no image, and a screen rebuilt from one
+        // taken now would let the rest of it go, and the text after it
+        // would come back where the image was.
+        let owed = t.received - t.checkpointed;
+        let due = owed >= CHECKPOINT_EVERY.max(t.last_checkpoint).min(CHECKPOINT_AT_MOST) && (!t.screen.image_loading() || owed >= CHECKPOINT_AT_MOST);
+        let checkpoint = due.then(|| {
             t.checkpointed = t.received;
             let screen = checkpoint(&t.screen);
             t.last_checkpoint = screen.len() as u64;
@@ -1423,13 +1429,15 @@ impl Core {
     }
 }
 
-/// What the Keeper keeps of a screen: its snapshot, which is terminal
-/// output, preceded by a NUL, which never begins one, and the number of the
-/// history's first row, which no terminal output can say.
+/// What the Keeper keeps of a screen: its snapshot but for its images,
+/// which is terminal output, preceded by a NUL, which never begins one,
+/// and the number of the history's first row, which no terminal output can
+/// say. Images would make every checkpoint up to tens of megabytes: a
+/// screen rebuilt after a crash has only those sent since.
 fn checkpoint(screen: &vt::Screen) -> Vec<u8> {
     let mut bytes = vec![0];
     bytes.extend_from_slice(&screen.history_start().to_le_bytes());
-    bytes.extend_from_slice(&screen.snapshot());
+    bytes.extend_from_slice(&screen.snapshot_without_images());
     bytes
 }
 

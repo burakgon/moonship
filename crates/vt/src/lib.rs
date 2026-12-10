@@ -614,7 +614,17 @@ impl Screen {
     /// They are ordinary terminal output, so every later version of the
     /// engine can read them.
     pub fn snapshot(&self) -> Vec<u8> {
-        self.write_snapshot(true)
+        self.write_snapshot(true, true)
+    }
+
+    /// A snapshot but for the images and their places, which a screen
+    /// keeps up to tens of megabytes of: what a Keeper is sent, often, to
+    /// rebuild the screen from should the Core die. The screen it brings
+    /// counts on from this one's count, so that a serial names one image
+    /// for as long as the terminal lasts; it lets go the rest of an image
+    /// coming in chunks.
+    pub fn snapshot_without_images(&self) -> Vec<u8> {
+        self.write_snapshot(true, false)
     }
 
     /// The same as a snapshot but for the history: what shows the screen
@@ -622,10 +632,10 @@ impl Screen {
     /// continues exactly as this one does but for a resize, which brings
     /// rows back from the history it lacks.
     pub fn snapshot_without_history(&self) -> Vec<u8> {
-        self.write_snapshot(false)
+        self.write_snapshot(false, true)
     }
 
-    fn write_snapshot(&self, with_history: bool) -> Vec<u8> {
+    fn write_snapshot(&self, with_history: bool, with_images: bool) -> Vec<u8> {
         let g = &self.grid;
         let mut out = Vec::new();
         let mut style = Style::DEFAULT;
@@ -680,6 +690,9 @@ impl Screen {
                 }
             }
         }
+        // The main screen's images, once its rows are in place: nothing
+        // that follows scrolls them.
+        g.underneath.as_deref().map_or(&g.images, |main| &main.images).write(&mut out, with_images);
         let default_tabs = g.tabs.iter().enumerate().all(|(col, &stop)| stop == (col % 8 == 0));
         if !default_tabs {
             out.extend_from_slice(b"\x1b[3g");
@@ -697,7 +710,7 @@ impl Screen {
             // What the main screen keeps of its own, then the switch, then
             // the alternate screen's rows, each placed: nothing may scroll.
             if let Some(saved) = main.saved {
-                g.write_place(&mut out, &mut style, &mut origin, saved.origin, saved.row, saved.col);
+                g.write_place(&mut out, &mut style, &mut origin, saved.origin, &main.cells, saved.row, saved.col);
                 write_pen(&mut out, &g.links, &mut style, saved.pen);
                 out.extend_from_slice(b"\x1b7");
             }
@@ -715,13 +728,14 @@ impl Screen {
                     g.write_row(&mut out, row, &mut style);
                 }
             }
+            g.images.write(&mut out, with_images);
         }
         if let Some(saved) = g.saved {
-            g.write_place(&mut out, &mut style, &mut origin, saved.origin, saved.row, saved.col);
+            g.write_place(&mut out, &mut style, &mut origin, saved.origin, &g.cells, saved.row, saved.col);
             write_pen(&mut out, &g.links, &mut style, saved.pen);
             out.extend_from_slice(b"\x1b7");
         }
-        g.write_place(&mut out, &mut style, &mut origin, g.modes.origin, g.row, g.col);
+        g.write_place(&mut out, &mut style, &mut origin, g.modes.origin, &g.cells, g.row, g.col);
         write_pen(&mut out, &g.links, &mut style, g.pen);
         // Last, so that none of them changed how the rows were written.
         g.write_modes(&mut out);
@@ -942,6 +956,18 @@ pub(crate) fn write_pen(out: &mut Vec<u8>, links: &Links, from: &mut Style, to: 
 
 /// The bytes base64 text holds, padded or not; none if it is no base64, as
 /// `?` is.
+/// Writes `bytes` in base64, padded.
+pub(crate) fn write_base64(out: &mut Vec<u8>, bytes: &[u8]) {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    out.reserve(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { ALPHABET[(n >> (18 - 6 * i) & 63) as usize] } else { b'=' });
+        }
+    }
+}
+
 pub(crate) fn base64(text: &[u8]) -> Option<Vec<u8>> {
     let text = text.strip_suffix(b"==").or_else(|| text.strip_suffix(b"=")).unwrap_or(text);
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
@@ -1276,16 +1302,18 @@ impl Grid {
     }
 
     /// Writes what puts the cursor at `row`, `col` (one past the last column
-    /// for a pending wrap) with origin mode as `origin`, given the origin
-    /// mode of the screen being written to.
-    fn write_place(&self, out: &mut Vec<u8>, style: &mut Style, now: &mut bool, origin: bool, row: usize, col: usize) {
+    /// for a pending wrap) of `cells`, the rows of the screen it is on, with
+    /// origin mode as `origin`, given the origin mode of the screen being
+    /// written to.
+    #[allow(clippy::too_many_arguments)]
+    fn write_place(&self, out: &mut Vec<u8>, style: &mut Style, now: &mut bool, origin: bool, cells: &[Vec<Cell>], row: usize, col: usize) {
         if origin != *now {
             out.extend_from_slice(if origin { b"\x1b[?6h" } else { b"\x1b[?6l" });
             *now = origin;
         }
         let first = if origin { self.top } else { 0 };
         let cols = self.cols();
-        let line = &self.cells[row];
+        let line = &cells[row];
         // A pending wrap is re-armed by printing the last character again,
         // from its first half if it is wide.
         let at = match col == cols && line[cols - 1].width() == 0 {
@@ -1549,7 +1577,7 @@ impl Grid {
         (self.modes, self.saved) = (Modes::default(), None);
         self.tabs = (0..cols).map(|col| col % 8 == 0).collect();
         self.keyboard.clear();
-        self.images = graphics::Images::default();
+        self.images = self.images.after();
     }
 
     /// Puts image `serial` at the cursor, and moves the cursor past it as
@@ -2123,11 +2151,12 @@ impl Grid {
         }
         let blank = vec![vec![Cell::BLANK; self.cols()]; self.cells.len()];
         // The alternate screen's images begin with none, as its rows do.
+        let images = self.images.after();
         self.underneath = Some(Box::new(Underneath {
             cells: std::mem::replace(&mut self.cells, blank),
             saved: self.saved.take(),
             keyboard: std::mem::take(&mut self.keyboard),
-            images: std::mem::take(&mut self.images),
+            images: std::mem::replace(&mut self.images, images),
         }));
     }
 
@@ -2135,7 +2164,8 @@ impl Grid {
     /// restores the cursor the main screen saved.
     fn leave_alternate(&mut self, restore_cursor: bool) {
         let Some(main) = self.underneath.take() else { return };
-        let main = *main;
+        let mut main = *main;
+        main.images.count_on(&self.images);
         (self.cells, self.saved, self.keyboard, self.images) = (main.cells, main.saved, main.keyboard, main.images);
         self.col = self.col.min(self.cols());
         if restore_cursor {
@@ -2451,7 +2481,10 @@ impl Actions for Grid {
         if let Some(size) = data.strip_prefix(CELL_PIXELS.as_bytes()) {
             let number = |digits: &[u8]| std::str::from_utf8(digits).ok()?.parse::<u16>().ok().filter(|&n| n > 0);
             self.cell_pixels = size.iter().position(|&b| b == b'x').and_then(|x| Some((number(&size[..x])?, number(&size[x + 1..])?)));
+            return;
         }
+        // And the images, in records of its own.
+        self.images.record(data);
     }
 
     fn esc(&mut self, intermediate: Option<u8>, action: u8) {

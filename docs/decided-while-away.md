@@ -1100,6 +1100,94 @@ say the word and it changes.
   time it is used, so the tests make and release a few, not one an App;
   and an App that has a name for its own never falls back to yours.
 
+## Images
+
+Programs show images by the kitty graphics protocol, which kitty and
+Ghostty read; the engine reads and keeps them, and the window does not
+draw them yet. Lines cited are kitty's at commit `2ea358e` and Ghostty's
+at `50930a4`; the protocol is
+<https://sw.kovidgoyal.net/kitty/graphics-protocol/>.
+
+- **What a screen reads**: images sent in the command itself (`t=d`),
+  whole or in chunks of any size up to a string's 1 MiB: kitty's own
+  `icat` sends 131,072 bytes a chunk, past the 4,096 the protocol states
+  (`tools/tui/graphics/command.go#L289`). Pixels of 24 or 32 bits, or a
+  PNG, kept as sent for the window to read; compressed ones (`o=z`)
+  inflated by the engine's own inflate, checked against zlib's output.
+  Answers are kitty's, `CODE:detail`; one to a command naming an image by
+  number alone has no leading comma, as Ghostty writes it (kitty writes
+  one: `kitty/graphics.c#L1164-L1165`).
+- **What it refuses, answering EINVAL**: files, temporary files and shared
+  memory (`t=f`, `t=t`, `t=s`): a Terminal's program may run on another
+  machine, and the Core reading paths for it would be a door left open;
+  colors by index (`f=8`, `f=16`); animation and composition (`a=f`,
+  `a=c`), answered as kitty answers them for an image without frames, a
+  frame's chunks let go.
+- **A key no version knows is let go**, as Ghostty does, so that a newer
+  program is understood as far as this one can; kitty drops the whole
+  command (`kitty_tests/parser_tests.json#L465`). Keys on a chunk after
+  the first are let go, as both do.
+- **Bounds**: 64 MiB of pixels a screen, the main and the alternate one
+  each, counted four bytes a pixel as a window draws them: some five full
+  screens of a window of 2200 by 1400 pixels. kitty keeps 320 MB
+  (`kitty/graphics.c#L30`), Ghostty 320 MB (`graphics_storage.zig#L172`).
+  And 1,024 images and 16,384 places, whatever their bytes: yazi puts one
+  place a cell of its preview. Sides of 10,000 pixels at most, as both.
+  An image that would not fit has the least used ones forgotten first,
+  transient ones (`N=1`) before the rest, as kitty orders them, before it
+  is kept, as Ghostty does it. The budget is to be chosen by measuring a
+  resize with every screen full (see Waiting for you).
+- **Placing**: the cursor ends on the image's last row, as both do and
+  programs count on, though the protocol says the row below
+  (`kitty_tests/graphics_tests.json#L325-L329`); `c` and `r` together
+  stretch the image, as both do and yazi relies on, though the protocol
+  says it keeps its proportions; with one of them, the other follows
+  kitty's arithmetic. Until a window tells the size of its cells, only `c`
+  and `r` together place an image. Places of equal z are drawn by image
+  id, then as they were put, as Ghostty draws them (kitty: as put,
+  `kitty/graphics.c#L1777`).
+- **Places move with their text**: as the screen or a region scrolls and
+  rows are inserted and deleted, those moved out of a region going with
+  their rows. Clearing the screen (ED 2) takes its places, the images
+  staying to be put again; a reset (RIS) takes every image, as Ghostty
+  does (`Screen.zig#L464-L480`; kitty keeps those in the history). The
+  alternate screen has images of its own, none at first. At another width
+  a place keeps the cell its corner is in, as Ghostty's do
+  (`PageList.zig#L1775-L1795`; kitty's stay put, `graphics.c#L3077-L3100`);
+  one whose corner is above the screen goes.
+- **Deleting**: every `d` the protocol has; in capitals, the images left
+  with no place go too. An image has no frame past its first, so `d=f`
+  deletes nothing and `d=F` the image. A delete is never answered, and
+  drops an image coming in chunks.
+- **A query (`a=q`) is not answered yet**: a program told OK sends its
+  images, and the window shows none of them yet.
+- **Not yet, and to be refused rather than misplaced**: Unicode
+  placeholders with their virtual places (`U=1`), and places relative to
+  another (`P`). yazi sends neither to a terminal it does not know.
+- **A snapshot carries a screen's images, but not to the Keeper.** A Core
+  handing over, and a window attaching, get every image and place with
+  the numbers they came by, and an image coming in chunks, in records
+  private to the engine, as the size of cells is (`ESC _ moonship:image=…`
+  and `data;`, `place=`, `clock=`): kitty's commands cannot say an image's
+  serial, when it was last used, an id with a number, or a place above the
+  top. A program may write such records too, and each is held to what
+  sending and placing an image guarantee. One count numbers a screen's
+  images for as long as the terminal lasts, through the alternate screen,
+  resets, crashes and Handoffs, so that a window may keep a picture by its
+  serial.
+- **A Core rebuilt after a crash has only the images sent since its last
+  checkpoint.** Images would make each checkpoint, sent every mebibyte of
+  output, up to tens of megabytes. A program putting an older image is
+  told ENOENT, as when kitty forgets one, and can send it again. The text
+  stays where it was: a checkpoint waits for an image coming in chunks, as
+  kitty's `icat` sends them, up to half of what the Keeper keeps, or the
+  text after the image would come back where the image was. Two cases
+  still lose its place: a checkpoint taken while an image comes anyway, at
+  a resize or when the Terminal goes quiet, lets the rest of the image go;
+  and output since the checkpoint that puts an image sent before it puts
+  nothing on the rebuilt screen. Either way the text after the image comes
+  back higher by the image's rows. Proven end to end.
+
 ## Moonship.app
 
 - **A shell the App opens reads and writes UTF-8 though no language is
@@ -1236,6 +1324,11 @@ To decide:
   12 MB less at its first size, some 59 MB less full screen on a 5K
   display, but it may wait for a surface while output scrolls, which would
   halve the frames of a 120 Hz display. To measure on screen first.
+- How many bytes of images a screen keeps. Now 64 MiB each, the main
+  and the alternate screen: some 170 MB of a Terminal's in a Handoff,
+  which is refused past 4 GiB of screens (about 24 Terminals full of
+  images), and as much again sent to a window each time it resizes. To be
+  chosen by measuring a resize with every screen full.
 - Whether ⌘ held over a link should show where it leads: a link a program
   marks (OSC 8) may lead elsewhere than its text says, and agents print
   what they read.

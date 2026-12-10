@@ -24,6 +24,23 @@ pub const PLACES_MAX: usize = 16384;
 /// The largest width and height of an image, as kitty and Ghostty allow.
 pub const SIDE_MAX: u32 = 10_000;
 
+/// What opens each record a snapshot writes of a screen's images, in an
+/// APC as the size of cells is: an image, a piece of its data, a place,
+/// and the count. Private to this engine, which other terminals ignore.
+const IMAGE_RECORD: &[u8] = b"moonship:image=";
+const DATA_RECORD: &[u8] = b"moonship:data;";
+const PLACE_RECORD: &[u8] = b"moonship:place=";
+const CLOCK_RECORD: &[u8] = b"moonship:clock=";
+
+/// The most bytes of data one record or chunk a snapshot writes carries:
+/// their base64 is well within what a string may hold.
+const PIECE: usize = 512 << 10;
+
+/// Past every number a record may give: no count reaches it in any
+/// screen's life, so a record a program writes cannot bring the count to
+/// the end of its range, nor a row past what adding to it allows.
+const NUMBER_END: i64 = 1 << 62;
+
 /// A command, as its control data and payload give it; every key's default
 /// is kitty's.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +106,53 @@ impl Default for Command {
             feature: 0,
             payload: Vec::new(),
         }
+    }
+}
+
+impl Command {
+    /// The keys that give this command, as `parse` reads them: each that is
+    /// not its default.
+    fn keys(&self) -> String {
+        let d = Command::default();
+        let mut keys: Vec<String> = Vec::new();
+        let letters = [(b'a', self.action, d.action), (b't', self.medium, d.medium), (b'd', self.delete, d.delete), (b'e', self.feature, d.feature)];
+        for (key, value, default) in letters {
+            if value != default {
+                keys.push(format!("{}={}", char::from(key), char::from(value)));
+            }
+        }
+        let [x, y, w, h] = self.source;
+        let numbers = [
+            ('q', self.quiet, d.quiet),
+            ('f', self.format, d.format),
+            ('s', self.width, 0),
+            ('v', self.height, 0),
+            ('S', self.size, 0),
+            ('m', u32::from(self.more), 0),
+            ('i', self.id, 0),
+            ('I', self.number, 0),
+            ('p', self.placement, 0),
+            ('N', u32::from(self.transient), 0),
+            ('x', x, 0),
+            ('y', y, 0),
+            ('w', w, 0),
+            ('h', h, 0),
+            ('X', self.offset.0, 0),
+            ('Y', self.offset.1, 0),
+            ('c', self.cells.0, 0),
+            ('r', self.cells.1, 0),
+            ('C', u32::from(self.stay), 0),
+            ('U', u32::from(self.virtual_place), 0),
+            ('P', self.parent, 0),
+        ];
+        keys.extend(numbers.iter().filter(|(_, value, default)| value != default).map(|(key, value, _)| format!("{key}={value}")));
+        if self.compressed {
+            keys.push("o=z".into());
+        }
+        if self.z != 0 {
+            keys.push(format!("z={}", self.z));
+        }
+        keys.join(",")
     }
 }
 
@@ -202,6 +266,14 @@ struct Loading {
     data: Vec<u8>,
 }
 
+/// An image a snapshot writes in records, its data still coming.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Restoring {
+    image: Image,
+    /// The bytes its data takes once whole.
+    length: usize,
+}
+
 /// A place an image is put: where its top left corner is, the cells it
 /// covers, the part of it shown, and how far into its first cell it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,8 +329,12 @@ pub(crate) struct Images {
     swallowing: bool,
     /// What every image kept costs, as `Image::cost` counts it.
     bytes: usize,
-    /// The count everything that comes is numbered and stamped by.
+    /// The count everything that comes is numbered and stamped by: one for
+    /// the screen, whichever of its screens is shown, never going back, so
+    /// that a serial names one image for as long as the screen lasts.
     clock: u64,
+    /// An image a snapshot's records bring, its data still coming.
+    restoring: Option<Restoring>,
 }
 
 /// What a command was answered: none, OK, or an error, its code and what
@@ -272,6 +348,17 @@ type Error = (&'static str, String);
 type Which<'a> = Box<dyn Fn(&Placement) -> bool + 'a>;
 
 impl Images {
+    /// The images of another screen of the same terminal, the alternate
+    /// screen or one reset: none, counted on from these.
+    pub fn after(&self) -> Images {
+        Images { clock: self.clock, ..Images::default() }
+    }
+
+    /// Counts on from where `other`, the screen shown meanwhile, came to.
+    pub fn count_on(&mut self, other: &Images) {
+        self.clock = self.clock.max(other.clock);
+    }
+
     /// Every image, in the order they came.
     pub fn images(&self) -> Vec<&Image> {
         let mut images: Vec<&Image> = self.images.values().collect();
@@ -465,14 +552,7 @@ impl Images {
     /// again under its id, a place moves.
     pub fn place(&mut self, serial: u64, command: &Command, (row, col): (usize, usize), cell: Option<(u16, u16)>) -> Result<(u32, u32), Error> {
         let Some(image) = self.images.get_mut(&serial) else { return Err(("ENOENT", "no such image".into())) };
-        // The part of the image shown, within it.
-        let [x, y, w, h] = command.source;
-        let (x, y) = (x.min(image.width), y.min(image.height));
-        let width = if w == 0 { image.width - x } else { w.min(image.width - x) };
-        let height = if h == 0 { image.height - y } else { h.min(image.height - y) };
-        if width == 0 || height == 0 {
-            return Err(("EINVAL", "nothing of the image is shown".into()));
-        }
+        let Some([x, y, width, height]) = shown(image, command.source) else { return Err(("EINVAL", "nothing of the image is shown".into())) };
         // The cells it covers: as many as its pixels take, or as many as
         // asked, with the other as the image's proportions make it; both,
         // and it is stretched, as kitty and Ghostty do. Without the size of
@@ -649,6 +729,153 @@ impl Images {
         }
     }
 
+    /// Writes what a snapshot carries of these images, as commands and
+    /// records that bring a new screen's to the same. With `pixels`, all
+    /// of it: an image coming in chunks, its chunks so far; every image,
+    /// with its numbers; every place, by its row from the top, which may be
+    /// above it; the count; an image of records still coming. Without, the
+    /// count alone, and the rest of an image coming in chunks let go: a
+    /// snapshot for a Keeper holds no image, so as to stay small.
+    pub fn write(&self, out: &mut Vec<u8>, pixels: bool) {
+        // Commands first, while the new screen holds no image: each prunes.
+        if pixels && let Some(Loading { command, data }) = &self.loading {
+            let mut pieces = data.chunks(PIECE);
+            out.extend_from_slice(format!("\x1b_G{};", command.keys()).as_bytes());
+            crate::write_base64(out, pieces.next().unwrap_or_default());
+            out.extend_from_slice(b"\x1b\\");
+            for piece in pieces {
+                out.extend_from_slice(format!("\x1b_Gm=1,q={};", command.quiet).as_bytes());
+                crate::write_base64(out, piece);
+                out.extend_from_slice(b"\x1b\\");
+            }
+        }
+        if self.swallowing || !pixels && self.loading.is_some() {
+            out.extend_from_slice(b"\x1b_Ga=f,m=1\x1b\\");
+        }
+        if pixels {
+            for image in self.images() {
+                write_image(out, image, image.data.len());
+            }
+            for p in &self.placements {
+                let [x, y, w, h] = p.source;
+                let row = p.line - self.scrolls;
+                out.extend_from_slice(b"\x1b_");
+                out.extend_from_slice(PLACE_RECORD);
+                let fields = format!("{},{},{row},{},{},{},{x},{y},{w},{h},{},{},{},{}", p.image, p.id, p.col, p.cols, p.rows, p.offset.0, p.offset.1, p.z, p.serial);
+                out.extend_from_slice(fields.as_bytes());
+                out.extend_from_slice(b"\x1b\\");
+            }
+        }
+        if self.clock > 0 {
+            out.extend_from_slice(b"\x1b_");
+            out.extend_from_slice(CLOCK_RECORD);
+            out.extend_from_slice(format!("{}\x1b\\", self.clock).as_bytes());
+        }
+        if pixels && let Some(Restoring { image, length }) = &self.restoring {
+            write_image(out, image, *length);
+        }
+    }
+
+    /// Takes in a record a snapshot wrote, the APC's text. A program may
+    /// write one too: it is held to what sending and placing an image
+    /// guarantee, and let go if it falls short.
+    pub fn record(&mut self, record: &[u8]) {
+        if let Some(fields) = record.strip_prefix(IMAGE_RECORD) {
+            self.restoring = numbers(fields).and_then(Self::image_record);
+        } else if let Some(text) = record.strip_prefix(DATA_RECORD) {
+            let Some(restoring) = self.restoring.as_mut() else { return };
+            match crate::base64(text) {
+                Some(piece) if restoring.image.data.len() + piece.len() <= restoring.length => restoring.image.data.extend_from_slice(&piece),
+                _ => self.restoring = None,
+            }
+            if self.restoring.as_ref().is_some_and(|r| r.image.data.len() == r.length)
+                && let Some(Restoring { image, .. }) = self.restoring.take()
+            {
+                self.restore(image);
+            }
+        } else if let Some(fields) = record.strip_prefix(PLACE_RECORD) {
+            if let Some(place) = numbers(fields).and_then(|fields| self.place_record(fields)) {
+                self.clock = self.clock.max(place.serial);
+                if self.placements.len() >= PLACES_MAX {
+                    self.placements.remove(0);
+                }
+                self.placements.push(place);
+            }
+        } else if let Some(fields) = record.strip_prefix(CLOCK_RECORD)
+            && let Some([clock]) = numbers(fields)
+            && let Ok(clock) = u64::try_from(clock)
+        {
+            self.clock = self.clock.max(clock);
+        }
+    }
+
+    /// The image an image record begins, if it is one transmission could
+    /// have kept: its format read, its sides allowed, its data the size
+    /// they make, its cost within what a screen keeps.
+    fn image_record([serial, id, number, format, width, height, transient, used, length]: [i64; 9]) -> Option<Restoring> {
+        let format = match format {
+            24 => ImageFormat::Rgb,
+            32 => ImageFormat::Rgba,
+            100 => ImageFormat::Png,
+            _ => return None,
+        };
+        let (serial, used, length) = (u64::try_from(serial).ok()?, u64::try_from(used).ok()?, usize::try_from(length).ok()?);
+        let [id, number, width, height] = [id, number, width, height].map(|n| u32::try_from(n).ok());
+        let (id, number, width, height) = (id?, number?, width?, height?);
+        let transient = match transient {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let sides = (1..=SIDE_MAX).contains(&width) && (1..=SIDE_MAX).contains(&height);
+        let size = width as usize * height as usize;
+        let fits = match format {
+            ImageFormat::Rgb => length == size * 3,
+            ImageFormat::Rgba => length == size * 4,
+            ImageFormat::Png => (24..=IMAGE_BYTES).contains(&length),
+        };
+        let image = Image { serial, id, number, format, width, height, data: Vec::new(), transient, used };
+        (serial > 0 && sides && fits && image.cost() <= IMAGE_BYTES).then_some(Restoring { image, length })
+    }
+
+    /// Keeps an image a snapshot's records brought whole, with its numbers,
+    /// as `keep` keeps one sent; unless its serial is another's, or it is
+    /// a PNG its header does not make the size it says.
+    fn restore(&mut self, image: Image) {
+        if self.images.contains_key(&image.serial) || image.format == ImageFormat::Png && png_size(&image.data) != Some((image.width, image.height)) {
+            return;
+        }
+        if image.id != 0
+            && let Some(serial) = self.ids.remove(&image.id)
+        {
+            self.forget(serial);
+        }
+        self.make_room(image.cost());
+        // Every serial and stamp the count gives from now on comes after it.
+        self.clock = self.clock.max(image.serial).max(image.used);
+        self.bytes += image.cost();
+        if image.id != 0 {
+            self.ids.insert(image.id, image.serial);
+        }
+        self.images.insert(image.serial, image);
+    }
+
+    /// The place a place record gives, if it is one placing could have
+    /// made: of an image kept, the part of it shown within it, covering a
+    /// cell or more.
+    fn place_record(&self, [image, id, row, col, cols, rows, x, y, w, h, dx, dy, z, serial]: [i64; 14]) -> Option<Placement> {
+        let found = self.images.get(&u64::try_from(image).ok()?)?;
+        let [x, y, w, h, cols, rows, id] = [x, y, w, h, cols, rows, id].map(|n| u32::try_from(n).ok());
+        let source = [x?, y?, w?, h?];
+        let (cols, rows) = (cols?, rows?);
+        if shown(found, source) != Some(source) || cols == 0 || rows == 0 {
+            return None;
+        }
+        let offset = (u32::try_from(dx).ok().filter(|&n| n <= u32::from(u16::MAX))?, u32::try_from(dy).ok().filter(|&n| n <= u32::from(u16::MAX))?);
+        let col = usize::try_from(col).ok().filter(|&col| col <= usize::from(u16::MAX))?;
+        Some(Placement { image: found.serial, id: id?, line: self.scrolls.checked_add(row)?, col, cols, rows, source, offset, z: i32::try_from(z).ok()?, serial: u64::try_from(serial).ok()? })
+    }
+
     /// Drops an image coming in chunks: any delete does.
     pub fn abort(&mut self) {
         self.loading = None;
@@ -657,6 +884,49 @@ impl Images {
     /// Whether an image is coming in chunks.
     pub fn loading(&self) -> bool {
         self.loading.is_some()
+    }
+}
+
+/// The part of `image` shown by `x`, `y`, `w`, `h`, within it, a width or
+/// height of 0 reaching its edge; none if nothing of it is.
+fn shown(image: &Image, [x, y, w, h]: [u32; 4]) -> Option<[u32; 4]> {
+    let (x, y) = (x.min(image.width), y.min(image.height));
+    let width = if w == 0 { image.width - x } else { w.min(image.width - x) };
+    let height = if h == 0 { image.height - y } else { h.min(image.height - y) };
+    (width > 0 && height > 0).then_some([x, y, width, height])
+}
+
+/// The numbers a record gives, separated by commas: exactly `N`, each
+/// short of `NUMBER_END` either way.
+fn numbers<const N: usize>(fields: &[u8]) -> Option<[i64; N]> {
+    let mut numbers = [0; N];
+    let mut fields = fields.split(|&b| b == b',');
+    for number in &mut numbers {
+        *number = std::str::from_utf8(fields.next()?).ok()?.parse::<i64>().ok().filter(|n| n.abs() < NUMBER_END)?;
+    }
+    fields.next().is_none().then_some(numbers)
+}
+
+/// How a record writes a format: by kitty's number for it.
+fn format_number(format: ImageFormat) -> u32 {
+    match format {
+        ImageFormat::Rgb => 24,
+        ImageFormat::Rgba => 32,
+        ImageFormat::Png => 100,
+    }
+}
+
+/// Writes an image's record: what it is, then its data so far, in pieces.
+fn write_image(out: &mut Vec<u8>, image: &Image, length: usize) {
+    let Image { serial, id, number, format, width, height, transient, used, .. } = image;
+    out.extend_from_slice(b"\x1b_");
+    out.extend_from_slice(IMAGE_RECORD);
+    out.extend_from_slice(format!("{serial},{id},{number},{},{width},{height},{},{used},{length}\x1b\\", format_number(*format), u8::from(*transient)).as_bytes());
+    for piece in image.data.chunks(PIECE) {
+        out.extend_from_slice(b"\x1b_");
+        out.extend_from_slice(DATA_RECORD);
+        crate::write_base64(out, piece);
+        out.extend_from_slice(b"\x1b\\");
     }
 }
 

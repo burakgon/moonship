@@ -455,3 +455,227 @@ fn a_delete_by_number_takes_the_newest_image_with_it() {
     s.feed(g("a=d,d=N,I=4", "").as_bytes());
     assert_eq!(s.images().iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2]);
 }
+
+/// Everything a screen holds of images, to compare screens by: each image
+/// with its serial; each place shown, in the order they are drawn, with
+/// its image's serial; and whether an image is coming in chunks.
+type Pictures = (Vec<(u64, u32, u32, ImageFormat, u32, u32, Vec<u8>)>, Vec<(u64, u32, i64, usize, u32, u32, [u32; 4], (u32, u32), i32)>, bool);
+
+fn pictures(s: &Screen) -> Pictures {
+    let images = s.images().iter().map(|i| (i.serial, i.id, i.number, i.format, i.width, i.height, i.data.clone())).collect();
+    let places = s.placements().iter().map(|p| (p.image.serial, p.id, p.row, p.col, p.cols, p.rows, p.source, p.offset, p.z)).collect();
+    (images, places, s.image_loading())
+}
+
+/// A screen with images of every kind, put every way: image 1, a cell, put
+/// on the top row under place id 5 and on the last; image 2 sent by
+/// number; image 3 transient, two cells tall; an image with no id, put by
+/// `a=T`. Then two rows scroll away: image 1's first place is wholly above
+/// the top, not yet forgotten, and image 3's partly.
+fn screen_with_everything() -> Screen {
+    let mut s = screen_with_an_image();
+    s.feed(g("a=t,I=7,f=24,s=10,v=20,q=2", &xs(600)).as_bytes());
+    s.feed(g("a=t,i=3,N=1,f=24,s=10,v=40,q=2", &xs(1200)).as_bytes());
+    s.feed(format!("\x1b[1;1H{}\x1b[2;4H{}", g("a=p,i=1,p=5,C=1,q=2", ""), g("a=p,i=3,z=-1,C=1,q=2", "")).as_bytes());
+    s.feed(format!("\x1b[4;6H{}\x1b[5;9H{}", g("a=T,f=24,s=10,v=20,C=1,q=2", &xs(600)), g("a=p,i=1,C=1,q=2", "")).as_bytes());
+    s.feed(b"\x1b[5;1H\n\n");
+    s
+}
+
+/// The two forms of snapshot that carry images: with the history, as a
+/// Core hands its Terminals over, and without, as a window is sent.
+const WITH_IMAGES: [fn(&Screen) -> Vec<u8>; 2] = [Screen::snapshot, Screen::snapshot_without_history];
+
+#[test]
+fn a_snapshot_brings_back_every_image_and_place_with_the_numbers_they_came_by() {
+    for form in WITH_IMAGES {
+        let mut original = screen_with_everything();
+        let mut copy = Screen::new(10, 5);
+        copy.feed(&form(&original));
+        assert!(copy.take_events().is_empty(), "a snapshot is never answered");
+        assert_eq!(pictures(&copy), pictures(&original));
+        let serials_and_ids: Vec<(u64, u32)> = copy.images().iter().map(|i| (i.serial, i.id)).collect();
+        assert_eq!(serials_and_ids, [(1, 1), (2, 2), (3, 3), (6, 0)]);
+        assert_eq!(rows_and_cols(&copy), [(-1, 3), (1, 5), (2, 8)]);
+        // Both go on alike: a number takes the lowest id free.
+        let next = g("a=t,I=8,f=24,s=10,v=20", &xs(600));
+        assert_eq!(answers(&mut copy, &next), "\x1b_Gi=4,I=8;OK\x1b\\");
+        assert_eq!(answers(&mut original, &next), "\x1b_Gi=4,I=8;OK\x1b\\");
+        assert_eq!(pictures(&copy), pictures(&original));
+        // More than a screen keeps: the transient image goes first, then the
+        // one used least long ago, image 2; image 1, put since, stays.
+        let many: String = (0..vt::IMAGES_MAX - 3).map(|i| g(&format!("a=t,i={},f=24,s=1,v=1,q=2", 100 + i), "AAAA")).collect();
+        for screen in [&mut copy, &mut original] {
+            screen.feed(many.as_bytes());
+        }
+        assert_eq!(pictures(&copy), pictures(&original));
+        assert_eq!(copy.images().iter().take(3).map(|i| i.id).collect::<Vec<_>>(), [1, 0, 4]);
+    }
+}
+
+#[test]
+fn a_screen_numbers_its_images_on_through_the_alternate_screen_a_reset_and_its_snapshots() {
+    let serials = |s: &Screen| s.images().iter().map(|i| i.serial).collect::<Vec<_>>();
+    let one = g("a=t,i=1,f=24,s=1,v=1,q=2", "AAAA");
+    let mut s = screen_with_an_image();
+    s.feed(format!("\x1b[?1049h{one}").as_bytes());
+    assert_eq!(serials(&s), [2]);
+    s.feed(format!("\x1b[?1049l{}", g("a=t,i=2,f=24,s=1,v=1,q=2", "AAAA")).as_bytes());
+    assert_eq!(serials(&s), [1, 3]);
+    s.feed(format!("\x1bc{one}").as_bytes());
+    assert_eq!(serials(&s), [4]);
+    // Every form of snapshot carries the count on, the one without images
+    // too: a window that kept a picture by its serial never sees the
+    // serial again for another.
+    for snapshot in [s.snapshot(), s.snapshot_without_history(), s.snapshot_without_images()] {
+        let mut copy = Screen::new(10, 5);
+        copy.feed(&snapshot);
+        copy.feed(g("a=t,i=2,f=24,s=1,v=1,q=2", "AAAA").as_bytes());
+        assert_eq!(serials(&copy).last(), Some(&5));
+    }
+}
+
+#[test]
+fn a_snapshot_brings_back_the_images_of_both_screens() {
+    let alternate = |s: &mut Screen| s.feed(format!("\x1b[?1049h\x1b[3;3H{}", g("a=T,i=1,f=24,s=10,v=20,q=2", &xs(600))).as_bytes());
+    for form in WITH_IMAGES {
+        let mut original = screen_with_everything();
+        alternate(&mut original);
+        let mut copy = Screen::new(10, 5);
+        copy.feed(&form(&original));
+        assert_eq!(pictures(&copy), pictures(&original));
+        assert_eq!(rows_and_cols(&copy), [(2, 2)]);
+        for screen in [&mut copy, &mut original] {
+            screen.feed(b"\x1b[?1049l");
+        }
+        assert_eq!(pictures(&copy), pictures(&original));
+        assert_eq!(rows_and_cols(&copy), [(-1, 3), (1, 5), (2, 8)]);
+    }
+}
+
+#[test]
+fn a_snapshot_taken_while_an_image_comes_in_chunks_goes_on_with_it() {
+    // Every key that governs the image and where it is put, its pixels
+    // compressed and cut in two.
+    let packed = zlib(&[7; 10 * 40 * 3]);
+    let (head, tail) = packed.split_at(packed.len() / 2);
+    let first = g("a=T,i=9,p=3,f=24,s=10,v=40,o=z,N=1,x=2,y=4,w=6,h=30,X=3,Y=5,c=2,r=3,z=-2,S=1200,q=1,m=1", &base64(head));
+    for form in WITH_IMAGES {
+        let mut original = screen_with_an_image();
+        original.feed(format!("\x1b[2;3H{first}").as_bytes());
+        // An animation frame refused while it comes: its chunks are let go.
+        original.feed(g("a=f,i=1,m=1", "").as_bytes());
+        original.take_events();
+        let mut copy = Screen::new(10, 5);
+        copy.feed(&form(&original));
+        assert!(copy.take_events().is_empty(), "a snapshot is never answered");
+        assert_eq!(pictures(&copy), pictures(&original));
+        for bytes in [g("m=1", "AAAA"), g("m=0", "AAAA"), g("m=0,q=0", &base64(tail)), g("a=t,i=2,f=24,s=1,v=1", "AAAA")] {
+            assert_eq!(answers(&mut copy, &bytes), answers(&mut original, &bytes), "{bytes:?}");
+            assert_eq!((pictures(&copy), copy.cursor()), (pictures(&original), original.cursor()), "{bytes:?}");
+        }
+        assert_eq!(places(&copy), [(9, 3, 1, 2, 2, 3, [2, 4, 6, 30], (3, 5), -2)]);
+        assert_eq!(copy.cursor(), vt::Cursor { row: 3, col: 4 });
+        // It is transient: more than a screen keeps, and it goes before
+        // image 1, used long before it.
+        let many: String = (0..vt::IMAGES_MAX - 2).map(|i| g(&format!("a=t,i={},f=24,s=1,v=1,q=2", 100 + i), "AAAA")).collect();
+        for screen in [&mut copy, &mut original] {
+            screen.feed(many.as_bytes());
+        }
+        assert_eq!(pictures(&copy), pictures(&original));
+        assert_eq!(copy.images().iter().take(2).map(|i| i.id).collect::<Vec<_>>(), [1, 2]);
+    }
+}
+
+#[test]
+fn a_snapshot_without_images_keeps_none_and_lets_the_rest_of_an_image_coming_in_chunks_go() {
+    let mut s = screen_with_everything();
+    s.feed(b"\x1b[2;2Hab");
+    s.feed(g("a=T,i=9,f=24,s=10,v=20,m=1", &xs(300)).as_bytes());
+    let mut copy = Screen::new(10, 5);
+    copy.feed(&s.snapshot_without_images());
+    assert!(copy.take_events().is_empty(), "a snapshot is never answered");
+    assert_eq!(pictures(&copy), (vec![], vec![], false));
+    assert_eq!((copy.rows(), copy.history(), copy.cursor()), (s.rows(), s.history(), s.cursor()));
+    // The rest of the image is let go, unanswered; what comes after is
+    // read as ever.
+    assert_eq!(answers(&mut copy, &g("m=1", &xs(150))), "");
+    assert!(!copy.image_loading(), "a chunk let go is not taken for a new image");
+    assert_eq!(answers(&mut copy, &g("m=0", &xs(150))), "");
+    assert_eq!(pictures(&copy), (vec![], vec![], false));
+    assert_eq!(answers(&mut copy, &g("a=t,i=1,f=24,s=1,v=1", "AAAA")), "\x1b_Gi=1;OK\x1b\\");
+}
+
+#[test]
+fn records_a_program_writes_itself_change_no_more_than_its_commands_could() {
+    let mut s = screen_with_an_image();
+    let unchanged = pictures(&s);
+    let record = |text: &str| format!("\x1b_moonship:{text}\x1b\\");
+    let image = |fields: &str, data: &[u8]| format!("{}{}", record(&format!("image={fields}")), record(&format!("data;{}", base64(data))));
+    // The header of a PNG of one pixel.
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01";
+    let records = [
+        // A serial taken, or none; data a byte short of the size and a byte
+        // long; a format not read; an image too wide; a PNG not of the size
+        // it says; a number past what a count reaches.
+        image("1,5,0,24,1,1,0,1,3", &[0; 3]),
+        image("0,5,0,24,1,1,0,1,3", &[0; 3]),
+        image("7,5,0,24,1,1,0,1,2", &[0; 2]),
+        image("7,5,0,24,1,1,0,1,4", &[0; 4]),
+        image("7,5,0,99,1,1,0,1,24", png),
+        image("7,5,0,24,10001,1,0,1,30003", &[0; 30003]),
+        image("7,5,0,100,2,2,0,1,24", png),
+        image("4611686018427387904,5,0,24,1,1,0,1,3", &[0; 3]),
+        // A place of more than its image has, of no image, of no cells.
+        record("place=1,0,0,0,1,1,0,0,11,20,0,0,0,5"),
+        record("place=8,0,0,0,1,1,0,0,1,1,0,0,0,5"),
+        record("place=1,0,0,0,0,1,0,0,1,1,0,0,0,5"),
+    ];
+    for record in records {
+        s.feed(record.as_bytes());
+        assert_eq!(pictures(&s), unchanged, "{record:?}");
+    }
+    // Data past the size it was said to take is let go, and what came of
+    // it before: the screen holds nothing more.
+    let before = s.snapshot();
+    s.feed(format!("{}{}", image("7,5,0,24,2,1,0,1,6", &[0; 3]), record(&format!("data;{}", base64(&[0; 6000])))).as_bytes());
+    assert_eq!(s.snapshot(), before);
+    // One as a snapshot writes it is kept, and the count goes on past it:
+    // past its serial, the stamp of its use, and its place's serial.
+    s.feed(image("50,5,0,24,1,1,0,60,3", &[0; 3]).as_bytes());
+    s.feed(record("place=50,2,-1,3,1,4,0,0,1,1,0,0,7,55").as_bytes());
+    s.feed(g("a=t,i=6,f=24,s=1,v=1,q=2", "AAAA").as_bytes());
+    assert_eq!(s.images().iter().map(|i| (i.serial, i.id)).collect::<Vec<_>>(), [(1, 1), (50, 5), (61, 6)]);
+    assert_eq!(places(&s), [(5, 2, -1, 3, 1, 4, [0, 0, 1, 1], (0, 0), 7)]);
+    s.feed(format!("{}{}", image("80,8,0,24,1,1,0,1,3", &[0; 3]), g("a=t,i=9,f=24,s=1,v=1,q=2", "AAAA")).as_bytes());
+    s.feed(format!("{}{}", record("place=80,0,0,0,1,1,0,0,1,1,0,0,0,90"), g("a=t,i=10,f=24,s=1,v=1,q=2", "AAAA")).as_bytes());
+    assert_eq!(s.images().iter().map(|i| i.serial).collect::<Vec<_>>(), [1, 50, 61, 80, 81, 91]);
+    // An id taken is taken over, as an image sent under it would.
+    s.feed(image("95,1,0,24,1,1,0,95,3", &[0; 3]).as_bytes());
+    assert_eq!(s.images().iter().map(|i| (i.serial, i.id)).collect::<Vec<_>>(), [(50, 5), (61, 6), (80, 8), (81, 9), (91, 10), (95, 1)]);
+    // One still coming is carried by a snapshot as it is.
+    s.feed(image("120,7,0,24,2,1,0,120,6", &[0; 3]).as_bytes());
+    let mut copy = Screen::new(10, 5);
+    copy.feed(&s.snapshot());
+    for screen in [&mut s, &mut copy] {
+        screen.feed(record("data;AAAA").as_bytes());
+    }
+    assert_eq!(pictures(&copy), pictures(&s));
+    assert_eq!(s.images().last().map(|i| (i.serial, i.id)), Some((120, 7)));
+}
+
+#[test]
+fn a_screen_rebuilt_from_a_snapshot_writes_the_same_snapshot() {
+    // Images of every kind on both screens, and on the alternate one an
+    // image coming in chunks, more of it so far than one chunk of a
+    // snapshot carries, its last chunk quiet.
+    let mut original = screen_with_everything();
+    original.feed(format!("\x1b[?1049h\x1b[2;2H{}", g("a=T,i=1,f=24,s=10,v=20,q=2", &xs(600))).as_bytes());
+    original.feed(g("a=t,i=4,f=32,s=1000,v=1000,q=1,m=1", &xs(600_000)).as_bytes());
+    original.feed(g("m=1,q=2", &xs(300_000)).as_bytes());
+    for form in WITH_IMAGES {
+        let mut copy = Screen::new(10, 5);
+        copy.feed(&form(&original));
+        assert!(form(&copy) == form(&original), "the snapshots differ");
+    }
+}

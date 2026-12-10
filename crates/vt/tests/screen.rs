@@ -108,7 +108,16 @@ fn observe(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     // And which rows go on in the next, as autowrap took their text there.
     let wrapped: Vec<_> = (0..rows as usize).map(|r| s.line(r).last().is_some_and(vt::Cell::wrapped)).collect();
     let history_wrapped: Vec<_> = (0..s.history_len()).map(|i| s.history_wrapped(i)).collect();
-    (cols, lines, history, wrapped, history_wrapped, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec(), s.cell_pixels())
+    (cols, lines, history, wrapped, history_wrapped, s.cursor(), s.modes(), s.title().to_owned(), s.records().to_vec(), s.cell_pixels(), pictures(s))
+}
+
+/// Everything a screen holds of images: each image with its serial; each
+/// place shown, in the order they are drawn, with its image's serial; and
+/// whether an image is coming in chunks.
+fn pictures(s: &Screen) -> impl PartialEq + std::fmt::Debug {
+    let images: Vec<_> = s.images().iter().map(|i| (i.serial, i.id, i.number, i.format, i.width, i.height, i.data.clone())).collect();
+    let places: Vec<_> = s.placements().iter().map(|p| (p.image.serial, p.id, p.row, p.col, p.cols, p.rows, p.source, p.offset, p.z)).collect();
+    (images, places, s.image_loading())
 }
 
 /// Bytes that exercise the engine; each is cut at every point in turn.
@@ -177,6 +186,10 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (5, 2, b"m\x1b[?1049halt\r\nab\x1b[1;1Hz"),
     // A scroll region, scrolled both ways.
     (6, 5, b"0\r\n1\r\n2\r\n3\r\n4\x1b[2;4r\x1b[4;1H\nx\nyz\x1bM\x1bMw\x1b[Lv"),
+    // Images: one sent and put at once, answered; one by number in chunks,
+    // put stretched below; the screen scrolled; the first deleted, and a
+    // third coming in chunks at the end.
+    (6, 4, b"\x1b_Ga=T,i=1,f=24,s=1,v=1,c=2,r=1;AAAA\x1b\\x\x1b_Ga=t,I=3,f=24,s=2,v=1,q=2,m=1;AAAA\x1b\\\x1b_Gm=0;AAAA\x1b\\\x1b_Ga=p,I=3,c=1,r=2,z=-1\x1b\\\r\n\r\n\r\ny\x1b_Ga=d,d=i,i=1\x1b\\\x1b_Ga=T,i=2,f=32,s=1,v=1,m=1;AA\x1b\\"),
     (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
 ];
 
@@ -684,6 +697,21 @@ fn the_alternate_screen_is_a_blank_screen_without_history_that_leaves_the_main_o
     assert_eq!((s.rows(), s.history()), (vec!["2".to_owned(), "3".to_owned()], vec!["1".to_owned()]));
 }
 
+#[test]
+fn a_snapshot_on_the_alternate_screen_keeps_the_wide_character_the_main_screens_saved_cursor_waits_after() {
+    // The cursor saved waiting to wrap past a wide character at the edge:
+    // re-arming the wait prints that character again, on the main screen,
+    // and not what the alternate screen shows there.
+    let mut original = screen(4, 2, "ab\u{65e5}\x1b[?1049hzzzz".as_bytes());
+    let mut rebuilt = Screen::new(4, 2);
+    rebuilt.feed(&original.snapshot());
+    for s in [&mut original, &mut rebuilt] {
+        s.feed(b"\x1b[?1049lx");
+    }
+    assert_eq!(rebuilt.rows(), ["ab\u{65e5}", "x"]);
+    assert_eq!(rebuilt.rows(), original.rows());
+}
+
 /// What a terminal shows and how it takes input: what painting must carry.
 fn visible(s: &Screen) -> impl PartialEq + std::fmt::Debug {
     let (cols, rows) = s.size();
@@ -824,7 +852,7 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
     }
     const NUMBERS: [u16; 29] =
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 14, 16, 18, 25, 38, 48, 58, 47, 1000, 1002, 1003, 1004, 1006, 1047, 1049, 2004, 2026, 65535];
-    match random.below(10) {
+    match random.below(11) {
         0 | 1 => {
             for _ in 0..1 + random.below(6) {
                 let text = [
@@ -884,6 +912,7 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
             }
             out.extend_from_slice(pick(random, &[&b"\x1b\\"[..], b"\x18", b""]));
         }
+        9 => picture(random, out),
         _ => {
             for _ in 0..1 + random.below(4) {
                 out.push(*pick(random, ALPHABET));
@@ -892,25 +921,92 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
     }
 }
 
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..chunk.len() + 1 {
+            out.push(char::from(ALPHABET[(n >> (18 - 6 * i) & 63) as usize]));
+        }
+    }
+    out
+}
+
+/// Writes a command of the kitty graphics protocol as programs write them,
+/// or a record of the kind a snapshot writes: small images, named by id,
+/// by number or not at all, sent whole or in chunks, a byte short at
+/// times; put, stretched or cut, the cursor moving or not; deleted.
+fn picture(random: &mut Random, out: &mut Vec<u8>) {
+    fn pick<'a, T>(random: &mut Random, items: &'a [T]) -> &'a T {
+        &items[random.below(items.len())]
+    }
+    let name = *pick(random, &["i=1", "i=2", "I=5", "I=6", "", "i=1,p=3", "I=5,p=4", "i=2,p=3"]);
+    let quiet = *pick(random, &["", ",q=1", ",q=2"]);
+    let command = match random.below(7) {
+        0 | 1 => {
+            let action = *pick(random, &["a=t", "a=T", "a=q", "a=T,C=1", "a=T,c=2,r=1"]);
+            let (width, height) = (1 + random.below(2), 1 + random.below(2));
+            let more = *pick(random, &["", "", ",m=1"]);
+            let (format, data) = match random.below(3) {
+                0 => ("f=24", vec![b'x'; width * height * 3 - random.below(2)]),
+                1 => ("f=32", vec![b'y'; width * height * 4]),
+                _ => {
+                    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+                    png.extend_from_slice(&(width as u32).to_be_bytes());
+                    png.extend_from_slice(&(height as u32).to_be_bytes());
+                    ("f=100", png)
+                }
+            };
+            format!("{action},{format},s={width},v={height},{name}{quiet}{more};{}", base64(&data))
+        }
+        2 => format!("m={}{quiet};{}", random.below(2), base64(&vec![b'z'; random.below(9)])),
+        3 => {
+            let keys = ["c=1", "r=2", "c=2,r=2", "x=1", "y=1,h=1", "w=1", "X=3,Y=2", "z=-1", "z=2", "C=1", "p=7"];
+            let chosen: Vec<&str> = (0..random.below(4)).map(|_| *pick(random, &keys)).collect();
+            format!("a=p,{name}{quiet},{}", chosen.join(","))
+        }
+        4 => {
+            let what = *pick(random, &["d=a", "d=A", "d=i", "d=I", "d=n", "d=c", "d=C", "d=p,x=1,y=1", "d=x,x=2", "d=y,y=1", "d=z,z=-1", "d=r,x=1,y=2", "d=R,y=9", "d=F"]);
+            format!("a=d,{what},{name}")
+        }
+        5 => format!("a=f,{name},m={}", random.below(2)),
+        _ => {
+            let record = match random.below(4) {
+                0 => format!("image={},{},0,24,1,1,{},{},3", 1 + random.below(12), random.below(3), random.below(2), random.below(20)),
+                1 => format!("data;{}", base64(&vec![b'w'; 1 + random.below(3)])),
+                2 => format!("place={},{},{},{},1,1,0,0,1,1,0,0,{},{}", 1 + random.below(12), random.below(3), random.below(5) as i64 - 2, random.below(6), random.below(3) as i64 - 1, random.below(20)),
+                _ => format!("clock={}", random.below(30)),
+            };
+            out.extend_from_slice(format!("\x1b_moonship:{record}\x1b\\").as_bytes());
+            return;
+        }
+    };
+    out.extend_from_slice(format!("\x1b_G{command}\x1b\\").as_bytes());
+}
+
 /// A resize before byte `.0` of an input, to `.1` columns and `.2` rows.
 type Resize = Option<(usize, u16, u16)>;
 
 /// Whether a snapshot taken after `split` bytes of `bytes` continues
 /// exactly like the original, with the screen resized on the way; if not,
 /// the first difference.
-/// What a snapshot holds: everything, as a Checkpoint needs, or all but
-/// the history, as a viewer is sent. A viewer is sent a new snapshot when
-/// the screen is resized.
+/// What a snapshot holds: everything, as a Core hands over; all but the
+/// history, as a viewer is sent, anew when the screen is resized; or all
+/// but the images, as a Keeper is sent, which continues exactly only from
+/// a screen holding none.
 #[derive(Clone, Copy, PartialEq)]
 enum Kept {
     Everything,
     AllButHistory,
+    AllButImages,
 }
 
 fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usize, resize: Resize) -> Result<(), String> {
     let take = |s: &Screen| match kept {
         Kept::Everything => s.snapshot(),
         Kept::AllButHistory => s.snapshot_without_history(),
+        Kept::AllButImages => s.snapshot_without_images(),
     };
     let mut original = Screen::new(cols, rows);
     // A size of cells, as a window tells it, or none, as before any does.
@@ -929,6 +1025,18 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
     let events = rebuilt.take_events();
     if !events.is_empty() {
         return Err(format!("the snapshot raised {events:?}"));
+    }
+    // Without its images, a screen that held some has lost what placing
+    // them does to the cursor and the rows: its text is the same, and it
+    // holds none.
+    if kept == Kept::AllButImages && original.snapshot() != original.snapshot_without_images() {
+        let text = |s: &Screen| format!("{:?}", (s.rows(), s.history(), s.cursor(), s.modes(), s.title(), s.records()));
+        let none = format!("{:?}", pictures(&Screen::new(1, 1)));
+        return match (text(&rebuilt) == text(&original), format!("{:?}", pictures(&rebuilt)) == none) {
+            (true, true) => Ok(()),
+            (false, _) => Err(format!("text: {}, rebuilt {}", text(&original), text(&rebuilt))),
+            (_, false) => Err(format!("images kept: {:?}", pictures(&rebuilt))),
+        };
     }
     let (mut original_events, mut rebuilt_events) = (Vec::new(), Vec::new());
     let mut from = split;
@@ -963,11 +1071,12 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
         }
     }
     let history = |s: &Screen| match kept {
-        Kept::Everything => (0..s.history_len()).map(|i| s.history_line(i)).collect::<Vec<_>>(),
+        Kept::Everything | Kept::AllButImages => (0..s.history_len()).map(|i| s.history_line(i)).collect::<Vec<_>>(),
         Kept::AllButHistory => Vec::new(),
     };
     let checks = [
         ("history", format!("{:?}", history(&original)), format!("{:?}", history(&rebuilt))),
+        ("images", format!("{:?}", pictures(&original)), format!("{:?}", pictures(&rebuilt))),
         ("cursor", format!("{:?}", original.cursor()), format!("{:?}", rebuilt.cursor())),
         ("modes", format!("{:?}", original.modes()), format!("{:?}", rebuilt.modes())),
         ("title", format!("{:?}", original.title()), format!("{:?}", rebuilt.title())),
@@ -1036,22 +1145,39 @@ fn shrink(kept: Kept, cols: u16, rows: u16, mut bytes: Vec<u8>, mut split: usize
 
 #[test]
 fn a_snapshot_of_any_input_continues_exactly_like_the_original() {
-    snapshots_continue_exactly(Kept::Everything, 7501);
+    snapshots_continue_exactly(Kept::Everything, 7501, 0);
 }
 
 #[test]
 fn a_snapshot_without_history_continues_exactly_like_the_original_but_for_the_history() {
-    snapshots_continue_exactly(Kept::AllButHistory, 7577);
+    snapshots_continue_exactly(Kept::AllButHistory, 7577, 0);
 }
 
-fn snapshots_continue_exactly(kept: Kept, seed: u64) {
+#[test]
+fn a_snapshot_without_images_continues_exactly_like_the_original_from_a_screen_holding_none() {
+    snapshots_continue_exactly(Kept::AllButImages, 7613, 0);
+}
+
+#[test]
+fn a_snapshot_of_a_screen_full_of_images_continues_exactly_like_the_original() {
+    for (kept, seed) in [(Kept::Everything, 7621), (Kept::AllButHistory, 7639), (Kept::AllButImages, 7643)] {
+        snapshots_continue_exactly(kept, seed, 50);
+    }
+}
+
+/// Searches inputs for a snapshot that does not continue exactly: random
+/// pieces of output, `pictures` in a hundred of them commands about images.
+fn snapshots_continue_exactly(kept: Kept, seed: u64, pictures: usize) {
     let (seed, cases) = search(seed, 20_000);
     let mut random = Random(seed);
     for case in 0..cases {
         let (cols, rows) = (1 + random.below(12) as u16, 1 + random.below(6) as u16);
         let mut bytes = Vec::new();
         for _ in 0..1 + random.below(24) {
-            token(&mut random, &mut bytes);
+            match random.below(100) < pictures {
+                true => picture(&mut random, &mut bytes),
+                false => token(&mut random, &mut bytes),
+            }
         }
         let split = random.below(bytes.len() + 1);
         let resize = (random.below(2) == 0)

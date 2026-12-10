@@ -4660,6 +4660,67 @@ fn wait_for_line(ms: &Moonship, id: &str, line: &str, seconds: u64) {
     }
 }
 
+/// An image sent as kitty's `icat` sends one, in chunks of 4096 bytes of
+/// base64: `rows` rows tall, as many columns as `cols`, put where the
+/// cursor is, unanswered; zeros, `bytes` of them in base64 all told.
+fn image_in_chunks(cols: usize, rows: usize, bytes: usize) -> Vec<u8> {
+    // Each chunk is a row of pixels: 4096 bytes of base64 carry 3072 bytes,
+    // three to a pixel.
+    let chunks = bytes / 4096;
+    let mut out = Vec::new();
+    for chunk in 0..chunks {
+        let keys = match chunk {
+            0 => format!("a=T,f=24,s=1024,v={chunks},c={cols},r={rows},q=2,m=1"),
+            last if last == chunks - 1 => "m=0".to_owned(),
+            _ => "m=1".to_owned(),
+        };
+        out.extend_from_slice(format!("\x1b_G{keys};").as_bytes());
+        out.extend_from_slice(&[b'A'; 4096]);
+        out.extend_from_slice(b"\x1b\\");
+    }
+    out
+}
+
+#[test]
+fn text_after_an_image_stays_where_it_was_through_a_core_crash() {
+    let ms = Moonship::new();
+    // More than the output a Core checkpoints after: a checkpoint, which
+    // holds no image, would come while the image comes; and after it, so
+    // much output that none comes again before the crash, nor goes quiet.
+    let image = ms.dir.join("image");
+    std::fs::write(&image, image_in_chunks(4, 5, 1_536_000)).unwrap();
+    let script = r#"read go; cat "$1"; echo after; while :; do printf '\r%70s\r' ''; sleep 0.005; done"#;
+    let id = ms.open(&["sh", "-c", script, "sh", image.to_str().unwrap()]);
+    ms.ok(&["write", &id, "go\r"]);
+    wait_for_line(&ms, &id, "after", 60);
+    let before = ms.ok(&["read", &id]);
+    // The image put the text after it four rows down and four columns in.
+    assert_eq!(before.lines().take(6).collect::<Vec<_>>(), ["go", "", "", "", "", "    after"]);
+    ms.crash_core();
+    assert_eq!(ms.ok(&["read", &id]), before, "the text after the image comes back where it was");
+}
+
+#[test]
+fn an_image_sent_before_the_last_checkpoint_is_gone_after_a_crash_and_a_program_putting_it_is_told() {
+    let ms = Moonship::new();
+    // Sends image 1 unanswered; once told, puts it and shows the first
+    // eleven bytes of the answer, which an OK fills, its escapes left out.
+    let script = "read go; printf '\\033_Ga=t,i=1,f=24,s=1,v=1,q=2;AAAA\\033\\\\'; echo sent; read put; \
+                  stty raw -echo; printf '\\033_Ga=p,i=1,c=1,r=1,C=1\\033\\\\'; r=$(dd bs=1 count=11 2>/dev/null); stty sane; \
+                  printf '%s\\n' \"$r\" | tr -d '\\033'; exec sleep 60";
+    let id = ms.open(&["sh", "-c", script]);
+    ms.ok(&["write", &id, "go\r"]);
+    wait_for_line(&ms, &id, "sent", 30);
+    // A resize checkpoints the screen: a checkpoint holds no image, so as
+    // to stay small, and the Core rebuilt from it has none.
+    ms.ok(&["resize", &id, "81", "24"]);
+    ms.crash_core();
+    ms.ok(&["write", &id, "put\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("_Gi=1;")));
+    let screen = ms.ok(&["read", &id]);
+    assert!(screen.lines().any(|row| row == "_Gi=1;ENOE"), "the answer was not that the image is gone:\n{screen}");
+}
+
 #[test]
 fn a_core_crash_brings_back_a_screen_and_output_too_big_for_one_message() {
     let ms = Moonship::new();
