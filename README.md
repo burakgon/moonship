@@ -2,7 +2,7 @@
 
 > Apollo landed on the Moon with 4 kilobytes of memory.
 
-Moonship is a home for coding agents and the terminals they run in. It is in its design phase: there is nothing to install yet, and every decision so far is written down in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr).
+Moonship is a home for coding agents and the terminals they run in. It is in development and not yet released: there is nothing to install yet. Every decision so far is written down in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr), and what is built and measured in [docs/roadmap.md](docs/roadmap.md).
 
 ## What it will be
 
@@ -14,11 +14,11 @@ Moonship is a home for coding agents and the terminals they run in. It is in its
 
 ## Promises we will measure
 
-Before claiming anything we will publish a benchmark suite that anyone can run with one command: input latency, memory with 1 and 20 terminals, bundle size, throughput, idle CPU, frame pacing and update time, against Ghostty and other agent multiplexers.
+Before claiming anything we will publish a benchmark suite that anyone can run with one command: input latency, memory with 1 and 20 terminals, bundle size, throughput, idle CPU, frame pacing and update time, against Ghostty and other agent multiplexers. Moonship's own side of it runs today: `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
 
 ## Status
 
-Design phase. The first target is macOS 26 or later on Apple Silicon; Linux comes next, then Windows.
+In development. The first target is macOS 26 or later on Apple Silicon; Linux comes next, then Windows.
 
 ## License
 
