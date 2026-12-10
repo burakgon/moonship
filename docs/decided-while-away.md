@@ -1161,9 +1161,11 @@ at `50930a4`; the protocol is
   drops an image coming in chunks.
 - **A query (`a=q`) is not answered yet**: a program told OK sends its
   images, and the window shows none of them yet.
-- **Not yet, and to be refused rather than misplaced**: Unicode
-  placeholders with their virtual places (`U=1`), and places relative to
-  another (`P`). yazi sends neither to a terminal it does not know.
+- **Places shown elsewhere than at the cursor are refused, EINVAL,
+  rather than drawn where they do not belong**: Unicode placeholders with
+  their virtual places (`U=1`), and places relative to another (`P`).
+  Sent and put at once, the image is kept. yazi sends neither to a
+  terminal it does not know; `icat` asks for placeholders inside tmux.
 - **A snapshot carries a screen's images, but not to the Keeper.** A Core
   handing over, and a window attaching, get every image and place with
   the numbers they came by, and an image coming in chunks, in records

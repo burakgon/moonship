@@ -70,7 +70,7 @@ pub(crate) struct Command {
     /// `C=1`: the cursor stays.
     pub stay: bool,
     /// `U=1`, `P`, `Q`: placed by Unicode placeholders, or relative to
-    /// another: not done here.
+    /// another: refused here.
     pub virtual_place: bool,
     pub parent: u32,
     pub z: i32,
@@ -552,6 +552,14 @@ impl Images {
     /// again under its id, a place moves.
     pub fn place(&mut self, serial: u64, command: &Command, (row, col): (usize, usize), cell: Option<(u16, u16)>) -> Result<(u32, u32), Error> {
         let Some(image) = self.images.get_mut(&serial) else { return Err(("ENOENT", "no such image".into())) };
+        // Places shown elsewhere than at the cursor are not made here:
+        // refused, rather than drawn where they do not belong.
+        if command.virtual_place {
+            return Err(("EINVAL", "Unicode placeholders are not supported".into()));
+        }
+        if command.parent != 0 {
+            return Err(("EINVAL", "relative placements are not supported".into()));
+        }
         let Some([x, y, width, height]) = shown(image, command.source) else { return Err(("EINVAL", "nothing of the image is shown".into())) };
         // The cells it covers: as many as its pixels take, or as many as
         // asked, with the other as the image's proportions make it; both,

@@ -679,3 +679,16 @@ fn a_screen_rebuilt_from_a_snapshot_writes_the_same_snapshot() {
         assert!(form(&copy) == form(&original), "the snapshots differ");
     }
 }
+
+#[test]
+fn places_this_screen_cannot_show_where_they_belong_are_refused_rather_than_put_at_the_cursor() {
+    let mut s = screen_with_an_image();
+    // A virtual place, shown where a program prints placeholders, and one
+    // relative to another place: refused, and the cursor stays.
+    assert_eq!(answers(&mut s, &g("a=p,i=1,U=1,c=2,r=1", "")), "\x1b_Gi=1;EINVAL:Unicode placeholders are not supported\x1b\\");
+    assert_eq!(answers(&mut s, &g("a=p,i=1,P=1,Q=2,H=1,V=1", "")), "\x1b_Gi=1;EINVAL:relative placements are not supported\x1b\\");
+    assert_eq!((places(&s), s.cursor()), (vec![], vt::Cursor { row: 0, col: 0 }));
+    // Sent and put at once: the image is kept, its place refused.
+    assert_eq!(answers(&mut s, &g("a=T,i=2,f=24,s=1,v=1,U=1,c=1,r=1", "AAAA")), "\x1b_Gi=2;EINVAL:Unicode placeholders are not supported\x1b\\");
+    assert_eq!((s.images().len(), places(&s)), (2, vec![]));
+}
