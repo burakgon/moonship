@@ -7975,6 +7975,62 @@ fn the_find_bar_shows_which_match_of_how_many_numbered_from_the_newest() {
     assert_eq!(u32::from_le_bytes(reply_buf[1..5].try_into().unwrap()), 1);
     assert_eq!(u64::from_le_bytes(reply_buf[5..13].try_into().unwrap()), m1.0);
     assert_eq!(u32::from_le_bytes(reply_buf[13..17].try_into().unwrap()), m1.1 as u32);
+
+    // Asked on one connection without waiting, a request after a counted
+    // find is answered after it, as asked: a Find that counts, then Text.
+    body.extend_from_slice(&1u32.to_le_bytes());
+    let mut frames = (body.len() as u32).to_le_bytes().to_vec();
+    frames.extend_from_slice(&body);
+    frames.extend_from_slice(&5u32.to_le_bytes());
+    frames.push(28);
+    frames.extend_from_slice(&tid.to_le_bytes());
+    sock.write_all(&frames).unwrap();
+    let tags: Vec<u8> = (0..2)
+        .map(|_| {
+            sock.read_exact(&mut len_buf).unwrap();
+            let mut reply = vec![0u8; u32::from_le_bytes(len_buf) as usize];
+            sock.read_exact(&mut reply).unwrap();
+            reply[0]
+        })
+        .collect();
+    assert_eq!(tags, [17, 18], "the find's Found, then the Text");
+}
+
+#[test]
+fn the_find_bar_counts_a_full_history_while_its_terminal_floods_it_and_once_it_is_quiet() {
+    let ms = Moonship::new();
+    // A program that floods its terminal, its history full a moment after
+    // it starts, until a line is typed; then it says it stopped. Its lines
+    // are long and colored, each word a match: counting them all takes the
+    // Core more than one of its turns.
+    let line = "i=0; while [ $i -lt 30 ]; do printf '\\033[1;3%dmword\\033[0m and ' $((i % 7)); i=$((i+1)); done";
+    let id = ms.open(&["sh", "-c", &format!("yes \"$({line})\" & read x; kill $!; wait; echo; echo stopped; exec cat")]);
+    let mut app = AppWindow::open(&ms, &id);
+    // Its history full: the oldest row it keeps is no longer the first.
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("word and")));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while ms.ok(&["find", &id, "word", "--after", "0:0"]).starts_with("0 ") {
+        assert!(Instant::now() < deadline, "its history never filled");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let count = |app: &mut AppWindow| {
+        assert_eq!(app.ask("find"), "ok");
+        find_bar_until(app, "text ");
+        assert_eq!(app.ask("commit word"), "ok");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !find_bar_says(app).is_some_and(|says| says.contains(" of ") && says.ends_with(" text word")) {
+            assert!(Instant::now() < deadline, "never counted: {:?}", find_bar_says(app));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Counted, though the history moves under the count.
+    count(&mut app);
+    // Put away, the bar leaves the keys to the program, and they reach it.
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    key(&mut app, "down", 0x24, 0, RETURN);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"stopped"));
+    // Counted with no output to turn the Core round between its slices.
+    count(&mut app);
 }
 
 /// Measures counted Find requests through a live Core on a full 8 MiB history,

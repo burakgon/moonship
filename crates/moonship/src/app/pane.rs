@@ -51,9 +51,10 @@ pub struct Live {
     /// What the Core answered a find, by the number it was asked by: where
     /// the text is, if anywhere further, and which match of how many.
     found: Option<FoundReply>,
-    /// How many times the Core has sent the screen anew, as after a resize:
-    /// the rows are numbered anew.
-    sent: u64,
+    /// How many times the Core has sent the screen anew at another size, as
+    /// after a resize: its rows may be numbered anew. Sent anew at the same
+    /// size, as when this fell behind, they keep their numbers.
+    resized: u64,
     /// How many times the screen has changed: a change drawn is still one
     /// the history shown may not show yet.
     version: u64,
@@ -109,8 +110,8 @@ pub struct Finding {
     /// The number the find asked last was asked by, and what it asked.
     asked: u64,
     look: Option<Look>,
-    /// The screen sent anew as often as when it was found.
-    sent: u64,
+    /// The screen sent at another size as often as when it was found.
+    resized: u64,
 }
 
 /// A find asked of the Core: from where, which way, and whether to go
@@ -294,7 +295,7 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, sent: 0, version: 0 };
+    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, resized: 0, version: 0 };
     Ok((stream, Arc::new(Mutex::new(live))))
 }
 
@@ -349,7 +350,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     let mut live = lock(live);
     // Whole and changed, the screen has a frame on its way.
     let was_ready = live.changed && live.owed == 0;
-    let sent = live.sent;
+    let mut anew = false;
     loop {
         let frame = match inbox.peek_frame(wire::MAX_FRAME) {
             Ok(Some(frame)) => frame,
@@ -375,8 +376,9 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                 // The Core starts over: after a resize, or when this fell
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
+                    live.resized += u64::from(live.screen.size() != (cols, rows));
                     (live.screen, live.owed, live.first) = (screen(cols, rows), len, 0);
-                    live.sent += 1;
+                    anew = true;
                 }
                 Some(Reply::Numbered { first }) => live.first = first,
                 Some(Reply::Done | Reply::Failed { .. }) => live.done = true,
@@ -391,7 +393,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     // comes while a frame waits for the display is drawn with that frame.
     // Woken too when the Terminal ends, or the Core sends the screen anew.
     let done = live.done;
-    let wake_now = (!was_ready && live.owed == 0) || done || live.sent != sent;
+    let wake_now = (!was_ready && live.owed == 0) || done || anew;
     drop(live);
     if wake_now {
         wake();
@@ -444,13 +446,13 @@ impl Pane {
     /// Takes in what its threads brought, showing history that came; then
     /// whether it must be drawn again, and whether the Terminal is gone.
     pub fn woken(&mut self, view: View) -> (bool, bool) {
-        let (changed, done, viewport, top, size, connections, found, sent, version) = {
+        let (changed, done, viewport, top, size, connections, found, resized, version) = {
             let mut live = lock(&self.live);
             let changed = live.changed && live.owed == 0;
             let version = if live.owed == 0 { live.version } else { self.seen };
-            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.sent, version)
+            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.resized, version)
         };
-        let found = self.take_found(view, found, sent);
+        let found = self.take_found(view, found, resized);
         // A Core started anew knows the size of no cells, and no colors.
         if self.told.is_some_and(|(told, ..)| told != connections)
             && let Some(colors) = self.colors
@@ -501,7 +503,7 @@ impl Pane {
     /// Opens its find bar, if it is not open.
     pub fn open_finding(&mut self, view: View) {
         if self.finding.is_none() {
-            self.finding = Some(Finding { sent: lock(&self.live).sent, ..Finding::default() });
+            self.finding = Some(Finding { resized: lock(&self.live).resized, ..Finding::default() });
             view.request_frame();
         }
     }
@@ -561,17 +563,19 @@ impl Pane {
 
     /// Takes in what the Core answered the find asked last, if it did: shows
     /// the place found, or asks again round from the far end; whether the
-    /// bar changed. A screen sent anew numbers its rows anew: a place found
-    /// before is forgotten.
-    fn take_found(&mut self, view: View, found: Option<FoundReply>, sent: u64) -> bool {
-        self.apply_found(found, sent, || view.request_frame())
+    /// bar changed. A screen sent anew at another size may number its rows
+    /// anew: a place found before is forgotten. At the same size, as while a
+    /// Terminal outruns the window, they keep their numbers, and a find
+    /// that takes the Core a while is still answered.
+    fn take_found(&mut self, view: View, found: Option<FoundReply>, resized: u64) -> bool {
+        self.apply_found(found, resized, || view.request_frame())
     }
 
-    fn apply_found(&mut self, found: Option<FoundReply>, sent: u64, request_frame: impl FnOnce()) -> bool {
+    fn apply_found(&mut self, found: Option<FoundReply>, resized: u64, request_frame: impl FnOnce()) -> bool {
         let Some(finding) = &mut self.finding else { return false };
         let mut changed = false;
-        if finding.sent != sent {
-            finding.sent = sent;
+        if finding.resized != resized {
+            finding.resized = resized;
             let had_place = finding.place.take().is_some();
             let had_count = finding.count.take().is_some();
             changed = had_place || had_count;
@@ -944,7 +948,7 @@ mod tests {
             first: 0,
             viewport: None,
             found: None,
-            sent: 0,
+            resized: 0,
             version: 0,
         }))
     }
@@ -1009,7 +1013,8 @@ mod tests {
             assert_eq!(shared.version, 4);
         }
 
-        // Attached resets screen, owed, first, and increments sent.
+        // Attached resets screen, owed and first; at another size, it counts
+        // as a resize.
         inbox.push(&Reply::Attached { cols: 10, rows: 3, len: 7 }.encode());
         assert!(!take(&mut inbox, &live, || wakes += 1));
         assert_eq!(wakes, 2);
@@ -1018,7 +1023,7 @@ mod tests {
             assert_eq!(shared.screen.size(), (10, 3));
             assert_eq!(shared.owed, 7);
             assert_eq!(shared.first, 0);
-            assert_eq!(shared.sent, 1);
+            assert_eq!(shared.resized, 1);
         }
 
         // Output reduces owed without underflowing.
@@ -1269,5 +1274,47 @@ mod tests {
         assert_eq!(f.place, None);
         assert_eq!(f.count, None);
         assert!(!f.missing);
+    }
+
+    #[test]
+    fn a_find_is_still_answered_when_the_screen_comes_anew_at_its_size_and_asked_again_at_another_size() {
+        let live = test_live(0, false);
+        let (tx, rx) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), tx, (10, 20), 2.0);
+        pane.finding = Some(Finding::default());
+        pane.set_find_text("apple".into());
+        let asked = match rx.try_recv().expect("expected a Find").1 {
+            Some(Asker::Found(_, asked)) => asked,
+            _ => panic!("expected Asker::Found"),
+        };
+
+        // Fallen behind a Terminal's output, the window is sent its screen
+        // anew at its size while the Core counts: the count is still taken.
+        let mut inbox = Queue::default();
+        inbox.push(&Reply::Attached { cols: 20, rows: 5, len: 0 }.encode());
+        take(&mut inbox, &live, || {});
+        let place = ((4, 0), (4, 4));
+        found(&live, asked, &Reply::Found { place: Some(place), count: Some((1, 2)) }.encode()[4..]);
+        let (got, resized) = {
+            let mut shared = lock(&live);
+            (shared.found.take(), shared.resized)
+        };
+        assert!(pane.apply_found(got, resized, || {}));
+        assert!(rx.try_recv().is_err(), "a find asked again");
+        assert_eq!(pane.finding().unwrap().place, Some(place));
+        assert_eq!(pane.finding().unwrap().count, Some(Count { index: 1, total: 2 }));
+
+        // Sent at another size, its rows may be numbered anew: what was
+        // found is forgotten, and a find on its way asked again from the end.
+        pane.find_further(true);
+        rx.try_recv().expect("expected Find Next");
+        inbox.push(&Reply::Attached { cols: 10, rows: 5, len: 0 }.encode());
+        take(&mut inbox, &live, || {});
+        let resized = lock(&live).resized;
+        assert!(pane.apply_found(None, resized, || {}));
+        let (again, _) = rx.try_recv().expect("expected the Find asked again");
+        assert_eq!(again, Request::Find { id: 7, text: "apple".into(), row: u64::MAX, col: 0, backwards: true, count: true });
+        assert_eq!(pane.finding().unwrap().place, None);
+        assert_eq!(pane.finding().unwrap().count, None);
     }
 }

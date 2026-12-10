@@ -1436,12 +1436,15 @@ say the word and it changes.
   stay compatible on the wire: `Find` adds an optional count flag at its
   end (omitted when false, with fallback when an older Core refuses it)
   and `Found` appends the index and total only when asked, leaving any
-  further fields unread.
+  further fields unread. While a Terminal outruns the window, the Core
+  sends the window its screen anew at its size, rows numbered as before:
+  the bar still takes the count on its way, where it asked again at each
+  and never showed one under `yes`. Only a screen of another size, whose
+  rows a resize numbers anew, has it ask again.
 - **Left out of the first version**: regular expressions; how many places
-  there are (it takes a look through all of the history at each key, and
-  moves as output comes); what the alternate screen shows; finding across
-  Terminals; and Use Selection for Find (⌘E), which would write the
-  Mac's own find pasteboard, shared with every app.
+  there are (counted since, as above); what the alternate screen shows;
+  finding across Terminals; and Use Selection for Find (⌘E), which would
+  write the Mac's own find pasteboard, shared with every app.
 - **The control channel gave the menus every key**, a letter alone too, as
   if AppKit did: AppKit puts Emoji & Symbols in every Edit menu, its key E
   with fn, and a test's plain E reached it rather than the program, though

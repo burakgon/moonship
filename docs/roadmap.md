@@ -105,8 +105,9 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   from it a page at a time or to either end.
 - **Find** (2026-12-10): ⌘F, a find bar over the Pane keys go to, finding
   in its Terminal's history and main screen within lines, the newest
-  first; `moonship find` from the command line. Not yet: regular
-  expressions, a count of places, the alternate screen, across Terminals.
+  first, saying which place of how many it shows; `moonship find` from
+  the command line. Not yet: regular expressions, the alternate screen,
+  across Terminals.
 - **Reflow** (2026-12-10): a narrower or wider screen lays its lines out
   anew, the history's too, the cursor keeping its place in its line; the
   history keeps 10,000 lines rather than rows, so that a narrower screen
