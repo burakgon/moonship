@@ -1524,7 +1524,20 @@ once as the tests released a clipboard of their own (whatever you had
 copied then may have been lost; see Clipboard); and
 `conc-2026-12-10-011222.ips`, a small C program of mine measuring
 malloc, which overran its own array when asked for more blocks than it
-had room for. Neither is Moonship.
+had room for. Neither is Moonship. And `moonship-2026-12-10-111453.ips`,
+a test of mine: the App's paging overflowed as it went to the far end of
+the history, found by that test and mended before it was committed.
+
+Your own Moonship, opened from `target/Moonship.app` at 11:40 on
+2026-12-10 (its Keeper and Core still run, your shell in them), runs the
+build of that hour; the bundle has been rebuilt since. To take it to the
+newest without losing a Terminal: `target/Moonship.app/Contents/MacOS/moonship
+handoff`, then open the App again. Until then, ⌘K, ⌘D and ⌘A meet a Core
+that does not know them: ⌘K does nothing, ⌘D opens a Tab, ⌘A copies what
+is shown. In the demo I started, `codex` was not found because I started
+it with a home of its own and the PATH of `/usr/bin` and the like, which
+your `.zshrc` (where `~/.local/bin` comes from) never reached; a test now
+shows a shell the App opens reading the user's own startup files.
 
 Things only you can do or decide:
 
