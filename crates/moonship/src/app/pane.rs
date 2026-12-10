@@ -178,6 +178,9 @@ pub struct Pane {
     /// The size of cells the Core was last told, and over which of the
     /// thread's connections.
     told: Option<(u64, (usize, usize))>,
+    /// The size the Core was last asked for, which the screen takes only
+    /// once the Core answers.
+    asked: Option<(u16, u16)>,
     /// When the program began the synchronized frame it is drawing.
     synchronized: Option<Instant>,
     /// The cell the pointer was last reported in: motion is reported once
@@ -311,6 +314,7 @@ impl Pane {
             link: None,
             wanted: None,
             told: None,
+            asked: None,
         }
     }
 
@@ -397,17 +401,15 @@ impl Pane {
     pub fn fit(&mut self, width: usize, height: usize, cell: (usize, usize), scale: f64) {
         (self.cell, self.scale, self.room) = (cell, scale, (width, height));
         let (cols, rows) = ((width / cell.0).max(1) as u16, (height / cell.1).max(1) as u16);
-        let (size, connections) = {
-            let live = lock(&self.live);
-            (live.screen.size(), live.connections)
-        };
-        // The Core is told the size of the cells too, for the program to
-        // be told its window's size in pixels: once a connection, and as it
-        // changes.
-        if (cols, rows) != size || self.told != Some((connections, cell)) {
+        let connections = lock(&self.live).connections;
+        // A size not asked for last: not the screen's, which the Core may
+        // not yet have answered a size asked since. The Core is told the
+        // size of the cells too, for the program to be told its window's
+        // size in pixels: once a connection, and as it changes.
+        if self.asked != Some((cols, rows)) || self.told != Some((connections, cell)) {
             let pixels = (u16::try_from(cell.0).unwrap_or(u16::MAX), u16::try_from(cell.1).unwrap_or(u16::MAX));
             let _ = self.requests.send((Request::Resize { id: self.id, cols, rows, cell: Some(pixels) }, None));
-            self.told = Some((connections, cell));
+            (self.asked, self.told) = (Some((cols, rows)), Some((connections, cell)));
         }
     }
 

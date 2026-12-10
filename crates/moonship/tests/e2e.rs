@@ -1487,6 +1487,27 @@ fn the_app_shows_the_images_a_terminal_shows_and_one_sent_again_under_its_id_ane
 }
 
 #[test]
+fn a_window_resized_and_back_before_the_core_answers_leaves_its_terminal_its_size() {
+    let ms = Moonship::new();
+    // Images the Core takes a moment to send anew, as it does at a resize.
+    let images = ms.dir.join("images");
+    std::fs::write(&images, [images_of(4, 0), b"\x1b[30;1Hdone".to_vec()].concat()).unwrap();
+    let id = ms.open(&["sh", "-c", r#"read go; cat "$1"; read wait"#, "sh", images.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "120", "40"]);
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(&ms, &id, "done", 60);
+    let (cw, ch) = Picture::render(&ms, &id, 120, 40).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame_until(&ms, |pixels| pixels.len() == 120 * cw * 40 * ch * 4);
+    app.settles();
+    // Taller, then as tall again, before the Core has answered.
+    assert_eq!(app.ask(&format!("resize {} {}", 120 * cw / 2, 44 * ch / 2)), "ok");
+    assert_eq!(app.ask(&format!("resize {} {}", 120 * cw / 2, 40 * ch / 2)), "ok");
+    app.settles();
+    assert_eq!(ms.ok(&["read", &id]).lines().count(), 40, "the Terminal is the window's size");
+}
+
+#[test]
 fn the_app_fits_its_terminal_to_its_window() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "trap 'stty size' WINCH; while :; do sleep 0.05; done"]);
@@ -2321,6 +2342,80 @@ fn moonship_processes(ms: &Moonship, app: &AppWindow) -> [u32; 3] {
 /// screen, which the tests never show. A machine busy with anything else
 /// makes the times longer. Run with
 /// `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
+/// Images filling a screen's budget, as a program sends them, raw, in
+/// chunks of 4096 bytes of base64: sixteen of 1024 by 1024 pixels, each
+/// put over eight columns and four rows.
+fn screenful_of_images(shade: u8) -> Vec<u8> {
+    images_of(16, shade)
+}
+
+/// `count` images as `screenful_of_images` sends them.
+fn images_of(count: u32, shade: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    for i in 0..count {
+        let grey = shade.wrapping_add(i as u8 * 15);
+        let pixels: Vec<u8> = (0..1024 * 1024).flat_map(|_| [grey, grey, grey, 255]).collect();
+        let text = base64(&pixels);
+        let chunks: Vec<&[u8]> = text.as_bytes().chunks(4096).collect();
+        for (n, chunk) in chunks.iter().enumerate() {
+            let keys = match n {
+                0 => format!("a=t,i={},f=32,s=1024,v=1024,q=2,m=1", i + 1),
+                // The last chunk's q is the one heeded.
+                last if last + 1 == chunks.len() => "m=0,q=2".to_owned(),
+                _ => "m=1,q=2".to_owned(),
+            };
+            out.extend_from_slice(format!("\x1b_G{keys};").as_bytes());
+            out.extend_from_slice(chunk);
+            out.extend_from_slice(b"\x1b\\");
+        }
+        out.extend_from_slice(format!("\x1b[{};{}H\x1b_Ga=p,i={},c=8,r=4,C=1,q=2\x1b\\", 1 + (i / 4) * 5, 1 + (i % 4) * 9, i + 1).as_bytes());
+    }
+    out
+}
+
+#[test]
+#[ignore = "a measurement, run by hand: cargo test --release --test e2e -- --ignored --nocapture measure_images"]
+fn measure_images_filling_a_screen_through_a_resize_and_a_handoff() {
+    let ms = Moonship::new();
+    // Both screens full: the main one's, then the alternate one's, shown.
+    let (main, alternate) = (ms.dir.join("main"), ms.dir.join("alternate"));
+    std::fs::write(&main, screenful_of_images(0)).unwrap();
+    std::fs::write(&alternate, [&b"\x1b[?1049h"[..], &screenful_of_images(100), b"\x1b[30;1Hdone"].concat()).unwrap();
+    // Told its new size, the program puts image 1 on its last row: drawn
+    // only once the window has the screen the Core sent anew.
+    let script = r#"trap 'set -- $(stty size); printf "\033[%d;1H\033_Ga=p,i=1,c=4,r=1,C=1,q=2\033\\" "$1"' WINCH; read go; cat "$1" "$2"; while :; do read wait; done"#;
+    let id = ms.open(&["sh", "-c", script, "sh", main.to_str().unwrap(), alternate.to_str().unwrap()]);
+    ms.ok(&["resize", &id, "120", "40"]);
+    let core = ms.core_pid();
+    let before = footprint_kb(&core);
+    let started = Instant::now();
+    ms.ok(&["write", &id, "\r"]);
+    wait_for_line(&ms, &id, "done", 120);
+    eprintln!("MEASURE the program's 180 MB read in {:?}; the Core {} MB, from {} MB", started.elapsed(), footprint_kb(&core) / 1024, before / 1024);
+    let (cw, ch) = Picture::render(&ms, &id, 120, 40).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    let opened = Instant::now();
+    // The first image's middle, at the top left.
+    app.frame_until(&ms, |pixels| pixels[(2 * ch * 120 * cw + 4 * cw) * 4] == 100);
+    let app_pid = app.child.id().to_string();
+    eprintln!("MEASURE the window shows the images {:?} after it opens; the App {} MB, the Core {} MB", opened.elapsed(), footprint_kb(&app_pid) / 1024, footprint_kb(&core) / 1024);
+    if std::env::var_os("MOONSHIP_VMMAP").is_some() {
+        let out = Command::new("vmmap").args(["--summary", &app_pid]).output().unwrap();
+        eprintln!("{}", String::from_utf8_lossy(&out.stdout));
+    }
+    for (cols, rows) in [(130, 44), (120, 40), (140, 50)] {
+        let asked = Instant::now();
+        assert_eq!(app.ask(&format!("resize {} {}", cols * cw / 2, rows * ch / 2)), "ok");
+        let last_row = ((rows - 1) * ch + ch / 2) * cols * cw + 2 * cw;
+        app.frame_until(&ms, |pixels| pixels.len() == cols * cw * rows * ch * 4 && pixels[last_row * 4] == 100);
+        eprintln!("MEASURE resized to {cols}x{rows}, drawn {:?} after; the App {} MB, the Core {} MB", asked.elapsed(), footprint_kb(&app_pid) / 1024, footprint_kb(&core) / 1024);
+    }
+    drop(app);
+    let handed = Instant::now();
+    ms.ok(&["handoff"]);
+    eprintln!("MEASURE a Handoff in {:?}; the new Core {} MB", handed.elapsed(), footprint_kb(&ms.core_pid()) / 1024);
+}
+
 #[test]
 #[ignore]
 fn benchmark() {

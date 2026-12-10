@@ -606,6 +606,16 @@ say the word and it changes.
   pixel under the pointer. It stops 80 points short of the next divider or
   the Split's edge, so no Pane is dragged away to nothing.
 
+- **A Pane asks the Core for the size its room makes when that size is
+  not the one it asked for last**, rather than when it is not the
+  screen's: the screen takes a size only once the Core answers, and a
+  window made bigger and back before the answer came left its Terminal
+  the bigger size. Found measuring images, whose screens take the Core a
+  moment to send anew. So a size set from the command line for a
+  Terminal a window shows stands until the window's room for it changes,
+  where before the next layout of the window undid it: whoever asked last
+  is answered.
+
 ## Keys
 
 - **Keys are written as the kitty keyboard protocol's flags ask, or as
