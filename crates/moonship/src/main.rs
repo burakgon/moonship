@@ -121,9 +121,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship read <id> [--all]        print the Terminal's screen; with --all,
                                          everything that scrolled off it first
        moonship write <id> <text>        type text into the Terminal
-       moonship clear <id>               forget what scrolled off the Terminal and the
-                                         rows above its cursor, as ⌘K does; a shell
-                                         at its prompt draws the prompt anew
+       moonship clear <id>               forget what scrolled off the Terminal and
+                                         blank the rows above its cursor, as ⌘K does;
+                                         a shell at its prompt draws the prompt anew
        moonship find <id> <text> [--before|--after <row>:<col>]
                                          where the text is in the Terminal's history
                                          and screen: its first and last cells, as

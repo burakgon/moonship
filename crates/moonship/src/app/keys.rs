@@ -19,8 +19,8 @@ struct Pressed {
     base: Option<char>,
 }
 
-/// What a Mac's own keys for moving in a line send, as Terminal.app and
-/// Ghostty send them whatever the program asked for: ⌘← and ⌘→ go to the
+/// What a Mac's own keys for moving in a line send, as Ghostty sends them
+/// by default whatever the program asked for: ⌘← and ⌘→ go to the
 /// line's start and end (Control-A, Control-E), ⌘⌫ erases it (Control-U),
 /// ⌥← and ⌥→ go a word back and on (Escape and B, Escape and F), as shells
 /// and readline take them.

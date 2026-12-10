@@ -616,8 +616,9 @@ impl Core {
                 let (Some(side), Some(t)) = (layout::side_from_code(side), self.terminals.get(&id)) else {
                     return Reply::Failed { reason: format!("no terminal {id}, or no such side") };
                 };
-                // Where its shell works now, as the kernel tells it.
-                let folder = sys::folder(t.pid).unwrap_or(cwd);
+                // Where its shell works now, as the kernel tells it: not once
+                // it has exited, when its number may be another's.
+                let folder = (!t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd);
                 match self.open(&argv, &folder, &env) {
                     Ok(new) => {
                         let placed = self.layout.join(new, id, side).and_then(|()| self.layout.focus(new));
@@ -634,9 +635,9 @@ impl Core {
                 // The alternate screen's program keeps it as it drew it.
                 Some(t) if t.screen.modes().alt_screen => Reply::Done,
                 Some(t) => {
-                    // The row the cursor is on goes to the top; a shell at its
+                    // The rows above the cursor are blank; a shell at its
                     // prompt is told to draw its screen anew, the prompt whole
-                    // however many rows it takes.
+                    // however many rows it takes, as Ghostty does.
                     let at_prompt = !t.ended && !foreground(t.pid).1;
                     t.screen.clear_history(true);
                     t.checkpointed = t.received;

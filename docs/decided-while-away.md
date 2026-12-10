@@ -649,9 +649,9 @@ say the word and it changes.
 - **A Mac's own keys for moving in a line work in the shell**: ⌘← and ⌘→
   go to the line's start and end (Control-A, Control-E), ⌘⌫ erases it
   (Control-U), ⌥← and ⌥→ go a word back and on (Escape and B, Escape and
-  F), whatever the program asked for, as Terminal.app sends them and
-  Ghostty does by default on macOS (its `Config.zig`, "natural text
-  editing"). They were written as the arrows the program asked for, with
+  F), whatever the program asked for, as Ghostty sends them by default on
+  macOS (its `Config.zig`, "natural text editing"); Terminal.app moves a
+  word with ⌥← and ⌥→ too (Apple's list of its keys). They were written as the arrows the program asked for, with
   Command or Alt, which neither zsh nor bash takes; ⌥← on a layout where
   Option types was `CSI 1;3D`, now Escape and B on every layout. With
   Shift or another modifier, they are the arrows as before. Proven by a test of the App,
@@ -1154,8 +1154,8 @@ say the word and it changes.
   menu; in the bar, return finds the next, shift and return the previous,
   delete takes back a character, escape closes it. What is found first is
   the newest place, as the user stands at the end of the history: Next
-  goes up, to what came before, as iTerm2's does; at either end it goes
-  round from the other. Typed on, it stays where it was found while it is
+  goes up, to what came before (my choice, as a find starts from the
+  end); at either end it goes round from the other. Typed on, it stays where it was found while it is
   found there.
 - **Nothing typed into the bar reaches the program**: the bar takes every
   key the App's own shortcuts do not, what an input method composes, and
@@ -1202,8 +1202,10 @@ say the word and it changes.
 ## The text's size
 
 - **⌘+ and ⌘- make the Terminals' text a point bigger or smaller, ⌘0 as
-  the settings have it**, from a View menu, as Terminal.app's and every
-  terminal's: in every Pane of the window at once, as one font draws them
+  the settings have it**, from a View menu, as Ghostty's defaults do (⌘+
+  and ⌘=, ⌘-, ⌘0, a point at a time: its `Config.zig`), Terminal.app
+  having ⌘+ and ⌘- too (Apple's list of its keys): in every Pane of the
+  window at once, as one font draws them
   all, within the 6 to 72 points the settings allow. ⌘= makes it bigger
   too, from an item the menu does not show, as the plus is shifted on
   most keyboards. The size is never written to the settings, which the
@@ -1212,34 +1214,40 @@ say the word and it changes.
   starts from it again. Proven by a test of the App, against 4
   deliberately broken builds; one survived at first, as no test made the
   text smaller after the settings chose a size.
-- **The View menu scrolls the history too**, as Terminal.app's does: Scroll
-  to Top (⌘Home), Page Up (⌘PageUp), Page Down (⌘PageDown) and Scroll to
-  Bottom (⌘End), a screen at a time; on a laptop's keyboard, fn and the
+- **The View menu scrolls the history too**, with Terminal.app's keys
+  (Apple's list of them): Scroll to Top (⌘Home), Page Up (⌘PageUp), Page
+  Down (⌘PageDown) and Scroll to Bottom (⌘End), a screen at a time; on a laptop's keyboard, fn and the
   arrows with ⌘. Nothing while the alternate screen is shown, as the
   wheel. Proven by a test of the App against 4 deliberately broken builds.
 
 ## Clear Scrollback
 
-- **⌘K forgets what scrolled off the Terminal keys go to, and the rows
-  above its cursor**, as Terminal.app's Clear to Start, iTerm2's Clear
-  Buffer and Ghostty's `super+k` do: the row the cursor is on goes to the
-  top, with what is below it. A shell at its prompt is then sent
-  Control-L, which every shell with a line editor takes as drawing its
-  screen anew, so that a prompt of two rows comes back whole, as Ghostty
-  does at a prompt; a program at work is sent nothing, as Control-L would
-  be input to it. Nothing happens while the alternate screen is shown,
-  as Ghostty: its program keeps the screen as it drew it. The App shows
-  the screen again if its history was shown.
+- **⌘K forgets what scrolled off the Terminal keys go to, and blanks the
+  rows above its cursor**: ⌘K is Terminal.app's key for Clear to start
+  (Apple's list of its keys), and this is what Ghostty's ⌘K does (its
+  `Termio.zig`, `clearScreen`, read at 50930a4): the cursor and its row
+  stay where they
+  are, so that a program at work goes on drawing where it was, its own
+  idea of where its lines are still true; the images shown go, as
+  Ghostty's go. A shell at its prompt is then sent Control-L, as Ghostty
+  sends it at a prompt, which every shell with a line editor takes as
+  drawing its screen anew, so that a prompt of two rows comes back whole;
+  a program at work is sent nothing, as Control-L would be input to it.
+  Nothing happens while the alternate screen is shown, as in Ghostty: its
+  program keeps the screen as it drew it. Ghostty knows a prompt by the
+  marks its shell integration has the shell write; Moonship by the shell
+  being in the Terminal's foreground, as it asks before closing. The App
+  shows the screen again if its history was shown. A first version moved
+  the cursor's row to the top, which Ghostty's code showed was not its
+  way, and would leave a program that redraws lines above its cursor
+  drawing in the wrong ones.
 - **The Core clears, and tells the Keeper at once**: a new checkpoint, as
   after a resize, so that a crash of the Core does not bring the history
   back; viewers start over, as they were sent rows no longer kept. A new
   request, Clear, and `moonship clear <id>`; a Core of before refuses it.
 - Proven by tests of the engine, the command line (through a crash of the
   Core, and with a prompt of two rows) and the App, against 8
-  deliberately broken builds; one survived at first, which kept the rows
-  above the cursor at a prompt and found the same, as the shell drew the
-  screen anew: now they always go, the better for a shell that does not
-  take Control-L.
+  deliberately broken builds.
 
 ## Clipboard
 
@@ -1545,9 +1553,8 @@ these are checked only in pictures of them):
   ⌘ over it underlines it and shows a hand; ⌘-click opens it in your
   browser. The tests never open one: in control mode the App only tells
   what it would open.
-- ⌘+, ⌘- and ⌘0 on your keyboard: on Turkish-QWERTY the plus is a key of
-  its own, and AppKit fits the menu's keys to the layout. ⌘K, and ⌘ with
-  fn and the arrows for the View menu's scrolling.
+- ⌘+, ⌘- and ⌘0 on your keyboard, as AppKit fits the menu's keys to the
+  layout; ⌘K; and ⌘ with fn and the arrows for the View menu's scrolling.
 - The find bar (⌘F), in each theme: what is found in orange under dark
   ink, the bar's own look over the Pane's top right, and its keys on your
   keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.
@@ -1579,6 +1586,15 @@ To decide:
   its tab) should count as an Inferred Status, as ADR-0004 foresees for a
   program that reports none: now it asks for nothing. Build tools send
   it too, and output alone never makes a program an Agent.
+- Whether the keys for moving in a line (⌘← ⌘→ ⌘⌫ ⌥← ⌥→) need a way
+  off: they go as a Mac's own whatever a program asked for, so Neovim
+  under the kitty keyboard protocol never hears ⌘← or ⌥← as such;
+  Ghostty lets its users unbind them.
+- The View menu's eight items (the text's size, and scrolling), and the
+  File menu's "New Pane to the Right" and "New Pane Below": their words,
+  and whether the Quiet design wants menus that full.
+- ⌘K types Control-L into a shell at its prompt, for it to draw its
+  prompt anew: a shell without a line editor shows `^L`.
 - Whether ⌘ held over a link should show where it leads: a link a program
   marks (OSC 8) may lead elsewhere than its text says, and agents print
   what they read.

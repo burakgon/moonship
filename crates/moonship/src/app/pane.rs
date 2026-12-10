@@ -489,6 +489,14 @@ impl Pane {
         if finding.sent != sent {
             finding.sent = sent;
             changed = finding.place.take().is_some();
+            // A find asked before may be answered in the rows' old numbers,
+            // as its answer comes another way than the screen: it is asked
+            // again, from the end, and its answer not heeded.
+            if let Some(look) = finding.look {
+                let from = if look.backwards { (u64::MAX, 0) } else { (0, 0) };
+                self.look(Look { from, ..look });
+                return true;
+            }
         }
         let Some((_, place)) = found.filter(|&(asked, _)| asked == finding.asked) else { return changed };
         let Some(look) = finding.look.take() else { return changed };

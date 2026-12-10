@@ -91,8 +91,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   the text is one too, wrapped or not.
 - **Panes opened beside** (2026-12-10): ⌘D and ⇧⌘D, a shell on the right
   of the Terminal keys go to or below it, in its folder.
-- **Clear Scrollback** (2026-12-10): ⌘K forgets the history and the rows
-  above the cursor; a shell at its prompt draws it anew.
+- **Clear Scrollback** (2026-12-10): ⌘K forgets the history and blanks the
+  rows above the cursor, as Ghostty; a shell at its prompt draws it anew.
 - **A Mac's keys for moving in a line** (2026-12-10): ⌘← ⌘→ ⌘⌫ ⌥← ⌥→, as
   Terminal.app and Ghostty send them.
 - **The text's size** (2026-12-10): ⌘+, ⌘- and ⌘0 from a View menu, in

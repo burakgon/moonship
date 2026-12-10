@@ -81,8 +81,8 @@ const MOONSHIP: Menu = Menu {
     ],
 };
 
-/// Find Next goes up, to what came before, as iTerm2's does: what is found
-/// first is the newest.
+/// Find Next goes up, to what came before: what is found first is the
+/// newest, as a find starts from the end.
 const EDIT: Menu = Menu {
     title: "Edit",
     items: &[
@@ -97,9 +97,9 @@ const EDIT: Menu = Menu {
     ],
 };
 
-/// The text's size, and the history shown, as Terminal.app's View menu
-/// has them: ⌘= makes the text bigger too, as the plus is shifted on most
-/// keyboards. The keys are Home, Page Up, Page Down and End: fn and the
+/// The text's size, with Ghostty's keys, ⌘= making it bigger too as the
+/// plus is shifted on most keyboards; and the history shown, with
+/// Terminal.app's keys. The keys are Home, Page Up, Page Down and End: fn and the
 /// arrows on a laptop's keyboard.
 const VIEW: Menu = Menu {
     title: "View",

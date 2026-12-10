@@ -1544,8 +1544,9 @@ impl Viewer {
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
-            [what @ ("find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
+            [what @ ("new-terminal" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {
+                    "new-terminal" => Command::NewTerminal,
                     "find" => Command::Find,
                     "find-next" => Command::FindNext,
                     "find-previous" => Command::FindPrevious,

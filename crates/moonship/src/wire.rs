@@ -87,8 +87,8 @@ pub enum Request {
     /// numbers them: the last place that starts before it if `backwards`,
     /// else the first that starts at or after it (`vt::Screen::find`).
     Find { id: u32, text: String, row: u64, col: u32, backwards: bool },
-    /// Forget Terminal `id`'s history, as ⌘K asks, and the rows above its
-    /// cursor: a shell at its prompt is told to draw its screen anew.
+    /// Forget Terminal `id`'s history, as ⌘K asks, and blank the rows above
+    /// its cursor: a shell at its prompt is told to draw its screen anew.
     Clear { id: u32 },
     /// Open a Terminal running `argv` in the folder Terminal `id`'s program
     /// works in, or in `cwd` if that is not known, as a Pane on a side of

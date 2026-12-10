@@ -755,26 +755,22 @@ impl Screen {
         }
     }
 
-    /// Forgets the history, as ⌘K asks; and `above` the cursor, the rows
-    /// above it too, its row going to the top with the rows below it and a
-    /// cursor saved. Nothing while the alternate screen is shown: its
-    /// program keeps the screen as it drew it.
+    /// Forgets the history, as ⌘K asks; and `above` the cursor, blanks the
+    /// rows above it and forgets the images shown, the cursor and its row
+    /// staying where they are, so that a program at work goes on drawing
+    /// where it was, as Ghostty clears. Nothing while the alternate screen
+    /// is shown: its program keeps the screen as it drew it.
     pub fn clear_history(&mut self, above: bool) {
         let g = &mut self.grid;
         if g.underneath.is_some() {
             return;
         }
-        let n = if above { g.row } else { 0 };
-        if n > 0 {
-            // The whole screen scrolls, whatever region its program set.
-            let region = (g.top, g.bottom);
-            (g.top, g.bottom) = (0, g.cells.len() - 1);
-            g.scroll_up(n);
-            (g.top, g.bottom) = region;
-            g.row -= n;
-            if let Some(saved) = &mut g.saved {
-                saved.row = saved.row.saturating_sub(n);
+        if above {
+            let (cols, rows) = (g.cols(), g.cells.len());
+            for row in 0..g.row {
+                g.erase(row, 0, cols);
             }
+            g.images.clear_shown(rows);
         }
         g.erase_display(3);
     }

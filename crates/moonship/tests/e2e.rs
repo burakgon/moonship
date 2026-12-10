@@ -7460,15 +7460,17 @@ fn command_and_option_with_the_arrows_move_in_a_line_as_on_a_mac() {
 fn clearing_a_terminal_forgets_its_history_and_keeps_the_line_at_work() {
     let ms = Moonship::new();
     let all = |id: &str| ms.ok(&["read", id, "--all"]).trim_end().to_owned();
-    // A program at work: the rows above its cursor go, its line to the top;
-    // so it stays through a crash of the Core, the Keeper holding it so.
+    // A program at work: the rows above its cursor are blank, its line where
+    // it was, on the last of 24 rows; so it stays through a crash of the
+    // Core, the Keeper holding it so.
     let id = ms.open(&["sh", "-c", "seq 1 40; printf 'working...'; exec cat"]);
     ms.wait_for_screen(&id, |rows| rows.contains(&"working..."));
     assert!(all(&id).starts_with("1\n2\n"));
     ms.ok(&["clear", &id]);
-    assert_eq!(all(&id), "working...");
+    let cleared = format!("{}working...", "\n".repeat(23));
+    assert_eq!(all(&id), cleared);
     ms.crash_core();
-    assert_eq!(all(&id), "working...");
+    assert_eq!(all(&id), cleared);
     // A shell at its prompt draws it anew at the top, whole though it takes
     // two rows, of which the cursor is on the second.
     let shell = ms.open(&["sh", "-i"]);
@@ -7490,12 +7492,12 @@ fn clear_scrollback_in_the_app_forgets_the_history_and_shows_the_screen() {
     let mut app = AppWindow::open(&ms, &id);
     let (_, _, first) = app.frame(&ms);
     // Scrolled back into the history, then cleared, as ⌘K does: the screen
-    // shows again, the line at work at its top, and nothing is above it.
+    // shows again, the line at work where it was, and nothing above it.
     assert_eq!(app.ask("wheel 10 10 3"), "ok");
     app.frame_until(&ms, |pixels| pixels != first);
     assert_eq!(app.ask("clear"), "ok");
-    ms.wait_for_screen(&id, |rows| rows[0] == "working");
-    assert_eq!(ms.ok(&["read", &id, "--all"]).trim_end(), "working");
+    ms.wait_for_screen(&id, |rows| rows[4] == "working" && rows[..4].iter().all(|row| row.is_empty()));
+    assert_eq!(ms.ok(&["read", &id, "--all"]).trim_end(), "\n\n\n\nworking");
     let cleared = Picture::render(&ms, &id, 20, 5);
     let cells = cleared.rgba.len();
     app.frame_until(&ms, |pixels| pixels[..cells] == cleared.rgba[..]);
@@ -7591,4 +7593,39 @@ fn a_new_pane_under_a_core_of_before_opens_as_a_terminal_of_its_own_previous_ver
     let layout = wait_for_layout(&ms, |layout| layout.lines().count() == 3);
     let second = layout.lines().nth(1).unwrap().strip_prefix("tab ").unwrap().to_owned();
     assert_eq!(layout, format!("tab {first}\ntab {second}\nfocus {second}\n"));
+}
+
+#[test]
+fn a_shell_the_app_opens_reads_the_users_startup_files_whatever_launchd_gave_it() {
+    let ms = Moonship::new();
+    // The user's zsh adds a folder of their own to the PATH, as the
+    // installers of agents do, in a folder no system PATH has; and a
+    // program of that name there, which no agent is.
+    let home = ms.dir.join("home");
+    let tools = home.join("tools-of-their-own");
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(home.join(".zshrc"), "export PATH=\"$HOME/tools-of-their-own:$PATH\"\n").unwrap();
+    let stand_in = tools.join("moonship-stand-in-7f3a");
+    std::fs::write(&stand_in, "#!/bin/sh\necho stand-in ran\n").unwrap();
+    std::fs::set_permissions(&stand_in, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // The App as launchd starts it from the Finder: the bare PATH, zsh.
+    let mut child = ms
+        .command(&["app", "--control"])
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("SHELL", "/bin/zsh")
+        .env_remove("ZDOTDIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut app = AppWindow { child, replies };
+    app.describe();
+    // ⌘T: the shell finds what the user's startup files put on the PATH.
+    assert_eq!(app.ask("new-terminal"), "ok");
+    let layout = wait_for_layout(&ms, |layout| layout.starts_with("tab "));
+    let id = layout.lines().next().unwrap().strip_prefix("tab ").unwrap().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.trim_end().ends_with('%')));
+    ms.ok(&["write", &id, "moonship-stand-in-7f3a\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"stand-in ran"));
 }
