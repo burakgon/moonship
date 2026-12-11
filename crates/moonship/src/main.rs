@@ -66,6 +66,7 @@ fn main() -> ExitCode {
         ["close", id, "--helpers"] => close(id, true),
         ["focus", id] => focus(id),
         ["rename", id, name] => rename(id, name),
+        ["balance", id] => balance(id),
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
         ["settings"] => match settings::run() {
@@ -157,6 +158,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship divide <id> left|right|up|down <percent>
                                          put the divider on that side of the
                                          Terminal's Pane that far across its Split
+       moonship balance <id>             give each part of the Terminal's Split the
+                                         same share of its row or column
        moonship tab <id> [<position>]    make the Terminal a Tab, at a position of the
                                          Sidebar counted from 1 or after its Split
        moonship move <id> <position>     move the Terminal's Tab or Split
@@ -386,10 +389,21 @@ fn focus(id: &str) -> Result<(), String> {
 
 /// Names a Terminal, or gives it back its title.
 fn rename(id: &str, name: &str) -> Result<(), String> {
-    match cli::ask(&Request::Rename { id: terminal_id(id)?, name: name.to_owned() }) {
+    newer(&Request::Rename { id: terminal_id(id)?, name: name.to_owned() }, "rename a Terminal")
+}
+
+/// Gives each part of a Terminal's Split the same share.
+fn balance(id: &str) -> Result<(), String> {
+    newer(&Request::Balance { id: terminal_id(id)? }, "balance a Split")
+}
+
+/// Asks what only a Core of this version or later does, `what`: an older
+/// one takes the request for a malformed one.
+fn newer(request: &Request, what: &str) -> Result<(), String> {
+    match cli::ask(request) {
         Ok(Reply::Done) => Ok(()),
         Ok(Reply::Failed { reason }) if reason == "malformed request" => {
-            Err("the Core is an older version, which cannot rename a Terminal: run moonship handoff first".into())
+            Err(format!("the Core is an older version, which cannot {what}: run moonship handoff first"))
         }
         other => Err(failure(other)),
     }

@@ -709,6 +709,7 @@ impl Core {
                 }
                 reply
             }
+            Request::Balance { id } => self.change_layout(|layout| layout.balance(id)),
             Request::Focus { id } => self.change_layout(|layout| layout.focus(id)),
             Request::Focused { id, focused } => match self.terminals.get(&id) {
                 Some(t) => {

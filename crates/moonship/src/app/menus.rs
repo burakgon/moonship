@@ -79,10 +79,17 @@ pub enum Command {
     /// Split, or forward again to the one Navigate Back left.
     NavigateBack,
     NavigateForward,
+    /// Move a divider of the focused Pane a step that way.
+    DividerLeft,
+    DividerRight,
+    DividerUp,
+    DividerDown,
+    /// Give each part of the Split shown the same share.
+    BalanceSplit,
 }
 
 impl Command {
-    const ALL: [Command; 46] = [
+    const ALL: [Command; 51] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -129,6 +136,11 @@ impl Command {
         Command::RenameTerminal,
         Command::NavigateBack,
         Command::NavigateForward,
+        Command::DividerLeft,
+        Command::DividerRight,
+        Command::DividerUp,
+        Command::DividerDown,
+        Command::BalanceSplit,
     ];
 
     /// The command a menu item gives by its number.
@@ -256,6 +268,13 @@ pub const APP: [Menu; 6] = [
             Do("Focus Pane Up", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
             Do("Focus Pane Down", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
             Do("Zoom Pane", Command::ZoomPane as isize, "\r", COMMAND | SHIFT),
+            Separator,
+            // Ghostty's keys.
+            Do("Move Divider Left", Command::DividerLeft as isize, "\u{f702}", CONTROL | COMMAND),
+            Do("Move Divider Right", Command::DividerRight as isize, "\u{f703}", CONTROL | COMMAND),
+            Do("Move Divider Up", Command::DividerUp as isize, "\u{f700}", CONTROL | COMMAND),
+            Do("Move Divider Down", Command::DividerDown as isize, "\u{f701}", CONTROL | COMMAND),
+            Do("Balance Split", Command::BalanceSplit as isize, "=", CONTROL | COMMAND),
             Separator,
             Action("Bring All to Front", c"arrangeInFront:", "", 0),
         ],

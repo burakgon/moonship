@@ -250,6 +250,20 @@ impl Layout {
         Ok(())
     }
 
+    /// Gives every part of each row and column of the Split `id` is in the
+    /// same share: as Ghostty's Equalize Splits weighs each part by its
+    /// Terminals along the row or column, and a row holds no row, nor a
+    /// column a column, that is one each.
+    pub fn balance(&mut self, id: u32) -> Result<(), String> {
+        self.check(id)?;
+        let row = self.row_of(id);
+        if self.rows[row] == Node::Terminal(id) {
+            return Err(format!("terminal {id} is a Tab: it shares its space with nothing"));
+        }
+        self.rows[row].balance();
+        Ok(())
+    }
+
     fn row_of(&self, id: u32) -> usize {
         self.rows.iter().position(|row| row.contains(id)).expect("checked")
     }
@@ -806,6 +820,17 @@ impl Node {
         match self {
             Node::Terminal(t) => all.push(*t),
             Node::Row(parts) | Node::Column(parts) => parts.iter().for_each(|(part, _)| part.terminals(all)),
+        }
+    }
+
+    /// This node with every part of each row and column given the same
+    /// share.
+    fn balance(&mut self) {
+        if let Node::Row(parts) | Node::Column(parts) = self {
+            for (part, share) in parts {
+                *share = 1;
+                part.balance();
+            }
         }
     }
 

@@ -102,6 +102,9 @@ pub enum Request {
     /// Name Terminal `id` in the Sidebar, in place of its title; an empty
     /// name gives the title back: answered `Done`.
     Rename { id: u32, name: String },
+    /// Give every part of each row and column of Terminal `id`'s Split the
+    /// same share, as Ghostty's Equalize Splits: answered `Done`.
+    Balance { id: u32 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -282,6 +285,7 @@ impl Request {
             Request::Beside { id, side, argv, cwd, env } => w.tag(27).u32(*id).u32(*side).strs(argv).str(cwd).strs(env),
             Request::Text { id } => w.tag(28).u32(*id),
             Request::Rename { id, name } => w.tag(29).u32(*id).str(name),
+            Request::Balance { id } => w.tag(30).u32(*id),
         };
         w.finish()
     }
@@ -336,6 +340,7 @@ impl Request {
             27 => Request::Beside { id: r.u32()?, side: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             28 => Request::Text { id: r.u32()? },
             29 => Request::Rename { id: r.u32()?, name: r.str()? },
+            30 => Request::Balance { id: r.u32()? },
             _ => return None,
         };
         r.end(request)

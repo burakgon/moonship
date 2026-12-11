@@ -1365,6 +1365,32 @@ say the word and it changes.
   millionths first, then the two parts beside the divider share their
   space at that point, neither left with less than a millionth. The
   innermost divider on that side of the Pane is the one that moves.
+- **⌃⌘←, ⌃⌘→, ⌃⌘↑ and ⌃⌘↓ move a divider of the Pane with keys**,
+  Ghostty's keys for `resize_split` (Rex gives Resize Pane none), as Move
+  Divider Left, Right, Up and Down in the Window menu, Ghostty's words:
+  a twentieth of the row or column it divides a press, as Rex's Resize
+  Pane moves 5% (Ghostty's moves 10 pixels). The divider is that of the
+  innermost row (for ← and →) or column (for ↑ and ↓) holding the Pane,
+  after its part, or before the last part, as tmux picks and as Ghostty's
+  tree mostly does: the arrow says which way the divider goes, not which
+  way the Pane grows. Never past a Pane's least, as when dragged, and
+  none while a Pane is zoomed.
+- **⌃⌘= balances the Split shown**, Ghostty's key for Equalize Splits, as
+  Balance Split in the Window menu, Rex's word: every part of each row
+  and column gets the same share, which is what Ghostty's weighing of
+  parts by their Terminals comes to in Moonship's Splits, where no row
+  holds a row. One request, Balance, so that the layout changes once;
+  `moonship balance <id>` is its twin. A Core of before refuses it as
+  malformed: the command says to hand off first, and the key does
+  nothing.
+- **A divider dragged is the one that moves**, mended while building the
+  keys: the App named a divider by the first Terminal of the part before
+  it, which, where that Terminal has a Pane beside it in a row of its own
+  inside the part, named that row's divider instead. The part's last
+  Terminal names it now. Proven, with the keys and Balance, by tests of
+  the App and the Core and under a Core of before, against 11
+  deliberately broken builds; a twelfth, which asks the Core to put a
+  divider where it is already, changes nothing anyone could see.
 - **`moonship tab` without a position puts the Tab right after the Split
   it leaves**, where the eye already is.
 - **A pinned Pane keeps its whole Split at the top.** Unpinned, a row goes

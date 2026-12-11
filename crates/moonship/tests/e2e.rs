@@ -3700,8 +3700,9 @@ const BEFORE_TEXT: &str = "fda297c";
 /// that asks for a count, and its App asks for none.
 const BEFORE_FIND_COUNT: &str = "ed74f12";
 
-/// The version before names: its Core refuses Rename as malformed, keeps
-/// layouts of version 7, and tells Facts without a name.
+/// The version before names and Balance: its Core refuses Rename and
+/// Balance as malformed, keeps layouts of version 7, and tells Facts
+/// without a name.
 const BEFORE_NAMES: &str = "50fd16a";
 
 /// The previous version's binary, built from the repository's history the
@@ -3743,7 +3744,7 @@ fn version_at(commit: &str) -> PathBuf {
 
 #[test]
 #[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
-fn names_stay_compatible_both_ways_with_before_names_previous_version() {
+fn names_and_balance_stay_compatible_both_ways_with_before_names_previous_version() {
     let ms = Moonship::new();
     let old = version_at(BEFORE_NAMES);
     ms.install(&std::fs::read(&old).unwrap());
@@ -3751,15 +3752,18 @@ fn names_stay_compatible_both_ways_with_before_names_previous_version() {
     let b = ms.open(&["sleep", "60"]);
     ms.ok(&["join", &b, &a, "right"]);
     ms.ok(&["pin", &a]);
-    // This version's command, an older Core: told what to do about it, and
-    // nothing changes.
-    let out = ms.build_command(&["rename", &a, "api"]).output().unwrap();
-    assert!(!out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stderr), "moonship: the Core is an older version, which cannot rename a Terminal: run moonship handoff first\n");
+    // This version's commands, an older Core: told what to do about it,
+    // and nothing changes.
+    let layout = ms.ok(&["layout"]);
+    for (args, what) in [(["rename", &a, "api"].as_slice(), "rename a Terminal"), (["balance", &a].as_slice(), "balance a Split")] {
+        let out = ms.build_command(args).output().unwrap();
+        assert!(!out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stderr), format!("moonship: the Core is an older version, which cannot {what}: run moonship handoff first\n"));
+    }
     assert!(facts_line(&ms, &a).starts_with(&format!("terminal {a}\tfirst\t")));
+    assert_eq!(ms.ok(&["layout"]), layout);
     // Handed off, this version reads the layout the older Core kept, and
     // names.
-    let layout = ms.ok(&["layout"]);
     ms.install_update();
     ms.ok(&["handoff"]);
     assert_eq!(ms.ok(&["layout"]), layout);
@@ -4742,6 +4746,135 @@ fn shares(row: &str, kind: &str) -> Vec<f64> {
     }
     let total: f64 = parts.iter().sum();
     parts.iter().map(|share| share / total).collect()
+}
+
+#[test]
+fn balance_gives_every_part_of_each_row_and_column_of_a_split_the_same_share() {
+    let ms = Moonship::new();
+    let [a, b, c, d, e]: [String; 5] = std::array::from_fn(|_| ms.open(&["sleep", "60"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["join", &c, &b, "right"]);
+    ms.ok(&["join", &d, &c, "down"]);
+    ms.ok(&["divide", &a, "right", "70"]);
+    ms.ok(&["divide", &d, "up", "25"]);
+    assert_ne!(sidebar_rows(&ms)[0], format!("row({a}:1,{b}:1,column({c}:1,{d}:1):1)"));
+    // Any of its Terminals names the Split.
+    ms.ok(&["balance", &d]);
+    let balanced = format!("split row({a}:1,{b}:1,column({c}:1,{d}:1):1)\ntab {e}\n");
+    assert_eq!(ms.ok(&["layout"]), balanced);
+    ms.ok(&["balance", &a]);
+    assert_eq!(ms.ok(&["layout"]), balanced);
+    // A Tab shares its space with nothing; no Terminal, nothing.
+    for (id, problem) in [(e.as_str(), format!("terminal {e} is a Tab: it shares its space with nothing")), ("999", "no terminal 999".to_owned())] {
+        let out = ms.run(&["balance", id]);
+        assert!(!out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stderr), format!("moonship: {problem}\n"));
+    }
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), balanced);
+}
+
+#[test]
+fn a_divider_moves_from_the_keyboard_a_twentieth_of_its_row_or_column_and_balance_evens_the_split() {
+    let ms = Moonship::new();
+    let [a, b, c, m, x]: [String; 5] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    // A Split whose first part's first Terminal has a row of its own, and
+    // a part between two others: row(column(row(a, x), b), m, c).
+    ms.ok(&["join", &c, &a, "right"]);
+    ms.ok(&["join", &b, &a, "down"]);
+    ms.ok(&["join", &x, &a, "right"]);
+    ms.ok(&["join", &m, &c, "left"]);
+    assert_eq!(sidebar_rows(&ms), [format!("row(column(row({a}:1,{x}:1):1,{b}:1):2,{m}:1,{c}:1)")]);
+    ms.ok(&["focus", &b]);
+    let mut app = AppWindow::open_app(&ms);
+    let (width, _, _) = app.frame(&ms);
+    let scale = width / 1100;
+    app.describe_until(|d| d.find("divider", &format!("{b}.right")).is_some() && d.find("divider", &format!("{a}.right")).is_some());
+    let press = |app: &mut AppWindow, code: u16, arrow: &str| key(app, "down", code, CONTROL | COMMAND, [arrow; 3]);
+    let [left, right, up, down] = [(0x7b, "\u{f702}"), (0x7c, "\u{f703}"), (0x7e, "\u{f700}"), (0x7d, "\u{f701}")];
+    // The share of the first part of the first `kind` in the Split, once
+    // the App shows the divider `name` moved from where it was.
+    let moved = |app: &mut AppWindow, name: &str, kind: &str, was: [usize; 4]| -> f64 {
+        app.describe_until(|d| d.find("divider", name).is_some_and(|rect| rect != was));
+        shares(&sidebar_rows(&ms)[0], kind)[0]
+    };
+    let divider = |app: &mut AppWindow, name: &str| app.describe().find("divider", name).unwrap();
+    // Within the few pixels the Main area rounds the parts and the step to.
+    let near = |share: f64, wanted: f64| assert!((share - wanted).abs() < 0.005, "{share}, not {wanted}");
+    // From b, ⌃⌘→ and ⌃⌘← move the divider after its part, the column, in
+    // the innermost row holding it, the Split's own: a twentieth of the row
+    // each time.
+    let outer = format!("{b}.right");
+    let was = divider(&mut app, &outer);
+    press(&mut app, right.0, right.1);
+    near(moved(&mut app, &outer, "row", was), 0.55);
+    for wanted in [0.5, 0.45] {
+        let was = divider(&mut app, &outer);
+        press(&mut app, left.0, left.1);
+        near(moved(&mut app, &outer, "row", was), wanted);
+    }
+    // From m, between two: the divider after its part.
+    ms.ok(&["focus", &m]);
+    wait_for_layout(&ms, |l| l.contains(&format!("focus {m}\n")));
+    let after = format!("{m}.right");
+    let was = divider(&mut app, &after);
+    press(&mut app, right.0, right.1);
+    app.describe_until(|d| d.find("divider", &after).is_some_and(|rect| rect != was));
+    let parts = shares(&sidebar_rows(&ms)[0], "row");
+    near(parts[0], 0.45);
+    near(parts[1], 0.35);
+    // From x, the last part of its row: the divider before it.
+    ms.ok(&["focus", &x]);
+    wait_for_layout(&ms, |l| l.contains(&format!("focus {x}\n")));
+    let inner = format!("{a}.right");
+    let was = divider(&mut app, &inner);
+    press(&mut app, right.0, right.1);
+    let share = |app: &mut AppWindow| {
+        app.describe_until(|d| d.find("divider", &inner).is_some_and(|rect| rect != was));
+        let row = sidebar_rows(&ms).remove(0);
+        shares(&row[row.find(&format!("row({a}:")).unwrap()..], "row")[0]
+    };
+    near(share(&mut app), 0.55);
+    // Up and down move the column's divider, below the row a and x share.
+    let column = format!("{x}.down");
+    let was = divider(&mut app, &column);
+    press(&mut app, down.0, down.1);
+    near(moved(&mut app, &column, "column", was), 0.55);
+    // From c, no column holds it: nothing moves.
+    ms.ok(&["focus", &c]);
+    wait_for_layout(&ms, |l| l.contains(&format!("focus {c}\n")));
+    let before = ms.ok(&["layout"]);
+    press(&mut app, up.0, up.1);
+    app.settles();
+    assert_eq!(ms.ok(&["layout"]), before);
+    // As far as it goes: c keeps a Pane's least, 80 points.
+    for _ in 0..12 {
+        press(&mut app, right.0, right.1);
+        app.settles();
+    }
+    app.describe_until(|d| d.find("header", &c).is_some_and(|h| h[2] == 80 * scale));
+    let before = ms.ok(&["layout"]);
+    press(&mut app, right.0, right.1);
+    app.settles();
+    assert_eq!(ms.ok(&["layout"]), before, "a divider as far as it goes moves no further");
+    // Zoomed, no divider shows, and none moves.
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.0.iter().all(|(kind, ..)| kind != "divider"));
+    press(&mut app, left.0, left.1);
+    app.settles();
+    assert_eq!(ms.ok(&["layout"]), before);
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("divider", &outer).is_some());
+    // ⌃⌘= gives each part the same share; on a Turkish keyboard, the key
+    // in the place of =.
+    let balanced = format!("row(column(row({a}:1,{x}:1):1,{b}:1):1,{m}:1,{c}:1)");
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    key(&mut app, "down", 0x18, CONTROL | COMMAND, ["=", "=", "+"]);
+    wait_for_layout(&ms, |l| l.contains(&balanced));
+    ms.ok(&["divide", &c, "left", "30"]);
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    key(&mut app, "down", 0x18, CONTROL | COMMAND, ["-", "-", "_"]);
+    wait_for_layout(&ms, |l| l.contains(&balanced));
 }
 
 #[test]

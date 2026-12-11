@@ -81,8 +81,11 @@ const ASKED: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Divider {
     rect: Rect,
-    /// The first Terminal of the part before it, and the side of that part
-    /// it is on: right in a row, down in a column.
+    /// The last Terminal of the part before it, and the side of that part
+    /// it is on: right in a row, down in a column. The Core finds the
+    /// divider by them: the innermost on that side of the Terminal, which
+    /// for the part's last Terminal is this one, as any row or column
+    /// inside the part holding it holds it in its last part.
     id: u32,
     side: Side,
     /// Where the row or column starts, across it or down it, and the room
@@ -110,11 +113,28 @@ impl Divider {
     /// window.
     pub fn to(&self, (x, y): (f64, f64)) -> Request {
         let along = if self.side == Side::Right { x } else { y };
-        // Where the part before it ends, in the room the parts share; never
-        // nearer the next divider, or the edge, than a Pane's least.
+        // Where the part before it ends, in the room the parts share.
         let end = (along - f64::from(self.origin + self.gap * self.index) - f64::from(self.gap) / 2.0).round() as i64;
+        self.ending(self.reachable(end))
+    }
+
+    /// What to ask the Core to move the divider `by` pixels down or right,
+    /// or up or left: none if it can go no further that way.
+    pub fn by(&self, by: i32) -> Option<Request> {
+        let end = self.reachable(i64::from(self.now) + i64::from(by));
+        (end != i64::from(self.now)).then(|| self.ending(end))
+    }
+
+    /// Where the part before the divider can end nearest `end`: never
+    /// nearer the next divider, or the edge, than a Pane's least.
+    fn reachable(&self, end: i64) -> i64 {
         let (low, high) = (i64::from(self.low + self.least), i64::from(self.high - self.least));
-        let end = if low <= high { end.clamp(low, high) } else { i64::from(self.now) };
+        if low <= high { end.clamp(low, high) } else { i64::from(self.now) }
+    }
+
+    /// What to ask the Core for the part before the divider to end at
+    /// `end`, in the room the parts share.
+    fn ending(&self, end: i64) -> Request {
         let room = u64::from(self.room.max(1).unsigned_abs());
         // The fewest millionths the Main area lays out to end there, as it
         // rounds down.
@@ -1047,6 +1067,27 @@ impl Bar {
         true
     }
 
+    /// What to ask the Core to move a divider of the focused Pane toward
+    /// `side` by a twentieth of the row or column it divides, as Rex's
+    /// Resize Pane moves it 5%; Ghostty's keys. The divider is that of the
+    /// innermost row (for left and right) or column (for up and down)
+    /// holding the Pane: after the Pane's part, or before it for the last
+    /// part, as tmux picks. None if it has none, if it goes no further, or
+    /// while a Pane is zoomed and no divider shows.
+    pub fn nudge(&self, side: Side) -> Option<Request> {
+        let focus = self.focus()?;
+        let row = self.sidebar.rows.iter().find(|row| row.contains(focus))?;
+        let across = matches!(side, Side::Left | Side::Right);
+        let (parts, at) = innermost(row, focus, across)?;
+        let before = if at + 1 < parts.len() { at } else { at.checked_sub(1)? };
+        let mut ids = Vec::new();
+        parts[before].0.terminals(&mut ids);
+        let id = *ids.last()?;
+        let divider = self.dividers.iter().find(|divider| divider.id == id && divider.across() == across)?;
+        let step = (divider.room / 20).max(1);
+        divider.by(if matches!(side, Side::Left | Side::Up) { -step } else { step })
+    }
+
     /// The Pane in the focused Split that borders the focused Pane on `side`
     /// and overlaps it most along the shared edge, breaking ties toward the
     /// top or left; none if no Pane borders it on that side.
@@ -1613,7 +1654,7 @@ impl Bar {
             text += &format!("button {} {}\n", Button::RowClose(line.id).name(), self.row_close(line.id, line.rect));
         }
         // `divider <id>.<side> ...`: on that side of the part Terminal <id>
-        // begins.
+        // ends.
         for divider in &self.dividers {
             text += &format!("divider {}.{} {}\n", divider.id, side_name(divider.side), divider.rect);
         }
@@ -1657,6 +1698,18 @@ fn folder_name(folder: &str, home: &str) -> String {
     folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("/").into()
 }
 
+/// The innermost row (`across`) or column holding Terminal `id` in `node`:
+/// its parts, and which of them holds it.
+fn innermost(node: &Node, id: u32, across: bool) -> Option<(&[(Node, u64)], usize)> {
+    let (parts, kind) = match node {
+        Node::Terminal(_) => return None,
+        Node::Row(parts) => (parts, true),
+        Node::Column(parts) => (parts, false),
+    };
+    let at = parts.iter().position(|(part, _)| part.contains(id))?;
+    innermost(&parts[at].0, id, across).or((kind == across).then_some((parts.as_slice(), at)))
+}
+
 /// Divides `rect` among a row's Terminals as its shares say, `gap` pixels
 /// between each two; each part's edges fall on whole pixels, and the parts
 /// and gaps fill the rectangle exactly.
@@ -1683,10 +1736,10 @@ fn divide(node: &Node, rect: Rect, gap: i32, least: i32, parts: &mut Vec<(u32, R
         let mut ids = Vec::new();
         part.terminals(&mut ids);
         divide(part, piece, gap, least, parts, gaps);
-        if let Some((_, next)) = list.get(i + 1) {
+        if let (Some((_, next)), Some(&id)) = (list.get(i + 1), ids.last()) {
             let (side, origin) = if across { (Side::Right, rect.x) } else { (Side::Down, rect.y) };
             let high = (room * (before + next) / total) as i32;
-            gaps.push(Divider { rect: after, id: ids[0], side, origin, room: room as i32, index: i as i32, gap, low: start, now: end, high, least });
+            gaps.push(Divider { rect: after, id, side, origin, room: room as i32, index: i as i32, gap, low: start, now: end, high, least });
         }
     }
 }

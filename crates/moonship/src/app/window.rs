@@ -639,10 +639,12 @@ const DELETE: u16 = 0x33;
 /// What the Main area says when there is no Terminal.
 const HINT: &str = "⌘T opens a Terminal";
 
-/// Tab's key, and the brackets', in their places on a U.S. keyboard.
+/// Tab's key, the brackets' and the equals sign's, in their places on a
+/// U.S. keyboard.
 const TAB: u16 = 0x30;
 const RIGHT_BRACKET: u16 = 0x1e;
 const LEFT_BRACKET: u16 = 0x21;
+const EQUAL: u16 = 0x18;
 
 /// The keys of the digits 1 to 9, in their places on a U.S. keyboard.
 const DIGITS: [u16; 9] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19];
@@ -896,6 +898,18 @@ impl Viewer {
                         Command::Terminal7 => self.show_terminal(view, Some(6)),
                         Command::Terminal8 => self.show_terminal(view, Some(7)),
                         Command::LastTerminal => self.show_terminal(view, None),
+                        Command::DividerLeft => self.nudge(Side::Left),
+                        Command::DividerRight => self.nudge(Side::Right),
+                        Command::DividerUp => self.nudge(Side::Up),
+                        Command::DividerDown => self.nudge(Side::Down),
+                        Command::BalanceSplit => {
+                            if let Some(bar) = &self.bar
+                                && let Some(id) = bar.focus()
+                                && bar.split_ids().len() > 1
+                            {
+                                let _ = self.requests.send((Request::Balance { id }, None));
+                            }
+                        }
                         Command::NavigateBack => self.navigate(view, -1),
                         Command::NavigateForward => self.navigate(view, 1),
                         Command::NextPane => self.step_pane(view, 1),
@@ -1860,6 +1874,11 @@ impl Viewer {
             (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
             (held, RETURN | ENTER) if held == COMMAND | SHIFT => Command::ZoomPane,
             (held, LEFT_BRACKET) if held == COMMAND | OPTION => Command::NavigateBack,
+            (held, LEFT) if held == CONTROL | COMMAND => Command::DividerLeft,
+            (held, RIGHT) if held == CONTROL | COMMAND => Command::DividerRight,
+            (held, UP) if held == CONTROL | COMMAND => Command::DividerUp,
+            (held, DOWN) if held == CONTROL | COMMAND => Command::DividerDown,
+            (held, EQUAL) if held == CONTROL | COMMAND => Command::BalanceSplit,
             (held, RIGHT_BRACKET) if held == COMMAND | OPTION => Command::NavigateForward,
             _ => return false,
         };
@@ -1982,6 +2001,14 @@ impl Viewer {
         let Some(at) = bar.focus().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
         let id = ids[(at as isize + by).rem_euclid(ids.len() as isize) as usize];
         self.look_at(view, id);
+    }
+
+    /// Moves a divider of the focused Pane a step toward `side`; the Core
+    /// tells the Split as it is then.
+    fn nudge(&mut self, side: Side) {
+        if let Some(request) = self.bar.as_ref().and_then(|bar| bar.nudge(side)) {
+            let _ = self.requests.send((request, None));
+        }
     }
 
     /// Gives keys back to the Terminal they went to before (`by` -1), or

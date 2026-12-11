@@ -228,7 +228,7 @@ commit lands, with its tests and the broken builds they catch.
 - [x] Navigate Back and Forward through the Terminals looked at, as Rex
       (⌥⌘[ and ⌥⌘]; Herdr's and tmux's last pane).
 - [ ] The Sidebar's width, dragged by its edge and remembered.
-- [ ] Panes resized from the keyboard, and balanced.
+- [x] Panes resized from the keyboard, and balanced.
 - [ ] Copy mode: the history gone through and selected from the keyboard,
       as Rex's (⇧⌘C) and Herdr's.
 - [ ] A skill and a hook that tell agents they run in Moonship and how to
