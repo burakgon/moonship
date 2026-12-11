@@ -350,6 +350,10 @@ pub struct Bar {
     /// The Sidebar is put away: the Main area takes the window, under a
     /// strip the window's buttons sit in.
     hidden: bool,
+    /// The window is in native full screen: its title bar and traffic lights
+    /// hide, so the head buttons center on the card header's line, dragging
+    /// is off, and a hidden Sidebar needs no top strip.
+    full_screen: bool,
     sidebar: Sidebar,
     facts: HashMap<u32, Facts>,
     /// The focus the Core last told: a change to it is followed, so that
@@ -413,6 +417,7 @@ impl Bar {
         Bar {
             told,
             hidden: false,
+            full_screen: false,
             sidebar: Sidebar::default(),
             facts: HashMap::new(),
             told_focus: None,
@@ -462,7 +467,7 @@ impl Bar {
         let (_, _, _, width) = self.update.as_ref().filter(|_| !self.hidden)?;
         let plus = self.button(Button::New);
         let (height, width) = (px(size::UPDATE), width + 2 * px(size::PILL_X + 3.0));
-        Some(Rect { x: plus.x - px(6.0) - width, y: px(size::BUTTON_LINE) - height / 2, width, height })
+        Some(Rect { x: plus.x - px(6.0) - width, y: px(self.button_line()) - height / 2, width, height })
     }
 
     /// Measures each Terminal's name and what its row calls its folder, as
@@ -578,13 +583,30 @@ impl Bar {
         Rect { x: tile.x + (tile.width - width) / 2, y: tile.y + (tile.height - height) / 2, width, height }
     }
 
+    /// Where the head's buttons sit vertically: aligned with the window's
+    /// traffic lights, or centered on the card header's line in full screen
+    /// where the title bar hides.
+    fn button_line(&self) -> f64 {
+        if self.full_screen { size::MARGIN + size::HEADER / 2.0 } else { size::BUTTON_LINE }
+    }
+
     /// Where a button of the head is: at its end, on the line of the
     /// window's own buttons.
     fn button(&self, button: Button) -> Rect {
         let px = |points: f64| (points * self.scale).round() as i32;
         let (side, index) = (px(size::BUTTON), BUTTONS.iter().position(|&b| b == button).unwrap_or(0) as i32);
         let end = px(size::WIDTH - size::PAD) - index * side;
-        Rect { x: end - side, y: px(size::BUTTON_LINE) - side / 2, width: side, height: side }
+        Rect { x: end - side, y: px(self.button_line()) - side / 2, width: side, height: side }
+    }
+
+    /// Sets whether the window is in native full screen: whether that
+    /// changed.
+    pub fn set_full_screen(&mut self, full_screen: bool) -> bool {
+        if self.full_screen == full_screen {
+            return false;
+        }
+        self.full_screen = full_screen;
+        true
     }
 
     /// Puts the Sidebar away, or shows it again, from the next layout on.
@@ -716,6 +738,9 @@ impl Bar {
     /// head; the margin above the Main area's cards; the header of a
     /// Terminal alone there, which no drag takes out of a Split.
     pub fn moves_window(&self, x: f64, y: f64) -> bool {
+        if self.full_screen {
+            return false;
+        }
         let px = |points: f64| points * self.scale;
         let main = self.main_area();
         let head = x < f64::from(main.x) && y < px(size::HEAD);
@@ -866,7 +891,11 @@ impl Bar {
     /// too, under the strip the window's buttons sit in.
     pub fn main_area(&self) -> Rect {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (x, y) = if self.hidden { (px(size::MARGIN), px(size::STRIP)) } else { (px(SIDE), px(size::MARGIN)) };
+        let (x, y) = if self.hidden {
+            (px(size::MARGIN), px(if self.full_screen { size::MARGIN } else { size::STRIP }))
+        } else {
+            (px(SIDE), px(size::MARGIN))
+        };
         Rect { x, y, width: (self.size.0 as i32 - x - px(size::MARGIN)).max(1), height: (self.size.1 as i32 - y - px(size::MARGIN)).max(1) }
     }
 
@@ -1854,5 +1883,32 @@ mod tests {
         assert_eq!(bar.folder_in(2, 80), Some(("moonship", 80)));
         assert_eq!(bar.folder_in(2, 56), Some(("moonship", 56)));
         assert_eq!(bar.folder_in(2, 55), None);
+    }
+
+    #[test]
+    fn full_screen_aligns_head_buttons_and_update_pill_and_drops_hidden_sidebar_strip() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows.push(Node::Terminal(1));
+        bar.show_update(Some(("ready", "Update".into(), true)));
+        bar.lay_out((1200, 700), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        let win_plus = bar.button(Button::New);
+        let win_pill = bar.update_pill().unwrap();
+        assert_eq!(win_plus.y + win_plus.height / 2, 16);
+        assert_eq!(win_pill.y + win_pill.height / 2, 16);
+        assert!(bar.moves_window(100.0, 16.0));
+        assert!(bar.set_full_screen(true));
+        bar.lay_out((1200, 700), 1.0);
+        let full_plus = bar.button(Button::New);
+        let full_pill = bar.update_pill().unwrap();
+        assert_eq!(full_plus.y + full_plus.height / 2, 25);
+        assert_eq!(full_pill.y + full_pill.height / 2, 25);
+        assert!(!bar.moves_window(100.0, 16.0));
+        bar.hide(true);
+        bar.lay_out((1200, 700), 1.0);
+        assert_eq!(bar.main_area().y, 8);
+        assert!(bar.set_full_screen(false));
+        bar.lay_out((1200, 700), 1.0);
+        assert_eq!(bar.main_area().y, 32);
     }
 }

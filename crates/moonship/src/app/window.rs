@@ -623,6 +623,12 @@ impl Viewer {
                 }
             }
             Event::Open(path) => self.open_folder(&path),
+            Event::FullScreen(full) => {
+                if self.bar.as_mut().is_some_and(|bar| bar.set_full_screen(full)) {
+                    self.place();
+                    view.request_frame();
+                }
+            }
             Event::Command(number) if number >= ROW_TAG => {
                 let (id, action) = (((number - ROW_TAG) >> 4) as u32, (number - ROW_TAG) & 0xf);
                 self.row_command(view, id, action);
@@ -2227,6 +2233,7 @@ impl Viewer {
             ["surfaces"] => reply_text(&view.surfaces().to_string()),
             ["restorable"] => reply_text(&view.restorable().to_string()),
             ["tabbing"] => reply_text(&view.tabbing_mode().to_string()),
+            ["collection-behavior"] => reply_text(&format!("{:x}", view.collection_behavior())),
             ["draggable"] => reply_text(&view.press_moves_window().to_string()),
             ["pasteboard"] => reply_text(&view.pasteboard_text().unwrap_or_default()),
             // Answered with what was copied, once Copy is handled: after this.
@@ -2252,6 +2259,18 @@ impl Viewer {
             },
             ["focus", how @ ("in" | "out")] => {
                 view.focus(*how == "in");
+                reply(Ok(()));
+            }
+            ["fullscreen", "enter"] => {
+                view.enter_full_screen();
+                reply(Ok(()));
+            }
+            ["fullscreen", "exit"] => {
+                view.exit_full_screen();
+                reply(Ok(()));
+            }
+            ["fullscreen", "fail"] => {
+                view.fail_full_screen();
                 reply(Ok(()));
             }
             ["leave"] => {
@@ -2294,7 +2313,6 @@ impl Viewer {
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
             ["window-title"] => reply_text(&view.window_title()),
-            ["full-screen-capable"] => reply_text(&view.full_screen_capable().to_string()),
             // A command, by its number, as a menu item tells it.
             ["command", number] => match number.parse() {
                 Ok(number) => {

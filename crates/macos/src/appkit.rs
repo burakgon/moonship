@@ -177,6 +177,9 @@ pub enum Event {
     /// outside its window: dropped on its Dock icon, opened with it from
     /// Finder, or sent by Finder's service.
     Open(String),
+    /// The window entered or left native full screen, where its title bar
+    /// and traffic lights hide.
+    FullScreen(bool),
 }
 
 /// What was dropped on the view: a file, by its path, or text.
@@ -261,6 +264,9 @@ methods! {
     fn is_restorable() -> bool = Instance c"NSWindow" c"isRestorable";
     fn set_tabbing_mode(mode: isize) = Instance c"NSWindow" c"setTabbingMode:";
     fn tabbing_mode() -> isize = Instance c"NSWindow" c"tabbingMode";
+    fn set_collection_behavior(behavior: usize) = Instance c"NSWindow" c"setCollectionBehavior:";
+    fn collection_behavior() -> usize = Instance c"NSWindow" c"collectionBehavior";
+    fn style_mask() -> usize = Instance c"NSWindow" c"styleMask";
     fn set_title(title: Id) = Instance c"NSWindow" c"setTitle:";
     fn window_title_of() -> Id = Instance c"NSWindow" c"title";
     fn set_frame_autosave_name(name: Id) -> bool = Instance c"NSWindow" c"setFrameAutosaveName:";
@@ -396,8 +402,6 @@ methods! {
     fn set_windows_menu(menu: Id) = Instance c"NSApplication" c"setWindowsMenu:";
     fn set_services_menu(menu: Id) = Instance c"NSApplication" c"setServicesMenu:";
     fn set_help_menu(menu: Id) = Instance c"NSApplication" c"setHelpMenu:";
-    fn collection_behavior() -> usize = Instance c"NSWindow" c"collectionBehavior";
-    fn set_collection_behavior(behavior: usize) = Instance c"NSWindow" c"setCollectionBehavior:";
     fn services_menu() -> Id = Instance c"NSApplication" c"servicesMenu";
     fn help_menu() -> Id = Instance c"NSApplication" c"helpMenu";
     fn perform_key_equivalent(event: Id) -> bool = Instance c"NSMenu" c"performKeyEquivalent:";
@@ -419,6 +423,11 @@ methods! {
     fn copy_message(sender: Id) = Instance c"NSTextView" c"copy:";
     fn did_become_key_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidBecomeKey:";
     fn did_resign_key_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
+    fn will_enter_full_screen_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillEnterFullScreen:";
+    fn did_enter_full_screen_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidEnterFullScreen:";
+    fn will_exit_full_screen_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillExitFullScreen:";
+    fn did_exit_full_screen_message(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidExitFullScreen:";
+    fn did_fail_to_enter_full_screen_message(window: Id) = Protocol c"NSWindowDelegate" c"windowDidFailToEnterFullScreen:";
     fn set_marked_text_message(string: Id, selected: NSRange, replacement: NSRange) = Protocol c"NSTextInputClient" c"setMarkedText:selectedRange:replacementRange:";
     fn insert_text_message(string: Id, replacement: NSRange) = Protocol c"NSTextInputClient" c"insertText:replacementRange:";
 }
@@ -795,6 +804,10 @@ impl View {
                 return false;
             }
             let window = view_window(self.0);
+            // NSWindowStyleMaskFullScreen: a full-screen window cannot be dragged or zoomed.
+            if style_mask(window) & (1 << 14) != 0 {
+                return false;
+            }
             if click_count(event) < 2 {
                 perform_window_drag(window, event);
                 return true;
@@ -844,6 +857,12 @@ impl View {
     pub fn tabbing_mode(self) -> isize {
         // SAFETY: a live view, in its window.
         unsafe { tabbing_mode(view_window(self.0)) }
+    }
+
+    /// The window's `NSWindowCollectionBehavior` flags.
+    pub fn collection_behavior(self) -> usize {
+        // SAFETY: a live view, in its window.
+        unsafe { collection_behavior(view_window(self.0)) }
     }
 
     /// Whether AppKit moves the window by a press on the view, as it would
@@ -1061,12 +1080,6 @@ impl View {
         let Ok(title) = cf::string(title) else { return };
         // SAFETY: a live view's live window, which copies the title.
         unsafe { set_title(view_window(self.0), title.as_id()) }
-    }
-
-    /// Whether the view's window may take the whole screen.
-    pub fn full_screen_capable(self) -> bool {
-        // SAFETY: a live view's live window.
-        unsafe { collection_behavior(view_window(self.0)) & 1 << 7 != 0 }
     }
 
     /// What the view's window is called.
@@ -1296,6 +1309,36 @@ impl View {
             } else {
                 did_resign_key_message(self.0, std::ptr::null_mut());
             }
+        }
+    }
+
+    /// Tells the view its window entered native full screen, as AppKit
+    /// would: for tests, without putting the window on screen.
+    pub fn enter_full_screen(self) {
+        // SAFETY: a live view, which implements the NSWindowDelegate methods.
+        unsafe {
+            will_enter_full_screen_message(self.0, std::ptr::null_mut());
+            did_enter_full_screen_message(self.0, std::ptr::null_mut());
+        }
+    }
+
+    /// Tells the view its window left native full screen, as AppKit would:
+    /// for tests.
+    pub fn exit_full_screen(self) {
+        // SAFETY: a live view, which implements the NSWindowDelegate methods.
+        unsafe {
+            will_exit_full_screen_message(self.0, std::ptr::null_mut());
+            did_exit_full_screen_message(self.0, std::ptr::null_mut());
+        }
+    }
+
+    /// Tells the view its window started entering native full screen and
+    /// failed, as AppKit would: for tests.
+    pub fn fail_full_screen(self) {
+        // SAFETY: a live view, which implements the NSWindowDelegate methods.
+        unsafe {
+            will_enter_full_screen_message(self.0, std::ptr::null_mut());
+            did_fail_to_enter_full_screen_message(self.0, view_window(self.0));
         }
     }
 
@@ -1930,6 +1973,11 @@ callbacks! {
     fn window_did_become_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidBecomeKey:";
     fn window_did_resign_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
     fn window_did_change_occlusion_state(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidChangeOcclusionState:";
+    fn window_will_enter_full_screen(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillEnterFullScreen:";
+    fn window_did_enter_full_screen(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidEnterFullScreen:";
+    fn window_will_exit_full_screen(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillExitFullScreen:";
+    fn window_did_exit_full_screen(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidExitFullScreen:";
+    fn window_did_fail_to_enter_full_screen(window: Id) = Protocol c"NSWindowDelegate" c"windowDidFailToEnterFullScreen:";
     fn mouse_down(event: Id) = Instance c"NSResponder" c"mouseDown:";
     fn mouse_up(event: Id) = Instance c"NSResponder" c"mouseUp:";
     fn mouse_dragged(event: Id) = Instance c"NSResponder" c"mouseDragged:";
@@ -2217,6 +2265,28 @@ extern "C" fn window_did_resign_key(this: Id, _: Sel, _: Id) {
 
 extern "C" fn window_did_change_occlusion_state(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Visible(View(this).on_screen()));
+}
+
+extern "C" fn window_will_enter_full_screen(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::FullScreen(true));
+}
+
+extern "C" fn window_did_enter_full_screen(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::FullScreen(true));
+    fit(this);
+}
+
+extern "C" fn window_will_exit_full_screen(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::FullScreen(false));
+}
+
+extern "C" fn window_did_exit_full_screen(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::FullScreen(false));
+    fit(this);
+}
+
+extern "C" fn window_did_fail_to_enter_full_screen(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::FullScreen(false));
 }
 
 extern "C" fn mouse_down(this: Id, _: Sel, event: Id) {

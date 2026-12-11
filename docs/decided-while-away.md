@@ -852,12 +852,11 @@ say the word and it changes.
   deliberately broken builds; Finder lists a service once macOS has read
   the installed bundle, which a test does not wait for.
 - **The menus are a Mac app's** (since 2026-12-11): the App's menu offers
-  the Services; the View menu's last item is Enter Full Screen, ⌃⌘F, which
-  AppKit names Exit Full Screen there, and the window may take the whole
-  screen, from its green button too; the Window menu is AppKit's to list
-  the window in, with Zoom under Minimize and Bring All to Front last; and
-  a Help menu, where AppKit puts its search of the menus, leads to the
-  README. Proven against 4 deliberately broken builds.
+  the Services; the window may take the whole screen (see ⌃⌘F, under
+  Keys); the Window menu is AppKit's to list the window in, with Zoom under
+  Minimize and Bring All to Front last; and a Help menu, where AppKit puts
+  its search of the menus, leads to the README. Proven against 4
+  deliberately broken builds.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the
@@ -1090,6 +1089,20 @@ say the word and it changes.
   against 5 deliberately broken builds (one survived at first when the
   out-of-range check was run while already focused on the last row, now
   checked from non-last rows).
+- **⌃⌘F enters and leaves native full screen** (View menu "Enter Full
+  Screen" with `toggleFullScreen:`, which AppKit retitles itself and keeps
+  as the single visible full-screen item without duplicating it; matching
+  Rex's Toggle Full Screen, Ghostty, Terminal.app, iTerm2 and standard
+  Mac apps). `Window::new` sets `NSWindowCollectionBehaviorFullScreenPrimary`
+  so both the main App and one-Terminal windows can enter native full
+  screen. `NSWindowDelegate` full-screen callbacks tell the App when the
+  title bar and traffic lights hide: with the Sidebar shown, its head
+  buttons (`+` and the update pill) shift from the traffic-light line
+  (`16pt`) to the card header's centerline (`25pt`) while rows stay
+  aligned with the Pane top; with the Sidebar hidden (`⌘/`), the Main
+  area reclaims the `32pt` traffic-light strip; and window dragging is
+  disabled until full screen ends or fails. Proven on U.S. and Turkish-Q
+  against 5 deliberately broken builds.
 
 ## Agents
 

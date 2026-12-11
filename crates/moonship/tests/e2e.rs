@@ -4822,7 +4822,9 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
     // ... the View menu full screen, with ⌃⌘F, for a window that may take
     // it, ...
     assert!(has("View", "item Enter Full Screen\ttoggleFullScreen:\tf\t140000\t"), "{:#?}", menu("View"));
-    assert_eq!(app.ask("full-screen-capable"), "ok true");
+    let behavior = app.ask("collection-behavior");
+    let behavior = usize::from_str_radix(behavior.strip_prefix("ok ").unwrap(), 16).unwrap();
+    assert_ne!(behavior & 0x80, 0, "{behavior:x}");
     // ... the Window menu is AppKit's to list the window in, with Zoom and
     // Bring All to Front, ...
     assert!(menus.lines().any(|line| line == "menu Window\twindows"), "{menus}");
@@ -10433,4 +10435,150 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     one.frame(&ms);
     key(&mut one, "down", 0x24, COMMAND | SHIFT, RETURN);
     wait_until_sent(&ms, &single, "^[[13;10u");
+}
+
+#[test]
+fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open_app(&ms);
+    let windowed = app.describe_until(|d| d.find("pane", &id).is_some() && d.find("button", "new").is_some());
+
+    let equivalent = |app: &mut AppWindow, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]| {
+        let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
+        app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
+    };
+    let check_view_menu = |app: &mut AppWindow, label: &str| {
+        let menus = app.ask("menus");
+        let all_lines: Vec<&str> = menus.strip_prefix("ok ").unwrap_or(&menus).split("\\n").collect();
+        // Across the entire menu bar, AppKit keeps exactly one visible
+        // toggleFullScreen: item (no second full-screen item added).
+        let visible_fs: Vec<&&str> = all_lines
+            .iter()
+            .filter(|line| line.contains("\ttoggleFullScreen:\t") && line.contains("\tvisible\t"))
+            .collect();
+        assert_eq!(visible_fs.len(), 1, "{label}: expected 1 visible toggleFullScreen: item, got {visible_fs:#?}\nall menus: {all_lines:#?}");
+        let view_lines: Vec<&str> = all_lines
+            .iter()
+            .copied()
+            .skip_while(|line| *line != "menu View" && !line.starts_with("menu View\t"))
+            .skip(1)
+            .take_while(|line| !line.starts_with("menu "))
+            .collect();
+        assert!(
+            view_lines.iter().any(|line| line.starts_with("item Enter Full Screen\ttoggleFullScreen:\t") && line.contains("\tvisible\t")),
+            "{label}: missing visible Enter Full Screen in View menu: {view_lines:#?}"
+        );
+        // ⌃⌘F (COMMAND | CONTROL = 0x140000) is bound to toggleFullScreen: either
+        // directly on the visible item or on macOS's hidden alternate.
+        assert!(
+            view_lines.iter().any(|line| {
+                line.starts_with("item Enter Full Screen\ttoggleFullScreen:\tf\t140000\t0\t")
+                    && (line.ends_with("\tvisible\tnot-when-hidden") || line.ends_with("\thidden\twhen-hidden"))
+            }),
+            "{label}: missing ⌃⌘F binding on toggleFullScreen: in View menu: {view_lines:#?}"
+        );
+        // Separated from the scroll items above it.
+        let fs_pos = view_lines.iter().position(|line| line.starts_with("item Enter Full Screen\ttoggleFullScreen:\t")).unwrap();
+        assert_eq!(view_lines.get(fs_pos.saturating_sub(1)).copied(), Some("separator"), "{label}: View menu: {view_lines:#?}");
+    };
+
+    // 1. View menu has "Enter Full Screen" with toggleFullScreen: and ⌃⌘F, with
+    //    no second full-screen item added by AppKit.
+    check_view_menu(&mut app, "APP");
+
+    // 2. Window collectionBehavior includes NSWindowCollectionBehaviorFullScreenPrimary (0x80).
+    let behavior_reply = app.ask("collection-behavior");
+    let behavior = usize::from_str_radix(behavior_reply.strip_prefix("ok ").unwrap_or(""), 16)
+        .unwrap_or_else(|_| panic!("unexpected collection-behavior reply: {behavior_reply:?}"));
+    assert_ne!(behavior & (1 << 7), 0, "expected NSWindowCollectionBehaviorFullScreenPrimary in {behavior:#x}");
+
+    // 3. performKeyEquivalent: leaves ⌃⌘F on both U.S. and Turkish-QWERTY-PC.
+    for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
+        assert_eq!(app.ask(&format!("layout {layout}")), "ok");
+        assert_eq!(equivalent(&mut app, 0x03, COMMAND | CONTROL, ["\u{06}", "f", "F"]), "ok left", "{layout}");
+    }
+
+    // 4. Windowed layout baseline: + sits on the traffic-light line (higher than
+    //    the card header's center), first row aligns with the Pane top, and
+    //    clicking the Sidebar head or lone card header moves the window.
+    let win_plus = windowed.find("button", "new").unwrap();
+    let win_header = windowed.find("header", &id).unwrap();
+    let win_row = windowed.find("row", &id).unwrap();
+    let win_pane = windowed.find("pane", &id).unwrap();
+    assert!(win_plus[1] + win_plus[3] / 2 < win_header[1] + win_header[3] / 2, "windowed plus {win_plus:?} should align above header {win_header:?}");
+    assert_eq!(win_row[1], win_pane[1], "first row top should match pane top");
+    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    assert_eq!(app.ask("moves"), "ok 1");
+    app.click_at(windowed.center("header", &id));
+    assert_eq!(app.ask("moves"), "ok 1,1");
+
+    // 5. Entering full screen (title bar and traffic lights hide): + shifts down
+    //    to center on the card header's line with clean clearance from the top
+    //    edge and above the first row; first row still aligns with the Pane top;
+    //    clicking the Sidebar head or lone card header does NOT move the window.
+    assert_eq!(app.ask("fullscreen enter"), "ok");
+    let full = app.describe();
+    let full_plus = full.find("button", "new").unwrap();
+    let full_header = full.find("header", &id).unwrap();
+    let full_row = full.find("row", &id).unwrap();
+    let full_pane = full.find("pane", &id).unwrap();
+    assert!(full_plus[1] > win_plus[1], "full-screen plus {full_plus:?} should drop off the traffic-light line {win_plus:?}");
+    assert_eq!(full_plus[1] + full_plus[3] / 2, full_header[1] + full_header[3] / 2, "full-screen plus {full_plus:?} should align with header {full_header:?}");
+    assert!(full_plus[1] >= full_header[1], "full-screen plus {full_plus:?} too close to screen top");
+    assert!(full_plus[1] + full_plus[3] < full_row[1], "full-screen plus {full_plus:?} overlaps first row {full_row:?}");
+    assert_eq!(full_row[1], full_pane[1], "first row top should still match pane top in full screen");
+    app.click_at((full_plus[0] / 2, full_plus[1] + full_plus[3] / 2));
+    app.click_at(full.center("header", &id));
+    assert_eq!(app.ask("moves"), "ok 1,1", "full-screen clicks must not drag the window");
+
+    // 6. With the Sidebar hidden (⌘/) in full screen, there are no traffic lights
+    //    so the Main area reclaims the top traffic-light strip (same top margin as
+    //    with the Sidebar shown); leaving full screen restores the traffic-light strip.
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
+    let full_hidden = app.describe_until(|d| d.find("button", "new").is_none());
+    let full_hidden_header = full_hidden.find("header", &id).unwrap();
+    assert_eq!(full_hidden_header[1], full_header[1], "full-screen hidden-Sidebar top inset should match MARGIN {full_header:?}, got {full_hidden_header:?}");
+    assert_eq!(full_hidden_header[0], full_hidden_header[1], "left and top margin should match in full screen with Sidebar hidden: {full_hidden_header:?}");
+
+    // Resizing in full screen lays out cleanly and renders a frame.
+    assert_eq!(app.ask("resize 1400 900"), "ok");
+    let resized = app.describe();
+    assert!(resized.find("pane", &id).unwrap()[2] > full_pane[2]);
+    app.frame(&ms);
+
+    // Leaving full screen with Sidebar still hidden restores the 32pt traffic-light strip.
+    assert_eq!(app.ask("fullscreen exit"), "ok");
+    let win_hidden = app.describe();
+    let win_hidden_header = win_hidden.find("header", &id).unwrap();
+    assert!(win_hidden_header[1] > full_hidden_header[1], "windowed hidden-Sidebar should restore traffic-light strip: {win_hidden_header:?} vs {full_hidden_header:?}");
+
+    // Showing Sidebar again restores the windowed + button line and dragging.
+    key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
+    let restored = app.describe_until(|d| d.find("button", "new").is_some());
+    assert_eq!(restored.find("button", "new"), Some(win_plus));
+    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    assert_eq!(app.ask("moves"), "ok 1,1,1");
+
+    // 7. A failed full-screen transition restores windowed layout too.
+    assert_eq!(app.ask("fullscreen fail"), "ok");
+    assert_eq!(app.describe().find("button", "new"), Some(win_plus));
+    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    assert_eq!(app.ask("moves"), "ok 1,1,1,1");
+
+    // 8. One-Terminal window (ONE) also has Enter Full Screen (no duplicate),
+    //    NSWindowCollectionBehaviorFullScreenPrimary, and leaves ⌃⌘F.
+    let mut one = AppWindow::open(&ms, &id);
+    one.frame(&ms);
+    check_view_menu(&mut one, "ONE");
+    let one_behavior_reply = one.ask("collection-behavior");
+    let one_behavior = usize::from_str_radix(one_behavior_reply.strip_prefix("ok ").unwrap_or(""), 16)
+        .unwrap_or_else(|_| panic!("unexpected ONE collection-behavior reply: {one_behavior_reply:?}"));
+    assert_ne!(one_behavior & (1 << 7), 0, "expected NSWindowCollectionBehaviorFullScreenPrimary on ONE: {one_behavior:#x}");
+    for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
+        assert_eq!(one.ask(&format!("layout {layout}")), "ok");
+        assert_eq!(equivalent(&mut one, 0x03, COMMAND | CONTROL, ["\u{06}", "f", "F"]), "ok left", "ONE {layout}");
+    }
 }
