@@ -1054,7 +1054,13 @@ say the word and it changes.
   shell without job control, as `sh -c`, runs its programs in its own
   process group, where nothing tells them apart from it: what it reports
   stays. A program that is no shell keeps what it reported when it takes
-  the terminal back from one it ran in front of.
+  the terminal back from one it ran in front of. Since 2026-12-11 (issue
+  #1), `Core::output` also watches the front right after a bell or
+  notification creates an inferred Status: a quiet foreground program
+  with echo off (as TUI agents run) that prints nothing more before
+  exiting otherwise never had its foreground process recorded, leaving
+  its inferred Status stuck once the shell returned. Proven against 4
+  deliberately broken builds.
 - **What a gone Agent finished stays until what runs after it asks**:
   done or error is the last it said, and the Sidebar keeps showing it;
   the next bell or notification, from whatever runs after it, supersedes

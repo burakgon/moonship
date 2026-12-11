@@ -6690,6 +6690,87 @@ fn a_new_agents_report_replaces_what_a_gone_agent_left() {
     assert_eq!(told, [format!("tab {shell}\nfocus {shell}\n"), format!("terminal {shell}\t-\tsh\t-\t-\t-\t-\t\t5\n")]);
 }
 
+#[test]
+fn a_quiet_inferred_agent_ends_when_its_shell_takes_the_terminal_back() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    // A foreground program with echo off (as TUI agents run) asks for
+    // attention via OSC 9, prints nothing more, and exits on a keypress:
+    // its inferred Status and Attention strip mark must clear when the
+    // shell takes the terminal back.
+    ms.ok(&["write", &shell, "sh -c \"stty -echo; printf '\\033]9;Ready\\033\\\\\\\\'; read x; stty echo\"\r"]);
+    wait_until_status_is(&ms, &format!("{shell}\tblocked\t-\t-\tReady\tinferred\n"));
+    assert!(ms.ok(&["layout"]).contains(&format!("unseen {shell}\n")));
+    ms.ok(&["write", &shell, "\r"]);
+    wait_until_status_is(&ms, "");
+    assert!(!ms.ok(&["layout"]).contains(&format!("unseen {shell}\n")));
+    // Same when superseding a gone Agent's finished Status via a bell (both
+    // without a Core restart and across a Core crash while it runs).
+    let done_claude = format!("{shell}\tdone\t-\tclaude\t\n");
+    ms.ok(&["write", &shell, "sh -c \"printf '\\033]7501;state=done:app=claude\\033\\\\\\\\'; echo a-done; read x\"\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"a-done"));
+    ms.ok(&["write", &shell, "\r"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    assert_eq!(ms.ok(&["status"]), done_claude);
+    ms.ok(&["write", &shell, "sh -c \"stty -echo; sleep 2.5; printf '\\a'; read x; stty echo\"\r"]);
+    wait_until_status_is(&ms, &format!("{shell}\tblocked\t-\t-\t\tinferred\n"));
+    ms.ok(&["write", &shell, "\r"]);
+    wait_until_status_is(&ms, "");
+    ms.ok(&["write", &shell, "sh -c \"stty -echo; printf '\\033]9;Again\\033\\\\\\\\'; read x; stty echo\"\r"]);
+    wait_until_status_is(&ms, &format!("{shell}\tblocked\t-\t-\tAgain\tinferred\n"));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["status"]), format!("{shell}\tblocked\t-\t-\tAgain\tinferred\n"));
+    ms.ok(&["write", &shell, "\r"]);
+    wait_until_status_is(&ms, "");
+    // A bell from the shell itself (no foreground program) still stands.
+    ms.ok(&["write", &shell, "sleep 2.5; printf '\\a'; echo shell-rang\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"shell-rang"));
+    assert_eq!(ms.ok(&["status"]), format!("{shell}\tblocked\t-\t-\t\tinferred\n"));
+}
+
+#[test]
+fn closing_an_agent_and_opening_another_leaves_no_stale_state_in_the_app() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    let a = ms.open(&["sh", "-c", r"printf '\033]2;Agent A Title\033\\\033]7501;state=blocked:kind=permission:app=claude:msg=QXBwcm92ZQ\033\\ready-a\n'; exec cat"]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"ready-a"));
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    let badge = |app: &mut AppWindow| {
+        let reply = app.ask("badge");
+        reply.strip_prefix("ok").unwrap_or_else(|| panic!("badge: {reply}")).trim().to_owned()
+    };
+    let badge_until = |app: &mut AppWindow, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while badge(app) != wanted {
+            assert!(Instant::now() < deadline, "the badge never read {wanted:?}: {:?}", badge(app));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    // Agent A waits unseen in the Attention strip and Dock badge.
+    app.describe_until(|d| d.find("strip", &a).is_some() && d.find("pane", &shell).is_some());
+    badge_until(&mut app, "1");
+    assert_eq!(ms.ok(&["status"]), format!("{a}\tblocked\tpermission\tclaude\tApprove\n"));
+    // Closing Agent A while unseen and opening Agent B leaves no stale entry,
+    // badge count, focus, pane, or Sidebar facts from A.
+    ms.ok(&["close", &a]);
+    let b = ms.open(&["sh", "-c", r"printf '\033]2;Agent B Title\033\\\033]7501;state=working:app=codex:msg=QnVpbGRpbmc\033\\ready-b\n'; exec cat"]);
+    ms.wait_for_screen(&b, |rows| rows.contains(&"ready-b"));
+    ms.ok(&["focus", &b]);
+    let shown = app.describe_until(|d| d.find("pane", &b).is_some() && d.find("row", &a).is_none());
+    assert!(shown.find("strip", &a).is_none(), "stale Attention strip entry for A: {:?}", shown.0);
+    assert!(shown.find("pane", &a).is_none(), "stale Pane for A: {:?}", shown.0);
+    assert_eq!(rows(&shown), [shell.clone(), b.clone()]);
+    badge_until(&mut app, "");
+    assert_eq!(ms.ok(&["status"]), format!("{b}\tworking\t-\tcodex\tBuilding\n"));
+    let sidebar = ms.follow();
+    let _layout = sidebar.next();
+    let facts = format!("{}{}", sidebar.next(), sidebar.next());
+    assert!(!facts.contains(&format!("terminal {a}\t")) && !facts.contains("claude") && !facts.contains("Approve") && !facts.contains("Agent A Title"), "stale facts: {facts}");
+    assert!(facts.contains(&format!("terminal {b}\tAgent B Title\tsh\t-\tworking\t-\tcodex\tBuilding\t")), "missing B facts: {facts}");
+}
+
 /// The last row with anything on it ends with a shell's prompt.
 fn at_prompt(rows: &[&str]) -> bool {
     rows.iter().rev().find(|row| !row.is_empty()).is_some_and(|row| row.ends_with('$'))

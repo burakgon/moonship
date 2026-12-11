@@ -1118,15 +1118,18 @@ impl Core {
         // Whatever ran in front and is gone is over before what the output
         // asks for is heard.
         changed |= self.watch_front(id);
+        let mut asked = false;
         for event in events {
             match event {
                 vt::Event::Reply(reply) => self.send_keeper(&ToKeeper::Input { id, bytes: reply }),
                 vt::Event::Bell => {
                     self.attention(id, None);
+                    asked = true;
                     changed = true;
                 }
                 vt::Event::Notification(text) => {
                     self.attention(id, Some(text));
+                    asked = true;
                     changed = true;
                 }
                 vt::Event::Resume(body) => self.heard_resume(id, &body),
@@ -1134,6 +1137,12 @@ impl Core {
                 // it shows.
                 vt::Event::Clipboard(_) => {}
             }
+        }
+        // A program that just started being watched by asking for attention
+        // must have its foreground process recorded now, in case it prints
+        // nothing more before exiting back to its shell.
+        if asked {
+            changed |= self.watch_front(id);
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
         // An image coming in chunks is waited for, up to what the Keeper
