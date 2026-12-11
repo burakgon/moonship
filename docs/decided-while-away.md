@@ -1827,14 +1827,18 @@ at `50930a4`; the protocol is
   busy Mac, where the bare binary's came in 100, and 393 ms the first time
   macOS saw the newly signed code.
 
-- **Its icon** is the Apollo Lunar Module cut out of a moon in phase, an
-  Icon Composer source in `assets/Moonship.icon` that `tools/bundle.sh`
-  compiles with Xcode's actool: macOS draws it in Liquid Glass, light,
-  dark, tinted and clear. The lander is a hole, not a shape, so that it
-  shows in the tinted and clear looks, which draw every shape as light
-  glass; its descent stage is gold, as the real one's foil, which is what
-  tells it apart at 16 px. The bundle grows to some 3.3 MB, the binary
-  in it staying under 2.
+- **Its icon** is a moon with a ship in orbit round it (the owner chose
+  it from three on 2026-12-11, after the first, a Lunar Module cut out of
+  a moon, was judged ugly): an Icon Composer source in
+  `assets/Moonship.icon`, written by `tools/icon.py`, that
+  `tools/bundle.sh` compiles with Xcode's actool. Every layer is a plain
+  vector shape and the system lays its glass, light and shadow over them;
+  the field is the brand's ink as an automatic gradient, so that in dark
+  the system puts its own dark field behind it, as Apple's apps do, and
+  tinted and clear work as theirs. The ring is one loop behind the moon
+  and, in front, the arc that crosses it, ending under the ship so that
+  no seam shows. The bundle grows to some 3.3 MB, the binary in it
+  staying under 2.
 
 - **Updates** (ADR-0007): fetched by themselves and offered as "Update to
   x.y.z" at the Sidebar's head, as Rex and Ghostty do with Sparkle but

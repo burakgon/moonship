@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="128" height="128" alt="">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-dark.png">
+    <img src="docs/images/icon-light.png" width="128" height="128" alt="">
+  </picture>
 </p>
 
 <h1 align="center">Moonship</h1>

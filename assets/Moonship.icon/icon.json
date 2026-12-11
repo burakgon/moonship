@@ -1,169 +1,281 @@
 {
-  "fill-specializations" : [
+  "fill": {
+    "automatic-gradient": "srgb:0.30980,0.49020,1.00000,1.00000"
+  },
+  "groups": [
     {
-      "value" : {
-        "linear-gradient" : [
-          "srgb:0.30980,0.49020,1.00000,1.00000",
-          "srgb:0.13725,0.22745,0.69020,1.00000"
-        ],
-        "orientation" : {
-          "start" : {
-            "x" : 0.5,
-            "y" : 0
-          },
-          "stop" : {
-            "x" : 0.5,
-            "y" : 1
-          }
-        }
-      }
-    },
-    {
-      "appearance" : "dark",
-      "value" : {
-        "linear-gradient" : [
-          "srgb:0.07843,0.09804,0.20000,1.00000",
-          "srgb:0.00000,0.00000,0.00000,1.00000"
-        ],
-        "orientation" : {
-          "start" : {
-            "x" : 0.5,
-            "y" : 0
-          },
-          "stop" : {
-            "x" : 0.5,
-            "y" : 1
-          }
-        }
-      }
-    }
-  ],
-  "groups" : [
-    {
-      "layers" : [
+      "layers": [
         {
-          "fill-specializations" : [
+          "image-name": "ship.svg",
+          "name": "ship",
+          "glass": true,
+          "fill-specializations": [
             {
-              "value" : {
-                "solid" : "srgb:0.95686,0.71373,0.24706,1.00000"
+              "value": {
+                "solid": "srgb:1.00000,0.96471,0.86275,1.00000"
               }
             },
             {
-              "appearance" : "dark",
-              "value" : {
-                "solid" : "srgb:0.95686,0.71373,0.24706,1.00000"
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.00000,0.96471,0.86275,1.00000"
               }
             },
             {
-              "appearance" : "tinted",
-              "value" : {
-                "solid" : "gray:0.60000,1.00000"
+              "appearance": "tinted",
+              "value": {
+                "solid": "gray:1.00000,1.00000"
               }
-            }
-          ],
-          "glass" : true,
-          "hidden-specializations" : [
-            {
-              "value" : false
-            },
-            {
-              "appearance" : "tinted",
-              "value" : true
-            }
-          ],
-          "image-name" : "stage.svg",
-          "name" : "Stage"
-        }
-      ],
-      "name" : "Descent stage",
-      "shadow" : {
-        "kind" : "none",
-        "opacity" : 0
-      },
-      "specular" : true,
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
-      }
-    },
-    {
-      "layers" : [
-        {
-          "fill-specializations" : [
-            {
-              "value" : {
-                "solid" : "srgb:0.13333,0.21176,0.56078,1.00000"
-              }
-            },
-            {
-              "appearance" : "dark",
-              "value" : {
-                "solid" : "srgb:0.16471,0.22745,0.50196,1.00000"
-              }
-            },
-            {
-              "appearance" : "tinted",
-              "value" : {
-                "solid" : "gray:0.35000,1.00000"
-              }
-            }
-          ],
-          "glass" : false,
-          "image-name" : "shade.svg",
-          "name" : "Dark side",
-          "opacity-specializations" : [
-            {
-              "value" : 0.3
-            },
-            {
-              "appearance" : "dark",
-              "value" : 0.5
-            },
-            {
-              "appearance" : "tinted",
-              "value" : 0.35
             }
           ]
         },
         {
-          "fill-specializations" : [
+          "image-name": "glow.svg",
+          "name": "glow",
+          "glass": false,
+          "opacity-specializations": [
             {
-              "value" : {
-                "solid" : "srgb:0.95294,0.96471,1.00000,1.00000"
+              "value": 1.0
+            },
+            {
+              "appearance": "dark",
+              "value": 1.0
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.0
+            }
+          ]
+        }
+      ],
+      "name": "Ship",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "ring-near.svg",
+          "name": "ring-near",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             },
             {
-              "appearance" : "dark",
-              "value" : {
-                "solid" : "srgb:0.91373,0.93333,1.00000,1.00000"
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.82745,0.87059,1.00000,1.00000"
               }
             },
             {
-              "appearance" : "tinted",
-              "value" : {
-                "solid" : "gray:1.00000,1.00000"
+              "appearance": "tinted",
+              "value": {
+                "solid": "gray:1.00000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "name": "Near side",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "craters.svg",
+          "name": "craters",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.56078,0.63922,0.93333,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.49804,0.57255,0.85098,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "gray:0.50000,1.00000"
               }
             }
           ],
-          "glass" : true,
-          "image-name" : "moon.svg",
-          "name" : "Moon"
+          "opacity-specializations": [
+            {
+              "value": 0.3
+            },
+            {
+              "appearance": "dark",
+              "value": 0.32
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.3
+            }
+          ]
+        },
+        {
+          "image-name": "shade.svg",
+          "name": "shade",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.16863,0.27451,0.74510,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.11765,0.16471,0.43137,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "gray:0.30000,1.00000"
+              }
+            }
+          ],
+          "opacity-specializations": [
+            {
+              "value": 0.32
+            },
+            {
+              "appearance": "dark",
+              "value": 0.62
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.4
+            }
+          ]
+        },
+        {
+          "image-name": "moon.svg",
+          "name": "moon",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "linear-gradient": [
+                  "srgb:1.00000,1.00000,1.00000,1.00000",
+                  "srgb:0.86275,0.89020,1.00000,1.00000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.3,
+                    "y": 0.2
+                  },
+                  "stop": {
+                    "x": 0.75,
+                    "y": 0.9
+                  }
+                }
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.95686,0.96471,1.00000,1.00000",
+                  "srgb:0.72157,0.77255,0.94902,1.00000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.3,
+                    "y": 0.2
+                  },
+                  "stop": {
+                    "x": 0.75,
+                    "y": 0.9
+                  }
+                }
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "gray:1.00000,1.00000"
+              }
+            }
+          ]
         }
       ],
-      "name" : "Moon",
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.45
+      "name": "Moon",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
       },
-      "specular" : true,
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "ring-far.svg",
+          "name": "ring-far",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.82745,0.87059,1.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "gray:1.00000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "name": "Far side",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.2
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
       }
     }
   ],
-  "supported-platforms" : {
-    "squares" : [
+  "supported-platforms": {
+    "squares": [
       "macOS"
     ]
   }
