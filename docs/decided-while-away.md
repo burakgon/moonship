@@ -1214,6 +1214,18 @@ say the word and it changes.
   the App opens a Terminal of its own instead. Proven by a test of the
   App and one under a Core of before, against 5 deliberately broken
   builds.
+- **⌥⌘←, ⌥⌘→, ⌥⌘↑ and ⌥⌘↓ give keys to the Pane in that direction** in
+  the Split shown, as Focus Pane Left, Right, Up and Down under Next and
+  Previous Pane in the Window menu (matching Rex's Focus Pane
+  Left/Right/Up/Down, Ghostty's `goto_split` and iTerm2's Select Pane
+  Left/Right/Above/Below). Picks the Pane that borders the focused one on
+  that side and overlaps it most along the shared edge, breaking equal
+  overlaps toward the top or left (matching Ghostty's top-left preference
+  and no-wrap edge behavior in `SplitTree.swift`, while preferring the
+  larger shared edge on asymmetrical splits rather than Ghostty's
+  top-left-corner distance). No Pane that way: nothing happens. Proven on
+  U.S. and Turkish-Q against 6 deliberately broken builds (a 7th dropping
+  the positive-overlap guard is equivalent on a tiled rectangle).
 - **A program's exit removes nothing in the Core.** Its Terminal stays,
   its screen readable and its exit code reported, until it is closed: a
   Helper that failed must still show why, and a script or an Agent that

@@ -10104,3 +10104,137 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
         assert_eq!(ms2.ok(&["read", id]).trim(), "", "{id} heard a key");
     }
 }
+
+#[test]
+fn option_command_arrows_focus_the_bordering_pane_with_most_overlap() {
+    let ms = Moonship::new();
+    const ARROWS: usize = 1 << 21 | 1 << 23;
+    let (up, down, left, right) = (["\u{f700}"; 3], ["\u{f701}"; 3], ["\u{f702}"; 3], ["\u{f703}"; 3]);
+    let focused = |app: &mut AppWindow, id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ms.ok(&["layout"]).lines().any(|line| line.starts_with("focus") && line.split_whitespace().nth(1) == Some(id)) {
+            assert!(Instant::now() < deadline, "{id} never had the keys:\n{}", ms.ok(&["layout"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.describe();
+    };
+    let equivalent = |app: &mut AppWindow, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]| {
+        let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
+        app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
+    };
+
+    // Build a 4-Pane Split with asymmetric edges:
+    //   +-------+-----------+
+    //   |       |     b     | (25% height)
+    //   |   a   +-----+-----+
+    //   |       |  c  |  d  | (75% height; c is 25% wide, d is 75% wide)
+    //   +-------+-----+-----+
+    let ids: Vec<String> = (0..4).map(|_| ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
+    let [a, b, c, d] = [&ids[0], &ids[1], &ids[2], &ids[3]];
+    ms.ok(&["join", b, a, "right"]);
+    ms.ok(&["join", c, b, "down"]);
+    ms.ok(&["divide", b, "down", "25"]);
+    ms.ok(&["join", d, c, "right"]);
+    ms.ok(&["divide", c, "right", "25"]);
+    // So:
+    // - From a going Right: b (25% height) vs c (75% height) -> picks c (most overlap); d doesn't border a.
+    // - From b going Down: c (25% width) vs d (75% width) -> picks d (most overlap)!
+    // - From d going Left: picks c (borders d); a does NOT border d.
+    // - From d going Up: picks b (borders d).
+    // - From c going Left: picks a.
+    // - From c going Right: picks d.
+    // - From c going Up: picks b.
+    // - From b going Left: picks a.
+    // - Edges: a+Left, a+Up, a+Down, b+Up, b+Right, c+Down, d+Right, d+Down -> do nothing!
+    ms.ok(&["focus", a]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|desc| ids.iter().all(|id| desc.find("pane", id).is_some()));
+    focused(&mut app, a);
+
+    // Window menu items exist right under Next Pane and Previous Pane.
+    let menus = app.ask("menus");
+    let window_lines: Vec<&str> = menus
+        .strip_prefix("ok ")
+        .unwrap_or(&menus)
+        .split("\\n")
+        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("menu "))
+        .collect();
+    let prev_pane_idx = window_lines.iter().position(|l| l.starts_with("item Previous Pane\t")).expect("Previous Pane");
+    assert_eq!(window_lines.get(prev_pane_idx + 1).copied(), Some("item Focus Pane Left\tcommand:\t\\\\u{f702}\t180000\t36\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 2).copied(), Some("item Focus Pane Right\tcommand:\t\\\\u{f703}\t180000\t37\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 3).copied(), Some("item Focus Pane Up\tcommand:\t\\\\u{f700}\t180000\t38\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 4).copied(), Some("item Focus Pane Down\tcommand:\t\\\\u{f701}\t180000\t39\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+
+    // Test on both U.S. and Turkish-QWERTY-PC layouts.
+    for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
+        assert_eq!(app.ask(&format!("layout {layout}")), "ok");
+        // performKeyEquivalent: on the view leaves all four ⌥⌘ arrows.
+        for (code, chars) in [(0x7b, left), (0x7c, right), (0x7e, up), (0x7d, down)] {
+            assert_eq!(equivalent(&mut app, code, COMMAND | OPTION | ARROWS, chars), "ok left", "{layout} {code:x}");
+        }
+        // Start on a: Left/Up/Down do nothing (no Pane that way).
+        ms.ok(&["focus", a]);
+        focused(&mut app, a);
+        for (code, chars) in [(0x7b, left), (0x7e, up), (0x7d, down)] {
+            key(&mut app, "down", code, COMMAND | OPTION | ARROWS, chars);
+            app.describe();
+            assert!(ms.ok(&["layout"]).contains(&format!("focus {a}")), "{layout}: edge key {code:x} moved focus");
+        }
+        // a -> Right picks c (75% vertical overlap beats b's 25%).
+        key(&mut app, "down", 0x7c, COMMAND | OPTION | ARROWS, right);
+        focused(&mut app, c);
+        // c -> Right picks d.
+        key(&mut app, "down", 0x7c, COMMAND | OPTION | ARROWS, right);
+        focused(&mut app, d);
+        // d -> Right / Down do nothing.
+        for (code, chars) in [(0x7c, right), (0x7d, down)] {
+            key(&mut app, "down", code, COMMAND | OPTION | ARROWS, chars);
+            app.describe();
+            assert!(ms.ok(&["layout"]).contains(&format!("focus {d}")), "{layout}: edge key {code:x} moved focus from d");
+        }
+        // d -> Up picks b.
+        key(&mut app, "down", 0x7e, COMMAND | OPTION | ARROWS, up);
+        focused(&mut app, b);
+        // b -> Down picks d (75% horizontal overlap beats c's 25%).
+        key(&mut app, "down", 0x7d, COMMAND | OPTION | ARROWS, down);
+        focused(&mut app, d);
+        // d -> Left picks c (borders d; a does not).
+        key(&mut app, "down", 0x7b, COMMAND | OPTION | ARROWS, left);
+        focused(&mut app, c);
+        // c -> Up picks b, b -> Left picks a.
+        key(&mut app, "down", 0x7e, COMMAND | OPTION | ARROWS, up);
+        focused(&mut app, b);
+        key(&mut app, "down", 0x7b, COMMAND | OPTION | ARROWS, left);
+        focused(&mut app, a);
+    }
+
+    // While Settings is open, NSMenu::performKeyEquivalent: itself dispatches ⌥⌘→.
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|desc| desc.find("setting", "card").is_some());
+    key(&mut app, "down", 0x7c, COMMAND | OPTION | ARROWS, right);
+    app.describe_until(|desc| desc.find("setting", "card").is_none());
+    focused(&mut app, c);
+
+    // Equal vertical overlap (50/50) breaks the tie toward the top Pane (b),
+    // matching Ghostty's top-left preference.
+    ms.ok(&["divide", b, "down", "50"]);
+    ms.ok(&["focus", a]);
+    focused(&mut app, a);
+    key(&mut app, "down", 0x7c, COMMAND | OPTION | ARROWS, right);
+    focused(&mut app, b);
+
+    // None of the ⌥⌘ arrow keys leaked to any kitty-protocol Terminal.
+    for id in &ids {
+        assert_eq!(ms.ok(&["read", id]).trim(), "", "{id} heard a key");
+    }
+
+    // In a one-Terminal window (no Sidebar), ⌥⌘← is not bound and reaches a kitty program.
+    let single = ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&single, |rows| rows[0] == "ready");
+    let mut one = AppWindow::open(&ms, &single);
+    one.frame(&ms);
+    key(&mut one, "down", 0x7b, COMMAND | OPTION | ARROWS, left);
+    wait_until_sent(&ms, &single, "^[[1;11D");
+}

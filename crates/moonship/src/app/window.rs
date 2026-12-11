@@ -37,6 +37,7 @@ use super::renderer::{Align, Mark, Renderer};
 use super::sidebar::{self, Bar, Button, Divider, Rect};
 use super::theme::{DARK, Theme};
 use super::SCALE;
+use crate::layout::Side;
 use crate::settings::{self, FONT_SIZES, Settings};
 use crate::{claude, cli};
 use crate::wire::{self, Reply, Request};
@@ -460,6 +461,12 @@ const LEFT_BRACKET: u16 = 0x21;
 /// The keys of the digits 1 to 9, in their places on a U.S. keyboard.
 const DIGITS: [u16; 9] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19];
 
+/// The arrow keys' codes (`kVK_LeftArrow`..`kVK_UpArrow`).
+const LEFT: u16 = 0x7b;
+const RIGHT: u16 = 0x7c;
+const DOWN: u16 = 0x7d;
+const UP: u16 = 0x7e;
+
 /// How far the pointer goes, in points, before a press is a drag.
 const DRAG: f64 = 4.0;
 
@@ -672,6 +679,10 @@ impl Viewer {
                         Command::LastTerminal => self.show_terminal(view, None),
                         Command::NextPane => self.step_pane(view, 1),
                         Command::PreviousPane => self.step_pane(view, -1),
+                        Command::PaneLeft => self.focus_pane(view, Side::Left),
+                        Command::PaneRight => self.focus_pane(view, Side::Right),
+                        Command::PaneUp => self.focus_pane(view, Side::Up),
+                        Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::Find => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.open_finding(view);
@@ -1492,6 +1503,10 @@ impl Viewer {
             (held, LEFT_BRACKET) if held == COMMAND | SHIFT => Command::PreviousTerminal,
             (COMMAND, RIGHT_BRACKET) => Command::NextPane,
             (COMMAND, LEFT_BRACKET) => Command::PreviousPane,
+            (held, LEFT) if held == COMMAND | OPTION => Command::PaneLeft,
+            (held, RIGHT) if held == COMMAND | OPTION => Command::PaneRight,
+            (held, UP) if held == COMMAND | OPTION => Command::PaneUp,
+            (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
             _ => return false,
         };
         self.handle(view, Event::Command(command as isize));
@@ -1579,6 +1594,13 @@ impl Viewer {
         }
         let id = self.panes[(self.focused as isize + by).rem_euclid(self.panes.len() as isize) as usize].id;
         self.look_at(view, id);
+    }
+
+    /// Gives keys to the Pane bordering the focused one on `side`, if any.
+    fn focus_pane(&mut self, view: View, side: Side) {
+        if let Some(id) = self.bar.as_ref().and_then(|bar| bar.pane_in(side)) {
+            self.look_at(view, id);
+        }
     }
 
     fn look_at(&mut self, view: View, id: u32) {

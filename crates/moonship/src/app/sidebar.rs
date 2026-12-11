@@ -961,6 +961,40 @@ impl Bar {
         &self.shown
     }
 
+    /// The Pane in the focused Split that borders the focused Pane on `side`
+    /// and overlaps it most along the shared edge, breaking ties toward the
+    /// top or left; none if no Pane borders it on that side.
+    pub fn pane_in(&self, side: Side) -> Option<u32> {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let focus = self.focus()?;
+        let row = self.sidebar.rows.iter().find(|row| row.contains(focus))?;
+        let gap = px(size::GUTTER).max(1);
+        let (mut parts, mut dividers) = (Vec::new(), Vec::new());
+        divide(row, self.main_area(), gap, px(size::LEAST), &mut parts, &mut dividers);
+        let &(_, current) = parts.iter().find(|&&(id, _)| id == focus)?;
+        parts
+            .into_iter()
+            .filter(|&(id, _)| id != focus)
+            .filter_map(|(id, rect)| {
+                let borders = match side {
+                    Side::Left => rect.x + rect.width + gap == current.x,
+                    Side::Right => current.x + current.width + gap == rect.x,
+                    Side::Up => rect.y + rect.height + gap == current.y,
+                    Side::Down => current.y + current.height + gap == rect.y,
+                };
+                if !borders {
+                    return None;
+                }
+                let overlap = match side {
+                    Side::Left | Side::Right => (current.y + current.height).min(rect.y + rect.height) - current.y.max(rect.y),
+                    Side::Up | Side::Down => (current.x + current.width).min(rect.x + rect.width) - current.x.max(rect.x),
+                };
+                (overlap > 0).then_some((id, rect, overlap))
+            })
+            .max_by_key(|&(id, rect, overlap)| (overlap, std::cmp::Reverse(rect.y), std::cmp::Reverse(rect.x), std::cmp::Reverse(id)))
+            .map(|(id, _, _)| id)
+    }
+
     /// Lays out the Main area: the focused row, its Panes divided as its
     /// shares say.
     fn lay_out_main(&mut self) {

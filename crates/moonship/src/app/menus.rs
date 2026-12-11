@@ -60,10 +60,15 @@ pub enum Command {
     Terminal7,
     Terminal8,
     LastTerminal,
+    /// Give keys to the Pane bordering the focused one on that side.
+    PaneLeft,
+    PaneRight,
+    PaneUp,
+    PaneDown,
 }
 
 impl Command {
-    const ALL: [Command; 35] = [
+    const ALL: [Command; 39] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -99,6 +104,10 @@ impl Command {
         Command::Terminal7,
         Command::Terminal8,
         Command::LastTerminal,
+        Command::PaneLeft,
+        Command::PaneRight,
+        Command::PaneUp,
+        Command::PaneDown,
     ];
 
     /// The command a menu item gives by its number.
@@ -209,6 +218,10 @@ pub const APP: [Menu; 5] = [
             Separator,
             Do("Next Pane", Command::NextPane as isize, "]", COMMAND),
             Do("Previous Pane", Command::PreviousPane as isize, "[", COMMAND),
+            Do("Focus Pane Left", Command::PaneLeft as isize, "\u{f702}", COMMAND | OPTION),
+            Do("Focus Pane Right", Command::PaneRight as isize, "\u{f703}", COMMAND | OPTION),
+            Do("Focus Pane Up", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
+            Do("Focus Pane Down", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
         ],
     },
 ];
