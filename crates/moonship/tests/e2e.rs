@@ -9464,6 +9464,76 @@ fn the_view_menu_scrolls_the_history_a_page_at_a_time_and_to_either_end() {
 }
 
 #[test]
+fn a_scroll_bar_comes_out_as_the_wheel_moves_the_history_and_moves_it_when_dragged() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[2J'; seq 1 40; printf end; read y; printf '\\033[?1049h\\033[H\\033[?25lfull'; read z"]);
+    ms.ok(&["resize", &id, "10", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4] == "end");
+    let picture = |first: u32| {
+        let text: Vec<String> = (first..first + 5).map(|n| n.to_string()).collect();
+        let reference = ms.open(&["sh", "-c", &format!("read x; printf '\\033[?25l\\033[H\\033[2J{}'; read y", text.join("\\r\\n"))]);
+        ms.ok(&["resize", &reference, "10", "5"]);
+        ms.ok(&["write", &reference, "\r"]);
+        ms.wait_for_screen(&reference, |shown| shown == text);
+        Picture::render(&ms, &reference, 10, 5)
+    };
+    let (top, second) = (picture(1), picture(6));
+    let cells = top.rgba.len();
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, before) = app.frame(&ms);
+    let shows = |picture: &Picture| {
+        let expected = picture.rgba.clone();
+        move |pixels: &[u8]| pixels[..cells] == expected[..]
+    };
+    let pane = app.describe_until(|d| d.find("pane", &id).is_some()).find("pane", &id).unwrap();
+    let [left, high, wide, tall] = pane;
+    // At rest there is none.
+    assert!(app.describe().find("scroller", &id).is_none());
+    // The wheel moves the history back: it comes out along the Pane's right
+    // edge, its thumb low in its track, as the rows shown are near the end.
+    assert_eq!(app.ask(&format!("wheel {} {} 3", left + wide / 4, high + tall / 2)), "ok");
+    let thumb = app.describe_until(|d| d.find("scroller", &id).is_some()).find("scroller", &id).unwrap();
+    let [x, y, w, h] = thumb;
+    assert!(x + w <= left + wide && x + w + wide / 10 >= left + wide, "{thumb:?} in {pane:?}");
+    assert!(w < wide / 10 && h < tall && y > high + tall / 3 && y + h <= high + tall, "{thumb:?} in {pane:?}");
+    let (cx, cy) = (x + w / 2, y + h / 2);
+    let pixel = |pixels: &[u8]| pixels[(cy * width + cx) * 4..][..4].to_vec();
+    app.frame_until(&ms, |pixels| pixel(pixels) != pixel(&before));
+    // Once the history stays still, it goes.
+    app.describe_until(|d| d.find("scroller", &id).is_none());
+    // The pointer along the right edge brings it out; its thumb dragged to
+    // the top shows the oldest rows, and nothing is selected.
+    assert_eq!(app.ask(&format!("mouse move 0 {cx} {cy}")), "ok");
+    app.describe_until(|d| d.find("scroller", &id) == Some(thumb));
+    assert_eq!(app.ask(&format!("mouse down 0 {cx} {cy}")), "ok");
+    assert_eq!(app.ask(&format!("mouse drag 0 {cx} {}", high)), "ok");
+    let held = app.describe_until(|d| d.find("scroller", &id).is_some_and(|t| t[1] < high + tall / 4)).find("scroller", &id).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(app.describe().find("scroller", &id), Some(held), "out while held");
+    assert_eq!(app.ask(&format!("mouse up 0 {cx} {}", high)), "ok");
+    assert_eq!(app.ask("copy"), "ok");
+    app.describe_until(|d| d.find("scroller", &id).is_none());
+    app.frame_until(&ms, shows(&top));
+    // A press on its track below the thumb shows the next screen of rows.
+    let low = high + tall - tall / 8;
+    assert_eq!(app.ask(&format!("mouse move 0 {cx} {low}")), "ok");
+    app.describe_until(|d| d.find("scroller", &id).is_some());
+    assert_eq!(app.ask(&format!("mouse down 0 {cx} {low}")), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {cx} {low}")), "ok");
+    app.describe_until(|d| d.find("scroller", &id).is_none());
+    app.frame_until(&ms, shows(&second));
+    // On the alternate screen there is no history, and none.
+    assert_eq!(app.ask("scroll-to-bottom"), "ok");
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "full");
+    assert_eq!(app.ask(&format!("wheel {} {} 3", left + wide / 4, high + tall / 2)), "ok");
+    assert_eq!(app.ask(&format!("mouse move 0 {cx} {cy}")), "ok");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(app.describe().find("scroller", &id).is_none());
+}
+
+#[test]
 fn a_new_pane_opens_beside_the_terminal_in_its_folder_and_is_looked_at() {
     let ms = Moonship::new();
     let home = ms.dir.join("home");

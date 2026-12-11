@@ -1764,6 +1764,21 @@ say the word and it changes.
   Down (⌘PageDown) and Scroll to Bottom (⌘End), a screen at a time; on a laptop's keyboard, fn and the
   arrows with ⌘. Nothing while the alternate screen is shown, as the
   wheel. Proven by a test of the App against 4 deliberately broken builds.
+- **A scroll bar comes out as the history moves** (since 2026-12-11), as
+  Terminal.app's, iTerm2's and Ghostty's (`scrollbar = system`) do, in
+  macOS's overlay way: a thumb 6 points wide down the Pane's right edge,
+  over its text, in the text's color a little under half opaque, as long
+  of its track as the screen is of all the rows and as far down as the
+  rows shown are. The wheel brings it out, and the pointer along the
+  Pane's right edge; it stays a second after, then fades in a quarter of
+  one. Out, its thumb is dragged to show any part of the history, and a
+  press on its track above or below the thumb shows a screen more back or
+  on, as macOS's default; neither selects text or reaches a program that
+  takes the mouse. The keys that scroll leave it in, as macOS's own
+  scroll views do. None on the alternate screen, and none before the
+  Core has told where the history starts, which the first turn of the
+  wheel asks. Its look is mine, after macOS's (pictures checked in each
+  theme). Proven against 8 deliberately broken builds.
 
 ## Clear Scrollback
 

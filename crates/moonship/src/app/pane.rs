@@ -161,6 +161,31 @@ pub struct Viewport {
     bytes: Vec<u8>,
 }
 
+/// How long the scroll bar stays out once the history stops moving, or
+/// the pointer leaves it or lets go of it, and how long it then takes to
+/// fade: as macOS's overlay scroll bars.
+const SCROLLER_SHOWN: Duration = Duration::from_millis(1000);
+const SCROLLER_FADE: Duration = Duration::from_millis(250);
+
+/// The scroll bar's thumb, in points: its width, how far it keeps from the
+/// Pane's edges, and its shortest; and the width along the Pane's right
+/// edge where the pointer brings it out.
+const SCROLLER_WIDTH: f64 = 6.0;
+const SCROLLER_INSET: f64 = 3.0;
+const SCROLLER_LEAST: f64 = 24.0;
+const SCROLLER_GUTTER: f64 = 14.0;
+
+/// The scroll bar's thumb while it is out: a rectangle in pixels, and how
+/// opaque it is, from 0 to 1, as it fades.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thumb {
+    pub x: i32,
+    pub y: i32,
+    pub width: u16,
+    pub height: u16,
+    pub opacity: f64,
+}
+
 /// The history shown in place of the screen, from row `top` on.
 struct Back {
     top: u64,
@@ -293,6 +318,14 @@ pub struct Pane {
     typed: Option<Instant>,
     /// The Core told that its Terminal's output ended.
     over: bool,
+    /// The history's oldest row as the Core last told it, and the count of
+    /// the screen's resizes then, which may number the rows anew: the
+    /// scroll bar measures the history from it.
+    oldest: Option<(u64, u64)>,
+    /// When the scroll bar starts to fade, once out; and where its thumb is
+    /// held, in pixels from the thumb's top, while it is dragged.
+    scroller: Option<Instant>,
+    gripped: Option<f64>,
 }
 
 /// Attaches to Terminal `id`: the stream its changes come on, and the
@@ -455,6 +488,9 @@ impl Pane {
             asked: None,
             typed: None,
             over: false,
+            oldest: None,
+            scroller: None,
+            gripped: None,
         }
     }
 
@@ -483,6 +519,9 @@ impl Pane {
             && let Some(colors) = self.colors
         {
             self.fit(self.room.0, self.room.1, self.cell, self.scale, colors);
+        }
+        if let Some(viewport) = &viewport {
+            self.oldest = Some((viewport.start, resized));
         }
         if let Some(viewport) = viewport
             && self.wanted.is_some()
@@ -814,6 +853,9 @@ impl Pane {
     /// Gives the mouse to the program, if it tracks it and Shift is not
     /// held; else it selects.
     pub fn mouse(&mut self, view: View, mouse: appkit::Mouse) {
+        if self.scroll_bar(view, &mouse) {
+            return;
+        }
         let modes = lock(&self.live).screen.modes();
         if modes.mouse == vt::MouseTracking::None || mouse.modifiers & modifiers::SHIFT != 0 {
             self.select(view, mouse);
@@ -906,10 +948,120 @@ impl Pane {
                 None if !modes.alt_screen && matches!(wheel, vt::Wheel::Up | vt::Wheel::Down) => {
                     let rows = count as i64 * if wheel == vt::Wheel::Up { 1 } else { -1 };
                     self.scroll_back(view, rows);
+                    self.bring_out_scroller(view);
                 }
                 None => {}
             }
         }
+    }
+
+    /// The scroll bar's thumb while it is out: while the wheel moves the
+    /// history and a moment after, while the pointer is along the Pane's
+    /// right edge, and while the thumb is held; then it fades. None on the
+    /// alternate screen, without history, or before the Core has told
+    /// where the history starts.
+    pub fn thumb(&self, live: &Live, now: Instant) -> Option<Thumb> {
+        let opacity = match (self.gripped, self.scroller) {
+            (Some(_), _) => 1.0,
+            (None, Some(until)) if now <= until => 1.0,
+            (None, Some(until)) => 1.0 - (now - until).as_secs_f64() / SCROLLER_FADE.as_secs_f64(),
+            (None, None) => return None,
+        };
+        if opacity <= 0.0 {
+            return None;
+        }
+        let (x, y, width, height) = self.thumb_place(live)?;
+        Some(Thumb { x: x as i32, y: y as i32, width: width as u16, height: height as u16, opacity })
+    }
+
+    /// Where the scroll bar's thumb is, in pixels, out or not: its track
+    /// runs down the Pane's right edge, the thumb as long, of it, as the
+    /// screen is of all the rows, and as far down as the rows shown are.
+    fn thumb_place(&self, live: &Live) -> Option<(f64, f64, f64, f64)> {
+        let (oldest, top) = (self.oldest_row(live)?, live.top());
+        if live.screen.modes().alt_screen || top <= oldest {
+            return None;
+        }
+        let rows = u64::from(live.screen.size().1);
+        let shown = self.wanted.or(self.back.as_ref().map(|back| back.top)).unwrap_or(top).clamp(oldest, top);
+        let px = |points: f64| (points * self.scale).round();
+        let track = self.room.1 as f64 - 2.0 * px(SCROLLER_INSET);
+        let height = (track * rows as f64 / (top - oldest + rows) as f64).max(px(SCROLLER_LEAST)).min(track);
+        let y = self.at.1 as f64 + px(SCROLLER_INSET) + (track - height) * (shown - oldest) as f64 / (top - oldest) as f64;
+        let width = px(SCROLLER_WIDTH);
+        Some((self.at.0 as f64 + self.room.0 as f64 - px(SCROLLER_INSET) - width, y, width, height))
+    }
+
+    /// The history's oldest row, unless the screen was resized since the
+    /// Core told it.
+    fn oldest_row(&self, live: &Live) -> Option<u64> {
+        self.oldest.filter(|&(_, resized)| resized == live.resized).map(|(oldest, _)| oldest)
+    }
+
+    /// Brings the scroll bar out, or keeps it out, for a moment more.
+    fn bring_out_scroller(&mut self, view: View) {
+        self.scroller = Some(Instant::now() + SCROLLER_SHOWN);
+        view.request_frame();
+    }
+
+    /// Takes what the mouse does to the scroll bar, as macOS's overlay one:
+    /// the pointer along the Pane's right edge brings it out; out, a press
+    /// on its thumb holds it, and the history follows it as it is dragged,
+    /// and a press on its track above or below the thumb shows a screen
+    /// more back or on. Whether it took the mouse from the Terminal.
+    fn scroll_bar(&mut self, view: View, mouse: &appkit::Mouse) -> bool {
+        if let Some(grip) = self.gripped {
+            match mouse.kind {
+                MouseKind::Dragged => self.drag_thumb(view, mouse.y - grip),
+                MouseKind::Up => {
+                    self.gripped = None;
+                    self.bring_out_scroller(view);
+                }
+                _ => {}
+            }
+            return true;
+        }
+        let place = self.thumb_place(&lock(&self.live));
+        let Some((_, y, _, height)) = place else { return false };
+        let along = mouse.x >= self.at.0 as f64 + self.room.0 as f64 - SCROLLER_GUTTER * self.scale;
+        let out = self.scroller.is_some_and(|until| Instant::now() <= until + SCROLLER_FADE);
+        match mouse.kind {
+            MouseKind::Moved if along => {
+                self.bring_out_scroller(view);
+                false
+            }
+            MouseKind::Down if along && out && mouse.button == 0 => {
+                if (y..y + height).contains(&mouse.y) {
+                    self.gripped = Some(mouse.y - y);
+                } else {
+                    self.page(view, if mouse.y < y { 1 } else { -1 });
+                }
+                self.bring_out_scroller(view);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Shows the rows the thumb, its top dragged to pixel `to`, stands for.
+    fn drag_thumb(&mut self, view: View, to: f64) {
+        let (place, oldest, top) = {
+            let live = lock(&self.live);
+            (self.thumb_place(&live), self.oldest_row(&live), live.top())
+        };
+        let (Some((_, _, _, height)), Some(oldest)) = (place, oldest) else { return };
+        let px = |points: f64| (points * self.scale).round();
+        let (start, track) = (self.at.1 as f64 + px(SCROLLER_INSET), self.room.1 as f64 - 2.0 * px(SCROLLER_INSET));
+        let fraction = if track > height { ((to - start) / (track - height)).clamp(0.0, 1.0) } else { 1.0 };
+        let row = oldest + ((top - oldest) as f64 * fraction).round() as u64;
+        // A selection does not follow the history.
+        self.selection = None;
+        if row >= top {
+            self.leave_history(view);
+        } else if Some(row) != self.wanted {
+            self.want(row);
+        }
+        view.request_frame();
     }
 
     /// Shows the history `pages` screens further back (forward if

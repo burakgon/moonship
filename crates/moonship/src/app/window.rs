@@ -53,6 +53,10 @@ const SIDEBAR_HIDDEN: &str = "SidebarHidden";
 /// once asked for, as Terminal.app, iTerm2 and Ghostty keep it.
 const SECURE_KEYBOARD: &str = "SecureKeyboardEntry";
 
+/// How opaque a scroll bar's thumb is, out of 255: its Terminal's text at
+/// a little under half, as macOS's overlay thumbs.
+const SCROLLER_ALPHA: u8 = 0x73;
+
 /// What the Help menu leads to: the README, which tells how to use it.
 const HELP: &str = "https://github.com/burakgon/moonship#readme";
 const HIDE_SIDEBAR: &str = "Hide Sidebar";
@@ -1771,6 +1775,13 @@ impl Viewer {
     fn describe(&self) -> String {
         let rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         let panes: String = self.panes.iter().map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)).collect();
+        let now = Instant::now();
+        let scrollers: String = self
+            .panes
+            .iter()
+            .filter_map(|pane| Some((pane.id, pane.thumb(&lock(&pane.live), now)?)))
+            .map(|(id, thumb)| format!("scroller {id} {} {} {} {}\n", thumb.x, thumb.y, thumb.width, thumb.height))
+            .collect();
         let screen = self.screen.as_ref().map(SettingsScreen::describe).unwrap_or_default();
         let hint = self.hint().map(|hint| format!("hint new-terminal {hint}\n")).unwrap_or_default();
         let closing = self.closing.as_ref().map(CloseCard::describe).unwrap_or_default();
@@ -1784,7 +1795,7 @@ impl Viewer {
             MenuItem::Action(title, ..) | MenuItem::Command(title, ..) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
-        rows + &panes + &hint + &screen + &closing + &hooking + &finding + &switching + &context
+        rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &context
     }
 
     /// The switcher's card, laid out, and the Terminals it lists: while it
@@ -2013,6 +2024,20 @@ impl Viewer {
             let baseline = (14.0 * self.glyphs.scale).round() as i32;
             let text = std::borrow::Cow::Borrowed(HINT);
             over.push(Mark::Label { text, style: Style::Entry, x: hint.x, y: hint.y + baseline, width: hint.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
+        }
+        // The scroll bars out, over their Terminals, in their text's color,
+        // as macOS's overlay ones: drawn on while they fade.
+        let mut fading = false;
+        for (pane, live) in self.panes.iter().zip(&lives) {
+            if let Some(thumb) = pane.thumb(live, started) {
+                let [r, g, b] = self.theme.foreground;
+                let alpha = (f64::from(SCROLLER_ALPHA) * thumb.opacity).round() as u8;
+                over.push(Mark::Rect { x: thumb.x, y: thumb.y, width: thumb.width, height: thumb.height, radius: thumb.width / 2, color: [r, g, b, alpha] });
+                fading = true;
+            }
+        }
+        if fading {
+            view.request_frame();
         }
         if let (Some(bar), Some(finding)) = (self.find_bar(), self.panes.get(self.focused).and_then(Pane::finding)) {
             let status = FindBar::status(finding);
