@@ -368,6 +368,10 @@ pub struct Bar {
     /// What the Main area shows, and the dividers between them.
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
+    /// The Pane zoomed to fill the Main area, and the Split's Terminals when
+    /// it was zoomed: App state alone, cleared when focus or that Split
+    /// changes.
+    zoomed: Option<(u32, Vec<u32>)>,
     rule: Option<Rect>,
     /// The window's size and pixels to a point, as last laid out.
     size: (usize, usize),
@@ -419,6 +423,7 @@ impl Bar {
             lines: Vec::new(),
             shown: Vec::new(),
             dividers: Vec::new(),
+            zoomed: None,
             rule: None,
             size: (0, 0),
             scale: 1.0,
@@ -961,6 +966,33 @@ impl Bar {
         &self.shown
     }
 
+    /// Every Terminal in the focused row, in the Split's order.
+    pub fn split_ids(&self) -> Vec<u32> {
+        let mut ids = Vec::new();
+        let focus = self.focus();
+        if let Some(row) = self.sidebar.rows.iter().find(|row| focus.is_some_and(|id| row.contains(id))) {
+            row.terminals(&mut ids);
+        }
+        ids
+    }
+
+    /// Zooms the focused Pane of a Split to fill the Main area, or puts it
+    /// back. Whether the zoom state changed.
+    pub fn toggle_zoom(&mut self) -> bool {
+        if self.zoomed.take().is_some() {
+            self.lay_out_main();
+            return true;
+        }
+        let Some(focus) = self.focus() else { return false };
+        let members = self.split_ids();
+        if members.len() < 2 {
+            return false;
+        }
+        self.zoomed = Some((focus, members));
+        self.lay_out_main();
+        true
+    }
+
     /// The Pane in the focused Split that borders the focused Pane on `side`
     /// and overlaps it most along the shared edge, breaking ties toward the
     /// top or left; none if no Pane borders it on that side.
@@ -996,13 +1028,25 @@ impl Bar {
     }
 
     /// Lays out the Main area: the focused row, its Panes divided as its
-    /// shares say.
+    /// shares say, or the zoomed Pane alone.
     fn lay_out_main(&mut self) {
         let px = |points: f64| (points * self.scale).round() as i32;
         let area = self.main_area();
         let (mut parts, mut dividers) = (Vec::new(), Vec::new());
         let focus = self.focus();
-        if let Some(row) = self.sidebar.rows.iter().find(|row| focus.is_some_and(|id| row.contains(id))) {
+        let row = self.sidebar.rows.iter().find(|row| focus.is_some_and(|id| row.contains(id)));
+        if let Some((id, members)) = &self.zoomed {
+            let mut now = Vec::new();
+            if let Some(row) = row {
+                row.terminals(&mut now);
+            }
+            if focus != Some(*id) || now != *members || now.len() < 2 {
+                self.zoomed = None;
+            }
+        }
+        if let Some((id, _)) = self.zoomed {
+            parts.push((id, area));
+        } else if let Some(row) = row {
             divide(row, area, px(size::GUTTER).max(1), px(size::LEAST), &mut parts, &mut dividers);
         }
         self.shown = parts

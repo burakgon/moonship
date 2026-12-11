@@ -124,6 +124,7 @@ framework! {
         fn CGImageGetBitmapInfo(image: CFTypeRef) -> u32;
         fn CGImageGetDataProvider(image: CFTypeRef) -> CFTypeRef;
         fn CGDataProviderCopyData(provider: CFTypeRef) -> CFTypeRef;
+        fn CGEventCreateKeyboardEvent(source: CFTypeRef, key: u16, down: bool) -> CFTypeRef;
         fn CGEventCreateMouseEvent(source: CFTypeRef, kind: u32, position: CGPoint, button: u32) -> CFTypeRef;
         fn CGEventCreateScrollWheelEvent2(source: CFTypeRef, units: u32, count: u32, wheel1: i32, wheel2: i32, wheel3: i32) -> CFTypeRef;
         fn CGEventSetLocation(event: CFTypeRef, location: CGPoint);

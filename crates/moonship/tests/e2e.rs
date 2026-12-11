@@ -10238,3 +10238,169 @@ fn option_command_arrows_focus_the_bordering_pane_with_most_overlap() {
     key(&mut one, "down", 0x7b, COMMAND | OPTION | ARROWS, left);
     wait_until_sent(&ms, &single, "^[[1;11D");
 }
+
+#[test]
+fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
+    let ms = Moonship::new();
+    let focused = |id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ms.ok(&["layout"]).lines().any(|line| line.starts_with("focus") && line.split_whitespace().nth(1) == Some(id)) {
+            assert!(Instant::now() < deadline, "{id} never had the keys:\n{}", ms.ok(&["layout"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let equivalent = |app: &mut AppWindow, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]| {
+        let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
+        app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
+    };
+
+    // Three Panes (a, b, c) in a Split, plus a standalone Tab t and an extra Tab e,
+    // all running kitty keyboard protocol with cursor hidden and identical title so
+    // the zoomed Pane's pixels can be compared directly against Tab t's Main area.
+    let script = "printf '\\033]0;same\\007\\033[?25l\\033[>1uready'; stty raw -echo; exec cat -v";
+    let ids: Vec<String> = (0..5).map(|_| ms.open(&["sh", "-c", script])).collect();
+    for id in &ids {
+        ms.wait_for_screen(id, |rows| rows[0] == "ready");
+    }
+    let [a, b, c, t, e] = [&ids[0], &ids[1], &ids[2], &ids[3], &ids[4]];
+    ms.ok(&["join", b, a, "right"]);
+    ms.ok(&["join", c, b, "down"]);
+    ms.ok(&["focus", t]);
+    let mut app = AppWindow::open_app(&ms);
+    let tab_desc = app.describe_until(|d| d.find("pane", t).is_some() && d.find("pane", a).is_none());
+    let full_pane = tab_desc.find("pane", t).unwrap();
+    let full_header = tab_desc.find("header", t).unwrap();
+    // Wait until title "same" has reached the Sidebar so header text matches.
+    let (w, h, tab_pixels) = app.frame(&ms);
+
+    // Window menu has "Zoom Pane" with ⇧⌘↩ (tag 40).
+    let menus = app.ask("menus");
+    let window_lines: Vec<&str> = menus
+        .strip_prefix("ok ")
+        .unwrap_or(&menus)
+        .split("\\n")
+        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("menu "))
+        .collect();
+    assert!(window_lines.contains(&"item Zoom Pane\tcommand:\t\\\\u{d}\t120000\t40\tvisible\tnot-when-hidden"), "missing Zoom Pane in {window_lines:#?}");
+
+    // performKeyEquivalent: leaves ⇧⌘↩ on both U.S. and Turkish-QWERTY-PC.
+    for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
+        assert_eq!(app.ask(&format!("layout {layout}")), "ok");
+        assert_eq!(equivalent(&mut app, 0x24, COMMAND | SHIFT, RETURN), "ok left", "{layout}");
+    }
+
+    // On a standalone Tab, ⇧⌘↩ does nothing and leaks nothing.
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    let after_tab = app.describe();
+    assert_eq!(after_tab.find("pane", t), Some(full_pane));
+
+    // Switch to the Split (a, b, c) and confirm all three Panes show with dividers.
+    ms.ok(&["focus", a]);
+    let split_desc = app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some());
+    assert!(split_desc.find("pane", a).unwrap()[2] < full_pane[2]);
+    assert!(split_desc.0.iter().any(|(kind, ..)| kind == "divider"));
+    let layout_before = ms.ok(&["layout"]);
+
+    // 1. ⇧⌘↩ zooms Pane a to fill the whole Main area, with no dividers and no
+    //    extra visual element (Main area pixels match Tab t pixel-for-pixel).
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    let zoomed_desc = app.describe_until(|d| d.find("pane", a) == Some(full_pane) && d.find("pane", b).is_none() && d.find("pane", c).is_none());
+    assert_eq!(zoomed_desc.find("header", a), Some(full_header));
+    assert!(zoomed_desc.0.iter().all(|(kind, ..)| kind != "divider"), "dividers while zoomed: {:?}", zoomed_desc.0);
+    // Zoom is App state alone: Core's layout did not change.
+    assert_eq!(ms.ok(&["layout"]), layout_before);
+    // Main area pixels of zoomed Pane a match standalone Tab t (no extra indicator).
+    let (zw, zh, zoomed_pixels) = app.frame(&ms);
+    assert_eq!((zw, zh), (w, h));
+    let main_x = full_header[0] as usize;
+    let main_y = full_header[1] as usize;
+    let main_w = full_header[2] as usize;
+    let main_h = (full_pane[1] + full_pane[3] - full_header[1]) as usize;
+    for row in main_y..main_y + main_h {
+        let start = (row * w + main_x) * 4;
+        let end = start + main_w * 4;
+        assert_eq!(zoomed_pixels[start..end], tab_pixels[start..end], "zoomed Main area differed from standalone Tab at row {row}");
+    }
+    // Unseen Pane b keeps running in the Core while a is zoomed.
+    ms.ok(&["write", b, "running-unseen"]);
+    ms.wait_for_screen(b, |rows| rows[0].contains("running-unseen"));
+    // Pressing ⇧⌘↩ again puts the Split back.
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some());
+
+    // 2. On Turkish-QWERTY-PC: focus the last Pane c, zoom with ⇧⌘↩, then
+    //    giving keys to another Pane via ⌘] wraps inside the Split (c -> a,
+    //    not NextTerminal c -> t) and puts the Split back.
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    ms.ok(&["focus", c]);
+    focused(c);
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("pane", c) == Some(full_pane) && d.find("pane", a).is_none());
+    key(&mut app, "down", 0x1e, COMMAND, ["ü", "ü", "Ü"]);
+    focused(a);
+    app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some());
+    // Zoom b, then ⌥⌘← focuses a and puts it back.
+    ms.ok(&["focus", b]);
+    focused(b);
+    const ARROWS: usize = 1 << 21 | 1 << 23;
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("pane", b) == Some(full_pane) && d.find("pane", a).is_none());
+    key(&mut app, "down", 0x7b, COMMAND | OPTION | ARROWS, ["\u{f702}"; 3]);
+    focused(a);
+    app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some());
+
+    // 3. A Pane opened/joined into that Split (even without moving focus off a) puts it back.
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("pane", a) == Some(full_pane) && d.find("pane", b).is_none());
+    ms.ok(&["join", e, c, "right"]);
+    app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some() && d.find("pane", e).is_some());
+
+    // 4. An unseen Pane closed in that Split (while a keeps focus and Split still has 3 Panes) puts it back.
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("pane", a) == Some(full_pane) && d.find("pane", e).is_none());
+    ms.ok(&["close", e]);
+    app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some() && d.find("pane", e).is_none());
+
+    // 5. Switching away to another Tab and back leaves the Split unzoomed.
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("pane", a) == Some(full_pane) && d.find("pane", b).is_none());
+    key(&mut app, "down", 0x19, COMMAND, ["9", "9", ")"]);
+    focused(t);
+    app.describe_until(|d| d.find("pane", t).is_some() && d.find("pane", a).is_none());
+    key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
+    focused(a);
+    app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some());
+
+    // 6. While Settings is open, NSMenu::performKeyEquivalent: dispatches ⇧⌘↩ directly.
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("setting", "card").is_none() && d.find("pane", a) == Some(full_pane) && d.find("pane", b).is_none());
+
+    // None of the ⇧⌘↩ presses leaked to kitty-protocol Terminals (a, c, t stayed "ready";
+    // b saw only the explicit "running-unseen" write).
+    for id in [a, c, t] {
+        assert_eq!(ms.ok(&["read", id]).trim(), "ready", "{id} heard a key");
+    }
+    assert_eq!(ms.ok(&["read", b]).trim(), "readyrunning-unseen");
+
+    // ⌘↩ without Shift does not zoom (and passes through to the kitty program).
+    key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
+    app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some());
+    key(&mut app, "down", 0x24, COMMAND, RETURN);
+    ms.wait_for_screen(a, |rows| rows[0] == "ready^[[13;9u");
+    let after_cmd_return = app.describe();
+    assert!(after_cmd_return.find("pane", a).unwrap()[2] < full_pane[2]);
+    assert!(after_cmd_return.find("pane", b).is_some() && after_cmd_return.find("pane", c).is_some());
+
+    // In a one-Terminal window (no Sidebar), ⇧⌘↩ is not bound and reaches a kitty program.
+    let single = ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&single, |rows| rows[0] == "ready");
+    let mut one = AppWindow::open(&ms, &single);
+    one.frame(&ms);
+    key(&mut one, "down", 0x24, COMMAND | SHIFT, RETURN);
+    wait_until_sent(&ms, &single, "^[[13;10u");
+}

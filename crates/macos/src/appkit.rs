@@ -308,6 +308,7 @@ methods! {
     fn key_code() -> u16 = Instance c"NSEvent" c"keyCode";
     fn modifier_flags() -> usize = Instance c"NSEvent" c"modifierFlags";
     fn characters() -> Id = Instance c"NSEvent" c"characters";
+    fn characters_ignoring_modifiers() -> Id = Instance c"NSEvent" c"charactersIgnoringModifiers";
     fn characters_by_applying_modifiers(modifiers: usize) -> Id = Instance c"NSEvent" c"charactersByApplyingModifiers:";
     fn is_a_repeat() -> bool = Instance c"NSEvent" c"isARepeat";
     fn key_event(kind: usize, location: CGPoint, modifiers: usize, timestamp: f64, window: isize, context: Id, characters: Id, unmodified: Id, repeat: bool, code: u16) -> Id = Class c"NSEvent" c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:";
@@ -890,8 +891,8 @@ impl View {
 
     fn hand_key(self, key: &Key, only_the_view: bool) -> Result<bool, String> {
         let kind = key.kind.ok_or("no kind of key event")?;
-        let unmodified = if key.modifiers & modifiers::SHIFT != 0 { &key.shifted } else { &key.base };
-        let (characters, unmodified) = (cf::string(&key.characters)?, cf::string(unmodified)?);
+        let unmodified_text = if key.modifiers & modifiers::SHIFT != 0 { &key.shifted } else { &key.base };
+        let (characters, unmodified) = (cf::string(&key.characters)?, cf::string(unmodified_text)?);
         let class = objc::class(c"NSEvent").ok_or("no NSEvent")?;
         let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
         let (event_kind, message): (usize, unsafe fn(Id, Id)) = match kind {
@@ -923,8 +924,15 @@ impl View {
                 }
                 let menu = main_menu(shared_application(app));
                 let for_menus = held || key.modifiers & modifiers::FUNCTION != 0;
-                if down && for_menus && !menu.is_null() && perform_key_equivalent(menu, event) {
-                    return Ok(true);
+                if down && for_menus && !menu.is_null() {
+                    // AppKit's NSMenu ignores Shift on synthetic NSEvents made
+                    // with keyEventWithType:; a CGEvent-backed NSEvent matches
+                    // Shift as a real keyboard does, whenever the host layout
+                    // produces the same character for this key.
+                    let menu_event = cg_menu_event(class, key, unmodified_text).unwrap_or(event);
+                    if perform_key_equivalent(menu, menu_event) {
+                        return Ok(true);
+                    }
                 }
                 // On a key window, an NSTextInputClient whose
                 // performKeyEquivalent: and menus leave a StandardKeyBinding.dict
@@ -2346,6 +2354,30 @@ pub fn dropped_through(name: &str, kind: &str, value: &str) -> Result<Vec<Droppe
 }
 /// The pasteboard's type for plain text, `NSPasteboardTypeString`.
 const PLAIN_TEXT: &str = "public.utf8-plain-text";
+
+/// A CGEvent-backed NSEvent for menu matching when the host keyboard layout
+/// maps `key.code` to `unmodified` (or `key.base`), so `NSMenu` enforces Shift
+/// as on a real keyboard while tests simulating another layout keep the
+/// synthetic event.
+///
+/// # Safety
+/// `class` is `NSEvent`; called within an autorelease pool.
+unsafe fn cg_menu_event(class: Id, key: &Key, unmodified: &str) -> Option<Id> {
+    let os = os().ok()?;
+    // SAFETY: a keyboard CGEvent this side owns, wrapped in an autoreleased
+    // NSEvent within the caller's pool.
+    unsafe {
+        let cg = Cf::take((os.cg.CGEventCreateKeyboardEvent)(std::ptr::null(), key.code, true))?;
+        (os.cg.CGEventSetFlags)(cg.as_ptr(), key.modifiers as u64);
+        let event = event_with_cg_event(class, cg.as_ptr());
+        if event.is_null() {
+            return None;
+        }
+        let unmod = cf::text(characters_ignoring_modifiers(event));
+        let base = cf::text(characters_by_applying_modifiers(event, 0));
+        (unmod == unmodified || base == key.base).then_some(event)
+    }
+}
 
 /// Formats a menu item's key equivalent without raw control or function
 /// characters, for `View::menus`.

@@ -1226,6 +1226,19 @@ say the word and it changes.
   top-left-corner distance). No Pane that way: nothing happens. Proven on
   U.S. and Turkish-Q against 6 deliberately broken builds (a 7th dropping
   the positive-overlap guard is equivalent on a tiled rectangle).
+- **⇧⌘↩ zooms the focused Pane of a Split** (Window menu "Zoom Pane",
+  matching Rex's Zoom Pane, Ghostty's `toggle_split_zoom` and iTerm2's
+  Maximize Active Pane). It fills the Split's whole Main area while the
+  other Panes keep running unseen in the Core, drawn identically to a
+  one-Pane Split with no extra visual element. Pressing ⇧⌘↩ again, giving
+  keys to another Pane (including ⌘] / ⌘[ stepping through the Split's
+  hidden Panes, or ⌥⌘←/→/↑/↓), opening or closing a Pane in that Split,
+  or switching away from that Split puts it back. Zoom is the App's state
+  alone: not kept in the layout, not sent to the Core. Control-mode key
+  dispatch now uses a `CGEvent`-backed `NSEvent` for `NSMenu` when the
+  host layout matches, so `NSMenu::performKeyEquivalent:` enforces Shift
+  as on a real keyboard (both ⌘↩ vs ⇧⌘↩ and ⌘] vs ⌘⇧]). Proven on U.S.
+  and Turkish-Q against 6 deliberately broken builds.
 - **A program's exit removes nothing in the Core.** Its Terminal stays,
   its screen readable and its exit code reported, until it is closed: a
   Helper that failed must still show why, and a script or an Agent that

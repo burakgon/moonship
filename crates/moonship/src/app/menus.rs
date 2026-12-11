@@ -65,10 +65,12 @@ pub enum Command {
     PaneRight,
     PaneUp,
     PaneDown,
+    /// Fill the Main area with the focused Pane of a Split, or put it back.
+    ZoomPane,
 }
 
 impl Command {
-    const ALL: [Command; 39] = [
+    const ALL: [Command; 40] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -108,6 +110,7 @@ impl Command {
         Command::PaneRight,
         Command::PaneUp,
         Command::PaneDown,
+        Command::ZoomPane,
     ];
 
     /// The command a menu item gives by its number.
@@ -222,6 +225,7 @@ pub const APP: [Menu; 5] = [
             Do("Focus Pane Right", Command::PaneRight as isize, "\u{f703}", COMMAND | OPTION),
             Do("Focus Pane Up", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
             Do("Focus Pane Down", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
+            Do("Zoom Pane", Command::ZoomPane as isize, "\r", COMMAND | SHIFT),
         ],
     },
 ];

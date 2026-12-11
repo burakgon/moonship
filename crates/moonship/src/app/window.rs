@@ -683,6 +683,7 @@ impl Viewer {
                         Command::PaneRight => self.focus_pane(view, Side::Right),
                         Command::PaneUp => self.focus_pane(view, Side::Up),
                         Command::PaneDown => self.focus_pane(view, Side::Down),
+                        Command::ZoomPane => self.zoom_pane(view),
                         Command::Find => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.open_finding(view);
@@ -1507,6 +1508,7 @@ impl Viewer {
             (held, RIGHT) if held == COMMAND | OPTION => Command::PaneRight,
             (held, UP) if held == COMMAND | OPTION => Command::PaneUp,
             (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
+            (held, RETURN | ENTER) if held == COMMAND | SHIFT => Command::ZoomPane,
             _ => return false,
         };
         self.handle(view, Event::Command(command as isize));
@@ -1589,10 +1591,13 @@ impl Viewer {
     /// Gives keys to the Pane `by` Panes after the one that has them, or
     /// before it, coming round at either end.
     fn step_pane(&mut self, view: View, by: isize) {
-        if self.panes.len() < 2 {
+        let Some(bar) = &self.bar else { return };
+        let ids = bar.split_ids();
+        if ids.len() < 2 {
             return;
         }
-        let id = self.panes[(self.focused as isize + by).rem_euclid(self.panes.len() as isize) as usize].id;
+        let Some(at) = bar.focus().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
+        let id = ids[(at as isize + by).rem_euclid(ids.len() as isize) as usize];
         self.look_at(view, id);
     }
 
@@ -1600,6 +1605,14 @@ impl Viewer {
     fn focus_pane(&mut self, view: View, side: Side) {
         if let Some(id) = self.bar.as_ref().and_then(|bar| bar.pane_in(side)) {
             self.look_at(view, id);
+        }
+    }
+
+    /// Zooms the focused Pane of a Split to fill the Main area, or puts it
+    /// back.
+    fn zoom_pane(&mut self, view: View) {
+        if self.bar.as_mut().is_some_and(Bar::toggle_zoom) {
+            self.show(view);
         }
     }
 
