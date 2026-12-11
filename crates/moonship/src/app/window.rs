@@ -95,6 +95,8 @@ enum Notifications {
         auth: Auth,
         posted: Vec<RecordedNotification>,
         removed: Vec<String>,
+        /// How many times the authorization would have been read again.
+        refreshed: usize,
     },
 }
 
@@ -112,6 +114,20 @@ impl Notifications {
             Notifications::Unavailable => None,
             Notifications::Real(cell) => cell.get().map(notify::Center::auth),
             Notifications::Control { auth, .. } => Some(*auth),
+        }
+    }
+
+    /// Reads the authorization again, as the user may have changed it in
+    /// System Settings while the window was away.
+    fn refresh(&mut self) {
+        match self {
+            Notifications::Unavailable => {}
+            Notifications::Real(cell) => {
+                if let Some(center) = cell.get() {
+                    center.refresh();
+                }
+            }
+            Notifications::Control { refreshed, .. } => *refreshed += 1,
         }
     }
 
@@ -300,7 +316,7 @@ fn open(
             let slot = Rc::new(OnceCell::new());
             (Notifications::Real(slot.clone()), Some(slot))
         }
-        (true, true) => (Notifications::Control { auth: Auth::NotAsked, posted: Vec::new(), removed: Vec::new() }, None),
+        (true, true) => (Notifications::Control { auth: Auth::NotAsked, posted: Vec::new(), removed: Vec::new(), refreshed: 0 }, None),
         (false, _) => (Notifications::Unavailable, None),
     };
     let viewer = Viewer {
@@ -1200,6 +1216,11 @@ impl Viewer {
             Event::Focus(focused) => {
                 self.key = focused;
                 self.hold_keys();
+                // Back from System Settings, perhaps, where the user may
+                // have allowed or turned off the notifications.
+                if focused {
+                    self.notifications.refresh();
+                }
                 // A window that is not the key one hears no moves.
                 if !focused {
                     self.forget_pointer(view);
@@ -2744,6 +2765,10 @@ impl Viewer {
                 Err(_) => reply(Err(format!("not a terminal id: {id}"))),
             },
             ["forwarded"] => reply_text(&self.forwarded.to_string()),
+            ["notify-refreshed"] => match &self.notifications {
+                Notifications::Control { refreshed, .. } => reply_text(&refreshed.to_string()),
+                _ => reply(Err("notifications are unavailable".into())),
+            },
             ["notify-auth"] => reply_text(match self.notifications.auth() {
                 None => "unavailable",
                 Some(Auth::NotAsked) => "not-asked",

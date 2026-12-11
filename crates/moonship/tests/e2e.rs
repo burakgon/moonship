@@ -5283,12 +5283,12 @@ fn each_alert_has_a_short_sound_of_its_own_made_by_moonship() {
         let wav = std::fs::read(&path).unwrap();
         let u16_at = |i: usize| u16::from_le_bytes([wav[i], wav[i + 1]]);
         let u32_at = |i: usize| u32::from_le_bytes([wav[i], wav[i + 1], wav[i + 2], wav[i + 3]]);
-        // A WAVE file: one channel of 16-bit samples, 48 000 a second.
+        // A WAVE file: one channel of 16-bit samples, 11 025 a second.
         assert_eq!((&wav[0..4], &wav[8..16], &wav[36..40]), (&b"RIFF"[..], &b"WAVEfmt "[..], &b"data"[..]), "{name}");
-        assert_eq!((u16_at(20), u16_at(22), u32_at(24), u32_at(28), u16_at(32), u16_at(34)), (1, 1, 48_000, 96_000, 2, 16), "{name}");
+        assert_eq!((u16_at(20), u16_at(22), u32_at(24), u32_at(28), u16_at(32), u16_at(34)), (1, 1, 11_025, 22_050, 2, 16), "{name}");
         assert_eq!((u32_at(4) as usize, u32_at(40) as usize), (wav.len() - 8, wav.len() - 44), "{name}");
         let samples: Vec<i16> = wav[44..].as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
-        let seconds = samples.len() as f64 / 48_000.0;
+        let seconds = samples.len() as f64 / 11_025.0;
         assert!((0.15..=0.6).contains(&seconds), "{name} lasts {seconds} s");
         // AppKit reads it as the App will, without playing it.
         let read = macos::sound::Sound::new(&wav).unwrap_or_else(|reason| panic!("{name}: {reason}"));
@@ -10812,6 +10812,36 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
         assert_eq!(one.ask(&format!("layout {layout}")), "ok");
         assert_eq!(equivalent(&mut one, 0x03, COMMAND | CONTROL, ["\u{06}", "f", "F"]), "ok left", "ONE {layout}");
     }
+}
+
+#[test]
+fn a_terminal_shown_while_the_window_is_off_screen_is_not_seen() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sh", "-c", BLOCKS]);
+    ms.ok(&["focus", &a]);
+    wait_for_status(&ms, &a, "working");
+    let bundle = ms.dir.join("Moonship.app");
+    make_bundle(&bundle, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    let mut app = AppWindow::open_app_from(&ms, &bundle.join("Contents/MacOS/moonship"), &[]);
+    app.describe_until(|d| d.find("pane", &a).is_some());
+    assert_eq!(app.ask("notify-auth granted"), "ok");
+    // Shown, with the keys, but not on screen, as when the screen is
+    // locked: the Agent that comes to wait is not seen, so it is posted.
+    assert_eq!(app.ask("focus in"), "ok");
+    assert_eq!(app.ask("visible off"), "ok");
+    ms.ok(&["write", &a, "\r"]);
+    let posted = notifications_until(&mut app, 1);
+    assert_eq!(posted[0].1, a);
+    // Back on screen, it is seen, and its notification goes.
+    assert_eq!(app.ask("visible on"), "ok");
+    removed_until(&mut app, &[&posted[0].0]);
+    // Each time the window has the keys again, the authorization is read
+    // again: the user may have turned the notifications off meanwhile.
+    let refreshed: usize = app.ask("notify-refreshed").strip_prefix("ok ").unwrap().parse().unwrap();
+    assert_eq!(app.ask("focus out"), "ok");
+    assert_eq!(app.ask("notify-refreshed"), format!("ok {refreshed}"));
+    assert_eq!(app.ask("focus in"), "ok");
+    assert_eq!(app.ask("notify-refreshed"), format!("ok {}", refreshed + 1));
 }
 
 /// Notifications recorded as posted in control mode:

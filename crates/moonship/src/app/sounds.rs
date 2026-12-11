@@ -6,8 +6,11 @@ use std::f64::consts::{PI, TAU};
 
 use super::alerts::Sound;
 
-/// Samples a second.
-const RATE: u32 = 48_000;
+/// Samples a second: a quarter of a CD's, which holds the highest partial,
+/// 4.2 times A5 or 3.7 kHz, with room to spare under half of it. The
+/// sound is the same as at 48 000; its file, a quarter the size, is what
+/// the bundle keeps for the notifications to play.
+const RATE: u32 = 11_025;
 /// How long the end fades to silence over.
 const FADE: f64 = 0.015;
 
@@ -141,5 +144,19 @@ pub fn run(name: &str, file: Option<&str>) -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_secs_f64(sound.seconds() + 0.05));
             Ok(())
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_partial_is_well_under_half_the_rate() {
+        for sound in [Sound::Blocked, Sound::Done, Sound::Error] {
+            let recipe = recipe(sound);
+            let highest = recipe.notes.iter().flat_map(|note| recipe.partials.iter().map(move |&(multiple, _)| note.hz * multiple)).fold(0.0, f64::max);
+            assert!(highest < 0.75 * f64::from(RATE) / 2.0, "{} reaches {highest} Hz", sound.name());
+        }
     }
 }

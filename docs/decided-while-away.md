@@ -891,6 +891,21 @@ say the word and it changes.
   `NSMethodSignature` and every `UserNotifications` selector checked
   against the runtime; real banners and authorization prompts wait to be
   tried in an installed bundle.
+- **A Terminal shown while the window is off screen is not seen**: the
+  Core hears of the one looked at only while the window has the keys and
+  is on screen, so with the screen locked an Agent that comes to wait is
+  posted, and is seen once the window is back.
+- **The authorization is read again each time the window takes the
+  keys**, quietly, never asking: the user may have allowed or turned off
+  Moonship's notifications in System Settings meanwhile, and once they
+  are off the App sounds its Alerts itself again rather than post into
+  nothing.
+- **The Alerts' sounds are made at 11 025 samples a second**, a quarter
+  of a CD's, which holds their highest partial (4.2 times A5, 3.7 kHz)
+  with room under half of it; a test keeps every partial there. Against
+  the 48 000 they were made at, they differ by under 0.2 dB in level and
+  agree to 70 dB once that is matched: the same sounds. The three files
+  the bundle keeps for the notifications take 28 KB rather than 122.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

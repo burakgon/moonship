@@ -183,27 +183,34 @@ impl Center {
             set_delegate(center, delegate.id());
             (center, delegate)
         };
-        // Quietly inspect existing settings so an already-authorized user gets
-        // notifications on the very first background Alert without prompting.
-        let state = shared.clone();
-        let settings_block = HeapBlock::once1(move |settings: Id| {
+        let center = Center { center, _delegate: delegate, shared };
+        // An already authorized user gets notifications on the very first
+        // background Alert, without being asked.
+        center.refresh();
+        Ok(center)
+    }
+
+    /// Reads the authorization again, quietly, never asking: the user may
+    /// have allowed or turned off Moonship's notifications in System
+    /// Settings since. Turned off, the App sounds its Alerts itself again.
+    /// A question in flight stays one until it is answered.
+    pub fn refresh(&self) {
+        let state = self.shared.clone();
+        let block = HeapBlock::once1(move |settings: Id| {
             if settings.is_null() {
                 return;
             }
             // SAFETY: `settings` is a live `UNNotificationSettings`.
             let status = unsafe { authorization_status(settings) };
             let next = match status {
-                STATUS_AUTHORIZED | STATUS_PROVISIONAL => Some(Auth::Granted),
-                STATUS_DENIED => Some(Auth::Denied),
-                _ => None,
+                STATUS_AUTHORIZED | STATUS_PROVISIONAL => Auth::Granted,
+                STATUS_DENIED => Auth::Denied,
+                _ => Auth::NotAsked,
             };
-            if let Some(next) = next {
-                let _ = state.auth.compare_exchange(Auth::NotAsked as u8, next as u8, Ordering::AcqRel, Ordering::Acquire);
-            }
+            let _ = state.auth.try_update(Ordering::AcqRel, Ordering::Acquire, |now| (next != Auth::NotAsked || now != Auth::Asking as u8).then_some(next as u8));
         });
-        // SAFETY: `center` is live and `settings_block` matches `void (^)(UNNotificationSettings *)`.
-        unsafe { get_settings(center, settings_block.as_ptr()) };
-        Ok(Center { center, _delegate: delegate, shared })
+        // SAFETY: `self.center` is live and `block` matches `void (^)(UNNotificationSettings *)`.
+        unsafe { get_settings(self.center, block.as_ptr()) };
     }
 
     pub fn auth(&self) -> Auth {
