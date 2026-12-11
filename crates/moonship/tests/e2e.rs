@@ -5516,6 +5516,11 @@ fn the_card_keys_go_to_has_buttons_that_open_a_pane_beside_it_or_close_it() {
     let shown = app.describe_until(|d| button(d, &second, "close").is_some());
     app.click_at(center(&shown, &second, "close"));
     app.describe_until(|d| d.find("close", "card").is_some());
+    // While it asks, the pointer shows no other card's buttons.
+    let (x, y) = shown.center("pane", &first);
+    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+    let asking = app.describe();
+    assert!(button(&asking, &first, "close").is_none(), "{:?}", asking.0);
     key(&mut app, "down", 0x35, 0, ESCAPE);
     let shown = app.describe_until(|d| d.find("close", "card").is_none());
     assert!(rows(&shown).contains(&second), "{:?}", shown.0);
@@ -5550,6 +5555,111 @@ fn the_card_keys_go_to_has_buttons_that_open_a_pane_beside_it_or_close_it() {
     let shown = app.describe_until(|d| !rows(d).contains(&over));
     assert!(shown.find("close", "card").is_none() && rows(&shown).contains(&second), "{:?}", shown.0);
     assert_eq!(app.ask("moves"), "ok");
+}
+
+#[test]
+fn the_card_and_the_row_under_the_pointer_show_their_buttons_too() {
+    let ms = Moonship::new();
+    // Two shells side by side, keys going to the left one, and one in a
+    // Tab of its own.
+    let left = ms.open(&["sh"]);
+    let right = ms.open(&["sh"]);
+    ms.ok(&["join", &right, &left, "right"]);
+    let tab = ms.open(&["sh"]);
+    for id in [&left, &right, &tab] {
+        ms.wait_for_screen(id, at_prompt);
+    }
+    ms.ok(&["focus", &left]);
+    let mut app = AppWindow::open_app(&ms);
+    let button = |d: &Described, id: &str, name: &str| d.find("button", &format!("{id}.{name}"));
+    let center = |d: &Described, id: &str, name: &str| d.center("button", &format!("{id}.{name}"));
+    let point = |app: &mut AppWindow, (x, y): (usize, usize)| assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+    let shown = app.describe_until(|d| d.find("pane", &right).is_some() && button(d, &left, "close").is_some() && d.find("folder", &tab).is_some());
+    assert!(button(&shown, &right, "close").is_none(), "{:?}", shown.0);
+    // Over the other card, its buttons show too, and its Pane below opens
+    // under it, not under the one keys go to.
+    point(&mut app, shown.center("pane", &right));
+    let shown = app.describe();
+    assert!(button(&shown, &left, "close").is_some() && button(&shown, &right, "close").is_some(), "{:?}", shown.0);
+    point(&mut app, center(&shown, &right, "below"));
+    app.click_at(center(&shown, &right, "below"));
+    let shown = app.describe_until(|d| rows(d).len() == 4);
+    let beside = rows(&shown).into_iter().find(|id| ![&left, &right, &tab].contains(&id)).unwrap();
+    let shown = app.describe_until(|d| d.find("pane", &beside).is_some() && d.find("pane", &right).is_some() && button(d, &beside, "close").is_some());
+    let (r, b) = (shown.find("pane", &right).unwrap(), shown.find("pane", &beside).unwrap());
+    assert!(b[1] > r[1] + r[3] && b[0] == r[0], "{r:?} {b:?}");
+    // Used, a button leaves the card under the pointer showing none until
+    // the pointer moves, though keys went on to the Pane it opened.
+    assert!(button(&shown, &right, "close").is_none() && button(&shown, &left, "close").is_none(), "{:?}", shown.0);
+    // Its × closes it, a shell at its prompt, at once; keys stay where they
+    // went.
+    point(&mut app, shown.center("pane", &right));
+    let shown = app.describe();
+    app.click_at(center(&shown, &right, "close"));
+    let shown = app.describe_until(|d| !rows(d).contains(&right));
+    assert!(shown.find("close", "card").is_none() && button(&shown, &beside, "close").is_some(), "{:?}", shown.0);
+    // Over a row, a button that closes its Terminal takes its folder's
+    // place, on its title's line, and goes as the pointer does.
+    let folder = shown.find("folder", &tab).unwrap_or_else(|| panic!("no folder: {:?}", shown.0));
+    point(&mut app, shown.center("row", &tab));
+    let shown = app.describe();
+    let close = button(&shown, &tab, "row-close").unwrap_or_else(|| panic!("no row-close: {:?}", shown.0));
+    let row = shown.find("row", &tab).unwrap();
+    assert!(close[0] > row[0] + row[2] / 2 && close[0] + close[2] <= row[0] + row[2] && close[1] >= row[1] && close[1] + close[3] <= row[1] + row[3], "{close:?} in {row:?}");
+    assert!((close[1] + close[3] / 2).abs_diff(folder[1] + folder[3] / 2) <= 3, "{close:?} beside {folder:?}");
+    assert!(shown.find("folder", &tab).is_none(), "{:?}", shown.0);
+    // Off the window, as off the Sidebar's edge, it goes too; a key held
+    // out there brings back no row's.
+    assert_eq!(app.ask("leave"), "ok");
+    let out = app.describe();
+    assert!(button(&out, &tab, "row-close").is_none() && out.find("folder", &tab).is_some(), "{:?}", out.0);
+    key(&mut app, "flags", 0x38, SHIFT | LEFT_SHIFT, NOTHING);
+    key(&mut app, "flags", 0x38, 0, NOTHING);
+    let out = app.describe();
+    assert!(button(&out, &tab, "row-close").is_none(), "{:?}", out.0);
+    point(&mut app, shown.center("pane", &left));
+    let away = app.describe();
+    assert!(button(&away, &tab, "row-close").is_none() && away.find("folder", &tab).is_some(), "{:?}", away.0);
+    // Pressed and dragged off, over another row, it closes nothing, drags
+    // no row, and shows no other row's button.
+    let at = (close[0] + close[2] / 2, close[1] + close[3] / 2);
+    let other = away.find("row", &left).unwrap();
+    point(&mut app, at);
+    let dragging = app.drag(at, (at.0, other[1] + other[3] / 2));
+    assert!(dragging.0.iter().all(|(kind, id, _)| kind != "drop" && !id.ends_with("row-close")), "{:?}", dragging.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(rows(&app.describe()).contains(&tab));
+    // Clicked, it closes its Terminal, and keys stay where they went.
+    point(&mut app, at);
+    app.click_at(at);
+    let shown = app.describe_until(|d| !rows(d).contains(&tab));
+    assert!(shown.find("close", "card").is_none() && button(&shown, &beside, "close").is_some(), "{:?}", shown.0);
+    // A double click on a card's × closes one Terminal: the second click
+    // finds the next one's × where the first was, and leaves it.
+    let (top, bottom) = (ms.open(&["sh"]), ms.open(&["sh"]));
+    ms.ok(&["join", &bottom, &top, "down"]);
+    for id in [&top, &bottom] {
+        ms.wait_for_screen(id, at_prompt);
+    }
+    ms.ok(&["focus", &top]);
+    let shown = app.describe_until(|d| button(d, &top, "close").is_some() && d.find("pane", &bottom).is_some());
+    let at = center(&shown, &top, "close");
+    app.click_at(at);
+    let under = |d: &Described| button(d, &bottom, "close").is_some_and(|[x, y, w, h]| (x..x + w).contains(&at.0) && (y..y + h).contains(&at.1));
+    app.describe_until(|d| !rows(d).contains(&top) && under(d));
+    for kind in ["down", "up"] {
+        assert_eq!(app.ask(&format!("mouse {kind} 0 {} {} 2", at.0, at.1)), "ok");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(rows(&app.describe()).contains(&bottom));
+    // A double click on + opens two shells, as two clicks do: + stays where
+    // it was.
+    let shown = app.describe();
+    let (before, (x, y)) = (rows(&shown).len(), shown.center("button", "new"));
+    for (kind, clicks) in [("down", 1), ("up", 1), ("down", 2), ("up", 2)] {
+        assert_eq!(app.ask(&format!("mouse {kind} 0 {x} {y} {clicks}")), "ok");
+    }
+    app.describe_until(|d| rows(d).len() == before + 2);
 }
 
 #[test]

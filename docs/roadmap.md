@@ -116,8 +116,8 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   Agent ended with Control-C leaves its shell, under zsh and ksh too.
 - **The buttons of the card with keys** (2026-12-11): at its header's end,
   as Rex's, a Pane to the right, one below, and × to close it, which asks
-  first as ⌘W does. Not yet: the buttons on another card under the
-  pointer, and × on a row.
+  first as ⌘W does; another card's under the pointer, and × on a row under
+  it.
 - **Reflow** (2026-12-10): a narrower or wider screen lays its lines out
   anew, the history's too, the cursor keeping its place in its line; the
   history keeps 10,000 lines rather than rows, so that a narrower screen

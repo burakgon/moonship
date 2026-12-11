@@ -818,6 +818,24 @@ say the word and it changes.
   the Panes' buttons left a title no room; a right click used a button;
   a card lower than the buttons had them stick out of it; and no test
   looked at what the buttons draw.
+- **The card and the row under the pointer show their buttons too**
+  (2026-12-11): another card's, drawn over its fading as clear as the
+  focused card's, so a Pane beside it or its × is one click away; and on
+  a row, × in its folder's place, on its title's line, which closes its
+  Terminal as ⌘W does. Rex's screenshots show no × on its tabs, so the
+  row's is the convention of a browser's tabs, not Rex's. A button under
+  the pointer is drawn in the label's color on a faint fill. Used, a
+  button leaves nothing under the pointer showing buttons until it
+  moves, and the second click of a double click uses no card's or row's
+  button: what slides under the pointer after a close is another
+  Terminal's, which a second click must not close; a double click on +
+  still opens two shells, as + stays where it was. Nothing shows while a
+  press is held, a Terminal dragged, or a card shown over the window, nor
+  once the pointer leaves the window, as off the Sidebar's edge: AppKit
+  tells the view so through a tracking area. Proven by a test of the App
+  and one of the Sidebar, against 18 deliberately broken builds; the
+  test stands in for AppKit by sending the view what it would, and a
+  real pointer leaving the window is not yet seen.
 - **The icons are Moonship's own**: a few strokes and fills, each pixel
   shaded by its distance from them, kept in the glyph atlas at the
   display's scale. SF Symbols are not offered through CoreText, which
@@ -1866,7 +1884,9 @@ these are checked only in pictures of them):
   program of the same window, not with your pointer.
 - The traffic lights at the Sidebar's top left, on the line of its +.
 - The buttons at the end of the header of the card with keys: a Pane to
-  the right, one below, and ×.
+  the right, one below, and ×; another card's under the pointer, and ×
+  on a row under it, which goes when the pointer leaves the window off
+  the Sidebar's edge.
 - Rows gliding while a row is dragged, at your display's refresh rate.
 - The settings screen (⌘,): its look in each theme, and Settings… in the
   app menu. AppKit fits a menu's keys to the keyboard layout chosen, so on

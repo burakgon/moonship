@@ -143,6 +143,8 @@ pub enum Event {
     Close,
     /// A mouse button went down or came up, or the pointer moved.
     Mouse(Mouse),
+    /// The pointer left the view, as off the window's edge.
+    Left,
     /// The wheel or the trackpad scrolled.
     Scroll(Scroll),
     /// The window became the key window, or stopped being it.
@@ -320,6 +322,8 @@ methods! {
     fn pasteboard_with_name(name: Id) -> Id = Class c"NSPasteboard" c"pasteboardWithName:";
     fn string_for_type(kind: Id) -> Id = Instance c"NSPasteboard" c"stringForType:";
     fn register_for_dragged_types(types: Id) = Instance c"NSView" c"registerForDraggedTypes:";
+    fn init_tracking_area(rect: CGRect, options: usize, owner: Id, user_info: Id) -> Id = Instance c"NSTrackingArea" c"initWithRect:options:owner:userInfo:";
+    fn add_tracking_area(area: Id) = Instance c"NSView" c"addTrackingArea:";
     fn dragging_pasteboard() -> Id = Protocol c"NSDraggingInfo" c"draggingPasteboard";
     fn dragging_location() -> CGPoint = Protocol c"NSDraggingInfo" c"draggingLocation";
     fn pasteboard_items() -> Id = Instance c"NSPasteboard" c"pasteboardItems";
@@ -357,6 +361,7 @@ methods! {
     fn other_mouse_up_message(event: Id) = Instance c"NSResponder" c"otherMouseUp:";
     fn other_mouse_dragged_message(event: Id) = Instance c"NSResponder" c"otherMouseDragged:";
     fn mouse_moved_message(event: Id) = Instance c"NSResponder" c"mouseMoved:";
+    fn mouse_exited_message(event: Id) = Instance c"NSResponder" c"mouseExited:";
     fn scroll_wheel_message(event: Id) = Instance c"NSResponder" c"scrollWheel:";
     fn paste_message(sender: Id) = Instance c"NSTextView" c"paste:";
     fn copy_message(sender: Id) = Instance c"NSTextView" c"copy:";
@@ -619,6 +624,13 @@ impl Window {
                 set_window_delegate(window.id(), view.id());
                 make_first_responder(window.id(), view.id());
                 set_accepts_mouse_moved_events(window.id(), true);
+                // The pointer leaving the view is told whether the window
+                // is key or not: NSTrackingMouseEnteredAndExited,
+                // NSTrackingActiveAlways and NSTrackingInVisibleRect, which
+                // follows the view's size.
+                let tracking = objc::class(c"NSTrackingArea").ok_or("no NSTrackingArea")?;
+                let area = Retained::take(init_tracking_area(cf::alloc(tracking), CGRect::default(), 0x01 | 0x80 | 0x200, view.id(), std::ptr::null_mut())).ok_or("no tracking area")?;
+                add_tracking_area(view.id(), area.id());
                 // Files and text may be dropped on it, as on any terminal.
                 let array = objc::class(c"NSArray").ok_or("no NSArray")?;
                 let mut types = [cf::string(FILE_URL)?, cf::string(PLAIN_TEXT)?];
@@ -1046,6 +1058,13 @@ impl View {
         }
     }
 
+    /// Tells the view the pointer left it, as AppKit would: for tests.
+    pub fn leave(self) {
+        // SAFETY: a live view, which implements the method and reads no
+        // event.
+        unsafe { mouse_exited_message(self.0, std::ptr::null_mut()) }
+    }
+
     /// Hands the view a mouse event as the window server would: for tests.
     /// `x` and `y` are pixels from the view's top left; `button` is 0 for
     /// the left button, 1 the right, 2 the middle.
@@ -1375,6 +1394,7 @@ callbacks! {
     fn other_mouse_up(event: Id) = Instance c"NSResponder" c"otherMouseUp:";
     fn other_mouse_dragged(event: Id) = Instance c"NSResponder" c"otherMouseDragged:";
     fn mouse_moved(event: Id) = Instance c"NSResponder" c"mouseMoved:";
+    fn mouse_exited(event: Id) = Instance c"NSResponder" c"mouseExited:";
     fn scroll_wheel(event: Id) = Instance c"NSResponder" c"scrollWheel:";
     fn paste(sender: Id) = Instance c"NSTextView" c"paste:";
     fn dragging_entered(sender: Id) -> usize = Protocol c"NSDraggingDestination" c"draggingEntered:";
@@ -1667,6 +1687,10 @@ extern "C" fn other_mouse_dragged(this: Id, _: Sel, event: Id) {
 
 extern "C" fn mouse_moved(this: Id, _: Sel, event: Id) {
     mouse(this, event, MouseKind::Moved);
+}
+
+extern "C" fn mouse_exited(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::Left);
 }
 
 /// A mouse event's fields, as the view's pixels.

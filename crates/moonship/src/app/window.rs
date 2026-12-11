@@ -148,7 +148,7 @@ fn open(
         heard: None,
         pointer: Pointer::Arrow,
         link: None,
-        pointed: (0.0, 0.0),
+        pointed: None,
         links_opened: Vec::new(),
         moves: Vec::new(),
         alerts: Alerts::default(),
@@ -439,8 +439,8 @@ struct Viewer {
     /// The link the pointer is over with ⌘ held: its Pane, its number in
     /// the screen the Pane shows, and where it leads.
     link: Option<(usize, Marked, String)>,
-    /// Where the pointer was last.
-    pointed: (f64, f64),
+    /// Where the pointer was last, while it is over the view.
+    pointed: Option<(f64, f64)>,
     /// The links a ⌘-click would have opened, in control mode, which opens
     /// none.
     links_opened: Vec<String>,
@@ -533,6 +533,15 @@ impl Viewer {
         match event {
             Event::Wake => self.woken(view),
             Event::Appearance => self.apply(view, self.settings.clone()),
+            // Off the window, the pointer shows no card's or row's buttons.
+            Event::Left => {
+                self.pointed = None;
+                if let Some(bar) = &mut self.bar
+                    && bar.point_at(None)
+                {
+                    view.request_frame();
+                }
+            }
             Event::Command(number) => match Command::numbered(number) {
                 // Asked already.
                 Some(Command::CloseTerminal) if self.closing.is_some() => {}
@@ -607,8 +616,10 @@ impl Viewer {
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
-                if key.kind == Some(KeyKind::Modifiers) {
-                    self.hover(view, self.pointed.0, self.pointed.1, key.modifiers);
+                if key.kind == Some(KeyKind::Modifiers)
+                    && let Some((x, y)) = self.pointed
+                {
+                    self.hover(view, x, y, key.modifiers);
                 }
                 // The card that asks about Claude Code's hook takes every
                 // key: escape puts it away; return does not add the hook, as
@@ -742,14 +753,23 @@ impl Viewer {
                         }
                     }
                     // With the left button alone: a right click on × is no
-                    // way to close a Terminal.
+                    // way to close a Terminal. The second click of a double
+                    // click uses no card's or row's button: where the
+                    // first's was, another Terminal's may be now.
                     Some(Pressed::Button(button)) => {
-                        if mouse.kind == MouseKind::Up && mouse.button == 0 && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
+                        let again = mouse.clicks > 1 && button != Button::New;
+                        if mouse.kind == MouseKind::Up && mouse.button == 0 && !again && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
+                            // Until the pointer moves, what slides under it
+                            // shows no buttons.
+                            if let Some(bar) = &mut self.bar {
+                                bar.point_at(None);
+                            }
+                            view.request_frame();
                             match button {
                                 Button::New => self.new_terminal(),
                                 Button::Right(id) => self.open_beside(id, 1),
                                 Button::Below(id) => self.open_beside(id, 3),
-                                Button::Close(id) => self.ask_to_close(id),
+                                Button::Close(id) | Button::RowClose(id) => self.ask_to_close(id),
                             }
                         }
                     }
@@ -1207,7 +1227,15 @@ impl Viewer {
     /// Underlines the link the pointer is over with ⌘ held, and shows a
     /// hand over it.
     fn hover(&mut self, view: View, x: f64, y: f64, held: usize) {
-        self.pointed = (x, y);
+        self.pointed = Some((x, y));
+        // The card and the row under the pointer show their buttons, while
+        // nothing is pressed and no card is shown over the window.
+        let free = self.pressed.is_none() && self.closing.is_none() && self.hooking.is_none() && self.screen.is_none();
+        if let Some(bar) = &mut self.bar
+            && bar.point_at(free.then_some((x, y)))
+        {
+            view.request_frame();
+        }
         let found = match (held & modifiers::COMMAND != 0, self.target(x, y)) {
             (true, Some(Pressed::Pane(i))) => self.panes.get(i).and_then(|pane| pane.link_at(x, y)).map(|(link, uri)| (i, link, uri)),
             _ => None,
@@ -1723,6 +1751,10 @@ impl Viewer {
             },
             ["focus", how @ ("in" | "out")] => {
                 view.focus(*how == "in");
+                reply(Ok(()));
+            }
+            ["leave"] => {
+                view.leave();
                 reply(Ok(()));
             }
             ["mark", selected, ..] => match selected.parse() {

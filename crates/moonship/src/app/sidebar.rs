@@ -39,8 +39,9 @@ pub enum Button {
     Right(u32),
     Below(u32),
     /// Closes Terminal `id`, as ⌘W does: asking first if that would end a
-    /// program's work.
+    /// program's work. From its card, or from its row.
     Close(u32),
+    RowClose(u32),
 }
 
 impl Button {
@@ -49,7 +50,7 @@ impl Button {
             Button::New => Icon::Plus,
             Button::Right(_) => Icon::PaneRight,
             Button::Below(_) => Icon::PaneBelow,
-            Button::Close(_) => Icon::Close,
+            Button::Close(_) | Button::RowClose(_) => Icon::Close,
         }
     }
 
@@ -60,6 +61,7 @@ impl Button {
             Button::Right(id) => format!("{id}.right"),
             Button::Below(id) => format!("{id}.below"),
             Button::Close(id) => format!("{id}.close"),
+            Button::RowClose(id) => format!("{id}.row-close"),
         }
     }
 }
@@ -225,6 +227,12 @@ mod size {
     /// header's own is at its start.
     pub const CARD_BUTTON: f64 = 24.0;
     pub const CARD_BUTTON_END: f64 = 7.0;
+    /// The button that closes a row's Terminal, a square on its title's
+    /// line, and the margin after it; the corners of a button's fill under
+    /// the pointer.
+    pub const ROW_BUTTON: f64 = 22.0;
+    pub const ROW_BUTTON_END: f64 = 4.0;
+    pub const BUTTON_RADIUS: f64 = 6.0;
     /// The least room a card's title keeps while the Panes' buttons show,
     /// as a folder cut short does.
     pub const TITLE_LEAST: f64 = 28.0;
@@ -353,6 +361,9 @@ pub struct Bar {
     size: (usize, usize),
     scale: f64,
     drag: Option<Drag>,
+    /// Where the pointer is, while nothing is pressed and no card is shown
+    /// over the window: the card and the row under it show their buttons.
+    pointer: Option<(f64, f64)>,
     /// Where each row is drawn, gliding to where it is laid out, and when
     /// they last moved.
     drawn: HashMap<u32, (f64, f64)>,
@@ -393,6 +404,7 @@ impl Bar {
             size: (0, 0),
             scale: 1.0,
             drag: None,
+            pointer: None,
             drawn: HashMap::new(),
             glided: None,
             slots: Vec::new(),
@@ -524,11 +536,63 @@ impl Bar {
         Rect { x: end - side, y: px(size::BUTTON_LINE) - side / 2, width: side, height: side }
     }
 
-    /// The button at a pixel of the window: at the head, or in the header
-    /// of the card keys go to.
+    /// The button at a pixel of the window, of those shown: at the head,
+    /// in a card's header, or in the row under the pointer.
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
         let head = BUTTONS.into_iter().map(|button| (button, self.button(button)));
-        head.chain(self.card_buttons_shown()).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
+        let row = self.pointed_row().map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
+        head.chain(self.card_buttons_shown()).chain(row).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
+    }
+
+    /// The pointer is at a pixel of the window, or where the Sidebar minds
+    /// it nowhere: whether what that shows changes, the buttons of the card
+    /// and the row under it, and the button it is over.
+    pub fn point_at(&mut self, at: Option<(f64, f64)>) -> bool {
+        let before = self.pointed();
+        self.pointer = at;
+        self.pointed() != before
+    }
+
+    fn pointed(&self) -> (Option<u32>, Option<u32>, Option<Button>) {
+        let button = self.pointer.and_then(|(x, y)| self.button_at(x, y));
+        (self.pointed_card(), self.pointed_row().map(|line| line.id), button)
+    }
+
+    /// The card under the pointer.
+    fn pointed_card(&self) -> Option<u32> {
+        let (x, y) = self.pointer?;
+        self.shown.iter().find(|shown| shown.part.contains(x, y)).map(|shown| shown.id)
+    }
+
+    /// The row under the pointer.
+    fn pointed_row(&self) -> Option<Line> {
+        let (x, y) = self.pointer?;
+        self.lines.iter().find(|line| line.rect.contains(x, y)).copied()
+    }
+
+    /// Where a row drawn at `rect` shows the button that closes its
+    /// Terminal: at its end, in the middle of its title's line, where its
+    /// folder is written while the pointer is elsewhere.
+    fn row_close(&self, id: u32, rect: Rect) -> Rect {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let side = px(size::ROW_BUTTON);
+        let middle = rect.y + self.title_base(id) - px(4.5);
+        Rect { x: rect.x + rect.width - px(size::ROW_BUTTON_END) - side, y: middle - side / 2, width: side, height: side }
+    }
+
+    /// A button's icon in the middle of its square, in the secondary color;
+    /// under the pointer, in the label's, on a faint fill.
+    fn button_mark(&self, button: Button, at: Rect, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let chrome = &theme.chrome;
+        let over = self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+        if over {
+            let (width, height, radius) = (at.width.max(0) as u16, at.height.max(0) as u16, px(size::BUTTON_RADIUS) as u16);
+            marks.push(Mark::Rect { x: at.x, y: at.y, width, height, radius, color: chrome.tile });
+        }
+        let [r, g, b] = if over { chrome.label } else { chrome.secondary };
+        let (icon, (w, h)) = (button.icon(), icons::size(button.icon()));
+        marks.push(Mark::Icon { icon, x: at.x + (at.width - px(w)) / 2, y: at.y + (at.height - px(h)) / 2, color: [r, g, b, 255] });
     }
 
     /// Where a card's header starts its name: after its icon.
@@ -566,10 +630,12 @@ impl Bar {
         buttons
     }
 
-    /// The buttons the cards show: those of the card keys go to.
+    /// The buttons the cards show: those of the card keys go to, and of the
+    /// one under the pointer.
     fn card_buttons_shown(&self) -> Vec<(Button, Rect)> {
-        let focus = self.focus();
-        self.shown.iter().filter(|shown| focus == Some(shown.id)).flat_map(|shown| self.card_buttons(shown)).collect()
+        let (focus, pointed) = (self.focus(), self.pointed_card());
+        let showing = |shown: &&Shown| focus == Some(shown.id) || pointed == Some(shown.id);
+        self.shown.iter().filter(showing).flat_map(|shown| self.card_buttons(shown)).collect()
     }
 
     /// Whether a press at a pixel of the window, on none of the head's
@@ -990,7 +1056,14 @@ impl Bar {
         let room = (rect.x + rect.width - px(size::ROW_X + 4.0) - text_x).max(0) as u16;
         let base = rect.y + self.title_base(id);
         // The folder, at the title's end: the title is cut short before it.
+        // Under the pointer, the button that closes the Terminal takes its
+        // place.
         let title_room = match self.folder(id, rect) {
+            _ if self.pointed_row().is_some_and(|line| line.id == id) => {
+                let at = self.row_close(id, rect);
+                self.button_mark(Button::RowClose(id), at, theme, marks);
+                (at.x - text_x).max(0) as u16
+            }
             Some((at, name)) => {
                 marks.push(Mark::Label { text: Cow::Borrowed(name), style: Style::Note, x: at.x, y: base, width: at.width.max(0) as u16, align: Align::End, color: chrome.secondary });
                 (at.x - px(size::FOLDER_GAP) - text_x).max(0) as u16
@@ -1064,11 +1137,10 @@ impl Bar {
             Some((_, first)) => first.x - px(size::FOLDER_GAP),
             None => header.x + header.width - px(size::HEADER_X),
         };
+        // Another card's, under the pointer, are drawn over its fading.
         if self.focus() == Some(shown.id) {
-            let [r, g, b] = chrome.secondary;
             for (button, at) in buttons {
-                let (icon, (w, h)) = (button.icon(), icons::size(button.icon()));
-                marks.push(Mark::Icon { icon, x: at.x + (at.width - px(w)) / 2, y: at.y + (at.height - px(h)) / 2, color: [r, g, b, 255] });
+                self.button_mark(button, at, theme, marks);
             }
         }
         let base = header.y + px(size::HEADER_BASE);
@@ -1186,6 +1258,13 @@ impl Bar {
                 Mark::Rect { x: part.x, y: part.y, width: part.width.max(0) as u16, height: part.height.max(0) as u16, radius: px(size::CARD_RADIUS) as u16, color: [r, g, b, theme.chrome.dim] }
             })
             .collect();
+        // The buttons of a card keys do not go to, under the pointer: over
+        // its fading, as clear as the focused card's.
+        if let Some(shown) = self.shown.iter().find(|shown| focus != Some(shown.id) && self.pointed_card() == Some(shown.id)) {
+            for (button, at) in self.card_buttons(shown) {
+                self.button_mark(button, at, theme, &mut marks);
+            }
+        }
         if let Some(drag) = self.drag {
             if let Some(Drop::Pane { zone, .. }) = drag.drop {
                 let [r, g, b] = theme.cursor;
@@ -1213,8 +1292,10 @@ impl Bar {
             text += &format!("button {} {}\n", button.name(), self.button(button));
         }
         text.extend(self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)));
-        // `folder <id> ... <name>`: what a row calls its Terminal's folder.
-        for line in &self.lines {
+        // `folder <id> ... <name>`: what a row calls its Terminal's folder,
+        // unless the pointer is over it.
+        let pointed = self.pointed_row().map(|line| line.id);
+        for line in self.lines.iter().filter(|line| Some(line.id) != pointed) {
             if let Some((at, name)) = self.folder(line.id, line.rect) {
                 text += &format!("folder {} {at} {name}\n", line.id);
             }
@@ -1235,6 +1316,10 @@ impl Bar {
         // card shows: right, below or close.
         for (button, rect) in self.card_buttons_shown() {
             text += &format!("button {} {rect}\n", button.name());
+        }
+        // `button <id>.row-close ...`: the row under the pointer's.
+        if let Some(line) = self.pointed_row() {
+            text += &format!("button {} {}\n", Button::RowClose(line.id).name(), self.row_close(line.id, line.rect));
         }
         // `divider <id>.<side> ...`: on that side of the part Terminal <id>
         // begins.
@@ -1458,6 +1543,63 @@ mod tests {
             bar.look_at(1);
             assert_eq!(buttons(&bar).len(), shown, "{high} high");
         }
+    }
+
+    #[test]
+    fn the_card_and_the_row_under_the_pointer_show_their_buttons() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows.push(Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(2), 500_000)]));
+        bar.sidebar.rows.push(Node::Terminal(3));
+        for id in [1, 2, 3] {
+            bar.facts.insert(id, Facts { id, folder: format!("/somewhere/folder-{id}"), ..Facts::default() });
+        }
+        let theme = Theme::named("dark").unwrap();
+        bar.lay_out((260 + 1200 + 8, 700), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        bar.look_at(1);
+        let closes = |marks: Vec<Mark<'_>>| -> Vec<(i32, i32)> {
+            let crosses = marks.into_iter().filter_map(|mark| match mark {
+                Mark::Icon { icon: Icon::Close, x, y, .. } => Some((x, y)),
+                _ => None,
+            });
+            crosses.collect()
+        };
+        let middle = |rect: Rect| (f64::from(rect.x + rect.width / 2), f64::from(rect.y + rect.height / 2));
+        let at = |rect: Rect| (rect.x + (rect.width - 14) / 2, rect.y + (rect.height - 14) / 2);
+        let focused = at(bar.card_buttons(&bar.shown[0])[0].1);
+        assert_eq!((closes(bar.marks(&theme)), closes(bar.over(&theme))), (vec![focused], vec![]));
+        // Over the card keys do not go to, its buttons are drawn over its
+        // fading; moving within it changes nothing.
+        let second = bar.shown[1];
+        assert!(bar.point_at(Some(middle(second.room))));
+        assert!(!bar.point_at(Some((middle(second.room).0 + 1.0, middle(second.room).1))));
+        assert_eq!(closes(bar.over(&theme)), [at(bar.card_buttons(&second)[0].1)]);
+        assert_eq!(closes(bar.marks(&theme)), [focused]);
+        // Over the card keys go to, nothing more is drawn.
+        assert!(bar.point_at(Some(middle(bar.shown[0].room))));
+        assert_eq!((closes(bar.marks(&theme)), closes(bar.over(&theme))), (vec![focused], vec![]));
+        // Over a row, the button that closes its Terminal takes its
+        // folder's place.
+        let row = bar.lines.iter().find(|line| line.id == 3).unwrap().rect;
+        let folder = |bar: &Bar| bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == "folder-3"));
+        assert!(folder(&bar));
+        assert!(bar.point_at(Some(middle(row))));
+        assert_eq!(closes(bar.marks(&theme)), [at(bar.row_close(3, row)), focused]);
+        assert!(!folder(&bar));
+        assert_eq!(bar.button_at(middle(bar.row_close(3, row)).0, middle(bar.row_close(3, row)).1), Some(Button::RowClose(3)));
+        // Under the pointer, a button is lit: in the label's color, on a
+        // faint fill; the others stay in the secondary color.
+        let cross = bar.row_close(3, row);
+        assert!(bar.point_at(Some(middle(cross))));
+        let marks = bar.marks(&theme);
+        let colored = |at: (i32, i32), [r, g, b]: [u8; 3]| {
+            marks.iter().any(|mark| matches!(*mark, Mark::Icon { icon: Icon::Close, x, y, color } if (x, y) == at && color == [r, g, b, 255]))
+        };
+        let fill = marks.iter().any(|mark| matches!(*mark, Mark::Rect { x, y, color, .. } if (x, y) == (cross.x, cross.y) && color == theme.chrome.tile));
+        assert!(fill && colored(at(cross), theme.chrome.label) && colored(focused, theme.chrome.secondary));
+        // Nowhere, as before.
+        assert!(bar.point_at(None));
+        assert!(folder(&bar) && bar.button_at(middle(bar.row_close(3, row)).0, middle(bar.row_close(3, row)).1).is_none());
     }
 
     #[test]
