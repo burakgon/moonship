@@ -172,8 +172,10 @@ pub const APP: [Menu; 5] = [
             Action("Minimize", c"performMiniaturize:", "m", COMMAND),
             Separator,
             Do("Show Next Terminal", Command::NextTerminal as isize, "\t", CONTROL),
+            Hidden(Command::NextTerminal as isize, "]", COMMAND | SHIFT),
             // Shift and Tab type the back tab.
             Do("Show Previous Terminal", Command::PreviousTerminal as isize, "\u{19}", CONTROL | SHIFT),
+            Hidden(Command::PreviousTerminal as isize, "[", COMMAND | SHIFT),
             Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Do("Go to Terminal…", Command::GoToTerminal as isize, "p", COMMAND),
             Separator,

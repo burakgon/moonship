@@ -362,10 +362,21 @@ methods! {
     fn ask_for_dock_menu(app: Id) -> Id = Protocol c"NSApplicationDelegate" c"applicationDockMenu:";
     fn perform_action_for_item_at_index(index: isize) = Instance c"NSMenu" c"performActionForItemAtIndex:";
     fn init_menu(title: Id) -> Id = Instance c"NSMenu" c"initWithTitle:";
+    fn menu_title() -> Id = Instance c"NSMenu" c"title";
+    fn menu_items() -> Id = Instance c"NSMenu" c"itemArray";
+    fn menu_update() = Instance c"NSMenu" c"update";
     fn add_item(item: Id) = Instance c"NSMenu" c"addItem:";
     fn add_item_with_title(title: Id, action: Sel, key: Id) -> Id = Instance c"NSMenu" c"addItemWithTitle:action:keyEquivalent:";
     fn separator_item() -> Id = Class c"NSMenuItem" c"separatorItem";
     fn pop_up_context_menu(menu: Id, event: Id, view: Id) = Class c"NSMenu" c"popUpContextMenu:withEvent:forView:";
+    fn item_title() -> Id = Instance c"NSMenuItem" c"title";
+    fn is_separator_item() -> bool = Instance c"NSMenuItem" c"isSeparatorItem";
+    fn item_action() -> Sel = Instance c"NSMenuItem" c"action";
+    fn item_key_equivalent() -> Id = Instance c"NSMenuItem" c"keyEquivalent";
+    fn item_modifier_mask() -> usize = Instance c"NSMenuItem" c"keyEquivalentModifierMask";
+    fn is_hidden() -> bool = Instance c"NSMenuItem" c"isHidden";
+    fn allows_key_equivalent_when_hidden() -> bool = Instance c"NSMenuItem" c"allowsKeyEquivalentWhenHidden";
+    fn item_submenu() -> Id = Instance c"NSMenuItem" c"submenu";
     fn set_submenu(menu: Id) = Instance c"NSMenuItem" c"setSubmenu:";
     fn set_key_equivalent_modifier_mask(mask: usize) = Instance c"NSMenuItem" c"setKeyEquivalentModifierMask:";
     fn set_tag(tag: isize) = Instance c"NSMenuItem" c"setTag:";
@@ -379,8 +390,10 @@ methods! {
     fn item_at_index(index: isize) -> Id = Instance c"NSMenu" c"itemAtIndex:";
     fn item_with_tag(tag: isize) -> Id = Instance c"NSMenu" c"itemWithTag:";
     fn submenu() -> Id = Instance c"NSMenuItem" c"submenu";
-    fn item_title() -> Id = Instance c"NSMenuItem" c"title";
     fn set_item_title(title: Id) = Instance c"NSMenuItem" c"setTitle:";
+    fn windows_menu() -> Id = Instance c"NSApplication" c"windowsMenu";
+    fn services_menu() -> Id = Instance c"NSApplication" c"servicesMenu";
+    fn help_menu() -> Id = Instance c"NSApplication" c"helpMenu";
     fn perform_key_equivalent(event: Id) -> bool = Instance c"NSMenu" c"performKeyEquivalent:";
     fn view_key_equivalent(event: Id) -> bool = Instance c"NSView" c"performKeyEquivalent:";
     fn set_main_menu(menu: Id) = Instance c"NSApplication" c"setMainMenu:";
@@ -1042,6 +1055,71 @@ impl View {
     /// responds to them, the application's commands to this view.
     pub fn pop_up_menu(self, items: Vec<MenuItem>) {
         *state_of(self.0).menu.borrow_mut() = Some(items);
+    }
+
+    /// Describes the application's live menu bar as AppKit holds it, after
+    /// updating each menu: for tests.
+    pub fn menus(self) -> Result<String, String> {
+        let app_class = objc::class(c"NSApplication").ok_or("no NSApplication")?;
+        objc::autoreleasepool(|| {
+            // SAFETY: the shared application and its menus live on the main
+            // thread; strings and arrays returned are read within the pool.
+            unsafe {
+                let app = shared_application(app_class);
+                let bar = main_menu(app);
+                if bar.is_null() {
+                    return Ok(String::new());
+                }
+                let (windows, services, help) = (windows_menu(app), services_menu(app), help_menu(app));
+                let roles = |menu: Id| {
+                    let mut out = String::new();
+                    if !windows.is_null() && menu == windows {
+                        out.push_str("\twindows");
+                    }
+                    if !services.is_null() && menu == services {
+                        out.push_str("\tservices");
+                    }
+                    if !help.is_null() && menu == help {
+                        out.push_str("\thelp");
+                    }
+                    out
+                };
+                let mut text = String::new();
+                let top = menu_items(bar);
+                for i in 0..array_count(top) {
+                    let holder = array_object_at(top, i);
+                    let menu = item_submenu(holder);
+                    if menu.is_null() {
+                        continue;
+                    }
+                    menu_update(menu);
+                    let title = cf::text(menu_title(menu));
+                    text.push_str(&format!("menu {title}{}\n", roles(menu)));
+                    let items = menu_items(menu);
+                    for j in 0..array_count(items) {
+                        let item = array_object_at(items, j);
+                        if is_separator_item(item) {
+                            text.push_str("separator\n");
+                            continue;
+                        }
+                        let sub = item_submenu(item);
+                        let title = cf::text(item_title(item));
+                        if !sub.is_null() {
+                            text.push_str(&format!("submenu {title}{}\n", roles(sub)));
+                            continue;
+                        }
+                        let action = objc::sel_name(item_action(item));
+                        let key = format_key(&cf::text(item_key_equivalent(item)));
+                        let mask = item_modifier_mask(item);
+                        let number = tag(item);
+                        let hidden = if is_hidden(item) { "hidden" } else { "visible" };
+                        let when = if allows_key_equivalent_when_hidden(item) { "when-hidden" } else { "not-when-hidden" };
+                        text.push_str(&format!("item {title}\t{action}\t{key}\t{mask:x}\t{number}\t{hidden}\t{when}\n"));
+                    }
+                }
+                Ok(text)
+            }
+        })
     }
 
     /// Says what Option does to the keys pressed with it from now on.
@@ -2268,6 +2346,20 @@ pub fn dropped_through(name: &str, kind: &str, value: &str) -> Result<Vec<Droppe
 }
 /// The pasteboard's type for plain text, `NSPasteboardTypeString`.
 const PLAIN_TEXT: &str = "public.utf8-plain-text";
+
+/// Formats a menu item's key equivalent without raw control or function
+/// characters, for `View::menus`.
+fn format_key(key: &str) -> String {
+    let mut out = String::new();
+    for c in key.chars() {
+        if c.is_control() || ('\u{f700}'..='\u{f7ff}').contains(&c) {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
 
 /// A frame for a window not on the screen.
 extern "C" fn frame_now(view: *mut c_void) {

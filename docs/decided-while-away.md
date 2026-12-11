@@ -1064,6 +1064,14 @@ say the word and it changes.
   does on a key window, while leaving menu shortcuts, modified variants
   and unbound Command keys untouched. Proven against 5 deliberately broken
   builds.
+- **⌘⇧] and ⌘⇧[ show the next and the previous Terminal**, as ⌃⇥ and ⌃⇧⇥
+  already do, matching Rex (Show Next Tab / Show Previous Tab), Ghostty
+  (`next_tab` / `previous_tab`), Terminal.app, iTerm2 and Safari: added as
+  hidden alternates of Window's Show Next Terminal and Show Previous
+  Terminal items (as View's ⌘= is for Bigger), with physical-key fallback
+  in `Viewer::shortcut` so the keys work on both U.S. and Turkish-Q
+  layouts while staying clear of `performKeyEquivalent:` and never leaking
+  to kitty-protocol programs. Proven against 5 deliberately broken builds.
 
 ## Agents
 

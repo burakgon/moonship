@@ -1478,6 +1478,8 @@ impl Viewer {
             }
             (CONTROL, TAB) => Command::NextTerminal,
             (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
+            (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
+            (held, LEFT_BRACKET) if held == COMMAND | SHIFT => Command::PreviousTerminal,
             (COMMAND, RIGHT_BRACKET) => Command::NextPane,
             (COMMAND, LEFT_BRACKET) => Command::PreviousPane,
             _ => return false,
@@ -2221,6 +2223,10 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["describe"] => reply_text(&self.describe()),
+            ["menus"] => match view.menus() {
+                Ok(menus) => reply_text(&menus),
+                Err(reason) => reply(Err(reason)),
+            },
             // What the card that asks about Claude Code's hook tells.
             ["hook"] => match &self.hooking {
                 Some(card) => reply_text(&card.told()),

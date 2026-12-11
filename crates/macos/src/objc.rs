@@ -38,6 +38,7 @@ unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> Id;
     fn objc_getProtocol(name: *const c_char) -> *const c_void;
     fn sel_registerName(name: *const c_char) -> Sel;
+    fn sel_getName(sel: Sel) -> *const c_char;
     fn objc_msgSend();
     fn class_getInstanceMethod(class: Id, name: Sel) -> *const c_void;
     fn class_getClassMethod(class: Id, name: Sel) -> *const c_void;
@@ -85,6 +86,16 @@ impl Selector {
 pub fn sel(name: &CStr) -> Sel {
     // SAFETY: the name is a NUL-terminated string.
     unsafe { sel_registerName(name.as_ptr()) }
+}
+
+/// The name of a selector, or empty for a null selector.
+pub fn sel_name(sel: Sel) -> &'static str {
+    if sel.0.is_null() {
+        return "";
+    }
+    // SAFETY: a registered selector's name is a NUL-terminated UTF-8 string
+    // that lives for the whole process.
+    unsafe { CStr::from_ptr(sel_getName(sel)) }.to_str().unwrap_or("")
 }
 
 /// A class by name, once the framework that defines it is loaded.

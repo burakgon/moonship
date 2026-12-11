@@ -9875,3 +9875,111 @@ fn a_terminals_programs_find_moonship_by_name_last_on_their_path() {
     ms.wait_for_screen(&id, |rows| rows.contains(&"done"));
     assert_eq!(ms.ok(&["read", &id]).lines().next(), Some("1"));
 }
+
+#[test]
+fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
+    let ms = Moonship::new();
+    // Programs under the kitty keyboard protocol so any leaked Command key shows up.
+    let ids: Vec<String> = (0..4).map(|_| ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
+    ms.ok(&["join", &ids[2], &ids[1], "right"]);
+    ms.ok(&["focus", &ids[0]]);
+    let mut app = AppWindow::open_app(&ms);
+    let focused = |app: &mut AppWindow, id: &str| {
+        app.describe_until(|d| d.find("pane", id).is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ms.ok(&["layout"]).lines().any(|line| line.starts_with("focus") && line.split_whitespace().nth(1) == Some(id)) {
+            assert!(Instant::now() < deadline, "{id} never had the keys:\n{}", ms.ok(&["layout"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let equivalent = |app: &mut AppWindow, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]| {
+        let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
+        app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
+    };
+    focused(&mut app, &ids[0]);
+
+    // Hidden alternates in the Window menu, right after Show Next/Previous Terminal.
+    // AppKit localizes `]` and `[` to the host layout (`ü`/`ğ` on Turkish-Q),
+    // matching Next Pane and Previous Pane.
+    let menus = app.ask("menus");
+    let window_lines: Vec<&str> = menus
+        .strip_prefix("ok ")
+        .unwrap_or(&menus)
+        .split("\\n")
+        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("menu "))
+        .collect();
+    fn field(line: &str, col: usize) -> &str {
+        line.split('\t').nth(col).unwrap_or("")
+    }
+    let next_pane_key = field(window_lines.iter().find(|l| l.starts_with("item Next Pane\t")).expect("Next Pane"), 2);
+    let prev_pane_key = field(window_lines.iter().find(|l| l.starts_with("item Previous Pane\t")).expect("Previous Pane"), 2);
+    assert!(matches!(next_pane_key, "]" | "ü"), "unexpected Next Pane key: {next_pane_key:?}");
+    assert!(matches!(prev_pane_key, "[" | "ğ"), "unexpected Previous Pane key: {prev_pane_key:?}");
+    let next_idx = window_lines.iter().position(|l| l.starts_with("item Show Next Terminal\t")).expect("Show Next Terminal in Window menu");
+    let prev_idx = window_lines.iter().position(|l| l.starts_with("item Show Previous Terminal\t")).expect("Show Previous Terminal in Window menu");
+    assert_eq!(window_lines.get(next_idx + 1).copied(), Some(format!("item \tcommand:\t{next_pane_key}\t120000\t3\thidden\twhen-hidden").as_str()), "window menu: {window_lines:#?}");
+    assert_eq!(window_lines.get(prev_idx + 1).copied(), Some(format!("item \tcommand:\t{prev_pane_key}\t120000\t4\thidden\twhen-hidden").as_str()), "window menu: {window_lines:#?}");
+
+    // The view's performKeyEquivalent: leaves ⌘⇧] and ⌘⇧[ on both layouts.
+    for (layout, right, left) in [
+        ("com.apple.keylayout.US", ["}", "]", "}"], ["{", "[", "{"]),
+        ("com.apple.keylayout.Turkish-QWERTY-PC", ["Ü", "ü", "Ü"], ["Ğ", "ğ", "Ğ"]),
+    ] {
+        assert_eq!(app.ask(&format!("layout {layout}")), "ok");
+        assert_eq!(equivalent(&mut app, 0x1e, COMMAND | SHIFT, right), "ok left", "{layout}");
+        assert_eq!(equivalent(&mut app, 0x21, COMMAND | SHIFT, left), "ok left", "{layout}");
+    }
+
+    // On U.S. layout: forward across Terminals and wrap around, then backward.
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
+    focused(&mut app, &ids[1]);
+    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
+    focused(&mut app, &ids[2]);
+    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
+    focused(&mut app, &ids[3]);
+    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
+    focused(&mut app, &ids[0]);
+    key(&mut app, "down", 0x21, COMMAND | SHIFT, ["{", "[", "{"]);
+    focused(&mut app, &ids[3]);
+    key(&mut app, "down", 0x21, COMMAND | SHIFT, ["{", "[", "{"]);
+    focused(&mut app, &ids[2]);
+
+    // On Turkish-QWERTY-PC: the same physical keys (Ü/Ğ) switch Terminals too.
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["Ü", "ü", "Ü"]);
+    focused(&mut app, &ids[3]);
+    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["Ü", "ü", "Ü"]);
+    focused(&mut app, &ids[0]);
+    key(&mut app, "down", 0x21, COMMAND | SHIFT, ["Ğ", "ğ", "Ğ"]);
+    focused(&mut app, &ids[3]);
+
+    // While Settings is open, NSMenu::performKeyEquivalent: itself dispatches the
+    // hidden menu alternates (dismissing Settings and stepping Terminal), proving
+    // the menu items work directly without relying on Viewer::shortcut.
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    key(&mut app, "down", 0x1e, COMMAND | SHIFT, [next_pane_key; 3]);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    focused(&mut app, &ids[0]);
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    key(&mut app, "down", 0x21, COMMAND | SHIFT, [prev_pane_key; 3]);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    focused(&mut app, &ids[3]);
+
+    // None of those shortcuts leaked to any kitty-protocol Terminal.
+    for id in &ids {
+        assert_eq!(ms.ok(&["read", id]).trim(), "", "{id} heard a key");
+    }
+
+    // In a one-Terminal window (no Sidebar), ⌘⇧] is not bound and reaches a kitty program.
+    let single = ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&single, |rows| rows[0] == "ready");
+    let mut one = AppWindow::open(&ms, &single);
+    one.frame(&ms);
+    key(&mut one, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
+    wait_until_sent(&ms, &single, "^[[93;10u");
+}
