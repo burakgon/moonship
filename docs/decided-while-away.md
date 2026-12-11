@@ -1042,13 +1042,18 @@ say the word and it changes.
   unseen again), and checkpoints the screen at once so that a crash
   cannot bring the old records back (until 2026-12-11 a gone root record
   stayed behind a later Agent's named record). Proven end to end and in
-  the engine, against 6 deliberately broken builds. The Keeper hears that
-  the records are no longer a gone program's before it gets that
-  checkpoint, so a Core restarted after a crash never takes the new
-  report for the gone program's. One that crashes after the Keeper has
-  heard it but before it has the whole checkpoint, a window as long as
-  reading one screen takes, finds the gone program's records again beside
-  the new one.
+  the engine, against 6 deliberately broken builds. The layout that says
+  the records are no longer a gone program's, its judged Status reset,
+  goes to the Keeper right after that checkpoint, queued with it; so does
+  the one after a bell supersedes them. Sent before it, as for a while on
+  2026-12-11, it left a Core that crashed before the whole checkpoint
+  reached the Keeper keeping the gone program's records beside the new
+  for good (Gemini's review). Two windows stay, each a Core's crash: one
+  before the whole checkpoint reaches the Keeper rebuilds the screen with
+  both records, as the bytes since the last checkpoint are replayed with
+  no mark of when the program went, until the next report drops them;
+  one between the two writes holds the new report for the gone program,
+  which the next bell replaces with a guess.
 - **What the Core saw run in front, and whose records a gone program
   left, are kept with the layout**, so that the Core after a crash or a
   Handoff knows them: one that finds the shell in front again where the

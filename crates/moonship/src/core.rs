@@ -1112,17 +1112,8 @@ impl Core {
         // checkpoint taken now, it does not. Its judged Status resets too, so
         // the next Agent's report is judged afresh.
         if dropped_gone {
-            // The Keeper hears that they are no gone program's before it
-            // keeps the screen without them: its queue keeps the order, so
-            // a Core after a crash never finds the new records held for a
-            // gone program, which the next bell would forget.
-            if std::mem::take(&mut self.memory_changed) && self.keeper_current {
-                self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
-            }
-            self.checkpoint_now(id);
-            if self.layout.judge(id, None) && records_empty {
-                self.keep_layout();
-            }
+            let reset = self.layout.judge(id, None);
+            self.checkpoint_after_drop(id, reset && records_empty);
         }
         // Whatever ran in front and is gone is over before what the output
         // asks for is heard.
@@ -1271,11 +1262,27 @@ impl Core {
             }
             t.screen.forget_records();
             self.memory_changed |= self.layout.set_gone(id, false);
-            self.checkpoint_now(id);
             self.layout.judge(id, None);
-        }
-        if self.layout.infer_waiting(id, asked.unwrap_or_default()) {
+            let inferred = self.layout.infer_waiting(id, asked.unwrap_or_default());
+            self.checkpoint_after_drop(id, inferred);
+        } else if self.layout.infer_waiting(id, asked.unwrap_or_default()) {
             self.keep_layout();
+        }
+    }
+
+    /// Checkpoints Terminal `id`, whose gone program's records were just
+    /// dropped, and hands the Keeper the layout that says so right after,
+    /// telling followers too if `tell`: queued together, the two reach the
+    /// Keeper but for a crash between their writes. Sent first, the layout
+    /// would leave a longer window, the whole checkpoint's: a Core rebuilt
+    /// from the checkpoint before, with the records no gone program's,
+    /// would keep the gone program's beside the new.
+    fn checkpoint_after_drop(&mut self, id: u32, tell: bool) {
+        self.checkpoint_now(id);
+        if tell {
+            self.keep_layout();
+        } else if std::mem::take(&mut self.memory_changed) && self.keeper_current {
+            self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
         }
     }
 
