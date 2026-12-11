@@ -785,6 +785,12 @@ say the word and it changes.
   open a tab where the one in front works; in the home folder when no
   Terminal has keys, its folder is not known, or that folder is gone.
   Proven against 2 deliberately broken builds.
+- **⌘J shows the next Agent that waits for you** (since 2026-12-11; the
+  Window menu's "Show Waiting Agent"): the first in the Attention strip,
+  which keeps the Sidebar's order. Shown, it is seen and leaves the strip,
+  so ⌘J again shows the one after it; with none waiting it does nothing.
+  Proven on a U.S. and a Turkish keyboard, against 4 deliberately broken
+  builds.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

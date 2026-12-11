@@ -595,6 +595,11 @@ impl Viewer {
                         },
                         Command::Quit => self.quit(view),
                         Command::NewTerminal => self.new_terminal(),
+                        Command::ShowWaitingAgent => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::first_waiting) {
+                                self.look_at(view, id);
+                            }
+                        }
                         Command::NewPaneRight => self.new_pane(1),
                         Command::NewPaneBelow => self.new_pane(3),
                         Command::NextTerminal => self.step_terminal(view, 1),
@@ -1912,9 +1917,10 @@ impl Viewer {
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
-            [what @ ("new-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
+            [what @ ("new-terminal" | "show-waiting-agent" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {
                     "new-terminal" => Command::NewTerminal,
+                    "show-waiting-agent" => Command::ShowWaitingAgent,
                     "select-all" => Command::SelectAll,
                     "find" => Command::Find,
                     "find-next" => Command::FindNext,

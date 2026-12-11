@@ -42,10 +42,13 @@ pub enum Command {
     CheckForUpdates,
     /// Quit, installing first an update that is ready.
     Quit,
+    /// Show the first Agent in the Attention strip: the next that waits
+    /// for the user.
+    ShowWaitingAgent,
 }
 
 impl Command {
-    const ALL: [Command; 23] = [
+    const ALL: [Command; 24] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -69,6 +72,7 @@ impl Command {
         Command::SelectAll,
         Command::CheckForUpdates,
         Command::Quit,
+        Command::ShowWaitingAgent,
     ];
 
     /// The command a menu item gives by its number.
@@ -153,6 +157,7 @@ pub const APP: [Menu; 5] = [
             Do("Show Next Terminal", Command::NextTerminal as isize, "\t", CONTROL),
             // Shift and Tab type the back tab.
             Do("Show Previous Terminal", Command::PreviousTerminal as isize, "\u{19}", CONTROL | SHIFT),
+            Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Separator,
             Do("Next Pane", Command::NextPane as isize, "]", COMMAND),
             Do("Previous Pane", Command::PreviousPane as isize, "[", COMMAND),

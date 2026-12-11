@@ -895,6 +895,12 @@ impl Bar {
         self.sidebar.unseen.contains(&id) && self.looked != Some(id)
     }
 
+    /// The first Agent in the Attention strip: of those that wait for the
+    /// user, the first in the Sidebar's order.
+    pub fn first_waiting(&self) -> Option<u32> {
+        self.entries.first().map(|&(id, _)| id)
+    }
+
     /// How many Agents wait for the user, in the Attention strip.
     pub fn waiting(&self) -> usize {
         self.entries.len()

@@ -4611,6 +4611,44 @@ fn agents_that_need_you_are_listed_in_the_attention_strip_until_you_look_at_them
 }
 
 #[test]
+fn command_j_shows_the_agents_that_wait_for_you_one_after_another() {
+    let ms = Moonship::new();
+    let blocked = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=permission\033\\'; read x";
+    let done = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; read x";
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    let a = ms.open(&["sh", "-c", blocked]);
+    let b = ms.open(&["sh", "-c", done]);
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("row", &b).is_some());
+    // With none waiting, ⌘J shows nothing else.
+    assert_eq!(app.ask("show-waiting-agent"), "ok");
+    app.settles();
+    assert!(ms.ok(&["layout"]).contains(&format!("focus {shell}\n")));
+    // b comes to need you first; ⌘J goes in the strip's order, the
+    // Sidebar's: a, then b, each seen as it is shown.
+    ms.ok(&["write", &b, "\r"]);
+    ms.ok(&["write", &a, "\r"]);
+    app.describe_until(|d| d.find("strip", &a).is_some() && d.find("strip", &b).is_some());
+    let unseen = |layout: &str| -> Vec<String> {
+        layout.lines().find_map(|line| line.strip_prefix("unseen ")).map(|ids| ids.split(' ').map(str::to_owned).collect()).unwrap_or_default()
+    };
+    // ⌘J itself, through the menus, on a U.S. keyboard and a Turkish one.
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    key(&mut app, "down", 0x26, COMMAND, ["j", "j", "J"]);
+    wait_for_layout(&ms, |l| l.contains(&format!("focus {a}\n")) && unseen(l) == [b.clone()]);
+    app.describe_until(|d| d.find("strip", &a).is_none() && d.find("strip", &b).is_some());
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    key(&mut app, "down", 0x26, COMMAND, ["j", "j", "J"]);
+    wait_for_layout(&ms, |l| l.contains(&format!("focus {b}\n")) && unseen(l).is_empty());
+    // None waits now: ⌘J leaves b shown.
+    app.describe_until(|d| d.find("strip", &b).is_none());
+    assert_eq!(app.ask("show-waiting-agent"), "ok");
+    app.settles();
+    assert!(ms.ok(&["layout"]).contains(&format!("focus {b}\n")));
+}
+
+#[test]
 fn what_you_look_at_does_not_wait_for_you() {
     let ms = Moonship::new();
     let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; while read x; do printf '\033]7501;state=done\033\\'; read x; printf '\033]7501;state=working\033\\'; done";
