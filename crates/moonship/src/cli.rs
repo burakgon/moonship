@@ -1,6 +1,7 @@
 //! The `moonship` command's side of the conversation with the Core.
 
 use crate::runtime::Runtime;
+use crate::settings::Settings;
 use crate::sys;
 use crate::wire::{self, Reply, Request};
 use std::io;
@@ -11,12 +12,15 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// What a new Terminal runs, where, and with what: the user's shell, as a
-/// login shell, in their home folder, with this process's environment but
-/// for what was its own shell's, so that one opened from a Terminal is not
-/// that Terminal's Helper.
-pub fn new_shell() -> (Vec<String>, String, Vec<String>) {
+/// login shell, or the program the settings give, as Rex runs its Startup
+/// Command and Ghostty its `command`; in the folder the settings give,
+/// while it is there, else the user's home folder; with this process's
+/// environment but for what was its own shell's, so that one opened from a
+/// Terminal is not that Terminal's Helper.
+pub fn new_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
     let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| "/bin/zsh".to_owned());
     let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
+    let folder = settings.start_folder().map_or(home, |folder| folder.to_string_lossy().into_owned());
     let mut env: Vec<String> = std::env::vars()
         .filter(|(name, _)| !["MOONSHIP_TERMINAL", "PWD", "OLDPWD", "SHLVL"].contains(&name.as_str()))
         .map(|(name, value)| format!("{name}={value}"))
@@ -28,7 +32,25 @@ pub fn new_shell() -> (Vec<String>, String, Vec<String>) {
     if !["LANG", "LC_ALL", "LC_CTYPE"].into_iter().any(set) {
         env.push(format!("LANG={}", language()));
     }
-    (vec![shell, "-l".to_owned()], home, env)
+    (startup(shell, settings.command_words()), folder, env)
+}
+
+/// What a new Terminal runs: `shell` as a login shell, or the program and
+/// arguments `words` give.
+fn startup(shell: String, words: Vec<String>) -> Vec<String> {
+    if words.is_empty() {
+        vec![shell, "-l".to_owned()]
+    } else if crate::resume::posix(&shell) {
+        // Found where the user's shell, its startup files read, finds what
+        // is typed in it, as a resumed Agent is; and run in its place, so
+        // that it is the Terminal's own process, whose folder the Sidebar
+        // follows, as it is in Rex and Ghostty: ksh, for one, would stay.
+        let shell = [shell.as_str(), "-l", "-i", "-c", r#"exec "$@""#, shell.as_str()].map(str::to_owned);
+        shell.into_iter().chain(words).collect()
+    } else {
+        // A shell whose words Moonship does not know is given none.
+        words
+    }
 }
 
 /// The user's language as a locale of UTF-8, as macOS names it: theirs if
@@ -139,4 +161,36 @@ fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     // The process started goes on as the Keeper in another, and ends at
     // once: collected here, it leaves nothing behind.
     command.spawn()?.wait().map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_terminal_runs_the_login_shell_or_in_its_place_the_program_the_settings_give() {
+        let owned = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<String>>();
+        assert_eq!(startup("/bin/zsh".into(), Vec::new()), owned(&["/bin/zsh", "-l"]));
+        assert_eq!(startup("/bin/zsh".into(), owned(&["tmux", "new"])), owned(&["/bin/zsh", "-l", "-i", "-c", r#"exec "$@""#, "/bin/zsh", "tmux", "new"]));
+        assert_eq!(startup("/opt/homebrew/bin/fish".into(), owned(&["tmux", "new"])), owned(&["tmux", "new"]));
+        assert_eq!(startup("/opt/homebrew/bin/fish".into(), Vec::new()), owned(&["/opt/homebrew/bin/fish", "-l"]));
+        // Run, the program is the shell's own process, with the shell's
+        // words for it none of its own.
+        let argv = startup("/bin/ksh".into(), owned(&["/bin/sh", "-c", "echo $$ $PPID", "it's $(x)"]));
+        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).env("HOME", "/nonexistent").env("ENV", "/dev/null").stdin(std::process::Stdio::null()).output().unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        let pids: Vec<&str> = said.split_whitespace().collect();
+        assert_eq!(pids.len(), 2, "{said}");
+        assert_eq!(pids[1], std::process::id().to_string(), "the shell stayed between: {said}");
+    }
+
+    #[test]
+    fn a_new_terminal_with_no_folder_to_start_in_starts_in_the_settings_folder_while_it_is_there() {
+        let folder = std::env::temp_dir().join(format!("moonship-start-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let settings = Settings { folder: folder.to_string_lossy().into_owned(), ..Settings::default() };
+        assert_eq!(new_shell(&settings).1, folder.to_string_lossy());
+        std::fs::remove_dir(&folder).unwrap();
+        assert_eq!(new_shell(&settings).1, std::env::var("HOME").unwrap());
+    }
 }

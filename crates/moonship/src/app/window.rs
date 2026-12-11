@@ -230,7 +230,7 @@ pub fn run_app(control: bool) -> Result<(), String> {
     // Opening the App starts Moonship, if it is not running, and brings back
     // the Terminals of before a reboot, if they wait to be.
     let writer = cli::connect().map_err(|e| e.to_string())?;
-    let (argv, cwd, env) = cli::new_shell();
+    let (argv, cwd, env) = cli::new_shell(&settings::current());
     let _ = cli::ask(&Request::Restore { argv, cwd, env });
     let told = sidebar::Shared::default();
     let mut bar = Bar::new(told.clone());
@@ -1995,18 +1995,19 @@ impl Viewer {
     fn open_folder(&self, path: &str) {
         let path = Path::new(path);
         let Some(folder) = (if path.is_dir() { Some(path) } else { path.parent().filter(|_| path.exists()) }).filter(|folder| folder.is_dir()) else { return };
-        let (argv, _, env) = cli::new_shell();
+        let (argv, _, env) = cli::new_shell(&self.settings);
         let _ = self.requests.send((Request::Open { argv, cwd: folder.to_string_lossy().into_owned(), env }, Some(Asker::Show)));
     }
 
-    /// Opens a shell as a login shell, at the end of the Sidebar, and shows
-    /// it once it is open: in the folder the Terminal with keys works in, as
-    /// Terminal.app, Ghostty and Rex open a tab, or else in the user's home
-    /// folder, also when that folder is gone.
+    /// Opens a shell as a login shell, or the command the settings give, at
+    /// the end of the Sidebar, and shows it once it is open: in the folder
+    /// the Terminal with keys works in, as Terminal.app, Ghostty and Rex
+    /// open a tab, or else in the folder the settings give, as Ghostty's
+    /// `working-directory` is second to it, also when that folder is gone.
     fn new_terminal(&self) {
-        let (argv, home, env) = cli::new_shell();
+        let (argv, start, env) = cli::new_shell(&self.settings);
         let here = self.panes.get(self.focused).and_then(|pane| self.bar.as_ref()?.works_in(pane.id));
-        let cwd = here.filter(|folder| std::path::Path::new(folder).is_dir()).map_or(home, str::to_owned);
+        let cwd = here.filter(|folder| std::path::Path::new(folder).is_dir()).map_or(start, str::to_owned);
         let _ = self.requests.send((Request::Open { argv, cwd, env }, Some(Asker::Show)));
     }
 
@@ -2019,10 +2020,10 @@ impl Viewer {
         }
     }
 
-    /// Opens a shell beside Terminal `id`, in its folder, on a side as
-    /// `Join` numbers them, and shows it.
+    /// Opens a shell, or the command the settings give, beside Terminal
+    /// `id`, in its folder, on a side as `Join` numbers them, and shows it.
     fn open_beside(&self, id: u32, side: u32) {
-        let (argv, cwd, env) = cli::new_shell();
+        let (argv, cwd, env) = cli::new_shell(&self.settings);
         let _ = self.requests.send((Request::Beside { id, side, argv, cwd, env }, None));
     }
 
@@ -2801,6 +2802,12 @@ impl Viewer {
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
+            // A path given to the App from outside its window, as the Dock
+            // and Finder give one.
+            ["open-path", ..] => {
+                self.open_folder(line.split_once(' ').map_or("", |(_, path)| path));
+                reply(Ok(()));
+            }
             // What a drag drops at a pixel: items after a tab each, `file:`
             // and a path or `text:` and text.
             ["drop", ..] => match line.split('\t').next().unwrap_or_default().split(' ').skip(1).map(str::parse).collect::<Vec<Result<f64, _>>>()[..] {

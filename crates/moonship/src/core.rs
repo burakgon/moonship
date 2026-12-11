@@ -425,7 +425,7 @@ impl Core {
                         ("", _) => &folder,
                         (named, _) => Some(named).filter(|named| Path::new(named).is_dir())?,
                     };
-                    let program = resume::wrapped(argv.first()?, resume::trusted(&r.argv)?)?;
+                    let program = resume::wrapped(argv.first()?, argv, resume::trusted(&r.argv)?)?;
                     Some(((r.depth, std::cmp::Reverse(r.time)), program, place.to_owned()))
                 })
                 .min_by(|a, b| a.0.cmp(&b.0))

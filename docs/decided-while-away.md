@@ -1094,6 +1094,36 @@ say the word and it changes.
   moves by words. The names follow Rex's choices. The row steps through
   them with ‹ and ›, as the Font row does, since they are a list, not
   an amount.
+- **`command =` and `folder =` say what a new Terminal runs and where it
+  starts**, as Rex's Startup Command and Default Folder and Ghostty's
+  `command` and `working-directory` do. `command` is what Rex's is: a
+  program and its arguments, quotes grouping words and backslashes
+  escaping, and nothing else a shell's; a leading `~` is the home folder.
+  Empty, the default, is the user's login shell. A quote or backslash
+  left open is a problem, and so is a program named by a path that is
+  not one this Mac can run, as Rex checks both. The program is found as
+  a word typed in a new Terminal is: Moonship's login shell, its startup
+  files read, runs it with `exec "$@"`, its words its arguments and none
+  read as the shell's own, as a resumed Agent is run. So `tmux` from
+  Homebrew is found though an App opened from the Dock has only the
+  system's PATH, which Ghostty's `command` sees; and the program is the
+  Terminal's own process, whose folder the Sidebar follows and whose
+  name the Close card checks, as in Rex and Ghostty (measured: without
+  `exec`, ksh stays between, and bash and sh stay before any list).
+  Under a shell whose words Moonship does not know, fish say, the
+  program runs alone, found on the App's PATH. `folder` is `~`, a path
+  from it, or a full path, and must be a folder when read. It is second
+  to the folder the Terminal with keys works in, as Ghostty's
+  `working-directory` is second to inheriting one: a new Terminal starts
+  there when no Terminal's folder is there to start in, as when the App
+  opens with none, and a Terminal brought back after a reboot starts
+  there when its own folder is gone; if it has gone too, at home. Both
+  apply to every Terminal the App opens and every one a reboot brings
+  back; an Agent resumed is followed, when it ends, by what a new
+  Terminal runs, as the shell followed it before. They are in the file
+  alone, as Ghostty's are, for now: the settings screen has no field to
+  type in yet, and its Open File shows them. `#` begins a comment, in a
+  command too. Proven against 34 deliberately broken builds.
 - **A release is sent only if its press was**, and as its press was:
   programs never hear of a key they did not see go down, though the
   layout changed while it was down.
@@ -1409,8 +1439,9 @@ say the word and it changes.
   where the window shows none, it is whole.
 - **A label that fits its room is drawn once, whatever the room**: with
   the rows drawn anew at each width the edge passes, every row's labels
-  went to the GPU again at each width, and filled the glyphs' atlases
-  until they were emptied, every glyph with them. Now only the labels a room cuts are drawn anew.
+  went to the GPU again at each width, filling the glyphs' atlases
+  toward where they are emptied, every glyph with them. Now only the
+  labels a room cuts are drawn anew.
   Proven, with the edge and the pill, by tests of the App, the Bar and
   the glyphs, against 25 deliberately broken builds.
 - **`moonship tab` without a position puts the Tab right after the Split
@@ -2266,6 +2297,9 @@ Things only you can do or decide:
   installed (`moonship hooks install`): claude should come back in its
   conversation. Seen with Claude Code itself, but with none of your
   settings and with a stand-in for the restart.
+- A `command =` in your settings under your zsh, its `.zprofile` and
+  `.zshrc` read: the tests ran one under sh, with a profile of their
+  own.
 
 To look at on your screen (the tests draw in windows that never show, so
 these are checked only in pictures of them):

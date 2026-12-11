@@ -15,7 +15,7 @@ use crate::app::theme::{THEMES, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 6] = ["theme", "font", "font-size", "sounds", "updates", "option"];
+pub const NAMES: [&str; 8] = ["theme", "font", "font-size", "sounds", "updates", "option", "command", "folder"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -49,11 +49,27 @@ pub struct Settings {
     pub updates: Mode,
     /// What Option does to the keys pressed with it.
     pub option: OptionKey,
+    /// What a new Terminal runs in place of the user's login shell, as
+    /// written: a program and its arguments, as Rex's Startup Command is;
+    /// none for the shell itself.
+    pub command: String,
+    /// Where a new Terminal starts when no Terminal's folder is there to
+    /// start in, as written: `~`, a path from it, or a full path.
+    pub folder: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: (crate::app::theme::LIGHT, crate::app::theme::DARK), font: SYSTEM_FONT.into(), font_size: crate::app::FONT_SIZE, sounds: true, updates: Mode::Download, option: OptionKey::AltOnUsLayouts }
+        Settings {
+            theme: (crate::app::theme::LIGHT, crate::app::theme::DARK),
+            font: SYSTEM_FONT.into(),
+            font_size: crate::app::FONT_SIZE,
+            sounds: true,
+            updates: Mode::Download,
+            option: OptionKey::AltOnUsLayouts,
+            command: String::new(),
+            folder: "~".into(),
+        }
     }
 }
 
@@ -127,6 +143,28 @@ impl Settings {
                     format!("option is {}, not {value:?}", names.join(", "))
                 })?;
             }
+            "command" => {
+                if value.chars().any(char::is_control) {
+                    return Err("command is a line of text, without control characters".into());
+                }
+                let words = words(value).ok_or("the command's quotes or backslashes are not closed")?;
+                match words.first().map(String::as_str) {
+                    Some("") => return Err("the command names no program".into()),
+                    // A program named by its path is one this Mac can run,
+                    // as Rex checks; one named alone is looked for as the
+                    // Terminal would.
+                    Some(program) if program.contains('/') && !runnable(Path::new(program)) => return Err(format!("{program} is not executable on this Mac")),
+                    _ => {}
+                }
+                self.command = value.into();
+            }
+            "folder" => {
+                let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
+                if !found.is_dir() {
+                    return Err(format!("there is no folder at {}", found.display()));
+                }
+                self.folder = value.into();
+            }
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -141,6 +179,8 @@ impl Settings {
             "sounds" => self.sounds = now.sounds,
             "updates" => self.updates = now.updates,
             "option" => self.option = now.option,
+            "command" => self.command.clone_from(&now.command),
+            "folder" => self.folder.clone_from(&now.folder),
             _ => {}
         }
     }
@@ -159,8 +199,98 @@ impl fmt::Display for Settings {
         writeln!(f, "font-size = {}", self.font_size)?;
         writeln!(f, "sounds = {}", if self.sounds { "on" } else { "off" })?;
         writeln!(f, "updates = {}", self.updates.name())?;
-        writeln!(f, "option = {}", option_name(self.option))
+        writeln!(f, "option = {}", option_name(self.option))?;
+        if self.command.is_empty() {
+            writeln!(f, "command =")?;
+        } else {
+            writeln!(f, "command = {}", self.command)?;
+        }
+        writeln!(f, "folder = {}", self.folder)
     }
+}
+
+/// The words of a command, split as a shell splits them and no further, as
+/// Rex splits its Startup Command: at spaces and tabs; `'` quotes all to
+/// the next `'`; `"` all to the next `"` but for a backslash before one of
+/// `$` `` ` `` `"` `\`, which gives it; a backslash elsewhere gives the
+/// character after it; and `~` beginning a word, unquoted, alone or before
+/// `/`, is the home folder. Nothing else is the shell's: `$`, `*`, `;` and
+/// the rest are themselves. None if a quote or a backslash is left open.
+pub fn words(line: &str) -> Option<Vec<String>> {
+    let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/'));
+    let (mut words, mut word): (Vec<String>, Option<String>) = (Vec::new(), None);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' => words.extend(word.take()),
+            '\'' => {
+                let word = word.get_or_insert_default();
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        c => word.push(c),
+                    }
+                }
+            }
+            '"' => {
+                let word = word.get_or_insert_default();
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => match chars.next()? {
+                            c @ ('$' | '`' | '"' | '\\') => word.push(c),
+                            c => word.extend(['\\', c]),
+                        },
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => word.get_or_insert_default().push(chars.next()?),
+            '~' if word.is_none() && home.is_some() && matches!(chars.peek(), None | Some(' ' | '\t' | '/')) => word = home.clone(),
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    Some(words)
+}
+
+/// Whether `path` is a file this user may run.
+fn runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+/// The folder a `folder` setting names: `~` and a path from it are in the
+/// home folder; any other must be a full path.
+fn folder_path(value: &str) -> Option<PathBuf> {
+    let home = || std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
+    match value {
+        "~" => home(),
+        _ if let Some(rest) = value.strip_prefix("~/") => Some(home()?.join(rest)),
+        _ if value.starts_with('/') => Some(PathBuf::from(value)),
+        _ => None,
+    }
+}
+
+impl Settings {
+    /// Where a new Terminal starts when no Terminal's folder is there to
+    /// start in: the folder these settings name, while it is there.
+    pub fn start_folder(&self) -> Option<PathBuf> {
+        folder_path(&self.folder).filter(|folder| folder.is_dir())
+    }
+
+    /// The program a new Terminal runs and its arguments: none for the
+    /// user's login shell.
+    pub fn command_words(&self) -> Vec<String> {
+        words(&self.command).unwrap_or_default()
+    }
+}
+
+/// The settings the file says now, each line not understood leaving its
+/// setting as by default; the defaults if there is none, or it cannot be
+/// read.
+pub fn current() -> Settings {
+    path().and_then(|path| read(&path, &Settings::default()).ok().flatten()).map_or_else(Settings::default, |(settings, _)| settings)
 }
 
 /// Where the settings are: `MOONSHIP_SETTINGS`, as tests say, or
@@ -345,6 +475,63 @@ pub fn make(path: &Path, settings: &Settings) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_is_a_program_and_its_arguments_and_a_folder_one_there_is() {
+        let home = std::env::var("HOME").unwrap();
+        let (settings, problems) = Settings::parse("command = tmux new -A -s main\nfolder = /\n", &Settings::default());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((settings.command.as_str(), settings.folder.as_str()), ("tmux new -A -s main", "/"));
+        assert_eq!(settings.command_words(), ["tmux", "new", "-A", "-s", "main"]);
+        assert_eq!(settings.start_folder(), Some(PathBuf::from("/")));
+        assert_eq!(Settings::default().start_folder(), Some(PathBuf::from(&home)));
+        assert!(Settings::default().command_words().is_empty());
+        assert_eq!(folder_path("~/code"), Some(PathBuf::from(&home).join("code")));
+        // A program named by its path is one there to run.
+        let (settings, problems) = Settings::parse("command = /bin/zsh -l", &Settings::default());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(settings.command_words(), ["/bin/zsh", "-l"]);
+        let lines = [
+            ("command = a\u{7}b", "control"),
+            ("command = sh -c 'echo", "not closed"),
+            ("command = ''", "no program"),
+            ("command = /nowhere/at/all", "/nowhere/at/all is not executable"),
+            ("command = /etc/hosts", "/etc/hosts is not executable"),
+            ("command = /bin", "/bin is not executable"),
+            ("folder = code", "full path"),
+            ("folder = ~code", "full path"),
+            ("folder = /nowhere/at/all", "no folder"),
+        ];
+        // Each problem leaves its setting as it was, and the rest as by
+        // default.
+        let now = Settings { command: "fish".into(), folder: "/".into(), ..Settings::default() };
+        for (line, problem) in lines {
+            let (settings, problems) = Settings::parse(line, &now);
+            assert!(problems.len() == 1 && problems[0].1.contains(problem), "{line}: {problems:?}");
+            let kept = match line.starts_with("command") {
+                true => Settings { command: now.command.clone(), ..Settings::default() },
+                false => Settings { folder: now.folder.clone(), ..Settings::default() },
+            };
+            assert_eq!(settings, kept, "{line}");
+        }
+        // `#` begins a comment, in a command too.
+        assert_eq!(Settings::parse("command = echo a#b", &now).0.command, "echo a");
+    }
+
+    #[test]
+    fn a_commands_words_are_split_as_a_shell_splits_them_and_no_further() {
+        let home = std::env::var("HOME").unwrap();
+        let owned = |words: &[&str]| Some(words.iter().map(|word| (*word).to_owned()).collect::<Vec<String>>());
+        assert_eq!(words("tmux new -A -s main"), owned(&["tmux", "new", "-A", "-s", "main"]));
+        assert_eq!(words(" \ta\t b  "), owned(&["a", "b"]));
+        assert_eq!(words(""), owned(&[]));
+        assert_eq!(words(r#"sh -c 'echo "$HOME"; ls *' "a \"b\" \$c \` \\ \d" e\ f\'g"#), owned(&["sh", "-c", r#"echo "$HOME"; ls *"#, r#"a "b" $c ` \ \d"#, "e f'g"]));
+        assert_eq!(words("'' x ''y"), owned(&["", "x", "y"]));
+        assert_eq!(words("~ ~/bin a~ '~' \\~ ~user ''~"), owned(&[&home, &format!("{home}/bin"), "a~", "~", "~", "~user", "~"]));
+        for open in ["'a", "\"a", "a\\", "\"a\\\"", "\"a\\"] {
+            assert_eq!(words(open), None, "{open}");
+        }
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Instant;

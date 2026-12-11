@@ -5891,6 +5891,122 @@ fn write_settings(ms: &Moonship, text: &str) {
 }
 
 #[test]
+fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_when_none_is_there_to_start_in() {
+    let ms = Moonship::new();
+    let [start, other, gone, given] = ["start", "other", "gone", "given"].map(|name| {
+        std::fs::create_dir_all(ms.dir.join(name)).unwrap();
+        std::fs::canonicalize(ms.dir.join(name)).unwrap()
+    });
+    // After the startup files of the login shell, an interactive one, as a
+    // word typed in a new Terminal; telling the name of the folder it runs
+    // in, which the Terminal's width holds.
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/.profile"), "FROM_PROFILE=login; export FROM_PROFILE; ENV=$HOME/.shrc; export ENV\n").unwrap();
+    std::fs::write(ms.dir.join("home/.shrc"), "FROM_RC=interactive; export FROM_RC\n").unwrap();
+    write_settings(&ms, &format!("command = sh -c 'echo ran in $(basename \"$(pwd -P)\") $FROM_PROFILE $FROM_RC; exec cat'\nfolder = {}\n", start.display()));
+    let ran_in = |id: &str, folder: &std::path::Path| {
+        let wanted = format!("ran in {} login interactive", folder.file_name().unwrap().to_string_lossy());
+        ms.wait_for_screen(id, |rows| rows.contains(&wanted.as_str()));
+    };
+    let focus = |ms: &Moonship| ms.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("focus ")).map(str::to_owned);
+    // Opened from a folder: the Terminal works there from the start.
+    let open_in = |folder: &std::path::Path| {
+        let output = ms.command(&["open", "--", "cat"]).current_dir(folder).output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let opened = |ms: &Moonship, before: Option<String>| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match focus(ms) {
+                Some(now) if Some(&now) != before.as_ref() => return now,
+                _ => assert!(Instant::now() < deadline, "no Terminal opened"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    // Opened with no Terminal, the App opens one: with no Terminal to
+    // start in the folder of, in the settings' folder.
+    let mut app = AppWindow::open_app(&ms);
+    let first = opened(&ms, None);
+    ran_in(&first, &start);
+    // From a Terminal that works in a folder, a new one starts there, and
+    // one beside it too.
+    let elsewhere = open_in(&other);
+    ms.ok(&["focus", &elsewhere]);
+    app.describe_until(|d| d.find("pane", &elsewhere).is_some() && d.0.iter().any(|(kind, id, _)| kind == "folder" && *id == elsewhere));
+    assert_eq!(app.ask("new-terminal"), "ok");
+    let second = opened(&ms, Some(elsewhere.clone()));
+    ran_in(&second, &other);
+    let beside = menu_command(&mut app, "File", "New Pane to the Right");
+    assert_eq!(app.ask(&format!("command {beside}")), "ok");
+    let third = opened(&ms, Some(second.clone()));
+    ran_in(&third, &other);
+    // A folder given to the App from outside, as the Dock gives one, is
+    // where it runs.
+    assert_eq!(app.ask(&format!("open-path {}", given.display())), "ok");
+    let fourth = opened(&ms, Some(third.clone()));
+    ran_in(&fourth, &given);
+    // After a reboot, each comes back running it in its folder; one whose
+    // folder is gone, in the settings' folder.
+    let lost = open_in(&gone);
+    app.describe_until(|d| d.0.iter().any(|(kind, id, _)| kind == "folder" && *id == lost));
+    drop(app);
+    ms.reboot();
+    std::fs::remove_dir(&gone).unwrap();
+    let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
+    // They come back in the Sidebar's order: what each ran, as a set.
+    assert_eq!(ids.len(), 6, "{ids:?}");
+    let wanted = |folders: [&std::path::PathBuf; 6]| {
+        let mut wanted = folders.map(|folder| format!("ran in {} login interactive", folder.file_name().unwrap().to_string_lossy()));
+        wanted.sort();
+        wanted
+    };
+    let ran = |ids: &[String], expected: [String; 6]| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut shown: Vec<String> = ids.iter().filter_map(|id| ms.ok(&["read", id]).lines().find(|line| line.starts_with("ran in ")).map(str::to_owned)).collect();
+            shown.sort();
+            if shown == expected {
+                break;
+            }
+            assert!(Instant::now() < deadline, "after a reboot: {shown:?}, not {expected:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    ran(&ids, wanted([&start, &other, &other, &other, &start, &given]));
+    // Brought back by the App as it opens, the same: those whose folder is
+    // gone, in the settings' folder.
+    ms.reboot();
+    std::fs::remove_dir(&other).unwrap();
+    let mut app = AppWindow::open_app(&ms);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let ids = loop {
+        // Every Terminal the layout places, in tabs and Splits.
+        let layout = ms.ok(&["layout"]);
+        let placed = layout.lines().filter(|line| line.starts_with("tab ") || line.starts_with("split "));
+        let ids: Vec<String> = placed.flat_map(|line| line.split(|c: char| !c.is_ascii_digit() && c != ':').filter_map(|word| word.split(':').next().filter(|id| !id.is_empty()).map(str::to_owned)).collect::<Vec<_>>()).collect();
+        if ids.len() == 6 {
+            break ids;
+        }
+        assert!(Instant::now() < deadline, "the App brought back {ids:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    ran(&ids, wanted([&start, &start, &start, &start, &start, &given]));
+    // A change applies to the next new Terminal as it is saved: the file
+    // is read whole, so once Option is as it says, so is the command.
+    write_settings(&ms, "option = alt\ncommand = sh -c 'echo changed; exec cat'\n");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("option-key") != "ok alt" {
+        assert!(Instant::now() < deadline, "the settings never applied");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let before = focus(&ms);
+    assert_eq!(app.ask("new-terminal"), "ok");
+    let changed = opened(&ms, before);
+    ms.wait_for_screen(&changed, |rows| rows.contains(&"changed"));
+}
+
+#[test]
 fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     let ms = Moonship::new();
     let settings = |ms: &Moonship| {
@@ -5902,29 +6018,33 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     // No file: the defaults, which are themselves a settings file.
     let (ok, values, stdout, _) = settings(&ms);
     assert!(ok);
-    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 13", "sounds = on", "updates = download", "option = automatic"]);
+    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 13", "sounds = on", "updates = download", "option = automatic", "command =", "folder = ~"]);
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
     assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
     write_settings(&ms, &stdout);
     assert_eq!(settings(&ms).1, values);
     // Comments, blank lines and spaces are nothing; a later line wins.
-    write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\nupdates = check\noption = left-alt\n");
+    std::fs::create_dir_all(ms.dir.join("home/code")).unwrap();
+    write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\nupdates = check\noption = left-alt\ncommand = tmux new -A -s main\nfolder = ~/code\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(ok, "{stderr}");
-    assert_eq!(values, ["theme = oled", "font = SF Mono", "font-size = 15.5", "sounds = off", "updates = check", "option = left-alt"]);
+    assert_eq!(values, ["theme = oled", "font = SF Mono", "font-size = 15.5", "sounds = off", "updates = check", "option = left-alt", "command = tmux new -A -s main", "folder = ~/code"]);
+    write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
+    assert_eq!(settings(&ms).1[7], format!("folder = {}", ms.dir.display()));
     write_settings(&ms, "updates = off\n");
     assert_eq!(settings(&ms).1[4], "updates = off");
     write_settings(&ms, "theme = light/oled\n");
     assert_eq!(settings(&ms).1[0], "theme = light/oled");
     // Each problem is told with its line, and leaves that setting as it is
     // by default; the rest apply.
-    write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\nupdates = never\noption = meta\n");
+    write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\nupdates = never\noption = meta\nfolder = code\nfolder = ~/gone\ncommand = tmux 'new\ncommand = /nowhere/tmux\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(!ok);
-    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 14", "sounds = on", "updates = download", "option = automatic"]);
+    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 14", "sounds = on", "updates = download", "option = automatic", "command =", "folder = ~"]);
     let problems: Vec<&str> = stderr.lines().collect();
-    assert_eq!(problems.len(), 7, "{stderr}");
-    for (problem, (line, word)) in problems.iter().zip([(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words"), (7, "never"), (8, "meta")]) {
+    assert_eq!(problems.len(), 11, "{stderr}");
+    let told = [(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words"), (7, "never"), (8, "meta"), (9, "\"code\""), (10, "home/gone"), (11, "quotes"), (12, "/nowhere/tmux")];
+    for (problem, (line, word)) in problems.iter().zip(told) {
         assert!(problem.contains(&format!("settings:{line}:")) && problem.contains(word), "{stderr}");
     }
 }
@@ -6279,7 +6399,7 @@ fn the_settings_screen_makes_the_file_when_there_is_none() {
         assert!(Instant::now() < deadline, "the file was never opened");
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SETTINGS_HEADER}theme = light/dark\nfont = SF Mono\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\n"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SETTINGS_HEADER}theme = light/dark\nfont = SF Mono\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\n"));
     // Changed, one that is not there is made with that setting alone.
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(path.parent().unwrap()).unwrap();
@@ -8261,6 +8381,25 @@ fn control_c_ends_a_resumed_agent_alone_and_its_shell_takes_its_place() {
         ms.ok(&["write", id, "echo still $0\r"]);
         ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("still ") && row.ends_with(name)));
     }
+}
+
+#[test]
+fn with_a_command_set_an_agent_comes_back_resumed_and_the_command_takes_its_place_when_it_ends() {
+    let ms = Moonship::with_agents();
+    let a = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&a, at_prompt);
+    ms.ok(&["write", &a, "cd ~ && claude\r"]);
+    ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.starts_with(&format!("reported {CONVERSATION}"))));
+    write_settings(&ms, "command = sh -c 'echo began as new; exec cat' \"it's $(touch pwned)\"\n");
+    ms.reboot();
+    let resumed = ms.ok(&["restore"]);
+    let resumed = resumed.trim();
+    ms.wait_for_screen(resumed, |rows| rows.concat().contains(&format!("resumed claude {CONVERSATION}")));
+    // Once the agent quits, what a new Terminal runs is there, each of its
+    // words as it is.
+    ms.ok(&["write", resumed, "\r"]);
+    ms.wait_for_screen(resumed, |rows| rows.contains(&"began as new"));
+    assert!(!ms.dir.join("home/pwned").exists());
 }
 
 #[test]

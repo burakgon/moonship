@@ -235,7 +235,7 @@ commit lands, with its tests and the broken builds they catch.
       use it (`rex skill setup`, `herdr --skill`).
 - [ ] Agents set up beyond Claude Code: Codex, OpenCode and Pi, as Rex
       does.
-- [ ] The command a new Terminal runs and the folder it starts in, as
+- [x] The command a new Terminal runs and the folder it starts in, as
       settings (Rex's Startup Command and Default Folder; Ghostty's
       `command` and `working-directory`).
 - [ ] Color themes: a choice of palettes for the light and the dark

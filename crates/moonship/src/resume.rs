@@ -138,21 +138,27 @@ pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
     Some(command.iter().map(|&s| s.to_owned()).collect())
 }
 
+/// Whether `shell` is one whose `-c` takes its arguments as POSIX says, and
+/// whose `-l` and `-i` may go with it: named by its full path.
+pub fn posix(shell: &str) -> bool {
+    const POSIX: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "mksh"];
+    shell.starts_with('/') && shell.rsplit('/').next().is_some_and(|name| POSIX.contains(&name))
+}
+
 /// The user's shell running `command` once its startup files have run, as
 /// a login shell would, each element of `command` one argument and none
-/// read as the shell's own words; when it ends, an interactive login shell
-/// takes its place, even when Control-C ended it: the shell, which hears
-/// Control-C too, catches it, where zsh or ksh would end; `command` does
-/// not inherit the catch. Only for the shells whose `-c` takes its
-/// arguments as POSIX says.
-pub fn wrapped(shell: &str, command: Vec<String>) -> Option<Vec<String>> {
-    const POSIX: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "mksh"];
-    let name = shell.rsplit('/').next()?;
-    if !shell.starts_with('/') || !POSIX.contains(&name) {
+/// read as the shell's own words; when it ends, `then`, what a new Terminal
+/// runs, takes its place, even when Control-C ended it: the shell, which
+/// hears Control-C too, catches it, where zsh or ksh would end; `command`
+/// does not inherit the catch. Only for the shells `posix` knows.
+pub fn wrapped(shell: &str, then: &[String], command: Vec<String>) -> Option<Vec<String>> {
+    if !posix(shell) || then.is_empty() {
         return None;
     }
-    let script = r#"trap : INT; "$@"; exec "$0" -l"#;
-    Some([shell, "-l", "-i", "-c", script, shell].into_iter().map(str::to_owned).chain(command).collect())
+    // Each word of `then` quoted whole: in '…', each ' as '\''.
+    let then: Vec<String> = then.iter().map(|word| format!("'{}'", word.replace('\'', r"'\''"))).collect();
+    let script = format!(r#"trap : INT; "$@"; exec {}"#, then.join(" "));
+    Some([shell, "-l", "-i", "-c", &script, shell].into_iter().map(str::to_owned).chain(command).collect())
 }
 
 /// The keys this version knows: a report that needs any other is no good.
@@ -234,4 +240,26 @@ fn hex_pair(hex: &[u8]) -> u8 {
 fn uuid(id: &str) -> bool {
     let groups: Vec<&str> = id.split('-').collect();
     groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resumed_program_is_followed_by_what_a_new_terminal_runs_each_word_as_it_is() {
+        let then = ["/bin/echo", "it's", "$(touch pwned)", "a b"].map(str::to_owned);
+        let argv = wrapped("/bin/sh", &then, vec!["/usr/bin/true".to_owned()]).unwrap();
+        let home = std::env::temp_dir().join(format!("moonship-wrapped-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).current_dir(&home).env("HOME", &home).env("ENV", "/dev/null").stdin(std::process::Stdio::null()).output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "it's $(touch pwned) a b\n");
+        assert!(!home.join("pwned").exists());
+        std::fs::remove_dir(&home).unwrap();
+        // Only under a shell whose words are known, and with something to
+        // go on to.
+        assert_eq!(wrapped("/usr/local/bin/fish", &then, Vec::new()), None);
+        assert_eq!(wrapped("sh", &then, Vec::new()), None);
+        assert_eq!(wrapped("/bin/sh", &[], Vec::new()), None);
+    }
 }

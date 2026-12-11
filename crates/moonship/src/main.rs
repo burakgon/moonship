@@ -524,7 +524,7 @@ fn handoff() -> Result<(), String> {
 }
 
 fn restore() -> Result<(), String> {
-    let (argv, cwd, env) = cli::new_shell();
+    let (argv, cwd, env) = cli::new_shell(&settings::current());
     match cli::ask(&Request::Restore { argv, cwd, env }) {
         Ok(Reply::Restored { ids }) => {
             ids.iter().for_each(|id| println!("{id}"));
