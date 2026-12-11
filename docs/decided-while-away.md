@@ -2142,6 +2142,19 @@ these are checked only in pictures of them):
 - In a shell: ⌥← and ⌥→ a word back and on, ⌘← and ⌘→ to the line's ends,
   ⌘⌫ erasing it; ⌘K at a prompt (the prompt drawn anew at the top) and
   while a program prints (the rows above it blank, it going on below).
+- The keys and menus of 0.1.3 on your keyboard: ⌘P and ⌘J; ⌘1 to ⌘9,
+  ⇧⌘] and ⇧⌘[; in a Split, ⌥⌘ with the arrows and ⇧⌘↩; ⌘/, which on
+  Turkish-Q is ⌘⇧7, the key that types "/"; ⌃⌘F and the window's green
+  button (in full screen the Sidebar's + sits on the Panes' header line,
+  and with the Sidebar away the Panes reach the top); a right click on a
+  Pane and on a row; a click with Shift in a selection; Secure Keyboard
+  Entry in the Moonship menu. The tests prove each through the App's
+  menus and view, never with your screen.
+- From outside the window: a folder dropped on the Dock icon, Open With
+  Moonship from the Finder, Services › New Moonship Terminal Here (macOS
+  may want it turned on in System Settings › Keyboard › Keyboard
+  Shortcuts › Services), and New Terminal in the Dock icon's menu: each
+  should open a Terminal there and bring the window forward.
 - The find bar (⌘F), in each theme: what is found in orange under dark
   ink, the bar's own look over the Pane's top right, and its keys on your
   keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.
