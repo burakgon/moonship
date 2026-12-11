@@ -22,6 +22,11 @@
   <img src="docs/images/hero-light.png" alt="Moonship: Agents in the Sidebar, and an Agent at work beside a dev server and an Agent asking to run a command">
 </picture>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/numbers-dark.png">
+  <img src="docs/images/numbers-light.png" alt="0.36 ms from a key to the frame that shows it. 21 of 21 programs still running after Moonship updates itself. 57 MB with twenty terminals open, where Terminal.app takes 345. 1.7 MB: one binary, linked to the system alone.">
+</picture>
+
 ### Every agent at a glance
 
 Working, waiting for you, done or failed: it shows on every row and gathers at the top until you look, with a soft sound when an agent needs you. Claude Code reports its own status; any other agent that rings or notifies is understood too.
@@ -36,7 +41,12 @@ One flat list on the left. Drag a row beside another and they become a split; dr
 
 ### Fast because it is small
 
-A binary under 2 MB that links only the system, drawn with Metal. Output streams at 344 MB/s where Ghostty does 309 on the same Mac, and a key's echo is on screen 0.36 ms later.<sup>[1](#measured)</sup>
+Rust and Metal, and nothing between them and macOS. Measured against Ghostty and Terminal.app on the same Mac, in the same rounds:<sup>[1](#measured)</sup>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.png">
+  <img src="docs/images/measured-light.png" alt="Output: Moonship 342 MB/s, Ghostty 280, Terminal.app 44. Processor for that output: Moonship 0.41 s, Ghostty 0.98, Terminal.app 2.63. Memory with one terminal at rest: Moonship 55 MB, Ghostty 80, Terminal.app 59. Size on disk: Moonship 3.4 MB, Ghostty 67, Terminal.app 7.6.">
+</picture>
 
 ### Updates you will not miss
 
@@ -83,7 +93,7 @@ sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
 
 How Moonship works, and why, is in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr); what is built and measured, in [docs/roadmap.md](docs/roadmap.md).
 
-<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27, in December 2026. `cargo test --release --test e2e benchmark -- --ignored --nocapture` measures them again.
+<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27, on 10 December 2026, against Ghostty 1.4.0 and Terminal.app 2.15; the medians of three rounds. Output is a `cat` of a 98.75 MB file in each app's own window, timed by the shell. Processor time and memory, the physical footprint Activity Monitor shows, are summed over all of each app's processes, memory at rest, seconds after the last frame. Size is the bytes of each app's bundle. A key's echo is timed inside Moonship. `cargo test --release --test e2e benchmark -- --ignored --nocapture` measures Moonship's own numbers again.
 
 ## License
 

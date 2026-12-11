@@ -1,0 +1,10 @@
+{"kind": "bars", "width": 880, "panels": [
+ {"title": "Output", "unit": "MB/s for a 99 MB cat", "better": "higher", "rows": [
+   {"name": "Moonship", "value": 341.6, "label": "342"}, {"name": "Ghostty", "value": 279.8, "label": "280"}, {"name": "Terminal.app", "value": 43.9, "label": "44"}]},
+ {"title": "Processor for that output", "unit": "seconds, all its processes", "better": "lower", "rows": [
+   {"name": "Moonship", "value": 0.41, "label": "0.41"}, {"name": "Ghostty", "value": 0.98, "label": "0.98"}, {"name": "Terminal.app", "value": 2.63, "label": "2.63"}]},
+ {"title": "Memory, one terminal at rest", "unit": "MB, all its processes", "better": "lower", "rows": [
+   {"name": "Moonship", "value": 55.3, "label": "55"}, {"name": "Ghostty", "value": 79.9, "label": "80"}, {"name": "Terminal.app", "value": 59.4, "label": "59"}]},
+ {"title": "Size", "unit": "MB on disk", "better": "lower", "rows": [
+   {"name": "Moonship", "value": 3.36, "label": "3.4"}, {"name": "Ghostty", "value": 67.3, "label": "67"}, {"name": "Terminal.app", "value": 7.64, "label": "7.6"}]}
+]}
