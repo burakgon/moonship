@@ -2228,6 +2228,21 @@ these are checked only in pictures of them):
   may want it turned on in System Settings › Keyboard › Keyboard
   Shortcuts › Services), and New Terminal in the Dock icon's menu: each
   should open a Terminal there and bring the window forward.
+- What 0.1.4 adds, on your screen: ⌘E with text selected (the find bar
+  opens on it), and ⌘G on from there; the scroll bar as the wheel moves
+  the history, in each theme, and dragging its thumb; the Option key row
+  in Settings on your Turkish keyboard: `left-alt` should move by words
+  with the left Option and still type @ with the right one.
+- The notifications, which the tests prove only up to macOS's door:
+  with another app in front, an Agent that comes to wait should show a
+  banner with its message and Moonship's sound. The first time, macOS
+  asks whether Moonship may notify you; until you answer, it sounds as
+  before. A click on the banner should bring the window and show that
+  Terminal, also with the window minimized, and answering the Agent
+  should clear the banner from Notification Center. With Focus on,
+  neither banner nor sound. Turned off in System Settings ›
+  Notifications › Moonship, the App should sound by itself again once
+  its window has the keys.
 - The find bar (⌘F), in each theme: what is found in orange under dark
   ink, the bar's own look over the Pane's top right, and its keys on your
   keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.
