@@ -249,6 +249,7 @@ methods! {
     fn tabbing_mode() -> isize = Instance c"NSWindow" c"tabbingMode";
     fn set_title(title: Id) = Instance c"NSWindow" c"setTitle:";
     fn set_frame_autosave_name(name: Id) -> bool = Instance c"NSWindow" c"setFrameAutosaveName:";
+    fn center_window() = Instance c"NSWindow" c"center";
     fn set_titlebar_appears_transparent(transparent: bool) = Instance c"NSWindow" c"setTitlebarAppearsTransparent:";
     fn set_title_visibility(visibility: isize) = Instance c"NSWindow" c"setTitleVisibility:";
     fn set_content_view(view: Id) = Instance c"NSWindow" c"setContentView:";
@@ -661,11 +662,15 @@ impl Window {
 
     /// Keeps the window's place and size in the user's defaults under
     /// `name`, as AppKit does for a window so named, and takes them from
-    /// there now if they were kept: it opens where it was left.
+    /// there now if they were kept: it opens where it was left, and in the
+    /// middle of the screen the first time.
     pub fn remember_frame(&self, name: &str) -> Result<(), String> {
         let name = crate::cf::string(name)?;
         // SAFETY: a live window, and a string it copies.
-        unsafe { set_frame_autosave_name(self.window.id(), name.as_id()) };
+        unsafe {
+            center_window(self.window.id());
+            set_frame_autosave_name(self.window.id(), name.as_id());
+        }
         Ok(())
     }
 

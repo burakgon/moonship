@@ -1813,11 +1813,12 @@ at `50930a4`; the protocol is
 
 - **`tools/bundle.sh <binary> <folder>` makes Moonship.app**, signed ad
   hoc: by no one's identity, so it runs on the Mac that made it; a release
-  for others waits for your Developer ID and notarization. Its identifier
+  for others is made by `tools/release.sh`, signed with your Developer ID
+  and notarized (0.1.0 on 2026-12-11). Its identifier
   is `com.bgnresearch.moonship`, its version the workspace's, and it asks
   for macOS 26. The binary in it, told nothing, as the Finder and the
   Dock tell it nothing, is the App; typed `moonship` elsewhere, it prints
-  its usage, as before. It has no icon yet. Opened from the Finder or the
+  its usage, as before. Opened from the Finder or the
   Dock, macOS brings it forward; opened as `moonship app` from a terminal,
   it stays behind what you type in, as nothing here takes the focus.
   Proven by a test that makes the bundle, reads its Info.plist, has
@@ -1846,7 +1847,8 @@ at `50930a4`; the protocol is
 
 - **A Terminal's programs find `moonship` by name**, its folder last on
   their PATH unless it is there already, as Ghostty puts its own; and the
-  window opens where it was left.
+  window opens where it was left, in the middle of the screen the first
+  time, where it had opened in its bottom left corner.
 
 ## Crash reports
 
@@ -1920,8 +1922,6 @@ meet a Core that may not know them, and fall back (see the report).
 
 Things only you can do or decide:
 
-- A Developer ID certificate, for signing and notarizing the App and the
-  updates it installs.
 - Registering moonship.sh.
 - A trademark search on "Moonship" before launch.
 - A lawyer's review of the CLA and the commercial license.
