@@ -45,10 +45,13 @@ pub enum Command {
     /// Show the first Agent in the Attention strip: the next that waits
     /// for the user.
     ShowWaitingAgent,
+    /// Open the switcher, to choose by typing a Terminal to show; or put
+    /// it away.
+    GoToTerminal,
 }
 
 impl Command {
-    const ALL: [Command; 24] = [
+    const ALL: [Command; 25] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -73,6 +76,7 @@ impl Command {
         Command::CheckForUpdates,
         Command::Quit,
         Command::ShowWaitingAgent,
+        Command::GoToTerminal,
     ];
 
     /// The command a menu item gives by its number.
@@ -158,6 +162,7 @@ pub const APP: [Menu; 5] = [
             // Shift and Tab type the back tab.
             Do("Show Previous Terminal", Command::PreviousTerminal as isize, "\u{19}", CONTROL | SHIFT),
             Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
+            Do("Go to Terminal…", Command::GoToTerminal as isize, "p", COMMAND),
             Separator,
             Do("Next Pane", Command::NextPane as isize, "]", COMMAND),
             Do("Previous Pane", Command::PreviousPane as isize, "[", COMMAND),

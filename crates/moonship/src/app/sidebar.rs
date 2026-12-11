@@ -895,6 +895,21 @@ impl Bar {
         self.sidebar.unseen.contains(&id) && self.looked != Some(id)
     }
 
+    /// The Terminals whose title, folder or Agent `query` names, best
+    /// first, as the switcher lists them.
+    pub fn matching(&self, query: &str) -> Vec<u32> {
+        let named: Vec<(u32, Cow<'_, str>, &str, &str)> = self
+            .ids()
+            .into_iter()
+            .map(|id| {
+                let folder = self.folders.get(&id).map_or("", |(name, _)| name.as_str());
+                let agent = self.facts.get(&id).map_or("", |facts| facts.app.as_str());
+                (id, self.name(id), folder, agent)
+            })
+            .collect();
+        super::switcher::rank(query, named.iter().map(|(id, title, folder, agent)| (*id, title.as_ref(), *folder, *agent)))
+    }
+
     /// The first Agent in the Attention strip: of those that wait for the
     /// user, the first in the Sidebar's order.
     pub fn first_waiting(&self) -> Option<u32> {
@@ -1086,18 +1101,45 @@ impl Bar {
     /// row keys go to, a fill; its icon on a square, its Agent's Status on
     /// the square's corner; its title and folder, and what its Agent says.
     fn row<'a>(&'a self, id: u32, rect: Rect, under: Rgb, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let pointed = self.pointed_row().is_some_and(|line| line.id == id);
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
-        let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
         let mut under = under;
         if self.focus() == Some(id) {
             if chrome.focus_shadow[3] > 0 {
                 let (width, height) = (rect.width.max(0) as u16, rect.height.max(0) as u16);
                 marks.push(Mark::Shadow { x: rect.x, y: rect.y + px(1.0), width, height, radius: px(size::ROW_RADIUS) as u16, soft: px(3.0) as u16, color: chrome.focus_shadow });
             }
-            marks.push(filled(rect, size::ROW_RADIUS, chrome.focus));
-            under = blend(under, chrome.focus);
+            under = self.fill_row(rect, chrome.focus, under, marks);
         }
+        self.face(id, rect, true, pointed, under, theme, marks);
+    }
+
+    /// A Terminal's row as the switcher lists it on its card, drawn at
+    /// `rect` over `under`, with no message: when `chosen`, filled with a
+    /// touch of the label's color, which shows on a card in every theme.
+    pub fn choice<'a>(&'a self, id: u32, rect: Rect, chosen: bool, under: Rgb, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let [r, g, b] = theme.chrome.label;
+        let under = if chosen { self.fill_row(rect, [r, g, b, 0x14], under, marks) } else { under };
+        self.face(id, rect, false, false, under, theme, marks);
+    }
+
+    /// Fills a row drawn at `rect` with `color`: what it then lies on.
+    fn fill_row(&self, rect: Rect, color: Rgba, under: Rgb, marks: &mut Vec<Mark<'_>>) -> Rgb {
+        let radius = (size::ROW_RADIUS * self.scale).round() as u16;
+        marks.push(Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius, color });
+        blend(under, color)
+    }
+
+    /// What a row shows, at `rect` over `under`: its icon on a square,
+    /// its Agent's Status on the square's corner; its title and folder, or
+    /// the button that closes it if `pointed`; and, if `told`, what its
+    /// Agent says.
+    #[allow(clippy::too_many_arguments)]
+    fn face<'a>(&'a self, id: u32, rect: Rect, told: bool, pointed: bool, under: Rgb, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let chrome = &theme.chrome;
+        let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
         let tile = self.tile(rect);
         marks.push(filled(tile, size::TILE_RADIUS, chrome.tile));
         let (icon, [r, g, b]) = self.icon(id, theme);
@@ -1117,12 +1159,12 @@ impl Bar {
         }
         let text_x = self.text_x(rect);
         let room = (rect.x + rect.width - px(size::ROW_X + 4.0) - text_x).max(0) as u16;
-        let base = rect.y + self.title_base(id);
+        let base = rect.y + if told { self.title_base(id) } else { px(size::ROW / 2.0 + 4.5) };
         // The folder, at the title's end: the title is cut short before it.
         // Under the pointer, the button that closes the Terminal takes its
         // place.
         let title_room = match self.folder(id, rect) {
-            _ if self.pointed_row().is_some_and(|line| line.id == id) => {
+            _ if pointed => {
                 let at = self.row_close(id, rect);
                 self.button_mark(Button::RowClose(id), at, theme, marks);
                 (at.x - px(size::FOLDER_GAP) - text_x).max(0) as u16
@@ -1134,7 +1176,7 @@ impl Bar {
             None => room,
         };
         marks.push(Mark::Label { text: self.name(id), style: Style::Title, x: text_x, y: base, width: title_room, align: Align::Start, color: chrome.label });
-        let message = self.message(id);
+        let message = if told { self.message(id) } else { "" };
         if !message.is_empty() {
             let color = if unseen { chrome.label } else { chrome.secondary };
             marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: rect.y + px(size::MESSAGE_BASE), width: room, align: Align::Start, color });

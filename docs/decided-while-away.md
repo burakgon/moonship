@@ -791,6 +791,20 @@ say the word and it changes.
   so ⌘J again shows the one after it; with none waiting it does nothing.
   Proven on a U.S. and a Turkish keyboard, against 4 deliberately broken
   builds.
+- **⌘P finds a Terminal by what you type and shows it** (since
+  2026-12-11; the Window menu's "Go to Terminal…", Rex's "Go to Anything…"
+  key): a card over the Main area lists the Sidebar's Terminals as their
+  rows show them, the first chosen. Each word typed must be found in a
+  title, its folder or its Agent's name: at a title's start first, then at
+  the start of a word in it, then within it, then in the folder or the
+  Agent's name, then as letters in their order; among equals, the
+  Sidebar's order. Up and down, or ⌃P and ⌃N, choose; return shows the one
+  chosen; escape, ⌘P again, or a click off the card puts it away; a click
+  on a row shows it. Nothing typed reaches a program while it shows. The
+  chosen row is filled with a touch of the label's color, which shows on
+  the card in the light theme too, where the Sidebar's white would not.
+  Proven on a U.S. and a Turkish keyboard, against 7 deliberately broken
+  builds, and its ranking by tests of its own.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

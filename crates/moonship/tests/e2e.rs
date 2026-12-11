@@ -4648,6 +4648,95 @@ fn command_j_shows_the_agents_that_wait_for_you_one_after_another() {
     assert!(ms.ok(&["layout"]).contains(&format!("focus {b}\n")));
 }
 
+/// What the switcher shows, if it shows: what is typed, the Terminals it
+/// lists in order, and the one chosen.
+fn switcher_shown(app: &mut AppWindow) -> Option<(String, Vec<String>, Option<String>)> {
+    let described = app.ask("describe");
+    let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
+    let typed = text.lines().find_map(|line| line.strip_prefix("switcher card ").map(|rest| rest.splitn(5, ' ').nth(4).unwrap().strip_prefix("text ").unwrap().to_owned()))?;
+    let choices: Vec<(String, bool)> = text.lines().filter_map(|line| line.strip_prefix("choice ")).map(|rest| (rest.split(' ').next().unwrap().to_owned(), rest.ends_with(" chosen"))).collect();
+    let chosen = choices.iter().find(|(_, chosen)| *chosen).map(|(id, _)| id.clone());
+    Some((typed, choices.into_iter().map(|(id, _)| id).collect(), chosen))
+}
+
+#[test]
+fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
+    let ms = Moonship::new();
+    let titled = |title: &str| ms.open(&["sh", "-c", &format!(r"printf '\033]0;{title}\007'; exec cat")]);
+    let shell = titled("zsh");
+    let dev = titled("npm run dev");
+    let login = titled("Fix the login page");
+    let docs = titled("Review the docs");
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("row", &docs).is_some() && d.find("pane", &shell).is_some());
+    let until = |app: &mut AppWindow, wanted: &dyn Fn(&Option<(String, Vec<String>, Option<String>)>) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let shown = switcher_shown(app);
+            if wanted(&shown) {
+                return shown;
+            }
+            assert!(Instant::now() < deadline, "the switcher shows {shown:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let typed = |app: &mut AppWindow, text: &str| {
+        for c in text.chars() {
+            let code = match c { 'd' => 0x02, 'e' => 0x0e, 'v' => 0x09, 'l' => 0x25, 'o' => 0x1f, 'g' => 0x05, 'z' => 0x06, 'q' => 0x0c, _ => panic!("{c}") };
+            key(app, "down", code, 0, [&c.to_string(), &c.to_string(), &c.to_uppercase().to_string()]);
+        }
+    };
+    let command_p = |app: &mut AppWindow| key(app, "down", 0x23, COMMAND, ["p", "p", "P"]);
+    let focus = |ms: &Moonship, id: &str| wait_for_layout(ms, |l| l.contains(&format!("focus {id}\n")));
+    // ⌘P: every Terminal, in the Sidebar's order, the first chosen.
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    command_p(&mut app);
+    let shown = until(&mut app, &|shown| shown.is_some());
+    assert_eq!(shown, Some((String::new(), vec![shell.clone(), dev.clone(), login.clone(), docs.clone()], Some(shell.clone()))));
+    // What is typed narrows them, and goes to no program.
+    typed(&mut app, "dev");
+    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, ids, chosen)| text == "dev" && *ids == [dev.clone()] && *chosen == Some(dev.clone())));
+    // Return shows the one chosen and puts the switcher away.
+    key(&mut app, "down", 0x24, 0, RETURN);
+    focus(&ms, &dev);
+    until(&mut app, &|shown| shown.is_none());
+    assert!(!ms.ok(&["read", &shell]).contains("dev"), "nothing typed reached the shell");
+    // Down chooses the next; escape puts it away and shows nothing else.
+    command_p(&mut app);
+    until(&mut app, &|shown| shown.is_some());
+    key(&mut app, "down", 0x7d, 0, ["\u{f701}"; 3]);
+    until(&mut app, &|shown| shown.as_ref().is_some_and(|(_, _, chosen)| *chosen == Some(dev.clone())));
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    until(&mut app, &|shown| shown.is_none());
+    focus(&ms, &dev);
+    // Nothing matches: no row; delete takes it back. ⌘P again puts it away.
+    command_p(&mut app);
+    typed(&mut app, "zzq");
+    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, ids, chosen)| text == "zzq" && ids.is_empty() && chosen.is_none()));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, _, _)| text == "zzq"));
+    key(&mut app, "down", 0x33, COMMAND, ["\u{7f}"; 3]);
+    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, ids, _)| text.is_empty() && ids.len() == 4));
+    command_p(&mut app);
+    until(&mut app, &|shown| shown.is_none());
+    // On a Turkish keyboard too, and a click on a row shows its Terminal.
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    command_p(&mut app);
+    typed(&mut app, "log");
+    until(&mut app, &|shown| shown.as_ref().is_some_and(|(_, ids, _)| *ids == [login.clone()]));
+    let described = app.describe();
+    app.click_at(described.center("choice", &login));
+    focus(&ms, &login);
+    until(&mut app, &|shown| shown.is_none());
+    // A click off the card puts it away.
+    command_p(&mut app);
+    until(&mut app, &|shown| shown.is_some());
+    app.click_at((2, 2));
+    until(&mut app, &|shown| shown.is_none());
+    focus(&ms, &login);
+}
+
 #[test]
 fn what_you_look_at_does_not_wait_for_you() {
     let ms = Moonship::new();

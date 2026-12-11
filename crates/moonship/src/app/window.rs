@@ -22,6 +22,7 @@ use macos::metal::Target;
 use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
 use super::find_bar::FindBar;
+use super::switcher::{Card, Switcher};
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
 use super::settings_screen::{Control, SettingsScreen};
@@ -172,6 +173,7 @@ fn open(
         screen: None,
         told: false,
         closing: None,
+        switching: None,
         hooking: None,
         foregrounds: Arc::default(),
         copied: Arc::default(),
@@ -487,6 +489,9 @@ struct Viewer {
     /// The card that asks before a Terminal closes, while it shows; and
     /// what the Core tells of the programs in Terminals to close.
     closing: Option<CloseCard>,
+    /// The switcher, while it shows: ⌘P's card, to choose a Terminal by
+    /// typing.
+    switching: Option<Switcher>,
     /// The card that asks, once, whether to add Moonship's hook to Claude
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
@@ -595,6 +600,13 @@ impl Viewer {
                         },
                         Command::Quit => self.quit(view),
                         Command::NewTerminal => self.new_terminal(),
+                        Command::GoToTerminal => {
+                            self.switching = match self.switching {
+                                Some(_) => None,
+                                None => self.bar.as_ref().map(|_| Switcher::default()),
+                            };
+                            view.request_frame();
+                        }
                         Command::ShowWaitingAgent => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::first_waiting) {
                                 self.look_at(view, id);
@@ -692,6 +704,11 @@ impl Viewer {
                 if key.kind == Some(KeyKind::Down) && self.shortcut(view, &key) {
                     return;
                 }
+                // The switcher takes every other key.
+                if self.switching.is_some() {
+                    self.switch_key(view, &key);
+                    return;
+                }
                 // The find bar takes every other key: none goes to the
                 // program.
                 if self.panes.get(self.focused).is_some_and(|pane| pane.finding().is_some()) {
@@ -711,6 +728,13 @@ impl Viewer {
             }
             // Nothing typed or pasted goes past the settings screen.
             Event::Text(_) | Event::Paste(_) if self.screen.is_some() || self.closing.is_some() || self.hooking.is_some() => {}
+            // Nor past the switcher: it takes the first line.
+            Event::Text(text) | Event::Paste(text) if let Some(switcher) = &mut self.switching => {
+                let line = text.lines().next().unwrap_or_default();
+                let text = switcher.text.clone() + &line.chars().filter(|c| !c.is_control()).collect::<String>();
+                switcher.set_text(text);
+                view.request_frame();
+            }
             // Nor past the find bar: it takes the first line.
             Event::Text(text) | Event::Paste(text) if let Some(pane) = self.panes.get_mut(self.focused) && let Some(finding) = pane.finding() => {
                 let line = text.lines().next().unwrap_or_default();
@@ -723,6 +747,7 @@ impl Viewer {
                 view.request_frame();
             }
             Event::Close => self.quit(view),
+            Event::Mouse(mouse) if self.switching.is_some() => self.switch_mouse(view, &mouse),
             Event::Mouse(mouse) => {
                 // A ⌘-click on a link opens it, and goes nowhere else; nor does
                 // its release, as nothing was pressed.
@@ -1544,7 +1569,104 @@ impl Viewer {
         let closing = self.closing.as_ref().map(CloseCard::describe).unwrap_or_default();
         let hooking = self.hooking.as_ref().map(HookCard::describe).unwrap_or_default();
         let finding = self.panes.get(self.focused).and_then(|pane| Some(self.find_bar()?.describe(pane.finding()?))).unwrap_or_default();
-        rows + &panes + &hint + &screen + &closing + &hooking + &finding
+        let switching = match (self.switcher(), &self.switching) {
+            (Some((card, matches)), Some(switcher)) => card.describe(&switcher.text, switcher.chosen(&matches)),
+            _ => String::new(),
+        };
+        rows + &panes + &hint + &screen + &closing + &hooking + &finding + &switching
+    }
+
+    /// The switcher's card, laid out, and the Terminals it lists: while it
+    /// shows.
+    fn switcher(&self) -> Option<(Card, Vec<u32>)> {
+        let (switcher, bar) = (self.switching.as_ref()?, self.bar.as_ref()?);
+        let matches = bar.matching(&switcher.text);
+        let chosen = switcher.chosen(&matches).and_then(|id| matches.iter().position(|&m| m == id)).unwrap_or(0);
+        Some((Card::new(bar.main_area(), self.glyphs.scale, &matches, chosen), matches))
+    }
+
+    /// Shows the Terminal the switcher chose, and puts it away.
+    fn switch_to(&mut self, view: View, id: Option<u32>) {
+        self.switching = None;
+        match id {
+            Some(id) => self.look_at(view, id),
+            None => view.request_frame(),
+        }
+    }
+
+    /// A key pressed while the switcher shows: up and down, or ⌃P and ⌃N,
+    /// choose; return shows what is chosen; escape puts it away; delete
+    /// takes back as in the find bar; what keys type is looked for.
+    fn switch_key(&mut self, view: View, key: &appkit::Key) {
+        const UP: u16 = 0x7e;
+        const DOWN: u16 = 0x7d;
+        const P: u16 = 0x23;
+        const N: u16 = 0x2d;
+        if key.kind != Some(KeyKind::Down) {
+            return;
+        }
+        let Some(matches) = self.switcher().map(|(_, matches)| matches) else { return };
+        let Some(switcher) = &mut self.switching else { return };
+        let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
+        let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+        if key.composing {
+            if !typed.is_empty() {
+                switcher.set_text(switcher.text.clone() + &typed);
+            }
+            view.request_frame();
+            return;
+        }
+        match key.code {
+            ESCAPE => return self.switch_to(view, None),
+            RETURN | ENTER => {
+                if let Some(id) = switcher.chosen(&matches) {
+                    self.switch_to(view, Some(id));
+                }
+                return;
+            }
+            UP if held == 0 => switcher.step(-1, matches.len()),
+            DOWN if held == 0 => switcher.step(1, matches.len()),
+            P if held == modifiers::CONTROL => switcher.step(-1, matches.len()),
+            N if held == modifiers::CONTROL => switcher.step(1, matches.len()),
+            DELETE => {
+                let mut text = switcher.text.clone();
+                if key.modifiers & modifiers::COMMAND != 0 {
+                    text.clear();
+                } else if key.modifiers & modifiers::OPTION != 0 {
+                    let word = text.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric);
+                    text.truncate(word.len());
+                } else {
+                    text.pop();
+                }
+                switcher.set_text(text);
+            }
+            _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => {
+                switcher.set_text(switcher.text.clone() + &typed);
+            }
+            _ => return,
+        }
+        view.request_frame();
+    }
+
+    /// The mouse while the switcher shows: over a row, it chooses it; a
+    /// click on one shows it; a click off the card puts the card away.
+    fn switch_mouse(&mut self, view: View, mouse: &appkit::Mouse) {
+        let Some((card, matches)) = self.switcher() else { return };
+        let row = card.row_at(mouse.x, mouse.y);
+        match mouse.kind {
+            MouseKind::Moved => {
+                if let (Some(index), Some(switcher)) = (row, &mut self.switching) {
+                    switcher.choose(index);
+                    view.request_frame();
+                }
+            }
+            MouseKind::Down if mouse.button == 0 => match row {
+                Some(index) => self.switch_to(view, matches.get(index).copied()),
+                None if !card.inside(mouse.x, mouse.y) => self.switch_to(view, None),
+                None => {}
+            },
+            _ => {}
+        }
     }
 
     /// Where the Main area says how to open a Terminal: when there is none.
@@ -1615,6 +1737,14 @@ impl Viewer {
             let caret = bar.caret(width, status_width);
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
             bar.marks(&self.theme, status, status_width, std::borrow::Cow::Owned(text), width, &mut over);
+        }
+        if let (Some((card, matches)), Some(switcher), Some(bar)) = (self.switcher(), &self.switching, &self.bar) {
+            let text = switcher.text.clone() + &self.marked.0;
+            let (_, room) = card.text_room();
+            let width = self.glyphs.label(&text, Style::Heading, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
+            let caret = card.caret(width);
+            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
+            card.marks(bar, &self.theme, std::borrow::Cow::Owned(text), width, switcher.chosen(&matches), &mut over);
         }
         if let Some(screen) = &self.screen {
             screen.marks(&self.theme, &mut over);
@@ -1917,10 +2047,11 @@ impl Viewer {
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
-            [what @ ("new-terminal" | "show-waiting-agent" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
+            [what @ ("new-terminal" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {
                     "new-terminal" => Command::NewTerminal,
                     "show-waiting-agent" => Command::ShowWaitingAgent,
+                    "go-to-terminal" => Command::GoToTerminal,
                     "select-all" => Command::SelectAll,
                     "find" => Command::Find,
                     "find-next" => Command::FindNext,
