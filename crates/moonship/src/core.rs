@@ -1827,6 +1827,16 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     env.push(("MOONSHIP_TERMINAL".into(), id.to_string()));
     // What an agent's hook runs to tell Moonship what the agent cannot.
     env.push(("MOONSHIP_EXE".into(), exe.display().to_string()));
+    // As Ghostty does: its programs find `moonship` by name, the folder of
+    // this binary last on their PATH, unless it is on it already.
+    if let Some(dir) = exe.parent().and_then(Path::to_str) {
+        match env.iter_mut().find(|(name, _)| name == "PATH") {
+            Some((_, path)) if path.split(':').any(|entry| entry == dir) => {}
+            Some((_, path)) if !path.is_empty() => *path = format!("{path}:{dir}"),
+            Some((_, path)) => *path = dir.into(),
+            None => env.push(("PATH".into(), dir.into())),
+        }
+    }
     if let Some(token) = token {
         env.push(("OSC7577_TOKEN".into(), token.to_owned()));
     }

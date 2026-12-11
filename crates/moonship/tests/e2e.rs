@@ -9049,3 +9049,20 @@ fn a_file_dropped_on_a_pane_is_pasted_there_as_its_path_escaped_for_a_shell() {
     ms.wait_for_screen(&right, |rows| rows[1] == "^[[200~/tmp/a\\ b\\(1\\)\\$\\&.png hello^[[201~");
     assert_eq!(ms.ok(&["read", &left]).lines().nth(1), Some(""));
 }
+
+#[test]
+fn a_terminals_programs_find_moonship_by_name_last_on_their_path() {
+    let ms = Moonship::new();
+    let dir = ms.dir.display().to_string();
+    // As Ghostty does: the folder of the binary, last, and only once.
+    let shell = ms.open(&["sh", "-c", "command -v moonship; echo \"$PATH\" | tr : '\\n' | tail -n 1; echo done"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"done"));
+    let screen = ms.ok(&["read", &shell]);
+    let rows: Vec<&str> = screen.lines().collect();
+    assert_eq!(rows[..2], [format!("{dir}/moonship"), dir.clone()], "{screen}");
+    let count = format!("echo \"$PATH\" | tr : '\\n' | grep -cx '{dir}'; echo done");
+    let out = ms.command(&["open", "--", "sh", "-c", &count]).env("PATH", format!("{dir}:/usr/bin:/bin")).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.contains(&"done"));
+    assert_eq!(ms.ok(&["read", &id]).lines().next(), Some("1"));
+}
