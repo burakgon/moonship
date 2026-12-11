@@ -225,7 +225,7 @@ commit lands, with its tests and the broken builds they catch.
 - [x] Rename a Terminal: a name of the user's, kept by the Core through
       crashes, Handoffs and reboots, shown in place of its title; empty
       gives the title back (Rex's Rename Pane, Herdr's pane rename).
-- [ ] Navigate Back and Forward through the Terminals looked at, as Rex
+- [x] Navigate Back and Forward through the Terminals looked at, as Rex
       (⌥⌘[ and ⌥⌘]; Herdr's and tmux's last pane).
 - [ ] The Sidebar's width, dragged by its edge and remembered.
 - [ ] Panes resized from the keyboard, and balanced.

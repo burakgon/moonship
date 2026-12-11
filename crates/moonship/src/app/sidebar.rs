@@ -3,7 +3,7 @@
 //! area beside it shows.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -72,6 +72,10 @@ impl Button {
 
 /// The head's buttons, from its end.
 const BUTTONS: [Button; 1] = [Button::New];
+
+/// How many requests to look at a Terminal the Bar keeps waiting for: the
+/// oldest goes first.
+const ASKED: usize = 64;
 
 /// A divider between two parts of a row or a column the Main area shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -359,6 +363,11 @@ pub struct Bar {
     /// The focus the Core last told: a change to it is followed, so that
     /// whoever moves it, the App shows it.
     told_focus: Option<u32>,
+    /// The Terminals the App asked the Core to look at, oldest first, that
+    /// it has not told back yet. One told back is no news, and neither is
+    /// one asked for before it: keys went on from there, to what is still
+    /// to come back.
+    asked: VecDeque<u32>,
     /// The Terminal keys go to, the Core told it or not yet.
     focus: Option<u32>,
     /// The Terminal the user looks at: the one keys go to, while the
@@ -421,6 +430,7 @@ impl Bar {
             sidebar: Sidebar::default(),
             facts: HashMap::new(),
             told_focus: None,
+            asked: VecDeque::new(),
             focus: None,
             looked: None,
             strip: None,
@@ -869,8 +879,16 @@ impl Bar {
         drop(told);
         if self.sidebar.focus != self.told_focus {
             self.told_focus = self.sidebar.focus;
-            if self.told_focus.is_some() {
-                self.focus = self.told_focus;
+            if let Some(id) = self.told_focus {
+                match self.asked.iter().position(|&asked| asked == id) {
+                    Some(at) => {
+                        self.asked.drain(..=at);
+                        if self.asked.is_empty() {
+                            self.focus = Some(id);
+                        }
+                    }
+                    None => self.focus = Some(id),
+                }
             }
         }
         self.lay_out(self.size, self.scale);
@@ -984,9 +1002,16 @@ impl Bar {
         self.entries.iter().find(|(_, rect)| rect.contains(x, y)).map(|&(id, _)| id)
     }
 
-    /// Looks at a Terminal: the Main area shows its row, at once.
+    /// Looks at a Terminal: the Main area shows its row, at once, and the
+    /// Core is to be asked to look at it too.
     pub fn look_at(&mut self, id: u32) {
         self.focus = Some(id);
+        // The Core tells nothing back of a Terminal it looked at already:
+        // what is asked so stays, until something asked after it comes back.
+        if self.asked.len() == ASKED {
+            self.asked.pop_front();
+        }
+        self.asked.push_back(id);
         self.lay_out_main();
     }
 
@@ -1696,6 +1721,50 @@ mod tests {
 
     fn glyphs(scale: f64) -> Glyphs {
         Glyphs::new(Font::monospaced(13.0).expect("monospaced font"), scale)
+    }
+
+    #[test]
+    fn the_core_telling_back_a_terminal_the_app_asked_for_before_another_takes_no_keys_back() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        let tell = |focus: u32| {
+            let mut told = lock(&told);
+            told.sidebar.rows = (1..=4).map(Node::Terminal).collect();
+            told.sidebar.focus = Some(focus);
+            told.changed = true;
+        };
+        tell(1);
+        assert!(bar.take());
+        assert_eq!(bar.focus(), Some(1));
+        // Keys go to 3, then 4, before the Core tells back 3: they stay.
+        bar.look_at(3);
+        bar.look_at(4);
+        tell(3);
+        assert!(bar.take());
+        assert_eq!(bar.focus(), Some(4));
+        tell(4);
+        assert!(bar.take());
+        assert_eq!(bar.focus(), Some(4));
+        // Moved from elsewhere, they follow.
+        tell(2);
+        assert!(bar.take());
+        assert_eq!(bar.focus(), Some(2));
+        // Asked for where the Core looks already, nothing comes back; once
+        // something asked after it does, keys follow the Core again.
+        bar.look_at(2);
+        bar.look_at(1);
+        tell(1);
+        assert!(bar.take());
+        tell(3);
+        assert!(bar.take());
+        assert_eq!(bar.focus(), Some(3));
+        // However many such requests pile up.
+        for _ in 0..200 {
+            bar.look_at(3);
+        }
+        tell(4);
+        assert!(bar.take());
+        assert_eq!(bar.focus(), Some(4));
     }
 
     #[test]

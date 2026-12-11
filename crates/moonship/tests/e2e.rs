@@ -4085,10 +4085,21 @@ fn right_click(app: &mut AppWindow, (x, y): (usize, usize), held: &str) {
 fn menu_command(app: &mut AppWindow, menu: &str, title: &str) -> String {
     let menus = app.ask("menus");
     let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
-    let header = format!("menu {menu}");
-    let items: Vec<&str> = menus.lines().skip_while(|line| *line != header).skip(1).take_while(|line| !line.starts_with("menu ")).collect();
+    let (header, tabbed) = (format!("menu {menu}"), format!("menu {menu}\t"));
+    let items: Vec<&str> =
+        menus.lines().skip_while(|line| *line != header && !line.starts_with(&tabbed)).skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     let item = items.iter().find(|line| line.starts_with(&format!("item {title}\t"))).unwrap_or_else(|| panic!("no {title} in the {menu} menu: {items:#?}"));
     item.split('\t').nth(4).unwrap().to_owned()
+}
+
+/// Waits for the App's window to be called `title`: what Mission Control
+/// and the Window menu call it, after the Terminal keys go to.
+fn window_called(app: &mut AppWindow, title: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("window-title") != format!("ok {title}") {
+        assert!(Instant::now() < deadline, "the window is called {}, not {title}", app.ask("window-title"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// What `moonship sidebar` tells of Terminal `id` first: its line.
@@ -4200,15 +4211,6 @@ fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_ret
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    // What the window is called once the App has heard what the Core
-    // calls the Terminal keys go to.
-    let called = |app: &mut AppWindow, title: &str| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while app.ask("window-title") != format!("ok {title}") {
-            assert!(Instant::now() < deadline, "the window is called {}, not {title}", app.ask("window-title"));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
     let rename = menu_command(&mut app, "File", "Rename Terminal…");
     // From the File menu: what the Terminal keys go to is called, all of it
     // selected. Return with nothing changed changes nothing: the title
@@ -4219,7 +4221,7 @@ fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_ret
     until(&mut app, None);
     ms.ok(&["write", &a, "second\r"]);
     named(&ms, &a, "second");
-    called(&mut app, "second");
+    window_called(&mut app, "second");
     // What is typed replaces it, and goes to no program.
     assert_eq!(app.ask(&format!("command {rename}")), "ok");
     until(&mut app, Some(&format!("terminal {a} text second selected")));
@@ -4233,7 +4235,7 @@ fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_ret
     named(&ms, &a, "api");
     assert!(!ms.ok(&["read", &a]).contains("api"), "nothing typed reached the program");
     // The App calls it by its name: the window's title as its row.
-    called(&mut app, "api");
+    window_called(&mut app, "api");
     // From a row's menu: escape leaves the name as it was; delete empties
     // the field, and an empty name gives back the title.
     let described = app.describe();
@@ -5087,6 +5089,90 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     app.click_at((2, 2));
     until(&mut app, &|shown| shown.is_none());
     focus(&ms, &login);
+}
+
+#[test]
+fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its_pages() {
+    let ms = Moonship::new();
+    let titled = |title: &str| ms.open(&["sh", "-c", &format!(r"printf '\033]0;{title}\007'; exec cat")]);
+    let [a, b, c, d] = ["one", "two", "three", "four"].map(titled);
+    // Panes of one Split are steps too.
+    ms.ok(&["join", &c, &b, "right"]);
+    ms.ok(&["focus", &a]);
+    let mut app = AppWindow::open_app(&ms);
+    window_called(&mut app, "one");
+    let command = |app: &mut AppWindow, menu: &str, title: &str| {
+        let number = menu_command(app, menu, title);
+        assert_eq!(app.ask(&format!("command {number}")), "ok");
+    };
+    // Keys go where they are sent, the App and the Core agreeing.
+    let at = |app: &mut AppWindow, id: &str, title: &str| {
+        window_called(app, title);
+        wait_for_layout(&ms, |layout| layout.contains(&format!("focus {id}\n")));
+    };
+    let back = |app: &mut AppWindow| command(app, "Window", "Navigate Back");
+    let forward = |app: &mut AppWindow| command(app, "Window", "Navigate Forward");
+    // At either end, nothing moves.
+    let stays = |app: &mut AppWindow, id: &str, title: &str| {
+        std::thread::sleep(Duration::from_millis(200));
+        at(app, id, title);
+    };
+    command(&mut app, "Window", "Show Next Terminal");
+    at(&mut app, &b, "two");
+    command(&mut app, "Window", "Focus Pane Right");
+    at(&mut app, &c, "three");
+    command(&mut app, "Window", "Show Next Terminal");
+    at(&mut app, &d, "four");
+    back(&mut app);
+    at(&mut app, &c, "three");
+    back(&mut app);
+    at(&mut app, &b, "two");
+    back(&mut app);
+    at(&mut app, &a, "one");
+    back(&mut app);
+    stays(&mut app, &a, "one");
+    forward(&mut app);
+    at(&mut app, &b, "two");
+    forward(&mut app);
+    at(&mut app, &c, "three");
+    // A step of its own drops what Navigate Back left ahead: the trail is
+    // one, two, three, two.
+    command(&mut app, "Window", "Show Previous Terminal");
+    at(&mut app, &b, "two");
+    forward(&mut app);
+    stays(&mut app, &b, "two");
+    // Keys sent from outside the App are a step as well.
+    ms.ok(&["focus", &d]);
+    at(&mut app, &d, "four");
+    back(&mut app);
+    at(&mut app, &b, "two");
+    back(&mut app);
+    at(&mut app, &c, "three");
+    // A Terminal closed leaves the trail: one, three, four.
+    ms.ok(&["close", &b]);
+    app.describe_until(|described| described.find("row", &b).is_none());
+    back(&mut app);
+    at(&mut app, &a, "one");
+    back(&mut app);
+    stays(&mut app, &a, "one");
+    for (id, title) in [(&c, "three"), (&d, "four")] {
+        forward(&mut app);
+        at(&mut app, id, title);
+    }
+    forward(&mut app);
+    stays(&mut app, &d, "four");
+    // ⌥⌘[ and ⌥⌘], also on the keys of a Turkish keyboard, which type ğ
+    // and ü there.
+    for (layout, left, right) in [
+        ("com.apple.keylayout.US", ["“", "[", "{"], ["‘", "]", "}"]),
+        ("com.apple.keylayout.Turkish-QWERTY-PC", ["ğ", "ğ", "Ğ"], ["ü", "ü", "Ü"]),
+    ] {
+        assert_eq!(app.ask(&format!("layout {layout}")), "ok");
+        key(&mut app, "down", 0x21, COMMAND | OPTION, left);
+        at(&mut app, &c, "three");
+        key(&mut app, "down", 0x1e, COMMAND | OPTION, right);
+        at(&mut app, &d, "four");
+    }
 }
 
 #[test]

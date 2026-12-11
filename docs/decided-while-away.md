@@ -1317,6 +1317,22 @@ say the word and it changes.
   host layout matches, so `NSMenu::performKeyEquivalent:` enforces Shift
   as on a real keyboard (both ⌘↩ vs ⇧⌘↩ and ⌘] vs ⌘⇧]). Proven on U.S.
   and Turkish-Q against 6 deliberately broken builds.
+- **⌥⌘[ goes back to the Terminal keys went to before, ⌥⌘] forward
+  again**, as Rex's Navigate Back and Forward, with Rex's words and keys,
+  under Go to Terminal… in the Window menu: in any Tab or Split, as a
+  browser goes back a page. Every Terminal keys go to is a step, however
+  they got there: a click, a key, ⌘P, the Attention strip, `moonship
+  focus`. A step of one's own drops what Navigate Back left ahead, as a
+  browser drops the pages ahead; a Terminal closed leaves the trail.
+  The trail is the App's, as Rex keeps it in its client: it starts again
+  with the App, and keeps the newest thousand steps. On a keyboard whose
+  brackets sit elsewhere, as a Turkish one, the keys in their places on a
+  U.S. keyboard do it, as with ⌘[ and ⌘]. Found while building it, and
+  mended: when the Core told back a Terminal the App had asked for after
+  the App had already asked for another, keys went back to the first for
+  a moment, which the trail would have kept as a step; now what comes back
+  after something newer was asked is no news. Proven by a test of the App
+  and unit tests, against 10 deliberately broken builds.
 - **A program's exit removes nothing in the Core.** Its Terminal stays,
   its screen readable and its exit code reported, until it is closed: a
   Helper that failed must still show why, and a script or an Agent that

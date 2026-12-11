@@ -75,10 +75,14 @@ pub enum Command {
     UseSelectionForFind,
     /// Name the Terminal keys go to, in place of its title.
     RenameTerminal,
+    /// Give keys back to the Terminal they went to before, in any Tab or
+    /// Split, or forward again to the one Navigate Back left.
+    NavigateBack,
+    NavigateForward,
 }
 
 impl Command {
-    const ALL: [Command; 44] = [
+    const ALL: [Command; 46] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -123,6 +127,8 @@ impl Command {
         Command::SecureKeyboardEntry,
         Command::UseSelectionForFind,
         Command::RenameTerminal,
+        Command::NavigateBack,
+        Command::NavigateForward,
     ];
 
     /// The command a menu item gives by its number.
@@ -231,6 +237,8 @@ pub const APP: [Menu; 6] = [
             Hidden(Command::PreviousTerminal as isize, "[", COMMAND | SHIFT),
             Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Do("Go to Terminal…", Command::GoToTerminal as isize, "p", COMMAND),
+            Do("Navigate Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),
+            Do("Navigate Forward", Command::NavigateForward as isize, "]", COMMAND | OPTION),
             Hidden(Command::Terminal1 as isize, "1", COMMAND),
             Hidden(Command::Terminal2 as isize, "2", COMMAND),
             Hidden(Command::Terminal3 as isize, "3", COMMAND),

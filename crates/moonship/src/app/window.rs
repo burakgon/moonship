@@ -28,6 +28,7 @@ use super::close_card::{CloseCard, CloseControl};
 use super::find_bar::FindBar;
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Renaming};
+use super::trail::Trail;
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
 use super::settings_screen::{Control, SettingsScreen};
@@ -359,6 +360,7 @@ fn open(
         closing: None,
         switching: None,
         renaming: None,
+        trail: Trail::default(),
         context: None,
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
@@ -731,6 +733,8 @@ struct Viewer {
     switching: Option<Switcher>,
     /// The Terminal being named, while the card that names it shows.
     renaming: Option<Renaming>,
+    /// The Terminals keys went to, for Navigate Back and Forward.
+    trail: Trail,
     /// The menu a right click showed last, in control mode, which shows
     /// none: for the tests to read and choose from.
     context: Option<Vec<MenuItem>>,
@@ -892,6 +896,8 @@ impl Viewer {
                         Command::Terminal7 => self.show_terminal(view, Some(6)),
                         Command::Terminal8 => self.show_terminal(view, Some(7)),
                         Command::LastTerminal => self.show_terminal(view, None),
+                        Command::NavigateBack => self.navigate(view, -1),
+                        Command::NavigateForward => self.navigate(view, 1),
                         Command::NextPane => self.step_pane(view, 1),
                         Command::PreviousPane => self.step_pane(view, -1),
                         Command::PaneLeft => self.focus_pane(view, Side::Left),
@@ -1853,6 +1859,8 @@ impl Viewer {
             (held, UP) if held == COMMAND | OPTION => Command::PaneUp,
             (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
             (held, RETURN | ENTER) if held == COMMAND | SHIFT => Command::ZoomPane,
+            (held, LEFT_BRACKET) if held == COMMAND | OPTION => Command::NavigateBack,
+            (held, RIGHT_BRACKET) if held == COMMAND | OPTION => Command::NavigateForward,
             _ => return false,
         };
         self.handle(view, Event::Command(command as isize));
@@ -1976,6 +1984,14 @@ impl Viewer {
         self.look_at(view, id);
     }
 
+    /// Gives keys back to the Terminal they went to before (`by` -1), or
+    /// forward again (1), if the trail goes that far.
+    fn navigate(&mut self, view: View, by: isize) {
+        if let Some(id) = self.trail.step(by) {
+            self.look_at(view, id);
+        }
+    }
+
     /// Gives keys to the Pane bordering the focused one on `side`, if any.
     fn focus_pane(&mut self, view: View, side: Side) {
         if let Some(id) = self.bar.as_ref().and_then(|bar| bar.pane_in(side)) {
@@ -2020,6 +2036,11 @@ impl Viewer {
         }
         self.panes.sort_by_key(|pane| wanted.iter().position(|&id| id == pane.id));
         self.focused = bar.focus().and_then(|id| self.panes.iter().position(|pane| pane.id == id)).unwrap_or(0);
+        // Wherever keys went from, a step on the trail.
+        self.trail.keep(&bar.ids());
+        if let Some(id) = bar.focus() {
+            self.trail.visit(id);
+        }
         self.place();
         self.tell_focus(view);
         view.request_frame();

@@ -18,6 +18,7 @@ mod sidebar;
 pub mod sounds;
 mod sprites;
 mod switcher;
+mod trail;
 pub mod updater;
 pub mod theme;
 pub mod window;
