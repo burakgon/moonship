@@ -1151,7 +1151,26 @@ say the word and it changes.
   keeps its children alive meanwhile; and a stopped program that saves its
   work on a hangup never runs its handler until it is let go on. A program
   that outlives the hangup is collected whenever it exits, even after the
-  Keeper hands off.
+  Keeper hands off. **What of the group is left a second later is
+  killed** (SIGKILL), as Rex does, which was measured: a program that
+  ignores the hangup, as under nohup, or a child of its group that does
+  so after the program left. So when Moonship shuts down: the Keeper
+  leaves once each group is gone or killed. A kill still due when the
+  Keeper hands off is the next version's, with the time it had left.
+  You asked (2026-12-11), for issue #3, for what Rex, Ghostty and Herdr
+  do. They differ: Herdr's source sends SIGHUP, SIGTERM, then SIGKILL,
+  250 ms apart, to every process of the program's session; Ghostty's
+  only hangs up the group, again every 10 ms until the program has
+  exited; Rex, measured, hangs up the group and kills it a second later.
+  Moonship does as Rex, the model of its look too, so a process that
+  left the group outlives the Terminal, as in Rex and Ghostty. All three
+  agree on the rest of the issue, and so Moonship is as it was: nothing
+  is signalled when a program exits on its own, nor are its Helpers
+  closed; Rex keeps a pane a program opened when the program exits
+  (measured), and Ghostty and Herdr tie no pane to another. Proven by
+  tests of a program that ignores the hangup, a group's child under
+  nohup, a pending kill across a Handoff and at a shutdown, against 9
+  deliberately broken builds.
 - **Closing an Agent closes its Helpers only when asked** (`--helpers`);
   the App will ask, with closing them as the default. Helpers kept are
   Helpers of nothing.

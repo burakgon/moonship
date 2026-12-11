@@ -50,6 +50,12 @@ const SPINS: usize = 16;
 const SPIN_PAUSE: usize = 8;
 /// The kqueue timer that restarts a Core.
 const RESTART: usize = 1;
+/// The kqueue timer that kills what outlived a hangup.
+const KILL: usize = 2;
+/// How long a closed Terminal's program has to leave once hung up, before
+/// what is left of its process group is killed: as Rex lets it. Ghostty
+/// only hangs up; Herdr kills the program's whole session after 750 ms.
+const GRACE: Duration = Duration::from_secs(1);
 
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
@@ -175,6 +181,9 @@ struct Keeper {
     /// The layout the Core keeps here, so that it outlives the Core's
     /// crashes: bytes the Keeper never reads.
     layout: Vec<u8>,
+    /// The process groups hung up, each with when to kill what is left
+    /// of it.
+    hung_up: Vec<(Pid, Instant)>,
     /// What a Terminal's output is read into, made once: just after the
     /// head of the message that takes it to the Core, so that it goes there
     /// as it was read.
@@ -218,6 +227,7 @@ impl Keeper {
             quick_deaths: 0,
             stopping: false,
             layout: Vec::new(),
+            hung_up: Vec::new(),
             buffer: vec![0; link::OUTPUT_HEAD + ROUND + READ].into_boxed_slice(),
         };
         keeper.start_core();
@@ -247,6 +257,7 @@ impl Keeper {
                 }
             }
             sys::EVFILT_TIMER if ev.ident == RESTART => self.start_core(),
+            sys::EVFILT_TIMER if ev.ident == KILL => self.kill_left(),
             sys::EVFILT_READ => match self.sources.get(&fd).copied() {
                 Some(Source::Core) => self.read_core(),
                 Some(Source::Terminal(id)) => {
@@ -587,6 +598,11 @@ impl Keeper {
             w.u32(pid as u32).u32(id);
         }
         w.bytes(&self.layout);
+        let now = Instant::now();
+        w.u32(self.hung_up.len() as u32);
+        for &(group, due) in &self.hung_up {
+            w.u32(group as u32).u32(due.saturating_duration_since(now).as_millis() as u32);
+        }
         w.finish()
     }
 
@@ -616,6 +632,7 @@ impl Keeper {
             quick_deaths: state.quick_deaths,
             stopping: false,
             layout: state.layout,
+            hung_up: state.hung_up.iter().map(|&(group, left)| (group, Instant::now() + left)).collect(),
             buffer: vec![0; link::OUTPUT_HEAD + ROUND + READ].into_boxed_slice(),
         };
         keeper.by_pid.extend(state.closed);
@@ -664,6 +681,7 @@ impl Keeper {
         for pid in live.into_iter().chain(core_pid) {
             keeper.watch_exit(pid);
         }
+        keeper.arm_kill();
         keeper.start_core(); // only if there is none
         keeper.refresh_all();
         keeper.flush_core();
@@ -838,22 +856,64 @@ impl Keeper {
     }
 
     /// Hangs a Terminal up, as closing its window would, and forgets it. Its
-    /// program may outlive the hangup: it stays watched, and is collected
-    /// whenever it exits.
+    /// program may take its time to leave, or ignore the hangup until it is
+    /// killed: it stays watched, and is collected whenever it exits. One
+    /// that has exited is not hung up: what of its group outlived it is
+    /// left alone, as Rex leaves it, and with none left, its number may
+    /// be another group's by now.
     fn close(&mut self, id: u32) {
         let Some(t) = self.terminals.remove(&id) else { return };
         self.sources.remove(&t.master.as_raw_fd());
         if t.exit_status.is_none() {
-            let _ = sys::signal_group(t.pid, sys::SIGHUP);
-            let _ = sys::signal_group(t.pid, sys::SIGCONT);
+            self.hang_up(t.pid);
         }
     }
 
-    /// Hangs up every Terminal, as closing it would, and leaves.
+    /// Hangs up process group `group`, and lets a stopped one go on to
+    /// leave; what is left of it a [`GRACE`] later is killed.
+    fn hang_up(&mut self, group: Pid) {
+        let _ = sys::signal_group(group, sys::SIGHUP);
+        let _ = sys::signal_group(group, sys::SIGCONT);
+        self.hung_up.push((group, Instant::now() + GRACE));
+        self.arm_kill();
+    }
+
+    /// Sets the timer for the group first due to be killed.
+    fn arm_kill(&self) {
+        if let Some(due) = self.hung_up.iter().map(|&(_, due)| due).min() {
+            // In whole milliseconds, rounded up: one early would find none
+            // due, and be set again for none.
+            let left = due.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000);
+            let _ = self.kq.after(KILL, Duration::from_millis(left as u64));
+        }
+    }
+
+    /// Kills what is left of each group hung up a [`GRACE`] ago.
+    fn kill_left(&mut self) {
+        let now = Instant::now();
+        self.hung_up.retain(|&(group, due)| {
+            if due > now {
+                return true;
+            }
+            let _ = sys::signal_group(group, sys::SIGKILL);
+            false
+        });
+        self.arm_kill();
+    }
+
+    /// Hangs up every Terminal, as closing it would, and leaves once every
+    /// group hung up is gone or killed.
     fn stop(&mut self) {
-        for t in self.terminals.values().filter(|t| t.exit_status.is_none()) {
-            let _ = sys::signal_group(t.pid, sys::SIGHUP);
-            let _ = sys::signal_group(t.pid, sys::SIGCONT);
+        let live: Vec<Pid> = self.terminals.values().filter(|t| t.exit_status.is_none()).map(|t| t.pid).collect();
+        for group in live {
+            self.hang_up(group);
+        }
+        while !self.hung_up.is_empty() {
+            // None of it left to signal, but a program to collect, is gone:
+            // kill then fails.
+            self.hung_up.retain(|&(group, _)| sys::signal_group(group, 0).is_ok());
+            self.kill_left();
+            std::thread::sleep(Duration::from_millis(10));
         }
         let _ = std::fs::remove_file(self.runtime.socket());
         let _ = std::fs::remove_file(self.runtime.keeper_pid_file());
@@ -862,7 +922,7 @@ impl Keeper {
 
 /// Bumped whenever the Keeper's encoding changes; see `handoff`. A version
 /// reads every encoding the version before it wrote.
-const STATE_VERSION: u32 = 2;
+const STATE_VERSION: u32 = 3;
 const STATE_TAG: u8 = b'K';
 
 /// What a Keeper hands to its next version, as read back.
@@ -879,6 +939,9 @@ struct State {
     closed: Vec<(Pid, u32)>,
     /// The layout the Core keeps here. Since version 2.
     layout: Vec<u8>,
+    /// The process groups hung up, each with how long it has before what
+    /// is left of it is killed. Since version 3.
+    hung_up: Vec<(Pid, Duration)>,
 }
 
 struct LinkState {
@@ -962,7 +1025,12 @@ impl State {
             }
             layout = r.bytes()?.to_vec();
         }
-
-        Some(State { next_id, lock, listener, quick_deaths, throttled, core, terminals, closed, layout })
+        let mut hung_up = Vec::new();
+        if version >= 3 {
+            for _ in 0..r.u32()? {
+                hung_up.push((r.u32()? as Pid, Duration::from_millis(u64::from(r.u32()?))));
+            }
+        }
+        Some(State { next_id, lock, listener, quick_deaths, throttled, core, terminals, closed, layout, hung_up })
     }
 }

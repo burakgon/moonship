@@ -3144,15 +3144,54 @@ fn a_closed_terminal_leaves_at_once_and_its_program_is_hung_up() {
     let pid = |name: &str| std::fs::read_to_string(dir.join(name).join("pid")).unwrap().trim().to_owned();
     wait_until_collected(&pid("b"));
     assert!(dir.join("b/hung-up").exists());
-    // One still on its way out when the Keeper hands off is collected too.
-    let d = ms.open(&["sh", "-c", &program("d", "1")]);
+    // One that outlives its hangup as the Keeper hands off is killed, a
+    // second after it, by the next version, which collects it.
+    std::fs::create_dir_all(dir.join("d")).unwrap();
+    let ignores = format!("trap '' HUP; echo $$ > '{}/pid'; echo ready; while :; do sleep 0.05; done", dir.join("d").display());
+    let d = ms.open(&["sh", "-c", &ignores]);
     ms.wait_for_screen(&d, |rows| rows.contains(&"ready"));
-    ms.ok(&["close", &d]);
     ms.install_update();
+    ms.ok(&["close", &d]);
     ms.ok(&["handoff"]);
-    assert!(!dir.join("d/hung-up").exists(), "it left before the Handoff");
+    assert!(still_running(&pid("d")), "it was killed before the Handoff");
     wait_until_collected(&pid("d"));
-    assert!(dir.join("d/hung-up").exists());
+}
+
+/// Whether process `pid` runs, not yet exited.
+fn still_running(pid: &str) -> bool {
+    let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+    out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().starts_with('Z')
+}
+
+#[test]
+fn what_outlives_a_closed_terminals_hangup_is_killed_a_second_later() {
+    let ms = Moonship::new();
+    let dir = ms.dir.join("killed");
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.display();
+    // A program that ignores the hangup, and one that leaves on it but
+    // started a child of its group under nohup, which ignores it.
+    let ignores = format!("trap '' HUP; echo $$ > '{d}/ignores'; echo ready; while :; do sleep 0.05; done");
+    let leaves = format!("nohup sleep 77 > /dev/null 2>&1 & echo $! > '{d}/nohup'; echo ready; wait");
+    let [ignoring, leaving] = [ms.open(&["sh", "-c", &ignores]), ms.open(&["sh", "-c", &leaves])];
+    for id in [&ignoring, &leaving] {
+        ms.wait_for_screen(id, |rows| rows.contains(&"ready"));
+    }
+    let pid = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap().trim().to_owned();
+    let closed = Instant::now();
+    ms.ok(&["close", &ignoring]);
+    ms.ok(&["close", &leaving]);
+    // As Rex does, the group is let go on its own for a second first.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(still_running(&pid("ignores")) && still_running(&pid("nohup")));
+    wait_until_collected(&pid("ignores"));
+    wait_until_collected(&pid("nohup"));
+    assert!(closed.elapsed() >= Duration::from_millis(900), "{:?}", closed.elapsed());
+    // So when Moonship shuts down: it leaves once what it hung up is gone.
+    let stays = ms.open(&["sh", "-c", &format!("trap '' HUP; echo $$ > '{d}/stays'; echo ready; while :; do sleep 0.05; done")]);
+    ms.wait_for_screen(&stays, |rows| rows.contains(&"ready"));
+    ms.ok(&["shutdown"]);
+    wait_until_collected(&pid("stays"));
 }
 
 #[test]
@@ -3204,12 +3243,18 @@ fn a_keeper_reads_the_state_every_earlier_version_hands_down() {
     // Version 2 adds the closed Terminals' programs still to collect, and
     // the layout.
     let since_2 = [n(1), n(456), n(2), n(3), b"abc".to_vec()].concat();
+    // Version 3 adds the process groups hung up, each with the time it has
+    // left.
+    let since_3 = [n(1), n(789), n(500)].concat();
     assert!(check(head(1)));
     assert!(check([head(2), since_2.clone()].concat()));
+    assert!(check([head(3), since_2.clone(), since_3.clone()].concat()));
     assert!(!check(head(2)));
     assert!(!check([head(1), since_2.clone()].concat()));
     assert!(!check([head(3), since_2.clone()].concat()));
-    assert!(!check([head(2), since_2, vec![0]].concat()));
+    assert!(!check([head(4), since_2.clone(), since_3.clone()].concat()));
+    assert!(!check([head(2), since_2.clone(), vec![0]].concat()));
+    assert!(!check([head(3), since_2, since_3, vec![0]].concat()));
 }
 
 #[test]
