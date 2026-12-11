@@ -158,14 +158,15 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   finds its glyph by its byte: 0.083 to 0.105 s a `cat` where it took
   0.122 to 0.140, output as fast. Gemini's work.
 - **Measured against Ghostty and Terminal.app, the readings kept**
-  (2026-12-10, published 2026-12-11): three rounds each of the build at
-  5d976d4, Ghostty 1.4.0 and Terminal.app 2.15, by the harness now in
-  `tools/bench/contenders.py`, every reading in `docs/benchmarks`. The
-  medians: output 342 MB/s where Ghostty went at 280 and Terminal.app at
-  44; 0.41 s of the processor a `cat`, Ghostty 0.98, Terminal.app 2.63;
-  55 MB with one Terminal at rest, Ghostty 80, Terminal.app 59; 57 MB
-  with twenty, Terminal.app 345; every one of 21 programs alive after an
-  update, none after the others' quit. These are the README's figures.
+  (2026-12-10 and 2026-12-11): by the harness now in
+  `tools/bench/contenders.py`, every reading in `docs/benchmarks`. Moonship
+  0.1.2 against Ghostty 1.4.0, twenty terminals each, three rounds in turn:
+  output at 344 MB/s where Ghostty went at 263; 0.42 s of the processor a
+  `cat`, Ghostty 1.10; 55 MB with one terminal at rest and 57 with twenty,
+  where Ghostty, drawing its blinking cursor, held 260 and 434; every one
+  of 21 programs alive after an update, none after Ghostty's quit.
+  Terminal.app 2.15, the day before: 44 MB/s, 2.63 s, 59 MB and 345 MB.
+  These are the README's figures.
 - **At rest, nothing of Moonship's own wakes** (2026-12-10): AppKit keeps
   no state of the window and offers no tabs of its own, and the settings
   file wakes the App only when it changes; what wakes it is the Metal

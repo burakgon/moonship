@@ -5,18 +5,18 @@
   {
    "eyebrow": "Output",
    "headline": "A 99 MB log in 0.29 s",
-   "claim": "1.2× as fast as Ghostty, 7.8× as fast as Terminal.app",
+   "claim": "1.3× as fast as Ghostty, 7.8× as fast as Terminal.app",
    "kind": "bars",
    "rows": [
     {
      "name": "Moonship",
-     "value": 0.289,
+     "value": 0.287,
      "label": "0.29 s"
     },
     {
      "name": "Ghostty",
-     "value": 0.353,
-     "label": "0.35 s"
+     "value": 0.375,
+     "label": "0.38 s"
     },
     {
      "name": "Terminal.app",
@@ -27,19 +27,19 @@
   },
   {
    "eyebrow": "Processor",
-   "headline": "2.4× less than Ghostty",
-   "claim": "to print that same log; 6.4× less than Terminal.app",
+   "headline": "2.6× less than Ghostty",
+   "claim": "to print that same log; 6.3× less than Terminal.app",
    "kind": "bars",
    "rows": [
     {
      "name": "Moonship",
-     "value": 0.41,
-     "label": "0.41 s"
+     "value": 0.42,
+     "label": "0.42 s"
     },
     {
      "name": "Ghostty",
-     "value": 0.98,
-     "label": "0.98 s"
+     "value": 1.1,
+     "label": "1.10 s"
     },
     {
      "name": "Terminal.app",
@@ -51,18 +51,18 @@
   {
    "eyebrow": "Memory",
    "headline": "One terminal in 55 MB",
-   "claim": "31% less than Ghostty; Terminal.app takes 59",
+   "claim": "4.7× less than Ghostty; Terminal.app takes 59",
    "kind": "bars",
    "rows": [
     {
      "name": "Moonship",
-     "value": 55.3,
+     "value": 54.9,
      "label": "55 MB"
     },
     {
      "name": "Ghostty",
-     "value": 79.9,
-     "label": "80 MB"
+     "value": 259.6,
+     "label": "260 MB"
     },
     {
      "name": "Terminal.app",
@@ -74,13 +74,18 @@
   {
    "eyebrow": "Memory",
    "headline": "Twenty terminals in 57 MB",
-   "claim": "6× less than Terminal.app",
+   "claim": "7.6× less than Ghostty, 6× less than Terminal.app",
    "kind": "bars",
    "rows": [
     {
      "name": "Moonship",
-     "value": 57.3,
+     "value": 57.0,
      "label": "57 MB"
+    },
+    {
+     "name": "Ghostty",
+     "value": 434.0,
+     "label": "434 MB"
     },
     {
      "name": "Terminal.app",
@@ -127,8 +132,8 @@
     {
      "name": "Ghostty",
      "alive": 0,
-     "of": 2,
-     "label": "0 of 2"
+     "of": 21,
+     "label": "0 of 21"
     },
     {
      "name": "Terminal.app",

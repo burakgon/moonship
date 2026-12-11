@@ -316,10 +316,18 @@ class Ghostty(TerminalApp):
     bundle = "/Applications/Ghostty.app"
     main = "Ghostty.app/Contents/MacOS/ghostty"
     markers = ["/Ghostty.app/"]
-    many = False  # on macOS its command line opens no window in a running one
 
     def open_argv(self, path, first):
-        return ["open", "-na", self.bundle, "--args", "-e", path]
+        # Its command line opens no window in a running Ghostty, so every
+        # terminal after the first is a tab its AppleScript opens, in the
+        # same process, as Terminal.app's are windows of one.
+        if first:
+            return ["open", "-na", self.bundle, "--args", "-e", path]
+        return ["/usr/bin/osascript", "-e", f'''tell application "Ghostty"
+set cfg to new surface configuration
+set command of cfg to "{path}"
+new tab in front window with configuration cfg
+end tell''']
 
 
 def measure_terminal(app):
