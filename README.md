@@ -74,6 +74,8 @@ moonship update            # the newest version, now
 
 ## Build it yourself
 
+With Rust and Xcode, whose `actool` makes the icon:
+
 ```sh
 cargo build --release
 sh tools/bundle.sh target/release/moonship target    # target/Moonship.app

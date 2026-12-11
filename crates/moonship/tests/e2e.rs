@@ -9296,6 +9296,13 @@ fn the_app_tells_of_an_update_and_takes_it_on_with_a_click_or_at_quit() {
     let _ = app.child.wait();
     assert_eq!(bundle_version(&installed), "99.0.0");
     ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+
+    // A build BGN Research did not sign, told no feed, says when asked that
+    // it is updated by hand.
+    let mut app = AppWindow::open_app_from(&ms, &binary, &[]);
+    app.describe_until(|d| d.find("row", &id).is_some());
+    assert_eq!(app.ask("check-updates"), "ok");
+    stage(&mut app, "failed");
 }
 
 #[test]

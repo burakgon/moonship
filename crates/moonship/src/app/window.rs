@@ -591,7 +591,7 @@ impl Viewer {
                         }
                         Command::CheckForUpdates => match &self.updater {
                             Some(updater) => updater.check_now(),
-                            None => eprintln!("moonship: this Moonship was not signed by BGN Research: it is updated by hand"),
+                            None => eprintln!("moonship: this moonship is not in Moonship.app: it is updated with the app it came in"),
                         },
                         Command::Quit => self.quit(view),
                         Command::NewTerminal => self.new_terminal(),

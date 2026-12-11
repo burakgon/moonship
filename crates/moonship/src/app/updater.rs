@@ -96,6 +96,9 @@ struct State {
     fetched: Option<PathBuf>,
     /// When a stage the user asked for goes.
     until: Option<Instant>,
+    /// Where updates come from, once the thread has checked the bundle's
+    /// signature: none for a build that updates by hand.
+    source: Option<Source>,
 }
 
 struct Shared {
@@ -106,14 +109,12 @@ struct Shared {
 /// The window's side of the updates.
 pub struct Updater {
     shared: Arc<Shared>,
-    source: Source,
     bundle: PathBuf,
 }
 
 /// The thread's side.
 pub struct Worker {
     shared: Arc<Shared>,
-    source: Source,
     bundle: PathBuf,
     /// How long after launch the first look is.
     first: Duration,
@@ -124,15 +125,16 @@ fn lock(shared: &Shared) -> MutexGuard<'_, State> {
 }
 
 impl Updater {
-    /// The updates of the running bundle, if it is one that updates; and
-    /// the thread's side, to run once the window can be woken.
+    /// The updates of the running bundle, if it is one; and the thread's
+    /// side, to run once the window can be woken. Whether the bundle is
+    /// one that updates, which `codesign` takes a while to tell, the thread
+    /// finds out: the window opens meanwhile.
     pub fn new(mode: Mode, first: Duration) -> Option<(Updater, Worker)> {
         let bundle = update::running_bundle()?;
-        let source = Source::of(&bundle)?;
-        let state = State { mode, stage: Stage::Quiet, asked: Asked::Nothing, release: None, fetched: None, until: None };
+        let state = State { mode, stage: Stage::Quiet, asked: Asked::Nothing, release: None, fetched: None, until: None, source: None };
         let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new() });
-        let worker = Worker { shared: shared.clone(), source: source.clone(), bundle: bundle.clone(), first };
-        Some((Updater { shared, source, bundle }, worker))
+        let worker = Worker { shared: shared.clone(), bundle: bundle.clone(), first };
+        Some((Updater { shared, bundle }, worker))
     }
 
     pub fn stage(&self) -> Stage {
@@ -173,18 +175,18 @@ impl Updater {
     /// At quit: installs what is ready, here and now, so that the next
     /// launch is of it. Whether it did.
     pub fn install_ready(&self) -> bool {
-        let app = {
+        let (app, source) = {
             let mut state = lock(&self.shared);
-            match (&state.stage, &state.fetched) {
-                (Stage::Ready(version), Some(app)) => {
-                    let app = app.clone();
+            match (&state.stage, &state.fetched, &state.source) {
+                (Stage::Ready(version), Some(app), Some(source)) => {
+                    let ready = (app.clone(), source.clone());
                     state.stage = Stage::Installing(*version);
-                    app
+                    ready
                 }
                 _ => return false,
             }
         };
-        let installed = install(&self.source, &app, &self.bundle);
+        let installed = install(&source, &app, &self.bundle);
         let mut state = lock(&self.shared);
         state.stage = match installed {
             Ok(version) => Stage::Installed(version),
@@ -204,30 +206,41 @@ fn install(source: &Source, app: &Path, bundle: &Path) -> Result<Version, String
 }
 
 impl Worker {
+    /// Looks, fetches and installs as asked, if the bundle is one that
+    /// updates; else ends at once.
     pub fn run(self, waker: &Waker) {
+        let tell = |stage: Stage| {
+            let mut state = lock(&self.shared);
+            state.until = matches!(stage, Stage::Newest | Stage::Failed(_)).then(|| Instant::now() + TOLD);
+            state.stage = stage;
+            drop(state);
+            waker.wake();
+        };
         let mut next = Instant::now() + self.first;
+        let Some(source) = Source::of(&self.bundle) else {
+            // A build that updates by hand says so when asked.
+            loop {
+                if self.wait(&mut next) != Asked::Nothing {
+                    tell(Stage::Failed("this Moonship was not signed by BGN Research: it is updated by hand".into()));
+                }
+            }
+        };
+        lock(&self.shared).source = Some(source.clone());
         loop {
             let asked = self.wait(&mut next);
             let manual = asked != Asked::Nothing;
-            let tell = |stage: Stage| {
-                let mut state = lock(&self.shared);
-                state.until = matches!(stage, Stage::Newest | Stage::Failed(_)).then(|| Instant::now() + TOLD);
-                state.stage = stage;
-                drop(state);
-                waker.wake();
-            };
             match asked {
-                Asked::Install => self.install(&tell),
+                Asked::Install => self.install(&source, &tell),
                 Asked::Update => {
-                    if self.fetch(&tell, true) {
-                        self.install(&tell);
+                    if self.fetch(&source, &tell, true) {
+                        self.install(&source, &tell);
                     }
                 }
                 Asked::Check | Asked::Nothing => {
                     if manual {
                         tell(Stage::Checking);
                     }
-                    match update::check(&self.source) {
+                    match update::check(&source) {
                         Ok(None) if manual => tell(Stage::Newest),
                         Ok(None) => {}
                         Ok(Some(release)) => {
@@ -240,7 +253,7 @@ impl Worker {
                             if mode == Mode::Check {
                                 tell(Stage::Available(version));
                             } else {
-                                self.fetch(&tell, manual);
+                                self.fetch(&source, &tell, manual);
                             }
                         }
                         Err(why) if manual => tell(Stage::Failed(why)),
@@ -277,11 +290,11 @@ impl Worker {
     }
 
     /// Fetches what the feed told of: whether it is ready.
-    fn fetch(&self, tell: &impl Fn(Stage), manual: bool) -> bool {
+    fn fetch(&self, source: &Source, tell: &impl Fn(Stage), manual: bool) -> bool {
         let Some(release) = lock(&self.shared).release.clone() else { return false };
         tell(Stage::Fetching(release.version));
         let cache = update::cache();
-        let fetched = update::Lock::take(&cache).and_then(|_lock| update::fetch(&self.source, &release, &cache));
+        let fetched = update::Lock::take(&cache).and_then(|_lock| update::fetch(source, &release, &cache));
         match fetched {
             Ok(app) => {
                 lock(&self.shared).fetched = Some(app);
@@ -296,14 +309,14 @@ impl Worker {
         }
     }
 
-    fn install(&self, tell: &impl Fn(Stage)) {
+    fn install(&self, source: &Source, tell: &impl Fn(Stage)) {
         let fetched = {
             let state = lock(&self.shared);
             state.fetched.clone().zip(state.release.as_ref().map(|release| release.version))
         };
         let Some((app, version)) = fetched else { return };
         tell(Stage::Installing(version));
-        match install(&self.source, &app, &self.bundle) {
+        match install(source, &app, &self.bundle) {
             Ok(version) => tell(Stage::Installed(version)),
             Err(why) => {
                 eprintln!("moonship: cannot install Moonship {version}: {why}");
