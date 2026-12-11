@@ -1,10 +1,142 @@
-{"kind": "bars", "width": 880, "panels": [
- {"title": "Output", "unit": "MB/s for a 99 MB cat", "better": "higher", "rows": [
-   {"name": "Moonship", "value": 341.6, "label": "342"}, {"name": "Ghostty", "value": 279.8, "label": "280"}, {"name": "Terminal.app", "value": 43.9, "label": "44"}]},
- {"title": "Processor for that output", "unit": "seconds, all its processes", "better": "lower", "rows": [
-   {"name": "Moonship", "value": 0.41, "label": "0.41"}, {"name": "Ghostty", "value": 0.98, "label": "0.98"}, {"name": "Terminal.app", "value": 2.63, "label": "2.63"}]},
- {"title": "Memory, one terminal at rest", "unit": "MB, all its processes", "better": "lower", "rows": [
-   {"name": "Moonship", "value": 55.3, "label": "55"}, {"name": "Ghostty", "value": 79.9, "label": "80"}, {"name": "Terminal.app", "value": 59.4, "label": "59"}]},
- {"title": "Size", "unit": "MB on disk", "better": "lower", "rows": [
-   {"name": "Moonship", "value": 3.36, "label": "3.4"}, {"name": "Ghostty", "value": 67.3, "label": "67"}, {"name": "Terminal.app", "value": 7.64, "label": "7.6"}]}
-]}
+{
+ "width": 880,
+ "columns": 2,
+ "cards": [
+  {
+   "eyebrow": "Output",
+   "headline": "A 99 MB log in 0.29 s",
+   "claim": "1.2× as fast as Ghostty, 7.8× as fast as Terminal.app",
+   "kind": "bars",
+   "rows": [
+    {
+     "name": "Moonship",
+     "value": 0.289,
+     "label": "0.29 s"
+    },
+    {
+     "name": "Ghostty",
+     "value": 0.353,
+     "label": "0.35 s"
+    },
+    {
+     "name": "Terminal.app",
+     "value": 2.249,
+     "label": "2.25 s"
+    }
+   ]
+  },
+  {
+   "eyebrow": "Processor",
+   "headline": "2.4× less than Ghostty",
+   "claim": "to print that same log; 6.4× less than Terminal.app",
+   "kind": "bars",
+   "rows": [
+    {
+     "name": "Moonship",
+     "value": 0.41,
+     "label": "0.41 s"
+    },
+    {
+     "name": "Ghostty",
+     "value": 0.98,
+     "label": "0.98 s"
+    },
+    {
+     "name": "Terminal.app",
+     "value": 2.63,
+     "label": "2.63 s"
+    }
+   ]
+  },
+  {
+   "eyebrow": "Memory",
+   "headline": "One terminal in 55 MB",
+   "claim": "31% less than Ghostty; Terminal.app takes 59",
+   "kind": "bars",
+   "rows": [
+    {
+     "name": "Moonship",
+     "value": 55.3,
+     "label": "55 MB"
+    },
+    {
+     "name": "Ghostty",
+     "value": 79.9,
+     "label": "80 MB"
+    },
+    {
+     "name": "Terminal.app",
+     "value": 59.4,
+     "label": "59 MB"
+    }
+   ]
+  },
+  {
+   "eyebrow": "Memory",
+   "headline": "Twenty terminals in 57 MB",
+   "claim": "6× less than Terminal.app",
+   "kind": "bars",
+   "rows": [
+    {
+     "name": "Moonship",
+     "value": 57.3,
+     "label": "57 MB"
+    },
+    {
+     "name": "Terminal.app",
+     "value": 345.4,
+     "label": "345 MB"
+    }
+   ]
+  },
+  {
+   "eyebrow": "Size",
+   "headline": "The whole app in 3.2 MB",
+   "claim": "21× smaller than Ghostty",
+   "kind": "bars",
+   "rows": [
+    {
+     "name": "Moonship",
+     "value": 3.17,
+     "label": "3.2 MB"
+    },
+    {
+     "name": "Ghostty",
+     "value": 67.3,
+     "label": "67 MB"
+    },
+    {
+     "name": "Terminal.app",
+     "value": 7.64,
+     "label": "7.6 MB"
+    }
+   ]
+  },
+  {
+   "eyebrow": "Updates",
+   "headline": "Programs outlive an update",
+   "claim": "Moonship hands them to its new version; the others end them",
+   "kind": "dots",
+   "rows": [
+    {
+     "name": "Moonship",
+     "alive": 21,
+     "of": 21,
+     "label": "21 of 21"
+    },
+    {
+     "name": "Ghostty",
+     "alive": 0,
+     "of": 2,
+     "label": "0 of 2"
+    },
+    {
+     "name": "Terminal.app",
+     "alive": 0,
+     "of": 21,
+     "label": "0 of 21"
+    }
+   ]
+  }
+ ]
+}

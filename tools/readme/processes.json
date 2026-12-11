@@ -1,0 +1,26 @@
+{
+ "width": 880,
+ "boxes": [
+  {
+   "eyebrow": "App",
+   "title": "The window",
+   "body": "Drawn with Metal. Quit it, crash it, update it: nothing below it stops."
+  },
+  {
+   "eyebrow": "Core",
+   "title": "The engine",
+   "body": "Every screen, its history and every agent's status, on one thread. Rebuilt exactly if it crashes."
+  },
+  {
+   "eyebrow": "Keeper",
+   "title": "The holder",
+   "body": "Holds every program's terminal and parses nothing. Starts the Core again if it falls.",
+   "ink": true
+  },
+  {
+   "eyebrow": "Your programs",
+   "title": "Agents, servers",
+   "body": "claude, codex, npm run dev: the same processes before and after an update, not a byte lost."
+  }
+ ]
+}

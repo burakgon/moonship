@@ -1,6 +1,26 @@
-{"kind": "tiles", "width": 880, "tiles": [
- {"value": "0.36", "unit": "ms", "caption": "from a key to the frame that shows it"},
- {"value": "21", "unit": "of 21", "caption": "programs still running after Moonship updates itself"},
- {"value": "57", "unit": "MB", "caption": "with twenty terminals open, where Terminal.app takes 345"},
- {"value": "1.7", "unit": "MB", "caption": "one binary, linked to the system alone"}
-]}
+{
+ "kind": "tiles",
+ "width": 880,
+ "tiles": [
+  {
+   "value": "0",
+   "unit": "dependencies",
+   "caption": "not one third-party crate: Rust and macOS alone"
+  },
+  {
+   "value": "1.7",
+   "unit": "MB",
+   "caption": "the whole program, linked to the system alone"
+  },
+  {
+   "value": "0",
+   "unit": "bytes lost",
+   "caption": "of your programs' output when Moonship updates itself"
+  },
+  {
+   "value": "0.4",
+   "unit": "ms",
+   "caption": "from a key to the frame that shows it"
+  }
+ ]
+}

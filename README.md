@@ -9,7 +9,7 @@
 
 <p align="center">
   <b>A native home for your coding agents and the terminals they run in.</b><br>
-  Rust and the operating system. Nothing else.
+  Its own terminal engine, in Rust, drawn with Metal. Not one dependency: Rust and macOS, nothing else.
 </p>
 
 <p align="center">
@@ -27,44 +27,78 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/numbers-dark.png">
-  <img src="docs/images/numbers-light.png" alt="0.36 ms from a key to the frame that shows it. 21 of 21 programs still running after Moonship updates itself. 57 MB with twenty terminals open, where Terminal.app takes 345. 1.7 MB: one binary, linked to the system alone.">
+  <img src="docs/images/numbers-light.png" alt="0 dependencies: not one third-party crate. 1.7 MB: the whole program, linked to the system alone. 0 bytes lost of your programs' output when Moonship updates itself. 0.4 ms from a key to the frame that shows it.">
 </picture>
 
-### Every agent at a glance
+> Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
 
-Working, waiting for you, done or failed: it shows on every row and gathers at the top until you look, with a soft sound when an agent needs you. Claude Code reports its own status; any other agent that rings or notifies is understood too.
+## Faster than the terminals you know
 
-### Terminals that never die
-
-Quit the app, crash it, update it: every program keeps running, its screen and scrollback intact. After a reboot the layout comes back, and Claude Code's conversations resume where they were.
-
-### Tabs and panes are the same thing
-
-One flat list on the left. Drag a row beside another and they become a split; drag it out and it is a row again.
-
-### Fast because it is small
-
-Rust and Metal, and nothing between them and macOS. Measured against Ghostty and Terminal.app on the same Mac, in the same rounds:<sup>[1](#measured)</sup>
+Measured against Ghostty and Terminal.app on the same Mac, in the same rounds:<sup>[1](#measured)</sup>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.png">
-  <img src="docs/images/measured-light.png" alt="Output: Moonship 342 MB/s, Ghostty 280, Terminal.app 44. Processor for that output: Moonship 0.41 s, Ghostty 0.98, Terminal.app 2.63. Memory with one terminal at rest: Moonship 55 MB, Ghostty 80, Terminal.app 59. Size on disk: Moonship 3.4 MB, Ghostty 67, Terminal.app 7.6.">
+  <img src="docs/images/measured-light.png" alt="Output: a 99 MB log in 0.29 s, where Ghostty takes 0.35 and Terminal.app 2.25. Processor for it: 0.41 s, Ghostty 0.98, Terminal.app 2.63. Memory with one terminal: 55 MB, Ghostty 80, Terminal.app 59. With twenty: 57 MB, Terminal.app 345. Size: 3.2 MB, Ghostty 67, Terminal.app 7.6. Updates: 21 of 21 programs still running after Moonship's, none after Ghostty's or Terminal.app's.">
 </picture>
 
-### Updates you will not miss
+## Made for agents
 
-Moonship fetches new versions by itself and offers them at the top of the Sidebar. Click, or just quit: your terminals carry on in the new version. Only builds signed by BGN Research are ever installed.
+**Every agent at a glance.** Working, waiting for you, done or failed, on every row. An agent that needs you gathers at the top, with a soft tone and a badge on the Dock; Moonship stays quiet when you are already looking at it.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.png">
-    <img src="docs/images/update-light.png" width="420" alt="The Sidebar's head offering Update to 0.2.0">
-  </picture>
-</p>
+**Told by the agent, never guessed.** Claude Code reports its own status over the OSC 7501 protocol. An agent that only rings or notifies is understood too, and shown as a guess. Moonship never reads an agent's screen to decide what it is doing: a wrong status is worse than none.
 
-### Yours to set
+**Conversations that come back.** After a restart your layout returns and Claude Code picks up its conversation where it was; Codex and Pi can do the same through the same resume protocol. Only their own exact resume command ever runs, signed by the terminal it came from.
 
-Light, dark and true-black OLED themes that follow the system, your font, sounds and updates: one plain text file, applied as you save it.
+**Helpers stay beside their agent.** The dev server or test watcher an agent starts opens next to it, in its split, without taking your focus.
+
+**Scriptable from inside.** Every terminal has `moonship` on its path, so agents and scripts can open terminals, read and type into them, wait for them to finish and follow every agent's status.
+
+## The window
+
+**Tabs and panes are the same thing.** One flat list on the left. Drag a row beside another and they become a split; drag it out and it is a row again. Pin the ones you keep at the top.
+
+**Find that counts.** ⌘F shows "3 of 14" as you type, matching case only when you type a capital.
+
+**Links and files.** ⌘-click opens a link, even one wrapped across lines; drop a file and its path is typed, escaped for the shell. Closing a terminal whose program is still at work asks first.
+
+**Any terminal, from anywhere.** `moonship attach <id>` shows a Moonship terminal inside any other terminal and lets you type into it; Ctrl-\ lets go.
+
+## Nothing dies
+
+Moonship runs as three processes. Your programs belong to the smallest, which only holds them; the window, and even the engine, can go and come back around them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/processes-dark.png">
+  <img src="docs/images/processes-light.png" alt="The App, the window, drawn with Metal; the Core, the engine, with every screen, its history and every agent's status; the Keeper, which holds every program's terminal and parses nothing; and your programs, the same processes before and after an update.">
+</picture>
+
+| When | What happens |
+|---|---|
+| You quit the app, or it crashes | Every program keeps running, its screen and history intact |
+| Moonship updates itself | The engine moves to the new version in place: the same processes, not a byte lost or repeated |
+| The engine crashes, even to `kill -9` | It starts again and every screen is rebuilt exactly |
+| The Mac restarts | The layout and folders return, and agents resume their conversations |
+
+## Its own terminal engine
+
+`vt` turns bytes into a screen: some 7,800 lines of Rust, written for Moonship, that forbid `unsafe` code.
+
+- **Unicode 18**, its tables generated from Unicode's own data. It passes all 853 of Unicode's grapheme tests, and its widths agree with those Claude Code's Ink and Codex's ratatui measure, so agents' interfaces line up to the cell.
+- **Snapshots exact to the byte.** One taken between any two bytes continues exactly as the original does, proven over millions of random inputs: that is what lets an update hand every screen over without a seam.
+- **History kept as the bytes that draw it.** 10,000 lines in at most 8 MiB: a full history costs 2 MB, where cells would take 40.
+- **Reflow** of the screen and its history when a pane changes width, the cursor keeping its place.
+- **The kitty keyboard protocol**, tested against assertions taken from kitty's and Ghostty's own sources, and **kitty graphics**: images that survive scrolling, reflow, crashes and updates.
+- **What programs ask of a modern terminal**: synchronized output, truecolor, OSC 8 hyperlinks, bracketed paste, focus events and the mouse in every encoding.
+- **Lines that meet.** Box drawing and block elements are drawn by Moonship, not taken from the font, so they join without a gap.
+- **Quiet at rest.** Nothing of Moonship's own wakes when nothing changes: twenty idle terminals take 0.002% of a core.
+
+## Nothing else
+
+**Not one dependency.** No third-party crate: the AppKit, Metal and CoreText bindings, the JSON parser, zlib's inflate, the Unicode tables and even the sounds are written for Moonship. The binary links libSystem and libobjc alone and opens the frameworks only when a window needs them.
+
+**Nothing phones home.** No account, no telemetry, no activation. The one request Moonship makes is its update check, to GitHub, which `updates = off` turns off. An update installs only if BGN Research signed it, and crash reports never leave your Mac.
+
+**Yours to set.** Light, dark and true-black OLED themes that follow macOS, your font and sounds: one plain text file, applied as you save it.
 
 <table>
   <tr>
@@ -75,12 +109,12 @@ Light, dark and true-black OLED themes that follow the system, your font, sounds
 
 ## From the command line
 
-Every terminal in Moonship has `moonship` on its path:
-
 ```sh
-moonship open -- claude    # a new terminal, running claude
+moonship open -- claude    # a new terminal running claude; prints its id
 moonship status            # every agent, and what it is doing
-moonship update            # the newest version, now
+moonship read <id>         # what a terminal shows
+moonship wait <id>         # until its program ends, with its exit code
+moonship sidebar           # the Sidebar, then every change to it
 ```
 
 `moonship help` tells the rest.
@@ -96,7 +130,7 @@ sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
 
 How Moonship works, and why, is in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr); what is built and measured, in [docs/roadmap.md](docs/roadmap.md).
 
-<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27, on 10 December 2026, against Ghostty 1.4.0 and Terminal.app 2.15; the medians of three rounds. Output is a `cat` of a 98.75 MB file in each app's own window, timed by the shell. Processor time and memory, the physical footprint Activity Monitor shows, are summed over all of each app's processes, memory at rest, seconds after the last frame. Size is the bytes of each app's bundle. A key's echo is timed inside Moonship. `cargo test --release --test e2e benchmark -- --ignored --nocapture` measures Moonship's own numbers again.
+<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27, on 10 December 2026, against Ghostty 1.4.0 and Terminal.app 2.15: the medians of three rounds, whose every reading is in [docs/benchmarks](docs/benchmarks), with the harness that took them, its paths made general for any Mac. Output is a `cat` of a 98.75 MB file in each app's own window, timed by the shell. Processor time and memory, the physical footprint Activity Monitor shows, are summed over all of each app's processes, memory at rest. Size is the bytes of each app's bundle, Moonship 0.1.2's. A key's echo is timed inside Moonship, by `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
 
 ## License
 

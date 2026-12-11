@@ -1,8 +1,9 @@
-// chart <spec.json> <light|dark> <out.png>: the README's figures, drawn as
-// GitHub shows them: on a transparent ground, in the system's font, at 2x.
-// measured.json makes docs/images/measured-*.png, numbers.json numbers-*.png:
+// chart <spec.json> <light|dark> <out.png>: the README's row of numbers
+// under the hero (numbers.json, kind "tiles"), or plain bars (kind "bars"),
+// drawn as GitHub shows them: on a transparent ground, in the system's font,
+// at 2x. The measured cards are cards.swift's, the processes diagram.swift's:
 //   swiftc -O tools/readme/chart.swift -o chart
-//   ./chart tools/readme/measured.json dark docs/images/measured-dark.png
+//   ./chart tools/readme/numbers.json dark docs/images/numbers-dark.png
 //
 // spec: {"kind": "bars", "width": 880, "panels": [{"title", "unit", "better",
 //         "rows": [{"name", "value", "label"}]}]}
