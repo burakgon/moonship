@@ -1044,6 +1044,15 @@ say the word and it changes.
   as Up does, is Alt on every layout; Left and Right are a Mac's own keys
   for moving a word (see above). While an input method composes, Option
   is its own.
+- **The settings choose what Option does, `option =` in the file and
+  the Option key row on the settings screen**, as Terminal.app, iTerm2,
+  Ghostty and Rex all let one: `automatic`, the above and the default;
+  `characters`, typing on every layout; `alt` on every layout; and
+  `left-alt` or `right-alt`, one side Alt and the other typing, so a
+  Turkish keyboard can keep @ on the right Option while the left one
+  moves by words. The names follow Rex's choices. The row steps through
+  them with ‹ and ›, as the Font row does, since they are a list, not
+  an amount.
 - **A release is sent only if its press was**, and as its press was:
   programs never hear of a key they did not see go down, though the
   layout changed while it was down.

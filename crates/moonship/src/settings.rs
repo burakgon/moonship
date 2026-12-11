@@ -3,6 +3,7 @@
 //! name, `=` and a value; `#` begins a comment; a later line wins.
 
 use crate::app::updater::Mode;
+use macos::appkit::OptionKey;
 use std::fmt;
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -14,7 +15,23 @@ use crate::app::theme::{THEMES, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 5] = ["theme", "font", "font-size", "sounds", "updates"];
+pub const NAMES: [&str; 6] = ["theme", "font", "font-size", "sounds", "updates", "option"];
+
+/// What Option does, by the names the settings give it, as Rex names
+/// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
+/// Alt on one side alone. In the order the settings screen steps through.
+pub const OPTION_KEYS: [(OptionKey, &str); 5] = [
+    (OptionKey::AltOnUsLayouts, "automatic"),
+    (OptionKey::Types, "characters"),
+    (OptionKey::Alt, "alt"),
+    (OptionKey::LeftAlt, "left-alt"),
+    (OptionKey::RightAlt, "right-alt"),
+];
+
+/// The name the settings give what Option does.
+pub fn option_name(option: OptionKey) -> &'static str {
+    OPTION_KEYS.iter().find(|(key, _)| *key == option).map_or("automatic", |(_, name)| name)
+}
 
 /// The font by default, which is the system's: macOS keeps it to itself.
 pub const SYSTEM_FONT: &str = "SF Mono";
@@ -30,11 +47,13 @@ pub struct Settings {
     pub sounds: bool,
     /// What the App does of itself about updates.
     pub updates: Mode,
+    /// What Option does to the keys pressed with it.
+    pub option: OptionKey,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: (crate::app::theme::LIGHT, crate::app::theme::DARK), font: SYSTEM_FONT.into(), font_size: crate::app::FONT_SIZE, sounds: true, updates: Mode::Download }
+        Settings { theme: (crate::app::theme::LIGHT, crate::app::theme::DARK), font: SYSTEM_FONT.into(), font_size: crate::app::FONT_SIZE, sounds: true, updates: Mode::Download, option: OptionKey::AltOnUsLayouts }
     }
 }
 
@@ -102,6 +121,12 @@ impl Settings {
                     _ => return Err(format!("updates is download, check or off, not {value:?}")),
                 };
             }
+            "option" => {
+                self.option = OPTION_KEYS.iter().find(|(_, name)| *name == value).map(|(key, _)| *key).ok_or_else(|| {
+                    let names: Vec<&str> = OPTION_KEYS.iter().map(|(_, name)| *name).collect();
+                    format!("option is {}, not {value:?}", names.join(", "))
+                })?;
+            }
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -115,6 +140,7 @@ impl Settings {
             "font-size" => self.font_size = now.font_size,
             "sounds" => self.sounds = now.sounds,
             "updates" => self.updates = now.updates,
+            "option" => self.option = now.option,
             _ => {}
         }
     }
@@ -132,7 +158,8 @@ impl fmt::Display for Settings {
         writeln!(f, "font = {}", self.font)?;
         writeln!(f, "font-size = {}", self.font_size)?;
         writeln!(f, "sounds = {}", if self.sounds { "on" } else { "off" })?;
-        writeln!(f, "updates = {}", self.updates.name())
+        writeln!(f, "updates = {}", self.updates.name())?;
+        writeln!(f, "option = {}", option_name(self.option))
     }
 }
 

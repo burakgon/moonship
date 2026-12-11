@@ -173,6 +173,7 @@ fn open(
     // Tests see the first look at once.
     let first = if control { Duration::from_millis(300) } else { updater::FIRST };
     let (updater, worker) = with_bar.then(|| Updater::new(settings.updates, first)).flatten().unzip();
+    let option = settings.option;
     let viewer = Viewer {
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         zoomed: 0.0,
@@ -232,6 +233,7 @@ fn open(
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
     window.set_appearance(fixed)?;
     window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
+    window.view().set_option(option);
     if hidden {
         window.view().retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)?;
     }
@@ -1285,6 +1287,9 @@ impl Viewer {
             && settings.updates != self.settings.updates
         {
             updater.set_mode(settings.updates);
+        }
+        if settings.option != self.settings.option {
+            view.set_option(settings.option);
         }
         self.settings = settings;
         self.theme = theme;
@@ -2405,6 +2410,7 @@ impl Viewer {
             ["dock-menu"] => reply_text(&appkit::dock_titles().join("\n")),
             ["dock-choose", title @ ..] => reply(appkit::choose_in_dock(&title.join(" "))),
             ["menu-checked", "secure-keyboard-entry"] => reply_text(&view.checked(Command::SecureKeyboardEntry as isize).to_string()),
+            ["option-key"] => reply_text(settings::option_name(view.option())),
             ["secure-keyboard"] => reply_text(&format!("asked {} held {}", self.secure, self.secured)),
             ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
             [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {

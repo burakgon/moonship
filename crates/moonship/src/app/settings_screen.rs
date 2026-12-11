@@ -60,6 +60,8 @@ pub enum Control {
     SizeUp,
     Sounds(bool),
     Updates(Mode),
+    OptionPrevious,
+    OptionNext,
     OpenFile,
 }
 
@@ -78,8 +80,22 @@ impl Control {
             Control::Sounds(true) => "sounds-on",
             Control::Sounds(false) => "sounds-off",
             Control::Updates(mode) => return Cow::Owned(format!("updates-{}", mode.name())),
+            Control::OptionPrevious => "option-previous",
+            Control::OptionNext => "option-next",
             Control::OpenFile => "open-file",
         })
+    }
+}
+
+/// What Option does, as the settings screen tells it.
+fn option_label(option: macos::appkit::OptionKey) -> &'static str {
+    use macos::appkit::OptionKey;
+    match option {
+        OptionKey::AltOnUsLayouts => "Automatic",
+        OptionKey::Types => "Characters",
+        OptionKey::Alt => "Alt",
+        OptionKey::LeftAlt => "Left Alt",
+        OptionKey::RightAlt => "Right Alt",
     }
 }
 
@@ -156,6 +172,7 @@ impl SettingsScreen {
             ("Size", Row::Value(Control::SizeDown, format!("{} pt", settings.font_size), Control::SizeUp)),
             ("Sounds", Row::Segments(vec![(Control::Sounds(true), "On", settings.sounds), (Control::Sounds(false), "Off", !settings.sounds)])),
             ("Updates", Row::Segments([(Mode::Download, "Automatic"), (Mode::Check, "Ask"), (Mode::Off, "Off")].into_iter().map(|(mode, text)| (Control::Updates(mode), text, settings.updates == mode)).collect())),
+            ("Option key", Row::Value(Control::OptionPrevious, option_label(settings.option).to_owned(), Control::OptionNext)),
         ];
         let shown = problems.len().min(size::MOST_PROBLEMS);
         let problems_height = if problems.is_empty() { 0 } else { px(size::PROBLEMS_GAP) + px(size::PROBLEM) * shown as i32 };
@@ -261,6 +278,12 @@ impl SettingsScreen {
             Control::SizeUp => size(settings.font_size + 1.0),
             Control::Sounds(on) => Some(("sounds", if on { "on" } else { "off" }.to_owned())),
             Control::Updates(mode) => Some(("updates", mode.name().to_owned())),
+            Control::OptionPrevious | Control::OptionNext => {
+                let count = settings::OPTION_KEYS.len();
+                let now = settings::OPTION_KEYS.iter().position(|(key, _)| *key == settings.option).unwrap_or(0);
+                let next = if control == Control::OptionNext { (now + 1) % count } else { (now + count - 1) % count };
+                Some(("option", settings::OPTION_KEYS[next].1.to_owned()))
+            }
             Control::OpenFile => None,
         }
     }
@@ -317,7 +340,7 @@ impl SettingsScreen {
                 }
                 Row::Value(before, value, _) => {
                     let button = px(size::BUTTON).min(place.width / 3);
-                    let (less, more) = if matches!(before, Control::FontPrevious) { ("‹", "›") } else { ("−", "+") };
+                    let (less, more) = if matches!(before, Control::FontPrevious | Control::OptionPrevious) { ("‹", "›") } else { ("−", "+") };
                     marks.push(label(Cow::Borrowed(less), Style::Entry, place.x, baseline, button, Align::Center, text_color));
                     marks.push(label(Cow::Borrowed(value), Style::Entry, place.x + button, baseline, place.width - 2 * button, Align::Center, text_color));
                     marks.push(label(Cow::Borrowed(more), Style::Entry, place.x + place.width - button, baseline, button, Align::Center, text_color));

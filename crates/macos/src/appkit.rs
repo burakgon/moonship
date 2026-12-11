@@ -125,6 +125,9 @@ pub enum OptionKey {
     /// for characters such as the @ of a Turkish keyboard.
     #[default]
     AltOnUsLayouts,
+    /// The left one is Alt, the right one types; or the other way round.
+    LeftAlt,
+    RightAlt,
 }
 
 /// The input sources on which Option is Alt for [`OptionKey::AltOnUsLayouts`].
@@ -1198,6 +1201,11 @@ impl View {
         state_of(self.0).option.set(option);
     }
 
+    /// What Option does to the keys pressed with it: for tests.
+    pub fn option(self) -> OptionKey {
+        state_of(self.0).option.get()
+    }
+
     /// Makes the view take this input source for the one selected, as
     /// Option is Alt or not by it: for tests, which cannot change the
     /// user's.
@@ -2131,7 +2139,7 @@ extern "C" fn key_down(this: Id, _: Sel, event: Id) {
     let was_composing = !state.marked.borrow().is_empty();
     // Option as Alt keeps the key from input methods, which would type its
     // Option character or begin composing with it, as Option and E does.
-    if key.modifiers & modifiers::OPTION != 0 && !was_composing && option_is_alt(this, state) {
+    if key.modifiers & modifiers::OPTION != 0 && !was_composing && option_is_alt(this, state, key.modifiers) {
         deliver(this, Event::Key(key));
         return;
     }
@@ -2149,10 +2157,12 @@ extern "C" fn key_down(this: Id, _: Sel, event: Id) {
     deliver(this, Event::Key(key));
 }
 
-fn option_is_alt(view: Id, state: &State) -> bool {
+fn option_is_alt(view: Id, state: &State, held: usize) -> bool {
     match state.option.get() {
         OptionKey::Types => false,
         OptionKey::Alt => true,
+        OptionKey::LeftAlt => held & modifiers::LEFT_OPTION != 0,
+        OptionKey::RightAlt => held & modifiers::RIGHT_OPTION != 0,
         OptionKey::AltOnUsLayouts => {
             if let Some(layout) = state.layout.borrow().as_deref() {
                 return US_LAYOUTS.contains(&layout);

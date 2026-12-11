@@ -2211,6 +2211,73 @@ fn keys_typed_in_the_app_reach_the_program_as_xterm_sends_them() {
 }
 
 #[test]
+fn the_settings_choose_what_option_does_as_every_mac_terminal_lets_one() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    let option_until = |app: &mut AppWindow, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.ask("option-key") != format!("ok {wanted}") {
+            assert!(Instant::now() < deadline, "Option is {}, not {wanted}", app.ask("option-key"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    const LEFT_OPTION: usize = 0x20;
+    const RIGHT_OPTION: usize = 0x40;
+    // By default, Alt on a U.S. layout and typing on a Turkish one, as in
+    // Ghostty.
+    option_until(&mut app, "automatic");
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    key(&mut app, "down", 0x0c, OPTION | LEFT_OPTION, ["@", "q", "Q"]);
+    // Alt on every layout: Option and Q is Escape and Q, on a Turkish
+    // keyboard too.
+    write_settings(&ms, "option = alt\n");
+    option_until(&mut app, "alt");
+    key(&mut app, "down", 0x0c, OPTION | LEFT_OPTION, ["@", "q", "Q"]);
+    // The left one alone, the right one typing; and the other way round.
+    write_settings(&ms, "option = left-alt\n");
+    option_until(&mut app, "left-alt");
+    key(&mut app, "down", 0x0c, OPTION | LEFT_OPTION, ["@", "q", "Q"]);
+    key(&mut app, "down", 0x0c, OPTION | RIGHT_OPTION, ["@", "q", "Q"]);
+    write_settings(&ms, "option = right-alt\n");
+    option_until(&mut app, "right-alt");
+    key(&mut app, "down", 0x0c, OPTION | LEFT_OPTION, ["@", "q", "Q"]);
+    key(&mut app, "down", 0x0c, OPTION | RIGHT_OPTION, ["@", "q", "Q"]);
+    // Characters on every layout: Option and B on a U.S. keyboard is ∫.
+    write_settings(&ms, "option = characters\n");
+    option_until(&mut app, "characters");
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    key(&mut app, "down", 0x0b, OPTION | LEFT_OPTION, ["∫", "b", "B"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // ∫'s middle byte, 0x88, is M-^H to `cat -v` in every locale.
+    let wanted = ["@^[q^[q@@^[qM-bM-^HM-+", "@^[q^[q@@^[q\u{fffd}M-^H\u{fffd}"];
+    while !wanted.contains(&sent(&ms, &id).as_str()) {
+        assert!(Instant::now() < deadline, "sent {:?}", sent(&ms, &id));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The settings screen steps through the choices, as through the fonts,
+    // and writes the one chosen.
+    assert_eq!(app.ask("settings"), "ok");
+    let next = app.describe_until(|d| d.find("setting", "option-next").is_some()).center("setting", "option-next");
+    app.click_at(next);
+    option_until(&mut app, "alt");
+    let path = ms.dir.join("config").join("settings");
+    assert!(std::fs::read_to_string(&path).unwrap().lines().any(|line| line == "option = alt"));
+    // A choice not understood leaves Option as it is.
+    write_settings(&ms, "option = meta\n");
+    app.describe_until(|d| d.find("problem", "1").is_some());
+    assert_eq!(app.ask("option-key"), "ok alt");
+    // The App takes the choice as it opens.
+    write_settings(&ms, "option = right-alt\n");
+    option_until(&mut app, "right-alt");
+    drop(app);
+    let mut app = AppWindow::open(&ms, &id);
+    assert_eq!(app.ask("option-key"), "ok right-alt");
+}
+
+#[test]
 fn keys_with_control_or_command_type_no_text() {
     let ms = Moonship::new();
     // Keys that would be ambiguous as escape codes, as kitty sends them.
@@ -5256,29 +5323,29 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     // No file: the defaults, which are themselves a settings file.
     let (ok, values, stdout, _) = settings(&ms);
     assert!(ok);
-    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 13", "sounds = on", "updates = download"]);
+    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 13", "sounds = on", "updates = download", "option = automatic"]);
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
     assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
     write_settings(&ms, &stdout);
     assert_eq!(settings(&ms).1, values);
     // Comments, blank lines and spaces are nothing; a later line wins.
-    write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\nupdates = check\n");
+    write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\nupdates = check\noption = left-alt\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(ok, "{stderr}");
-    assert_eq!(values, ["theme = oled", "font = SF Mono", "font-size = 15.5", "sounds = off", "updates = check"]);
+    assert_eq!(values, ["theme = oled", "font = SF Mono", "font-size = 15.5", "sounds = off", "updates = check", "option = left-alt"]);
     write_settings(&ms, "updates = off\n");
     assert_eq!(settings(&ms).1[4], "updates = off");
     write_settings(&ms, "theme = light/oled\n");
     assert_eq!(settings(&ms).1[0], "theme = light/oled");
     // Each problem is told with its line, and leaves that setting as it is
     // by default; the rest apply.
-    write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\nupdates = never\n");
+    write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\nupdates = never\noption = meta\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(!ok);
-    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 14", "sounds = on", "updates = download"]);
+    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 14", "sounds = on", "updates = download", "option = automatic"]);
     let problems: Vec<&str> = stderr.lines().collect();
-    assert_eq!(problems.len(), 6, "{stderr}");
-    for (problem, (line, word)) in problems.iter().zip([(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words"), (7, "never")]) {
+    assert_eq!(problems.len(), 7, "{stderr}");
+    for (problem, (line, word)) in problems.iter().zip([(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words"), (7, "never"), (8, "meta")]) {
         assert!(problem.contains(&format!("settings:{line}:")) && problem.contains(word), "{stderr}");
     }
 }
@@ -5633,7 +5700,7 @@ fn the_settings_screen_makes_the_file_when_there_is_none() {
         assert!(Instant::now() < deadline, "the file was never opened");
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SETTINGS_HEADER}theme = light/dark\nfont = SF Mono\nfont-size = 13\nsounds = on\nupdates = download\n"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SETTINGS_HEADER}theme = light/dark\nfont = SF Mono\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\n"));
     // Changed, one that is not there is made with that setting alone.
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(path.parent().unwrap()).unwrap();
