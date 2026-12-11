@@ -58,8 +58,16 @@ const KEY_DOWN: usize = 10;
 const KEY_UP: usize = 11;
 const FLAGS_CHANGED: usize = 12;
 
-/// The virtual key code of Return (`kVK_Return`).
+/// Virtual key codes (`kVK_…`) of the keys `performKeyEquivalent:` and
+/// `StandardKeyBinding.dict` distinguish.
 const RETURN_KEY: u16 = 0x24;
+const SPACE_KEY: u16 = 0x31;
+const DELETE_KEY: u16 = 0x33;
+const FORWARD_DELETE_KEY: u16 = 0x75;
+const LEFT_KEY: u16 = 0x7b;
+const RIGHT_KEY: u16 = 0x7c;
+const DOWN_KEY: u16 = 0x7d;
+const UP_KEY: u16 = 0x7e;
 
 /// How the application shows itself (`NSApplicationActivationPolicy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -881,6 +889,13 @@ impl View {
                 if down && for_menus && !menu.is_null() && perform_key_equivalent(menu, event) {
                     return Ok(true);
                 }
+                // On a key window, an NSTextInputClient whose
+                // performKeyEquivalent: and menus leave a StandardKeyBinding.dict
+                // Command key gets doCommandBySelector:, never keyDown:.
+                if down && standard_command_binding(key) {
+                    do_command(self.0, objc::sel(c"doCommandBySelector:"), objc::sel(c"noop:"));
+                    return Ok(true);
+                }
                 message(self.0, event);
                 Ok(true)
             }
@@ -1472,22 +1487,46 @@ fn read_key(this: Id, event: Id, kind: KeyKind) -> Key {
     key
 }
 
+/// Whether AppKit's `StandardKeyBinding.dict` binds a Command key to an
+/// action selector (`doCommandBySelector:`), keeping it from `keyDown:` on
+/// an `NSTextInputClient` when neither `performKeyEquivalent:` nor a menu
+/// took it: Command with the arrows (with or without Shift), Delete, `.`,
+/// or Space (alone, with Control, or with Option).
+fn standard_command_binding(key: &Key) -> bool {
+    let (shift, control, option, command) = (modifiers::SHIFT, modifiers::CONTROL, modifiers::OPTION, modifiers::COMMAND);
+    let held = key.modifiers & (shift | control | option | command);
+    if held & command == 0 {
+        return false;
+    }
+    match key.code {
+        LEFT_KEY | RIGHT_KEY | UP_KEY | DOWN_KEY => held & !shift == command,
+        DELETE_KEY => held == command,
+        SPACE_KEY => held == command || held == command | control || held == command | option,
+        _ => held == command && key.base == ".",
+    }
+}
+
 /// AppKit asks the view about a key pressed with Command or Control before
-/// the menus, and may keep Control with Return and Control with `/` from
-/// `keyDown:` altogether, as Ghostty finds: the view takes those two as
-/// keys typed, with `/` wherever the layout has it. Any other it leaves to
-/// the menus and to `keyDown:`.
+/// the menus. It may keep Control with Return and Control with `/` from
+/// `keyDown:` altogether, and it routes `StandardKeyBinding.dict` Command
+/// keys (`⌘←`, `⌘→`, `⌘⌫`) to `doCommandBySelector:` instead of `keyDown:`
+/// on an `NSTextInputClient` (as Ghostty documents in
+/// `SurfaceView_AppKit.swift`). The view takes those Control keys (with `/`
+/// wherever the layout has it) and the four Command line-editing keys
+/// (`⌘←`, `⌘→`, `⌘⌫`, `⌘⌦`) here as keys typed, leaving menu shortcuts and
+/// every other key to the menus and `keyDown:`.
 extern "C" fn key_equivalent(this: Id, sel: Sel, event: Id) -> bool {
     // SAFETY: AppKit hands the view live events.
     if unsafe { event_type(event) } != KEY_DOWN {
         return false;
     }
     let key = read_key(this, event, KeyKind::Down);
-    let (control, shift) = (modifiers::CONTROL, modifiers::SHIFT);
-    let held = key.modifiers & (shift | control | modifiers::OPTION | modifiers::COMMAND);
+    let (shift, control, option, command) = (modifiers::SHIFT, modifiers::CONTROL, modifiers::OPTION, modifiers::COMMAND);
+    let held = key.modifiers & (shift | control | option | command);
     let taken = held & control != 0
-        && held & modifiers::COMMAND == 0
-        && (key.code == RETURN_KEY || held == control && key.base == "/" || held == control | shift && key.shifted == "/" && key.base != "/");
+        && held & command == 0
+        && (key.code == RETURN_KEY || held == control && key.base == "/" || held == control | shift && key.shifted == "/" && key.base != "/")
+        || held == command && matches!(key.code, LEFT_KEY | RIGHT_KEY | DELETE_KEY | FORWARD_DELETE_KEY);
     if taken {
         key_down(this, sel, event);
     }

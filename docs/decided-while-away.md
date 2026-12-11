@@ -982,7 +982,18 @@ say the word and it changes.
   make no difference: one has the control channel not ask the view first
   (the view hands a key it takes to the path `keyDown:` takes it by), one
   has the view not check it was asked about a key press (AppKit asks only
-  about presses).
+  about presses). Since 2026-12-11 (issue #4), the view also takes ⌘←,
+  ⌘→, ⌘⌫ and ⌘⌦ in `performKeyEquivalent:` when Command alone is held:
+  macOS's `StandardKeyBinding.dict` binds ⌘← (`moveToLeftEndOfLine:`), ⌘→
+  (`moveToRightEndOfLine:`) and ⌘⌫ (`deleteToBeginningOfLine:`), which
+  AppKit sends straight to `doCommandBySelector:` on an `NSTextInputClient`
+  instead of `keyDown:`, as Ghostty documents in `SurfaceView_AppKit.swift`
+  (commits `4031815a` and `67f47a6e`, taking its own bindings there). The
+  control channel's key dispatch now sends unhandled `StandardKeyBinding.dict`
+  Command keys to `doCommandBySelector:` instead of `keyDown:` as AppKit
+  does on a key window, while leaving menu shortcuts, modified variants
+  and unbound Command keys untouched. Proven against 5 deliberately broken
+  builds.
 
 ## Agents
 

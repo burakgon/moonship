@@ -8099,6 +8099,73 @@ fn control_with_return_or_slash_is_typed_though_appkit_asks_the_view_for_a_key_e
 }
 
 #[test]
+fn command_line_editing_keys_are_taken_as_key_equivalents_and_menu_keys_left() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    let equivalent = |app: &mut AppWindow, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]| {
+        let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
+        app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
+    };
+    const FUNCTION: usize = 1 << 23;
+    const ARROWS: usize = 1 << 21 | FUNCTION;
+    let (left, right, back, forward) = (["\u{f702}"; 3], ["\u{f703}"; 3], ["\x7f"; 3], ["\u{f728}"; 3]);
+    // AppKit routes StandardKeyBinding.dict Command keys (⌘←, ⌘→, ⌘⌫) to
+    // doCommandBySelector: instead of keyDown: on an NSTextInputClient, so
+    // the view takes all four Command line-editing keys in performKeyEquivalent:,
+    // as Ghostty does for its own bindings.
+    assert_eq!(equivalent(&mut app, 0x7b, COMMAND | ARROWS, left), "ok taken");
+    assert_eq!(equivalent(&mut app, 0x7c, COMMAND | ARROWS, right), "ok taken");
+    assert_eq!(equivalent(&mut app, 0x33, COMMAND, back), "ok taken");
+    assert_eq!(equivalent(&mut app, 0x75, COMMAND | FUNCTION, forward), "ok taken");
+    wait_until_sent(&ms, &id, "^A^E^U^K");
+    // Menu shortcuts, modified variants, non-Command keys, and unbound Command
+    // keys are left to the menus and AppKit.
+    assert_eq!(equivalent(&mut app, 0x11, COMMAND, ["t", "t", "T"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x0d, COMMAND, ["w", "w", "W"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x08, COMMAND, ["c", "c", "C"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x28, COMMAND, ["k", "k", "K"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x21, COMMAND, ["[", "[", "{"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x1e, COMMAND, ["]", "]", "}"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x0b, COMMAND, ["b", "b", "B"]), "ok left");
+    assert_eq!(equivalent(&mut app, 0x7b, COMMAND | SHIFT | ARROWS, left), "ok left");
+    assert_eq!(equivalent(&mut app, 0x7c, COMMAND | SHIFT | ARROWS, right), "ok left");
+    assert_eq!(equivalent(&mut app, 0x33, COMMAND | SHIFT, back), "ok left");
+    assert_eq!(equivalent(&mut app, 0x33, COMMAND | OPTION, back), "ok left");
+    assert_eq!(equivalent(&mut app, 0x75, COMMAND | SHIFT | FUNCTION, forward), "ok left");
+    assert_eq!(equivalent(&mut app, 0x7b, OPTION | ARROWS, left), "ok left");
+    assert_eq!(equivalent(&mut app, 0x33, OPTION, back), "ok left");
+    assert_eq!(equivalent(&mut app, 0x75, OPTION | FUNCTION, forward), "ok left");
+    assert_eq!(equivalent(&mut app, 0x7b, ARROWS, left), "ok left");
+    // Handed through full key dispatch on both U.S. and Turkish-Q layouts,
+    // every macOS line-editing shortcut reaches the program once.
+    for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
+        assert_eq!(app.ask(&format!("layout {layout}")), "ok");
+        key(&mut app, "down", 0x7b, COMMAND | ARROWS, left);
+        key(&mut app, "down", 0x7c, COMMAND | ARROWS, right);
+        key(&mut app, "down", 0x33, COMMAND, back);
+        key(&mut app, "down", 0x75, COMMAND | FUNCTION, forward);
+        key(&mut app, "down", 0x7b, OPTION | ARROWS, left);
+        key(&mut app, "down", 0x7c, OPTION | ARROWS, right);
+        key(&mut app, "down", 0x33, OPTION, back);
+        key(&mut app, "down", 0x75, OPTION | FUNCTION, forward);
+    }
+    wait_until_sent(&ms, &id, "^A^E^U^K^A^E^U^K^[b^[f^[^?^[d^A^E^U^K^[b^[f^[^?^[d");
+    // A StandardKeyBinding.dict Command key that neither the view nor any menu
+    // takes (⌘↑, bound to moveToBeginningOfDocument:) does not fall through to
+    // keyDown: even when a program asked for kitty keyboard flags.
+    let kitty = ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    ms.wait_for_screen(&kitty, |rows| rows[0] == "ready");
+    let mut kapp = AppWindow::open(&ms, &kitty);
+    kapp.frame(&ms);
+    key(&mut kapp, "down", 0x7e, COMMAND | ARROWS, UP);
+    key(&mut kapp, "down", 0x7b, COMMAND | ARROWS, left);
+    wait_until_sent(&ms, &kitty, "^A");
+}
+
+#[test]
 fn text_selected_in_the_history_scrolled_back_to_is_what_is_copied() {
     let ms = Moonship::new();
     // Thirty numbered lines on a screen of five: lines 1 to 26 go to its
