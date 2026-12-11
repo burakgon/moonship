@@ -42,12 +42,15 @@ pub enum Button {
     /// program's work. From its card, or from its row.
     Close(u32),
     RowClose(u32),
+    /// Installs an update, or fetches and installs it, or looks again for
+    /// one: the pill left of +.
+    Update,
 }
 
 impl Button {
     fn icon(self) -> Icon {
         match self {
-            Button::New => Icon::Plus,
+            Button::New | Button::Update => Icon::Plus,
             Button::Right(_) => Icon::PaneRight,
             Button::Below(_) => Icon::PaneBelow,
             Button::Close(_) | Button::RowClose(_) => Icon::Close,
@@ -62,6 +65,7 @@ impl Button {
             Button::Below(id) => format!("{id}.below"),
             Button::Close(id) => format!("{id}.close"),
             Button::RowClose(id) => format!("{id}.row-close"),
+            Button::Update => "update".into(),
         }
     }
 }
@@ -211,6 +215,8 @@ mod size {
     pub const ENTRY_X: f64 = 8.0;
     pub const ENTRY_DOT: f64 = 8.0;
     pub const PILL: f64 = 18.0;
+    /// The update's pill, on the head's line.
+    pub const UPDATE: f64 = 20.0;
     pub const PILL_X: f64 = 7.0;
     /// The Main area: its margin from the window's edges, and between two
     /// cards, its Terminals'; their corners; the header at the top of
@@ -386,6 +392,10 @@ pub struct Bar {
     /// How wide each Status's name is written, in pixels: idle, working,
     /// blocked, done, error.
     words: [i32; 5],
+    /// Where an update stands, if it shows: a word for the tests, what the
+    /// pill says, whether a click does something, and how wide that is in
+    /// pixels, once measured.
+    update: Option<(&'static str, String, bool, i32)>,
 }
 
 impl Bar {
@@ -419,7 +429,28 @@ impl Bar {
             folders: HashMap::new(),
             names: HashMap::new(),
             words: [0; 5],
+            update: None,
         }
+    }
+
+    /// Shows where an update stands, or nothing: whether that changes
+    /// what shows.
+    pub fn show_update(&mut self, shown: Option<(&'static str, String, bool)>) -> bool {
+        let now = self.update.as_ref().map(|(word, text, active, _)| (*word, text.clone(), *active));
+        if now == shown {
+            return false;
+        }
+        self.update = shown.map(|(word, text, active)| (word, text, active, 0));
+        true
+    }
+
+    /// The update's pill, left of +, if it shows.
+    fn update_pill(&self) -> Option<Rect> {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let (_, _, _, width) = self.update.as_ref()?;
+        let plus = self.button(Button::New);
+        let (height, width) = (px(size::UPDATE), width + 2 * px(size::PILL_X + 3.0));
+        Some(Rect { x: plus.x - px(6.0) - width, y: px(size::BUTTON_LINE) - height / 2, width, height })
     }
 
     /// Measures each Terminal's name and what its row calls its folder, as
@@ -436,6 +467,11 @@ impl Bar {
             let mut width = |style| (glyphs.width(&name, style) * self.scale).ceil() as i32;
             let (row, header) = (width(Style::Title), width(Style::Heading));
             self.names.insert(id, (name, row, header));
+        }
+        if let Some((_, text, _, width)) = &mut self.update
+            && *width == 0
+        {
+            *width = (glyphs.width(text, Style::Note) * self.scale).ceil() as i32;
         }
         if self.words[0] == 0 {
             for (word, name) in self.words.iter_mut().zip(STATUSES) {
@@ -544,7 +580,8 @@ impl Bar {
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
         let head = BUTTONS.into_iter().map(|button| (button, self.button(button)));
         let row = self.pointed_row().map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
-        head.chain(self.card_buttons_shown()).chain(row).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
+        let update = self.update_pill().filter(|_| self.update.as_ref().is_some_and(|(_, _, active, _)| *active)).map(|pill| (Button::Update, pill));
+        head.chain(update).chain(self.card_buttons_shown()).chain(row).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
     }
 
     /// The pointer is at a pixel of the window, or where the Sidebar minds
@@ -1221,6 +1258,15 @@ impl Bar {
         for button in BUTTONS {
             self.button_mark(button, self.button(button), theme, &mut marks);
         }
+        // An update's pill, in the working Status's color, as Status pills
+        // are drawn: deeper under the pointer, when a click does something.
+        if let (Some(pill), Some((_, text, active, _))) = (self.update_pill(), &self.update) {
+            let [r, g, b] = chrome.status[1];
+            let over = *active && self.pointer.is_some_and(|(x, y)| pill.contains(x, y));
+            marks.push(rect(pill, size::UPDATE / 2.0, [r, g, b, if over { 0x55 } else { 0x2e }]));
+            let color = if *active { [r, g, b] } else { chrome.secondary };
+            marks.push(Mark::Label { text: Cow::Borrowed(text), style: Style::Note, x: pill.x, y: pill.y + px(size::UPDATE / 2.0 + 4.0), width: pill.width.max(0) as u16, align: Align::Center, color });
+        }
         if let Some(rule) = self.rule {
             marks.push(rect(rule, 0.0, chrome.rule));
         }
@@ -1301,6 +1347,10 @@ impl Bar {
         // `button <name> ...`: a button at the head.
         for button in BUTTONS {
             text += &format!("button {} {}\n", button.name(), self.button(button));
+        }
+        // `update <stage> ...`: the update's pill, by where the update stands.
+        if let (Some(pill), Some((word, ..))) = (self.update_pill(), &self.update) {
+            text += &format!("update {word} {pill}\n");
         }
         text.extend(self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)));
         // `folder <id> ... <name>`: what a row calls its Terminal's folder,

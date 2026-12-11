@@ -1,0 +1,314 @@
+//! The App's updates (ADR-0007): a thread asks the feed soon after launch
+//! and once a day, fetches what is newer unless the settings say only to
+//! tell of it, and installs it when asked; the Sidebar's head shows where
+//! it stands.
+
+use crate::update::{self, Release, Source, Version};
+use macos::appkit::Waker;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// What the App does of itself, as Ghostty's `auto-update` has it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// Fetches what is newer, and tells that it is ready.
+    Download,
+    /// Tells that something newer is out, fetched when the user says.
+    Check,
+    /// Asks only when the user does.
+    Off,
+}
+
+impl Mode {
+    /// As the settings file says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Download => "download",
+            Mode::Check => "check",
+            Mode::Off => "off",
+        }
+    }
+}
+
+/// Where an update stands.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Stage {
+    Quiet,
+    /// Looked for, as the user asked.
+    Checking,
+    /// Out, not fetched: the settings say only to tell of it.
+    Available(Version),
+    Fetching(Version),
+    /// Fetched and checked, ready to take the bundle's place.
+    Ready(Version),
+    Installing(Version),
+    /// In the bundle's place, the Terminals moved to it: the App opens anew.
+    Installed(Version),
+    /// The user asked, and this is the newest.
+    Newest,
+    /// The user asked or clicked, and it went wrong.
+    Failed(String),
+}
+
+impl Stage {
+    /// How the Sidebar names it: a word for the tests, what it shows, and
+    /// whether a click does something.
+    pub fn shown(&self) -> Option<(&'static str, String, bool)> {
+        Some(match self {
+            Stage::Quiet => return None,
+            Stage::Checking => ("checking", "Checking…".into(), false),
+            Stage::Available(version) => ("available", format!("Update to {version}"), true),
+            Stage::Fetching(_) => ("fetching", "Updating…".into(), false),
+            Stage::Ready(version) => ("ready", format!("Update to {version}"), true),
+            Stage::Installing(_) => ("installing", "Updating…".into(), false),
+            Stage::Installed(_) => ("installed", "Updating…".into(), false),
+            Stage::Newest => ("newest", "Up to date".into(), false),
+            Stage::Failed(_) => ("failed", "Update failed".into(), true),
+        })
+    }
+}
+
+/// What the user asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Asked {
+    Nothing,
+    Check,
+    /// Fetch what is out, then install it.
+    Update,
+    Install,
+}
+
+/// How long after launch the first look is: the App's own start comes first.
+pub const FIRST: Duration = Duration::from_secs(5);
+/// How often the App looks again, as Sparkle does by default.
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long "Up to date" and "Update failed" show.
+const TOLD: Duration = Duration::from_secs(6);
+
+struct State {
+    mode: Mode,
+    stage: Stage,
+    asked: Asked,
+    /// What the feed told of last.
+    release: Option<Release>,
+    /// The app fetched, ready.
+    fetched: Option<PathBuf>,
+    /// When a stage the user asked for goes.
+    until: Option<Instant>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+/// The window's side of the updates.
+pub struct Updater {
+    shared: Arc<Shared>,
+    source: Source,
+    bundle: PathBuf,
+}
+
+/// The thread's side.
+pub struct Worker {
+    shared: Arc<Shared>,
+    source: Source,
+    bundle: PathBuf,
+    /// How long after launch the first look is.
+    first: Duration,
+}
+
+fn lock(shared: &Shared) -> MutexGuard<'_, State> {
+    shared.state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Updater {
+    /// The updates of the running bundle, if it is one that updates; and
+    /// the thread's side, to run once the window can be woken.
+    pub fn new(mode: Mode, first: Duration) -> Option<(Updater, Worker)> {
+        let bundle = update::running_bundle()?;
+        let source = Source::of(&bundle)?;
+        let state = State { mode, stage: Stage::Quiet, asked: Asked::Nothing, release: None, fetched: None, until: None };
+        let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new() });
+        let worker = Worker { shared: shared.clone(), source: source.clone(), bundle: bundle.clone(), first };
+        Some((Updater { shared, source, bundle }, worker))
+    }
+
+    pub fn stage(&self) -> Stage {
+        lock(&self.shared).stage.clone()
+    }
+
+    pub fn bundle(&self) -> &Path {
+        &self.bundle
+    }
+
+    pub fn set_mode(&self, mode: Mode) {
+        lock(&self.shared).mode = mode;
+        self.shared.changed.notify_all();
+    }
+
+    fn ask(&self, asked: Asked) {
+        lock(&self.shared).asked = asked;
+        self.shared.changed.notify_all();
+    }
+
+    /// Check for Updates…
+    pub fn check_now(&self) {
+        self.ask(Asked::Check);
+    }
+
+    /// What a click on the Sidebar's head does: install what is ready,
+    /// fetch and install what is out, or look again after a failure.
+    pub fn click(&self) {
+        let asked = match lock(&self.shared).stage {
+            Stage::Ready(_) => Asked::Install,
+            Stage::Available(_) => Asked::Update,
+            Stage::Failed(_) => Asked::Check,
+            _ => return,
+        };
+        self.ask(asked);
+    }
+
+    /// At quit: installs what is ready, here and now, so that the next
+    /// launch is of it. Whether it did.
+    pub fn install_ready(&self) -> bool {
+        let app = {
+            let mut state = lock(&self.shared);
+            match (&state.stage, &state.fetched) {
+                (Stage::Ready(version), Some(app)) => {
+                    let app = app.clone();
+                    state.stage = Stage::Installing(*version);
+                    app
+                }
+                _ => return false,
+            }
+        };
+        let installed = install(&self.source, &app, &self.bundle);
+        let mut state = lock(&self.shared);
+        state.stage = match installed {
+            Ok(version) => Stage::Installed(version),
+            Err(why) => Stage::Failed(why),
+        };
+        matches!(state.stage, Stage::Installed(_))
+    }
+}
+
+/// Installs `app` in the bundle's place, one update at a time.
+fn install(source: &Source, app: &Path, bundle: &Path) -> Result<Version, String> {
+    let cache = update::cache();
+    let _lock = update::Lock::take(&cache)?;
+    let version = update::install(source, app, bundle)?;
+    let _ = std::fs::remove_dir_all(cache.join(version.to_string()));
+    Ok(version)
+}
+
+impl Worker {
+    pub fn run(self, waker: &Waker) {
+        let mut next = Instant::now() + self.first;
+        loop {
+            let asked = self.wait(&mut next);
+            let manual = asked != Asked::Nothing;
+            let tell = |stage: Stage| {
+                let mut state = lock(&self.shared);
+                state.until = matches!(stage, Stage::Newest | Stage::Failed(_)).then(|| Instant::now() + TOLD);
+                state.stage = stage;
+                drop(state);
+                waker.wake();
+            };
+            match asked {
+                Asked::Install => self.install(&tell),
+                Asked::Update => {
+                    if self.fetch(&tell, true) {
+                        self.install(&tell);
+                    }
+                }
+                Asked::Check | Asked::Nothing => {
+                    if manual {
+                        tell(Stage::Checking);
+                    }
+                    match update::check(&self.source) {
+                        Ok(None) if manual => tell(Stage::Newest),
+                        Ok(None) => {}
+                        Ok(Some(release)) => {
+                            let version = release.version;
+                            let mode = {
+                                let mut state = lock(&self.shared);
+                                state.release = Some(release);
+                                state.mode
+                            };
+                            if mode == Mode::Check {
+                                tell(Stage::Available(version));
+                            } else {
+                                self.fetch(&tell, manual);
+                            }
+                        }
+                        Err(why) if manual => tell(Stage::Failed(why)),
+                        Err(why) => eprintln!("moonship: cannot look for updates: {why}"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Waits for what the user asks, or the next look of its own, which it
+    /// skips with the settings off or an update already in hand; clears
+    /// what was told for a while once that while is over.
+    fn wait(&self, next: &mut Instant) -> Asked {
+        let mut state = lock(&self.shared);
+        loop {
+            if state.asked != Asked::Nothing {
+                return std::mem::replace(&mut state.asked, Asked::Nothing);
+            }
+            let now = Instant::now();
+            if state.until.is_some_and(|until| now >= until) {
+                (state.until, state.stage) = (None, Stage::Quiet);
+            }
+            if now >= *next {
+                *next = now + DAY;
+                let busy = !matches!(state.stage, Stage::Quiet | Stage::Newest | Stage::Failed(_));
+                if state.mode != Mode::Off && !busy {
+                    return Asked::Nothing;
+                }
+            }
+            let due = state.until.map_or(*next, |until| until.min(*next));
+            state = self.shared.changed.wait_timeout(state, due.saturating_duration_since(now)).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// Fetches what the feed told of: whether it is ready.
+    fn fetch(&self, tell: &impl Fn(Stage), manual: bool) -> bool {
+        let Some(release) = lock(&self.shared).release.clone() else { return false };
+        tell(Stage::Fetching(release.version));
+        let cache = update::cache();
+        let fetched = update::Lock::take(&cache).and_then(|_lock| update::fetch(&self.source, &release, &cache));
+        match fetched {
+            Ok(app) => {
+                lock(&self.shared).fetched = Some(app);
+                tell(Stage::Ready(release.version));
+                true
+            }
+            Err(why) => {
+                eprintln!("moonship: cannot fetch Moonship {}: {why}", release.version);
+                tell(if manual { Stage::Failed(why) } else { Stage::Quiet });
+                false
+            }
+        }
+    }
+
+    fn install(&self, tell: &impl Fn(Stage)) {
+        let fetched = {
+            let state = lock(&self.shared);
+            state.fetched.clone().zip(state.release.as_ref().map(|release| release.version))
+        };
+        let Some((app, version)) = fetched else { return };
+        tell(Stage::Installing(version));
+        match install(&self.source, &app, &self.bundle) {
+            Ok(version) => tell(Stage::Installed(version)),
+            Err(why) => {
+                eprintln!("moonship: cannot install Moonship {version}: {why}");
+                tell(Stage::Failed(why));
+            }
+        }
+    }
+}

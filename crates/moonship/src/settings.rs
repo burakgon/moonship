@@ -2,6 +2,7 @@
 //! Agents alike read and write, and applied as it is saved. A line is a
 //! name, `=` and a value; `#` begins a comment; a later line wins.
 
+use crate::app::updater::Mode;
 use std::fmt;
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -13,7 +14,7 @@ use crate::app::theme::{THEMES, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 4] = ["theme", "font", "font-size", "sounds"];
+pub const NAMES: [&str; 5] = ["theme", "font", "font-size", "sounds", "updates"];
 
 /// The font by default, which is the system's: macOS keeps it to itself.
 pub const SYSTEM_FONT: &str = "SF Mono";
@@ -27,11 +28,13 @@ pub struct Settings {
     pub font_size: f64,
     /// Whether Alerts sound.
     pub sounds: bool,
+    /// What the App does of itself about updates.
+    pub updates: Mode,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: (crate::app::theme::LIGHT, crate::app::theme::DARK), font: SYSTEM_FONT.into(), font_size: crate::app::FONT_SIZE, sounds: true }
+        Settings { theme: (crate::app::theme::LIGHT, crate::app::theme::DARK), font: SYSTEM_FONT.into(), font_size: crate::app::FONT_SIZE, sounds: true, updates: Mode::Download }
     }
 }
 
@@ -91,6 +94,14 @@ impl Settings {
                     _ => return Err(format!("sounds is on or off, not {value:?}")),
                 };
             }
+            "updates" => {
+                self.updates = match value {
+                    "download" => Mode::Download,
+                    "check" => Mode::Check,
+                    "off" => Mode::Off,
+                    _ => return Err(format!("updates is download, check or off, not {value:?}")),
+                };
+            }
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -103,6 +114,7 @@ impl Settings {
             "font" => self.font.clone_from(&now.font),
             "font-size" => self.font_size = now.font_size,
             "sounds" => self.sounds = now.sounds,
+            "updates" => self.updates = now.updates,
             _ => {}
         }
     }
@@ -119,7 +131,8 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "font = {}", self.font)?;
         writeln!(f, "font-size = {}", self.font_size)?;
-        writeln!(f, "sounds = {}", if self.sounds { "on" } else { "off" })
+        writeln!(f, "sounds = {}", if self.sounds { "on" } else { "off" })?;
+        writeln!(f, "updates = {}", self.updates.name())
     }
 }
 

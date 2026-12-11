@@ -38,10 +38,14 @@ pub enum Command {
     NewPaneBelow,
     /// Select the whole of the Terminal keys go to: its history and screen.
     SelectAll,
+    /// Look for a newer Moonship now.
+    CheckForUpdates,
+    /// Quit, installing first an update that is ready.
+    Quit,
 }
 
 impl Command {
-    const ALL: [Command; 21] = [
+    const ALL: [Command; 23] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -63,6 +67,8 @@ impl Command {
         Command::NewPaneRight,
         Command::NewPaneBelow,
         Command::SelectAll,
+        Command::CheckForUpdates,
+        Command::Quit,
     ];
 
     /// The command a menu item gives by its number.
@@ -74,13 +80,16 @@ impl Command {
 const MOONSHIP: Menu = Menu {
     title: "Moonship",
     items: &[
+        Action("About Moonship", c"orderFrontStandardAboutPanel:", "", 0),
+        Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
+        Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
         Separator,
         Action("Hide Moonship", c"hide:", "h", COMMAND),
         Action("Hide Others", c"hideOtherApplications:", "h", COMMAND | OPTION),
         Action("Show All", c"unhideAllApplications:", "", COMMAND),
         Separator,
-        Action("Quit Moonship", c"terminate:", "q", COMMAND),
+        Do("Quit Moonship", Command::Quit as isize, "q", COMMAND),
     ],
 };
 

@@ -94,6 +94,10 @@ _Avoid_: GUI, frontend
 The moment a running Core or Keeper passes every Terminal, intact, to a process running its next version: screen, scrollback and output produced during the switch included.
 _Avoid_: restart, reload, migration
 
+**Update**:
+A newer version of Moonship that BGN Research signed, fetched from the feed of its newest release, put in the bundle's place and taken on by the Keeper and the Core in a Handoff; the App opens anew in it. Offered at the Sidebar's head; the settings say whether it is fetched by itself, only told, or looked for only when asked (ADR-0007).
+_Avoid_: upgrade, patch, OTA
+
 **Restore**:
 Bringing back, after a reboot, every Terminal where it sat, each in its folder: once, when the App opens. An Agent that told how to Resume does; any other Terminal comes back as a shell.
 _Avoid_: session restore, reopen, recovery

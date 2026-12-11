@@ -26,6 +26,7 @@ use super::hook_card::{HookCard, HookControl};
 use super::icons;
 use super::settings_screen::{Control, SettingsScreen};
 use super::sounds::Player;
+use super::updater::{self, Stage, Updater};
 use super::glyphs::{Glyphs, Style};
 use super::keys::Keyboard;
 use super::menus::{self, Command};
@@ -139,6 +140,9 @@ fn open(
     let reload = Arc::new(AtomicBool::new(false));
     let with_bar = bar.is_some();
     let remembered = SettingsScreen::remembered(&settings, DARK);
+    // Tests see the first look at once.
+    let first = if control { Duration::from_millis(300) } else { updater::FIRST };
+    let (updater, worker) = with_bar.then(|| Updater::new(settings.updates, first)).flatten().unzip();
     let viewer = Viewer {
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         zoomed: 0.0,
@@ -185,6 +189,8 @@ fn open(
         stilled: 0,
         turned: Instant::now(),
         next_step: None,
+        updater,
+        relaunched: None,
     };
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
     window.set_appearance(fixed)?;
@@ -194,6 +200,10 @@ fn open(
         window.view().use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}", std::process::id()))?;
     }
     let waker = window.view().waker();
+    if let Some(worker) = worker {
+        let woken = waker.clone();
+        std::thread::spawn(move || worker.run(&woken));
+    }
     let replies = waker.clone();
     std::thread::spawn(move || write(writer, &queue, &replies));
     if let Some(path) = settings::path() {
@@ -501,6 +511,12 @@ struct Viewer {
     stilled: u8,
     turned: Instant,
     next_step: Option<Instant>,
+    /// The updates of the bundle the App runs from, if it is one that
+    /// updates (ADR-0007).
+    updater: Option<Updater>,
+    /// In control mode, the bundle the App would have opened anew once an
+    /// update was installed.
+    relaunched: Option<std::path::PathBuf>,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -573,6 +589,11 @@ impl Viewer {
                                 self.ask_to_close(id);
                             }
                         }
+                        Command::CheckForUpdates => match &self.updater {
+                            Some(updater) => updater.check_now(),
+                            None => eprintln!("moonship: this Moonship was not signed by BGN Research: it is updated by hand"),
+                        },
+                        Command::Quit => self.quit(view),
                         Command::NewTerminal => self.new_terminal(),
                         Command::NewPaneRight => self.new_pane(1),
                         Command::NewPaneBelow => self.new_pane(3),
@@ -786,6 +807,11 @@ impl Viewer {
                                 Button::Right(id) => self.open_beside(id, 1),
                                 Button::Below(id) => self.open_beside(id, 3),
                                 Button::Close(id) | Button::RowClose(id) => self.ask_to_close(id),
+                                Button::Update => {
+                                    if let Some(updater) = &self.updater {
+                                        updater.click();
+                                    }
+                                }
                             }
                         }
                     }
@@ -1107,6 +1133,11 @@ impl Viewer {
             eprintln!("moonship: cannot set the window's appearance: {reason}");
         }
         self.remembered = SettingsScreen::remembered(&settings, self.remembered);
+        if let Some(updater) = &self.updater
+            && settings.updates != self.settings.updates
+        {
+            updater.set_mode(settings.updates);
+        }
         self.settings = settings;
         self.theme = theme;
         self.place();
@@ -1117,6 +1148,7 @@ impl Viewer {
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
         }
+        self.follow_update(view);
         // A working Agent's arc is due its next step: a millisecond early,
         // the wake for it is not missed.
         if self.next_step.is_some_and(|due| Instant::now() + Duration::from_millis(1) >= due) {
@@ -1668,9 +1700,47 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Quits, installing first an update that is ready: the next launch
+    /// is of it, and the Terminals run on in it.
     fn quit(&self, view: View) {
+        if let Some(updater) = &self.updater {
+            updater.install_ready();
+        }
         view.release_private_pasteboard();
         self.app.terminate();
+    }
+
+    /// Shows where an update stands; once one is installed, opens the App
+    /// anew from it, the Terminals already in it.
+    fn follow_update(&mut self, view: View) {
+        let (Some(updater), Some(bar)) = (&self.updater, &mut self.bar) else { return };
+        let stage = updater.stage();
+        if bar.show_update(stage.shown()) {
+            view.request_frame();
+        }
+        if !matches!(stage, Stage::Installed(_)) || self.relaunched.is_some() {
+            return;
+        }
+        let bundle = updater.bundle().to_owned();
+        self.relaunched = Some(bundle.clone());
+        if self.control {
+            return;
+        }
+        use std::os::unix::process::CommandExt;
+        let helper = bundle.join("Contents/MacOS/moonship");
+        let pid = std::process::id().to_string();
+        let opened = std::process::Command::new(helper)
+            .args(["relaunch", &pid])
+            .arg(&bundle)
+            .process_group(0)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match opened {
+            Ok(_) => self.quit(view),
+            Err(e) => eprintln!("moonship: the update is installed, but Moonship cannot open anew: {e}; open it again to use it"),
+        }
     }
 
     /// Makes the Terminals' text `by` points bigger, or smaller if negative,
@@ -1865,6 +1935,11 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::Settings as isize));
                 reply(Ok(()));
             }
+            ["check-updates"] => {
+                self.handle(view, Event::Command(Command::CheckForUpdates as isize));
+                reply(Ok(()));
+            }
+            ["relaunched"] => reply_text(&self.relaunched.as_ref().map(|path| path.display().to_string()).unwrap_or_default()),
             ["opened"] => reply_text(&self.opened.as_ref().map(|path| path.display().to_string()).unwrap_or_default()),
             ["alerts"] => {
                 // `<sound> <id> ... @<milliseconds since 1970>`.

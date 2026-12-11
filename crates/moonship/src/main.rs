@@ -18,6 +18,7 @@ mod resume;
 mod runtime;
 mod settings;
 mod sys;
+mod update;
 mod wire;
 
 use std::process::ExitCode;
@@ -94,6 +95,9 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["handoff"] => handoff(),
+        ["update"] => update::run_command(false),
+        ["update", "--check"] => update::run_command(true),
+        ["relaunch", pid, bundle] => update::relaunch(pid, bundle),
         ["shutdown"] => shutdown(),
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
         ["core"] => core::run().map_err(|e| format!("core: {e}")),
@@ -188,6 +192,11 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          resume the session
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
+       moonship update [--check]         install the newest Moonship in place of the
+                                         Moonship.app this binary is in, signed by
+                                         BGN Research, and move every Terminal to
+                                         it; with --check, only tell whether it is
+                                         newer
        moonship shutdown                 end every Terminal and the Core
 ";
 

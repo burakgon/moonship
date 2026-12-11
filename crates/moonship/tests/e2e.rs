@@ -4871,28 +4871,30 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     // No file: the defaults, which are themselves a settings file.
     let (ok, values, stdout, _) = settings(&ms);
     assert!(ok);
-    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 13", "sounds = on"]);
+    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 13", "sounds = on", "updates = download"]);
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
     assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
     write_settings(&ms, &stdout);
     assert_eq!(settings(&ms).1, values);
     // Comments, blank lines and spaces are nothing; a later line wins.
-    write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\n");
+    write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\nupdates = check\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(ok, "{stderr}");
-    assert_eq!(values, ["theme = oled", "font = SF Mono", "font-size = 15.5", "sounds = off"]);
+    assert_eq!(values, ["theme = oled", "font = SF Mono", "font-size = 15.5", "sounds = off", "updates = check"]);
+    write_settings(&ms, "updates = off\n");
+    assert_eq!(settings(&ms).1[4], "updates = off");
     write_settings(&ms, "theme = light/oled\n");
     assert_eq!(settings(&ms).1[0], "theme = light/oled");
     // Each problem is told with its line, and leaves that setting as it is
     // by default; the rest apply.
-    write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\n");
+    write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\nupdates = never\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(!ok);
-    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 14", "sounds = on"]);
+    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 14", "sounds = on", "updates = download"]);
     let problems: Vec<&str> = stderr.lines().collect();
-    assert_eq!(problems.len(), 5, "{stderr}");
-    for (line, word) in [(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words")] {
-        assert!(problems[line - 1].contains(&format!("settings:{line}:")) && problems[line - 1].contains(word), "{stderr}");
+    assert_eq!(problems.len(), 6, "{stderr}");
+    for (problem, (line, word)) in problems.iter().zip([(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words"), (7, "never")]) {
+        assert!(problem.contains(&format!("settings:{line}:")) && problem.contains(word), "{stderr}");
     }
 }
 
@@ -5246,7 +5248,7 @@ fn the_settings_screen_makes_the_file_when_there_is_none() {
         assert!(Instant::now() < deadline, "the file was never opened");
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SETTINGS_HEADER}theme = light/dark\nfont = SF Mono\nfont-size = 13\nsounds = on\n"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SETTINGS_HEADER}theme = light/dark\nfont = SF Mono\nfont-size = 13\nsounds = on\nupdates = download\n"));
     // Changed, one that is not there is made with that setting alone.
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(path.parent().unwrap()).unwrap();
@@ -9048,6 +9050,246 @@ fn a_file_dropped_on_a_pane_is_pasted_there_as_its_path_escaped_for_a_shell() {
     assert_eq!(app.ask(&format!("drop {x} {y}\tfile:/tmp/a b(1)$&.png\ttext:hello")), "ok");
     ms.wait_for_screen(&right, |rows| rows[1] == "^[[200~/tmp/a\\ b\\(1\\)\\$\\&.png hello^[[201~");
     assert_eq!(ms.ok(&["read", &left]).lines().nth(1), Some(""));
+}
+
+/// What a Moonship.app is made as, in the tests: BGN Research's
+/// identifier, signed ad hoc.
+const BUNDLE_ID: &str = "com.bgnresearch.moonship";
+
+/// Makes a Moonship.app at `app` from the binary cargo built, telling
+/// `version`, and signs it ad hoc as `identifier`.
+fn make_bundle(app: &std::path::Path, version: &str, identifier: &str) {
+    let _ = std::fs::remove_dir_all(app);
+    let macos = app.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), macos.join("moonship")).unwrap();
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleExecutable</key>\n\t<string>moonship</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>{identifier}</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>{version}</string>\n</dict>\n</plist>\n"
+    );
+    std::fs::write(app.join("Contents/Info.plist"), plist).unwrap();
+    let signed = Command::new("codesign").args(["--force", "--sign", "-", "--identifier", identifier]).arg(app).output().unwrap();
+    assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+}
+
+/// The version `app` tells.
+fn bundle_version(app: &std::path::Path) -> String {
+    let out = Command::new("plutil").args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(app.join("Contents/Info.plist")).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// The inodes of the files process `pid` runs: its executable among them.
+fn running_files(pid: &str) -> Vec<String> {
+    let out = Command::new("lsof").args(["-a", "-p", pid, "-d", "txt", "-F", "i"]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.strip_prefix('i')).map(str::to_owned).collect()
+}
+
+#[test]
+fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
+    use std::os::unix::fs::MetadataExt;
+    let ms = Moonship::new();
+    let applications = ms.dir.join("Applications");
+    let installed = applications.join("Moonship.app");
+    let current = env!("CARGO_PKG_VERSION");
+    make_bundle(&installed, current, BUNDLE_ID);
+    let binary = installed.join("Contents/MacOS/moonship");
+    let release = ms.dir.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let feed = release.join("update.txt");
+    let archive = release.join("Moonship.zip");
+    // The Moonship of the bundle, which tests point at a feed of their own,
+    // trusting what is signed ad hoc as Moonship, as a build BGN Research
+    // did not sign may be.
+    let update = |args: &[&str]| {
+        let out = ms
+            .command_from(&binary, args)
+            .env("MOONSHIP_UPDATE_FEED", format!("file://{}", feed.display()))
+            .env("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\""))
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+    };
+    // A release as the feed tells of it.
+    let publish = |told: &str, version: &str, identifier: &str| {
+        let app = release.join("Moonship.app");
+        make_bundle(&app, version, identifier);
+        let _ = std::fs::remove_file(&archive);
+        let zipped = Command::new("ditto").args(["-c", "-k", "--keepParent"]).arg(&app).arg(&archive).status().unwrap();
+        assert!(zipped.success());
+        std::fs::write(&feed, format!("version {told}\nurl file://{}\nnotes for a later version to read\n", archive.display())).unwrap();
+        app
+    };
+    let opened = ms.command_from(&binary, &["open", "--", "sh", "-c", "echo before; exec sleep 60"]).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
+    let untouched = |why: &str| {
+        assert_eq!(bundle_version(&installed), current, "{why}");
+        let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(left, ["Moonship.app"], "{why}");
+        ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+    };
+
+    // Nothing newer: nothing is fetched.
+    publish(current, current, BUNDLE_ID);
+    let (ok, said) = update(&["update", "--check"]);
+    assert!(ok && said.contains("newest"), "{said}");
+    let (ok, said) = update(&["update"]);
+    assert!(ok && said.contains("newest"), "{said}");
+    untouched("nothing newer");
+    // A feed that tells of a newer version than it gives: this very one.
+    publish("99.0.0", current, BUNDLE_ID);
+    let (ok, said) = update(&["update"]);
+    assert!(!ok && said.contains("not newer"), "{said}");
+    untouched("not newer");
+    // One signed as another app.
+    publish("99.0.0", "99.0.0", "com.example.other");
+    let (ok, said) = update(&["update"]);
+    assert!(!ok && said.contains("not signed"), "{said}");
+    untouched("another's");
+    // One changed after it was signed.
+    let app = publish("99.0.0", "99.0.0", BUNDLE_ID);
+    std::fs::write(app.join("Contents/MacOS/added"), "x").unwrap();
+    let _ = std::fs::remove_file(&archive);
+    assert!(Command::new("ditto").args(["-c", "-k", "--keepParent"]).arg(&app).arg(&archive).status().unwrap().success());
+    let (ok, said) = update(&["update"]);
+    assert!(!ok && said.contains("not signed"), "{said}");
+    untouched("changed");
+    // One cut short on its way.
+    publish("99.0.0", "99.0.0", BUNDLE_ID);
+    let whole = std::fs::read(&archive).unwrap();
+    std::fs::write(&archive, &whole[..whole.len() / 2]).unwrap();
+    let (ok, said) = update(&["update"]);
+    assert!(!ok, "{said}");
+    untouched("cut short");
+    // A build not signed by BGN Research, told no feed: it updates by hand.
+    let out = ms.command_from(&binary, &["update"]).env_remove("MOONSHIP_UPDATE_FEED").env_remove("MOONSHIP_UPDATE_TRUST").output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("by hand"));
+    untouched("by hand");
+
+    // A newer one, as it should be: it takes the bundle's place, and the
+    // Keeper takes it on with the Terminal it holds.
+    publish("99.0.0", "99.0.0", BUNDLE_ID);
+    let (ok, said) = update(&["update", "--check"]);
+    assert!(ok && said.contains("99.0.0"), "{said}");
+    let before = std::fs::metadata(&binary).unwrap().ino().to_string();
+    assert!(running_files(&keeper).contains(&before));
+    let (ok, said) = update(&["update"]);
+    assert!(ok, "{said}");
+    assert_eq!(bundle_version(&installed), "99.0.0");
+    let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["Moonship.app"]);
+    let after = std::fs::metadata(&binary).unwrap().ino().to_string();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !running_files(&keeper).contains(&after) {
+        assert!(Instant::now() < deadline, "the Keeper never took the new version on");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!running_files(&keeper).contains(&before));
+    assert_eq!(std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim(), keeper);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+    assert_eq!(ms.ok(&["layout"]), format!("tab {id}\n"));
+}
+
+/// Publishes a release in `release`, as a feed there tells of it: an app
+/// telling `version`, signed as `identifier`, the feed telling `told`.
+fn publish_release(release: &std::path::Path, told: &str, version: &str, identifier: &str) {
+    let (app, archive) = (release.join("Moonship.app"), release.join("Moonship.zip"));
+    make_bundle(&app, version, identifier);
+    let _ = std::fs::remove_file(&archive);
+    assert!(Command::new("ditto").args(["-c", "-k", "--keepParent"]).arg(&app).arg(&archive).status().unwrap().success());
+    std::fs::write(release.join("update.txt"), format!("version {told}\nurl file://{}\n", archive.display())).unwrap();
+}
+
+impl AppWindow {
+    /// The App of `binary`, with more in its environment.
+    fn open_app_from(ms: &Moonship, binary: &std::path::Path, env: &[(&str, String)]) -> AppWindow {
+        let mut command = ms.command_from(binary, &["app", "--control"]);
+        command.envs(env.iter().map(|(name, value)| (*name, value)));
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+        AppWindow { child, replies }
+    }
+}
+
+#[test]
+fn the_app_tells_of_an_update_and_takes_it_on_with_a_click_or_at_quit() {
+    let ms = Moonship::new();
+    let installed = ms.dir.join("Applications/Moonship.app");
+    let current = env!("CARGO_PKG_VERSION");
+    make_bundle(&installed, current, BUNDLE_ID);
+    let binary = installed.join("Contents/MacOS/moonship");
+    let release = ms.dir.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let env = [
+        ("MOONSHIP_UPDATE_FEED", format!("file://{}", release.join("update.txt").display())),
+        ("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\"")),
+    ];
+    let fetched = ms.dir.join("home/Library/Caches/com.bgnresearch.moonship/updates/99.0.0");
+    let opened = ms.command_from(&binary, &["open", "--", "sh", "-c", "echo before; exec sleep 60"]).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
+    let stage = |app: &mut AppWindow, word: &str| app.describe_until(|d| d.find("update", word).is_some());
+
+    // Told only, the settings say: the App tells of the update and fetches
+    // nothing until clicked; asked, with nothing newer, it is up to date.
+    write_settings(&ms, "updates = check\n");
+    publish_release(&release, current, current, BUNDLE_ID);
+    let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+    app.describe_until(|d| d.find("row", &id).is_some());
+    assert_eq!(app.ask("check-updates"), "ok");
+    let shown = stage(&mut app, "newest");
+    assert!(shown.find("button", "update").is_none());
+    publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+    assert_eq!(app.ask("check-updates"), "ok");
+    let shown = stage(&mut app, "available");
+    assert!(!fetched.exists());
+    // Clicked, it is fetched, takes the bundle's place, and the App opens
+    // anew from it, the Terminal in it already.
+    app.click_at(shown.center("update", "available"));
+    let canonical = std::fs::canonicalize(&installed).unwrap().display().to_string();
+    let relaunched = |app: &mut AppWindow| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.ask("relaunched").trim_start_matches("ok").trim() != canonical {
+            assert!(Instant::now() < deadline, "the App never opened anew");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(bundle_version(&installed), "99.0.0");
+        assert!(!fetched.exists());
+        let new = std::fs::metadata(&binary).map(|m| std::os::unix::fs::MetadataExt::ino(&m).to_string()).unwrap();
+        assert!(running_files(&keeper).contains(&new));
+        ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+    };
+    relaunched(&mut app);
+    drop(app);
+
+    // By default, it fetches an update as soon as it opens, and installs it
+    // when clicked… if it is signed as it must be: else it tells, asked,
+    // that the update failed.
+    make_bundle(&installed, current, BUNDLE_ID);
+    write_settings(&ms, "");
+    publish_release(&release, "99.0.0", "99.0.0", "com.example.other");
+    let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+    assert_eq!(app.ask("check-updates"), "ok");
+    stage(&mut app, "failed");
+    publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+    assert_eq!(app.ask("check-updates"), "ok");
+    let shown = stage(&mut app, "ready");
+    assert!(fetched.exists());
+    assert_eq!(bundle_version(&installed), current);
+    app.click_at(shown.center("update", "ready"));
+    relaunched(&mut app);
+    drop(app);
+
+    // …or as it quits.
+    make_bundle(&installed, current, BUNDLE_ID);
+    let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+    stage(&mut app, "ready");
+    assert!(fetched.exists());
+    // The App quits as it is told, with no answer.
+    assert_eq!(app.ask("quit"), "");
+    let _ = app.child.wait();
+    assert_eq!(bundle_version(&installed), "99.0.0");
+    ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
 }
 
 #[test]

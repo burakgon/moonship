@@ -16,6 +16,7 @@ mod settings_screen;
 mod sidebar;
 pub mod sounds;
 mod sprites;
+pub mod updater;
 pub mod theme;
 pub mod window;
 

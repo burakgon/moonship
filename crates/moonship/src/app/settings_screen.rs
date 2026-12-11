@@ -2,6 +2,7 @@
 //! often changed. A change is written to the settings file, its own line
 //! and no other, as a person would write it, and applied at once.
 
+use crate::app::updater::Mode;
 use std::borrow::Cow;
 
 use super::glyphs::Style;
@@ -58,6 +59,7 @@ pub enum Control {
     SizeDown,
     SizeUp,
     Sounds(bool),
+    Updates(Mode),
     OpenFile,
 }
 
@@ -75,6 +77,7 @@ impl Control {
             Control::SizeUp => "size-up",
             Control::Sounds(true) => "sounds-on",
             Control::Sounds(false) => "sounds-off",
+            Control::Updates(mode) => return Cow::Owned(format!("updates-{}", mode.name())),
             Control::OpenFile => "open-file",
         })
     }
@@ -152,6 +155,7 @@ impl SettingsScreen {
             ("Font", Row::Value(Control::FontPrevious, settings.font.clone(), Control::FontNext)),
             ("Size", Row::Value(Control::SizeDown, format!("{} pt", settings.font_size), Control::SizeUp)),
             ("Sounds", Row::Segments(vec![(Control::Sounds(true), "On", settings.sounds), (Control::Sounds(false), "Off", !settings.sounds)])),
+            ("Updates", Row::Segments([(Mode::Download, "Automatic"), (Mode::Check, "Ask"), (Mode::Off, "Off")].into_iter().map(|(mode, text)| (Control::Updates(mode), text, settings.updates == mode)).collect())),
         ];
         let shown = problems.len().min(size::MOST_PROBLEMS);
         let problems_height = if problems.is_empty() { 0 } else { px(size::PROBLEMS_GAP) + px(size::PROBLEM) * shown as i32 };
@@ -256,6 +260,7 @@ impl SettingsScreen {
             Control::SizeDown => size(settings.font_size - 1.0),
             Control::SizeUp => size(settings.font_size + 1.0),
             Control::Sounds(on) => Some(("sounds", if on { "on" } else { "off" }.to_owned())),
+            Control::Updates(mode) => Some(("updates", mode.name().to_owned())),
             Control::OpenFile => None,
         }
     }
