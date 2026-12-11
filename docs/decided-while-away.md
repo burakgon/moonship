@@ -851,6 +851,13 @@ say the word and it changes.
   through the App's delegate, as Finder and the Dock reach it, against 6
   deliberately broken builds; Finder lists a service once macOS has read
   the installed bundle, which a test does not wait for.
+- **The menus are a Mac app's** (since 2026-12-11): the App's menu offers
+  the Services; the View menu's last item is Enter Full Screen, ⌃⌘F, which
+  AppKit names Exit Full Screen there, and the window may take the whole
+  screen, from its green button too; the Window menu is AppKit's to list
+  the window in, with Zoom under Minimize and Bring All to Front last; and
+  a Help menu, where AppKit puts its search of the menus, leads to the
+  README. Proven against 4 deliberately broken builds.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

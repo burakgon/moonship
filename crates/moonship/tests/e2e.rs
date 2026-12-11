@@ -4807,6 +4807,36 @@ fn the_window_is_called_after_the_terminal_with_keys() {
 }
 
 #[test]
+fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
+    let ms = Moonship::new();
+    let mut app = AppWindow::open_app(&ms);
+    wait_for_layout(&ms, |layout| layout.starts_with("tab "));
+    let menus = app.ask("menus");
+    let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
+    let menu = |title: &str| -> Vec<String> {
+        menus.lines().skip_while(|line| line.split('\t').next() != Some(&format!("menu {title}"))).skip(1).take_while(|line| !line.starts_with("menu ")).map(str::to_owned).collect()
+    };
+    let has = |title: &str, start: &str| menu(title).iter().any(|line| line.starts_with(start));
+    // As every Mac app's: the App's menu offers the Services, ...
+    assert!(menus.contains("submenu Services\tservices"), "{menus}");
+    // ... the View menu full screen, with ⌃⌘F, for a window that may take
+    // it, ...
+    assert!(has("View", "item Enter Full Screen\ttoggleFullScreen:\tf\t140000\t"), "{:#?}", menu("View"));
+    assert_eq!(app.ask("full-screen-capable"), "ok true");
+    // ... the Window menu is AppKit's to list the window in, with Zoom and
+    // Bring All to Front, ...
+    assert!(menus.lines().any(|line| line == "menu Window\twindows"), "{menus}");
+    assert!(has("Window", "item Zoom\tperformZoom:\t\t"), "{:#?}", menu("Window"));
+    assert!(has("Window", "item Bring All to Front\tarrangeInFront:\t\t"), "{:#?}", menu("Window"));
+    // ... and the Help menu searches the menus, and leads to the README.
+    assert!(menus.lines().any(|line| line == "menu Help\thelp"), "{menus}");
+    let help = menu("Help").into_iter().find(|line| line.starts_with("item Moonship Help\tcommand:\t")).expect("Moonship Help");
+    let tag = help.split('\t').nth(4).unwrap();
+    assert_eq!(app.ask(&format!("command {tag}")), "ok");
+    assert_eq!(app.ask("links"), "ok https://github.com/burakgon/moonship#readme");
+}
+
+#[test]
 fn command_slash_puts_the_sidebar_away_and_shows_it_again() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "exec cat"]);

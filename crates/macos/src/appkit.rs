@@ -393,6 +393,11 @@ methods! {
     fn submenu() -> Id = Instance c"NSMenuItem" c"submenu";
     fn set_item_title(title: Id) = Instance c"NSMenuItem" c"setTitle:";
     fn windows_menu() -> Id = Instance c"NSApplication" c"windowsMenu";
+    fn set_windows_menu(menu: Id) = Instance c"NSApplication" c"setWindowsMenu:";
+    fn set_services_menu(menu: Id) = Instance c"NSApplication" c"setServicesMenu:";
+    fn set_help_menu(menu: Id) = Instance c"NSApplication" c"setHelpMenu:";
+    fn collection_behavior() -> usize = Instance c"NSWindow" c"collectionBehavior";
+    fn set_collection_behavior(behavior: usize) = Instance c"NSWindow" c"setCollectionBehavior:";
     fn services_menu() -> Id = Instance c"NSApplication" c"servicesMenu";
     fn help_menu() -> Id = Instance c"NSApplication" c"helpMenu";
     fn perform_key_equivalent(event: Id) -> bool = Instance c"NSMenu" c"performKeyEquivalent:";
@@ -582,6 +587,8 @@ pub enum MenuItem {
     Command(&'static str, isize, &'static str, usize),
     /// Another key for a command, which the menu does not show.
     Hidden(isize, &'static str, usize),
+    /// The Services submenu, which macOS fills.
+    Services,
     Separator,
 }
 
@@ -622,6 +629,10 @@ impl Window {
                 set_restorable(window.id(), false);
                 // NSWindowTabbingModeDisallowed.
                 set_tabbing_mode(window.id(), 2);
+                // NSWindowCollectionBehaviorFullScreenPrimary: the window
+                // may take the whole screen, as its green button and ⌃⌘F
+                // ask.
+                set_collection_behavior(window.id(), collection_behavior(window.id()) | 1 << 7);
                 set_title(window.id(), title.as_id());
                 if seamless {
                     set_titlebar_appears_transparent(window.id(), true);
@@ -971,6 +982,15 @@ impl View {
                                 add_item(menu.id(), separator_item(item_class));
                                 continue;
                             }
+                            MenuItem::Services => {
+                                let services = Retained::take(init_menu(cf::alloc(menu_class), cf::string("Services")?.as_id())).ok_or("no menu")?;
+                                let holder = Retained::take(new_object(item_class)).ok_or("no menu item")?;
+                                set_item_title(holder.id(), cf::string("Services")?.as_id());
+                                set_submenu(holder.id(), services.id());
+                                add_item(menu.id(), holder.id());
+                                set_services_menu(shared_application(app), services.id());
+                                continue;
+                            }
                             MenuItem::Action(title, action, key, mask) => (title, action, key, mask),
                             MenuItem::Command(title, _, key, mask) => (title, c"command:", key, mask),
                             MenuItem::Hidden(_, key, mask) => ("", c"command:", key, mask),
@@ -998,6 +1018,13 @@ impl View {
                     let holder = Retained::take(new_object(item_class)).ok_or("no menu item")?;
                     set_submenu(holder.id(), menu.id());
                     add_item(bar.id(), holder.id());
+                    // AppKit lists the windows in the Window menu, and puts
+                    // its search of the menus in the Help menu.
+                    match group.title {
+                        "Window" => set_windows_menu(shared_application(app), menu.id()),
+                        "Help" => set_help_menu(shared_application(app), menu.id()),
+                        _ => {}
+                    }
                 }
                 set_main_menu(shared_application(app), bar.id());
                 Ok(())
@@ -1034,6 +1061,12 @@ impl View {
         let Ok(title) = cf::string(title) else { return };
         // SAFETY: a live view's live window, which copies the title.
         unsafe { set_title(view_window(self.0), title.as_id()) }
+    }
+
+    /// Whether the view's window may take the whole screen.
+    pub fn full_screen_capable(self) -> bool {
+        // SAFETY: a live view's live window.
+        unsafe { collection_behavior(view_window(self.0)) & 1 << 7 != 0 }
     }
 
     /// What the view's window is called.
@@ -1560,7 +1593,7 @@ extern "C" fn dock_menu(this: Id, _: Sel, _: Id) -> Id {
                             set_tag(added, command);
                             set_target(added, this);
                         }
-                        MenuItem::Action(..) | MenuItem::Hidden(..) => {}
+                        MenuItem::Action(..) | MenuItem::Hidden(..) | MenuItem::Services => {}
                     }
                 }
                 menu as usize
@@ -1771,7 +1804,7 @@ fn show_menu(view: Id, items: &[MenuItem]) -> Result<(), String> {
                     }
                     MenuItem::Action(title, action, ..) => (title, action, None),
                     MenuItem::Command(title, command, ..) => (title, c"command:", Some(command)),
-                    MenuItem::Hidden(..) => continue,
+                    MenuItem::Hidden(..) | MenuItem::Services => continue,
                 };
                 let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string("")?.as_id());
                 if let Some(tag) = tag {

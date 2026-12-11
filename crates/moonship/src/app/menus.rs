@@ -1,6 +1,6 @@
 //! The App's menus, and the commands they give it.
 
-use macos::appkit::MenuItem::{Action, Command as Do, Hidden, Separator};
+use macos::appkit::MenuItem::{Action, Command as Do, Hidden, Separator, Services};
 use macos::appkit::Menu;
 use macos::appkit::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
 
@@ -67,10 +67,12 @@ pub enum Command {
     PaneDown,
     /// Fill the Main area with the focused Pane of a Split, or put it back.
     ZoomPane,
+    /// Open Moonship's README, which tells how to use it.
+    Help,
 }
 
 impl Command {
-    const ALL: [Command; 40] = [
+    const ALL: [Command; 41] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -111,6 +113,7 @@ impl Command {
         Command::PaneUp,
         Command::PaneDown,
         Command::ZoomPane,
+        Command::Help,
     ];
 
     /// The command a menu item gives by its number.
@@ -126,6 +129,8 @@ const MOONSHIP: Menu = Menu {
         Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
+        Separator,
+        Services,
         Separator,
         Action("Hide Moonship", c"hide:", "h", COMMAND),
         Action("Hide Others", c"hideOtherApplications:", "h", COMMAND | OPTION),
@@ -171,6 +176,8 @@ macro_rules! view {
                 Do("Page Up", Command::PageUp as isize, "\u{f72c}", COMMAND),
                 Do("Page Down", Command::PageDown as isize, "\u{f72d}", COMMAND),
                 Do("Scroll to Bottom", Command::ScrollToBottom as isize, "\u{f72b}", COMMAND),
+                Separator,
+                Action("Enter Full Screen", c"toggleFullScreen:", "f", CONTROL | COMMAND),
             ],
         }
     };
@@ -183,7 +190,7 @@ const APP_VIEW: Menu = view!(Do("Hide Sidebar", Command::ToggleSidebar as isize,
 
 /// The App's menus: the Sidebar's Terminals are opened and gone through
 /// from them.
-pub const APP: [Menu; 5] = [
+pub const APP: [Menu; 6] = [
     MOONSHIP,
     Menu {
         title: "File",
@@ -201,6 +208,7 @@ pub const APP: [Menu; 5] = [
         title: "Window",
         items: &[
             Action("Minimize", c"performMiniaturize:", "m", COMMAND),
+            Action("Zoom", c"performZoom:", "", 0),
             Separator,
             Do("Show Next Terminal", Command::NextTerminal as isize, "\t", CONTROL),
             Hidden(Command::NextTerminal as isize, "]", COMMAND | SHIFT),
@@ -226,13 +234,33 @@ pub const APP: [Menu; 5] = [
             Do("Focus Pane Up", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
             Do("Focus Pane Down", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
             Do("Zoom Pane", Command::ZoomPane as isize, "\r", COMMAND | SHIFT),
+            Separator,
+            Action("Bring All to Front", c"arrangeInFront:", "", 0),
         ],
     },
+    HELP,
 ];
+
+/// The Help menu, where AppKit puts its search of the menus.
+const HELP: Menu = Menu { title: "Help", items: &[Do("Moonship Help", Command::Help as isize, "", 0)] };
 
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
 /// Ghostty's and iTerm2's open a terminal from it.
 pub const DOCK: [macos::appkit::MenuItem; 1] = [Do("New Terminal", Command::NewTerminal as isize, "", 0)];
 
 /// The menus of a window that shows one Terminal, with no Sidebar.
-pub const ONE: [Menu; 4] = [MOONSHIP, EDIT, VIEW, Menu { title: "Window", items: &[Action("Minimize", c"performMiniaturize:", "m", COMMAND)] }];
+pub const ONE: [Menu; 5] = [
+    MOONSHIP,
+    EDIT,
+    VIEW,
+    Menu {
+        title: "Window",
+        items: &[
+            Action("Minimize", c"performMiniaturize:", "m", COMMAND),
+            Action("Zoom", c"performZoom:", "", 0),
+            Separator,
+            Action("Bring All to Front", c"arrangeInFront:", "", 0),
+        ],
+    },
+    HELP,
+];

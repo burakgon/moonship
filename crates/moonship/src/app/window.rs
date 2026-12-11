@@ -48,6 +48,9 @@ type Controls = Arc<Mutex<VecDeque<String>>>;
 /// The user's default that keeps the Sidebar put away, and the View
 /// menu's item's titles for what it does next.
 const SIDEBAR_HIDDEN: &str = "SidebarHidden";
+
+/// What the Help menu leads to: the README, which tells how to use it.
+const HELP: &str = "https://github.com/burakgon/moonship#readme";
 const HIDE_SIDEBAR: &str = "Hide Sidebar";
 const SHOW_SIDEBAR: &str = "Show Sidebar";
 
@@ -684,6 +687,7 @@ impl Viewer {
                         Command::PaneUp => self.focus_pane(view, Side::Up),
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
+                        Command::Help => self.open(HELP),
                         Command::Find => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.open_finding(view);
@@ -2290,6 +2294,15 @@ impl Viewer {
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
             ["window-title"] => reply_text(&view.window_title()),
+            ["full-screen-capable"] => reply_text(&view.full_screen_capable().to_string()),
+            // A command, by its number, as a menu item tells it.
+            ["command", number] => match number.parse() {
+                Ok(number) => {
+                    self.handle(view, Event::Command(number));
+                    reply(Ok(()));
+                }
+                Err(_) => reply(Err(format!("not a command's number: {number}"))),
+            },
             // What Finder, the Dock and Finder's service ask of the App.
             ["open-with", path @ ..] => reply(appkit::open_with_app(&[&path.join(" ")])),
             ["serve-folder", path @ ..] => reply(appkit::serve_through(&format!("com.bgnresearch.moonship.test.service.{}", std::process::id()), "public.file-url", &format!("file://{}", path.join(" ")))),
