@@ -48,10 +48,12 @@ pub enum Command {
     /// Open the switcher, to choose by typing a Terminal to show; or put
     /// it away.
     GoToTerminal,
+    /// Put the Sidebar away, or show it again.
+    ToggleSidebar,
 }
 
 impl Command {
-    const ALL: [Command; 25] = [
+    const ALL: [Command; 26] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -77,6 +79,7 @@ impl Command {
         Command::Quit,
         Command::ShowWaitingAgent,
         Command::GoToTerminal,
+        Command::ToggleSidebar,
     ];
 
     /// The command a menu item gives by its number.
@@ -122,20 +125,30 @@ const EDIT: Menu = Menu {
 /// plus is shifted on most keyboards; and the history shown, with
 /// Terminal.app's keys. The keys are Home, Page Up, Page Down and End: fn and the
 /// arrows on a laptop's keyboard.
-const VIEW: Menu = Menu {
-    title: "View",
-    items: &[
-        Do("Bigger", Command::Bigger as isize, "+", COMMAND),
-        Hidden(Command::Bigger as isize, "=", COMMAND),
-        Do("Smaller", Command::Smaller as isize, "-", COMMAND),
-        Do("Actual Size", Command::ActualSize as isize, "0", COMMAND),
-        Separator,
-        Do("Scroll to Top", Command::ScrollToTop as isize, "\u{f729}", COMMAND),
-        Do("Page Up", Command::PageUp as isize, "\u{f72c}", COMMAND),
-        Do("Page Down", Command::PageDown as isize, "\u{f72d}", COMMAND),
-        Do("Scroll to Bottom", Command::ScrollToBottom as isize, "\u{f72b}", COMMAND),
-    ],
-};
+macro_rules! view {
+    ($($first:expr,)*) => {
+        Menu {
+            title: "View",
+            items: &[
+                $($first,)*
+                Do("Bigger", Command::Bigger as isize, "+", COMMAND),
+                Hidden(Command::Bigger as isize, "=", COMMAND),
+                Do("Smaller", Command::Smaller as isize, "-", COMMAND),
+                Do("Actual Size", Command::ActualSize as isize, "0", COMMAND),
+                Separator,
+                Do("Scroll to Top", Command::ScrollToTop as isize, "\u{f729}", COMMAND),
+                Do("Page Up", Command::PageUp as isize, "\u{f72c}", COMMAND),
+                Do("Page Down", Command::PageDown as isize, "\u{f72d}", COMMAND),
+                Do("Scroll to Bottom", Command::ScrollToBottom as isize, "\u{f72b}", COMMAND),
+            ],
+        }
+    };
+}
+const VIEW: Menu = view!();
+
+/// The App's View menu, which puts the Sidebar away with Rex's key, its
+/// title saying what it does next, as Finder's and Mail's.
+const APP_VIEW: Menu = view!(Do("Hide Sidebar", Command::ToggleSidebar as isize, "/", COMMAND), Separator,);
 
 /// The App's menus: the Sidebar's Terminals are opened and gone through
 /// from them.
@@ -152,7 +165,7 @@ pub const APP: [Menu; 5] = [
         ],
     },
     EDIT,
-    VIEW,
+    APP_VIEW,
     Menu {
         title: "Window",
         items: &[

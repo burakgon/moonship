@@ -43,6 +43,12 @@ use crate::wire::{self, Reply, Request};
 /// Control lines not yet obeyed.
 type Controls = Arc<Mutex<VecDeque<String>>>;
 
+/// The user's default that keeps the Sidebar put away, and the View
+/// menu's item's titles for what it does next.
+const SIDEBAR_HIDDEN: &str = "SidebarHidden";
+const HIDE_SIDEBAR: &str = "Hide Sidebar";
+const SHOW_SIDEBAR: &str = "Show Sidebar";
+
 /// The window's size when it first opens, in points.
 const APP_SIZE: (f64, f64) = (1100.0, 700.0);
 
@@ -74,7 +80,13 @@ pub fn run_app(control: bool) -> Result<(), String> {
     let (argv, cwd, env) = cli::new_shell();
     let _ = cli::ask(&Request::Restore { argv, cwd, env });
     let told = sidebar::Shared::default();
-    let (window, app, waker, controls) = open(control, APP_SIZE, true, writer, Some(Bar::new(told.clone())), |_, _, _| Vec::new())?;
+    let mut bar = Bar::new(told.clone());
+    // Put away as it was left, as Rex keeps it; never in a test, which
+    // must leave the user's defaults alone.
+    if !control {
+        bar.hide(appkit::remembered(SIDEBAR_HIDDEN));
+    }
+    let (window, app, waker, controls) = open(control, APP_SIZE, true, writer, Some(bar), |_, _, _| Vec::new())?;
     let follower = waker.clone();
     std::thread::spawn(move || sidebar::follow(&told, &follower));
     if control {
@@ -125,6 +137,7 @@ fn open(
     panes: impl FnOnce(mpsc::Sender<Ask>, (usize, usize), f64) -> Vec<Pane>,
 ) -> Result<(Window, App, Waker, Controls), String> {
     let app = App::new(if control { Policy::Prohibited } else { Policy::Regular })?;
+    let hidden = bar.as_ref().is_some_and(Bar::hidden);
     if control {
         // Tests must not hang on the user's appearance: the App's stands in
         // for the system's, dark until told otherwise.
@@ -198,6 +211,9 @@ fn open(
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
     window.set_appearance(fixed)?;
     window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
+    if hidden {
+        window.view().retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)?;
+    }
     if control {
         // Tests must never touch the user's clipboard.
         window.view().use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}", std::process::id()))?;
@@ -620,6 +636,7 @@ impl Viewer {
                         },
                         Command::Quit => self.quit(view),
                         Command::NewTerminal => self.new_terminal(),
+                        Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::GoToTerminal => {
                             self.switching = match self.switching {
                                 Some(_) => None,
@@ -1465,6 +1482,22 @@ impl Viewer {
     /// it once it is open: in the folder the Terminal with keys works in, as
     /// Terminal.app, Ghostty and Rex open a tab, or else in the user's home
     /// folder, also when that folder is gone.
+    /// Puts the Sidebar away, or shows it again, as the next launch will;
+    /// the View menu's item says what it does next.
+    fn toggle_sidebar(&mut self, view: View) {
+        let Some(bar) = &mut self.bar else { return };
+        let hidden = !bar.hidden();
+        bar.hide(hidden);
+        if !self.control {
+            appkit::remember(SIDEBAR_HIDDEN, hidden);
+        }
+        if let Err(reason) = view.retitle(Command::ToggleSidebar as isize, if hidden { SHOW_SIDEBAR } else { HIDE_SIDEBAR }) {
+            eprintln!("moonship: {reason}");
+        }
+        self.place();
+        view.request_frame();
+    }
+
     fn new_terminal(&self) {
         let (argv, home, env) = cli::new_shell();
         let here = self.panes.get(self.focused).and_then(|pane| self.bar.as_ref()?.works_in(pane.id));
@@ -2167,9 +2200,11 @@ impl Viewer {
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
-            [what @ ("new-terminal" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
+            ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
+            [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {
                     "new-terminal" => Command::NewTerminal,
+                    "toggle-sidebar" => Command::ToggleSidebar,
                     "show-waiting-agent" => Command::ShowWaitingAgent,
                     "go-to-terminal" => Command::GoToTerminal,
                     "select-all" => Command::SelectAll,

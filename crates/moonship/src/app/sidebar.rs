@@ -223,6 +223,9 @@ mod size {
     /// each, with its margin, its icon and its baseline; the margins
     /// round a Terminal's cells.
     pub const MARGIN: f64 = 8.0;
+    /// With the Sidebar put away, the strip above the Main area: the
+    /// window's buttons sit on its middle line.
+    pub const STRIP: f64 = 2.0 * BUTTON_LINE;
     pub const GUTTER: f64 = 8.0;
     pub const CARD_RADIUS: f64 = 10.0;
     pub const HEADER: f64 = 34.0;
@@ -344,6 +347,9 @@ struct Line {
 /// shows.
 pub struct Bar {
     told: Shared,
+    /// The Sidebar is put away: the Main area takes the window, under a
+    /// strip the window's buttons sit in.
+    hidden: bool,
     sidebar: Sidebar,
     facts: HashMap<u32, Facts>,
     /// The focus the Core last told: a change to it is followed, so that
@@ -402,6 +408,7 @@ impl Bar {
     pub fn new(told: Shared) -> Bar {
         Bar {
             told,
+            hidden: false,
             sidebar: Sidebar::default(),
             facts: HashMap::new(),
             told_focus: None,
@@ -447,7 +454,7 @@ impl Bar {
     /// The update's pill, left of +, if it shows.
     fn update_pill(&self) -> Option<Rect> {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (_, _, _, width) = self.update.as_ref()?;
+        let (_, _, _, width) = self.update.as_ref().filter(|_| !self.hidden)?;
         let plus = self.button(Button::New);
         let (height, width) = (px(size::UPDATE), width + 2 * px(size::PILL_X + 3.0));
         Some(Rect { x: plus.x - px(6.0) - width, y: px(size::BUTTON_LINE) - height / 2, width, height })
@@ -575,10 +582,20 @@ impl Bar {
         Rect { x: end - side, y: px(size::BUTTON_LINE) - side / 2, width: side, height: side }
     }
 
+    /// Puts the Sidebar away, or shows it again, from the next layout on.
+    pub fn hide(&mut self, hidden: bool) {
+        self.hidden = hidden;
+    }
+
+    /// Whether the Sidebar is put away.
+    pub fn hidden(&self) -> bool {
+        self.hidden
+    }
+
     /// The button at a pixel of the window, of those shown: at the head,
     /// in a card's header, or in the row under the pointer.
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
-        let head = BUTTONS.into_iter().map(|button| (button, self.button(button)));
+        let head = BUTTONS.into_iter().filter(|_| !self.hidden).map(|button| (button, self.button(button)));
         let row = self.pointed_row().map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
         let update = self.update_pill().filter(|_| self.update.as_ref().is_some_and(|(_, _, active, _)| *active)).map(|pill| (Button::Update, pill));
         head.chain(update).chain(self.card_buttons_shown()).chain(row).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
@@ -695,8 +712,9 @@ impl Bar {
     /// Terminal alone there, which no drag takes out of a Split.
     pub fn moves_window(&self, x: f64, y: f64) -> bool {
         let px = |points: f64| points * self.scale;
-        let head = x < px(SIDE) && y < px(size::HEAD);
-        let margin = x >= px(SIDE) && y < px(size::MARGIN);
+        let main = self.main_area();
+        let head = x < f64::from(main.x) && y < px(size::HEAD);
+        let margin = x >= f64::from(main.x) && y < f64::from(main.y);
         let alone = matches!(self.shown.as_slice(), [shown] if shown.header.contains(x, y));
         head || margin || alone
     }
@@ -839,10 +857,11 @@ impl Bar {
     }
 
     /// The Main area: beside the Sidebar, a margin in from the window's
-    /// other edges.
+    /// other edges; with the Sidebar put away, a margin in from the left
+    /// too, under the strip the window's buttons sit in.
     pub fn main_area(&self) -> Rect {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (x, y) = (px(SIDE), px(size::MARGIN));
+        let (x, y) = if self.hidden { (px(size::MARGIN), px(size::STRIP)) } else { (px(SIDE), px(size::MARGIN)) };
         Rect { x, y, width: (self.size.0 as i32 - x - px(size::MARGIN)).max(1), height: (self.size.1 as i32 - y - px(size::MARGIN)).max(1) }
     }
 
@@ -974,6 +993,12 @@ impl Bar {
             self.words = [0; 5];
         }
         (self.size, self.scale) = (size, scale);
+        // Put away, the Sidebar lays out no row, which no click finds then.
+        if self.hidden {
+            (self.strip, self.entries, self.lines, self.slots, self.rule, self.room) = (None, Vec::new(), Vec::new(), Vec::new(), None, None);
+            self.lay_out_main();
+            return;
+        }
         let px = |points: f64| (points * scale).round() as i32;
         let (mut lines, mut slots, mut rule, mut room) = (Vec::new(), Vec::new(), None, None);
         let left = px(size::PAD);
@@ -1272,7 +1297,7 @@ impl Bar {
 
     /// Whether a pixel of the window is the Sidebar's.
     pub fn owns(&self, x: f64) -> bool {
-        x < SIDE * self.scale
+        !self.hidden && x < SIDE * self.scale
     }
 
     /// What a Terminal is called: the title its program set, else the
@@ -1314,7 +1339,7 @@ impl Bar {
         let chrome = &theme.chrome;
         let mut marks = Vec::new();
         let rect = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
-        for button in BUTTONS {
+        for button in BUTTONS.into_iter().filter(|_| !self.hidden) {
             self.button_mark(button, self.button(button), theme, &mut marks);
         }
         // An update's pill, in the working Status's color, as Status pills
@@ -1404,7 +1429,7 @@ impl Bar {
         // Terminal <id>.
         let mut text: String = self.entries.iter().map(|(id, rect)| format!("strip {id} {rect}\n")).collect();
         // `button <name> ...`: a button at the head.
-        for button in BUTTONS {
+        for button in BUTTONS.into_iter().filter(|_| !self.hidden) {
             text += &format!("button {} {}\n", button.name(), self.button(button));
         }
         // `update <stage> ...`: the update's pill, by where the update stands.

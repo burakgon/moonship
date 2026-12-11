@@ -4782,6 +4782,43 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     focus(&ms, &login);
 }
 
+#[test]
+fn command_slash_puts_the_sidebar_away_and_shows_it_again() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "exec cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("row", &id).is_some() && d.find("pane", &id).is_some());
+    let shown = described.find("pane", &id).unwrap();
+    assert!(described.find("button", "new").is_some());
+    assert_eq!(app.ask("menu-title toggle-sidebar"), "ok Hide Sidebar");
+    // Rex's key, on a U.S. keyboard: the Sidebar is put away, its rows and
+    // its buttons, and the Terminal takes the window; the window's buttons
+    // keep a strip above it.
+    key(&mut app, "down", 0x2C, COMMAND, ["/", "/", "?"]);
+    let described = app.describe_until(|d| d.find("row", &id).is_none());
+    let hidden = described.find("pane", &id).unwrap();
+    assert!(described.find("button", "new").is_none());
+    assert!(hidden[0] < shown[0] && hidden[2] > shown[2], "wider, from further left: {hidden:?} against {shown:?}");
+    assert!(hidden[1] > shown[1] && hidden[3] < shown[3], "under a strip: {hidden:?} against {shown:?}");
+    assert_eq!(app.ask("menu-title toggle-sidebar"), "ok Show Sidebar");
+    // Where the Sidebar was, a right click is the Terminal's.
+    let (x, y) = (hidden[0] + 20, hidden[1] + hidden[3] / 2);
+    assert_eq!(app.ask(&format!("mouse down 1 {x} {y}")), "ok");
+    assert_eq!(app.ask(&format!("mouse up 1 {x} {y}")), "ok");
+    assert_eq!(context_shown(&mut app)[0], "Paste");
+    // A new Terminal is shown with the Sidebar still put away.
+    assert_eq!(app.ask("new-terminal"), "ok");
+    wait_for_layout(&ms, |layout| !layout.contains(&format!("focus {id}\n")));
+    let described = app.describe_until(|d| d.0.iter().any(|(kind, shown, _)| kind == "pane" && *shown != id));
+    assert!(!described.0.iter().any(|(kind, ..)| kind == "row"), "{:?}", described.0);
+    // On a Turkish keyboard, where / is Shift and 7, it shows again.
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    key(&mut app, "down", 0x1A, COMMAND | SHIFT, ["/", "7", "/"]);
+    let described = app.describe_until(|d| d.find("row", &id).is_some());
+    assert!(described.find("button", "new").is_some());
+    assert_eq!(app.ask("menu-title toggle-sidebar"), "ok Hide Sidebar");
+}
+
 /// The titles of the menu a right click showed last, in order.
 fn context_shown(app: &mut AppWindow) -> Vec<String> {
     let described = app.ask("describe");

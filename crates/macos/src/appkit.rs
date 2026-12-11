@@ -235,6 +235,8 @@ methods! {
     fn miniaturize(sender: Id) = Instance c"NSWindow" c"miniaturize:";
     fn standard_user_defaults() -> Id = Class c"NSUserDefaults" c"standardUserDefaults";
     fn string_for_key(key: Id) -> Id = Instance c"NSUserDefaults" c"stringForKey:";
+    fn bool_for_key(key: Id) -> bool = Instance c"NSUserDefaults" c"boolForKey:";
+    fn set_bool_for_key(value: bool, key: Id) = Instance c"NSUserDefaults" c"setBool:forKey:";
     fn main_bundle() -> Id = Class c"NSBundle" c"mainBundle";
     fn bundle_identifier() -> Id = Instance c"NSBundle" c"bundleIdentifier";
     fn set_activation_policy(policy: isize) -> bool = Instance c"NSApplication" c"setActivationPolicy:";
@@ -354,11 +356,18 @@ methods! {
     fn set_submenu(menu: Id) = Instance c"NSMenuItem" c"setSubmenu:";
     fn set_key_equivalent_modifier_mask(mask: usize) = Instance c"NSMenuItem" c"setKeyEquivalentModifierMask:";
     fn set_tag(tag: isize) = Instance c"NSMenuItem" c"setTag:";
+    fn set_allows_automatic_key_equivalent_localization(allows: bool) = Instance c"NSMenuItem" c"setAllowsAutomaticKeyEquivalentLocalization:";
     fn set_hidden(hidden: bool) = Instance c"NSMenuItem" c"setHidden:";
     fn set_allows_key_equivalent_when_hidden(allows: bool) = Instance c"NSMenuItem" c"setAllowsKeyEquivalentWhenHidden:";
     fn tag() -> isize = Instance c"NSMenuItem" c"tag";
     fn set_target(target: Id) = Instance c"NSMenuItem" c"setTarget:";
     fn main_menu() -> Id = Instance c"NSApplication" c"mainMenu";
+    fn number_of_items() -> isize = Instance c"NSMenu" c"numberOfItems";
+    fn item_at_index(index: isize) -> Id = Instance c"NSMenu" c"itemAtIndex:";
+    fn item_with_tag(tag: isize) -> Id = Instance c"NSMenu" c"itemWithTag:";
+    fn submenu() -> Id = Instance c"NSMenuItem" c"submenu";
+    fn item_title() -> Id = Instance c"NSMenuItem" c"title";
+    fn set_item_title(title: Id) = Instance c"NSMenuItem" c"setTitle:";
     fn perform_key_equivalent(event: Id) -> bool = Instance c"NSMenu" c"performKeyEquivalent:";
     fn view_key_equivalent(event: Id) -> bool = Instance c"NSView" c"performKeyEquivalent:";
     fn set_main_menu(menu: Id) = Instance c"NSApplication" c"setMainMenu:";
@@ -936,6 +945,13 @@ impl View {
                         if mask != modifiers::COMMAND {
                             set_key_equivalent_modifier_mask(added, mask);
                         }
+                        // AppKit moves ⌘/ on a layout that types / with Shift,
+                        // as a Turkish one does, to a key that neither ⌘/
+                        // nor ⌘⇧7 reaches; left where it is, it is matched by
+                        // what the key types, ⌘⇧7 there, as Xcode's ⌘/ is.
+                        if key == "/" {
+                            set_allows_automatic_key_equivalent_localization(added, false);
+                        }
                         if let MenuItem::Command(_, command, _, _) | MenuItem::Hidden(command, _, _) = *item {
                             set_tag(added, command);
                             set_target(added, self.0);
@@ -953,6 +969,22 @@ impl View {
                 Ok(())
             }
         })
+    }
+
+    /// Calls the menu bar's item for command `command` `title`, in
+    /// whichever menu it is.
+    pub fn retitle(self, command: isize, title: &str) -> Result<(), String> {
+        let title = cf::string(title)?;
+        let item = menu_item(command).ok_or("no such menu item")?;
+        // SAFETY: an item of the live menu bar; the title is retained by it.
+        unsafe { set_item_title(item, title.as_id()) };
+        Ok(())
+    }
+
+    /// What the menu bar's item for command `command` is called: for tests.
+    pub fn menu_title(self, command: isize) -> Option<String> {
+        // SAFETY: an item of the live menu bar, and its title, read at once.
+        menu_item(command).map(|item| unsafe { string_of(item_title(item)) })
     }
 
     /// Shows a menu of `items` where the mouse is, as for a right click,
@@ -1321,6 +1353,41 @@ fn deliver(view: Id, event: Event) {
     {
         eprintln!("moonship: cannot show a menu: {reason}");
     }
+}
+
+/// The menu bar's item for command `command`, in whichever of its menus
+/// it is: the first, which a hidden one for the same command follows.
+fn menu_item(command: isize) -> Option<Id> {
+    let app = objc::class(c"NSApplication")?;
+    // SAFETY: the application's menu bar and its menus, live while it
+    // runs; each index is below the count.
+    unsafe {
+        let bar = main_menu(shared_application(app));
+        if bar.is_null() {
+            return None;
+        }
+        (0..number_of_items(bar)).find_map(|i| {
+            let menu = submenu(item_at_index(bar, i));
+            let item = if menu.is_null() { std::ptr::null_mut() } else { item_with_tag(menu, command) };
+            (!item.is_null()).then_some(item)
+        })
+    }
+}
+
+/// Whether the flag `key` of the user's defaults for the App is on: off
+/// if it was never set.
+pub fn remembered(key: &str) -> bool {
+    let (Some(defaults), Ok(key)) = (objc::class(c"NSUserDefaults"), cf::string(key)) else { return false };
+    // SAFETY: the user's defaults, and a key this side owns.
+    unsafe { bool_for_key(standard_user_defaults(defaults), key.as_id()) }
+}
+
+/// Sets the flag `key` of the user's defaults for the App: never for a
+/// test, which must leave them alone.
+pub fn remember(key: &str, on: bool) {
+    let (Some(defaults), Ok(key)) = (objc::class(c"NSUserDefaults"), cf::string(key)) else { return };
+    // SAFETY: as above; the defaults copy the key.
+    unsafe { set_bool_for_key(standard_user_defaults(defaults), on, key.as_id()) }
 }
 
 /// Shows a menu of `items` where the mouse is, for the event being

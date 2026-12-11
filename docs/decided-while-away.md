@@ -823,6 +823,19 @@ say the word and it changes.
   selects from where a click alone left the point. A double click with
   Shift still selects a word; with the whole Terminal selected, a click
   with Shift starts anew. Proven against 4 deliberately broken builds.
+- **⌘/ puts the Sidebar away, and shows it again** (since 2026-12-11; Rex's
+  key for Toggle Sidebar; the View menu's "Hide Sidebar", which says "Show
+  Sidebar" while it is away, as Finder's and Mail's do). Put away, its rows,
+  its Attention strip and its buttons go, and the Main area takes the
+  window, a margin in from each edge, under a strip 32 points high whose
+  middle line the window's buttons sit on; the window keeps its size, as
+  an Apple app's does. ⌘J, ⌘P and the Dock's badge still tell of the Agents
+  that wait; an update is still installed when Moonship quits. It stays
+  put away the next time the App opens, as Rex's does. AppKit moves ⌘/ to
+  another key on a layout that types / with Shift, where neither ⌘/ nor
+  the key that types / then reached it; it is left where it is, so on a
+  Turkish keyboard it is ⌘⇧7, as Xcode's ⌘/ is. Proven on a U.S. and a
+  Turkish keyboard against 7 deliberately broken builds.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the
