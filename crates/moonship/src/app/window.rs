@@ -78,6 +78,9 @@ pub fn run_app(control: bool) -> Result<(), String> {
     if control {
         std::thread::spawn(move || read_controls(&controls, &waker));
     } else {
+        // Where it was left, as Ghostty's and Rex's open; never in a test,
+        // which must leave the user's defaults alone.
+        window.remember_frame("Moonship")?;
         window.show();
     }
     app.run();
