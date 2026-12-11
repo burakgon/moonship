@@ -1407,9 +1407,18 @@ impl Bar {
         !self.hidden && x < SIDE * self.scale
     }
 
-    /// What a Terminal is called: the title its program set, else the
-    /// program's name.
+    /// What a Terminal is called: the name the user gave it, else the title
+    /// its program set, else the program's name.
     pub fn name(&self, id: u32) -> Cow<'_, str> {
+        match self.facts.get(&id) {
+            Some(facts) if !facts.name.is_empty() => Cow::Borrowed(&facts.name),
+            _ => self.untitled(id),
+        }
+    }
+
+    /// What a Terminal is called once its name is taken back: the title its
+    /// program set, else the program's name.
+    pub fn untitled(&self, id: u32) -> Cow<'_, str> {
         match self.facts.get(&id) {
             Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
             Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),

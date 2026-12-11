@@ -73,10 +73,12 @@ pub enum Command {
     SecureKeyboardEntry,
     /// Look in the find bar for what is selected, from where it is.
     UseSelectionForFind,
+    /// Name the Terminal keys go to, in place of its title.
+    RenameTerminal,
 }
 
 impl Command {
-    const ALL: [Command; 43] = [
+    const ALL: [Command; 44] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -120,6 +122,7 @@ impl Command {
         Command::Help,
         Command::SecureKeyboardEntry,
         Command::UseSelectionForFind,
+        Command::RenameTerminal,
     ];
 
     /// The command a menu item gives by its number.
@@ -207,6 +210,8 @@ pub const APP: [Menu; 6] = [
             Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND),
             Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
+            Separator,
+            Do("Rename Terminal…", Command::RenameTerminal as isize, "", 0),
             Separator,
             Do("Close Terminal", Command::CloseTerminal as isize, "w", COMMAND),
         ],

@@ -65,6 +65,7 @@ fn main() -> ExitCode {
         ["close", id] => close(id, false),
         ["close", id, "--helpers"] => close(id, true),
         ["focus", id] => focus(id),
+        ["rename", id, name] => rename(id, name),
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
         ["settings"] => match settings::run() {
@@ -148,9 +149,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship sidebar                  what the Sidebar shows, then each change as
                                          it comes, each followed by an empty line:
                                          the layout, or one Terminal: terminal <id>,
-                                         title, program, exit code, status, what it
-                                         waits for, app, message, how many times it
-                                         needed you
+                                         its name or else its title, program, exit
+                                         code, status, what it waits for, app,
+                                         message, how many times it needed you
        moonship join <id> <target> left|right|up|down
                                          make the Terminal a Pane beside another
        moonship divide <id> left|right|up|down <percent>
@@ -159,6 +160,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship tab <id> [<position>]    make the Terminal a Tab, at a position of the
                                          Sidebar counted from 1 or after its Split
        moonship move <id> <position>     move the Terminal's Tab or Split
+       moonship rename <id> <name>       name the Terminal in the Sidebar, in place
+                                         of its title; an empty name gives the
+                                         title back
        moonship pin <id>, unpin <id>     keep the Terminal at the top, or not
        moonship focus <id>               show the Terminal and look at it: it leaves
                                          the Attention strip
@@ -319,7 +323,9 @@ fn sidebar() -> Result<(), String> {
 fn facts_line(facts: &wire::Facts) -> String {
     let dash = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
     let exit = facts.exited.map_or("-".to_owned(), |status| exit_code(status).to_string());
-    let wire::Facts { id, title, program, status, kind, app, message, marks, inferred, .. } = facts;
+    let wire::Facts { id, title, program, status, kind, app, message, marks, inferred, name, .. } = facts;
+    // The name the user gave it, as the Sidebar shows, else the title.
+    let title = if name.is_empty() { title } else { name };
     let words = [title, program].map(|s| dash(s));
     let [title, program] = &words;
     let inferred = if *inferred { "\tinferred" } else { "" };
@@ -376,6 +382,17 @@ fn close(id: &str, helpers: bool) -> Result<(), String> {
 
 fn focus(id: &str) -> Result<(), String> {
     change(&Request::Focus { id: terminal_id(id)? })
+}
+
+/// Names a Terminal, or gives it back its title.
+fn rename(id: &str, name: &str) -> Result<(), String> {
+    match cli::ask(&Request::Rename { id: terminal_id(id)?, name: name.to_owned() }) {
+        Ok(Reply::Done) => Ok(()),
+        Ok(Reply::Failed { reason }) if reason == "malformed request" => {
+            Err("the Core is an older version, which cannot rename a Terminal: run moonship handoff first".into())
+        }
+        other => Err(failure(other)),
+    }
 }
 
 fn pin(id: &str, pinned: bool) -> Result<(), String> {

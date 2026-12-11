@@ -1429,6 +1429,39 @@ say the word and it changes.
   which brings the Keeper up to date: that Keeper would ignore the order
   and keep the program running.
 
+## Names
+
+- **A Terminal can be named, in place of its title**, as Rex's Rename
+  Pane (`rex block rename`), Herdr's rename overlay and Ghostty's Change
+  Title… do: Rename Terminal… in the File menu, with no key, as Rex gives
+  it none, and Rename… on a row's menu. A card over the Main area, as
+  ⌘P's, asks for it, holding what the Sidebar calls the Terminal now, all
+  of it selected: typing replaces it, an arrow keeps it and types after
+  it. Return keeps what is typed; Escape, or a click off the card, keeps
+  the name as it was; Return with nothing changed changes nothing, so
+  that the title stays the program's to change. An empty name gives the
+  title back. `moonship rename <id> <name>` is its twin for scripts and
+  tests. Not edited in place in the row: no peer does, and a double
+  click on a row already shows its Terminal.
+- **A name is one line of at most 256 characters**, without the blanks
+  at its ends; the Core refuses one with control characters, which a row
+  could not show. It shows wherever Moonship calls the Terminal: its
+  row, its Pane's header, the window's title, ⌘P (which finds it by its
+  name), the card ⌘W shows, notifications and `moonship sidebar`.
+- **A name is the Core's, kept with the layout**, through a crash, a
+  Handoff and a reboot, where it comes back with its Terminal under that
+  one's new number; a Terminal closed takes its name with it. Rex's
+  labels outlive a restart the same way. This is not the titles after a
+  reboot left to decide below: a name is the user's word for the
+  Terminal, not what a program that no longer runs said of itself.
+- **A Core of before refuses Rename as malformed**: `moonship rename`
+  says to run `moonship handoff` first, and the App's card goes away
+  with nothing changed, the name the user typed lost. Its layout is read
+  by this version as before, and its `moonship sidebar` reads this
+  Core's Terminals, the names left unread. Proven by tests of the Core,
+  of the App's card and under a Core of before, against 18 deliberately
+  broken builds.
+
 ## Restore
 
 - **Nothing comes back by itself.** Restore happens when the App opens, or
@@ -2258,6 +2291,7 @@ To decide:
 - Titles after a reboot (the roadmap's "Restore, the rest"): not built, as
   a Terminal brought back runs a shell anew, and the title a program set
   before would name what no longer runs; an agent resumed sets its own.
+  A name you give a Terminal does come back (see Names).
 
 - Whether an Agent that only rings a bell or sends a notification should
   be heard as waiting for you (now), or as done; and whether two seconds

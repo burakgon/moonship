@@ -27,6 +27,7 @@ use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
 use super::find_bar::FindBar;
 use super::switcher::{Card, Switcher};
+use super::rename_card::{self, Renaming};
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
 use super::settings_screen::{Control, SettingsScreen};
@@ -357,6 +358,7 @@ fn open(
         told: false,
         closing: None,
         switching: None,
+        renaming: None,
         context: None,
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
@@ -618,6 +620,7 @@ const ROW_PIN: isize = 1;
 const ROW_RIGHT: isize = 2;
 const ROW_BELOW: isize = 3;
 const ROW_CLOSE: isize = 4;
+const ROW_RENAME: isize = 5;
 
 fn row_tag(id: u32, action: isize) -> isize {
     ROW_TAG + ((id as isize) << 4) + action
@@ -726,6 +729,8 @@ struct Viewer {
     /// The switcher, while it shows: ⌘P's card, to choose a Terminal by
     /// typing.
     switching: Option<Switcher>,
+    /// The Terminal being named, while the card that names it shows.
+    renaming: Option<Renaming>,
     /// The menu a right click showed last, in control mode, which shows
     /// none: for the tests to read and choose from.
     context: Option<Vec<MenuItem>>,
@@ -840,6 +845,7 @@ impl Viewer {
                     // Every other command puts the cards away.
                     self.put_away_closing(view);
                     self.put_away_hook(view);
+                    self.renaming = None;
                     if self.screen.is_some() {
                         self.toggle_settings(view);
                     }
@@ -855,6 +861,11 @@ impl Viewer {
                         },
                         Command::Quit => self.quit(view),
                         Command::NewTerminal => self.new_terminal(),
+                        Command::RenameTerminal => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                                self.start_rename(view, id);
+                            }
+                        }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::GoToTerminal => {
                             self.switching = match self.switching {
@@ -986,6 +997,11 @@ impl Viewer {
                     self.switch_key(view, &key);
                     return;
                 }
+                // So does the card that names a Terminal.
+                if self.renaming.is_some() {
+                    self.rename_key(view, &key);
+                    return;
+                }
                 // The find bar takes every other key: none goes to the
                 // program.
                 if self.panes.get(self.focused).is_some_and(|pane| pane.finding().is_some()) {
@@ -1012,6 +1028,11 @@ impl Viewer {
                 switcher.set_text(text);
                 view.request_frame();
             }
+            // Nor past the card that names a Terminal: it takes the first line.
+            Event::Text(text) | Event::Paste(text) if let Some(renaming) = &mut self.renaming => {
+                renaming.type_in(&text);
+                view.request_frame();
+            }
             // Nor past the find bar: it takes the first line.
             Event::Text(text) | Event::Paste(text) if let Some(pane) = self.panes.get_mut(self.focused) && let Some(finding) = pane.finding() => {
                 let line = text.lines().next().unwrap_or_default();
@@ -1025,6 +1046,14 @@ impl Viewer {
             }
             Event::Close => self.quit(view),
             Event::Mouse(mouse) if self.switching.is_some() => self.switch_mouse(view, &mouse),
+            // A click away from the card that names a Terminal puts it away,
+            // the name as it was, as a click away from the switcher does.
+            Event::Mouse(mouse) if let Some(card) = self.rename_card() => {
+                if mouse.kind == MouseKind::Down && !card.inside(mouse.x, mouse.y) {
+                    self.renaming = None;
+                    view.request_frame();
+                }
+            }
             // A right click, or a click with Control, shows a menu where no
             // program takes the mouse.
             Event::Mouse(mouse)
@@ -2071,11 +2100,15 @@ impl Viewer {
             (Some((card, matches)), Some(switcher)) => card.describe(&switcher.text, switcher.chosen(&matches)),
             _ => String::new(),
         };
+        let renaming = match (self.rename_card(), &self.renaming) {
+            (Some(card), Some(renaming)) => card.describe(renaming),
+            _ => String::new(),
+        };
         let context: String = self.context.iter().flatten().enumerate().filter_map(|(i, item)| match item {
             MenuItem::Action(title, ..) | MenuItem::Command(title, ..) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
-        rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &context
+        rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
     }
 
     /// The switcher's card, laid out, and the Terminals it lists: while it
@@ -2126,6 +2159,7 @@ impl Viewer {
                 let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
                 Some(vec![
                     Do(if pinned { "Unpin" } else { "Pin" }, row_tag(id, ROW_PIN), "", 0),
+                    Do("Rename…", row_tag(id, ROW_RENAME), "", 0),
                     Separator,
                     Do("New Pane to the Right", row_tag(id, ROW_RIGHT), "", 0),
                     Do("New Pane Below", row_tag(id, ROW_BELOW), "", 0),
@@ -2147,7 +2181,59 @@ impl Viewer {
             ROW_RIGHT => self.open_beside(id, 1),
             ROW_BELOW => self.open_beside(id, 3),
             ROW_CLOSE => self.ask_to_close(id),
+            ROW_RENAME => self.start_rename(view, id),
             _ => {}
+        }
+        view.request_frame();
+    }
+
+    /// Opens the card that names Terminal `id`, with the name the Sidebar
+    /// shows all selected; the switcher goes away.
+    fn start_rename(&mut self, view: View, id: u32) {
+        let Some(bar) = &self.bar else { return };
+        if !bar.ids().contains(&id) {
+            return;
+        }
+        self.switching = None;
+        self.renaming = Some(Renaming::new(id, bar.name(id).into_owned()));
+        view.request_frame();
+    }
+
+    /// The card that names a Terminal, laid out over the Main area, while
+    /// it shows and its Terminal is still there.
+    fn rename_card(&self) -> Option<rename_card::Card> {
+        let (renaming, bar) = (self.renaming.as_ref()?, self.bar.as_ref()?);
+        bar.ids().contains(&renaming.id).then(|| rename_card::Card::new(bar.main_area(), self.glyphs.scale))
+    }
+
+    /// A key pressed while the card that names a Terminal shows: return
+    /// names it as the field says, unless nothing was changed; escape puts
+    /// the card away; delete and the arrows edit as in the find bar; what
+    /// keys type goes in the field.
+    fn rename_key(&mut self, view: View, key: &appkit::Key) {
+        const LEFT: u16 = 0x7b;
+        const RIGHT: u16 = 0x7c;
+        if key.kind != Some(KeyKind::Down) {
+            return;
+        }
+        let Some(renaming) = &mut self.renaming else { return };
+        let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
+        if key.composing {
+            renaming.type_in(&typed);
+            view.request_frame();
+            return;
+        }
+        match key.code {
+            ESCAPE => self.renaming = None,
+            RETURN | ENTER => {
+                if let Some(Renaming { id, text, selected: false }) = self.renaming.take() {
+                    let _ = self.requests.send((Request::Rename { id, name: text }, None));
+                }
+            }
+            DELETE => renaming.delete(key.modifiers & modifiers::OPTION != 0, key.modifiers & modifiers::COMMAND != 0),
+            LEFT | RIGHT => renaming.deselect(),
+            _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => renaming.type_in(&typed),
+            _ => return,
         }
         view.request_frame();
     }
@@ -2336,6 +2422,15 @@ impl Viewer {
             let caret = card.caret(width);
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
             card.marks(bar, &self.theme, std::borrow::Cow::Owned(text), width, switcher.chosen(&matches), &mut over);
+        }
+        if let (Some(card), Some(renaming), Some(bar)) = (self.rename_card(), &self.renaming, &self.bar) {
+            let text = renaming.text.clone() + &self.marked.0;
+            let (_, room) = card.text_room();
+            let width = self.glyphs.label(&text, Style::Heading, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
+            let caret = card.caret(width);
+            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
+            let title = bar.untitled(renaming.id);
+            card.marks(&self.theme, std::borrow::Cow::Owned(text), width, renaming.selected && self.marked.0.is_empty(), title, &mut over);
         }
         if let Some(screen) = &self.screen {
             screen.marks(&self.theme, &mut over);

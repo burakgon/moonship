@@ -99,6 +99,9 @@ pub enum Request {
     /// The text of Terminal `id`'s history and screen, as Select All copies
     /// it (`vt::Screen::all_text`): answered `Text`.
     Text { id: u32 },
+    /// Name Terminal `id` in the Sidebar, in place of its title; an empty
+    /// name gives the title back: answered `Done`.
+    Rename { id: u32, name: String },
 }
 
 #[derive(Debug, PartialEq)]
@@ -170,6 +173,9 @@ pub struct Facts {
     /// The folder the Terminal's program was last seen working in, a path
     /// from the root; empty if not known.
     pub folder: String,
+    /// The name the user gave the Terminal, shown in place of its title;
+    /// empty if none.
+    pub name: String,
 }
 
 impl Facts {
@@ -179,6 +185,7 @@ impl Facts {
         w.str(&self.status).str(&self.kind).str(&self.app).str(&self.message).u64(self.marks);
         w.u32(u32::from(self.inferred));
         w.str(&self.folder);
+        w.str(&self.name);
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -195,9 +202,11 @@ impl Facts {
             app: r.str()?,
             message: r.str()?,
             marks: r.u64()?,
-            // An older Core guessed nothing, and told no folder.
+            // An older Core guessed nothing, told no folder, and names
+            // nothing.
             inferred: r.u32().is_some_and(|inferred| inferred != 0),
             folder: r.str().unwrap_or_default(),
+            name: r.str().unwrap_or_default(),
         })
     }
 }
@@ -272,6 +281,7 @@ impl Request {
             Request::Clear { id } => w.tag(26).u32(*id),
             Request::Beside { id, side, argv, cwd, env } => w.tag(27).u32(*id).u32(*side).strs(argv).str(cwd).strs(env),
             Request::Text { id } => w.tag(28).u32(*id),
+            Request::Rename { id, name } => w.tag(29).u32(*id).str(name),
         };
         w.finish()
     }
@@ -325,6 +335,7 @@ impl Request {
             26 => Request::Clear { id: r.u32()? },
             27 => Request::Beside { id: r.u32()?, side: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             28 => Request::Text { id: r.u32()? },
+            29 => Request::Rename { id: r.u32()?, name: r.str()? },
             _ => return None,
         };
         r.end(request)
@@ -712,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn facts_tell_the_folder_a_terminal_works_in_and_an_older_cores_tell_none() {
+    fn facts_tell_the_folder_and_name_of_a_terminal_and_an_older_cores_tell_neither() {
         let facts = Facts {
             id: 3,
             title: "notes".into(),
@@ -725,14 +736,18 @@ mod tests {
             marks: 2,
             inferred: false,
             folder: "/Users/someone/moonship".into(),
+            name: "api server".into(),
         };
         let encoded = Reply::Facts(facts.clone()).encode();
         assert_eq!(Reply::decode(&encoded[4..]), Some(Reply::Facts(facts.clone())));
-        // An older Core's Facts end where `inferred` does: read the same,
-        // in no folder.
+        // An older Core's Facts end where `folder` does: read the same,
+        // with no name; one older still ends where `inferred` does, and
+        // tells no folder either.
         let mut older = encoded[4..].to_vec();
+        older.truncate(older.len() - 4 - facts.name.len());
+        assert_eq!(Reply::decode(&older), Some(Reply::Facts(Facts { name: String::new(), ..facts.clone() })));
         older.truncate(older.len() - 4 - facts.folder.len());
-        assert_eq!(Reply::decode(&older), Some(Reply::Facts(Facts { folder: String::new(), ..facts })));
+        assert_eq!(Reply::decode(&older), Some(Reply::Facts(Facts { folder: String::new(), name: String::new(), ..facts })));
     }
 
     #[test]

@@ -3700,6 +3700,10 @@ const BEFORE_TEXT: &str = "fda297c";
 /// that asks for a count, and its App asks for none.
 const BEFORE_FIND_COUNT: &str = "ed74f12";
 
+/// The version before names: its Core refuses Rename as malformed, keeps
+/// layouts of version 7, and tells Facts without a name.
+const BEFORE_NAMES: &str = "50fd16a";
+
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
 fn previous_version() -> PathBuf {
@@ -3735,6 +3739,49 @@ fn version_at(commit: &str) -> PathBuf {
     assert!(built.success(), "the previous version did not build");
     std::fs::copy(target.join("release/moonship"), &binary).unwrap();
     binary
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn names_stay_compatible_both_ways_with_before_names_previous_version() {
+    let ms = Moonship::new();
+    let old = version_at(BEFORE_NAMES);
+    ms.install(&std::fs::read(&old).unwrap());
+    let a = ms.open(&["sh", "-c", r"printf '\033]0;first\007'; exec cat"]);
+    let b = ms.open(&["sleep", "60"]);
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["pin", &a]);
+    // This version's command, an older Core: told what to do about it, and
+    // nothing changes.
+    let out = ms.build_command(&["rename", &a, "api"]).output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "moonship: the Core is an older version, which cannot rename a Terminal: run moonship handoff first\n");
+    assert!(facts_line(&ms, &a).starts_with(&format!("terminal {a}\tfirst\t")));
+    // Handed off, this version reads the layout the older Core kept, and
+    // names.
+    let layout = ms.ok(&["layout"]);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["layout"]), layout);
+    ms.ok(&["rename", &a, "api"]);
+    assert!(facts_line(&ms, &a).starts_with(&format!("terminal {a}\tapi\t")));
+    // The older command reads this Core's Facts, the name left unread.
+    let mut child = ms.command_from(&old, &["sidebar"]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let prefix = format!("terminal {a}\t");
+    let line = loop {
+        let mut line = String::new();
+        assert!(reader.read_line(&mut line).unwrap() > 0, "the older command stopped");
+        if line.starts_with(&prefix) {
+            break line;
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(line, format!("terminal {a}\tfirst\tsh\t-\t-\t-\t-\t\t0\n"));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), layout);
+    assert!(facts_line(&ms, &a).starts_with(&format!("terminal {a}\tapi\t")));
 }
 
 #[test]
@@ -4025,6 +4072,195 @@ fn the_sidebar_is_followed_as_it_changes() {
     ms.ok(&["close", &c]);
     assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\nfocus {b}\n"));
     sidebar.silent();
+}
+
+/// A right click at a pixel of the App's window, with keys `held`.
+fn right_click(app: &mut AppWindow, (x, y): (usize, usize), held: &str) {
+    assert_eq!(app.ask(format!("mouse down 1 {x} {y} 1 {held}").trim_end()), "ok");
+    assert_eq!(app.ask(format!("mouse up 1 {x} {y} 1 {held}").trim_end()), "ok");
+}
+
+/// The number the App's menu `menu` gives its item `title`, which the
+/// control channel's `command` gives too.
+fn menu_command(app: &mut AppWindow, menu: &str, title: &str) -> String {
+    let menus = app.ask("menus");
+    let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
+    let header = format!("menu {menu}");
+    let items: Vec<&str> = menus.lines().skip_while(|line| *line != header).skip(1).take_while(|line| !line.starts_with("menu ")).collect();
+    let item = items.iter().find(|line| line.starts_with(&format!("item {title}\t"))).unwrap_or_else(|| panic!("no {title} in the {menu} menu: {items:#?}"));
+    item.split('\t').nth(4).unwrap().to_owned()
+}
+
+/// What `moonship sidebar` tells of Terminal `id` first: its line.
+fn facts_line(ms: &Moonship, id: &str) -> String {
+    let sidebar = ms.follow();
+    let prefix = format!("terminal {id}\t");
+    loop {
+        if let Some(line) = sidebar.next().lines().find(|line| line.starts_with(&prefix)) {
+            return line.to_owned();
+        }
+    }
+}
+
+#[test]
+fn a_name_the_user_gives_a_terminal_shows_in_place_of_its_title_through_crashes_handoffs_and_a_reboot() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]0;first\007'; echo ready; read x; printf '\033]0;second\007'; echo again; read x";
+    let a = ms.open(&["sh", "-c", script]);
+    let b = ms.open(&["sleep", "60"]);
+    ms.ok(&["pin", &b]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"ready"));
+    let sidebar = ms.follow();
+    sidebar.next();
+    assert_eq!(sidebar.next(), format!("terminal {a}\tfirst\tsh\t-\t-\t-\t-\t\t0\n"));
+    sidebar.next();
+    // Named, without the blanks at its ends: the name shows where the title
+    // did, and a title its program sets later gives way to it too.
+    ms.ok(&["rename", &a, "  api server  "]);
+    assert_eq!(sidebar.next(), format!("terminal {a}\tapi server\tsh\t-\t-\t-\t-\t\t0\n"));
+    ms.ok(&["write", &a, "\r"]);
+    ms.wait_for_screen(&a, |rows| rows.contains(&"again"));
+    assert_eq!(sidebar.next(), format!("terminal {a}\tapi server\tsh\t-\t-\t-\t-\t\t0\n"));
+    sidebar.silent();
+    // What is no name is refused, and changes nothing.
+    for (name, problem) in [
+        ("one\ntwo", "a name is one line of text, with no control characters"),
+        (&*"x".repeat(257), "a name has at most 256 characters"),
+    ] {
+        let out = ms.run(&["rename", &a, name]);
+        assert!(!out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stderr), format!("moonship: {problem}\n"));
+    }
+    assert_eq!(String::from_utf8_lossy(&ms.run(&["rename", "999", "x"]).stderr), "moonship: no terminal 999\n");
+    ms.ok(&["rename", &b, &"é".repeat(256)]);
+    sidebar.next();
+    sidebar.silent();
+    // The Core keeps it through a crash and a Handoff.
+    let named = format!("terminal {a}\tapi server\tsh\t-\t-\t-\t-\t\t0");
+    ms.crash_core();
+    assert_eq!(facts_line(&ms, &a), named);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(facts_line(&ms, &a), named);
+    // A name taken back gives back the title its program set last, and
+    // leaves nothing a crash could trip on.
+    ms.ok(&["rename", &a, ""]);
+    let titled = format!("terminal {a}\tsecond\tsh\t-\t-\t-\t-\t\t0");
+    assert_eq!(facts_line(&ms, &a), titled);
+    let layout = ms.ok(&["layout"]);
+    assert!(layout.contains(&format!("pinned {b}\n")));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), layout);
+    assert_eq!(facts_line(&ms, &a), titled);
+    ms.ok(&["rename", &a, "api server"]);
+    // A reboot brings it back with the Terminal it names, which comes back
+    // as a shell under a new number; a Terminal closed takes its name away.
+    let c = ms.open(&["sleep", "60"]);
+    ms.ok(&["rename", &c, "gone"]);
+    ms.ok(&["close", &c]);
+    let kept = std::fs::read(ms.dir.join("state/restore")).unwrap();
+    assert!(kept.windows(b"api server".len()).any(|w| w == b"api server"));
+    assert!(!kept.windows(b"gone".len()).any(|w| w == b"gone"), "a closed Terminal's name is kept");
+    ms.reboot();
+    // A Terminal opened first: those brought back take other numbers than
+    // they had.
+    ms.open(&["sleep", "60"]);
+    let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
+    // The pinned first, as the Sidebar shows them.
+    let [new_b, new_a] = <[String; 2]>::try_from(ids).unwrap();
+    assert_ne!((&new_a, &new_b), (&a, &b));
+    assert!(facts_line(&ms, &new_a).starts_with(&format!("terminal {new_a}\tapi server\t")));
+    assert!(facts_line(&ms, &new_b).starts_with(&format!("terminal {new_b}\t{}\t", "é".repeat(256))));
+}
+
+#[test]
+fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_return_keeps_it() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sh", "-c", r#"printf '\033]0;first\007'; while read line; do printf '\033]0;%s\007' "$line"; done"#]);
+    let b = ms.open(&["sleep", "60"]);
+    ms.ok(&["focus", &a]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("row", &b).is_some() && d.find("pane", &a).is_some());
+    let card = |app: &mut AppWindow| -> Option<String> {
+        let described = app.ask("describe");
+        let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
+        text.lines().find_map(|line| line.strip_prefix("rename card ").map(|rest| rest.splitn(5, ' ').nth(4).unwrap().to_owned()))
+    };
+    let until = |app: &mut AppWindow, wanted: Option<&str>| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while card(app).as_deref() != wanted {
+            assert!(Instant::now() < deadline, "the card shows {:?}, not {wanted:?}", card(app));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let named = |ms: &Moonship, id: &str, name: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !facts_line(ms, id).starts_with(&format!("terminal {id}\t{name}\t")) {
+            assert!(Instant::now() < deadline, "{id} is {}", facts_line(ms, id));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // What the window is called once the App has heard what the Core
+    // calls the Terminal keys go to.
+    let called = |app: &mut AppWindow, title: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.ask("window-title") != format!("ok {title}") {
+            assert!(Instant::now() < deadline, "the window is called {}, not {title}", app.ask("window-title"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let rename = menu_command(&mut app, "File", "Rename Terminal…");
+    // From the File menu: what the Terminal keys go to is called, all of it
+    // selected. Return with nothing changed changes nothing: the title
+    // stays its program's to change, not a name of the user's.
+    assert_eq!(app.ask(&format!("command {rename}")), "ok");
+    until(&mut app, Some(&format!("terminal {a} text first selected")));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    until(&mut app, None);
+    ms.ok(&["write", &a, "second\r"]);
+    named(&ms, &a, "second");
+    called(&mut app, "second");
+    // What is typed replaces it, and goes to no program.
+    assert_eq!(app.ask(&format!("command {rename}")), "ok");
+    until(&mut app, Some(&format!("terminal {a} text second selected")));
+    assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    key(&mut app, "down", 0x00, 0, ["a", "a", "A"]);
+    key(&mut app, "down", 0x23, 0, ["p", "p", "P"]);
+    key(&mut app, "down", 0x22, 0, ["i", "i", "I"]);
+    until(&mut app, Some(&format!("terminal {a} text api")));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    until(&mut app, None);
+    named(&ms, &a, "api");
+    assert!(!ms.ok(&["read", &a]).contains("api"), "nothing typed reached the program");
+    // The App calls it by its name: the window's title as its row.
+    called(&mut app, "api");
+    // From a row's menu: escape leaves the name as it was; delete empties
+    // the field, and an empty name gives back the title.
+    let described = app.describe();
+    right_click(&mut app, described.center("row", &a), "");
+    assert_eq!(app.ask("context-choose Rename…"), "ok");
+    until(&mut app, Some(&format!("terminal {a} text api selected")));
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    until(&mut app, None);
+    right_click(&mut app, described.center("row", &a), "");
+    assert_eq!(app.ask("context-choose Rename…"), "ok");
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    until(&mut app, Some(&format!("terminal {a} text ")));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    until(&mut app, None);
+    named(&ms, &a, "second");
+    // An arrow keeps the name, and what is typed goes after it; a click off
+    // the card puts it away unnamed.
+    right_click(&mut app, described.center("row", &b), "");
+    assert_eq!(app.ask("context-choose Rename…"), "ok");
+    until(&mut app, Some(&format!("terminal {b} text sleep selected")));
+    key(&mut app, "down", 0x7c, 0, ["\u{f703}"; 3]);
+    key(&mut app, "down", 0x31, 0, [" ", " ", " "]);
+    key(&mut app, "down", 0x01, 0, ["s", "s", "S"]);
+    until(&mut app, Some(&format!("terminal {b} text sleep s")));
+    app.click_at((2, 2));
+    until(&mut app, None);
+    named(&ms, &b, "-");
 }
 
 #[test]
@@ -5003,10 +5239,6 @@ fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
     let described = app.describe_until(|d| d.find("pane", &shell).is_some() && d.find("row", &mouse).is_some());
     ms.wait_for_screen(&shell, |rows| rows.contains(&"some words"));
     let (x, y) = described.center("pane", &shell);
-    let right_click = |app: &mut AppWindow, (x, y): (usize, usize), held: &str| {
-        assert_eq!(app.ask(&format!("mouse down 1 {x} {y} 1 {held}").trim_end()), "ok");
-        assert_eq!(app.ask(&format!("mouse up 1 {x} {y} 1 {held}").trim_end()), "ok");
-    };
     // On a Pane: what Ghostty and Terminal.app offer; Copy only with
     // something selected.
     right_click(&mut app, (x, y), "");
@@ -5050,7 +5282,7 @@ fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
     // keys are.
     let row = described.center("row", &shell);
     right_click(&mut app, row, "");
-    assert_eq!(context_shown(&mut app), ["Pin", "New Pane to the Right", "New Pane Below", "Close Terminal"]);
+    assert_eq!(context_shown(&mut app), ["Pin", "Rename…", "New Pane to the Right", "New Pane Below", "Close Terminal"]);
     assert_eq!(app.ask("context-choose Pin"), "ok");
     wait_for_layout(&ms, |layout| layout.lines().any(|line| line == format!("pinned {shell}")));
     assert!(ms.ok(&["layout"]).contains(&format!("focus {mouse}\n")), "keys stay where they were");

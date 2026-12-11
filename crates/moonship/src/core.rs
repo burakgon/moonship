@@ -702,6 +702,13 @@ impl Core {
             Request::Tab { id, at } => self.change_layout(|layout| layout.tab(id, (at > 0).then_some(at as usize))),
             Request::Move { id, at } => self.change_layout(|layout| layout.move_to(id, at as usize)),
             Request::Pin { id, pinned } => self.change_layout(|layout| layout.pin(id, pinned)),
+            Request::Rename { id, name } => {
+                let reply = self.change_layout(|layout| layout.rename(id, &name));
+                if reply == Reply::Done {
+                    self.changed.insert(id);
+                }
+                reply
+            }
             Request::Focus { id } => self.change_layout(|layout| layout.focus(id)),
             Request::Focused { id, focused } => match self.terminals.get(&id) {
                 Some(t) => {
@@ -1750,8 +1757,8 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let (status, kind, app, message, inferred) =
         agent.map(|a| (a.status, a.kind, a.app, a.message, a.inferred)).unwrap_or_default();
     let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
-    let folder = layout.folder(id).unwrap_or_default().to_owned();
-    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder }
+    let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
+    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name }
 }
 
 fn status_word(status: vt::Status) -> &'static str {

@@ -34,6 +34,10 @@ _Avoid_: layout, window, workspace, folder
 A mark that keeps a Terminal at the top of the Sidebar.
 _Avoid_: favorite, star
 
+**Name**:
+What the user calls a Terminal, shown in place of the title its program sets wherever Moonship calls it. Taking the name away gives the title back.
+_Avoid_: label, alias, title (for the user's word)
+
 **Attention strip**:
 The band at the top of the Sidebar that points to every Agent that is Blocked, Done or in error, until the user looks at it. Rows never leave their place in the list; the strip only points to them.
 _Avoid_: inbox, notification center, queue

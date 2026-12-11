@@ -12,6 +12,7 @@ mod find_bar;
 mod hook_card;
 pub mod icons;
 mod menus;
+mod rename_card;
 mod settings_screen;
 mod sidebar;
 pub mod sounds;

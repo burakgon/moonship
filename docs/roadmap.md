@@ -216,7 +216,32 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   (`cargo test --test e2e -- --ignored previous_version`, which builds the
   version named by `PREVIOUS` once). `PREVIOUS` moves to each release.
 
-## Now: the App feasibility spike
+## Now: what Rex and Herdr have that Moonship lacked
+
+Compared on 2026-12-11 with Rex's documented actions and settings and
+Herdr's source; the owner asked for all nine. Each is checked off when its
+commit lands, with its tests and the broken builds they catch.
+
+- [x] Rename a Terminal: a name of the user's, kept by the Core through
+      crashes, Handoffs and reboots, shown in place of its title; empty
+      gives the title back (Rex's Rename Pane, Herdr's pane rename).
+- [ ] Navigate Back and Forward through the Terminals looked at, as Rex
+      (⌥⌘[ and ⌥⌘]; Herdr's and tmux's last pane).
+- [ ] The Sidebar's width, dragged by its edge and remembered.
+- [ ] Panes resized from the keyboard, and balanced.
+- [ ] Copy mode: the history gone through and selected from the keyboard,
+      as Rex's (⇧⌘C) and Herdr's.
+- [ ] A skill and a hook that tell agents they run in Moonship and how to
+      use it (`rex skill setup`, `herdr --skill`).
+- [ ] Agents set up beyond Claude Code: Codex, OpenCode and Pi, as Rex
+      does.
+- [ ] The command a new Terminal runs and the folder it starts in, as
+      settings (Rex's Startup Command and Default Folder; Ghostty's
+      `command` and `working-directory`).
+- [ ] Color themes: a choice of palettes for the light and the dark
+      appearance, and palettes imported from Ghostty and iTerm2, as Rex.
+
+## Then: the App feasibility spike
 
 The riskiest part left: AppKit, Metal and CoreText through our own
 bindings, with no crate between Moonship and the OS (ADR-0001).

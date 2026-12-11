@@ -126,7 +126,15 @@ pub struct Layout {
     /// How the programs in each Terminal said they may be resumed, by
     /// process.
     resumes: BTreeMap<u32, BTreeMap<i32, Resume>>,
+    /// The name the user gave each Terminal, which the Sidebar shows in
+    /// place of its title: it names the Terminal, not what runs in it, so
+    /// it comes back after a reboot, as Rex brings back its panes' labels.
+    names: BTreeMap<u32, String>,
 }
+
+/// The most characters a name of a Terminal has: far more than a row of the
+/// Sidebar shows.
+pub const NAME_MAX: usize = 256;
 
 impl Layout {
     /// A new Terminal: a Tab at the end of the Sidebar.
@@ -303,6 +311,7 @@ impl Layout {
         self.folders.remove(&id);
         self.tokens.remove(&id);
         self.resumes.remove(&id);
+        self.names.remove(&id);
         self.helpers.remove(&id);
         self.helpers.retain(|_, agent| *agent != id);
     }
@@ -401,6 +410,32 @@ impl Layout {
         self.marks.get(&id).copied().unwrap_or(0)
     }
 
+    /// Names Terminal `id` as the user asks, in place of its title; an
+    /// empty name, or blanks alone, gives the title back. A name is one
+    /// line of text: no control character, and no blanks at its ends.
+    pub fn rename(&mut self, id: u32, name: &str) -> Result<(), String> {
+        if !self.contains(id) {
+            return Err(format!("no terminal {id}"));
+        }
+        let name = name.trim();
+        if name.chars().any(char::is_control) {
+            return Err("a name is one line of text, with no control characters".into());
+        }
+        if name.chars().count() > NAME_MAX {
+            return Err(format!("a name has at most {NAME_MAX} characters"));
+        }
+        match name.is_empty() {
+            true => self.names.remove(&id),
+            false => self.names.insert(id, name.to_owned()),
+        };
+        Ok(())
+    }
+
+    /// The name the user gave Terminal `id`; empty if none.
+    pub fn name(&self, id: u32) -> &str {
+        self.names.get(&id).map_or("", String::as_str)
+    }
+
     pub fn set_program(&mut self, id: u32, program: String) {
         self.programs.insert(id, program);
     }
@@ -493,17 +528,17 @@ impl Layout {
     }
 
     /// What comes back after a reboot: where every Terminal sits, which are
-    /// pinned, the one the user looks at, the folder of each, and how its
-    /// programs may be resumed. No secret.
+    /// pinned, the one the user looks at, the folder of each, its name, and
+    /// how its programs may be resumed. No secret.
     pub fn restorable(&self) -> Layout {
-        let (rows, pinned, focus, folders) = (self.rows.clone(), self.pinned.clone(), self.focus, self.folders.clone());
+        let (rows, pinned, focus, folders, names) = (self.rows.clone(), self.pinned.clone(), self.focus, self.folders.clone(), self.names.clone());
         let resumes = self
             .resumes
             .iter()
             .map(|(&id, by)| (id, by.iter().filter(|(_, r)| !r.argv.is_empty()).map(|(&pid, r)| (pid, r.clone())).collect::<BTreeMap<_, _>>()))
             .filter(|(_, by)| !by.is_empty())
             .collect();
-        Layout { rows, pinned, focus, folders, resumes, ..Layout::default() }
+        Layout { rows, pinned, focus, folders, resumes, names, ..Layout::default() }
     }
 
     pub fn set_token(&mut self, id: u32, token: String) {
@@ -574,6 +609,7 @@ impl Layout {
         }
         self.rows.extend(saved.rows.into_iter().map(|row| row.renumbered(opened)));
         self.pinned.extend(saved.pinned.iter().filter_map(|id| opened.get(id)));
+        self.names.extend(saved.names.into_iter().filter_map(|(id, name)| Some((*opened.get(&id)?, name))));
         if let Some(&focus) = saved.focus.and_then(|id| opened.get(&id)) {
             self.focus = Some(focus);
         }
@@ -634,6 +670,10 @@ impl Layout {
             for (&pid, r) in by {
                 w.u32(pid as u32).u64(r.started).u32(r.depth).u32(r.uid).u64(r.time).strs(&r.argv).str(&r.cwd).str(&r.folder);
             }
+        }
+        w.u32(self.names.len() as u32);
+        for (&id, name) in &self.names {
+            w.u32(id).str(name);
         }
         w.finish()
     }
@@ -720,6 +760,15 @@ impl Layout {
                 layout.resumes.insert(id, by);
             }
         }
+        if version >= 8 {
+            for _ in 0..r.u32()? {
+                let (id, name) = (r.u32()?, r.str()?);
+                if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) || name.chars().count() > NAME_MAX {
+                    return None;
+                }
+                layout.names.insert(id, name);
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -733,8 +782,8 @@ impl Layout {
 /// Bumped whenever the encoding changes. A Core reads the layouts older
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
 /// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
-/// folders, 7 the secrets and how programs may be resumed.
-const VERSION: u8 = 7;
+/// folders, 7 the secrets and how programs may be resumed, 8 the names.
+const VERSION: u8 = 8;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.
