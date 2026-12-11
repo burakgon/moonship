@@ -27,7 +27,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/numbers-dark.png">
-  <img src="docs/images/numbers-light.png" alt="0 dependencies: not one third-party crate. 1.7 MB: the whole program, linked to the system alone. 0 bytes lost of your programs' output when Moonship updates itself. 0.4 ms from a key to the frame that shows it.">
+  <img src="docs/images/numbers-light.png" alt="0 dependencies: not one third-party crate. 1.8 MB: the whole program, linked to the system alone. 0 bytes lost of your programs' output when Moonship updates itself. 0.4 ms from a key to the frame that shows it.">
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
@@ -38,7 +38,7 @@ Measured against Ghostty and Terminal.app on the same Mac:<sup>[1](#measured)</s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.png">
-  <img src="docs/images/measured-light.png" alt="Output: a 99 MB log in 0.29 s, where Ghostty takes 0.38 and Terminal.app 2.25. Processor for it: 0.42 s, Ghostty 1.10, Terminal.app 2.63. Memory with one terminal: 55 MB, Ghostty 260, Terminal.app 59. With twenty: 57 MB, Ghostty 434, Terminal.app 345. Size: 3.2 MB, Ghostty 67, Terminal.app 7.6. Updates: 21 of 21 programs still running after Moonship's, none after Ghostty's or Terminal.app's.">
+  <img src="docs/images/measured-light.png" alt="Output: a 99 MB log in 0.29 s, where Ghostty takes 0.38 and Terminal.app 2.25. Processor for it: 0.42 s, Ghostty 1.10, Terminal.app 2.63. Memory with one terminal: 55 MB, Ghostty 260, Terminal.app 59. With twenty: 57 MB, Ghostty 434, Terminal.app 345. Size: 3.3 MB, Ghostty 67, Terminal.app 7.6. Updates: 21 of 21 programs still running after Moonship's, none after Ghostty's or Terminal.app's.">
 </picture>
 
 ## Made for agents
@@ -130,7 +130,7 @@ sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
 
 How Moonship works, and why, is in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr); what is built and measured, in [docs/roadmap.md](docs/roadmap.md).
 
-<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27: Moonship 0.1.2 and Ghostty 1.4.0 in turn, three rounds each, on 11 December 2026; Terminal.app 2.15 on 10 December, against a Moonship that measured the same to within 3%. The figures are the medians; every reading is in [docs/benchmarks](docs/benchmarks), with the harness that took them. Output is a `cat` of a 98.75 MB file in each app's own window, with twenty terminals open, timed by the shell. Processor time and memory, the physical footprint Activity Monitor shows, are summed over all of each app's processes, memory at rest. Ghostty blinks its cursor by default, so while its window is in front it keeps drawing, and the memory the graphics driver holds for that is counted as its own; Moonship's cursor does not blink, and at rest it draws nothing. Size is the bytes of each app's bundle. A key's echo is timed inside Moonship, by `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
+<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27: Moonship 0.1.2 and Ghostty 1.4.0 in turn, three rounds each, on 11 December 2026; Terminal.app 2.15 on 10 December, against a Moonship that measured the same to within 3%. The figures are the medians; every reading is in [docs/benchmarks](docs/benchmarks), with the harness that took them. Output is a `cat` of a 98.75 MB file in each app's own window, with twenty terminals open, timed by the shell. Processor time and memory, the physical footprint Activity Monitor shows, are summed over all of each app's processes, memory at rest. Ghostty blinks its cursor by default, so while its window is in front it keeps drawing, and the memory the graphics driver holds for that is counted as its own; Moonship's cursor does not blink, and at rest it draws nothing. Size is the bytes of each app's bundle, Moonship's as 0.1.4 ships it. A key's echo is timed inside Moonship, by `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
 
 ## License
 
