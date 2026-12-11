@@ -71,9 +71,10 @@ impl Moonship {
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
             .env_remove("MOONSHIP_TERMINAL")
-            // Where Claude Code keeps its settings when told: the user's,
-            // which the home of its own must not lead past.
-            .env_remove("CLAUDE_CONFIG_DIR");
+            // Where Claude Code and Ghostty keep their settings when told:
+            // the user's, which the home of its own must not lead past.
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME");
         // The stand-ins, and the system's own folders: never the folders
         // where the real agents are, which a resume would find and run.
         if self.agents {
@@ -6310,7 +6311,7 @@ fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
     app.click_at(shown.center("setting", "appearance-auto"));
     background_until(&mut app, oled);
     assert!(file().contains("\ntheme = light/oled   # black, for my screen\n"), "{}", file());
-    app.click_at(shown.center("setting", "dark-dark"));
+    app.click_at(shown.center("setting", "dark-previous"));
     background_until(&mut app, dark);
     assert!(file().contains("\ntheme = light/dark   # black, for my screen\n"), "{}", file());
     app.click_at(shown.center("setting", "sounds-off"));
@@ -6430,21 +6431,80 @@ fn nothing_typed_or_pasted_reaches_a_terminal_behind_the_settings_screen() {
 }
 
 #[test]
+fn the_settings_screen_steps_through_every_theme_of_a_kind_imported_ones_too() {
+    let ms = Moonship::new();
+    let path = ms.dir.join("config").join("settings");
+    let source = ms.dir.join("source");
+    for (colors, name) in [("background = #f0e8d8\nforeground = #1a1a1f\n", "Paper"), ("background = #122436\nforeground = #e0f0ff\n", "Ink")] {
+        std::fs::write(&source, colors).unwrap();
+        assert_eq!(ms.ok(&["theme", "import", source.to_str().unwrap(), name]).trim(), name);
+    }
+    write_settings(&ms, "theme = light/dark\n");
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "light-next").is_some() && d.find("setting", "dark-next").is_some());
+    let click_until = |app: &mut AppWindow, control: &str, wanted: &str| {
+        app.click_at(shown.center("setting", control));
+        file_until(&path, |text| text == wanted);
+    };
+    // The light ones: light, then the imported light ones by name, round.
+    click_until(&mut app, "light-next", "theme = Paper/dark\n");
+    click_until(&mut app, "light-next", "theme = light/dark\n");
+    click_until(&mut app, "light-previous", "theme = Paper/dark\n");
+    // The dark ones: dark, oled, then the imported dark ones.
+    click_until(&mut app, "dark-previous", "theme = Paper/Ink\n");
+    click_until(&mut app, "dark-previous", "theme = Paper/oled\n");
+    click_until(&mut app, "dark-next", "theme = Paper/Ink\n");
+    // The dark one alone: the light ones cannot be chosen, and the one
+    // chosen last comes back with the system's appearance.
+    click_until(&mut app, "appearance-dark", "theme = Ink\n");
+    app.click_at(shown.center("setting", "light-next"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = Ink\n");
+    click_until(&mut app, "appearance-auto", "theme = Paper/Ink\n");
+    click_until(&mut app, "appearance-light", "theme = Paper\n");
+    click_until(&mut app, "appearance-auto", "theme = Paper/Ink\n");
+    // Put away and shown again, the screen still knows Paper was chosen.
+    click_until(&mut app, "appearance-dark", "theme = Ink\n");
+    key(&mut app, "down", 0x35, 0, ["\u{1b}"; 3]);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    click_until(&mut app, "appearance-auto", "theme = Paper/Ink\n");
+    // A file changed by hand while the screen shows: a step goes from what
+    // the file now names, as soon as it applies; the file is read whole,
+    // so once Option is as it says, so is the theme.
+    write_settings(&ms, "theme = light/oled\noption = alt\n");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("option-key") != "ok alt" {
+        assert!(Instant::now() < deadline, "the settings never applied");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    click_until(&mut app, "dark-next", "theme = light/Ink\noption = alt\n");
+    write_settings(&ms, "theme = Paper\noption = right-alt\n");
+    while app.ask("option-key") != "ok right-alt" {
+        assert!(Instant::now() < deadline, "the settings never applied");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    click_until(&mut app, "appearance-auto", "theme = Paper/Ink\noption = right-alt\n");
+}
+
+#[test]
 fn the_dark_theme_chosen_last_is_remembered_while_the_light_one_alone_is() {
     let ms = Moonship::new();
     let path = ms.dir.join("config").join("settings");
     write_settings(&ms, "theme = light/dark\n");
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "dark-oled").is_some());
+    let shown = app.describe_until(|d| d.find("setting", "dark-next").is_some());
     let click_until = |app: &mut AppWindow, control: &str, wanted: &str| {
         app.click_at(shown.center("setting", control));
         file_until(&path, |text| text == wanted);
     };
-    click_until(&mut app, "dark-oled", "theme = light/oled\n");
+    click_until(&mut app, "dark-next", "theme = light/oled\n");
     click_until(&mut app, "appearance-light", "theme = light\n");
     // While the light theme alone is chosen, the dark ones cannot be.
-    app.click_at(shown.center("setting", "dark-dark"));
+    app.click_at(shown.center("setting", "dark-previous"));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\n");
     click_until(&mut app, "appearance-auto", "theme = light/oled\n");
@@ -11836,4 +11896,192 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
     ms.ok(&["write", &a, "\r"]);
     let posted = notifications_until(&mut fallback, 1);
     assert_eq!((&posted[0].1, &posted[0].2, &posted[0].3, &posted[0].4), (&a, &"default".to_owned(), &"api-refactor".to_owned(), &"Allow Bash?".to_owned()));
+}
+
+#[test]
+fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
+    let ms = Moonship::new();
+    let themes_dir = ms.dir.join("config").join("themes");
+
+    // Listing before any import shows built-ins only and creates no folder.
+    let listed = ms.ok(&["theme", "list"]);
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines, ["light\tlight\tbuilt-in", "dark\tdark\tbuilt-in", "oled\tdark\tbuilt-in"]);
+    assert!(!themes_dir.exists());
+
+    // Import a Ghostty theme file by path.
+    let ghostty_src = ms.dir.join("Night Ink");
+    std::fs::write(&ghostty_src, "background = #122436\nforeground = #e0f0ff\npalette = 0=#050607\n").unwrap();
+    assert_eq!(ms.ok(&["theme", "import", ghostty_src.to_str().unwrap()]).trim(), "Night Ink");
+    assert!(themes_dir.join("Night Ink").is_file());
+
+    // Import an iTerm2 XML plist (keeps name without `.itermcolors`).
+    let iterm_src = ms.dir.join("Morning Paper.itermcolors");
+    let iterm_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+        "<plist version=\"1.0\"><dict>\n",
+        "<key>Background Color</key><dict>",
+        "<key>Red Component</key><real>0.9411764705882353</real>",
+        "<key>Green Component</key><real>0.9098039215686274</real>",
+        "<key>Blue Component</key><real>0.8470588235294118</real>",
+        "<key>Color Space</key><string>sRGB</string>",
+        "</dict>\n",
+        "<key>Foreground Color</key><dict>",
+        "<key>Red Component</key><real>0.1</real>",
+        "<key>Green Component</key><real>0.1</real>",
+        "<key>Blue Component</key><real>0.12</real>",
+        "<key>Color Space</key><string>sRGB</string>",
+        "</dict>\n",
+        "</dict></plist>\n",
+    );
+    std::fs::write(&iterm_src, iterm_xml).unwrap();
+    assert_eq!(ms.ok(&["theme", "import", iterm_src.to_str().unwrap()]).trim(), "Morning Paper");
+    assert!(themes_dir.join("Morning Paper").is_file());
+
+    // A hand-placed file with problems is listed with `problems` and omitted
+    // from usable theme names in settings errors.
+    std::fs::write(themes_dir.join("Broken"), "background = red\n").unwrap();
+    let listed = ms.ok(&["theme", "list"]);
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "light\tlight\tbuilt-in",
+            "dark\tdark\tbuilt-in",
+            "oled\tdark\tbuilt-in",
+            "Broken\tproblems\timported",
+            "Morning Paper\tlight\timported",
+            "Night Ink\tdark\timported",
+        ]
+    );
+    write_settings(&ms, "theme = Missing\n");
+    let out = ms.run(&["settings"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("theme is light, dark, oled, Morning Paper, Night Ink, or two"), "{stderr}");
+
+    // Settings `theme = Morning Paper/Night Ink` reaches the App in both
+    // appearances, the window around the Terminals tinted with each: 7.5%
+    // of the way from a dark background to its text, 5.75% on light.
+    write_settings(&ms, "theme = Morning Paper/Night Ink\n");
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
+    let (width, height, _) = app.frame(&ms);
+    let (at, window) = (((y + h - 4) * width + x + w - 4) * 4, ((height - 4) * width + 4) * 4);
+    let background_until = |app: &mut AppWindow, (wanted, around): ([u8; 3], [u8; 3])| {
+        app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted && pixels[window..window + 3] == around);
+    };
+    background_until(&mut app, ([0x12, 0x24, 0x36], [0x21, 0x33, 0x45]));
+    assert_eq!(app.ask("appearance light"), "ok");
+    background_until(&mut app, ([240, 232, 216], [0xe4, 0xdc, 0xcd]));
+    assert_eq!(app.ask("appearance dark"), "ok");
+    background_until(&mut app, ([0x12, 0x24, 0x36], [0x21, 0x33, 0x45]));
+
+    // Replacing an imported theme updates the running App at once without
+    // touching the settings file.
+    std::fs::write(&ghostty_src, "background = #362412\nforeground = #ffe0c0\n").unwrap();
+    assert_eq!(ms.ok(&["theme", "import", ghostty_src.to_str().unwrap(), "Night Ink"]).trim(), "Night Ink");
+    background_until(&mut app, ([0x36, 0x24, 0x12], [69, 50, 31]));
+
+    // Removing a theme the settings name shows a problem in the running App at
+    // once; importing it again clears the problem and applies its new colors.
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "appearance-auto").is_some() && d.find("problem", "1").is_none());
+    ms.ok(&["theme", "remove", "Night Ink"]);
+    app.describe_until(|d| d.find("problem", "1").is_some());
+    std::fs::write(&ghostty_src, "background = #1a2b3c\nforeground = #ddeeff\n").unwrap();
+    assert_eq!(ms.ok(&["theme", "import", ghostty_src.to_str().unwrap(), "Night Ink"]).trim(), "Night Ink");
+    app.describe_until(|d| d.find("problem", "1").is_none());
+    assert_eq!(app.ask("settings"), "ok");
+    background_until(&mut app, ([0x1a, 0x2b, 0x3c], [41, 58, 75]));
+    drop(app);
+
+    // `render --theme` takes an imported theme name too: cell (0, 0) shows the
+    // cursor (falling back to foreground), and the bottom-right corner shows
+    // the background.
+    let rendered = ms.dir.join("imported.png");
+    ms.ok(&["render", &shell, rendered.to_str().unwrap(), "--theme", "Morning Paper"]);
+    let (_, _, pixels) = macos::png::read(&rendered).unwrap();
+    assert_eq!(&pixels[0..3], &[26, 26, 31]);
+    assert_eq!(&pixels[pixels.len() - 4..pixels.len() - 1], &[240, 232, 216]);
+
+    // Removing an imported theme takes it away.
+    ms.ok(&["theme", "remove", "Night Ink"]);
+    assert!(!themes_dir.join("Night Ink").exists());
+    assert!(!ms.ok(&["theme", "list"]).contains("Night Ink"));
+    let out = ms.run(&["settings"]);
+    assert!(!out.status.success());
+
+    // Every refusal fails with `moonship:` on stderr and non-zero status.
+    let refused = |args: &[&str]| -> String {
+        let out = ms.run(args);
+        assert!(!out.status.success(), "{args:?} unexpectedly succeeded: {}", String::from_utf8_lossy(&out.stdout));
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(err.starts_with("moonship: "), "missing prefix for {args:?}: {err}");
+        err
+    };
+    let path = ghostty_src.to_str().unwrap();
+    for builtin in ["light", "dark", "oled"] {
+        refused(&["theme", "import", path, builtin]);
+        refused(&["theme", "remove", builtin]);
+    }
+    let too_long = "a".repeat(65);
+    for bad_name in ["bad/name", ".hidden", " leading", "trailing ", "a\tb", too_long.as_str()] {
+        refused(&["theme", "import", path, bad_name]);
+    }
+    let bad_ghostty = ms.dir.join("bad-ghostty");
+    std::fs::write(&bad_ghostty, "background = #112233\nforeground = red\n").unwrap();
+    let err = refused(&["theme", "import", bad_ghostty.to_str().unwrap(), "Bad"]);
+    assert!(err.contains(":2:") && err.contains("#rrggbb"), "{err}");
+    assert!(!themes_dir.join("Bad").exists());
+
+    let bad_iterm = ms.dir.join("bad.itermcolors");
+    std::fs::write(&bad_iterm, "<?xml version=\"1.0\"?><plist version=\"1.0\"><array/></plist>").unwrap();
+    refused(&["theme", "import", bad_iterm.to_str().unwrap(), "BadIterm"]);
+    assert!(!themes_dir.join("BadIterm").exists());
+
+    refused(&["theme", "import", "no-such-moonship-test-theme"]);
+    refused(&["theme", "remove", "No Such Theme"]);
+    refused(&["theme", "remove", "morning paper"]);
+    assert!(themes_dir.join("Morning Paper").is_file());
+}
+
+#[test]
+fn theme_import_finds_a_ghostty_theme_by_name_in_xdg_config_home() {
+    let ms = Moonship::new();
+    let xdg = ms.dir.join("xdg");
+    let xdg_themes = xdg.join("ghostty").join("themes");
+    std::fs::create_dir_all(&xdg_themes).unwrap();
+    std::fs::write(xdg_themes.join("Catppuccin Test"), "background = #1e1e2e\nforeground = #cdd6f4\n").unwrap();
+
+    let out = ms.command(&["theme", "import", "Catppuccin Test"]).env("XDG_CONFIG_HOME", &xdg).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "Catppuccin Test\n");
+
+    let out = ms.command(&["theme", "import", "Catppuccin Test", "Renamed Copy"]).env("XDG_CONFIG_HOME", &xdg).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "Renamed Copy\n");
+
+    // Without XDG_CONFIG_HOME, falls back to ~/.config/ghostty/themes/ in the sandbox's HOME.
+    let home_themes = ms.dir.join("home").join(".config").join("ghostty").join("themes");
+    std::fs::create_dir_all(&home_themes).unwrap();
+    std::fs::write(home_themes.join("Home Theme"), "background = #f5f5f5\n").unwrap();
+    assert_eq!(ms.ok(&["theme", "import", "Home Theme"]).trim(), "Home Theme");
+
+    let listed = ms.ok(&["theme", "list"]);
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "light\tlight\tbuilt-in",
+            "dark\tdark\tbuilt-in",
+            "oled\tdark\tbuilt-in",
+            "Catppuccin Test\tdark\timported",
+            "Home Theme\tlight\timported",
+            "Renamed Copy\tdark\timported",
+        ]
+    );
 }

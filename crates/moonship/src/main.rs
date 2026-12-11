@@ -13,6 +13,7 @@ mod json;
 mod keeper;
 mod layout;
 mod link;
+mod palette;
 mod restore;
 mod resume;
 mod runtime;
@@ -73,6 +74,10 @@ fn main() -> ExitCode {
             Ok(fine) => return if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE },
             Err(message) => Err(message),
         },
+        ["theme", "list"] => app::theme::run_list(),
+        ["theme", "import", source] => app::theme::run_import(source, None),
+        ["theme", "import", source, name] => app::theme::run_import(source, Some(name)),
+        ["theme", "remove", name] => app::theme::run_remove(name),
         ["sound", name] => app::sounds::run(name, None),
         ["sound", name, "--wav", path] => app::sounds::run(name, Some(path)),
         ["render", id, path] => render(id, path, None),
@@ -176,13 +181,18 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship app [<id>]               open the App: the Sidebar, and the Terminal
                                          looked at beside it; with an id, a window
                                          onto that Terminal alone
-       moonship render <id> <file.png> [--theme light|dark|oled]
+       moonship render <id> <file.png> [--theme <name>]
                                          draw the Terminal's screen into a PNG,
                                          as the App shows it: in the settings'
                                          font, and their theme for a dark
                                          appearance unless --theme names one
        moonship settings                 print the settings the App applies, as a
                                          settings file, and tell each problem in it
+       moonship theme list               list every theme, built-in and imported
+       moonship theme import <source> [<name>]
+                                         import a Ghostty or iTerm2 theme file, or a
+                                         Ghostty theme by name, and print its name
+       moonship theme remove <name>      remove an imported theme
        moonship sound blocked|done|error [--wav <file>]
                                          play the sound an Alert makes; with --wav,
                                          write it to a WAVE file instead
@@ -466,7 +476,7 @@ fn render(id: &str, path: &str, theme: Option<&str>) -> Result<(), String> {
         Some((Ok(None), _)) | None => settings::Settings::default(),
     };
     let theme = match theme {
-        Some(name) => app::theme::Theme::named(name).ok_or_else(|| format!("no theme {name}: light, dark or oled"))?,
+        Some(name) => app::theme::Theme::named(name).ok_or_else(|| format!("no theme {name}: {}", app::theme::available_names().join(", ")))?,
         None => settings.theme.1,
     };
     let screen = screen_of(id)?;

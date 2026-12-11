@@ -665,8 +665,9 @@ say the word and it changes.
   `sounds` (on or off).
 - **The settings screen** is a card over the window (Settings… ⌘, in the
   app menu), for the settings most often changed: Appearance (Auto,
-  Light, Dark), the dark theme (Dark, OLED), the font (the installed
-  monospaced fonts, one after another), its size, and sounds; the file's
+  Light, Dark), the light theme and the dark theme (each of its kind,
+  one after another), the font (the installed monospaced fonts, one
+  after another), its size, and sounds; the file's
   problems by line; and a link that opens the file in the text editor
   (`open -t`), made with every setting first if there is none. The window
   is not dimmed behind it, so that a change shows as it is made. Each
@@ -675,7 +676,8 @@ say the word and it changes.
   was; the file replaced whole by a rename, in the folder of the file it
   links to if it is a link, so dotfiles stay linked. Escape, a click
   beside the card, or ⌘, again puts it away. The dark theme last chosen
-  is remembered while the light theme alone is, so Auto comes back to it.
+  is remembered while the light theme alone is, so Auto comes back to it,
+  and the light one while the dark one alone is.
 - **Opened with no Terminal at all, the App opens a shell**, as a terminal
   app does: a first launch is never an empty window. Once all are closed,
   the Main area says "⌘T opens a Terminal" instead.
@@ -712,6 +714,37 @@ say the word and it changes.
 - **A theme is named, or two are, as macOS's appearance is light and
   dark**: `theme = oled` is always OLED; `theme = light/dark`, the
   default, follows macOS; `theme = light/oled` follows it onto OLED.
+- **Themes are imported from Ghostty and iTerm2, as Rex imports them**:
+  `moonship theme import <file>`, or a Ghostty theme by its name, which
+  is looked for where Ghostty looks (its config folder's `themes`, then
+  the app's own). A Ghostty file is read as Ghostty reads it, a full
+  config too, whose other lines are passed over; an iTerm2 file
+  (`.itermcolors`, XML or binary) has its colors matched to sRGB by
+  ColorSync from the space each names, as iTerm2 draws them. The theme
+  is kept as a Ghostty file in a `themes` folder beside the settings
+  file, named by the file it came from or as given, and `theme =` names
+  it as it names Light. `moonship theme list` tells each theme, light or
+  dark, and those whose file has problems; `moonship theme remove`
+  takes one away. A changed theme file applies at once, as the settings
+  file does. A name holds neither `/`, which parts a light theme from a
+  dark one, nor `#`, which begins a comment in the settings, nor a
+  built-in's name in any case; a file with no colors in it is not a
+  theme. Imported again under a name that differs from its own in case
+  alone, a theme takes the new name, which a rename on a Mac's disk
+  would not. Removing a theme the settings name leaves the window as it
+  was and tells the problem, as a slip in the file does. What a file
+  leaves out comes from the built-in of its kind, light or dark by its
+  background, and the cursor from its text.
+- **An imported theme tints the App around its Terminals, as Rex's Tint
+  with Theme does**: the window, the Sidebar's cards and their text are
+  made from the theme's background and text as each built-in's are from
+  its own, so that the rule gives Light, Dark and OLED their own back
+  within three levels a channel; on a dark theme the window is 7.5% of
+  the way from the background to the text, on a light one 5.75%, and on
+  true black it is black, as OLED's. The thin white or black marks over
+  things, and the Statuses' colors, whose meanings no theme changes, are
+  the built-in's. Moonship ships no palette of another's, so there is
+  none to credit. Proven against 44 deliberately broken builds.
 - **The App follows macOS's appearance as it changes**, from one theme
   of a pair to the other, at once (AppKit tells the view). A window whose
   themes are both dark or both light looks so to AppKit too, its title

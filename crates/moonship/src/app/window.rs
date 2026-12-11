@@ -40,7 +40,7 @@ use super::menus::{self, Command};
 use super::pane::{self, Ask, Asker, Copied, Marked, Pane, lock};
 use super::renderer::{Align, Mark, Renderer};
 use super::sidebar::{self, Bar, Button, Divider, Rect};
-use super::theme::{DARK, Theme};
+use super::theme::{DARK, LIGHT, Theme};
 use super::SCALE;
 use crate::layout::Side;
 use crate::settings::{self, FONT_SIZES, Settings};
@@ -312,7 +312,7 @@ fn open(
     let controls = Controls::default();
     let reload = Arc::new(AtomicBool::new(false));
     let with_bar = bar.is_some();
-    let remembered = SettingsScreen::remembered(&settings, DARK);
+    let remembered = SettingsScreen::remembered(&settings, (LIGHT, DARK));
     // Tests see the first look at once.
     let first = if control { Duration::from_millis(300) } else { updater::FIRST };
     let (updater, worker) = with_bar.then(|| Updater::new(settings.updates, first)).flatten().unzip();
@@ -732,10 +732,10 @@ struct Viewer {
     reload: Arc<AtomicBool>,
     /// The lines of the settings file not understood.
     problems: Vec<settings::Problem>,
-    /// The settings screen, while it shows; and the dark theme chosen last,
-    /// for it to come back to from the light theme alone.
+    /// The settings screen, while it shows; and the light and dark themes
+    /// chosen last, for it to come back to from the other alone.
     screen: Option<SettingsScreen>,
-    remembered: Theme,
+    remembered: (Theme, Theme),
     /// The settings file, opened in the text editor: in control mode, only
     /// told.
     opened: Option<PathBuf>,
@@ -3021,14 +3021,17 @@ impl Viewer {
                 }
                 Err(_) => reply(Err(format!("not a step: {step}"))),
             },
-            ["theme", name] => match Theme::named(name) {
-                Some(theme) => {
-                    self.theme = theme;
-                    view.request_frame();
-                    reply(Ok(()));
+            ["theme", rest @ ..] if !rest.is_empty() => {
+                let name = rest.join(" ");
+                match Theme::named(&name) {
+                    Some(theme) => {
+                        self.theme = theme;
+                        view.request_frame();
+                        reply(Ok(()));
+                    }
+                    None => reply(Err(format!("no theme {name}: {}", super::theme::available_names().join(", ")))),
                 }
-                None => reply(Err(format!("no theme {name}: light, dark or oled"))),
-            },
+            }
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }

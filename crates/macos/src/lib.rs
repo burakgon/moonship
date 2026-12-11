@@ -10,6 +10,7 @@
 pub mod appkit;
 pub mod block;
 pub mod cf;
+pub mod color;
 mod dispatch;
 mod dl;
 pub mod font;
@@ -17,6 +18,7 @@ pub mod frameworks;
 pub mod metal;
 pub mod notify;
 pub mod objc;
+pub mod plist;
 pub mod png;
 pub mod sound;
 

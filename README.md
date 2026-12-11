@@ -98,7 +98,7 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 
 **Nothing phones home.** No account, no telemetry, no activation. The one request Moonship makes is its update check, to GitHub, which `updates = off` turns off. An update installs only if BGN Research signed it, and crash reports never leave your Mac.
 
-**Yours to set.** Light, dark and true-black OLED themes that follow macOS, your font and sounds: one plain text file, applied as you save it.
+**Yours to set.** Light, dark and true-black OLED themes that follow macOS, or any Ghostty or iTerm2 theme you import, the App tinted to match; your font, sounds, and what a new Terminal runs: one plain text file, applied as you save it.
 
 <table>
   <tr>

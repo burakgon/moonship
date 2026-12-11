@@ -46,6 +46,10 @@ _Avoid_: inbox, notification center, queue
 The bar over the Terminal keys go to that finds text in its screen and scrollback, the newest first. While it is open, keys go to it and never to the program.
 _Avoid_: search, filter
 
+**Theme**:
+The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, OLED) or one imported from a Ghostty or iTerm2 file. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
+_Avoid_: color scheme, palette (for the user's word)
+
 ### Agents
 
 **Agent**:

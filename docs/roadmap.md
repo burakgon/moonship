@@ -238,7 +238,7 @@ commit lands, with its tests and the broken builds they catch.
 - [x] The command a new Terminal runs and the folder it starts in, as
       settings (Rex's Startup Command and Default Folder; Ghostty's
       `command` and `working-directory`).
-- [ ] Color themes: a choice of palettes for the light and the dark
+- [x] Color themes: a choice of palettes for the light and the dark
       appearance, and palettes imported from Ghostty and iTerm2, as Rex.
 
 ## Then: the App feasibility spike

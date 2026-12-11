@@ -11,7 +11,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::app::theme::{THEMES, Theme};
+use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
@@ -78,6 +78,10 @@ impl Settings {
     /// is a problem, told with its number, and leaves its setting as it is
     /// in `now`; a setting the file does not name is as by default.
     pub fn parse(text: &str, now: &Settings) -> (Settings, Vec<Problem>) {
+        Self::parse_in(text, now, crate::app::theme::folder().as_deref())
+    }
+
+    pub(crate) fn parse_in(text: &str, now: &Settings, themes: Option<&Path>) -> (Settings, Vec<Problem>) {
         let mut settings = Settings::default();
         let mut problems = Vec::new();
         for (number, line) in text.lines().enumerate() {
@@ -87,7 +91,7 @@ impl Settings {
             }
             let problem = match line.split_once('=') {
                 None => format!("not a setting: {line:?}; a setting is a name, =, and a value"),
-                Some((name, value)) => match settings.set(name.trim(), value.trim()) {
+                Some((name, value)) => match settings.set(name.trim(), value.trim(), themes) {
                     Ok(()) => continue,
                     Err(problem) => {
                         settings.keep(name.trim(), now);
@@ -100,12 +104,12 @@ impl Settings {
         (settings, problems)
     }
 
-    fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
+    fn set(&mut self, name: &str, value: &str, themes: Option<&Path>) -> Result<(), String> {
         match name {
             "theme" => {
                 let (light, dark) = value.split_once('/').unwrap_or((value, value));
-                self.theme = Theme::named(light.trim()).zip(Theme::named(dark.trim())).ok_or_else(|| {
-                    let names: Vec<&str> = THEMES.iter().map(|theme| theme.name).collect();
+                self.theme = Theme::named_in(themes, light.trim()).zip(Theme::named_in(themes, dark.trim())).ok_or_else(|| {
+                    let names = theme::available_names_in(themes);
                     format!("theme is {}, or two as macOS's appearance is light and dark, such as light/oled; not {value:?}", names.join(", "))
                 })?;
             }
@@ -352,9 +356,14 @@ const SETTLE: Duration = Duration::from_millis(50);
 /// still.
 const SETTLE_AT_MOST: Duration = Duration::from_millis(500);
 
-/// Watches the settings file, and its folder, which may come and go with
-/// it, calling `changed` when the file has changed and been still for
-/// `SETTLE`, or for `SETTLE_AT_MOST`. Returns only if it cannot watch.
+/// How many files in the themes folder `watching` opens with `O_EVTONLY` at
+/// once, so a crowded folder cannot exhaust file descriptors.
+const WATCHED_THEMES: usize = 128;
+
+/// Watches the settings file, its themes folder and its nearest existing
+/// ancestor, calling `changed` when the settings file or an imported theme
+/// file has changed and been still for `SETTLE`, or for `SETTLE_AT_MOST`.
+/// Returns only if it cannot watch.
 pub fn watch(path: &Path, changed: impl Fn()) -> std::io::Result<()> {
     let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 4];
     let mut watched = watching(path)?;
@@ -364,9 +373,10 @@ pub fn watch(path: &Path, changed: impl Fn()) -> std::io::Result<()> {
         kqueue.wait(&mut events, None)?;
         let until = std::time::Instant::now() + SETTLE_AT_MOST;
         while std::time::Instant::now() < until && kqueue.wait(&mut events, Some(SETTLE))? > 0 {}
-        // Watched anew, the file being perhaps another now, before it is
-        // read: no change goes unseen. Another file written in the folder
-        // leaves the settings as they were, and wakes nobody.
+        // Watched anew, the file or themes folder being perhaps another now,
+        // before it is read: no change goes unseen. Another file written
+        // beside the settings file leaves everything as it was, and wakes
+        // nobody.
         watched = watching(path)?;
         let now = snapshot(path);
         if now != last {
@@ -376,18 +386,45 @@ pub fn watch(path: &Path, changed: impl Fn()) -> std::io::Result<()> {
     }
 }
 
-/// What the settings file holds, or why it cannot be read.
-fn snapshot(path: &Path) -> Result<Vec<u8>, std::io::ErrorKind> {
-    std::fs::read(path).map_err(|e| e.kind())
+/// What the settings file and its themes folder hold, for `watch` to compare.
+#[derive(PartialEq, Eq)]
+struct Snapshot {
+    settings: Result<Vec<u8>, std::io::ErrorKind>,
+    themes: Vec<(String, Vec<u8>)>,
 }
 
-/// A queue of the changes to the settings file, if it is there, and to the
-/// nearest folder above it that is: what is watched is what was opened,
-/// which a rename or a deletion leaves behind. None if nothing is there.
+/// What the settings file and every valid imported theme file hold.
+fn snapshot(path: &Path) -> Snapshot {
+    let settings = std::fs::read(path).map_err(|e| e.kind());
+    let themes = theme::folder_for(path)
+        .map(|dir| {
+            theme::imported_files(&dir)
+                .into_iter()
+                .filter_map(|(name, file)| Some((name, std::fs::read(file).ok()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    Snapshot { settings, themes }
+}
+
+/// A queue of the changes to the settings file, the themes folder and its
+/// files, and the nearest folder above the settings file that exists: what is
+/// watched is what was opened, which a rename or a deletion leaves behind.
+/// None if nothing is there.
 fn watching(path: &Path) -> std::io::Result<Option<(Kqueue, Vec<File>)>> {
     let open = |path: &Path| std::fs::OpenOptions::new().read(true).custom_flags(O_EVTONLY).open(path);
     let folder = path.ancestors().skip(1).find_map(|folder| open(folder).ok());
-    let files: Vec<File> = open(path).ok().into_iter().chain(folder).collect();
+    let mut files: Vec<File> = open(path).ok().into_iter().chain(folder).collect();
+    if let Some(dir) = theme::folder_for(path)
+        && let Ok(themes_dir) = open(&dir)
+    {
+        files.push(themes_dir);
+        for (_, theme_path) in theme::imported_files(&dir).into_iter().take(WATCHED_THEMES) {
+            if let Ok(file) = open(&theme_path) {
+                files.push(file);
+            }
+        }
+    }
     if files.is_empty() {
         return Ok(None);
     }
@@ -607,6 +644,91 @@ mod tests {
         busy.store(false, Ordering::SeqCst);
         churn.join().unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1, "the settings file was never seen");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_take_imported_themes_and_list_them_in_problems() {
+        let dir = std::env::temp_dir().join(format!("ms-settings-themes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Zeta"), "background = #102030\n").unwrap();
+        std::fs::write(dir.join("Alpha Light"), "background = #fafafa\n").unwrap();
+        std::fs::write(dir.join("Broken"), "background = notacolor\n").unwrap();
+
+        let (parsed, problems) = Settings::parse_in("theme = Alpha Light/Zeta\n", &Settings::default(), Some(&dir));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(parsed.theme.0.name, "Alpha Light");
+        assert_eq!(parsed.theme.0.background, [0xfa, 0xfa, 0xfa]);
+        assert_eq!(parsed.theme.1.name, "Zeta");
+        assert_eq!(parsed.theme.1.background, [0x10, 0x20, 0x30]);
+        assert!(parsed.to_string().starts_with("theme = Alpha Light/Zeta\n"));
+
+        let (single, problems) = Settings::parse_in("theme = Zeta\n", &Settings::default(), Some(&dir));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(single.theme.0.name, "Zeta");
+        assert_eq!(single.theme.1.name, "Zeta");
+        assert!(single.to_string().starts_with("theme = Zeta\n"));
+
+        let (_, problems) = Settings::parse_in("theme = Missing\n", &Settings::default(), Some(&dir));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(
+            problems[0].1,
+            "theme is light, dark, oled, Alpha Light, Zeta, or two as macOS's appearance is light and dark, such as light/oled; not \"Missing\""
+        );
+
+        let (_, problems) = Settings::parse_in("theme = Broken\n", &Settings::default(), Some(&dir));
+        assert_eq!(problems.len(), 1);
+        assert!(!problems[0].1.contains("Broken\","), "broken file should not be listed as an available theme: {}", problems[0].1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_app_is_woken_when_a_file_in_the_themes_folder_changes() {
+        let dir = std::env::temp_dir().join(format!("ms-settings-themes-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config").join("settings");
+        let themes = dir.join("config").join("themes");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (seen, watched) = (calls.clone(), path.clone());
+        std::thread::spawn(move || watch(&watched, move || _ = seen.fetch_add(1, Ordering::SeqCst)));
+        let woken = |n: usize| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while calls.load(Ordering::SeqCst) < n && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            calls.load(Ordering::SeqCst)
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        // Watching must not create the settings or themes folders.
+        assert!(!themes.exists());
+        // Making an empty themes folder wakes nothing yet, but begins watching it.
+        std::fs::create_dir_all(&themes).unwrap();
+        assert_eq!(woken(0), 0);
+        // Adding a theme file wakes once.
+        let file = themes.join("Mocha");
+        std::fs::write(&file, "background = #1e1e2e\n").unwrap();
+        assert_eq!(woken(1), 1);
+        // A dotfile or rewriting the same bytes wakes nothing.
+        let dot = themes.join(".theme.tmp");
+        std::fs::write(&dot, "background = #000000\n").unwrap();
+        std::fs::remove_file(&dot).unwrap();
+        std::fs::write(&file, "background = #1e1e2e\n").unwrap();
+        assert_eq!(woken(1), 1);
+        // Editing in place wakes again.
+        std::fs::write(&file, "background = #202030\n").unwrap();
+        assert_eq!(woken(2), 2);
+        // Replacing by rename wakes again.
+        let staged = themes.join(".theme.new");
+        std::fs::write(&staged, "background = #303040\n").unwrap();
+        std::fs::rename(&staged, &file).unwrap();
+        assert_eq!(woken(3), 3);
+        // Removing the file wakes again.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(woken(4), 4);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

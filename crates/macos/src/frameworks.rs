@@ -1,8 +1,9 @@
 //! The C functions and constants of the frameworks, from the SDK's headers:
-//! CoreFoundation (`CFBase.h`, `CFString.h`, `CFURL.h`, `CFData.h`),
+//! CoreFoundation (`CFBase.h`, `CFString.h`, `CFURL.h`, `CFData.h`,
+//! `CFPropertyList.h`, `CFNumber.h`, `CFDate.h`, `CFError.h`),
 //! CoreGraphics (`CGBitmapContext.h`, `CGContext.h`, `CGColorSpace.h`,
-//! `CGImage.h`, `CGDataProvider.h`), CoreText (`CTFont.h`), ImageIO
-//! (`CGImageDestination.h`, `CGImageSource.h`) and Metal (`MTLDevice.h`).
+//! `CGColor.h`, `CGImage.h`, `CGDataProvider.h`), CoreText (`CTFont.h`),
+//! ImageIO (`CGImageDestination.h`, `CGImageSource.h`) and Metal (`MTLDevice.h`).
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -11,6 +12,8 @@ use crate::dl::framework;
 use crate::objc::{Encode, Id};
 
 pub type CFTypeRef = *const c_void;
+pub type CFTypeID = usize;
+pub type CFOptionFlags = usize;
 pub type CFIndex = isize;
 
 #[repr(C)]
@@ -55,6 +58,9 @@ unsafe impl Encode for CGRect {
 }
 
 pub const UTF8: u32 = 0x0800_0100;
+pub const CF_NUMBER_FLOAT64: CFIndex = 6;
+pub const PLIST_XML: CFIndex = 100;
+pub const PLIST_BINARY: CFIndex = 200;
 pub const ALPHA_NONE: u32 = 0;
 pub const ALPHA_PREMULTIPLIED_LAST: u32 = 1;
 pub const ALPHA_PREMULTIPLIED_FIRST: u32 = 2;
@@ -71,16 +77,33 @@ framework! {
     fn {
         fn CFRelease(object: CFTypeRef);
         fn CFRetain(object: CFTypeRef) -> CFTypeRef;
+        fn CFGetTypeID(object: CFTypeRef) -> CFTypeID;
+        fn CFStringGetTypeID() -> CFTypeID;
         fn CFStringCreateWithBytes(allocator: CFTypeRef, bytes: *const u8, length: CFIndex, encoding: u32, external: u8) -> CFTypeRef;
+        fn CFStringGetLength(string: CFTypeRef) -> CFIndex;
+        fn CFStringGetBytes(string: CFTypeRef, range: CFRange, encoding: u32, loss: u8, external: u8, buffer: *mut u8, max_len: CFIndex, used_len: *mut CFIndex) -> CFIndex;
         fn CFURLCreateFromFileSystemRepresentation(allocator: CFTypeRef, path: *const u8, length: CFIndex, directory: u8) -> CFTypeRef;
+        fn CFDataGetTypeID() -> CFTypeID;
         fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: CFIndex) -> CFTypeRef;
         fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
         fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
+        fn CFNumberGetTypeID() -> CFTypeID;
+        fn CFNumberGetValue(number: CFTypeRef, kind: CFIndex, value: *mut c_void) -> u8;
+        fn CFBooleanGetTypeID() -> CFTypeID;
+        fn CFBooleanGetValue(boolean: CFTypeRef) -> u8;
+        fn CFDateGetTypeID() -> CFTypeID;
+        fn CFDateGetAbsoluteTime(date: CFTypeRef) -> f64;
+        fn CFErrorCopyDescription(error: CFTypeRef) -> CFTypeRef;
+        fn CFPropertyListCreateWithData(allocator: CFTypeRef, data: CFTypeRef, options: CFOptionFlags, format: *mut CFIndex, error: *mut CFTypeRef) -> CFTypeRef;
         fn CFAttributedStringCreateMutable(allocator: CFTypeRef, max_length: CFIndex) -> CFTypeRef;
         fn CFAttributedStringReplaceString(string: CFTypeRef, range: CFRange, replacement: CFTypeRef);
         fn CFAttributedStringSetAttribute(string: CFTypeRef, range: CFRange, name: CFTypeRef, value: CFTypeRef);
+        fn CFArrayGetTypeID() -> CFTypeID;
         fn CFArrayGetCount(array: CFTypeRef) -> CFIndex;
         fn CFArrayGetValueAtIndex(array: CFTypeRef, index: CFIndex) -> CFTypeRef;
+        fn CFDictionaryGetTypeID() -> CFTypeID;
+        fn CFDictionaryGetCount(dictionary: CFTypeRef) -> CFIndex;
+        fn CFDictionaryGetKeysAndValues(dictionary: CFTypeRef, keys: *mut CFTypeRef, values: *mut CFTypeRef);
         fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
         fn CFLocaleCopyCurrent() -> CFTypeRef;
         fn CFLocaleGetIdentifier(locale: CFTypeRef) -> CFTypeRef;
@@ -96,7 +119,12 @@ framework! {
     pub struct CoreGraphics = c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     fn {
         fn CGColorSpaceCreateDeviceGray() -> CFTypeRef;
+        fn CGColorSpaceCreateDeviceRGB() -> CFTypeRef;
         fn CGColorSpaceCreateWithName(name: CFTypeRef) -> CFTypeRef;
+        fn CGColorCreate(space: CFTypeRef, components: *const f64) -> CFTypeRef;
+        fn CGColorCreateCopyByMatchingToColorSpace(space: CFTypeRef, intent: i32, color: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
+        fn CGColorGetNumberOfComponents(color: CFTypeRef) -> usize;
+        fn CGColorGetComponents(color: CFTypeRef) -> *const f64;
         fn CGBitmapContextCreate(data: *mut c_void, width: usize, height: usize, bits_per_component: usize, bytes_per_row: usize, space: CFTypeRef, info: u32) -> CFTypeRef;
         fn CGBitmapContextGetData(context: CFTypeRef) -> *mut c_void;
         fn CGBitmapContextGetBytesPerRow(context: CFTypeRef) -> usize;
@@ -135,6 +163,8 @@ framework! {
     }
     const {
         kCGColorSpaceSRGB: CFTypeRef;
+        kCGColorSpaceGenericRGB: CFTypeRef;
+        kCGColorSpaceDisplayP3: CFTypeRef;
     }
 }
 

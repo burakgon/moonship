@@ -1,7 +1,13 @@
 //! The App's themes: light, dark and OLED (pure black): Apple's system
 //! colors for text and Statuses, around Terminals shown on cards.
 
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use vt::{Color, ColorKind};
+
+use crate::palette::Palette;
 
 /// An opaque color: red, green, blue.
 pub type Rgb = [u8; 3];
@@ -166,14 +172,323 @@ const DARK_PALETTE: [Rgb; 16] = [
 
 pub const THEMES: [Theme; 3] = [LIGHT, DARK, OLED];
 
+/// Whether `name` is one of the built-in themes.
+pub fn is_builtin(name: &str) -> bool {
+    THEMES.iter().any(|theme| theme.name == name)
+}
+
+/// Whether `name` is allowed as an imported theme's name: 1 to 64 bytes of
+/// UTF-8, no `/`, which parts a light theme from a dark one in the
+/// settings, and no `#`, which begins a comment there; no control
+/// character, not starting with `.`, not starting or ending with
+/// whitespace, and no built-in theme's name in any case, which the
+/// settings screen would show twice.
+pub fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.contains(['/', '#'])
+        && !name.starts_with('.')
+        && name.trim() == name
+        && !name.chars().any(char::is_control)
+        && !THEMES.iter().any(|theme| theme.name.eq_ignore_ascii_case(name))
+}
+
+/// Where imported themes live: a `themes` folder beside the settings file.
+pub fn folder() -> Option<PathBuf> {
+    folder_for(&crate::settings::path()?)
+}
+
+/// The `themes` folder beside a settings file at `settings_path`.
+pub fn folder_for(settings_path: &Path) -> Option<PathBuf> {
+    Some(settings_path.parent()?.join("themes"))
+}
+
+/// Leaks each distinct imported theme name once for the life of the process so
+/// `Theme` keeps `Copy` and `&'static str` without growing on settings reloads.
+fn intern(name: &str) -> &'static str {
+    static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut set = NAMES.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(&existing) = set.get(name) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
+
+/// The App's colors around an imported theme's Terminals, from the theme's
+/// background and text as the built-in of its kind has its own from its
+/// background and text, so that each built-in's comes back within three
+/// levels a channel: the window, the cards on it and the text on them
+/// tinted with the theme, as Rex's Tint with Theme tints its surfaces. The
+/// marks that lay white or black thinly over what is under them, and the
+/// Statuses' colors, whose meaning no theme changes, are the built-in's.
+pub fn chrome_for(background: Rgb, foreground: Rgb) -> Chrome {
+    // The color `t` of the way from the background to the text.
+    let toward = |t: f64| -> Rgb { std::array::from_fn(|i| (f64::from(background[i]) + t * (f64::from(foreground[i]) - f64::from(background[i]))).round() as u8) };
+    if !is_dark_background(background) {
+        // The window a little darker than the Terminals, and what lies on
+        // it as light as they are.
+        let [r, g, b] = background;
+        Chrome { window: toward(0.0575), label: foreground, secondary: toward(0.64), focus: [r, g, b, 0xff], lifted: background, card: background, chosen: background, ..LIGHT.chrome }
+    } else if background == [0, 0, 0] {
+        // True black, which an OLED display leaves unlit: the window too.
+        Chrome { window: background, label: foreground, secondary: toward(0.62), lifted: toward(0.157), card: toward(0.096), chosen: toward(0.253), ..OLED.chrome }
+    } else {
+        // The window a little lighter than the Terminals, and what lies on
+        // it lighter still.
+        Chrome { window: toward(0.075), label: foreground, secondary: toward(0.58), lifted: toward(0.15), card: toward(0.13), chosen: toward(0.3), ..DARK.chrome }
+    }
+}
+
+/// Whether a background color is darker than gray.
+fn is_dark_background(background: Rgb) -> bool {
+    background.iter().map(|&c| u32::from(c)).sum::<u32>() < 3 * 128
+}
+
+/// Finds a regular file in `dir` whose file name matches `name` exactly, even
+/// on a case-insensitive filesystem.
+fn exact_file(dir: &Path, name: &str) -> Option<PathBuf> {
+    let wanted = OsStr::new(name);
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        if entry.file_name() == wanted {
+            let path = entry.path();
+            return path.is_file().then_some(path);
+        }
+    }
+    None
+}
+
+/// Reads an imported Ghostty theme file; any problem yields `None`.
+fn read_imported(path: &Path, name: &str) -> Option<Theme> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let palette = Palette::from_ghostty(&text).ok()?;
+    Some(Theme::from_palette(name, &palette))
+}
+
+/// Every valid-named, non-built-in regular file in `dir`, sorted by name.
+pub(crate) fn imported_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if !is_valid_name(&name) || is_builtin(&name) {
+                return None;
+            }
+            let path = entry.path();
+            path.is_file().then_some((name, path))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// Every usable theme's name: the built-ins in their order, then the valid
+/// imported ones in `dir`, sorted.
+pub(crate) fn available_names_in(dir: Option<&Path>) -> Vec<String> {
+    every_in(dir).iter().map(|theme| theme.name.to_owned()).collect()
+}
+
+/// Every usable theme: the built-ins in their order, then the imported
+/// ones in `dir` that can be read, by name.
+fn every_in(dir: Option<&Path>) -> Vec<Theme> {
+    let imported = dir.map(imported_files).unwrap_or_default();
+    THEMES.into_iter().chain(imported.iter().filter_map(|(name, path)| read_imported(path, name))).collect()
+}
+
+/// Every usable theme, as `every_in` the themes folder lists them.
+pub fn every() -> Vec<Theme> {
+    every_in(folder().as_deref())
+}
+
+/// Every usable theme's name: the built-ins in their order, then the valid
+/// imported ones, sorted.
+pub fn available_names() -> Vec<String> {
+    available_names_in(folder().as_deref())
+}
+
+/// Lines `moonship theme list` prints, for themes in `dir`.
+pub(crate) fn list_lines(dir: Option<&Path>) -> Vec<String> {
+    let mut lines: Vec<String> = THEMES
+        .iter()
+        .map(|theme| format!("{}\t{}\tbuilt-in", theme.name, if theme.is_dark() { "dark" } else { "light" }))
+        .collect();
+    if let Some(dir) = dir {
+        for (name, path) in imported_files(dir) {
+            let kind = match read_imported(&path, &name) {
+                Some(theme) if theme.is_dark() => "dark",
+                Some(_) => "light",
+                None => "problems",
+            };
+            lines.push(format!("{name}\t{kind}\timported"));
+        }
+    }
+    lines
+}
+
+/// Imports a Ghostty or iTerm2 theme from `source` (a file path, or a Ghostty
+/// theme name looked up in `ghostty_dirs`) into `themes_dir`, returning the
+/// name it was kept as.
+pub(crate) fn import_into(themes_dir: &Path, ghostty_dirs: &[PathBuf], source: &str, name: Option<&str>) -> Result<String, String> {
+    let path = resolve_source(source, ghostty_dirs)?;
+    let derived = path
+        .file_name()
+        .and_then(|file| file.to_str())
+        .map(|file| file.strip_suffix(".itermcolors").unwrap_or(file))
+        .unwrap_or("");
+    let target_name = name.unwrap_or(derived);
+    if THEMES.iter().any(|theme| theme.name.eq_ignore_ascii_case(target_name)) {
+        return Err(format!("{target_name:?} is a built-in theme's name: give the theme another, as `moonship theme import <file> <name>`"));
+    }
+    if !is_valid_name(target_name) {
+        return Err(format!(
+            "{target_name:?} cannot name a theme: a name is 1 to 64 bytes, without / or #, control characters, a leading dot, or spaces at either end; give it another, as `moonship theme import <file> <name>`"
+        ));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let palette = if macos::plist::parse(&bytes).is_ok() {
+        Palette::from_iterm(&bytes).map_err(|reason| format!("{}: {reason}", path.display()))?
+    } else {
+        let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not valid UTF-8", path.display()))?;
+        Palette::from_ghostty(text)
+            .map_err(|problems| problems.iter().map(|problem| crate::settings::told(&path, problem)).collect::<Vec<_>>().join("\nmoonship: "))?
+    };
+    // A file with no colors, as an app's Info.plist, is not a theme.
+    if palette == Palette::default() {
+        return Err(format!("{}: no colors in it", path.display()));
+    }
+    // On a Mac's disk, names that differ in case alone are one file, which a
+    // rename over it leaves its old name: it takes the new one first.
+    if let Some(old) = std::fs::read_dir(themes_dir).into_iter().flatten().flatten().map(|entry| entry.file_name()).find(|old| {
+        old.to_str().is_some_and(|old| old != target_name && old.to_lowercase() == target_name.to_lowercase())
+    }) {
+        std::fs::rename(themes_dir.join(&old), themes_dir.join(target_name)).map_err(|e| format!("cannot rename {}: {e}", themes_dir.join(&old).display()))?;
+    }
+    write_whole(&themes_dir.join(target_name), &palette.to_ghostty())?;
+    Ok(target_name.to_owned())
+}
+
+/// Resolves an import argument: a path if it contains `/` or names an existing
+/// file, otherwise a Ghostty theme name searched in `ghostty_dirs`.
+fn resolve_source(source: &str, ghostty_dirs: &[PathBuf]) -> Result<PathBuf, String> {
+    let as_path = Path::new(source);
+    if source.contains('/') || as_path.is_file() {
+        return Ok(as_path.to_path_buf());
+    }
+    if !source.is_empty() && source != "." && source != ".." {
+        for dir in ghostty_dirs {
+            let candidate = dir.join(source);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(format!("cannot find {source:?} as a file or a Ghostty theme"))
+}
+
+/// Writes a theme file whole by renaming a new file over it, so nothing ever
+/// reads it half written.
+fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let folder = target.parent().ok_or_else(|| format!("{} has no folder", target.display()))?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    let new = folder.join(format!(".theme.{}", std::process::id()));
+    std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &target)).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("cannot write {}: {e}", target.display())
+    })
+}
+
+/// Removes an imported theme called `name` from `themes_dir`.
+pub(crate) fn remove_from(themes_dir: &Path, name: &str) -> Result<(), String> {
+    if is_builtin(name) {
+        return Err(format!("{name:?} is a built-in theme and cannot be removed"));
+    }
+    if !is_valid_name(name) {
+        return Err(format!("no imported theme called {name:?}"));
+    }
+    let path = exact_file(themes_dir, name).ok_or_else(|| format!("no imported theme called {name:?}"))?;
+    std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))
+}
+
+/// The `theme list` command.
+pub fn run_list() -> Result<(), String> {
+    for line in list_lines(folder().as_deref()) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// The `theme import` command.
+pub fn run_import(source: &str, name: Option<&str>) -> Result<(), String> {
+    let dir = folder().ok_or("no themes folder: neither MOONSHIP_SETTINGS nor HOME is set")?;
+    let kept = import_into(&dir, &ghostty_theme_dirs(), source, name)?;
+    println!("{kept}");
+    Ok(())
+}
+
+/// The `theme remove` command.
+pub fn run_remove(name: &str) -> Result<(), String> {
+    let dir = folder().ok_or("no themes folder: neither MOONSHIP_SETTINGS nor HOME is set")?;
+    remove_from(&dir, name)
+}
+
+/// Where Ghostty looks for named theme files, in order.
+fn ghostty_theme_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
+    if let Some(config) = config.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))) {
+        dirs.push(config.join("ghostty").join("themes"));
+    }
+    dirs.push(PathBuf::from("/Applications/Ghostty.app/Contents/Resources/ghostty/themes"));
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(home).join("Applications/Ghostty.app/Contents/Resources/ghostty/themes"));
+    }
+    dirs
+}
+
 impl Theme {
     pub fn named(name: &str) -> Option<Theme> {
-        THEMES.into_iter().find(|t| t.name == name)
+        Self::named_in(folder().as_deref(), name)
+    }
+
+    pub(crate) fn named_in(dir: Option<&Path>, name: &str) -> Option<Theme> {
+        if let Some(theme) = THEMES.into_iter().find(|t| t.name == name) {
+            return Some(theme);
+        }
+        if !is_valid_name(name) {
+            return None;
+        }
+        let path = exact_file(dir?, name)?;
+        read_imported(&path, name)
+    }
+
+    /// What the settings screen calls the theme: a built-in by its own
+    /// word, an imported one by its name.
+    pub fn label(&self) -> &'static str {
+        match self.name {
+            "light" => "Light",
+            "dark" => "Dark",
+            "oled" => "OLED",
+            name => name,
+        }
+    }
+
+    pub fn from_palette(name: &str, palette: &Palette) -> Theme {
+        let background = palette.background.unwrap_or(DARK.background);
+        let base = if is_dark_background(background) { DARK } else { LIGHT };
+        let foreground = palette.foreground.unwrap_or(base.foreground);
+        let cursor = palette.cursor.unwrap_or(foreground);
+        let selection = palette.selection_background.unwrap_or(base.selection);
+        // Indexed colors 16 to 255 are not taken; Theme::color computes the cube and grays.
+        let colors = std::array::from_fn(|i| palette.indexed.get(&(i as u8)).copied().unwrap_or(base.palette[i]));
+        Theme { name: intern(name), background, foreground, cursor, selection, palette: colors, chrome: chrome_for(background, foreground) }
     }
 
     /// Whether the theme is a dark one: its background darker than gray.
     pub fn is_dark(&self) -> bool {
-        self.background.iter().map(|&c| u32::from(c)).sum::<u32>() < 3 * 128
+        is_dark_background(self.background)
     }
 
     /// The colors of text the find bar found, ink and background: the
@@ -202,5 +517,285 @@ impl Theme {
                 [gray, gray, gray]
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn valid_and_invalid_theme_names() {
+        assert!(is_valid_name("Catppuccin Mocha"));
+        assert!(is_valid_name("a"));
+        assert!(is_valid_name(&"a".repeat(64)));
+        assert!(is_valid_name("my-theme_1.0"));
+        assert!(is_valid_name("日本語"));
+        assert!(is_valid_name("Darkest"));
+
+        assert!(!is_valid_name(""));
+        assert!(!is_valid_name(&"a".repeat(65)));
+        assert!(!is_valid_name(&"ğ".repeat(33)));
+        assert!(!is_valid_name("a/b"));
+        assert!(!is_valid_name("/a"));
+        assert!(!is_valid_name("a/"));
+        assert!(!is_valid_name("."));
+        assert!(!is_valid_name(".."));
+        assert!(!is_valid_name(".hidden"));
+        assert!(!is_valid_name(" leading"));
+        assert!(!is_valid_name("trailing "));
+        assert!(!is_valid_name("a\tb"));
+        assert!(!is_valid_name("a\nb"));
+        assert!(!is_valid_name("a\0b"));
+        assert!(!is_valid_name("a\x1bb"));
+        assert!(!is_valid_name("a\x7fb"));
+        // What the settings file could not name, or the settings screen
+        // would show as a built-in.
+        assert!(!is_valid_name("Theme #2"));
+        assert!(!is_valid_name("#"));
+        assert!(!is_valid_name("Dark"));
+        assert!(!is_valid_name("OLED"));
+        assert!(!is_valid_name("light"));
+
+        assert!(is_builtin("light"));
+        assert!(is_builtin("dark"));
+        assert!(is_builtin("oled"));
+        assert!(!is_builtin("Dark"));
+        assert!(!is_builtin("Catppuccin Mocha"));
+    }
+
+    #[test]
+    fn the_chrome_made_from_a_built_ins_background_and_text_is_its_own_within_three_levels() {
+        for theme in THEMES {
+            let made = chrome_for(theme.background, theme.foreground);
+            let own = theme.chrome;
+            for (what, made, own) in [
+                ("window", made.window, own.window),
+                ("label", made.label, own.label),
+                ("secondary", made.secondary, own.secondary),
+                ("lifted", made.lifted, own.lifted),
+                ("card", made.card, own.card),
+                ("chosen", made.chosen, own.chosen),
+            ] {
+                assert!(made.iter().zip(own).all(|(&a, b)| a.abs_diff(b) <= 3), "{} {what}: {made:?}, not {own:?}", theme.name);
+            }
+            let (made, own) = (made.focus, own.focus);
+            assert!(made.iter().zip(own).all(|(&a, b)| a.abs_diff(b) <= 3), "{} focus: {made:?}, not {own:?}", theme.name);
+            let unmade = |chrome: Chrome| (chrome.focus_shadow, chrome.tile, chrome.group, chrome.rule, chrome.edge, chrome.dim, chrome.status, chrome.shadow);
+            assert_eq!(unmade(chrome_for(theme.background, theme.foreground)), unmade(theme.chrome), "{}", theme.name);
+        }
+        // Another theme's is its own: tinted with its colors, lighter than its
+        // background on dark, darker on light.
+        let night = chrome_for([0x12, 0x24, 0x36], [0xe0, 0xf0, 0xff]);
+        assert_eq!((night.window, night.label, night.card), ([0x21, 0x33, 0x45], [0xe0, 0xf0, 0xff], [0x2d, 0x3f, 0x50]));
+        let paper = chrome_for([0xf0, 0xe8, 0xd8], [0x1a, 0x1a, 0x1f]);
+        assert_eq!((paper.window, paper.focus, paper.card), ([0xe4, 0xdc, 0xcd], [0xf0, 0xe8, 0xd8, 0xff], [0xf0, 0xe8, 0xd8]));
+    }
+
+    #[test]
+    fn interned_theme_names_share_one_allocation() {
+        let first_name = String::from("Interned Theme Test");
+        let second_name = String::from("Interned Theme Test");
+        assert!(!std::ptr::eq(first_name.as_ptr(), second_name.as_ptr()));
+        let first = Theme::from_palette(&first_name, &Palette::default());
+        let second = Theme::from_palette(&second_name, &Palette::default());
+        assert_eq!(first.name, "Interned Theme Test");
+        assert!(std::ptr::eq(first.name, second.name));
+    }
+
+    #[test]
+    fn from_palette_fills_missing_colors_from_the_matching_builtin() {
+        // Empty palette falls back to dark background and dark built-in.
+        let empty = Theme::from_palette("empty", &Palette::default());
+        assert_eq!(empty.background, DARK.background);
+        assert_eq!(empty.foreground, DARK.foreground);
+        assert_eq!(empty.cursor, DARK.foreground);
+        assert_eq!(empty.selection, DARK.selection);
+        assert_eq!(empty.palette, DARK.palette);
+        assert_eq!(empty.chrome, chrome_for(DARK.background, DARK.foreground));
+
+        // Light background alone falls back to light built-in.
+        let light_only = Theme::from_palette("light-only", &Palette { background: Some([0xf8, 0xf8, 0xf8]), ..Palette::default() });
+        assert!(!light_only.is_dark());
+        assert_eq!(light_only.background, [0xf8, 0xf8, 0xf8]);
+        assert_eq!(light_only.foreground, LIGHT.foreground);
+        assert_eq!(light_only.cursor, LIGHT.foreground);
+        assert_eq!(light_only.selection, LIGHT.selection);
+        assert_eq!(light_only.palette, LIGHT.palette);
+        assert_eq!(light_only.chrome, chrome_for([0xf8, 0xf8, 0xf8], LIGHT.foreground));
+
+        // Cursor falls back to the palette's foreground when cursor is absent.
+        let custom_fg = Theme::from_palette(
+            "custom-fg",
+            &Palette { background: Some([0x10, 0x10, 0x20]), foreground: Some([0xee, 0xdd, 0xcc]), ..Palette::default() },
+        );
+        assert_eq!(custom_fg.cursor, [0xee, 0xdd, 0xcc]);
+        assert_eq!(custom_fg.chrome, chrome_for([0x10, 0x10, 0x20], [0xee, 0xdd, 0xcc]));
+
+        // Explicit cursor, selection, and indexed 0..16 override; 16..255 are not taken.
+        let full = Theme::from_palette(
+            "custom-light",
+            &Palette {
+                background: Some([0xf0, 0xf0, 0xe8]),
+                foreground: Some([0x20, 0x20, 0x20]),
+                cursor: Some([0xcc, 0x22, 0x11]),
+                cursor_text: Some([0xff, 0xff, 0xff]),
+                selection_background: Some([0xaa, 0xbb, 0xcc]),
+                selection_foreground: Some([0x00, 0x00, 0x00]),
+                indexed: BTreeMap::from([(0, [1, 2, 3]), (15, [250, 251, 252]), (200, [9, 9, 9])]),
+            },
+        );
+        let copy = full;
+        assert_eq!(copy, full);
+        assert_eq!(full.cursor, [0xcc, 0x22, 0x11]);
+        assert_eq!(full.selection, [0xaa, 0xbb, 0xcc]);
+        assert_eq!(full.palette[0], [1, 2, 3]);
+        assert_eq!(full.palette[1], LIGHT.palette[1]);
+        assert_eq!(full.palette[15], [250, 251, 252]);
+        assert_eq!(full.chrome, chrome_for([0xf0, 0xf0, 0xe8], [0x20, 0x20, 0x20]));
+        // Indexed 200 stays the computed xterm cube color, not [9, 9, 9].
+        assert_ne!(full.color(Color::indexed(200), full.foreground), [9, 9, 9]);
+    }
+
+    #[test]
+    fn named_in_prefers_builtins_matches_exact_case_and_skips_broken_files() {
+        let dir = std::env::temp_dir().join(format!("ms-theme-named-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file with a built-in name is never read.
+        std::fs::write(dir.join("dark"), "background = #ff0000\n").unwrap();
+        std::fs::write(dir.join("Catppuccin Mocha"), "background = #1e1e2e\nforeground = #cdd6f4\n").unwrap();
+        std::fs::write(dir.join("Alpha"), "background = #f5f5f5\n").unwrap();
+        std::fs::write(dir.join("Broken"), "background = red\n").unwrap();
+        std::fs::write(dir.join(".hidden"), "background = #112233\n").unwrap();
+        std::fs::create_dir_all(dir.join("Subdir")).unwrap();
+
+        assert_eq!(Theme::named_in(Some(&dir), "dark"), Some(DARK));
+        let mocha = Theme::named_in(Some(&dir), "Catppuccin Mocha").unwrap();
+        assert_eq!(mocha.name, "Catppuccin Mocha");
+        assert_eq!(mocha.background, [0x1e, 0x1e, 0x2e]);
+        assert_eq!(mocha.foreground, [0xcd, 0xd6, 0xf4]);
+        // Exact filename match even on case-insensitive APFS.
+        assert_eq!(Theme::named_in(Some(&dir), "catppuccin mocha"), None);
+        assert_eq!(Theme::named_in(Some(&dir), "Broken"), None);
+        assert_eq!(Theme::named_in(Some(&dir), ".hidden"), None);
+        assert_eq!(Theme::named_in(Some(&dir), "Subdir"), None);
+        assert_eq!(Theme::named_in(Some(&dir), "../outside"), None);
+        assert_eq!(available_names_in(Some(&dir)), vec!["light", "dark", "oled", "Alpha", "Catppuccin Mocha"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_import_replace_and_remove_work_and_refuse_bad_inputs() {
+        let root = std::env::temp_dir().join(format!("ms-theme-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let themes = root.join("themes");
+        let ghostty = root.join("ghostty-themes");
+        std::fs::create_dir_all(&ghostty).unwrap();
+
+        // Listing when the themes folder does not exist returns built-ins alone
+        // and does not create the folder.
+        assert_eq!(
+            list_lines(Some(&themes)),
+            vec!["light\tlight\tbuilt-in", "dark\tdark\tbuilt-in", "oled\tdark\tbuilt-in"]
+        );
+        assert!(!themes.exists());
+
+        // Import a Ghostty file by path (default name = file name).
+        let ghostty_file = root.join("Solar Dark");
+        std::fs::write(&ghostty_file, "background = #101418\nforeground = #e0e4e8\n").unwrap();
+        let kept = import_into(&themes, std::slice::from_ref(&ghostty), ghostty_file.to_str().unwrap(), None).unwrap();
+        assert_eq!(kept, "Solar Dark");
+
+        // Import an iTerm2 XML plist (strips `.itermcolors` extension).
+        let iterm_file = root.join("Daylight.itermcolors");
+        let xml = concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<plist version=\"1.0\"><dict>\n",
+            "<key>Background Color</key><dict>",
+            "<key>Red Component</key><real>0.95</real>",
+            "<key>Green Component</key><real>0.95</real>",
+            "<key>Blue Component</key><real>0.9</real>",
+            "<key>Color Space</key><string>sRGB</string>",
+            "</dict>\n</dict></plist>\n",
+        );
+        std::fs::write(&iterm_file, xml).unwrap();
+        let kept = import_into(&themes, std::slice::from_ref(&ghostty), iterm_file.to_str().unwrap(), None).unwrap();
+        assert_eq!(kept, "Daylight");
+
+        // Import a Ghostty theme by name from ghostty_dirs, with an explicit override name.
+        std::fs::write(ghostty.join("From Ghostty"), "background = #221133\n").unwrap();
+        let kept = import_into(&themes, std::slice::from_ref(&ghostty), "From Ghostty", Some("Renamed")).unwrap();
+        assert_eq!(kept, "Renamed");
+
+        // Put a broken file by hand and check list marks it as `problems`.
+        std::fs::write(themes.join("Broken"), "background = red\n").unwrap();
+        assert_eq!(
+            list_lines(Some(&themes)),
+            vec![
+                "light\tlight\tbuilt-in",
+                "dark\tdark\tbuilt-in",
+                "oled\tdark\tbuilt-in",
+                "Broken\tproblems\timported",
+                "Daylight\tlight\timported",
+                "Renamed\tdark\timported",
+                "Solar Dark\tdark\timported",
+            ]
+        );
+
+        // Replacing an existing imported theme succeeds and updates its colors.
+        std::fs::write(&ghostty_file, "background = #fefefe\n").unwrap();
+        assert_eq!(import_into(&themes, std::slice::from_ref(&ghostty), ghostty_file.to_str().unwrap(), None).unwrap(), "Solar Dark");
+        assert!(!Theme::named_in(Some(&themes), "Solar Dark").unwrap().is_dark());
+
+        // Refusals: built-in names, invalid names, bad Ghostty file with line numbers, missing source.
+        assert!(import_into(&themes, std::slice::from_ref(&ghostty), ghostty_file.to_str().unwrap(), Some("dark")).is_err());
+        assert!(import_into(&themes, std::slice::from_ref(&ghostty), ghostty_file.to_str().unwrap(), Some("bad/name")).is_err());
+        assert!(import_into(&themes, std::slice::from_ref(&ghostty), ghostty_file.to_str().unwrap(), Some(".dot")).is_err());
+        assert!(import_into(&themes, std::slice::from_ref(&ghostty), ghostty_file.to_str().unwrap(), Some(" padded")).is_err());
+        assert!(import_into(&themes, std::slice::from_ref(&ghostty), "no-such-ghostty-theme", None).is_err());
+        let bad_ghostty = root.join("bad-ghostty");
+        std::fs::write(&bad_ghostty, "background = #112233\nforeground = blue\n").unwrap();
+        let err = import_into(&themes, std::slice::from_ref(&ghostty), bad_ghostty.to_str().unwrap(), Some("Bad")).unwrap_err();
+        assert!(err.contains(":2:") && err.contains("#rrggbb"), "{err}");
+        // A name the settings could not hold, or a built-in's in another
+        // case, is refused with how to give another; so is a file with no
+        // colors in it, as an app's Info.plist.
+        let hashed = root.join("Theme #2");
+        std::fs::write(&hashed, "background = #112233\n").unwrap();
+        let err = import_into(&themes, std::slice::from_ref(&ghostty), hashed.to_str().unwrap(), None).unwrap_err();
+        assert!(err.contains("\"Theme #2\" cannot name a theme") && err.contains("moonship theme import <file> <name>"), "{err}");
+        assert_eq!(import_into(&themes, std::slice::from_ref(&ghostty), hashed.to_str().unwrap(), Some("Theme 2")).unwrap(), "Theme 2");
+        let err = import_into(&themes, std::slice::from_ref(&ghostty), hashed.to_str().unwrap(), Some("OLED")).unwrap_err();
+        assert!(err.contains("built-in theme's name"), "{err}");
+        let plist = root.join("Info.plist");
+        std::fs::write(&plist, "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleName</key><string>App</string></dict></plist>").unwrap();
+        let err = import_into(&themes, std::slice::from_ref(&ghostty), plist.to_str().unwrap(), Some("App")).unwrap_err();
+        assert!(err.ends_with("Info.plist: no colors in it"), "{err}");
+        let empty = root.join("Empty");
+        std::fs::write(&empty, "# nothing\nfont-size = 12\n").unwrap();
+        assert!(import_into(&themes, std::slice::from_ref(&ghostty), empty.to_str().unwrap(), None).unwrap_err().ends_with("no colors in it"));
+        assert!(!themes.join("App").exists() && !themes.join("Empty").exists());
+        // Imported again under a name that differs in case alone, a theme
+        // takes the new name, on a Mac's disk too.
+        assert_eq!(import_into(&themes, std::slice::from_ref(&ghostty), hashed.to_str().unwrap(), Some("THEME 2")).unwrap(), "THEME 2");
+        let names: Vec<String> = std::fs::read_dir(&themes).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).filter(|name| name.eq_ignore_ascii_case("theme 2")).collect();
+        assert_eq!(names, ["THEME 2"]);
+        assert!(Theme::named_in(Some(&themes), "THEME 2").is_some());
+
+        // Removing built-ins or missing themes is refused; removing imported succeeds.
+        assert!(remove_from(&themes, "light").is_err());
+        assert!(remove_from(&themes, "dark").is_err());
+        assert!(remove_from(&themes, "oled").is_err());
+        assert!(remove_from(&themes, "No Such Theme").is_err());
+        // Wrong case must not delete "Daylight" on case-insensitive APFS.
+        assert!(remove_from(&themes, "daylight").is_err());
+        assert!(Theme::named_in(Some(&themes), "Daylight").is_some());
+        remove_from(&themes, "Daylight").unwrap();
+        assert!(Theme::named_in(Some(&themes), "Daylight").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

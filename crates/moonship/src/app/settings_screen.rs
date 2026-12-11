@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use super::glyphs::Style;
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
-use super::theme::{LIGHT, Rgba, THEMES, Theme};
+use super::theme::{self, Rgba, Theme};
 use crate::settings::{self, Settings};
 
 /// Sizes, in points.
@@ -52,8 +52,12 @@ pub enum Look {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
     Look(Look),
-    /// The dark theme, by name.
-    DarkTheme(&'static str),
+    /// The light theme before or after the one chosen, as `theme::every`
+    /// lists them; and the dark one.
+    LightPrevious,
+    LightNext,
+    DarkPrevious,
+    DarkNext,
     FontPrevious,
     FontNext,
     SizeDown,
@@ -72,7 +76,10 @@ impl Control {
             Control::Look(Look::Auto) => "appearance-auto",
             Control::Look(Look::Light) => "appearance-light",
             Control::Look(Look::Dark) => "appearance-dark",
-            Control::DarkTheme(name) => return Cow::Owned(format!("dark-{name}")),
+            Control::LightPrevious => "light-previous",
+            Control::LightNext => "light-next",
+            Control::DarkPrevious => "dark-previous",
+            Control::DarkNext => "dark-next",
             Control::FontPrevious => "font-previous",
             Control::FontNext => "font-next",
             Control::SizeDown => "size-down",
@@ -108,9 +115,9 @@ enum Row {
 
 /// The settings screen, as last laid out.
 pub struct SettingsScreen {
-    /// The dark theme chosen last: kept while the file names none, as when
-    /// the light theme alone is chosen.
-    dark: Theme,
+    /// The light and dark themes chosen last: each kept while the file
+    /// names none of its kind, as when the other alone is chosen.
+    chosen: (Theme, Theme),
     /// The monospaced fonts installed, listed when first wanted.
     fonts: Option<Vec<String>>,
     scale: f64,
@@ -121,29 +128,34 @@ pub struct SettingsScreen {
     /// counts those not shown), its place, what it says.
     problems: Vec<(Option<usize>, Rect, String)>,
     foot: Rect,
-    /// Whether the dark theme can be chosen: not while the light one alone
-    /// is.
-    dark_shown: bool,
+    /// Whether the light theme can be chosen, and the dark one: each not
+    /// while the other alone is.
+    shown: (bool, bool),
 }
 
 impl SettingsScreen {
-    /// The screen, remembering `dark` as the dark theme chosen last.
-    pub fn new(dark: Theme) -> SettingsScreen {
+    /// The screen, remembering `chosen` as the light and dark themes
+    /// chosen last.
+    pub fn new(chosen: (Theme, Theme)) -> SettingsScreen {
         SettingsScreen {
-            dark,
+            chosen,
             fonts: None,
             scale: 1.0,
             card: Rect::default(),
             rows: Vec::new(),
             problems: Vec::new(),
             foot: Rect::default(),
-            dark_shown: true,
+            shown: (true, true),
         }
     }
 
-    /// The dark theme chosen last, `before` these `settings`.
-    pub fn remembered(settings: &Settings, before: Theme) -> Theme {
-        if Self::look(settings) == Look::Light { before } else { settings.theme.1 }
+    /// The light and dark themes chosen last, `before` these `settings`.
+    pub fn remembered(settings: &Settings, (light, dark): (Theme, Theme)) -> (Theme, Theme) {
+        match Self::look(settings) {
+            Look::Auto => settings.theme,
+            Look::Light => (settings.theme.0, dark),
+            Look::Dark => (light, settings.theme.1),
+        }
     }
 
     /// How the settings say the App looks.
@@ -160,14 +172,15 @@ impl SettingsScreen {
     pub fn lay_out(&mut self, size: (usize, usize), scale: f64, settings: &Settings, problems: &[settings::Problem]) {
         let px = |points: f64| (points * scale).round() as i32;
         let look = Self::look(settings);
-        self.dark = Self::remembered(settings, self.dark);
-        self.dark_shown = look != Look::Light;
+        self.chosen = Self::remembered(settings, self.chosen);
+        self.shown = (look != Look::Dark, look != Look::Light);
         self.scale = scale;
         let (width, height) = (size.0 as i32, size.1 as i32);
         let card_width = px(size::WIDTH).min(width - 2 * px(size::PAD)).max(0);
         let rows: Vec<(&'static str, Row)> = vec![
             ("Appearance", Row::Segments([(Look::Auto, "Auto"), (Look::Light, "Light"), (Look::Dark, "Dark")].into_iter().map(|(choice, text)| (Control::Look(choice), text, look == choice)).collect())),
-            ("Dark theme", Row::Segments(THEMES.iter().filter(|theme| theme.is_dark()).map(|theme| (Control::DarkTheme(theme.name), dark_label(theme.name), theme.name == self.dark.name)).collect())),
+            ("Light theme", Row::Value(Control::LightPrevious, self.chosen.0.label().to_owned(), Control::LightNext)),
+            ("Dark theme", Row::Value(Control::DarkPrevious, self.chosen.1.label().to_owned(), Control::DarkNext)),
             ("Font", Row::Value(Control::FontPrevious, settings.font.clone(), Control::FontNext)),
             ("Size", Row::Value(Control::SizeDown, format!("{} pt", settings.font_size), Control::SizeUp)),
             ("Sounds", Row::Segments(vec![(Control::Sounds(true), "On", settings.sounds), (Control::Sounds(false), "Off", !settings.sounds)])),
@@ -212,7 +225,7 @@ impl SettingsScreen {
         let px = |points: f64| (points * self.scale).round() as i32;
         let mut controls = Vec::new();
         for (label, place, row) in &self.rows {
-            if *label == "Dark theme" && !self.dark_shown {
+            if !self.is_shown(label) {
                 continue;
             }
             match row {
@@ -235,6 +248,16 @@ impl SettingsScreen {
         controls
     }
 
+    /// Whether a row can be changed: a theme's not while the other kind
+    /// alone is chosen.
+    fn is_shown(&self, label: &str) -> bool {
+        match label {
+            "Light theme" => self.shown.0,
+            "Dark theme" => self.shown.1,
+            _ => true,
+        }
+    }
+
     /// The control at a pixel of the window, if there is one.
     pub fn control_at(&self, x: f64, y: f64) -> Option<Control> {
         self.controls().into_iter().find(|(_, place)| place.contains(x, y)).map(|(control, _)| control)
@@ -248,20 +271,34 @@ impl SettingsScreen {
     /// The setting a control changes, and its new value, as the file says
     /// it; None for a control that changes none.
     pub fn change(&mut self, control: Control, settings: &Settings) -> Option<(&'static str, String)> {
-        let light = if settings.theme.0.is_dark() { LIGHT } else { settings.theme.0 };
-        let pair = |dark: Theme| format!("{}/{}", light.name, dark.name);
+        let look = Self::look(settings);
         let size = |size: f64| Some(("font-size", size.clamp(6.0, 72.0).to_string()));
+        // The theme of a kind before or after the one chosen, round.
+        let step = |now: Theme, dark: bool, on: bool| {
+            let themes: Vec<Theme> = theme::every().into_iter().filter(|theme| theme.is_dark() == dark).collect();
+            let at = themes.iter().position(|theme| theme.name == now.name);
+            let count = themes.len();
+            match (at, on) {
+                (Some(at), true) => themes[(at + 1) % count],
+                (Some(at), false) => themes[(at + count - 1) % count],
+                (None, _) => themes[0],
+            }
+        };
         match control {
-            Control::Look(Look::Auto) => Some(("theme", pair(self.dark))),
-            Control::Look(Look::Light) => Some(("theme", light.name.to_owned())),
-            Control::Look(Look::Dark) => Some(("theme", self.dark.name.to_owned())),
-            Control::DarkTheme(name) => {
-                self.dark = Theme::named(name)?;
-                match Self::look(settings) {
-                    Look::Auto => Some(("theme", pair(self.dark))),
-                    Look::Dark => Some(("theme", self.dark.name.to_owned())),
-                    Look::Light => None,
-                }
+            Control::Look(_) | Control::LightPrevious | Control::LightNext | Control::DarkPrevious | Control::DarkNext => {
+                // A row of the kind not shown has no controls to change it.
+                let (light, dark) = match (control, self.chosen) {
+                    (Control::LightPrevious | Control::LightNext, (light, dark)) => (step(light, false, control == Control::LightNext), dark),
+                    (Control::DarkPrevious | Control::DarkNext, (light, dark)) => (light, step(dark, true, control == Control::DarkNext)),
+                    (_, chosen) => chosen,
+                };
+                self.chosen = (light, dark);
+                let look = if let Control::Look(look) = control { look } else { look };
+                Some(("theme", match look {
+                    Look::Auto => format!("{}/{}", light.name, dark.name),
+                    Look::Light => light.name.to_owned(),
+                    Look::Dark => dark.name.to_owned(),
+                }))
             }
             Control::FontPrevious | Control::FontNext => {
                 let fonts = self.fonts.get_or_insert_with(|| {
@@ -318,7 +355,7 @@ impl SettingsScreen {
         let [r, g, b] = chrome.chosen;
         let chosen_color = [r, g, b, 255];
         for (name, place, row) in &self.rows {
-            let shown = *name != "Dark theme" || self.dark_shown;
+            let shown = self.is_shown(name);
             let text_color = if shown { chrome.label } else { chrome.secondary };
             let baseline = place.y + px(size::CONTROL_BASE);
             marks.push(label(Cow::Borrowed(name), Style::Entry, left, baseline, px(size::LABEL) - px(8.0), Align::Start, chrome.secondary));
@@ -340,7 +377,7 @@ impl SettingsScreen {
                 }
                 Row::Value(before, value, _) => {
                     let button = px(size::BUTTON).min(place.width / 3);
-                    let (less, more) = if matches!(before, Control::FontPrevious | Control::OptionPrevious) { ("‹", "›") } else { ("−", "+") };
+                    let (less, more) = if *before == Control::SizeDown { ("−", "+") } else { ("‹", "›") };
                     marks.push(label(Cow::Borrowed(less), Style::Entry, place.x, baseline, button, Align::Center, text_color));
                     marks.push(label(Cow::Borrowed(value), Style::Entry, place.x + button, baseline, place.width - 2 * button, Align::Center, text_color));
                     marks.push(label(Cow::Borrowed(more), Style::Entry, place.x + place.width - button, baseline, button, Align::Center, text_color));
@@ -356,10 +393,3 @@ impl SettingsScreen {
     }
 }
 
-/// What the screen calls a dark theme.
-fn dark_label(name: &'static str) -> &'static str {
-    match name {
-        "oled" => "OLED",
-        _ => "Dark",
-    }
-}
