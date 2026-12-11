@@ -88,6 +88,9 @@ pub fn run_app(control: bool) -> Result<(), String> {
         bar.hide(appkit::remembered(SIDEBAR_HIDDEN));
     }
     let (window, app, waker, controls) = open(control, APP_SIZE, true, writer, Some(bar), |_, _, _| Vec::new())?;
+    // The Dock's menu, and folders given to the App from outside it; the
+    // App comes forward for them, unless a test drives it.
+    window.view().serve(&menus::DOCK, !control)?;
     let follower = waker.clone();
     std::thread::spawn(move || sidebar::follow(&told, &follower));
     if control {
@@ -609,6 +612,7 @@ impl Viewer {
                     view.request_frame();
                 }
             }
+            Event::Open(path) => self.open_folder(&path),
             Event::Command(number) if number >= ROW_TAG => {
                 let (id, action) = (((number - ROW_TAG) >> 4) as u32, (number - ROW_TAG) & 0xf);
                 self.row_command(view, id, action);
@@ -1502,6 +1506,16 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Opens a shell in a folder given to the App from outside its window,
+    /// or in the folder of a file given, and shows it, as Terminal.app and
+    /// Ghostty open a window there.
+    fn open_folder(&self, path: &str) {
+        let path = Path::new(path);
+        let Some(folder) = (if path.is_dir() { Some(path) } else { path.parent().filter(|_| path.exists()) }).filter(|folder| folder.is_dir()) else { return };
+        let (argv, _, env) = cli::new_shell();
+        let _ = self.requests.send((Request::Open { argv, cwd: folder.to_string_lossy().into_owned(), env }, Some(Asker::Show)));
+    }
+
     fn new_terminal(&self) {
         let (argv, home, env) = cli::new_shell();
         let here = self.panes.get(self.focused).and_then(|pane| self.bar.as_ref()?.works_in(pane.id));
@@ -2215,6 +2229,11 @@ impl Viewer {
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
             ["window-title"] => reply_text(&view.window_title()),
+            // What Finder, the Dock and Finder's service ask of the App.
+            ["open-with", path @ ..] => reply(appkit::open_with_app(&[&path.join(" ")])),
+            ["serve-folder", path @ ..] => reply(appkit::serve_through(&format!("com.bgnresearch.moonship.test.service.{}", std::process::id()), "public.file-url", &format!("file://{}", path.join(" ")))),
+            ["dock-menu"] => reply_text(&appkit::dock_titles().join("\n")),
+            ["dock-choose", title @ ..] => reply(appkit::choose_in_dock(&title.join(" "))),
             ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
             [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {

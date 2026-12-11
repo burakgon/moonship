@@ -9367,6 +9367,52 @@ fn a_new_pane_opens_beside_the_terminal_in_its_folder_and_is_looked_at() {
 }
 
 #[test]
+fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let (dropped, finder, served) = (home.join("dropped"), home.join("finder"), home.join("served folder"));
+    for folder in [&dropped, &finder, &served] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(finder.join("notes.txt"), "").unwrap();
+    let mut app = AppWindow::open_app(&ms);
+    let layout = wait_for_layout(&ms, |layout| layout.starts_with("tab "));
+    let mut count = layout.lines().filter(|line| line.starts_with("tab ")).count();
+    // Each opens a Terminal of its own and shows it: the Terminal with keys.
+    let mut opened = |app: &mut AppWindow, ask: &str| {
+        assert_eq!(app.ask(ask), "ok");
+        count += 1;
+        let layout = wait_for_layout(&ms, |layout| layout.lines().filter(|line| line.starts_with("tab ")).count() == count);
+        let id = layout.lines().last().unwrap().strip_prefix("focus ").unwrap().to_owned();
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
+        id
+    };
+    let pwd = |id: &str, folder: &std::path::Path| {
+        ms.ok(&["write", id, "pwd\r"]);
+        let names = [folder.to_str().unwrap().to_owned(), folder.canonicalize().unwrap().to_str().unwrap().to_owned()];
+        ms.wait_for_screen(id, |rows| rows.iter().any(|row| names.iter().any(|name| row.trim_end() == name)));
+    };
+    // A folder dropped on the Dock's icon, or opened with the App, as
+    // Terminal.app and Ghostty open a window there.
+    let id = opened(&mut app, &format!("open-with {}", dropped.display()));
+    pwd(&id, &dropped);
+    // A file: in its folder.
+    let id = opened(&mut app, &format!("open-with {}", finder.join("notes.txt").display()));
+    pwd(&id, &finder);
+    // Finder's service, with a folder chosen; its name may have a space.
+    let id = opened(&mut app, &format!("serve-folder {}", served.display()));
+    pwd(&id, &served);
+    // The Dock's menu opens a Terminal too.
+    assert_eq!(app.ask("dock-menu"), "ok New Terminal");
+    opened(&mut app, "dock-choose New Terminal");
+    // What is not there opens nothing.
+    assert_eq!(app.ask(&format!("open-with {}", home.join("missing").display())), "ok");
+    assert_eq!(app.ask("new-terminal"), "ok");
+    let layout = wait_for_layout(&ms, |layout| layout.lines().filter(|line| line.starts_with("tab ")).count() > count);
+    assert_eq!(layout.lines().filter(|line| line.starts_with("tab ")).count(), count + 1, "{layout}");
+}
+
+#[test]
 fn a_new_terminal_opens_in_the_folder_of_the_one_with_keys() {
     let ms = Moonship::new();
     let home = ms.dir.join("home");

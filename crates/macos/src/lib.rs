@@ -22,5 +22,5 @@ pub use frameworks::os;
 
 /// Every Objective-C method this crate sends, for the tests to check.
 pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
-    [cf::SIGNATURES, metal::SIGNATURES, appkit::SIGNATURES, appkit::CALLBACKS, sound::SIGNATURES].into_iter().flatten()
+    [cf::SIGNATURES, metal::SIGNATURES, appkit::SIGNATURES, appkit::CALLBACKS, appkit::DELEGATE_CALLBACKS, sound::SIGNATURES].into_iter().flatten()
 }

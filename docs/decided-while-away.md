@@ -841,6 +841,16 @@ say the word and it changes.
   row shows, which Mission Control, the Window menu and VoiceOver read, its
   title bar hiding it; "Moonship" with no Terminal. Proven against 3
   deliberately broken builds.
+- **A folder given to Moonship from outside its window opens a Terminal
+  there** (since 2026-12-11), as Terminal.app, Ghostty and iTerm2 open one:
+  dropped on the Dock's icon or opened with Moonship from Finder (which
+  lists Moonship for folders, never as their default), or through Finder's
+  service "New Moonship Terminal Here"; a file, in its folder; a path that
+  is not there, nowhere. The Dock icon's menu has New Terminal. The App
+  comes forward for each, as a click on the Dock would bring it. Proven
+  through the App's delegate, as Finder and the Dock reach it, against 6
+  deliberately broken builds; Finder lists a service once macOS has read
+  the installed bundle, which a test does not wait for.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

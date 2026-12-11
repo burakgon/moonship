@@ -173,6 +173,10 @@ pub enum Event {
     /// One of the application's commands was chosen, from a menu or by its
     /// key.
     Command(isize),
+    /// A folder, or a file in one, was given to the application from
+    /// outside its window: dropped on its Dock icon, opened with it from
+    /// Finder, or sent by Finder's service.
+    Open(String),
 }
 
 /// What was dropped on the view: a file, by its path, or text.
@@ -349,6 +353,14 @@ methods! {
     fn set_string_for_type(string: Id, kind: Id) -> bool = Instance c"NSPasteboard" c"setString:forType:";
     fn release_globally() = Instance c"NSPasteboard" c"releaseGlobally";
     fn new_object() -> Id = Class c"NSObject" c"new";
+    fn file_url_with_path(path: Id) -> Id = Class c"NSURL" c"fileURLWithPath:";
+    fn set_app_delegate(delegate: Id) = Instance c"NSApplication" c"setDelegate:";
+    fn app_delegate() -> Id = Instance c"NSApplication" c"delegate";
+    fn set_services_provider(provider: Id) = Instance c"NSApplication" c"setServicesProvider:";
+    fn activate_app() = Instance c"NSApplication" c"activate";
+    fn ask_to_open_urls(app: Id, urls: Id) = Protocol c"NSApplicationDelegate" c"application:openURLs:";
+    fn ask_for_dock_menu(app: Id) -> Id = Protocol c"NSApplicationDelegate" c"applicationDockMenu:";
+    fn perform_action_for_item_at_index(index: isize) = Instance c"NSMenu" c"performActionForItemAtIndex:";
     fn init_menu(title: Id) -> Id = Instance c"NSMenu" c"initWithTitle:";
     fn add_item(item: Id) = Instance c"NSMenu" c"addItem:";
     fn add_item_with_title(title: Id, action: Sel, key: Id) -> Id = Instance c"NSMenu" c"addItemWithTitle:action:keyEquivalent:";
@@ -972,6 +984,29 @@ impl View {
         })
     }
 
+    /// Has the view serve what the application is asked from outside its
+    /// window: the Dock's menu, of `dock`, and folders opened with it,
+    /// dropped on its Dock icon or sent by Finder's service, each told as
+    /// `Event::Open`. With `forward`, the application comes forward for
+    /// each, as Terminal.app does: never for a test.
+    pub fn serve(self, dock: &'static [MenuItem], forward: bool) -> Result<(), String> {
+        let class = delegate_class()?;
+        let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
+        SERVED.set(Served { view: self.0 as usize, forward, dock }).map_err(|_| "the application is served already")?;
+        // SAFETY: the shared application; a delegate made here and kept for
+        // the life of the process, as the application does not retain it.
+        unsafe {
+            let delegate = new_object(class);
+            if delegate.is_null() {
+                return Err("no delegate".into());
+            }
+            let app = shared_application(app);
+            set_app_delegate(app, delegate);
+            set_services_provider(app, delegate);
+        }
+        Ok(())
+    }
+
     /// Calls the view's window `title`: what Mission Control, the Window
     /// menu and VoiceOver call it, its title bar hiding it.
     pub fn set_window_title(self, title: &str) {
@@ -1368,6 +1403,226 @@ fn deliver(view: Id, event: Event) {
     {
         eprintln!("moonship: cannot show a menu: {reason}");
     }
+}
+
+/// What the application's delegate serves, and the view it tells.
+struct Served {
+    view: usize,
+    forward: bool,
+    dock: &'static [MenuItem],
+}
+
+static SERVED: OnceLock<Served> = OnceLock::new();
+
+/// The methods of its protocol the application's delegate implements, for
+/// the tests to check against their declarations.
+pub const DELEGATE_CALLBACKS: &[Signature] = &[
+    Signature {
+        owner: Owner::Protocol(c"NSApplicationDelegate"),
+        selector: c"applicationDockMenu:",
+        declared: || <extern "C" fn(Id, Sel, Id) -> Id as objc::Imp>::encoding(),
+    },
+    Signature {
+        owner: Owner::Protocol(c"NSApplicationDelegate"),
+        selector: c"application:openURLs:",
+        declared: || <extern "C" fn(Id, Sel, Id, Id) as objc::Imp>::encoding(),
+    },
+];
+
+/// The application's delegate: its Dock menu, and folders given to it.
+fn delegate_class() -> Result<Id, String> {
+    static CLASS: OnceLock<Result<usize, String>> = OnceLock::new();
+    CLASS
+        .get_or_init(|| {
+            let mut decl = ClassDecl::new(c"MoonshipAppDelegate", c"NSObject").ok_or("cannot define MoonshipAppDelegate")?;
+            let dock_menu: extern "C" fn(Id, Sel, Id) -> Id = dock_menu;
+            let dock_command: extern "C" fn(Id, Sel, Id) = dock_command;
+            let open_urls: extern "C" fn(Id, Sel, Id, Id) = open_urls;
+            let open_folder: extern "C" fn(Id, Sel, Id, Id, *mut Id) = open_folder;
+            if !(decl.protocol(c"NSApplicationDelegate")
+                && decl.method(c"applicationDockMenu:", dock_menu)
+                && decl.method(c"dockCommand:", dock_command)
+                && decl.method(c"application:openURLs:", open_urls)
+                && decl.method(c"openFolder:userData:error:", open_folder))
+            {
+                return Err("cannot define MoonshipAppDelegate's methods".into());
+            }
+            Ok(decl.register() as usize)
+        })
+        .clone()
+        .map(|class| class as Id)
+}
+
+/// The Dock's menu: made once, and kept, as AppKit asks for it each time.
+extern "C" fn dock_menu(this: Id, _: Sel, _: Id) -> Id {
+    static MENU: OnceLock<usize> = OnceLock::new();
+    let Some(served) = SERVED.get() else { return std::ptr::null_mut() };
+    *MENU.get_or_init(|| {
+        let (Some(menu_class), Some(item_class)) = (objc::class(c"NSMenu"), objc::class(c"NSMenuItem")) else { return 0 };
+        objc::autoreleasepool(|| {
+            // SAFETY: a menu made here and kept for the life of the process,
+            // and items it owns, whose target, the delegate, lives as long.
+            unsafe {
+                let Ok(title) = cf::string("") else { return 0 };
+                let menu = init_menu(cf::alloc(menu_class), title.as_id());
+                for item in served.dock {
+                    match *item {
+                        MenuItem::Separator => add_item(menu, separator_item(item_class)),
+                        MenuItem::Command(title, command, ..) => {
+                            let (Ok(title), Ok(key)) = (cf::string(title), cf::string("")) else { continue };
+                            let added = add_item_with_title(menu, title.as_id(), objc::sel(c"dockCommand:"), key.as_id());
+                            set_tag(added, command);
+                            set_target(added, this);
+                        }
+                        MenuItem::Action(..) | MenuItem::Hidden(..) => {}
+                    }
+                }
+                menu as usize
+            }
+        })
+    }) as Id
+}
+
+/// A command of the Dock's menu: told to the view, the application
+/// brought forward first.
+extern "C" fn dock_command(_: Id, _: Sel, sender: Id) {
+    let Some(served) = SERVED.get() else { return };
+    bring_forward(served);
+    // SAFETY: a menu item, the only sender of the action.
+    let command = unsafe { tag(sender) };
+    deliver(served.view as Id, Event::Command(command));
+}
+
+/// Files and folders opened with the application, or dropped on its Dock
+/// icon.
+extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
+    let Some(served) = SERVED.get() else { return };
+    let mut paths = Vec::new();
+    // SAFETY: AppKit's array of URLs, and their paths, read at once.
+    unsafe {
+        for i in 0..array_count(urls) {
+            let url = array_object_at(urls, i);
+            if is_file_url(url) && !url_path(url).is_null() {
+                paths.push(string_of(url_path(url)));
+            }
+        }
+    }
+    open_paths(served, paths);
+}
+
+/// Finder's service, given the files and folders chosen, by URL or as
+/// text.
+extern "C" fn open_folder(_: Id, _: Sel, pasteboard: Id, _: Id, _: *mut Id) {
+    let Some(served) = SERVED.get() else { return };
+    // SAFETY: the pasteboard AppKit hands the service, live for the call.
+    let items = objc::autoreleasepool(|| unsafe { dropped_items(pasteboard) });
+    let paths = items
+        .into_iter()
+        .filter_map(|item| match item {
+            Dropped::File(path) => Some(path),
+            Dropped::Text(text) => text.starts_with('/').then(|| text.trim_end().to_owned()),
+        })
+        .collect();
+    open_paths(served, paths);
+}
+
+fn open_paths(served: &Served, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    bring_forward(served);
+    for path in paths {
+        deliver(served.view as Id, Event::Open(path));
+    }
+}
+
+/// Brings the application and the view's window forward, when it may.
+fn bring_forward(served: &Served) {
+    let Some(app) = objc::class(c"NSApplication").filter(|_| served.forward) else { return };
+    // SAFETY: the shared application, and the live view's live window.
+    unsafe {
+        activate_app(shared_application(app));
+        make_key_and_order_front(view_window(served.view as Id), std::ptr::null_mut());
+    }
+}
+
+/// Opens `paths` as Finder would with the application: through its
+/// delegate. For tests.
+pub fn open_with_app(paths: &[&str]) -> Result<(), String> {
+    let (app, url_class) = (objc::class(c"NSApplication").ok_or("no NSApplication")?, objc::class(c"NSURL").ok_or("no NSURL")?);
+    let paths: Vec<_> = paths.iter().map(|path| cf::string(path)).collect::<Result<_, _>>()?;
+    objc::autoreleasepool(|| {
+        // SAFETY: the shared application and its delegate; URLs and an
+        // array autoreleased within the pool.
+        unsafe {
+            let app = shared_application(app);
+            let delegate = app_delegate(app);
+            if delegate.is_null() {
+                return Err("no delegate".into());
+            }
+            let mut urls: Vec<Id> = paths.iter().map(|path| file_url_with_path(url_class, path.as_id())).collect();
+            let array = array_with_objects(objc::class(c"NSArray").ok_or("no NSArray")?, urls.as_mut_ptr(), urls.len());
+            ask_to_open_urls(delegate, app, array);
+            Ok(())
+        }
+    })
+}
+
+/// Sends Finder's service a pasteboard of its own named `name` holding
+/// `value` as `kind`, as Finder would with the files chosen. For tests,
+/// which never touch the user's pasteboards.
+pub fn serve_through(name: &str, kind: &str, value: &str) -> Result<(), String> {
+    let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
+    let class = objc::class(c"NSPasteboard").ok_or("no NSPasteboard")?;
+    let (name, kind, value) = (cf::string(name)?, cf::string(kind)?, cf::string(value)?);
+    objc::autoreleasepool(|| {
+        // SAFETY: the application's delegate; a pasteboard of its own, live
+        // within the pool, written, handed over and released here.
+        unsafe {
+            let delegate = app_delegate(shared_application(app));
+            if delegate.is_null() {
+                return Err("no delegate".into());
+            }
+            let pasteboard = pasteboard_with_name(class, name.as_id());
+            clear_contents(pasteboard);
+            set_string_for_type(pasteboard, value.as_id(), kind.as_id());
+            open_folder(delegate, objc::sel(c"openFolder:userData:error:"), pasteboard, std::ptr::null_mut(), std::ptr::null_mut());
+            release_globally(pasteboard);
+            Ok(())
+        }
+    })
+}
+
+/// The titles of the Dock's menu, as the delegate gives it. For tests.
+pub fn dock_titles() -> Vec<String> {
+    dock_items().into_iter().map(|(title, _)| title).collect()
+}
+
+/// Chooses the Dock menu's item called `title`, as a click on it would.
+/// For tests.
+pub fn choose_in_dock(title: &str) -> Result<(), String> {
+    let index = dock_items().iter().position(|(shown, _)| shown == title).ok_or("no such item in the Dock's menu")?;
+    let menu = dock_items_menu().ok_or("no Dock menu")?;
+    // SAFETY: the Dock's menu, kept for the life of the process.
+    unsafe { perform_action_for_item_at_index(menu, index as isize) };
+    Ok(())
+}
+
+fn dock_items_menu() -> Option<Id> {
+    let app = objc::class(c"NSApplication")?;
+    // SAFETY: the shared application and its delegate, which answers.
+    unsafe {
+        let app = shared_application(app);
+        let delegate = app_delegate(app);
+        let menu = if delegate.is_null() { std::ptr::null_mut() } else { ask_for_dock_menu(delegate, app) };
+        (!menu.is_null()).then_some(menu)
+    }
+}
+
+fn dock_items() -> Vec<(String, isize)> {
+    let Some(menu) = dock_items_menu() else { return Vec::new() };
+    // SAFETY: the Dock's menu and its items, read at once.
+    unsafe { (0..number_of_items(menu)).map(|i| item_at_index(menu, i)).map(|item| (string_of(item_title(item)), tag(item))).collect() }
 }
 
 /// The menu bar's item for command `command`, in whichever of its menus

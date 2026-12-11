@@ -183,5 +183,9 @@ pub const APP: [Menu; 5] = [
     },
 ];
 
+/// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
+/// Ghostty's and iTerm2's open a terminal from it.
+pub const DOCK: [macos::appkit::MenuItem; 1] = [Do("New Terminal", Command::NewTerminal as isize, "", 0)];
+
 /// The menus of a window that shows one Terminal, with no Sidebar.
 pub const ONE: [Menu; 4] = [MOONSHIP, EDIT, VIEW, Menu { title: "Window", items: &[Action("Minimize", c"performMiniaturize:", "m", COMMAND)] }];
