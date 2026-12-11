@@ -18,8 +18,24 @@ made=$2/.bundle-made.$$
 gone=$2/.bundle-gone.$$
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$(dirname "$0")/../Cargo.toml" | head -n 1)
 trap 'rm -rf "$made" "$gone"' EXIT
-mkdir -p "$made/Moonship.app/Contents/MacOS"
+mkdir -p "$made/Moonship.app/Contents/MacOS" "$made/Moonship.app/Contents/Resources"
 cp "$binary" "$made/Moonship.app/Contents/MacOS/moonship"
+# The icon, made from its Icon Composer source: Assets.car keeps its layers
+# for macOS to draw in Liquid Glass in every appearance, and Moonship.icns is
+# the flat fallback. actool hands the work to an ibtoold that outlives it and
+# reads a relative path from the folder that ibtoold started in, so actool is
+# given whole paths. Without a partial Info.plist to write (its two keys are
+# in the one below) it only warns, writes no icon and still exits 0, so the
+# files themselves are checked.
+icon=$(cd "$(dirname "$0")/.." && pwd)/assets/Moonship.icon
+whole=$(cd "$made" && pwd)
+resources=$whole/Moonship.app/Contents/Resources
+log=$(xcrun actool "$icon" --compile "$resources" \
+	--app-icon Moonship --output-partial-info-plist "$whole/icon.plist" \
+	--platform macosx --target-device mac --minimum-deployment-target 26.0 \
+	--optimization space --output-format human-readable-text --errors --warnings) &&
+	[ -s "$resources/Assets.car" ] && [ -s "$resources/Moonship.icns" ] ||
+	{ printf '%s\n' "$log" >&2; exit 1; }
 cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,6 +47,10 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 	<string>Moonship</string>
 	<key>CFBundleExecutable</key>
 	<string>moonship</string>
+	<key>CFBundleIconFile</key>
+	<string>Moonship</string>
+	<key>CFBundleIconName</key>
+	<string>Moonship</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.bgnresearch.moonship</string>
 	<key>CFBundleInfoDictionaryVersion</key>

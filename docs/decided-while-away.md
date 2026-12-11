@@ -1826,6 +1826,28 @@ at `50930a4`; the protocol is
   busy Mac, where the bare binary's came in 100, and 393 ms the first time
   macOS saw the newly signed code.
 
+- **Its icon** is the Apollo Lunar Module cut out of a moon in phase, an
+  Icon Composer source in `assets/Moonship.icon` that `tools/bundle.sh`
+  compiles with Xcode's actool: macOS draws it in Liquid Glass, light,
+  dark, tinted and clear. The lander is a hole, not a shape, so that it
+  shows in the tinted and clear looks, which draw every shape as light
+  glass; its descent stage is gold, as the real one's foil, which is what
+  tells it apart at 16 px. The bundle grows to some 3.3 MB, the binary
+  in it staying under 2.
+
+- **Updates** (ADR-0007): fetched by themselves and offered as "Update to
+  x.y.z" at the Sidebar's head, as Rex and Ghostty do with Sparkle but
+  with the system's own tools; a click or quitting installs one, and the
+  Terminals run on in it. `updates = check` only tells, as Ghostty's
+  `auto-update = check`; `off` looks only when asked, through Check for
+  Updates…. Only what BGN Research's Developer ID signed is installed: a
+  build you make yourself updates by hand. Proven by tests on bundles
+  signed ad hoc, fed from files, and 17 mutants.
+
+- **A Terminal's programs find `moonship` by name**, its folder last on
+  their PATH unless it is there already, as Ghostty puts its own; and the
+  window opens where it was left.
+
 ## Crash reports
 
 - **A crash of any of Moonship's processes leaves a report of its own** in

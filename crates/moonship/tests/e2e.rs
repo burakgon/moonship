@@ -8140,6 +8140,12 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     let key = |name: &str| String::from_utf8(Command::new("plutil").args(["-extract", name, "raw", plist.to_str().unwrap()]).output().unwrap().stdout).unwrap().trim().to_owned();
     assert_eq!((key("CFBundleIdentifier"), key("CFBundleExecutable"), key("CFBundlePackageType")), ("com.bgnresearch.moonship".into(), "moonship".into(), "APPL".into()));
     assert_eq!(key("CFBundleShortVersionString"), env!("CARGO_PKG_VERSION"));
+    // Its icon: the layers macOS draws in every appearance, and the flat
+    // one for where it cannot.
+    assert_eq!((key("CFBundleIconName"), key("CFBundleIconFile")), ("Moonship".into(), "Moonship".into()));
+    for made in ["Assets.car", "Moonship.icns"] {
+        assert!(std::fs::metadata(bundle.join("Contents/Resources").join(made)).is_ok_and(|m| m.len() > 0), "no {made}");
+    }
     // Signed, though by no one: ad hoc.
     let verified = Command::new("codesign").args(["--verify", "--strict", bundle.to_str().unwrap()]).output().unwrap();
     assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
