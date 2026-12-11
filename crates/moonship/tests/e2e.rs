@@ -71,9 +71,13 @@ impl Moonship {
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
             .env_remove("MOONSHIP_TERMINAL")
-            // Where Claude Code and Ghostty keep their settings when told:
-            // the user's, which the home of its own must not lead past.
+            // Where Claude Code, Codex, OpenCode, Pi and Ghostty keep their
+            // settings when told: the user's, which the home of its own
+            // must not lead past.
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("OPENCODE_CONFIG_DIR")
+            .env_remove("PI_CODING_AGENT_DIR")
             .env_remove("XDG_CONFIG_HOME");
         // The stand-ins, and the system's own folders: never the folders
         // where the real agents are, which a resume would find and run.
@@ -5469,7 +5473,7 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
     assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
-    assert!(app_menu[at - 2].starts_with("item Settings…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 3].starts_with("item Settings…\t"), "{app_menu:#?}");
     let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
     assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
     assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
@@ -8128,7 +8132,7 @@ fn a_restore_file_that_is_not_one_brings_nothing_back_and_what_fails_to_come_bac
 }
 
 /// The stand-ins of `Moonship::with_agents`, by where they go.
-const STAND_INS: [(&str, &str); 6] = [
+const STAND_INS: [(&str, &str); 7] = [
     ("shell/sh", "#!/bin/sh\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n"),
     ("bin/b64", "#!/bin/sh\nprintf %s \"$1\" | base64\n"),
     // Reports for process $1, at time $2, the pairs that follow, signed as
@@ -8149,10 +8153,11 @@ printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
     ("bin/claude", AGENT),
     ("bin/codex", AGENT),
     ("bin/pi", AGENT),
+    ("bin/opencode", AGENT),
 ];
 
-/// claude, codex or pi, as far as Moonship can tell: tells how to resume
-/// its conversation the way the agent does, then waits for a line.
+/// claude, codex, pi or opencode, as far as Moonship can tell: tells how to
+/// resume its conversation the way the agent does, then waits for a line.
 const AGENT: &str = r#"#!/bin/sh
 name=${0##*/}
 case $name in claude) how=--resume ;; codex) how=resume ;; *) how=--session ;; esac
@@ -8183,6 +8188,9 @@ fn after_reboot(ms: &Moonship) -> Vec<String> {
 
 /// The conversation a stand-in tells of when it was given none.
 const CONVERSATION: &str = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+
+/// A conversation as OpenCode names one.
+const SESSION: &str = "ses_0195f3a2c4d6XyZ0aBcDeFgHiJ";
 
 #[test]
 fn an_agent_that_tells_how_to_resume_it_comes_back_resumed_after_a_reboot() {
@@ -8279,6 +8287,10 @@ fn only_a_report_signed_now_by_the_terminals_programs_and_naming_a_trusted_comma
             resumed(&format!("codex {u3}")),
         ),
         (format!("osc7577 $$ $(date +%s) \"argv=$(b64 pi),$(b64 --session),$(b64 {u4})\""), resumed(&format!("pi {u4}"))),
+        // OpenCode names a conversation its own way, and no other agent's.
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 opencode),$(b64 --session),$(b64 {SESSION})\""), resumed(&format!("opencode {SESSION}"))),
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 opencode),$(b64 --session),$(b64 {u4})\""), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) \"argv=$(b64 pi),$(b64 --session),$(b64 {SESSION})\""), "shell".into()),
         // Where it says, if that folder is there.
         (format!("osc7577 $$ $(date +%s) {} \"cwd=$(b64 ~/elsewhere)\"", claude(u1)), format!("claude {u1} in {}/elsewhere", home.display())),
         (format!("osc7577 $$ $(date +%s) {} \"cwd=$(b64 ~/nowhere)\"", claude(u1)), "shell".into()),
@@ -8958,6 +8970,788 @@ fn a_settings_file_that_is_not_strictly_json_is_left_as_it_is() {
     }
 }
 
+/// The command of the hook `moonship skill setup` adds for Codex.
+const CODEX_HOOK: &str = r#"/bin/sh -c '[ -n "$MOONSHIP_EXE" ] && "$MOONSHIP_EXE" hook codex 2>/dev/null || true'"#;
+
+/// Codex's hooks holding Moonship's alone, as `moonship skill setup`
+/// writes a file that was not there.
+const CODEX_FRESH: &str = r#"{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c '[ -n \"$MOONSHIP_EXE\" ] && \"$MOONSHIP_EXE\" hook codex 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
+/// A user's hooks for Codex, with another tool's among them.
+const CODEX_USERS: &str = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo checked",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo started",
+            "timeout": 5,
+            "statusMessage": "Starting"
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
+const CODEX_USERS_WITH_HOOK: &str = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo checked",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo started",
+            "timeout": 5,
+            "statusMessage": "Starting"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c '[ -n \"$MOONSHIP_EXE\" ] && \"$MOONSHIP_EXE\" hook codex 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
+/// The line that marks a skill file as Moonship's.
+const SKILL_MARK: &str = r#"<!-- Installed by "moonship skill setup". Remove it with "moonship skill remove". -->"#;
+
+/// Runs `moonship skill` with `args` in the sandbox, where the programs
+/// named are on the PATH and no other agent's is, and where new files are
+/// made for the user and their group alone to read: what it printed, what
+/// it complained of, and whether it succeeded.
+fn skill_with(ms: &Moonship, programs: &[&str], args: &[&str], env: &[(&str, &str)]) -> (String, String, bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = ms.dir.join("agents-on-path");
+    let _ = std::fs::remove_dir_all(&bin);
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in programs {
+        std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let moonship = ms.dir.join("moonship").display().to_string();
+    let words: Vec<&str> = ["-c", r#"umask 027; exec "$0" "$@""#, &moonship, "skill"].iter().chain(args).copied().collect();
+    let mut command = ms.command_from("/bin/sh".as_ref(), &words);
+    command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display()));
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let out = command.output().unwrap();
+    (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap(), out.status.success())
+}
+
+fn skill(ms: &Moonship, programs: &[&str], args: &[&str]) -> (String, String, bool) {
+    skill_with(ms, programs, args, &[])
+}
+
+/// What `moonship skill` prints for a command that worked: a line for each
+/// step, the agents it is for, skill or hook, what was done and the file;
+/// then what the user is to know.
+fn steps(rows: &[(&str, &str, &str, &std::path::Path)], notes: &[&str]) -> (String, String, bool) {
+    let rows = rows.iter().map(|(who, item, done, path)| format!("{who}\t{item}\t{done}\t{}\n", path.display()));
+    (rows.chain(notes.iter().map(|note| format!("{note}\n"))).collect(), String::new(), true)
+}
+
+/// Every file under `dir`, by its path from there, in order; a folder
+/// that holds nothing ends in a slash.
+fn files_under(dir: &std::path::Path) -> Vec<String> {
+    fn walk(dir: &std::path::Path, from: &std::path::Path, found: &mut Vec<String>) {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+        entries.sort();
+        if entries.is_empty() && dir != from {
+            found.push(format!("{}/", dir.strip_prefix(from).unwrap().display()));
+        }
+        for path in entries {
+            if path.is_dir() && !path.is_symlink() {
+                walk(&path, from, found);
+            } else {
+                found.push(path.strip_prefix(from).unwrap().display().to_string());
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(dir, dir, &mut found);
+    found
+}
+
+const NOTE_DRY: &str = "Nothing was changed: --dry-run tells what would be.";
+const NOTE_STARTED: &str = "It takes effect in conversations started from now on.";
+const NOTE_REST_STARTED: &str = "The rest takes effect in conversations started from now on.";
+const NOTE_CLAUDE_RESUMES: &str = "Claude Code's hook also tells Moonship how to bring a conversation back after a restart.";
+const NOTE_CODEX_APPROVES: &str = "Codex runs a new hook once it is approved: type /hooks in Codex.";
+const NOTE_CLAUDE_FORGETS: &str = "Claude Code no longer comes back in its conversation after a restart: `moonship hooks install` brings that back.";
+
+#[test]
+fn moonships_skill_and_hooks_go_to_the_agents_found_and_are_taken_away_leaving_no_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let (claudes, shared) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".agents/skills/moonship/SKILL.md"));
+    let (settings, hooks) = (home.join(".claude/settings.json"), home.join(".codex/hooks.json"));
+    let none = std::path::Path::new("-");
+    let status = |found: [&str; 4], skills: [&str; 2], hooked: [&str; 2]| {
+        let rows = [
+            ("claude", found[0], "skill", skills[0], claudes.as_path()),
+            ("claude", found[0], "hook", hooked[0], settings.as_path()),
+            ("codex", found[1], "skill", skills[1], shared.as_path()),
+            ("codex", found[1], "hook", hooked[1], hooks.as_path()),
+            ("opencode", found[2], "skill", skills[1], shared.as_path()),
+            ("opencode", found[2], "hook", "unsupported", none),
+            ("pi", found[3], "skill", skills[1], shared.as_path()),
+            ("pi", found[3], "hook", "unsupported", none),
+        ];
+        (rows.iter().map(|(who, found, item, state, path)| format!("{who}\t{found}\t{item}\t{state}\t{}\n", path.display())).collect::<String>(), String::new(), true)
+    };
+    let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+
+    // No agent on this Mac: the skill alone, where most of them read
+    // skills, for when one comes.
+    assert_eq!(skill(&ms, &[], &["status"]), status(["not found"; 4], ["missing"; 2], ["missing"; 2]));
+    assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), steps(&[("codex,opencode,pi", "skill", "to create", &shared)], &[NOTE_DRY]));
+    assert_eq!(files_under(&home), [""; 0]);
+    assert_eq!(skill(&ms, &[], &["setup"]), steps(&[("codex,opencode,pi", "skill", "created", &shared)], &[NOTE_STARTED]));
+    assert_eq!(files_under(&home), [".agents/skills/moonship/SKILL.md"]);
+    assert_eq!(skill(&ms, &[], &["status"]), status(["not found"; 4], ["missing", "current"], ["missing"; 2]));
+    // Taken away from every agent, found or not.
+    assert_eq!(
+        skill(&ms, &[], &["remove"]),
+        steps(&[("claude", "skill", "not there", &claudes), ("codex,opencode,pi", "skill", "removed", &shared), ("claude", "hook", "not there", &settings), ("codex", "hook", "not there", &hooks)], &[])
+    );
+    assert_eq!(files_under(&home), [".agents/skills/"]);
+
+    // Claude Code by its folder, Codex by its program: the skill where each
+    // reads skills, once for those that share it, and a hook for each.
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let found = ["found", "found", "not found", "not found"];
+    assert_eq!(skill(&ms, &["codex"], &["status"]), status(found, ["missing"; 2], ["missing"; 2]));
+    let all = |done: [&'static str; 2]| [("claude", "skill", done[0], claudes.as_path()), ("codex", "skill", done[0], shared.as_path()), ("claude", "hook", done[1], settings.as_path()), ("codex", "hook", done[1], hooks.as_path())];
+    assert_eq!(skill(&ms, &["codex"], &["setup", "--dry-run"]), steps(&all(["to create", "to add"]), &[NOTE_DRY]));
+    assert_eq!(files_under(&home), [".agents/skills/", ".claude/"]);
+    assert_eq!(skill(&ms, &["codex"], &["setup"]), steps(&all(["created", "added"]), &[NOTE_STARTED, NOTE_CODEX_APPROVES, NOTE_CLAUDE_RESUMES]));
+    assert_eq!(files_under(&home), [".agents/skills/moonship/SKILL.md", ".claude/settings.json", ".claude/skills/moonship/SKILL.md", ".codex/hooks.json"]);
+    assert_eq!((read(&settings), read(&hooks)), (FRESH.to_owned(), CODEX_FRESH.to_owned()));
+    // The skill: its name and what it is for, as each agent reads them,
+    // Moonship's mark, and where its guide is.
+    let text = read(&claudes);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!((lines[0], lines[1], lines[3], lines[4]), ("---", "name: moonship", "---", SKILL_MARK), "{text}");
+    assert!(lines[2].starts_with("description: Use the moonship command to open Terminals beside you") && text.contains("Run `moonship skill show`") && text.contains(r#""$MOONSHIP_EXE" skill show"#), "{text}");
+    assert_eq!(read(&shared), text);
+    // A skill is the user's to read as their files are; the files that
+    // hold hooks are theirs alone, as the agents keep them.
+    assert_eq!([&claudes, &shared, &settings, &hooks].map(|path| mode(path)), [0o640, 0o640, 0o600, 0o600]);
+    assert_eq!(skill(&ms, &["codex"], &["status"]), status(found, ["current"; 2], ["current"; 2]));
+    // Again: nothing to do, and nothing new to tell.
+    assert_eq!(skill(&ms, &["codex"], &["setup"]), steps(&all(["unchanged", "unchanged"]), &[]));
+
+    // Taken away: what would go, then gone, and no file left of it.
+    let gone = |done: &'static str| [("claude", "skill", done, claudes.as_path()), ("codex,opencode,pi", "skill", done, shared.as_path()), ("claude", "hook", done, settings.as_path()), ("codex", "hook", done, hooks.as_path())];
+    assert_eq!(skill(&ms, &["codex"], &["remove", "--dry-run"]), steps(&gone("to remove"), &[NOTE_DRY]));
+    assert_eq!(skill(&ms, &["codex"], &["status"]), status(found, ["current"; 2], ["current"; 2]));
+    assert_eq!(skill(&ms, &["codex"], &["remove"]), steps(&gone("removed"), &[NOTE_CLAUDE_FORGETS]));
+    assert_eq!(files_under(&home), [".agents/skills/", ".claude/skills/", ".codex/"]);
+    assert_eq!(skill(&ms, &["codex"], &["remove"]), steps(&gone("not there"), &[]));
+}
+
+#[test]
+fn an_agent_named_is_set_up_found_or_not_and_taking_one_away_leaves_the_others() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let (claudes, shared) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".agents/skills/moonship/SKILL.md"));
+    let (settings, hooks) = (home.join(".claude/settings.json"), home.join(".codex/hooks.json"));
+    // Named, an agent is set up though nothing of it is here: its folder
+    // is made, as the agent would make it.
+    assert_eq!(
+        skill(&ms, &[], &["setup", "--agent", "codex"]),
+        steps(&[("codex", "skill", "created", &shared), ("codex", "hook", "added", &hooks)], &[NOTE_STARTED, NOTE_CODEX_APPROVES])
+    );
+    assert_eq!(files_under(&home), [".agents/skills/moonship/SKILL.md", ".codex/hooks.json"]);
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), CODEX_FRESH);
+    // Named twice, once; the agents with no hooks get the skill alone.
+    assert_eq!(skill(&ms, &[], &["setup", "--agent", "pi", "--agent", "opencode", "--agent", "pi"]), steps(&[("pi,opencode", "skill", "unchanged", &shared)], &[]));
+    assert_eq!(
+        skill(&ms, &[], &["setup", "--agent", "claude", "--dry-run"]),
+        steps(&[("claude", "skill", "to create", &claudes), ("claude", "hook", "to add", &settings)], &[NOTE_DRY])
+    );
+    assert_eq!(
+        skill(&ms, &[], &["setup", "--agent", "claude"]),
+        steps(&[("claude", "skill", "created", &claudes), ("claude", "hook", "added", &settings)], &[NOTE_STARTED, NOTE_CLAUDE_RESUMES])
+    );
+    let everything = [".agents/skills/moonship/SKILL.md", ".claude/settings.json", ".claude/skills/moonship/SKILL.md", ".codex/hooks.json"];
+    assert_eq!(files_under(&home), everything);
+    // An agent Moonship does not know, or a word it does not take: told,
+    // and nothing done.
+    for (args, problem) in [
+        (["setup", "--agent", "gemini"].as_slice(), "no agent gemini: claude, codex, opencode or pi"),
+        (["remove", "--agent", "Claude"].as_slice(), "no agent Claude: claude, codex, opencode or pi"),
+        (["setup", "--agent"].as_slice(), "--agent names an agent: claude, codex, opencode or pi"),
+        (["setup", "--project"].as_slice(), "not an option: --project"),
+        (["setup", "claude"].as_slice(), "not an option: claude"),
+        (["remove", "--force"].as_slice(), "not an option: --force"),
+        (["remove", "--agent", "codex", "--all"].as_slice(), "not an option: --all"),
+    ] {
+        assert_eq!(skill(&ms, &[], args), (String::new(), format!("moonship: {problem}\n"), false), "{args:?}");
+        assert_eq!(files_under(&home), everything);
+    }
+    // Codex's taken away: the skill it shares with it, and its hook.
+    // Claude Code keeps its own, and nothing is said of it.
+    assert_eq!(skill(&ms, &[], &["remove", "--agent", "codex"]), steps(&[("codex", "skill", "removed", &shared), ("codex", "hook", "removed", &hooks)], &[]));
+    assert_eq!(files_under(&home), [".agents/skills/", ".claude/settings.json", ".claude/skills/moonship/SKILL.md", ".codex/"]);
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), FRESH);
+    // The hook the App's card or `moonship hooks install` added is the
+    // one the skill needs: left as it is, and taken away with the skill.
+    assert_eq!(ms.ok(&["hooks", "remove"]), format!("claude\tnot installed\t{}\n", settings.display()));
+    assert_eq!(ms.ok(&["hooks", "install"]), format!("claude\tinstalled\t{}\n", settings.display()));
+    assert_eq!(skill(&ms, &[], &["setup", "--agent", "claude"]), steps(&[("claude", "skill", "unchanged", &claudes), ("claude", "hook", "unchanged", &settings)], &[]));
+    assert_eq!(skill(&ms, &[], &["remove", "--agent", "claude"]), steps(&[("claude", "skill", "removed", &claudes), ("claude", "hook", "removed", &settings)], &[NOTE_CLAUDE_FORGETS]));
+    assert_eq!(files_under(&home), [".agents/skills/", ".claude/skills/", ".codex/"]);
+    assert_eq!(ms.ok(&["hooks"]), format!("claude\tnot installed\t{}\n", settings.display()));
+}
+
+#[test]
+fn a_skill_of_anothers_is_left_alone_unless_forced_and_moonships_own_is_brought_up_to_date() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let (claudes, shared) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".agents/skills/moonship/SKILL.md"));
+    let settings = home.join(".claude/settings.json");
+    std::fs::create_dir_all(claudes.parent().unwrap()).unwrap();
+    let state = || skill(&ms, &[], &["status"]).0.lines().next().unwrap().split('\t').nth(3).unwrap().to_owned();
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+    // The skill as this Moonship writes it.
+    skill(&ms, &[], &["setup", "--agent", "pi"]);
+    let current = read(&shared);
+
+    // Moonship's own by its mark, as another version wrote it or as
+    // edited since: brought up to date, its mode kept.
+    let older = format!("---\nname: moonship\ndescription: An older one.\n---\n{SKILL_MARK}\n\nRun `moonship guide`.\n");
+    std::fs::write(&claudes, &older).unwrap();
+    std::fs::set_permissions(&claudes, std::fs::Permissions::from_mode(0o604)).unwrap();
+    assert_eq!(state(), "outdated");
+    assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), steps(&[("claude", "skill", "to update", &claudes), ("claude", "hook", "to add", &settings)], &[NOTE_DRY]));
+    assert_eq!(read(&claudes), older);
+    assert_eq!(skill(&ms, &[], &["setup"]), steps(&[("claude", "skill", "updated", &claudes), ("claude", "hook", "added", &settings)], &[NOTE_STARTED, NOTE_CLAUDE_RESUMES]));
+    assert_eq!((read(&claudes), state()), (current.clone(), "current".to_owned()));
+    assert_eq!(std::fs::metadata(&claudes).unwrap().permissions().mode() & 0o777, 0o604);
+    // And taken away, as edited as it is.
+    std::fs::write(&claudes, &older).unwrap();
+    assert_eq!(skill(&ms, &[], &["remove", "--agent", "claude"]).0.lines().next(), Some(&*format!("claude\tskill\tremoved\t{}", claudes.display())));
+    assert!(!claudes.parent().unwrap().exists());
+
+    // A skill of the same name that Moonship did not write, whatever it
+    // says of Moonship: not Moonship's to change, nor to take away.
+    std::fs::create_dir_all(claudes.parent().unwrap()).unwrap();
+    let indented = format!("  {SKILL_MARK}\n");
+    let others: [&[u8]; 4] = [b"---\nname: moonship\ndescription: Mine.\n---\nMy notes on moonship skill setup.\n", indented.as_bytes(), b"\xff\xfe", b""];
+    for theirs in others {
+        std::fs::write(&claudes, theirs).unwrap();
+        assert_eq!(state(), "foreign");
+        let complaint = format!("moonship: cannot change {}: it is a skill of another's named moonship: `moonship skill setup --force` replaces it\n", claudes.display());
+        let done = format!("claude\tskill\tfailed\t{}\nclaude\thook\tadded\t{}\n{NOTE_REST_STARTED}\n{NOTE_CLAUDE_RESUMES}\n", claudes.display(), settings.display());
+        // What can be done is done; what cannot is told, and fails.
+        assert_eq!(skill(&ms, &[], &["setup"]), (done, complaint, false));
+        assert_eq!(std::fs::read(&claudes).unwrap(), theirs);
+        assert_eq!(skill(&ms, &[], &["remove", "--agent", "claude"]), steps(&[("claude", "skill", "left alone", &claudes), ("claude", "hook", "removed", &settings)], &[NOTE_CLAUDE_FORGETS]));
+        assert_eq!(std::fs::read(&claudes).unwrap(), theirs);
+        assert_eq!(skill(&ms, &[], &["setup", "--force", "--dry-run"]), steps(&[("claude", "skill", "to replace", &claudes), ("claude", "hook", "to add", &settings)], &[NOTE_DRY]));
+        assert_eq!(std::fs::read(&claudes).unwrap(), theirs);
+    }
+    assert_eq!(skill(&ms, &[], &["setup", "--force"]), steps(&[("claude", "skill", "replaced", &claudes), ("claude", "hook", "added", &settings)], &[NOTE_STARTED, NOTE_CLAUDE_RESUMES]));
+    assert_eq!((read(&claudes), state()), (current.clone(), "current".to_owned()));
+
+    // One that cannot be read, here a folder in its place: left, and told.
+    std::fs::remove_file(&claudes).unwrap();
+    std::fs::create_dir(&claudes).unwrap();
+    assert_eq!(state(), "unreadable");
+    for args in [["setup", "--force"].as_slice(), ["remove", "--agent", "claude"].as_slice()] {
+        let (said, complaint, worked) = skill(&ms, &[], args);
+        assert_eq!(said.lines().next(), Some(&*format!("claude\tskill\tfailed\t{}", claudes.display())), "{args:?}");
+        assert_eq!((complaint, worked), (format!("moonship: cannot change {}: it cannot be read\n", claudes.display()), false), "{args:?}");
+        assert!(claudes.is_dir());
+    }
+    std::fs::remove_dir(&claudes).unwrap();
+
+    // Kept elsewhere through a link, as a dotfiles folder keeps it: written
+    // where it is kept, the link staying one; taken away, the link goes.
+    let kept = home.join("dotfiles/moonship-skill.md");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, &older).unwrap();
+    std::os::unix::fs::symlink("../../../dotfiles/moonship-skill.md", &claudes).unwrap();
+    assert_eq!(state(), "outdated");
+    assert_eq!(skill(&ms, &[], &["setup"]).0.lines().next(), Some(&*format!("claude\tskill\tupdated\t{}", claudes.display())));
+    assert!(std::fs::symlink_metadata(&claudes).unwrap().file_type().is_symlink());
+    assert_eq!((read(&kept), state()), (current, "current".to_owned()));
+    skill(&ms, &[], &["remove", "--agent", "claude"]);
+    assert!(std::fs::symlink_metadata(&claudes).is_err() && kept.exists());
+}
+
+#[test]
+fn codexs_hook_goes_after_the_users_to_the_byte_and_taking_it_away_tells_which_of_theirs_moved() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let (shared, hooks) = (home.join(".agents/skills/moonship/SKILL.md"), home.join(".codex/hooks.json"));
+    std::fs::create_dir_all(hooks.parent().unwrap()).unwrap();
+    let read = || std::fs::read_to_string(&hooks).unwrap();
+    // Among the user's hooks, after them, as the file is written, its mode
+    // kept; and taken away to the byte. The last of them, none moves.
+    std::fs::write(&hooks, CODEX_USERS).unwrap();
+    std::fs::set_permissions(&hooks, std::fs::Permissions::from_mode(0o640)).unwrap();
+    assert_eq!(skill(&ms, &[], &["setup"]), steps(&[("codex", "skill", "created", &shared), ("codex", "hook", "added", &hooks)], &[NOTE_STARTED, NOTE_CODEX_APPROVES]));
+    assert_eq!(read(), CODEX_USERS_WITH_HOOK);
+    assert_eq!(std::fs::metadata(&hooks).unwrap().permissions().mode() & 0o777, 0o640);
+    assert_eq!(skill(&ms, &[], &["remove", "--agent", "codex"]), steps(&[("codex", "skill", "removed", &shared), ("codex", "hook", "removed", &hooks)], &[]));
+    assert_eq!(read(), CODEX_USERS);
+
+    // Codex knows the hooks it was told to trust by their places: the
+    // number of the group, and the number in the group. Those of the
+    // user's that Moonship's going moves, it asks about again.
+    let ours = format!(r#"{{"hooks": [{{"type": "command", "command": {CODEX_HOOK:?}, "timeout": 5}}]}}"#);
+    let theirs = |n: u32| format!(r#"{{"hooks": [{{"type": "command", "command": "echo {n}"}}]}}"#);
+    let pair = r#"{"hooks": [{"type": "command", "command": "echo 3"}, {"type": "command", "command": "echo 4"}]}"#;
+    let (one, two) = (theirs(1), theirs(2));
+    let starts = |groups: &str| format!("{{\n  \"hooks\": {{\n    \"SessionStart\": [\n{groups}\n    ]\n  }}\n}}\n");
+    let among = |before: &str, after: &str| format!(r#"      {{"hooks": [{before}{{"type": "command", "command": {CODEX_HOOK:?}}}{after}]}}"#);
+    let (first, second, third) = (r#"{"type": "command", "command": "echo 1"}"#, r#"{"type": "command", "command": "echo 2"}"#, r#"{"type": "command", "command": "echo 3"}"#);
+    for (with, without, moved) in [
+        // Its group goes with it: every hook of the groups after it moves.
+        (starts(&format!("      {ours},\n      {one}")), starts(&format!("      {one}")), 1),
+        (starts(&format!("      {one},\n      {ours},\n      {two},\n      {pair}")), starts(&format!("      {one},\n      {two},\n      {pair}")), 3),
+        (starts(&format!("      {one},\n      {two},\n      {ours}")), starts(&format!("      {one},\n      {two}")), 0),
+        // In a group with the user's, the group stays: the hooks after it
+        // in the group move, and no other.
+        (starts(&format!("{},\n      {one}", among(&format!("{first}, "), &format!(", {second}, {third}")))), starts(&format!("      {{\"hooks\": [{first}, {second}, {third}]}},\n      {one}")), 2),
+        (starts(&format!("{},\n      {one}", among(&format!("{first}, {second}, "), ""))), starts(&format!("      {{\"hooks\": [{first}, {second}]}},\n      {one}")), 0),
+        // Twice, as two Moonships may have added it: each of the user's
+        // hooks by where it was and where it is.
+        (starts(&format!("      {ours},\n      {one},\n      {ours},\n      {two}")), starts(&format!("      {one},\n      {two}")), 2),
+        (starts(&format!("{},\n      {ours},\n      {one}", among("", &format!(", {first}")))), starts(&format!("      {{\"hooks\": [{first}]}},\n      {one}")), 2),
+    ] {
+        std::fs::write(&hooks, &with).unwrap();
+        let notes = match moved {
+            0 => vec![],
+            1 => vec!["Codex asks again about the hook after Moonship's, which moved: type /hooks in Codex."],
+            _ => vec!["Codex asks again about the hooks after Moonship's, which moved: type /hooks in Codex."],
+        };
+        // What would go is told the same way, and nothing goes.
+        let dry = skill(&ms, &[], &["remove", "--agent", "codex", "--dry-run"]);
+        assert_eq!(dry, steps(&[("codex", "skill", "not there", &shared), ("codex", "hook", "to remove", &hooks)], &[NOTE_DRY]), "{with}");
+        assert_eq!(read(), with);
+        assert_eq!(skill(&ms, &[], &["remove", "--agent", "codex"]), steps(&[("codex", "skill", "not there", &shared), ("codex", "hook", "removed", &hooks)], &notes), "{with}");
+        assert_eq!(read(), without);
+    }
+
+    // Hooks that are not JSON as Codex reads it: left, and told.
+    for text in ["not json {", "{\"hooks\": {\"SessionStart\": {}}}", "{\n  // mine\n  \"hooks\": {}\n}\n", "[]"] {
+        std::fs::write(&hooks, text).unwrap();
+        let unreadable = text != "{\"hooks\": {\"SessionStart\": {}}}" && text != "[]";
+        let state = skill(&ms, &[], &["status"]).0.lines().nth(3).unwrap().to_owned();
+        assert_eq!(state, format!("codex\tfound\thook\t{}\t{}", if unreadable { "unreadable" } else { "missing" }, hooks.display()), "{text}");
+        // The skill is set up all the same, and told of; the hook is not
+        // told of as one that was added.
+        let (said, complaint, worked) = skill(&ms, &[], &["setup", "--agent", "codex"]);
+        let failed = format!("codex\thook\tfailed\t{}\n", hooks.display());
+        assert_eq!(said, format!("codex\tskill\tcreated\t{}\n{failed}{NOTE_REST_STARTED}\n", shared.display()), "{text}");
+        assert!(!worked && complaint.starts_with(&format!("moonship: cannot change {}: ", hooks.display())), "{complaint}");
+        assert_eq!(read(), text);
+        // Again, with nothing left that can be done: nothing to tell of.
+        let (said, _, worked) = skill(&ms, &[], &["setup", "--agent", "codex"]);
+        assert_eq!((said, worked), (format!("codex\tskill\tunchanged\t{}\n{failed}", shared.display()), false), "{text}");
+        assert_eq!(read(), text);
+        let (_, _, worked) = skill(&ms, &[], &["remove", "--agent", "codex"]);
+        assert_eq!((worked, read()), (!unreadable, text.to_owned()), "{text}");
+    }
+}
+
+/// What a hook tells a conversation that starts in Terminal `id`, of an
+/// agent whose users call a skill by `call`.
+fn told(id: &str, call: &str) -> String {
+    format!(
+        "You're running in a Moonship Terminal, number {id}.\n\n\
+         Moonship gives your shell MOONSHIP_TERMINAL={id}. Use the `moonship`\n\
+         command to open Terminals, run programs in them, read their screens and\n\
+         wait for them: none of that takes the user's focus.\n\n\
+         The moonship skill ({call}) tells how; `moonship skill show` prints\n\
+         the same guide.\n"
+    )
+}
+
+#[test]
+fn a_hook_tells_a_conversation_it_runs_in_moonship_only_where_the_skill_is_set_up() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let (claudes, shared) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".agents/skills/moonship/SKILL.md"));
+    // What `moonship hook <agent>` says in Terminal `terminal`, or in none:
+    // it never fails, and never complains.
+    let said = |agent: &str, terminal: Option<&str>| {
+        let mut command = ms.command(&["hook", agent]);
+        if let Some(terminal) = terminal {
+            command.env("MOONSHIP_TERMINAL", terminal);
+        }
+        let out = command.env("MOONSHIP_RUNTIME_DIR", ms.dir.join("never-started")).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // No skill: the user did not ask for it, and nothing is said.
+    assert_eq!([said("codex", Some("7")), said("claude", Some("7"))], ["", ""]);
+    // Set up for one agent, it speaks to that one, of its own way to call
+    // a skill.
+    skill(&ms, &[], &["setup", "--agent", "codex"]);
+    assert_eq!([said("codex", Some("7")), said("claude", Some("7"))], [told("7", "$moonship"), String::new()]);
+    skill(&ms, &[], &["setup", "--agent", "claude"]);
+    assert_eq!([said("codex", Some("12")), said("claude", Some("12"))], [told("12", "$moonship"), told("12", "/moonship")]);
+    // Not in a Moonship Terminal, or in one whose number is none: nothing.
+    for terminal in [None, Some(""), Some("seven"), Some("7; echo pwned"), Some("-1"), Some("+7"), Some("7.5"), Some(" 7")] {
+        assert_eq!([said("codex", terminal), said("claude", terminal)], ["", ""], "{terminal:?}");
+    }
+    // Moonship's own skill as another version wrote it still counts; a
+    // skill of another's is not the user's word.
+    std::fs::write(&shared, format!("---\nname: moonship\ndescription: Older.\n---\n{SKILL_MARK}\n")).unwrap();
+    std::fs::write(&claudes, "---\nname: moonship\ndescription: Mine.\n---\n").unwrap();
+    assert_eq!([said("codex", Some("7")), said("claude", Some("7"))], [told("7", "$moonship"), String::new()]);
+    std::fs::remove_file(&shared).unwrap();
+    assert_eq!(said("codex", Some("7")), "");
+
+    // The command in Codex's hooks, as Codex runs it, with the user's
+    // shell: in a Moonship Terminal it runs the binary that keeps the
+    // Terminal; anywhere else, or with that binary gone, it says nothing
+    // and does not fail.
+    skill(&ms, &[], &["setup", "--agent", "codex"]);
+    let moonship = ms.dir.join("moonship").display().to_string();
+    for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] {
+        let run = |exe: Option<&str>| {
+            let mut command = ms.command_from(shell.as_ref(), &["-c", CODEX_HOOK]);
+            command.env("MOONSHIP_TERMINAL", "7").env_remove("MOONSHIP_EXE");
+            if let Some(exe) = exe {
+                command.env("MOONSHIP_EXE", exe);
+            }
+            let out = command.stdin(Stdio::null()).output().unwrap();
+            assert!(out.status.success() && out.stderr.is_empty(), "{shell}: {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!([run(Some(&moonship)), run(None), run(Some("")), run(Some("/nowhere/moonship"))], [told("7", "$moonship"), String::new(), String::new(), String::new()], "{shell}");
+    }
+}
+
+#[test]
+fn claude_code_is_told_it_runs_in_moonship_once_the_skill_is_set_up_and_still_comes_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::with_agents();
+    std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(ms.command(&["skill", "setup", "--agent", "claude"]).output().unwrap().status.success());
+    assert_eq!(std::fs::read_to_string(ms.dir.join("home/.claude/settings.json")).unwrap(), FRESH);
+    let a = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&a, at_prompt);
+    ms.ok(&["write", &a, "cd ~ && claude\r"]);
+    let reported = |id: &str| ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with(&format!("reported {CONVERSATION}"))));
+    reported(&a);
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap().display().to_string();
+    let log = || std::fs::read_to_string(ms.dir.join("home/claude-code.log")).unwrap();
+    // What the hook printed is what Claude Code takes into the
+    // conversation: where it runs, and no more.
+    let mut logged = format!("started startup {CONVERSATION} in {home}\nthe hook said: {}\n", told(&a, "/moonship"));
+    assert_eq!(log(), logged);
+    // The hook told Moonship how to resume it, as before: back after a
+    // reboot, it is told the Terminal it now runs in.
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.reboot();
+    let resumed = ms.ok(&["restore"]).trim().to_owned();
+    reported(&resumed);
+    logged += &format!("started resume {CONVERSATION} in {home}\nthe hook said: {}\n", told(&resumed, "/moonship"));
+    assert_eq!(log(), logged);
+}
+
+#[test]
+fn every_command_of_the_guide_does_what_the_guide_says() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::with_agents();
+    let guide = ms.ok(&["skill", "show"]);
+    // The guide tells of commands Moonship has, each by a line of
+    // `moonship help`.
+    let help = ms.ok(&["help"]);
+    assert!(help.starts_with("usage: moonship open [--] <command>...") && help.ends_with('\n') && !help.ends_with("\n\n"), "{help}");
+    for same in ["--help", "-h"] {
+        assert_eq!(ms.ok(&[same]), help);
+    }
+    let mut named: Vec<&str> = guide.match_indices("moonship ").filter_map(|(at, _)| guide[at + 9..].split(|c: char| !c.is_ascii_lowercase()).next()).filter(|word| !word.is_empty()).collect();
+    named.sort_unstable();
+    named.dedup();
+    assert_eq!(named, ["app", "close", "find", "focus", "help", "join", "layout", "open", "read", "rename", "shutdown", "status", "wait", "write"]);
+    for command in named {
+        assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
+    }
+    for command in ["handoff", "update", "restore"] {
+        assert!(guide.contains(&format!("`{command}`")) && help.contains(&format!("moonship {command} ")), "{command}");
+    }
+
+    // What it shows under "Doing what the user asks", each example as it
+    // is written, run by a shell in a Terminal as an agent's shell would.
+    let (_, doing) = guide.split_once("\n## Doing what the user asks\n").unwrap();
+    let (doing, _) = doing.split_once("\n## Rules\n").unwrap();
+    let mut examples: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in doing.lines() {
+        match line.strip_prefix("    ") {
+            Some(code) if open => *examples.last_mut().unwrap() += &format!("{code}\n"),
+            Some(code) => examples.push(format!("{code}\n")),
+            None => {}
+        }
+        open = line.starts_with("    ");
+    }
+    assert_eq!(examples.len(), 7, "{examples:?}");
+    // The programs the examples run: tests that fail, a server that is
+    // ready after a moment, a build, and a server that tells what it reads.
+    // And a `sleep` that, once a file named `hurry` is in the project,
+    // waits for nothing and tells how long it was asked to: with it the
+    // server is never ready, and a minute of waiting takes a moment.
+    let project = ms.dir.join("home/project");
+    std::fs::create_dir_all(&project).unwrap();
+    let programs = [
+        ("bin/npm", "#!/bin/sh\ncase \"$1 $2\" in\n'test ') echo '2 passed, 1 failed'; exit 3 ;;\n'run dev') echo starting; [ -e ~/project/hurry ] || { sleep 1.5; echo 'ready on port 3000'; }; read line ;;\nesac\n"),
+        ("bin/sleep", "#!/bin/sh\nif [ -e ~/project/hurry ]; then echo \"$*\" >> ~/project/waits; else exec /bin/sleep \"$@\"; fi\n"),
+        ("bin/make", "#!/bin/sh\necho \"made $*\"\n"),
+        ("home/project/server", "#!/bin/sh\necho \"serving in $(basename \"$(pwd -P)\")\"\nwhile read line; do echo \"got: $line\"; done\n"),
+    ];
+    for (path, script) in programs {
+        std::fs::write(ms.dir.join(path), script).unwrap();
+        std::fs::set_permissions(ms.dir.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for (n, example) in examples.iter().enumerate() {
+        std::fs::write(project.join(format!("example-{}.sh", n + 1)), example).unwrap();
+    }
+    let other = ms.open(&["sleep", "60"]);
+    let me = ms.open(&["sh", "-i"]);
+    ms.ok(&["focus", &other]);
+    ms.wait_for_screen(&me, at_prompt);
+    // Runs example `n` in the shell, which keeps what it set: what it
+    // printed, and the id it holds.
+    let runs = std::cell::Cell::new(0);
+    let run = |n: usize| {
+        runs.set(runs.get() + 1);
+        let tag = format!("run {} left", runs.get());
+        ms.ok(&["write", &me, &format!("cd ~/project && . ./example-{n}.sh > out-{n}.txt 2>&1; echo \"{tag} $? with id=$id\"\r")]);
+        let mut id = String::new();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while id.is_empty() {
+            let screen = ms.ok(&["read", &me]);
+            if let Some(left) = screen.lines().find_map(|row| row.strip_prefix(&format!("{tag} 0 with id="))) {
+                id = left.to_owned();
+            }
+            assert!(Instant::now() < deadline, "example {n} never ended well:\n{screen}\n{}", std::fs::read_to_string(project.join(format!("out-{n}.txt"))).unwrap_or_default());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (std::fs::read_to_string(project.join(format!("out-{n}.txt"))).unwrap(), id)
+    };
+    let layout = || ms.ok(&["layout"]);
+    // The Terminals the layout tells of, by their ids.
+    let sits = |id: &str| layout().split(|c: char| !c.is_ascii_digit()).any(|word| word == id);
+
+    // Before Moonship has a Status of the shell's, what it opens is a Tab
+    // at the end of the Sidebar; the user's focus stays.
+    let (said, tests) = run(1);
+    assert!(said.starts_with("ended with 3\n2 passed, 1 failed\n"), "{said}");
+    assert_eq!(layout(), format!("tab {other}\ntab {me}\ntab {tests}\nfocus {other}\n"));
+    // It stays when its program ends, until it is closed.
+    assert_eq!(ms.ok(&["read", &tests]).lines().next(), Some("2 passed, 1 failed"));
+    ms.ok(&["close", &tests]);
+
+    // Once it reports a Status it is an Agent, and what it opens is its
+    // Helper: a Pane beside it. The user's focus stays.
+    ms.ok(&["write", &me, "printf '\\033]7501;state=working:app=test-agent\\033\\\\'\r"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["status"]).starts_with(&format!("{me}\tworking")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (said, tests) = run(1);
+    assert!(said.starts_with("ended with 3\n2 passed, 1 failed\n"), "{said}");
+    assert_eq!(layout(), format!("tab {other}\nsplit row({me}:1,{tests}:1)\nhelper {tests} {me}\nfocus {other}\n"));
+
+    // A server, waited for until it says it is ready, however long before
+    // the minute is over that takes; then its screen.
+    let started = Instant::now();
+    let (said, server) = run(2);
+    assert!(started.elapsed() > Duration::from_millis(1400) && started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    assert!(said.starts_with("starting\nready on port 3000\n"), "{said}");
+    assert!(layout().contains(&format!("helper {server} {me}\n")));
+    // One that never says so is given up on after sixty tries, a second
+    // apart, and its screen is read all the same.
+    std::fs::write(project.join("hurry"), "").unwrap();
+    let (said, silent) = run(2);
+    assert!(said.starts_with("starting\n") && !said.contains("ready"), "{said}");
+    assert_eq!(std::fs::read_to_string(project.join("waits")).unwrap(), "1\n".repeat(60));
+    std::fs::remove_file(project.join("hurry")).unwrap();
+    ms.ok(&["close", &silent]);
+    // A command line, through a shell, in the folder it was opened from.
+    let (said, shell) = run(3);
+    assert_eq!(said, "");
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"serving in project"));
+    assert_eq!(ms.ok(&["read", &shell]).lines().next().map(str::trim_end), Some("made"));
+    // Text typed into it, and Return pressed.
+    assert_eq!(run(4), (String::new(), shell.clone()));
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"got: make check"));
+    // Put beside the Agent's own Terminal, at its right.
+    assert_eq!(run(5), (String::new(), shell.clone()));
+    let rows = sidebar_rows(&ms);
+    let parts: Vec<&str> = rows[1].trim_start_matches("row(").split(',').map(|part| part.split(':').next().unwrap()).collect();
+    assert_eq!(parts[..2], [me.as_str(), shell.as_str()], "{rows:?}");
+    // Named, in the Sidebar.
+    let sidebar = ms.follow();
+    assert_eq!(run(6), (String::new(), shell.clone()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sidebar.next().starts_with(&format!("terminal {shell}\tdev server\t")) {
+        assert!(Instant::now() < deadline, "the name never showed");
+    }
+    // Closed: gone, with its program.
+    assert_eq!(run(7), (String::new(), shell.clone()));
+    assert!(sits(&server) && !sits(&shell) && !ms.run(&["read", &shell]).status.success(), "{}", layout());
+    assert!(layout().ends_with(&format!("focus {other}\n")), "{}", layout());
+}
+
+#[test]
+fn each_agent_is_found_and_set_up_where_its_own_variable_says_and_an_empty_one_says_nothing() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let elsewhere = ms.dir.join("elsewhere");
+    let dir = |name: &str| {
+        let dir = elsewhere.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.display().to_string()
+    };
+    // Whether `agent` is found, and the files of its skill and hook.
+    let status = |agent: &str, env: &[(&str, &str)]| {
+        let (said, _, _) = skill_with(&ms, &[], &["status"], env);
+        let rows: Vec<Vec<String>> = said.lines().map(|line| line.split('\t').map(str::to_owned).collect()).filter(|row: &Vec<String>| row[0] == agent).collect();
+        (rows[0][1].clone(), rows[0][4].clone(), rows[1][4].clone())
+    };
+    let shared = home.join(".agents/skills/moonship/SKILL.md").display().to_string();
+    let found = |is: bool| if is { "found" } else { "not found" }.to_owned();
+    let (c, x, o, p) = (dir("claude"), dir("codex"), dir("opencode"), dir("pi"));
+    // Claude Code keeps its skills where it keeps its settings; the others
+    // read the shared skill in the home folder wherever they keep theirs.
+    assert_eq!(status("claude", &[]), (found(false), home.join(".claude/skills/moonship/SKILL.md").display().to_string(), home.join(".claude/settings.json").display().to_string()));
+    assert_eq!(status("claude", &[("CLAUDE_CONFIG_DIR", &c)]), (found(true), format!("{c}/skills/moonship/SKILL.md"), format!("{c}/settings.json")));
+    assert_eq!(status("codex", &[("CODEX_HOME", &x)]), (found(true), shared.clone(), format!("{x}/hooks.json")));
+    assert_eq!(status("opencode", &[("OPENCODE_CONFIG_DIR", &o)]), (found(true), shared.clone(), "-".to_owned()));
+    assert_eq!(status("pi", &[("PI_CODING_AGENT_DIR", &p)]), (found(true), shared.clone(), "-".to_owned()));
+    // A folder that is not there finds no agent, and names its files still.
+    assert_eq!(status("codex", &[("CODEX_HOME", &format!("{x}-not"))]), (found(false), shared.clone(), format!("{x}-not/hooks.json")));
+    for (agent, name) in [("opencode", "OPENCODE_CONFIG_DIR"), ("pi", "PI_CODING_AGENT_DIR")] {
+        assert_eq!(status(agent, &[(name, &format!("{o}-not"))]).0, found(false), "{agent}");
+    }
+    // OpenCode under the folder for settings, the user's or the one told;
+    // Pi under the home folder, which ~ stands for in its variable.
+    std::fs::create_dir_all(elsewhere.join("config/opencode")).unwrap();
+    assert_eq!(status("opencode", &[("XDG_CONFIG_HOME", &format!("{}/config", elsewhere.display()))]).0, found(true));
+    assert_eq!(status("opencode", &[("XDG_CONFIG_HOME", &format!("{}/other", elsewhere.display()))]).0, found(false));
+    std::fs::create_dir_all(home.join("agents/pi")).unwrap();
+    assert_eq!(status("pi", &[("PI_CODING_AGENT_DIR", "~/agents/pi")]).0, found(true));
+    assert_eq!(status("pi", &[("PI_CODING_AGENT_DIR", "~/agents/none")]).0, found(false));
+    // By its program: a file of its name that can run, in a folder the
+    // PATH names; not one in the folder a command runs in, which an empty
+    // part of the PATH stands for.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let programs = ms.dir.join("programs");
+        std::fs::create_dir_all(programs.join("pi")).unwrap();
+        for (name, mode) in [("codex", 0o644), ("opencode", 0o755), ("here/claude", 0o755)] {
+            std::fs::create_dir_all(programs.join(name).parent().unwrap()).unwrap();
+            std::fs::write(programs.join(name), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(programs.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let out = ms.command(&["skill", "status"]).env("PATH", format!(":{}:/usr/bin:/bin:", programs.display())).current_dir(programs.join("here")).output().unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        let found: Vec<&str> = said.lines().filter(|line| line.contains("\tskill\t")).map(|line| line.split('\t').nth(1).unwrap()).collect();
+        assert_eq!(found, ["not found", "not found", "found", "not found"], "{said}");
+    }
+    // Each in its own folder under the home folder, when nothing says
+    // otherwise; an empty variable says nothing.
+    for (agent, folder, name) in [("claude", ".claude", "CLAUDE_CONFIG_DIR"), ("codex", ".codex", "CODEX_HOME"), ("opencode", ".config/opencode", "OPENCODE_CONFIG_DIR"), ("pi", ".pi/agent", "PI_CODING_AGENT_DIR")] {
+        assert_eq!(status(agent, &[(name, "")]).0, found(false), "{agent}");
+        // By its own folder, not by the one that holds it.
+        std::fs::create_dir_all(home.join(folder).parent().unwrap()).unwrap();
+        assert_eq!(status(agent, &[]).0, found(false), "{agent}");
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+        assert_eq!([status(agent, &[]).0, status(agent, &[(name, "")]).0], [found(true), found(true)], "{agent}");
+    }
+    assert_eq!(status("opencode", &[("XDG_CONFIG_HOME", "")]).0, found(true));
+    assert_eq!(status("claude", &[("CLAUDE_CONFIG_DIR", "")]).2, home.join(".claude/settings.json").display().to_string());
+    let out = ms.command(&["hooks"]).env("CLAUDE_CONFIG_DIR", "").current_dir(&elsewhere).output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("claude\tnot installed\t{}\n", home.join(".claude/settings.json").display()));
+
+    // Set up where the variables say, and nowhere else.
+    let env = [("CLAUDE_CONFIG_DIR", &*c), ("CODEX_HOME", &*x)];
+    let (said, complaint, worked) = skill_with(&ms, &[], &["setup", "--agent", "claude", "--agent", "codex"], &env);
+    assert!(worked && complaint.is_empty(), "{said}{complaint}");
+    assert_eq!(files_under(&elsewhere), ["claude/settings.json", "claude/skills/moonship/SKILL.md", "codex/hooks.json", "config/opencode/", "opencode/", "pi/"]);
+    assert_eq!(files_under(&home), [".agents/skills/moonship/SKILL.md", ".claude/", ".codex/", ".config/opencode/", ".pi/agent/", "agents/pi/"]);
+    assert_eq!((std::fs::read_to_string(elsewhere.join("claude/settings.json")).unwrap(), std::fs::read_to_string(elsewhere.join("codex/hooks.json")).unwrap()), (FRESH.to_owned(), CODEX_FRESH.to_owned()));
+    // The hook speaks where the skill is, by the same variables.
+    let said = |env: &[(&str, &str)]| {
+        let mut command = ms.command(&["hook", "claude"]);
+        command.env("MOONSHIP_TERMINAL", "3").env("MOONSHIP_RUNTIME_DIR", ms.dir.join("never-started")).stdin(Stdio::null());
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    assert_eq!([said(&env), said(&[])], [told("3", "/moonship"), String::new()]);
+}
+
 /// Opens the App and waits for the Sidebar to show a row, as it does once
 /// the Core has told it: by then the App has decided whether to ask about
 /// Claude Code's hook.
@@ -9058,6 +9852,304 @@ fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told
         app.describe_until(|d| d.find("hook", "card").is_none());
         assert_eq!(std::fs::read_to_string(ms.dir.join("state/claude-hook")).unwrap(), "yes\n", "{how}");
     }
+}
+
+/// The App, with no agent's program on its PATH, once its Sidebar shows a
+/// row: an agent is found by its folder alone, in the home of the test.
+fn app_for_agents(ms: &Moonship) -> (AppWindow, Described) {
+    let mut app = AppWindow::open_app_from(ms, env!("CARGO_BIN_EXE_moonship").as_ref(), &[("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".to_owned())]);
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    (app, shown)
+}
+
+/// What the card about the agents shows, a line each as the card tells it.
+fn agents_card_lines(app: &mut AppWindow) -> Vec<String> {
+    let reply = app.ask("agents");
+    let text = reply.strip_prefix("ok ").unwrap_or_else(|| panic!("agents: {reply}")).replace("\\n", "\n").replace("\\\\", "\\");
+    text.lines().map(str::to_owned).collect()
+}
+
+/// What the card about the agents says: each thing it says whole, the
+/// lines it took put together again.
+fn agents_card(app: &mut AppWindow) -> Vec<String> {
+    let mut said: Vec<String> = Vec::new();
+    for line in agents_card_lines(app) {
+        match line.strip_prefix("+ ") {
+            Some(more) => *said.last_mut().unwrap() += &format!(" {more}"),
+            None => said.push(line),
+        }
+    }
+    said
+}
+
+/// The number of the App's Set Up Agents… command, as its menu gives it.
+fn set_up_agents(app: &mut AppWindow) -> String {
+    let menus = app.ask("menus");
+    let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
+    let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
+    // Under Settings, with it: what the App itself is set up by, and what
+    // it sets up.
+    let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
+    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
+}
+
+const CARD_ASKS: &str = "title Teach your agents to use Moonship?";
+const CARD_UNDO: &str = "note To take them away later: moonship skill remove";
+
+#[test]
+fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did() {
+    // No agent on this Mac: the skill alone, where three of them read
+    // skills. Asked first, with the file told and nothing written.
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let (mut app, shown) = app_for_agents(&ms);
+    assert!(shown.find("agents", "card").is_none() && app.ask("agents") == "error no card asks about the agents");
+    let set_up = set_up_agents(&mut app);
+    let asks_for_none = [
+        CARD_ASKS,
+        "says No agent was found on this Mac. Moonship can leave its skill where Codex, OpenCode and Pi read skills, for one that comes:",
+        "file skill  ~/.agents/skills/moonship/SKILL.md",
+        "note To take it away later: moonship skill remove",
+        "button Set Up",
+        "button Cancel",
+    ];
+    // Put away by its button, by escape, by a click beside it or by a
+    // command: nothing written.
+    for how in ["cancel", "escape", "beside", "command"] {
+        assert_eq!(app.ask(&set_up), "ok");
+        let shown = app.describe_until(|d| d.find("agents", "card").is_some());
+        assert_eq!(agents_card(&mut app), asks_for_none, "{how}");
+        assert_eq!(app.ask("hook"), "error no card asks about Claude Code's hook");
+        let [x, y, _, _] = shown.find("agents", "card").unwrap();
+        match how {
+            "cancel" => app.click_at(shown.center("agents", "decline")),
+            "escape" => key(&mut app, "down", 0x35, 0, ESCAPE),
+            "beside" => app.click_at((x / 2, y / 2)),
+            _ => key(&mut app, "down", 0x11, COMMAND, ["t"; 3]),
+        }
+        app.describe_until(|d| d.find("agents", "card").is_none());
+        assert!(!home.join(".agents").exists() && !ms.dir.join("state/claude-hook").exists(), "{how}");
+    }
+    // Set up by its button: the skill, as `moonship skill setup` writes it,
+    // and what is to be known of it.
+    assert_eq!(app.ask(&set_up), "ok");
+    let shown = app.describe_until(|d| d.find("agents", "card").is_some());
+    app.click_at(shown.center("agents", "add"));
+    let shown = app.describe_until(|d| d.find("agents", "done").is_some());
+    assert!(shown.find("agents", "add").is_none() && shown.find("agents", "decline").is_none());
+    assert_eq!(agents_card(&mut app), ["title Moonship's skill is set up", &format!("says {NOTE_STARTED}"), "button OK"]);
+    let shared = home.join(".agents/skills/moonship/SKILL.md");
+    assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), steps(&[("codex,opencode,pi", "skill", "unchanged", &shared)], &[NOTE_DRY]));
+    app.click_at(shown.center("agents", "done"));
+    app.describe_until(|d| d.find("agents", "card").is_none());
+    // Asked again: told that it is there, and for whom.
+    assert_eq!(app.ask(&set_up), "ok");
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    assert_eq!(
+        agents_card(&mut app),
+        [
+            "title Moonship's skill is set up",
+            "says No agent was found on this Mac. Moonship's skill is where Codex, OpenCode and Pi read skills, for one that comes.",
+            "note To take it away later: moonship skill remove",
+            "button OK",
+        ]
+    );
+    drop(app);
+
+    // An agent that runs no hook: the skill, and no word of a hook, before
+    // or after.
+    let ms = Moonship::new();
+    std::fs::create_dir_all(ms.dir.join("home/.pi/agent")).unwrap();
+    let (mut app, _) = app_for_agents(&ms);
+    assert_eq!(app.ask(&set_up), "ok");
+    app.describe_until(|d| d.find("agents", "card").is_some());
+    assert_eq!(
+        agents_card(&mut app),
+        [
+            CARD_ASKS,
+            "says Moonship can give the agents on this Mac its skill, so that they know how to use it from the Terminals they run in:",
+            "file skill  ~/.agents/skills/moonship/SKILL.md",
+            "note To take it away later: moonship skill remove",
+            "button Set Up",
+            "button Cancel",
+        ]
+    );
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    assert_eq!(agents_card(&mut app), ["title Your agents are set up", &format!("says {NOTE_STARTED}"), "button OK"]);
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("agents", "card").is_none());
+    assert_eq!(app.ask(&set_up), "ok");
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    assert_eq!(agents_card(&mut app), ["title Your agents are set up", "says Moonship's skill is where your agents read it.", "note To take it away later: moonship skill remove", "button OK"]);
+    drop(app);
+
+    // Claude Code and Codex here. The card that asks, unasked, about Claude
+    // Code's hook gives way to the one asked for, answered no.
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    for folder in [".claude", ".codex"] {
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    let (mut app, shown) = app_for_agents(&ms);
+    assert!(shown.find("hook", "card").is_some() && app.ask("agents") == "error no card asks about the agents");
+    let id = ms.ok(&["layout"]).split_whitespace().nth(1).unwrap().to_owned();
+    assert_eq!(app.ask(&set_up), "ok");
+    let shown = app.describe_until(|d| d.find("agents", "card").is_some());
+    assert!(shown.find("hook", "card").is_none());
+    assert_eq!(std::fs::read_to_string(ms.dir.join("state/claude-hook")).unwrap(), "no\n");
+    // Every file that would change, the skills then the hooks, and none
+    // changed yet.
+    assert_eq!(
+        agents_card(&mut app),
+        [
+            CARD_ASKS,
+            "says Moonship can give the agents on this Mac its skill, and a hook that tells each conversation it runs in a Moonship Terminal:",
+            "file skill  ~/.claude/skills/moonship/SKILL.md",
+            "file skill  ~/.agents/skills/moonship/SKILL.md",
+            "file hook   ~/.claude/settings.json",
+            "file hook   ~/.codex/hooks.json",
+            CARD_UNDO,
+            "button Set Up",
+            "button Cancel",
+        ]
+    );
+    let written = || [".claude/skills", ".claude/settings.json", ".agents", ".codex/hooks.json"].map(|file| home.join(file).exists());
+    assert_eq!(written(), [false; 4]);
+    // Drawn, its Set Up button in the theme's blue.
+    let (width, _, pixels) = app.frame(&ms);
+    let (x, y) = shown.center("agents", "add");
+    let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixels[(y * width + x) * 4 + i]));
+    assert!(b > r + 100 && b > g + 50, "the Set Up button is {r} {g} {b}");
+    // Nothing typed or pasted goes past it; return sets up, as the card
+    // was asked for.
+    assert_eq!(app.ask("paste pasted"), "ok");
+    key(&mut app, "down", 0x0c, 0, ["q"; 3]);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(written(), [false; 4]);
+    key(&mut app, "down", 0x24, 0, RETURN);
+    key(&mut app, "up", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    assert_eq!(written(), [true; 4]);
+    // As `moonship skill setup` writes them, to the byte: it finds nothing
+    // to do after.
+    assert_eq!((std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(), std::fs::read_to_string(home.join(".codex/hooks.json")).unwrap()), (FRESH.to_owned(), CODEX_FRESH.to_owned()));
+    let (claudes, settings, hooks) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".claude/settings.json"), home.join(".codex/hooks.json"));
+    let shared = home.join(".agents/skills/moonship/SKILL.md");
+    let unchanged = steps(&[("claude", "skill", "unchanged", &claudes), ("codex", "skill", "unchanged", &shared), ("claude", "hook", "unchanged", &settings), ("codex", "hook", "unchanged", &hooks)], &[NOTE_DRY]);
+    assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), unchanged);
+    // What is to be known of it, each in lines no wider than the card: the
+    // longest goes on in a second line, the two much of a length; a short
+    // one does not.
+    let done = ["title Your agents are set up", &format!("says {NOTE_STARTED}"), &format!("says {NOTE_CODEX_APPROVES}"), &format!("says {NOTE_CLAUDE_RESUMES}"), "button OK"].map(str::to_owned);
+    assert_eq!(agents_card(&mut app), done);
+    let lines = agents_card_lines(&mut app);
+    let at = lines.iter().position(|line| line.starts_with("says Claude Code's hook also")).unwrap();
+    assert!(lines[at + 1].starts_with("+ ") && lines[at + 2] == "button OK", "{lines:#?}");
+    assert!(lines.iter().filter(|line| line.starts_with("+ ")).count() == 1 && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
+    let (first, second) = (lines[at].len() - "says ".len(), lines[at + 1].len() - "+ ".len());
+    assert!(first.max(second) < 2 * first.min(second), "{lines:#?}");
+    // Return puts it away; then keys go to the Terminal again.
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("agents", "card").is_none());
+    assert_eq!(app.ask("paste after"), "ok");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("after")));
+    let screen = ms.ok(&["read", &id]);
+    assert!(!screen.contains("pasted") && !screen.contains("qafter"), "{screen}");
+    // Asked again with all of it there: told so, with nothing to press but
+    // OK, and nothing changed.
+    assert_eq!(app.ask(&set_up), "ok");
+    let shown = app.describe_until(|d| d.find("agents", "done").is_some());
+    assert!(shown.find("agents", "add").is_none());
+    assert_eq!(agents_card(&mut app), ["title Your agents are set up", "says Moonship's skill and hooks are where your agents read them.", CARD_UNDO, "button OK"]);
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| d.find("agents", "card").is_none());
+    assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), unchanged);
+    // A hook alone to add: no word of the skill, which is there.
+    ms.ok(&["hooks", "remove"]);
+    assert_eq!(app.ask(&set_up), "ok");
+    let shown = app.describe_until(|d| d.find("agents", "card").is_some());
+    assert_eq!(
+        agents_card(&mut app),
+        [
+            CARD_ASKS,
+            "says Moonship can give the agents on this Mac a hook that tells each conversation it runs in a Moonship Terminal:",
+            "file hook   ~/.claude/settings.json",
+            "note To take it away later: moonship skill remove",
+            "button Set Up",
+            "button Cancel",
+        ]
+    );
+    app.click_at(shown.center("agents", "add"));
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    assert_eq!(agents_card(&mut app), ["title Your agents are set up", &format!("says {NOTE_STARTED}"), &format!("says {NOTE_CLAUDE_RESUMES}"), "button OK"]);
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| d.find("agents", "card").is_none());
+    assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), unchanged);
+    // In a window onto one Terminal too.
+    let mut one = AppWindow::open(&ms, &id);
+    one.describe_until(|d| d.find("pane", &id).is_some());
+    let its = set_up_agents(&mut one);
+    assert_eq!((its.as_str(), one.ask(&its).as_str()), (set_up.as_str(), "ok"));
+    one.describe_until(|d| d.find("agents", "done").is_some());
+    drop((one, app));
+
+    // What is in the way is left as it was, and told with the file; the
+    // rest is set up.
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let (anothers, broken) = ("---\nname: moonship\n---\nAnother's.\n", "{\n  // the user's\n}\n");
+    let (claudes, hooks) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".codex/hooks.json"));
+    for (file, text) in [(&claudes, anothers), (&hooks, broken)] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let (mut app, _) = app_for_agents(&ms);
+    assert_eq!(app.ask(&set_up), "ok");
+    let shown = app.describe_until(|d| d.find("agents", "card").is_some());
+    assert_eq!(agents_card(&mut app)[2..4], ["file skill  ~/.agents/skills/moonship/SKILL.md", "file hook   ~/.claude/settings.json"]);
+    app.click_at(shown.center("agents", "add"));
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    let in_the_way = [
+        "title Not everything is set up",
+        "failed Cannot change ~/.claude/skills/moonship/SKILL.md: it is a skill of another's named moonship: `moonship skill setup --force` replaces it",
+        "failed Cannot change ~/.codex/hooks.json: it is not JSON as RFC 8259 has it",
+    ];
+    assert_eq!(agents_card(&mut app), [&in_the_way[..], &[&format!("says {NOTE_REST_STARTED}"), &format!("says {NOTE_CLAUDE_RESUMES}"), "button OK"]].concat());
+    // No line ends what it says in a word left alone.
+    let lines = agents_card_lines(&mut app);
+    assert!(lines.iter().filter(|line| line.starts_with("+ ")).count() >= 2 && lines.iter().all(|line| !line.starts_with("+ ") || line.matches(' ').count() > 1), "{lines:#?}");
+    assert_eq!((std::fs::read_to_string(&claudes).unwrap(), std::fs::read_to_string(&hooks).unwrap()), (anothers.to_owned(), broken.to_owned()));
+    assert_eq!(std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(), FRESH);
+    assert!(home.join(".agents/skills/moonship/SKILL.md").exists());
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("agents", "card").is_none());
+    // Asked again: nothing left to set up, and what is in the way still
+    // told.
+    assert_eq!(app.ask(&set_up), "ok");
+    app.describe_until(|d| d.find("agents", "done").is_some());
+    assert_eq!(agents_card(&mut app), [&in_the_way[..], &["button OK"]].concat());
+    drop(app);
+
+    // Asked for before the Core has told the Sidebar anything, as at a slow
+    // start: the card asked for stands, and the one about Claude Code's
+    // hook, which would come then, does not take its place.
+    let ms = Moonship::new();
+    std::fs::create_dir_all(ms.dir.join("home/.claude")).unwrap();
+    ms.ok(&["layout"]);
+    let core = ms.core_pid().trim().to_owned();
+    assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
+    let mut app = AppWindow::open_app_from(&ms, env!("CARGO_BIN_EXE_moonship").as_ref(), &[("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".to_owned())]);
+    let wakes = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(Command::new("kill").args(["-CONT", &core]).status().unwrap().success());
+    });
+    assert_eq!(app.ask(&set_up), "ok");
+    wakes.join().unwrap();
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    assert!(shown.find("agents", "card").is_some() && shown.find("hook", "card").is_none(), "{:?}", shown.0);
+    assert_eq!(agents_card(&mut app)[0], CARD_ASKS);
 }
 
 #[test]

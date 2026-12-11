@@ -115,5 +115,9 @@ An Agent coming back, at a Restore, in the conversation it left, because it told
 _Avoid_: relaunch, reattach, session restore
 
 **Hook**:
-A command an agent runs at moments of its own, as its settings say. Moonship adds one to Claude Code's settings, with the user's consent, so that Claude Code tells Moonship how to Resume it.
+A command an agent runs at moments of its own, as its settings say. Moonship adds one to Claude Code's settings, with the user's consent, so that Claude Code tells Moonship how to Resume it. Where Moonship's Skill is set up, that Hook, and one in Codex's settings, also tell each conversation the Terminal it runs in.
 _Avoid_: plugin, integration
+
+**Skill**:
+A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Set Up Agents… in the App's menu, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
+_Avoid_: plugin, extension, prompt

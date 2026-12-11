@@ -53,6 +53,8 @@ Measured against Ghostty and Terminal.app on the same Mac:<sup>[1](#measured)</s
 
 **Scriptable from inside.** Every terminal has `moonship` on its path, so agents and scripts can open terminals, read and type into them, wait for them to finish and follow every agent's status.
 
+**Agents that know where they are.** Set Up Agents… in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill that teaches them all of that, and tells Claude Code and Codex at the start of each conversation that it runs in a Moonship terminal. Your agent then starts its dev server beside itself, reads it and waits for its tests, and never takes your focus to do it.
+
 ## The window
 
 **Tabs and panes are the same thing.** One flat list on the left. Drag a row beside another and they become a split; drag it out and it is a row again. Pin the ones you keep at the top.
@@ -115,6 +117,7 @@ moonship status            # every agent, and what it is doing
 moonship read <id>         # what a terminal shows
 moonship wait <id>         # until its program ends, with its exit code
 moonship sidebar           # the Sidebar, then every change to it
+moonship skill setup       # teach your agents to use Moonship
 ```
 
 `moonship help` tells the rest.

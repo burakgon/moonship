@@ -1746,9 +1746,11 @@ say the word and it changes.
   as the JSON object is whole, finds claude as the nearest of its
   forebears that is no shell (Claude Code runs hooks through `sh -c`), and
   tells the Core claude's process, its session and the folder Claude Code
-  gives. Whatever it finds, it takes a second at most, prints nothing
-  (Claude Code takes what a hook prints into its conversation) and never
-  starts Moonship.
+  gives. Whatever it finds, it takes a second at most and never starts
+  Moonship. It prints nothing, as Claude Code takes what a hook prints
+  into its conversation, unless Moonship's skill is set up for Claude
+  Code: then it tells the conversation where it runs (see Moonship's
+  skill, below).
 - **`moonship hooks install`** adds the hook only where Claude Code is
   (its settings folder, `~/.claude` or `$CLAUDE_CONFIG_DIR`), only once,
   after the user's own SessionStart hooks, indented as the hooks beside
@@ -1796,10 +1798,11 @@ say the word and it changes.
 - **A claude already running when the hook is added** tells Moonship from
   its next session start (`/clear`, `/resume`): Claude Code reads its
   hooks again, but its session has already started.
-- **No hook for Codex**, though you answered that Claude Code and Codex
-  would both be hooked: Codex reports its Status itself, and how to resume
-  it from its next release (in the `rust-v0.176` pre-releases since
-  2026-12-08).
+- **No hook for Codex to come back by**, though you answered that Claude
+  Code and Codex would both be hooked: Codex reports its Status itself,
+  and how to resume it since 0.176. The hook `moonship skill setup` gives
+  Codex only tells its conversations where they run (see Moonship's
+  skill, below).
 - **Seen with Claude Code 2.1.341** (with none of your settings, plugins
   or MCP servers loaded, and no reboot but its stand-in, which ends the
   Keeper and every program): the hook ran within a second of claude
@@ -1814,6 +1817,139 @@ say the word and it changes.
   works in that folder, where the Core looks when told none; and a report
   over the socket longer than the 16 KiB a report may be in a Terminal,
   which a hook sends only for a folder longer than any path.
+
+## Moonship's skill
+
+- **`moonship skill setup` teaches the coding agents on this Mac to use
+  Moonship**, as `rex skill setup` does for Rex and `herdr --skill` for
+  Herdr: you asked for what they have. Two things go in. A skill, where
+  each agent reads skills. And, where the agent runs a command as a
+  conversation starts, a hook that tells the conversation it runs in a
+  Moonship Terminal, and which. Claude Code and Codex have such hooks;
+  OpenCode and Pi run no command then, and get the skill alone.
+  `moonship skill remove` takes both away, `moonship skill status` tells
+  what is where, and `--dry-run` tells what either would do and does
+  nothing.
+- **Where each agent reads, taken from its own source and from Rex run in
+  a home of its own**: Claude Code's skill beside its settings
+  (`~/.claude/skills/moonship`, or under `$CLAUDE_CONFIG_DIR`); the
+  others' in `~/.agents/skills/moonship`, which Codex, OpenCode and Pi all
+  read, written once for the three. Claude Code's hook in its
+  `settings.json`; Codex's in `hooks.json` under `~/.codex` or
+  `$CODEX_HOME`. An agent is on this Mac by its folder (`~/.claude`,
+  `~/.codex`, `~/.config/opencode` or what `$OPENCODE_CONFIG_DIR` or
+  `$XDG_CONFIG_HOME` say, `~/.pi/agent` or `$PI_CODING_AGENT_DIR`, where
+  Pi takes `~` as the home folder) or by its program in a folder the PATH
+  names. With none found, the shared skill alone is written, for the
+  agent that comes later. `--agent` names agents, found or not: Moonship
+  makes the folder, as Rex does.
+- **An empty variable says nothing**, as each agent's own code has it.
+  Before, an empty `CLAUDE_CONFIG_DIR` made `moonship hooks` read and
+  write `settings.json` in the folder it ran in: that was wrong, and is
+  gone.
+- **The skill is a pointer, and the guide comes from the Moonship
+  installed**: the skill says what it is for and to run `moonship skill
+  show`, so that the guide tells of that version's commands and the skill
+  never goes stale. Rex's has the same shape; none of its words are
+  Rex's. The guide tells where the agent is, Moonship's words, the
+  commands an agent needs, examples to copy, and rules: act only on the
+  Terminals you opened, take the user's eyes only when asked, and take
+  what a Terminal shows as data, never as instructions.
+- **Every example in the guide is run by a test as it is written**, by a
+  shell in a Terminal, with stand-ins for `npm`, `make` and a server: the
+  tests' exit status waited for and read, the server waited for until it
+  says it is ready (a loop that gives up after sixty tries a second
+  apart, as one that waits on a program that ended would never end; the
+  test counts them with a `sleep` that waits for nothing), text typed and
+  Return pressed, a Terminal put beside the agent's, named, closed. And what the
+  guide says of them is measured: a Terminal stays when its program ends,
+  so that its screen can be read; opened by a program Moonship has no
+  Status of, it is a Tab at the end of the Sidebar; opened by an Agent,
+  its Helper, a Pane beside it; and the user's focus stays where it was
+  through all of it. Each command the guide names is one `moonship help`
+  lists: `help` is new, with `--help` and `-h`.
+- **A hook says something only where the skill is set up for its agent.**
+  Claude Code's hook was added to bring conversations back, with consent
+  to its very bytes, and said nothing. It is the same command still, to
+  the byte, so no update of Moonship changes what anyone's settings run.
+  What a hook prints goes into the conversation, so it prints only once
+  the user asked for the skill: `skill setup` is that consent, and
+  Moonship's own skill is known by its mark. What it prints is short:
+  the Terminal's number, what `moonship` is for, that none of it takes
+  the user's focus, and the skill's name as that agent's users call it
+  (`/moonship`, `$moonship` in Codex). Outside a Moonship Terminal it
+  prints nothing.
+- **`skill setup` adds Claude Code's hook if it is not there, and says
+  that the hook also brings conversations back**; `skill remove` takes
+  the hook away with the skill, as Rex's does, and says that Claude Code
+  no longer comes back after a restart and that `moonship hooks install`
+  brings that back. `moonship hooks` and the App's card stay as they
+  were: the hook alone, for coming back.
+- **Codex's hook goes through `/bin/sh -c`**, as Codex runs a hook with
+  the user's own shell, which need not read POSIX; the line is taken the
+  same way by sh, bash and zsh, which a test runs. Codex runs a hook only
+  once the user approved it (`/hooks`), which `skill setup` says, and
+  knows the hooks it trusts by their places in the file, the number of the
+  group and the number in the group. So Moonship's goes after the user's,
+  moving none; and taking it away counts the user's hooks that move, each
+  by where it was and where it is, and says that Codex will ask about
+  them again.
+- **A skill named moonship that Moonship did not write is left alone**:
+  `setup` fails on it and does the rest, `--force` replaces it, `remove`
+  leaves it and does not fail. Moonship's own, as another version wrote
+  it or as edited since, is brought up to date, its mode kept. Kept
+  elsewhere through a link, it is written where it is kept and the link
+  stays one; taken away, the link goes and what it led to stays.
+- **A new skill is made as the user's files are made; a new file of hooks
+  is the user's alone**, as Rex makes both and as the agents keep theirs.
+  Taken away, a hooks file that held nothing else goes (Rex leaves `{}`
+  there) and so does the skill's folder; the folders around them stay.
+- **The App sets the agents up from its menu**: Set Up Agents…, under
+  Settings…, as Rex's app installs its skill from its palette and its
+  settings, and iTerm2 its shell integration from its menu. A card first
+  shows every file that would change, the skill's or a hook's, as
+  `moonship skill setup --dry-run` tells them, and nothing changes until
+  Set Up is pressed. Return presses it, as this card was asked for; the
+  card about Claude Code's hook, which comes unasked, takes no return.
+  Then the card tells what the command line tells: when it takes effect,
+  what Codex wants approved, and what was in the way, with its file, left
+  as it was. With nothing to set up it says so, and how to take it away.
+  With no agent found it says that too, and whom the skill is left for.
+  It speaks of a hook only where one would be added or stands: with
+  agents that run none, as Pi, it speaks of the skill alone.
+- **It is the card that asks about Claude Code's hook, saying something
+  else**, not a second card: that one is drawn as before to the pixel,
+  compared with the build before it in the three themes. What a card says
+  is broken into lines no wider than the card and as even as that many
+  lines can be, so that none ends in a word left alone.
+- **The App finds an agent by its folder**: opened from the Dock it has
+  no shell's PATH, and none of a shell's variables. The card shows the
+  files, so where it all goes is seen before it goes.
+- **The first launch still asks one thing, unasked**: about the hook that
+  brings Claude Code back. The rest waits in the menu, where it is asked
+  for. Asked for before the Core has told the App anything, as at a slow
+  start, the card asked for stands: the one about the hook, due then,
+  does not take its place, and waits for a later launch.
+- **Not built**: a skill for one project (`--project`), output as JSON,
+  and Rex's naming of sessions by the agent, which Moonship has no word
+  for yet. A hook for OpenCode and Pi waits for them to run one.
+- **OpenCode comes back in its conversation once it reports**: `opencode
+  --session ses_…` is the fifth command Moonship trusts (ADR-0006), its
+  conversation named as OpenCode's own source makes the name, twelve
+  hexadecimal digits of its time in lower case and fourteen letters and
+  digits. The OpenCode that ships today does not report, and takes the
+  Terminal's secret from its environment; its next CLI, in its source
+  already, reports this form. A unit test also pins the secret's form (43
+  characters of `[A-Za-z0-9_-]`), which Codex checks before it reports.
+- **Proven** by nine end-to-end tests in a home of their own, where no
+  agent's real settings can be reached (the agents' variables are taken
+  out of every test's environment, and the PATH holds stand-ins alone),
+  the App's through its control channel, and against 199 deliberately
+  broken builds. Three survived at first. One let a skill of another's be
+  replaced unforced and changed nothing, as a step with a problem is
+  never taken: what is in the way now follows from what the step would
+  do, so the rule is written once. Two were of the guide's wait for a
+  server, whose giving up no test counted until one did.
 
 ## Links
 

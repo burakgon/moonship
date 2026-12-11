@@ -2,13 +2,13 @@
 
 The Program Resume Protocol (OSC 7577) lets a program in a Terminal tell, signed with the Terminal's secret, which command resumes it after a reboot. The protocol treats that command as data: any argv, its first word a bare name looked up on the PATH or an absolute path. But the secret reaches whatever an agent runs, since the protocol only says programs SHOULD strip it from their children, so a signed report can come from a build script, a test or a package's install hook. Running whatever such a report names would give any program that once ran in a Terminal a way to have its own command run again after every reboot.
 
-Moonship therefore resumes only commands whose exact form it knows: `claude --resume <UUID>`, `codex resume <UUID>`, with or without `--no-daemon`, and `pi --session <UUID>`. It runs the agent by its bare name, found on the PATH of the user's own login shell, and never runs a path that a report names. Anything else comes back as a shell.
+Moonship therefore resumes only commands whose exact form it knows: `claude --resume <UUID>`, `codex resume <UUID>`, with or without `--no-daemon`, `pi --session <UUID>`, and `opencode --session ses_<26 characters>`, the name OpenCode's own source gives a conversation: twelve hexadecimal digits in lower case, then fourteen letters and digits. It runs the agent by its bare name, found on the PATH of the user's own login shell, and never runs a path that a report names. Anything else comes back as a shell.
 
 ## Considered options
 
 - **The protocol as written**: any command. This leaves the persistence described above open.
 - **Rex's rules**: Rex resumes a program only when a report and a trust rule agree, and ships rules for claude, codex, copilot, crush, gemini, opencode and pi. Trusting a name trusts any arguments too, and `claude --dangerously-skip-permissions -p "<anything>"` is claude.
-- **Exact forms** (chosen): no argument goes through that the agent's own resume command lacks, and the conversation must be a UUID, so it can never be read as a flag.
+- **Exact forms** (chosen): no argument goes through that the agent's own resume command lacks, and the conversation must be named as that agent names one (a UUID, or OpenCode's `ses_` name), so it can never be read as a flag.
 
 ## Consequences
 

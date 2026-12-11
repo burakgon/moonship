@@ -133,6 +133,7 @@ pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
         [first, "resume", id] if named(first, "codex") && uuid(id) => &["codex", "resume", id],
         [first, "resume", id, "--no-daemon"] if named(first, "codex") && uuid(id) => &["codex", "resume", id, "--no-daemon"],
         [first, "--session", id] if named(first, "pi") && uuid(id) => &["pi", "--session", id],
+        [first, "--session", id] if named(first, "opencode") && opencode_session(id) => &["opencode", "--session", id],
         _ => return None,
     };
     Some(command.iter().map(|&s| s.to_owned()).collect())
@@ -242,9 +243,85 @@ fn uuid(id: &str) -> bool {
     groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// A conversation as OpenCode names one: `ses_`, twelve hexadecimal digits
+/// in lower case that tell its time, and fourteen letters and digits.
+fn opencode_session(id: &str) -> bool {
+    id.strip_prefix("ses_").is_some_and(|rest| {
+        let rest = rest.as_bytes();
+        rest.len() == 26 && rest[..12].iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && rest[12..].iter().all(u8::is_ascii_alphanumeric)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminals_secret_is_43_characters_every_agent_that_reports_takes() {
+        // Codex reports only with a secret of 22 to 64 characters of
+        // [A-Za-z0-9_-]; the protocol asks for 43, which hold 32 bytes.
+        let tokens: Vec<String> = (0..64).map(|_| token().unwrap()).collect();
+        for token in &tokens {
+            assert_eq!(token.len(), 43, "{token}");
+            assert!(token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'), "{token}");
+        }
+        // Each its own, and every one of the 64 digits in use.
+        let mut seen: Vec<&String> = tokens.iter().collect();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), tokens.len());
+        let digits: std::collections::BTreeSet<u8> = tokens.iter().flat_map(|token| token.bytes()).collect();
+        assert_eq!(digits.len(), 64);
+    }
+
+    #[test]
+    fn each_agent_is_resumed_only_in_the_way_it_reports_and_by_its_bare_name() {
+        let trusted = |argv: &[&str]| trusted(&argv.iter().map(|&word| word.to_owned()).collect::<Vec<_>>()).map(|argv| argv.join(" "));
+        let uuid = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+        let session = "ses_0123456789abAbCdEfGhIjKlMn";
+        assert_eq!(trusted(&["claude", "--resume", uuid]).as_deref(), Some("claude --resume 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"));
+        assert_eq!(trusted(&["/opt/bin/codex", "resume", uuid]).as_deref(), Some("codex resume 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"));
+        assert_eq!(trusted(&["codex", "resume", uuid, "--no-daemon"]).as_deref(), Some("codex resume 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d --no-daemon"));
+        assert_eq!(trusted(&["pi", "--session", uuid]).as_deref(), Some("pi --session 0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d"));
+        assert_eq!(trusted(&["/usr/local/bin/opencode", "--session", session]).as_deref(), Some("opencode --session ses_0123456789abAbCdEfGhIjKlMn"));
+        // Each agent's conversations are named its own way, and resumed
+        // its own way.
+        for argv in [
+            ["opencode", "--session", uuid],
+            ["pi", "--session", session],
+            ["claude", "--resume", session],
+            ["opencode", "--resume", session],
+            ["opencode", "resume", session],
+            ["codex", "--session", uuid],
+            ["pi", "--resume", uuid],
+            ["claude", "resume", uuid],
+            ["notopencode", "--session", session],
+            ["bin/opencode", "--session", session],
+        ] {
+            assert_eq!(trusted(&argv), None, "{argv:?}");
+        }
+        // An OpenCode conversation: ses_, twelve hexadecimal digits in
+        // lower case, fourteen letters and digits, and nothing else.
+        for id in [
+            "ses_0123456789abAbCdEfGhIjKlM",
+            "ses_0123456789abAbCdEfGhIjKlMnO",
+            "ses_0123456789aBAbCdEfGhIjKlMn",
+            "ses_0123456789agAbCdEfGhIjKlMn",
+            "ses_0123456789abAbCdEfGhIjKl-n",
+            "ses_0123456789abAbCdEfGhIjKl n",
+            "ses0123456789abAbCdEfGhIjKlMnO",
+            "SES_0123456789abAbCdEfGhIjKlMn",
+            "0123456789abAbCdEfGhIjKlMn",
+            "--help",
+            "",
+        ] {
+            assert_eq!(trusted(&["opencode", "--session", id]), None, "{id}");
+        }
+        // Nothing follows what an agent reports, but Codex's own word.
+        assert_eq!(trusted(&["opencode", "--session", session, "--no-daemon"]), None);
+        assert_eq!(trusted(&["pi", "--session", uuid, "--no-daemon"]), None);
+        assert_eq!(trusted(&["codex", "resume", uuid, "--yolo"]), None);
+    }
 
     #[test]
     fn a_resumed_program_is_followed_by_what_a_new_terminal_runs_each_word_as_it_is() {

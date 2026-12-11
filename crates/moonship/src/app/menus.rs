@@ -86,10 +86,13 @@ pub enum Command {
     DividerDown,
     /// Give each part of the Split shown the same share.
     BalanceSplit,
+    /// Ask whether to set up the agents on this Mac to use Moonship, as
+    /// `moonship skill setup` does.
+    SetUpAgents,
 }
 
 impl Command {
-    const ALL: [Command; 51] = [
+    const ALL: [Command; 52] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -141,6 +144,7 @@ impl Command {
         Command::DividerUp,
         Command::DividerDown,
         Command::BalanceSplit,
+        Command::SetUpAgents,
     ];
 
     /// The command a menu item gives by its number.
@@ -156,6 +160,7 @@ const MOONSHIP: Menu = Menu {
         Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
+        Do("Set Up Agents…", Command::SetUpAgents as isize, "", 0),
         Separator,
         Do("Secure Keyboard Entry", Command::SecureKeyboardEntry as isize, "", 0),
         Separator,

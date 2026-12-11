@@ -44,7 +44,7 @@ use super::theme::{DARK, LIGHT, Theme};
 use super::SCALE;
 use crate::layout::Side;
 use crate::settings::{self, FONT_SIZES, Settings};
-use crate::{claude, cli};
+use crate::{agents, claude, cli};
 use crate::wire::{self, Reply, Request};
 
 /// Control lines not yet obeyed.
@@ -621,7 +621,8 @@ enum Pressed {
     Backdrop,
     /// The card that asks before a Terminal closes, at a control or not.
     Closing(Option<CloseControl>),
-    /// The card that asks about Claude Code's hook, at a control or not.
+    /// The card that asks about Claude Code's hook, or about setting up
+    /// the agents, at a control or not.
     Hook(Option<HookControl>),
 }
 
@@ -934,6 +935,7 @@ impl Viewer {
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
                         Command::Help => self.open(HELP),
+                        Command::SetUpAgents => self.ask_about_agents(view),
                         Command::SecureKeyboardEntry => self.toggle_secure_keyboard(view),
                         Command::Find => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
@@ -993,14 +995,19 @@ impl Viewer {
                 {
                     self.hover(view, x, y, key.modifiers);
                 }
-                // The card that asks about Claude Code's hook takes every
-                // key: escape puts it away; return does not add the hook, as
-                // the card comes unasked, but takes away the card that told
-                // why it could not be added.
+                // The card that asks about Claude Code's hook, or about the
+                // agents, takes every key: escape puts it away, and return
+                // presses its first button; but return does not add the hook
+                // alone, as that card comes unasked.
                 if let Some(card) = &self.hooking {
-                    let done = card.failed.is_some() && matches!(key.code, RETURN | ENTER);
-                    if key.kind == Some(KeyKind::Down) && (key.code == ESCAPE || done) {
-                        self.put_away_hook(view);
+                    let pressed = if matches!(key.code, RETURN | ENTER) { card.on_return() } else { None };
+                    if key.kind == Some(KeyKind::Down) {
+                        match pressed {
+                            Some(HookControl::Add) => self.add_hook(view),
+                            Some(_) => self.put_away_hook(view),
+                            None if key.code == ESCAPE => self.put_away_hook(view),
+                            None => {}
+                        }
                     }
                     return;
                 }
@@ -1437,7 +1444,7 @@ impl Viewer {
     /// once the Core has told the Sidebar, which only the App's own window
     /// has. A hook seen there needs no asking ever after.
     fn ask_about_hook(&mut self) {
-        if self.closing.is_some() || self.screen.is_some() || claude::asked() {
+        if self.closing.is_some() || self.screen.is_some() || self.hooking.is_some() || claude::asked() {
             return;
         }
         match claude::state() {
@@ -1447,27 +1454,45 @@ impl Viewer {
         }
     }
 
-    /// Adds the hook, as the user said to, and puts the card away; or keeps
-    /// it, telling why the hook could not be added.
+    /// Asks whether to set up the agents on this Mac, as the user asked to
+    /// from the menu: showing what `moonship skill setup` would change. With
+    /// nothing to change, the card tells so, and what is in the way.
+    fn ask_about_agents(&mut self, view: View) {
+        self.hooking = Some(match agents::carry_out(&[], true, true, false) {
+            Ok(report) if report.rows.iter().any(|row| row.changes) => {
+                let files = report.rows.iter().filter(|row| row.changes).map(|row| (row.hook, from_home(&row.path))).collect();
+                HookCard::agents(files, report.found)
+            }
+            done => set_up(done),
+        });
+        self.place();
+        view.request_frame();
+    }
+
+    /// Does what the card asks about, as the user said to. Adds Claude
+    /// Code's hook and puts the card away; or keeps it, telling why the
+    /// hook could not be added. Sets up the agents, and tells what that
+    /// did.
     fn add_hook(&mut self, view: View) {
-        claude::answered("yes");
-        match claude::change(true) {
-            Ok(()) => self.hooking = None,
-            Err(why) => {
-                if let Some(card) = &mut self.hooking {
-                    card.failed = Some(why);
-                }
+        let Some(card) = &mut self.hooking else { return };
+        if card.of_agents() {
+            *card = set_up(agents::carry_out(&[], true, false, false));
+        } else {
+            claude::answered("yes");
+            match claude::change(true) {
+                Ok(()) => self.hooking = None,
+                Err(why) => card.fail(why),
             }
         }
         self.place();
         view.request_frame();
     }
 
-    /// Puts away the card that asks about Claude Code's hook: answered no,
-    /// unless the user said to add it.
+    /// Puts away the card that asks about Claude Code's hook, or about the
+    /// agents: the hook answered no, unless the user said to add it.
     fn put_away_hook(&mut self, view: View) {
         if let Some(card) = self.hooking.take() {
-            if card.failed.is_none() {
+            if card.unanswered() {
                 claude::answered("no");
             }
             view.request_frame();
@@ -2166,7 +2191,7 @@ impl Viewer {
             card.lay_out(self.size, scale);
         }
         if let Some(card) = &mut self.hooking {
-            card.lay_out(self.size, scale);
+            card.lay_out(self.size, scale, &mut self.glyphs);
         }
         let Some(bar) = &mut self.bar else {
             for pane in &mut self.panes {
@@ -2875,10 +2900,15 @@ impl Viewer {
                 Ok(menus) => reply_text(&menus),
                 Err(reason) => reply(Err(reason)),
             },
-            // What the card that asks about Claude Code's hook tells.
-            ["hook"] => match &self.hooking {
+            // What the card that asks about Claude Code's hook tells, or
+            // the one about setting up the agents.
+            ["hook"] => match self.hooking.as_ref().filter(|card| !card.of_agents()) {
                 Some(card) => reply_text(&card.told()),
                 None => reply(Err("no card asks about Claude Code's hook".into())),
+            },
+            ["agents"] => match self.hooking.as_ref().filter(|card| card.of_agents()) {
+                Some(card) => reply_text(&card.told()),
+                None => reply(Err("no card asks about the agents".into())),
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
@@ -3109,6 +3139,20 @@ fn parsed_key(kind: &str, code: &str, held: &str, [characters, base, shifted]: [
     let code = u16::try_from(hex(code)?).map_err(|_| format!("not a key code: {code}"))?;
     let (characters, base, shifted) = (text(characters)?, text(base)?, text(shifted)?);
     Ok(appkit::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..appkit::Key::default() })
+}
+
+/// The card that tells what setting up the agents did, or with nothing
+/// to change what stands: why what could not be done could not be, the
+/// file as the user would write it; then what the user is to know.
+fn set_up(done: Result<agents::Report, String>) -> HookCard {
+    match done {
+        Ok(report) => {
+            let failed = report.rows.iter().filter_map(|row| Some(format!("cannot change {}: {}", from_home(&row.path), row.problem.as_ref()?)));
+            let hooks = report.rows.iter().any(|row| row.hook);
+            HookCard::set_up(failed.collect(), report.notes, report.found, hooks)
+        }
+        Err(why) => HookCard::set_up(vec![why], Vec::new(), true, true),
+    }
 }
 
 /// A path as the user would write it: from `~` in their home folder.

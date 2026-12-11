@@ -2,6 +2,7 @@
 //! Keeper and the Core that keep them.
 #![deny(unsafe_code)]
 
+mod agents;
 mod app;
 mod attach;
 mod claude;
@@ -9,6 +10,7 @@ mod cli;
 mod core;
 mod crash;
 mod handoff;
+mod hooks;
 mod json;
 mod keeper;
 mod layout;
@@ -100,6 +102,21 @@ fn main() -> ExitCode {
         ["hook", "claude"] => {
             claude::hook();
             return ExitCode::SUCCESS;
+        }
+        ["hook", "codex"] => {
+            agents::hook_codex();
+            return ExitCode::SUCCESS;
+        }
+        ["skill", "setup", options @ ..] => agents::run(options, true),
+        ["skill", "remove", options @ ..] => agents::run(options, false),
+        ["skill", "status"] => agents::status(),
+        ["skill", "show"] => {
+            print!("{}", agents::GUIDE);
+            Ok(())
+        }
+        ["help"] | ["--help"] | ["-h"] => {
+            println!("{}", USAGE.trim());
+            Ok(())
         }
         ["handoff"] => handoff(),
         ["update"] => update::run_command(false),
@@ -206,7 +223,29 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          file; after adding the hook there, or taking
                                          it away and leaving the file as it was
        moonship hook claude              what that hook runs: tells Moonship how to
-                                         resume the session
+                                         resume the session, and, where Moonship's
+                                         skill is set up, claude where it runs
+       moonship skill setup [--agent <name>]... [--dry-run] [--force]
+                                         teach the coding agents on this Mac to use
+                                         Moonship, as each is found by its folder
+                                         or its program, or as named: claude, codex,
+                                         opencode, pi; Moonship's skill where each
+                                         reads skills, and a hook that tells each
+                                         conversation it runs in Moonship where the
+                                         agent has hooks (Claude Code, Codex); one
+                                         line for each, what was done, and the file;
+                                         --force replaces a skill of another's
+       moonship skill remove [--agent <name>]... [--dry-run]
+                                         take them away from every agent, or from
+                                         those named; whatever else is in the files
+                                         stays as it was
+       moonship skill status             for each agent: found or not, then its skill
+                                         and its hook: current, outdated, missing,
+                                         foreign, unreadable or unsupported, and
+                                         the file
+       moonship skill show               the guide Moonship's skill gives agents
+       moonship hook codex               what Codex's hook runs: tells Codex where it
+                                         runs, where Moonship's skill is set up
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship update [--check]         install the newest Moonship in place of the
@@ -215,6 +254,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          it; with --check, only tell whether it is
                                          newer
        moonship shutdown                 end every Terminal and the Core
+       moonship help                     tell of every command, as here
 ";
 
 fn open(command: &[&str]) -> Result<(), String> {

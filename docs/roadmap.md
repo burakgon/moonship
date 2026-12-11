@@ -65,11 +65,11 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   and is shown nowhere; a report signed with it, sent within the minute and
   newer than the last, tells which command resumes its program, and at a
   Restore the nearest program that can resume does, in its folder, through
-  the user's login shell. Only claude's, codex's and pi's own resume
-  commands are run (ADR-0006). What a program told is forgotten two seconds
-  after it ends, so a reboot keeps it, and is used once. Proven end to end
-  with stand-ins for the agents that sign as the protocol says, against 63
-  deliberately broken builds.
+  the user's login shell. Only claude's, codex's, pi's and opencode's own
+  resume commands are run (ADR-0006). What a program told is forgotten two
+  seconds after it ends, so a reboot keeps it, and is used once. Proven end
+  to end with stand-ins for the agents that sign as the protocol says,
+  against 63 deliberately broken builds.
 - **The window's size in pixels** (2026-12-10): told to programs, by the
   kernel and in answer to `CSI 14/16/18 t`; what images will be placed by.
 - **Images** (2026-12-10): the kitty graphics protocol read, kept within
@@ -231,10 +231,11 @@ commit lands, with its tests and the broken builds they catch.
 - [x] Panes resized from the keyboard, and balanced.
 - [ ] Copy mode: the history gone through and selected from the keyboard,
       as Rex's (⇧⌘C) and Herdr's.
-- [ ] A skill and a hook that tell agents they run in Moonship and how to
-      use it (`rex skill setup`, `herdr --skill`).
-- [ ] Agents set up beyond Claude Code: Codex, OpenCode and Pi, as Rex
-      does.
+- [x] A skill and a hook that tell agents they run in Moonship and how to
+      use it (`rex skill setup`, `herdr --skill`): `moonship skill setup`,
+      and Set Up Agents… in the App's menu.
+- [x] Agents set up beyond Claude Code: Codex, OpenCode and Pi, as Rex
+      does; and OpenCode's own resume command trusted, as the others'.
 - [x] The command a new Terminal runs and the folder it starts in, as
       settings (Rex's Startup Command and Default Folder; Ghostty's
       `command` and `working-directory`).
