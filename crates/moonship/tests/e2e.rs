@@ -4762,7 +4762,11 @@ fn command_j_shows_the_agents_that_wait_for_you_one_after_another() {
 
 /// What the switcher shows, if it shows: what is typed, the Terminals it
 /// lists in order, and the one chosen.
-fn switcher_shown(app: &mut AppWindow) -> Option<(String, Vec<String>, Option<String>)> {
+/// What ⌘P's switcher shows: the text typed, the Terminals it offers, and
+/// the one chosen.
+type Switcher = Option<(String, Vec<String>, Option<String>)>;
+
+fn switcher_shown(app: &mut AppWindow) -> Switcher {
     let described = app.ask("describe");
     let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
     let typed = text.lines().find_map(|line| line.strip_prefix("switcher card ").map(|rest| rest.splitn(5, ' ').nth(4).unwrap().strip_prefix("text ").unwrap().to_owned()))?;
@@ -4782,7 +4786,7 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     ms.ok(&["focus", &shell]);
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("row", &docs).is_some() && d.find("pane", &shell).is_some());
-    let until = |app: &mut AppWindow, wanted: &dyn Fn(&Option<(String, Vec<String>, Option<String>)>) -> bool| {
+    let until = |app: &mut AppWindow, wanted: &dyn Fn(&Switcher) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let shown = switcher_shown(app);
@@ -10578,10 +10582,10 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     // Main area pixels of zoomed Pane a match standalone Tab t (no extra indicator).
     let (zw, zh, zoomed_pixels) = app.frame(&ms);
     assert_eq!((zw, zh), (w, h));
-    let main_x = full_header[0] as usize;
-    let main_y = full_header[1] as usize;
-    let main_w = full_header[2] as usize;
-    let main_h = (full_pane[1] + full_pane[3] - full_header[1]) as usize;
+    let main_x = full_header[0];
+    let main_y = full_header[1];
+    let main_w = full_header[2];
+    let main_h = full_pane[1] + full_pane[3] - full_header[1];
     for row in main_y..main_y + main_h {
         let start = (row * w + main_x) * 4;
         let end = start + main_w * 4;
