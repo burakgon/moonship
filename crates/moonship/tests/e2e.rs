@@ -8905,6 +8905,60 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
 }
 
 #[test]
+fn command_e_looks_in_the_find_bar_for_what_is_selected_from_where_it_is() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf '\\033[?25lapple pie\\r\\npear tart\\r\\napple jam\\r\\nsweet pear'; read x"]);
+    ms.ok(&["resize", &id, "30", "4"]);
+    ms.wait_for_screen(&id, |rows| rows[3] == "sweet pear");
+    let place = |text: &str| -> (u64, usize) {
+        let words: Vec<usize> = text.split(' ').map(|word| word.trim().parse().unwrap()).collect();
+        (words[0] as u64, words[1])
+    };
+    let jam = place(&ms.ok(&["find", &id, "apple"]));
+    let pie = place(&ms.ok(&["find", &id, "apple", "--before", &format!("{}:{}", jam.0, jam.1)]));
+    let sweet = place(&ms.ok(&["find", &id, "pear"]));
+    let tart = place(&ms.ok(&["find", &id, "pear", "--before", &format!("{}:{}", sweet.0, sweet.1)]));
+    let says = |(row, col): (u64, usize), index: u32, total: u32, text: &str| format!("found {row} {col} {row} {} {index} of {total} text {text}", col + text.chars().count() - 1);
+    let (cw, ch) = Picture::render(&ms, &id, 30, 4).cell;
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // In the Edit menu under Find Previous, as Terminal.app's and iTerm2's.
+    let menus = app.ask("menus");
+    let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
+    let edit: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Edit").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
+    let at_item = edit.iter().position(|line| line.starts_with("item Use Selection for Find\tcommand:\te\t100000\t")).expect("Use Selection for Find");
+    assert!(edit[at_item - 1].starts_with("item Find Previous\t"), "{edit:#?}");
+    // With nothing selected it does nothing, as Ghostty's.
+    key(&mut app, "down", 0x0e, COMMAND, ["e", "e", "E"]);
+    assert_eq!(find_bar_says(&mut app), None);
+    // A word selected: the find bar looks for it, found where it is
+    // selected, though another is newer.
+    assert_eq!(app.ask(&format!("mouse down 0 {} 2", at(1, 0))), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {}", at(1, 0))), "ok");
+    assert_eq!(app.ask("copy"), "ok apple");
+    key(&mut app, "down", 0x0e, COMMAND, ["e", "e", "E"]);
+    find_bar_until(&mut app, &says(pie, 2, 2, "apple"));
+    // On a Turkish keyboard too, in place of what the bar looked for; and
+    // Find Next goes on from it.
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    assert_eq!(app.ask(&format!("mouse down 0 {} 2", at(7, 3))), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {}", at(7, 3))), "ok");
+    key(&mut app, "down", 0x0e, COMMAND, ["e", "e", "E"]);
+    find_bar_until(&mut app, &says(sweet, 1, 2, "pear"));
+    assert_eq!(app.ask("find-next"), "ok");
+    find_bar_until(&mut app, &says(tart, 2, 2, "pear"));
+    // Across rows, the first row's text alone: the bar holds one line.
+    let drag = [format!("mouse down 0 {}", at(6, 2)), format!("mouse drag 0 {}", at(3, 3)), format!("mouse up 0 {}", at(3, 3))];
+    for line in drag {
+        assert_eq!(app.ask(&line), "ok");
+    }
+    assert_eq!(app.ask("copy"), "ok jam\\nswee");
+    key(&mut app, "down", 0x0e, COMMAND, ["e", "e", "E"]);
+    find_bar_until(&mut app, &says((jam.0, 6), 1, 1, "jam"));
+}
+
+#[test]
 fn the_find_bar_shows_which_match_of_how_many_numbered_from_the_newest() {
     let ms = Moonship::new();
     // Five matches of "mint" across history and screen, two on the same line:

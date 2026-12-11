@@ -715,6 +715,11 @@ impl Viewer {
                                 pane.open_finding(view);
                             }
                         }
+                        Command::UseSelectionForFind => {
+                            if let Some(pane) = self.panes.get_mut(self.focused) {
+                                pane.find_selected(view);
+                            }
+                        }
                         Command::FindNext | Command::FindPrevious => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 match pane.finding() {

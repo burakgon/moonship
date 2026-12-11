@@ -1735,6 +1735,14 @@ say the word and it changes.
   engines, of which two only join a line's rows one way and find the same,
   and 13 broken Apps; 4 survived at first, as no test had three places to
   go between, typed on from an older one, raced the Core, or composed.
+- **⌘E looks in the find bar for what is selected** (since 2026-12-11),
+  as Terminal.app's and iTerm2's Use Selection for Find and Ghostty's
+  `search_selection` do: the Edit menu's item under Find Previous opens
+  the bar with the selection's text, found where it is selected, so Find
+  Next goes on from there, though another place is newer. Across rows, the
+  first row's text alone, as the bar holds one line; with nothing
+  selected, nothing, as Ghostty's. Proven on U.S. and Turkish-Q against 5
+  deliberately broken builds.
 
 ## The text's size
 

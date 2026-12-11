@@ -560,6 +560,35 @@ impl Pane {
         true
     }
 
+    /// Looks in its find bar for what is selected, as Terminal.app's,
+    /// iTerm2's and Ghostty's ⌘E: the first row's text alone, as the bar
+    /// holds one line, found where it is selected, so that Find Next goes
+    /// on from there. Nothing selected, or only blanks: nothing.
+    pub fn find_selected(&mut self, view: View) {
+        if self.selects_all() {
+            return;
+        }
+        let (text, from) = {
+            let live = lock(&self.live);
+            let shown = self.shown(&live);
+            let Some((first, last)) = self.selection.and_then(|s| s.span(shown)) else { return };
+            let text = shown.text_between(first, last);
+            let line = text.split('\n').next().unwrap_or_default().to_owned();
+            let top = self.back.as_ref().map_or(live.top(), |back| back.top);
+            // Up from just past its first cell: it is found first.
+            (line, (top + first.0 as u64, first.1 as u32 + 1))
+        };
+        if text.trim().is_empty() {
+            return;
+        }
+        self.open_finding(view);
+        let Some(finding) = &mut self.finding else { return };
+        finding.text = text;
+        (finding.place, finding.count, finding.missing) = (None, None, false);
+        self.look(Look { from, backwards: true, round: true });
+        view.request_frame();
+    }
+
     /// Finds the text again: further up, `older`, else further down; round
     /// from the far end if it is not there.
     pub fn find_further(&mut self, older: bool) {

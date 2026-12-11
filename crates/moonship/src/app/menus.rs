@@ -71,10 +71,12 @@ pub enum Command {
     Help,
     /// Keep the keys typed from every other app, or stop.
     SecureKeyboardEntry,
+    /// Look in the find bar for what is selected, from where it is.
+    UseSelectionForFind,
 }
 
 impl Command {
-    const ALL: [Command; 42] = [
+    const ALL: [Command; 43] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -117,6 +119,7 @@ impl Command {
         Command::ZoomPane,
         Command::Help,
         Command::SecureKeyboardEntry,
+        Command::UseSelectionForFind,
     ];
 
     /// The command a menu item gives by its number.
@@ -157,6 +160,7 @@ const EDIT: Menu = Menu {
         Do("Find…", Command::Find as isize, "f", COMMAND),
         Do("Find Next", Command::FindNext as isize, "g", COMMAND),
         Do("Find Previous", Command::FindPrevious as isize, "g", COMMAND | SHIFT),
+        Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
     ],
