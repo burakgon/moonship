@@ -2003,6 +2003,51 @@ fn the_app_selects_text_with_the_mouse_and_copies_it() {
 }
 
 #[test]
+fn a_click_with_shift_moves_the_end_of_the_selection_there() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf '\\033[?25lhello world foo\\r\\nsecond line'; read x"]);
+    ms.ok(&["resize", &id, "30", "3"]);
+    ms.wait_for_screen(&id, |rows| rows[1] == "second line");
+    let (cw, ch) = Picture::render(&ms, &id, 30, 3).cell;
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    let shift_click = |app: &mut AppWindow, (col, row): (usize, usize)| {
+        for kind in ["down", "up"] {
+            assert_eq!(app.ask(&format!("mouse {kind} 0 {} 1 shift", at(col, row))), "ok");
+        }
+    };
+    for line in [format!("mouse down 0 {}", at(6, 0)), format!("mouse drag 0 {}", at(10, 0)), format!("mouse up 0 {}", at(10, 0))] {
+        assert_eq!(app.ask(&line), "ok");
+    }
+    assert_eq!(app.ask("copy"), "ok world");
+    // As in Terminal.app, iTerm2 and Ghostty: the selection keeps where it
+    // began, and ends where Shift was held and clicked, after it or before.
+    shift_click(&mut app, (13, 0));
+    assert_eq!(app.ask("copy"), "ok world fo");
+    shift_click(&mut app, (2, 0));
+    assert_eq!(app.ask("copy"), "ok llo w");
+    shift_click(&mut app, (5, 1));
+    assert_eq!(app.ask("copy"), "ok world foo\\nsecond");
+    // A selection of words grows by words, of lines by lines.
+    assert_eq!(app.ask(&format!("mouse down 0 {} 2", at(8, 0))), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {} 2", at(8, 0))), "ok");
+    shift_click(&mut app, (13, 0));
+    assert_eq!(app.ask("copy"), "ok world foo");
+    // From where a click alone put nothing selected, it selects from there.
+    assert_eq!(app.ask(&format!("click {}", at(1, 1))), "ok");
+    shift_click(&mut app, (5, 1));
+    assert_eq!(app.ask("copy"), "ok econd");
+    // A double click with Shift still selects a word.
+    assert_eq!(app.ask(&format!("mouse down 0 {} 2 shift", at(8, 0))), "ok");
+    assert_eq!(app.ask("copy"), "ok world");
+    // The whole Terminal selected has no end to move: a click with Shift
+    // starts anew, and selects nothing alone.
+    assert_eq!(app.ask("select-all"), "ok");
+    shift_click(&mut app, (5, 1));
+    assert_eq!(app.ask("copy"), "ok world");
+}
+
+#[test]
 fn a_selection_moves_up_with_its_text_as_the_screen_scrolls() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "printf '\\033[?25lhello world\\r\\nsecond line'; read x; printf '\\r\\nthird'; read y"]);

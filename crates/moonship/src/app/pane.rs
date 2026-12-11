@@ -820,7 +820,8 @@ impl Pane {
 
     /// A press of the left button starts a selection, of cells, or of the
     /// words or lines it touches for a double or triple click; a drag moves
-    /// its end.
+    /// its end, and so does a single press with Shift, as in Terminal.app,
+    /// iTerm2 and Ghostty.
     fn select(&mut self, view: View, mouse: appkit::Mouse) {
         if mouse.button != 0 {
             return;
@@ -828,8 +829,9 @@ impl Pane {
         let (col, row) = self.cell_at(mouse.x, mouse.y);
         let point = (usize::from(row), usize::from(col));
         let at = self.shown(&lock(&self.live)).scrolled();
+        let extends = mouse.modifiers & modifiers::SHIFT != 0 && mouse.clicks == 1 && self.selection.is_some_and(|s| s.unit != Unit::All);
         match mouse.kind {
-            MouseKind::Down => {
+            MouseKind::Down if !extends => {
                 let unit = match mouse.clicks {
                     2 => Unit::Words,
                     3.. => Unit::Lines,
@@ -837,7 +839,7 @@ impl Pane {
                 };
                 self.selection = Some(Selection { anchor: point, head: point, unit, at });
             }
-            MouseKind::Dragged => {
+            MouseKind::Down | MouseKind::Dragged => {
                 let Some(selection) = &mut self.selection else { return };
                 // The press's cell has moved up with what scrolled since.
                 let shift = usize::try_from(at - selection.at).unwrap_or(usize::MAX);

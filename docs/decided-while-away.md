@@ -817,6 +817,12 @@ say the word and it changes.
   a right click, as everywhere on a Mac. The menu is shown once the click
   is handled, so Terminals keep drawing while it is open. Proven against
   10 deliberately broken builds.
+- **A click with Shift moves the end of the selection there** (since
+  2026-12-11), as in Terminal.app, iTerm2 and Ghostty: the selection keeps
+  where it began, grows by words or lines if it was made of them, and
+  selects from where a click alone left the point. A double click with
+  Shift still selects a word; with the whole Terminal selected, a click
+  with Shift starts anew. Proven against 4 deliberately broken builds.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the
