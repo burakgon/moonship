@@ -177,9 +177,14 @@ impl Settings {
 /// a save in place empties the file before it writes it.
 const SETTLE: Duration = Duration::from_millis(50);
 
+/// How long it is waited for at most: the folder watched may be a busy
+/// one, the home folder itself while there is no `~/.config`, and never
+/// still.
+const SETTLE_AT_MOST: Duration = Duration::from_millis(500);
+
 /// Watches the settings file, and its folder, which may come and go with
 /// it, calling `changed` when the file has changed and been still for
-/// `SETTLE`. Returns only if it cannot watch.
+/// `SETTLE`, or for `SETTLE_AT_MOST`. Returns only if it cannot watch.
 pub fn watch(path: &Path, changed: impl Fn()) -> std::io::Result<()> {
     let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 4];
     let mut watched = watching(path)?;
@@ -187,7 +192,8 @@ pub fn watch(path: &Path, changed: impl Fn()) -> std::io::Result<()> {
     loop {
         let Some((kqueue, _files)) = &watched else { return Ok(()) };
         kqueue.wait(&mut events, None)?;
-        while kqueue.wait(&mut events, Some(SETTLE))? > 0 {}
+        let until = std::time::Instant::now() + SETTLE_AT_MOST;
+        while std::time::Instant::now() < until && kqueue.wait(&mut events, Some(SETTLE))? > 0 {}
         // Watched anew, the file being perhaps another now, before it is
         // read: no change goes unseen. Another file written in the folder
         // leaves the settings as they were, and wakes nobody.
@@ -341,6 +347,39 @@ mod tests {
         assert_eq!(woken(2), 2);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(woken(3), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_settings_file_made_in_a_folder_that_is_never_still_is_seen() {
+        let dir = std::env::temp_dir().join(format!("ms-settings-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config").join("settings");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (seen, watched) = (calls.clone(), path.clone());
+        std::thread::spawn(move || watch(&watched, move || _ = seen.fetch_add(1, Ordering::SeqCst)));
+        std::thread::sleep(Duration::from_millis(300));
+        // The folder watched while there is no settings file, a home folder
+        // perhaps, has a file made and taken away in it every 10 ms.
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (going, noise) = (busy.clone(), dir.join("noise"));
+        let churn = std::thread::spawn(move || {
+            while going.load(Ordering::SeqCst) {
+                std::fs::write(&noise, "x").unwrap();
+                std::fs::remove_file(&noise).unwrap();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "theme = light\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while calls.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        busy.store(false, Ordering::SeqCst);
+        churn.join().unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the settings file was never seen");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
