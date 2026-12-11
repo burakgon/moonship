@@ -258,6 +258,7 @@ methods! {
     fn set_tabbing_mode(mode: isize) = Instance c"NSWindow" c"setTabbingMode:";
     fn tabbing_mode() -> isize = Instance c"NSWindow" c"tabbingMode";
     fn set_title(title: Id) = Instance c"NSWindow" c"setTitle:";
+    fn window_title_of() -> Id = Instance c"NSWindow" c"title";
     fn set_frame_autosave_name(name: Id) -> bool = Instance c"NSWindow" c"setFrameAutosaveName:";
     fn center_window() = Instance c"NSWindow" c"center";
     fn set_titlebar_appears_transparent(transparent: bool) = Instance c"NSWindow" c"setTitlebarAppearsTransparent:";
@@ -969,6 +970,20 @@ impl View {
                 Ok(())
             }
         })
+    }
+
+    /// Calls the view's window `title`: what Mission Control, the Window
+    /// menu and VoiceOver call it, its title bar hiding it.
+    pub fn set_window_title(self, title: &str) {
+        let Ok(title) = cf::string(title) else { return };
+        // SAFETY: a live view's live window, which copies the title.
+        unsafe { set_title(view_window(self.0), title.as_id()) }
+    }
+
+    /// What the view's window is called.
+    pub fn window_title(self) -> String {
+        // SAFETY: a live view's live window, and its title, read at once.
+        unsafe { string_of(window_title_of(view_window(self.0))) }
     }
 
     /// Calls the menu bar's item for command `command` `title`, in

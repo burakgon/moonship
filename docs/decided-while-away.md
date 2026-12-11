@@ -836,6 +836,11 @@ say the word and it changes.
   the key that types / then reached it; it is left where it is, so on a
   Turkish keyboard it is ⌘⇧7, as Xcode's ⌘/ is. Proven on a U.S. and a
   Turkish keyboard against 7 deliberately broken builds.
+- **The window is called after the Terminal with keys** (since
+  2026-12-11), as Terminal.app's, Ghostty's and iTerm2's are: the name its
+  row shows, which Mission Control, the Window menu and VoiceOver read, its
+  title bar hiding it; "Moonship" with no Terminal. Proven against 3
+  deliberately broken builds.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

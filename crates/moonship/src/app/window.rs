@@ -8,6 +8,7 @@
 //! active, so it never takes focus: it obeys lines on standard input
 //! instead, for tests, and answers each on standard output.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::UnixStream;
@@ -188,6 +189,7 @@ fn open(
         closing: None,
         switching: None,
         context: None,
+        titled: String::new(),
         hooking: None,
         foregrounds: Arc::default(),
         copied: Arc::default(),
@@ -524,6 +526,8 @@ struct Viewer {
     /// The menu a right click showed last, in control mode, which shows
     /// none: for the tests to read and choose from.
     context: Option<Vec<MenuItem>>,
+    /// What the window was last called: after the Terminal with keys.
+    titled: String,
     /// The card that asks, once, whether to add Moonship's hook to Claude
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
@@ -1816,6 +1820,16 @@ impl Viewer {
     }
 
     fn draw(&mut self, view: View) {
+        // The window is called after the Terminal with keys, as Terminal.app's,
+        // Ghostty's and iTerm2's are: in Mission Control, the Window menu
+        // and VoiceOver.
+        if let Some(bar) = &self.bar {
+            let title = bar.focus().map_or(Cow::Borrowed("Moonship"), |id| bar.name(id));
+            if title != self.titled.as_str() {
+                view.set_window_title(&title);
+                self.titled = title.into_owned();
+            }
+        }
         // PNGs are read aside, the window woken as each is read.
         if !self.renderer.reads_aside() {
             let waker = view.waker();
@@ -2200,6 +2214,7 @@ impl Viewer {
             },
             // What the Find, Clear Scrollback and View menu items do, for
             // the same reason.
+            ["window-title"] => reply_text(&view.window_title()),
             ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
             [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {

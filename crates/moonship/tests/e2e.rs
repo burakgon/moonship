@@ -4783,6 +4783,30 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
 }
 
 #[test]
+fn the_window_is_called_after_the_terminal_with_keys() {
+    let ms = Moonship::new();
+    let first = ms.open(&["sh", "-c", "printf '\\033]0;first title\\007'; exec cat"]);
+    let second = ms.open(&["sh", "-c", "printf '\\033]0;second title\\007'; exec cat"]);
+    ms.ok(&["focus", &first]);
+    let mut app = AppWindow::open_app(&ms);
+    // As Terminal.app's, Ghostty's and iTerm2's: what Mission Control, the
+    // Window menu and VoiceOver call it.
+    let called = |app: &mut AppWindow, title: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.ask("window-title") != format!("ok {title}") {
+            assert!(Instant::now() < deadline, "the window is called {}, not {title}", app.ask("window-title"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    called(&mut app, "first title");
+    ms.ok(&["focus", &second]);
+    called(&mut app, "second title");
+    // A program that names its Terminal anew names the window.
+    ms.ok(&["write", &second, "\u{1b}]0;renamed\u{7}\n"]);
+    called(&mut app, "renamed");
+}
+
+#[test]
 fn command_slash_puts_the_sidebar_away_and_shows_it_again() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "exec cat"]);
