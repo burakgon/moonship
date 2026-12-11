@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "macos"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "moonship"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "macos",
  "vt",
@@ -16,4 +16,4 @@ dependencies = [
 
 [[package]]
 name = "vt"
-version = "0.1.0"
+version = "0.1.1"
