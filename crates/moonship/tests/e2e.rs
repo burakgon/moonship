@@ -4737,6 +4737,86 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     focus(&ms, &login);
 }
 
+/// The titles of the menu a right click showed last, in order.
+fn context_shown(app: &mut AppWindow) -> Vec<String> {
+    let described = app.ask("describe");
+    let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
+    text.lines().filter_map(|line| line.strip_prefix("context ")).map(|rest| rest.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
+}
+
+#[test]
+fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", "printf 'some words\\n'; exec cat"]);
+    let mouse = ms.open(&["sh", "-c", r"printf '\033[?1000h'; exec cat"]);
+    ms.ok(&["focus", &shell]);
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("pane", &shell).is_some() && d.find("row", &mouse).is_some());
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"some words"));
+    let (x, y) = described.center("pane", &shell);
+    let right_click = |app: &mut AppWindow, (x, y): (usize, usize), held: &str| {
+        assert_eq!(app.ask(&format!("mouse down 1 {x} {y} 1 {held}").trim_end()), "ok");
+        assert_eq!(app.ask(&format!("mouse up 1 {x} {y} 1 {held}").trim_end()), "ok");
+    };
+    // On a Pane: what Ghostty and Terminal.app offer; Copy only with
+    // something selected.
+    right_click(&mut app, (x, y), "");
+    let pane_menu = ["Paste", "Select All", "New Pane to the Right", "New Pane Below", "Clear Scrollback", "Close Terminal"];
+    assert_eq!(context_shown(&mut app), pane_menu);
+    assert_eq!(app.ask("select-all"), "ok");
+    right_click(&mut app, (x, y), "");
+    assert_eq!(context_shown(&mut app)[..2], ["Copy", "Paste"]);
+    // A click with Control is a right click on a Mac.
+    assert_eq!(app.ask("context-choose Paste"), "error no command in the menu: Paste");
+    assert_eq!(app.ask(&format!("mouse down 0 {x} {y} 1 control")), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {x} {y} 1 control")), "ok");
+    assert!(context_shown(&mut app).contains(&"Close Terminal".to_owned()));
+    // Its commands act on that Pane.
+    assert_eq!(app.ask("context-choose New Pane Below"), "ok");
+    let layout = wait_for_layout(&ms, |layout| layout.starts_with("split column("));
+    assert!(layout.starts_with(&format!("split column({shell}:1,")), "{layout}");
+    // A right click on a Pane keys do not go to gives them to it first, so
+    // what is chosen acts on it.
+    let below = layout.split(['(', ',', ':']).nth(3).unwrap().to_owned();
+    let focused = |layout: &str| layout.lines().find_map(|line| line.strip_prefix("focus ")).unwrap().to_owned();
+    let (other, at) = match focused(&layout) == shell {
+        true => (below.clone(), "below"),
+        false => (shell.clone(), "shell"),
+    };
+    let described = app.describe_until(|d| d.find("pane", &shell).is_some() && d.find("pane", &below).is_some());
+    right_click(&mut app, described.center("pane", &other), "");
+    assert!(!context_shown(&mut app).is_empty(), "a menu on the {at} Pane");
+    wait_for_layout(&ms, |layout| focused(layout) == other);
+    // A program that takes the mouse is given the right click: no menu,
+    // unless Shift is held.
+    ms.ok(&["focus", &mouse]);
+    let described = app.describe_until(|d| d.find("pane", &mouse).is_some() && d.find("pane", &shell).is_none());
+    let at = described.center("pane", &mouse);
+    right_click(&mut app, at, "");
+    assert!(context_shown(&mut app).is_empty());
+    ms.wait_for_screen(&mouse, |rows| rows.iter().any(|row| row.contains("^[[M")));
+    right_click(&mut app, at, "shift");
+    assert_eq!(context_shown(&mut app), pane_menu);
+    // On a row of the Sidebar: what can be done to its Terminal, wherever
+    // keys are.
+    let row = described.center("row", &shell);
+    right_click(&mut app, row, "");
+    assert_eq!(context_shown(&mut app), ["Pin", "New Pane to the Right", "New Pane Below", "Close Terminal"]);
+    assert_eq!(app.ask("context-choose Pin"), "ok");
+    wait_for_layout(&ms, |layout| layout.lines().any(|line| line == format!("pinned {shell}")));
+    assert!(ms.ok(&["layout"]).contains(&format!("focus {mouse}\n")), "keys stay where they were");
+    let described = app.describe_until(|d| d.find("row", &shell).is_some());
+    right_click(&mut app, described.center("row", &shell), "");
+    assert_eq!(context_shown(&mut app)[0], "Unpin");
+    assert_eq!(app.ask("context-choose Unpin"), "ok");
+    wait_for_layout(&ms, |layout| !layout.lines().any(|line| line.starts_with("pinned ")));
+    // Its other commands act on its Terminal too, not on the one with keys.
+    let described = app.describe_until(|d| d.find("row", &shell).is_some());
+    right_click(&mut app, described.center("row", &shell), "");
+    assert_eq!(app.ask("context-choose New Pane to the Right"), "ok");
+    wait_for_layout(&ms, |layout| layout.contains(&format!("row({shell}:1,")));
+}
+
 #[test]
 fn what_you_look_at_does_not_wait_for_you() {
     let ms = Moonship::new();

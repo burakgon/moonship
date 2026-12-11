@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use macos::appkit::{self, App, Dropped, Event, Handler, KeyKind, MouseKind, Pointer, Policy, View, Waker, Window, modifiers};
+use macos::appkit::{self, App, Dropped, Event, Handler, KeyKind, MenuItem, MouseKind, Pointer, Policy, View, Waker, Window, modifiers};
 use macos::metal::Target;
 
 use super::alerts::{self, Alert, Alerts};
@@ -174,6 +174,7 @@ fn open(
         told: false,
         closing: None,
         switching: None,
+        context: None,
         hooking: None,
         foregrounds: Arc::default(),
         copied: Arc::default(),
@@ -407,6 +408,18 @@ enum Pressed {
 }
 
 /// The escape key's code (`kVK_Escape`).
+/// The commands of a row's menu: told as a number from `ROW_TAG` on, its
+/// Terminal's number times 16 and what to do to it.
+const ROW_TAG: isize = 1 << 24;
+const ROW_PIN: isize = 1;
+const ROW_RIGHT: isize = 2;
+const ROW_BELOW: isize = 3;
+const ROW_CLOSE: isize = 4;
+
+fn row_tag(id: u32, action: isize) -> isize {
+    ROW_TAG + ((id as isize) << 4) + action
+}
+
 const ESCAPE: u16 = 0x35;
 /// Return's, and the keypad's Enter (`kVK_Return`, `kVK_ANSI_KeypadEnter`).
 const RETURN: u16 = 0x24;
@@ -492,6 +505,9 @@ struct Viewer {
     /// The switcher, while it shows: ⌘P's card, to choose a Terminal by
     /// typing.
     switching: Option<Switcher>,
+    /// The menu a right click showed last, in control mode, which shows
+    /// none: for the tests to read and choose from.
+    context: Option<Vec<MenuItem>>,
     /// The card that asks, once, whether to add Moonship's hook to Claude
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
@@ -572,6 +588,10 @@ impl Viewer {
                     }
                     view.request_frame();
                 }
+            }
+            Event::Command(number) if number >= ROW_TAG => {
+                let (id, action) = (((number - ROW_TAG) >> 4) as u32, (number - ROW_TAG) & 0xf);
+                self.row_command(view, id, action);
             }
             Event::Command(number) => match Command::numbered(number) {
                 // Asked already.
@@ -748,7 +768,23 @@ impl Viewer {
             }
             Event::Close => self.quit(view),
             Event::Mouse(mouse) if self.switching.is_some() => self.switch_mouse(view, &mouse),
+            // A right click, or a click with Control, shows a menu where no
+            // program takes the mouse.
+            Event::Mouse(mouse)
+                if mouse.kind == MouseKind::Down
+                    && (mouse.button == 1 || mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0)
+                    && let Some(items) = self.context_menu(view, mouse.x, mouse.y, mouse.modifiers) =>
+            {
+                match self.control {
+                    true => self.context = Some(items),
+                    false => view.pop_up_menu(items),
+                }
+            }
             Event::Mouse(mouse) => {
+                // A press puts away the menu a right click showed.
+                if mouse.kind == MouseKind::Down {
+                    self.context = None;
+                }
                 // A ⌘-click on a link opens it, and goes nowhere else; nor does
                 // its release, as nothing was pressed.
                 if mouse.kind == MouseKind::Down
@@ -1573,7 +1609,11 @@ impl Viewer {
             (Some((card, matches)), Some(switcher)) => card.describe(&switcher.text, switcher.chosen(&matches)),
             _ => String::new(),
         };
-        rows + &panes + &hint + &screen + &closing + &hooking + &finding + &switching
+        let context: String = self.context.iter().flatten().enumerate().filter_map(|(i, item)| match item {
+            MenuItem::Action(title, ..) | MenuItem::Command(title, ..) => Some(format!("context {i} 0 0 0 0 {title}\n")),
+            _ => None,
+        }).collect();
+        rows + &panes + &hint + &screen + &closing + &hooking + &finding + &switching + &context
     }
 
     /// The switcher's card, laid out, and the Terminals it lists: while it
@@ -1583,6 +1623,71 @@ impl Viewer {
         let matches = bar.matching(&switcher.text);
         let chosen = switcher.chosen(&matches).and_then(|id| matches.iter().position(|&m| m == id)).unwrap_or(0);
         Some((Card::new(bar.main_area(), self.glyphs.scale, &matches, chosen), matches))
+    }
+
+    /// The menu a right click at a pixel shows, if any: on a Pane whose
+    /// program does not take the mouse, or does with Shift held, what can
+    /// be done to it, keys given to it first, as in Ghostty and
+    /// Terminal.app; on a row of the Sidebar, or a Pane's header, what can
+    /// be done to its Terminal, which keeps where keys go.
+    fn context_menu(&mut self, view: View, x: f64, y: f64, held: usize) -> Option<Vec<MenuItem>> {
+        use MenuItem::{Action, Command as Do, Separator};
+        match self.target(x, y)? {
+            Pressed::Pane(i) => {
+                let pane = self.panes.get(i)?;
+                let modes = lock(&pane.live).screen.modes();
+                if modes.mouse != vt::MouseTracking::None && held & modifiers::SHIFT == 0 {
+                    return None;
+                }
+                let (id, selected) = (pane.id, pane.selects_all() || pane.selected().is_some_and(|text| !text.is_empty()));
+                if i != self.focused {
+                    self.look_at(view, id);
+                }
+                let mut items = Vec::new();
+                if selected {
+                    items.push(Action("Copy", c"copy:", "", 0));
+                }
+                items.extend([
+                    Action("Paste", c"paste:", "", 0),
+                    Do("Select All", Command::SelectAll as isize, "", 0),
+                    Separator,
+                    Do("New Pane to the Right", Command::NewPaneRight as isize, "", 0),
+                    Do("New Pane Below", Command::NewPaneBelow as isize, "", 0),
+                    Separator,
+                    Do("Clear Scrollback", Command::ClearScrollback as isize, "", 0),
+                    Separator,
+                    Do("Close Terminal", Command::CloseTerminal as isize, "", 0),
+                ]);
+                Some(items)
+            }
+            Pressed::Row { id: Some(id), .. } => {
+                let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
+                Some(vec![
+                    Do(if pinned { "Unpin" } else { "Pin" }, row_tag(id, ROW_PIN), "", 0),
+                    Separator,
+                    Do("New Pane to the Right", row_tag(id, ROW_RIGHT), "", 0),
+                    Do("New Pane Below", row_tag(id, ROW_BELOW), "", 0),
+                    Separator,
+                    Do("Close Terminal", row_tag(id, ROW_CLOSE), "", 0),
+                ])
+            }
+            _ => None,
+        }
+    }
+
+    /// Does to Terminal `id` what its row's menu was chosen for.
+    fn row_command(&mut self, view: View, id: u32, action: isize) {
+        match action {
+            ROW_PIN => {
+                let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
+                let _ = self.requests.send((Request::Pin { id, pinned: !pinned }, None));
+            }
+            ROW_RIGHT => self.open_beside(id, 1),
+            ROW_BELOW => self.open_beside(id, 3),
+            ROW_CLOSE => self.ask_to_close(id),
+            _ => {}
+        }
+        view.request_frame();
     }
 
     /// Shows the Terminal the switcher chose, and puts it away.
@@ -1975,6 +2080,21 @@ impl Viewer {
             ["quit"] => self.quit(view),
             ["click", x, y, rest @ ..] => reply(click(view, x, y, rest)),
             ["mouse", kind, button, x, y, rest @ ..] => reply(mouse_control(view, kind, button, x, y, rest)),
+            // Chooses an item of the menu a right click showed, by its title.
+            ["context-choose", title @ ..] => {
+                let title = title.join(" ");
+                let chosen = self.context.take().into_iter().flatten().find_map(|item| match item {
+                    MenuItem::Command(shown, command, ..) if shown == title => Some(command),
+                    _ => None,
+                });
+                match chosen {
+                    Some(command) => {
+                        self.handle(view, Event::Command(command));
+                        reply(Ok(()));
+                    }
+                    None => reply(Err(format!("no command in the menu: {title}"))),
+                }
+            }
             ["link"] => match &self.link {
                 Some((_, _, uri)) => reply_text(uri),
                 None => reply(Ok(())),
@@ -2158,6 +2278,7 @@ fn held(name: Option<&str>) -> Result<usize, String> {
     match name {
         None => Ok(0),
         Some("shift") => Ok(modifiers::SHIFT),
+        Some("control") => Ok(modifiers::CONTROL),
         Some("command") => Ok(modifiers::COMMAND),
         Some(other) => Err(format!("not a key to hold: {other}")),
     }

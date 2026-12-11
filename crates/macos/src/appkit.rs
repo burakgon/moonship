@@ -350,6 +350,7 @@ methods! {
     fn add_item(item: Id) = Instance c"NSMenu" c"addItem:";
     fn add_item_with_title(title: Id, action: Sel, key: Id) -> Id = Instance c"NSMenu" c"addItemWithTitle:action:keyEquivalent:";
     fn separator_item() -> Id = Class c"NSMenuItem" c"separatorItem";
+    fn pop_up_context_menu(menu: Id, event: Id, view: Id) = Class c"NSMenu" c"popUpContextMenu:withEvent:forView:";
     fn set_submenu(menu: Id) = Instance c"NSMenuItem" c"setSubmenu:";
     fn set_key_equivalent_modifier_mask(mask: usize) = Instance c"NSMenuItem" c"setKeyEquivalentModifierMask:";
     fn set_tag(tag: isize) = Instance c"NSMenuItem" c"setTag:";
@@ -626,6 +627,7 @@ impl Window {
                     option: Cell::new(OptionKey::default()),
                     layout: RefCell::new(None),
                     pretended: RefCell::new(None),
+                    menu: RefCell::new(None),
                 });
                 *objc::pointer_of(view.id(), class, c"state") = Box::into_raw(state).cast();
                 set_layer(view.id(), state_of(view.id()).layer.id());
@@ -951,6 +953,13 @@ impl View {
                 Ok(())
             }
         })
+    }
+
+    /// Shows a menu of `items` where the mouse is, as for a right click,
+    /// once the event being handled is: AppKit's actions go to whatever
+    /// responds to them, the application's commands to this view.
+    pub fn pop_up_menu(self, items: Vec<MenuItem>) {
+        *state_of(self.0).menu.borrow_mut() = Some(items);
     }
 
     /// Says what Option does to the keys pressed with it from now on.
@@ -1283,6 +1292,8 @@ struct State {
     /// What the key a test hands the view types with no modifiers and with
     /// Shift alone, in place of what the user's layout makes of it.
     pretended: RefCell<Option<(String, String)>>,
+    /// A menu to show where the mouse is once the event being handled is.
+    menu: RefCell<Option<Vec<MenuItem>>>,
 }
 
 fn state_of<'a>(view: Id) -> &'a State {
@@ -1301,6 +1312,54 @@ fn deliver(view: Id, event: Event) {
         let Some(event) = state.queue.borrow_mut().pop_front() else { break };
         handler.event(View(view), event);
     }
+    // A menu is shown with the handler free: AppKit runs the application
+    // while it shows, and what comes meanwhile, frames too, is handled.
+    drop(handler);
+    let menu = state.menu.borrow_mut().take();
+    if let Some(items) = menu
+        && let Err(reason) = show_menu(view, &items)
+    {
+        eprintln!("moonship: cannot show a menu: {reason}");
+    }
+}
+
+/// Shows a menu of `items` where the mouse is, for the event being
+/// handled: AppKit's actions go to whatever responds to them, the
+/// application's commands to `view`. It returns once the menu is put away.
+fn show_menu(view: Id, items: &[MenuItem]) -> Result<(), String> {
+    let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
+    let menu_class = objc::class(c"NSMenu").ok_or("no NSMenu")?;
+    let item_class = objc::class(c"NSMenuItem").ok_or("no NSMenuItem")?;
+    objc::autoreleasepool(|| {
+        // SAFETY: the menu is made and owned here, and its items belong
+        // to it; the event is the application's current one, live while
+        // AppKit handles it; the view is live, held by its window.
+        unsafe {
+            let event = current_event(shared_application(app));
+            if event.is_null() {
+                return Err("no event to show a menu for".into());
+            }
+            let menu = Retained::take(init_menu(cf::alloc(menu_class), cf::string("")?.as_id())).ok_or("no menu")?;
+            for item in items {
+                let (title, action, tag) = match *item {
+                    MenuItem::Separator => {
+                        add_item(menu.id(), separator_item(item_class));
+                        continue;
+                    }
+                    MenuItem::Action(title, action, ..) => (title, action, None),
+                    MenuItem::Command(title, command, ..) => (title, c"command:", Some(command)),
+                    MenuItem::Hidden(..) => continue,
+                };
+                let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string("")?.as_id());
+                if let Some(tag) = tag {
+                    set_tag(added, tag);
+                    set_target(added, view);
+                }
+            }
+            pop_up_context_menu(menu_class, menu.id(), event, view);
+            Ok(())
+        }
+    })
 }
 
 /// Gives the layer the view's size, and the handler too if it changed.

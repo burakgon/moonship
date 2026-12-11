@@ -805,6 +805,18 @@ say the word and it changes.
   the card in the light theme too, where the Sidebar's white would not.
   Proven on a U.S. and a Turkish keyboard, against 7 deliberately broken
   builds, and its ranking by tests of its own.
+- **A right click shows a menu** (since 2026-12-11), as in Ghostty and
+  Terminal.app. On a Pane: Copy if something is selected, Paste, Select
+  All, New Pane to the Right and Below, Clear Scrollback, Close Terminal;
+  keys go to that Pane first, so what is chosen acts on it. A program that
+  takes the mouse is given the right click instead, unless Shift is held,
+  as Shift lets the mouse select there too. On a row of the Sidebar or a
+  Pane's header: Pin or Unpin, New Pane to the Right and Below, Close
+  Terminal, acting on that Terminal while keys stay where they are, as a
+  right click on a tab in Safari does not show it. A click with Control is
+  a right click, as everywhere on a Mac. The menu is shown once the click
+  is handled, so Terminals keep drawing while it is open. Proven against
+  10 deliberately broken builds.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

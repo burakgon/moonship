@@ -910,6 +910,11 @@ impl Bar {
         super::switcher::rank(query, named.iter().map(|(id, title, folder, agent)| (*id, title.as_ref(), *folder, *agent)))
     }
 
+    /// Whether Terminal `id`'s row is pinned.
+    pub fn pinned(&self, id: u32) -> bool {
+        self.sidebar.pinned.contains(&id)
+    }
+
     /// The first Agent in the Attention strip: of those that wait for the
     /// user, the first in the Sidebar's order.
     pub fn first_waiting(&self) -> Option<u32> {
