@@ -8203,6 +8203,18 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
     // A paste goes to the bar.
     assert_eq!(app.ask("paste  tart"), "ok");
     find_bar_until(&mut app, &says(tart, 1, 1, "apple tart"));
+    // As in any text field, ⌥⌫ takes back the word before, with what
+    // follows it, and ⌘⌫ all of it.
+    key(&mut app, "down", 0x33, OPTION, ["\u{7f}"; 3]);
+    find_bar_until(&mut app, &says(tart, 1, 2, "apple "));
+    assert_eq!(app.ask("commit tart."), "ok");
+    find_bar_until(&mut app, "missing text apple tart.");
+    key(&mut app, "down", 0x33, OPTION, ["\u{7f}"; 3]);
+    find_bar_until(&mut app, &says(tart, 1, 2, "apple "));
+    key(&mut app, "down", 0x33, COMMAND, ["\u{7f}"; 3]);
+    find_bar_until(&mut app, "text ");
+    assert_eq!(app.ask("paste apple tart"), "ok");
+    find_bar_until(&mut app, &says(tart, 1, 1, "apple tart"));
     // None of it reached the program; escape closes the bar, and keys go
     // to the program again.
     std::thread::sleep(Duration::from_millis(100));

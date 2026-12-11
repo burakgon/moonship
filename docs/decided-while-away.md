@@ -904,7 +904,11 @@ say the word and it changes.
   issue #4, ⌘⌦ erases the rest of the line (Control-K) and ⌥⌦ the word
   ahead (Escape and D), as text on a Mac does: they were xterm's Delete
   with Super or Alt, which no shell takes. ⌥⌫ already erased the word
-  behind (Escape and Delete) on every layout, the Turkish one too.
+  behind (Escape and Delete) on every layout, the Turkish one too. In
+  the find bar, as in any text field whose caret is at the end, ⌥⌫ takes
+  back the last word and what follows it and ⌘⌫ all of it; delete took
+  back one character whatever was held. Proven against 4 more broken
+  builds.
 - **xterm's modifyOtherKeys is kept as vim asks** (`CSI > 4 ; 2 m`, and
   `CSI ? 4 m` answered): at 2, with no kitty flag set, a key with Control,
   Alt or Shift that types no text is written `CSI 27 ; modifiers ; key ~`,

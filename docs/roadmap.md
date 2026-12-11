@@ -100,7 +100,7 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   rows above the cursor, as Ghostty; a shell at its prompt draws it anew.
 - **A Mac's keys for moving in a line** (2026-12-10): ⌘← ⌘→ ⌘⌫ ⌥← ⌥→, as
   Terminal.app and Ghostty send them; ⌘⌦ and ⌥⌦ (2026-12-11), the rest of
-  the line and the word ahead.
+  the line and the word ahead; ⌥⌫ and ⌘⌫ in the find bar (2026-12-11).
 - **The text's size** (2026-12-10): ⌘+, ⌘- and ⌘0 from a View menu, in
   every Pane at once, never written to the settings; the history scrolled
   from it a page at a time or to either end.

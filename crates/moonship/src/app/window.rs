@@ -1658,7 +1658,9 @@ impl Viewer {
 
     /// A key pressed while the find bar is open: return finds further up,
     /// with shift further down; escape closes the bar; delete takes back
-    /// the last character; what keys type is looked for after the rest.
+    /// the last character, with ⌥ the last word and what follows it, with
+    /// ⌘ all of it, as in any text field, whose caret is at the end; what
+    /// keys type is looked for after the rest.
     fn find_key(&mut self, view: View, key: &appkit::Key) {
         let Some(pane) = self.panes.get_mut(self.focused) else { return };
         let Some(text) = pane.finding().map(|finding| finding.text.clone()) else { return };
@@ -1678,7 +1680,14 @@ impl Viewer {
             RETURN | ENTER => pane.find_further(key.modifiers & modifiers::SHIFT == 0),
             DELETE => {
                 let mut text = text;
-                text.pop();
+                if key.modifiers & modifiers::COMMAND != 0 {
+                    text.clear();
+                } else if key.modifiers & modifiers::OPTION != 0 {
+                    let word = text.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric);
+                    text.truncate(word.len());
+                } else {
+                    text.pop();
+                }
                 pane.find_text(view, text);
             }
             _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => pane.find_text(view, text + &typed),
