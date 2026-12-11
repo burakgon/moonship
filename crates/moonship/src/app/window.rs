@@ -661,6 +661,15 @@ impl Viewer {
                         Command::NewPaneBelow => self.new_pane(3),
                         Command::NextTerminal => self.step_terminal(view, 1),
                         Command::PreviousTerminal => self.step_terminal(view, -1),
+                        Command::Terminal1 => self.show_terminal(view, Some(0)),
+                        Command::Terminal2 => self.show_terminal(view, Some(1)),
+                        Command::Terminal3 => self.show_terminal(view, Some(2)),
+                        Command::Terminal4 => self.show_terminal(view, Some(3)),
+                        Command::Terminal5 => self.show_terminal(view, Some(4)),
+                        Command::Terminal6 => self.show_terminal(view, Some(5)),
+                        Command::Terminal7 => self.show_terminal(view, Some(6)),
+                        Command::Terminal8 => self.show_terminal(view, Some(7)),
+                        Command::LastTerminal => self.show_terminal(view, None),
                         Command::NextPane => self.step_pane(view, 1),
                         Command::PreviousPane => self.step_pane(view, -1),
                         Command::Find => {
@@ -1467,15 +1476,16 @@ impl Viewer {
     /// characters the menus do not know them by. Whether it was such a key.
     fn shortcut(&mut self, view: View, key: &appkit::Key) -> bool {
         use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
-        let Some(bar) = &self.bar else { return false };
+        const TERMINALS: [Command; 9] = [
+            Command::Terminal1, Command::Terminal2, Command::Terminal3,
+            Command::Terminal4, Command::Terminal5, Command::Terminal6,
+            Command::Terminal7, Command::Terminal8, Command::LastTerminal,
+        ];
+        if self.bar.is_none() {
+            return false;
+        }
         let command = match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
-            (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => {
-                let ids = bar.ids();
-                if let Some(&id) = if place == DIGITS.len() - 1 { ids.last() } else { ids.get(place) } {
-                    self.look_at(view, id);
-                }
-                return true;
-            }
+            (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
             (CONTROL, TAB) => Command::NextTerminal,
             (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
             (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
@@ -1549,6 +1559,16 @@ impl Viewer {
         let Some(at) = bar.focus().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
         let id = ids[(at as isize + by).rem_euclid(ids.len() as isize) as usize];
         self.look_at(view, id);
+    }
+
+    /// Shows the Terminal at `place` in the Sidebar's order (pinned rows
+    /// first), or the last for `None`. Past the end: nothing.
+    fn show_terminal(&mut self, view: View, place: Option<usize>) {
+        let Some(bar) = &self.bar else { return };
+        let ids = bar.ids();
+        if let Some(&id) = place.map_or_else(|| ids.last(), |place| ids.get(place)) {
+            self.look_at(view, id);
+        }
     }
 
     /// Gives keys to the Pane `by` Panes after the one that has them, or

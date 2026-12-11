@@ -1072,6 +1072,17 @@ say the word and it changes.
   in `Viewer::shortcut` so the keys work on both U.S. and Turkish-Q
   layouts while staying clear of `performKeyEquivalent:` and never leaking
   to kitty-protocol programs. Proven against 5 deliberately broken builds.
+- **⌘1 to ⌘8 show the Sidebar's first to eighth Terminal (pinned rows
+  first), and ⌘9 the last**, as hidden items in the Window menu (matching
+  Ghostty's `goto_tab`/`last_tab`, Safari and Chrome; Rex's `client.tab.goto`
+  documentation binds `cmd+[Digit1]`..`cmd+[Digit9]` and defines `-1` as
+  the last tab without specifying whether ⌘9 passes `9` or `-1`, so ⌘9
+  keeps last-tab behavior as Ghostty and Safari do). A number past the
+  last Terminal does nothing. Physical-key fallback in `Viewer::shortcut`
+  covers layouts where digits are shifted. Proven on U.S. and Turkish-Q
+  against 5 deliberately broken builds (one survived at first when the
+  out-of-range check was run while already focused on the last row, now
+  checked from non-last rows).
 
 ## Agents
 

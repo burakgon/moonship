@@ -50,10 +50,20 @@ pub enum Command {
     GoToTerminal,
     /// Put the Sidebar away, or show it again.
     ToggleSidebar,
+    /// Show the Sidebar's first to eighth Terminal, or its last.
+    Terminal1,
+    Terminal2,
+    Terminal3,
+    Terminal4,
+    Terminal5,
+    Terminal6,
+    Terminal7,
+    Terminal8,
+    LastTerminal,
 }
 
 impl Command {
-    const ALL: [Command; 26] = [
+    const ALL: [Command; 35] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -80,6 +90,15 @@ impl Command {
         Command::ShowWaitingAgent,
         Command::GoToTerminal,
         Command::ToggleSidebar,
+        Command::Terminal1,
+        Command::Terminal2,
+        Command::Terminal3,
+        Command::Terminal4,
+        Command::Terminal5,
+        Command::Terminal6,
+        Command::Terminal7,
+        Command::Terminal8,
+        Command::LastTerminal,
     ];
 
     /// The command a menu item gives by its number.
@@ -178,6 +197,15 @@ pub const APP: [Menu; 5] = [
             Hidden(Command::PreviousTerminal as isize, "[", COMMAND | SHIFT),
             Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Do("Go to Terminal…", Command::GoToTerminal as isize, "p", COMMAND),
+            Hidden(Command::Terminal1 as isize, "1", COMMAND),
+            Hidden(Command::Terminal2 as isize, "2", COMMAND),
+            Hidden(Command::Terminal3 as isize, "3", COMMAND),
+            Hidden(Command::Terminal4 as isize, "4", COMMAND),
+            Hidden(Command::Terminal5 as isize, "5", COMMAND),
+            Hidden(Command::Terminal6 as isize, "6", COMMAND),
+            Hidden(Command::Terminal7 as isize, "7", COMMAND),
+            Hidden(Command::Terminal8 as isize, "8", COMMAND),
+            Hidden(Command::LastTerminal as isize, "9", COMMAND),
             Separator,
             Do("Next Pane", Command::NextPane as isize, "]", COMMAND),
             Do("Previous Pane", Command::PreviousPane as isize, "[", COMMAND),

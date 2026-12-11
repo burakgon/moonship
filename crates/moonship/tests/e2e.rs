@@ -9983,3 +9983,124 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
     key(&mut one, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
     wait_until_sent(&ms, &single, "^[[93;10u");
 }
+
+#[test]
+fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
+    let ms = Moonship::new();
+    let digits: [(u16, &str, &str, &str); 9] = [
+        (0x12, "1", "!", "!"),
+        (0x13, "2", "@", "'"),
+        (0x14, "3", "#", "^"),
+        (0x15, "4", "$", "+"),
+        (0x17, "5", "%", "%"),
+        (0x16, "6", "^", "&"),
+        (0x1a, "7", "&", "/"),
+        (0x1c, "8", "*", "("),
+        (0x19, "9", "(", ")"),
+    ];
+    let focused = |ms: &Moonship, app: &mut AppWindow, id: &str| {
+        app.describe_until(|d| d.find("pane", id).is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ms.ok(&["layout"]).lines().any(|line| line.starts_with("focus") && line.split_whitespace().nth(1) == Some(id)) {
+            assert!(Instant::now() < deadline, "{id} never had the keys:\n{}", ms.ok(&["layout"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let equivalent = |app: &mut AppWindow, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]| {
+        let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
+        app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
+    };
+
+    // Ten Terminals under the kitty keyboard protocol: pin the tenth so it
+    // leads the Sidebar, and join two into a Split so all ten sit in order:
+    // [ids[9], ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7], ids[8]].
+    let ids: Vec<String> = (0..10).map(|_| ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
+    ms.ok(&["pin", &ids[9]]);
+    ms.ok(&["join", &ids[2], &ids[1], "right"]);
+    ms.ok(&["focus", &ids[0]]);
+    let order = [&ids[9], &ids[0], &ids[1], &ids[2], &ids[3], &ids[4], &ids[5], &ids[6], &ids[7], &ids[8]];
+    let mut app = AppWindow::open_app(&ms);
+    focused(&ms, &mut app, &ids[0]);
+
+    // Window menu has hidden items for ⌘1..⌘9 with tags 24..=32.
+    let menus = app.ask("menus");
+    let window_lines: Vec<&str> = menus
+        .strip_prefix("ok ")
+        .unwrap_or(&menus)
+        .split("\\n")
+        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("menu "))
+        .collect();
+    for (i, &(_, d, _, _)) in digits.iter().enumerate() {
+        let expected = format!("item \tcommand:\t{d}\t100000\t{}\thidden\twhen-hidden", 27 + i);
+        assert!(window_lines.contains(&expected.as_str()), "missing {expected} in {window_lines:#?}");
+    }
+
+    // Both U.S. and Turkish-QWERTY-PC: performKeyEquivalent: leaves ⌘1..⌘9,
+    // ⌘1..⌘8 jump to rows 1..8 (pinned row first), and ⌘9 jumps to the 10th (last).
+    for (layout, turkish) in [("com.apple.keylayout.US", false), ("com.apple.keylayout.Turkish-QWERTY-PC", true)] {
+        assert_eq!(app.ask(&format!("layout {layout}")), "ok");
+        for &(code, d, us_shift, tr_shift) in &digits {
+            let shifted = if turkish { tr_shift } else { us_shift };
+            assert_eq!(equivalent(&mut app, code, COMMAND, [d, d, shifted]), "ok left", "{layout} ⌘{d}");
+        }
+        for (i, &(code, d, us_shift, tr_shift)) in digits.iter().enumerate() {
+            let shifted = if turkish { tr_shift } else { us_shift };
+            key(&mut app, "down", code, COMMAND, [d, d, shifted]);
+            let want = if i == 8 { order[9] } else { order[i] };
+            focused(&ms, &mut app, want);
+        }
+    }
+
+    // While Settings is open, NSMenu::performKeyEquivalent: itself dispatches the
+    // hidden ⌘1 and ⌘9 items (dismissing Settings and jumping to first/last).
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    focused(&ms, &mut app, order[0]);
+    assert_eq!(app.ask("settings"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    key(&mut app, "down", 0x19, COMMAND, ["9", "9", ")"]);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    focused(&ms, &mut app, order[9]);
+
+    // Physical-key fallback when a layout does not type digits unshifted (e.g. AZERTY).
+    key(&mut app, "down", 0x12, COMMAND, ["&", "&", "1"]);
+    focused(&ms, &mut app, order[0]);
+    key(&mut app, "down", 0x19, COMMAND, ["ç", "ç", "9"]);
+    focused(&ms, &mut app, order[9]);
+
+    for id in &ids {
+        assert_eq!(ms.ok(&["read", id]).trim(), "", "{id} heard a key");
+    }
+    drop(app);
+
+    // With only 3 Terminals, a number past the last does nothing and ⌘9 jumps to the 3rd.
+    let ms2 = Moonship::new();
+    let short: Vec<String> = (0..3).map(|_| ms2.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
+    ms2.ok(&["pin", &short[2]]);
+    ms2.ok(&["focus", &short[2]]);
+    let mut app2 = AppWindow::open_app(&ms2);
+    focused(&ms2, &mut app2, &short[2]);
+    // Order is [short[2], short[0], short[1]]. Starting on the first (short[2]),
+    // ⌘4..⌘8 do nothing (never clamping to the last).
+    for &(code, d, _, tr_shift) in &digits[3..8] {
+        key(&mut app2, "down", code, COMMAND, [d, d, tr_shift]);
+        app2.describe();
+        assert!(ms2.ok(&["layout"]).contains(&format!("focus {}", short[2])), "⌘{d} moved focus from {}", short[2]);
+    }
+    // Starting on the middle one (short[0]), ⌘5 still does nothing.
+    key(&mut app2, "down", 0x13, COMMAND, ["2", "2", "'"]);
+    focused(&ms2, &mut app2, &short[0]);
+    key(&mut app2, "down", 0x17, COMMAND, ["5", "5", "%"]);
+    app2.describe();
+    assert!(ms2.ok(&["layout"]).contains(&format!("focus {}", short[0])), "⌘5 moved focus from {}", short[0]);
+    // ⌘9 still jumps to the last (short[1]).
+    key(&mut app2, "down", 0x19, COMMAND, ["9", "9", ")"]);
+    focused(&ms2, &mut app2, &short[1]);
+    for id in &short {
+        assert_eq!(ms2.ok(&["read", id]).trim(), "", "{id} heard a key");
+    }
+}
