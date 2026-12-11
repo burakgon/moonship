@@ -145,6 +145,7 @@ encode! {
     Sel => ":",
     *const c_void => "^v",
     *mut c_void => "^v",
+    *mut bool => "^B",
     *const c_char => "r*",
 }
 

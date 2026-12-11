@@ -8,6 +8,7 @@
 //! functions are copied from the SDK's headers.
 
 pub mod appkit;
+pub mod block;
 pub mod cf;
 mod dispatch;
 mod dl;
