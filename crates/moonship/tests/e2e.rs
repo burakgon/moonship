@@ -9054,6 +9054,53 @@ fn a_new_pane_opens_beside_the_terminal_in_its_folder_and_is_looked_at() {
 }
 
 #[test]
+fn a_new_terminal_opens_in_the_folder_of_the_one_with_keys() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let work = home.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut app = AppWindow::open_app(&ms);
+    let opened = |app: &mut AppWindow, count: usize| {
+        assert_eq!(app.ask("new-terminal"), "ok");
+        let layout = wait_for_layout(&ms, |layout| layout.lines().filter(|line| line.starts_with("tab ")).count() == count);
+        let id = layout.lines().last().unwrap().strip_prefix("focus ").unwrap().to_owned();
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
+        app.describe_until(|d| d.find("pane", &id).is_some());
+        id
+    };
+    // As given, or with its links resolved, as the Core finds a folder.
+    let pwd = |id: &str, folder: &std::path::Path| {
+        ms.ok(&["write", id, "pwd\r"]);
+        let names = [folder.to_str().unwrap().to_owned(), folder.canonicalize().unwrap().to_str().unwrap().to_owned()];
+        ms.wait_for_screen(id, |rows| rows.iter().any(|row| names.iter().any(|name| row.trim_end() == name)));
+    };
+    let until = |app: &mut AppWindow, id: &str, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while folder_shown(app, id).is_none_or(|(_, text)| text != wanted) {
+            assert!(Instant::now() < deadline, "terminal {id} shows {:?}, not {wanted}", folder_shown(app, id));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // The App opens the first Terminal itself, in the home folder.
+    let layout = wait_for_layout(&ms, |layout| layout.starts_with("tab "));
+    let first = layout.lines().next().unwrap().strip_prefix("tab ").unwrap().to_owned();
+    ms.wait_for_screen(&first, |rows| rows.iter().any(|row| !row.is_empty()));
+    app.describe_until(|d| d.find("pane", &first).is_some());
+    pwd(&first, &home);
+    // In a project's folder, ⌘T opens the next one there, as Terminal.app,
+    // Ghostty and Rex open a new tab where the one in front works.
+    ms.ok(&["write", &first, "cd ~/work\r"]);
+    until(&mut app, &first, "work");
+    let second = opened(&mut app, 2);
+    pwd(&second, &work);
+    // A folder that is gone gives the home folder.
+    ms.ok(&["write", &second, "mkdir ~/gone && cd ~/gone && rmdir ~/gone\r"]);
+    until(&mut app, &second, "gone");
+    let third = opened(&mut app, 3);
+    pwd(&third, &home);
+}
+
+#[test]
 #[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
 fn a_new_pane_under_a_core_of_before_opens_as_a_terminal_of_its_own_previous_version() {
     let ms = Moonship::new();

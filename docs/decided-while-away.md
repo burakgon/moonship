@@ -778,9 +778,13 @@ say the word and it changes.
   which start 12 points in. Asked while
   it was built, the owner chose a working Agent's arc that turns, over a
   still mark; an opaque Sidebar, over one the desktop shows through; ⌘T
-  opening a Terminal in the folder of the one with keys (still to
-  build); and the look first, then ⌘J and ⌘P, then the Find bar's count,
-  then ⌘T.
+  opening a Terminal in the folder of the one with keys; and the look
+  first, then ⌘J and ⌘P, then the Find bar's count, then ⌘T.
+- **⌘T, and the Sidebar's +, open a shell in the folder the Terminal with
+  keys works in** (since 2026-12-11), as Terminal.app, Ghostty and Rex
+  open a tab where the one in front works; in the home folder when no
+  Terminal has keys, its folder is not known, or that folder is gone.
+  Proven against 2 deliberately broken builds.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

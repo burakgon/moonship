@@ -1395,10 +1395,14 @@ impl Viewer {
         true
     }
 
-    /// Opens a shell in the home folder, the user's, as a login shell, at
-    /// the end of the Sidebar; and shows it once it is open.
+    /// Opens a shell as a login shell, at the end of the Sidebar, and shows
+    /// it once it is open: in the folder the Terminal with keys works in, as
+    /// Terminal.app, Ghostty and Rex open a tab, or else in the user's home
+    /// folder, also when that folder is gone.
     fn new_terminal(&self) {
-        let (argv, cwd, env) = cli::new_shell();
+        let (argv, home, env) = cli::new_shell();
+        let here = self.panes.get(self.focused).and_then(|pane| self.bar.as_ref()?.works_in(pane.id));
+        let cwd = here.filter(|folder| std::path::Path::new(folder).is_dir()).map_or(home, str::to_owned);
         let _ = self.requests.send((Request::Open { argv, cwd, env }, Some(Asker::Show)));
     }
 

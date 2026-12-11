@@ -852,6 +852,12 @@ impl Bar {
         self.sidebar.helpers.iter().filter(|&&(helper, agent)| agent == id && ids.contains(&helper)).map(|&(helper, _)| helper).collect()
     }
 
+    /// The folder Terminal `id`'s program works in, as the Core last told
+    /// it, if it told one.
+    pub fn works_in(&self, id: u32) -> Option<&str> {
+        self.facts.get(&id).map(|facts| facts.folder.as_str()).filter(|folder| !folder.is_empty())
+    }
+
     /// Every Terminal in the Sidebar, in its order.
     pub fn ids(&self) -> Vec<u32> {
         let mut ids = Vec::new();
