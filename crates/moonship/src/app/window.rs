@@ -533,12 +533,19 @@ impl Viewer {
         match event {
             Event::Wake => self.woken(view),
             Event::Appearance => self.apply(view, self.settings.clone()),
-            // Off the window, the pointer shows no card's or row's buttons.
+            // Off the window, the pointer shows no card's or row's buttons,
+            // and no link.
             Event::Left => {
                 self.pointed = None;
                 if let Some(bar) = &mut self.bar
                     && bar.point_at(None)
                 {
+                    view.request_frame();
+                }
+                if self.link.take().is_some() {
+                    for pane in &mut self.panes {
+                        pane.link = None;
+                    }
                     view.request_frame();
                 }
             }
@@ -616,6 +623,8 @@ impl Viewer {
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
+                // A key held shows a link under the pointer, and no card's
+                // or row's buttons: the pointer did not move.
                 if key.kind == Some(KeyKind::Modifiers)
                     && let Some((x, y)) = self.pointed
                 {
@@ -698,6 +707,13 @@ impl Viewer {
                     return;
                 }
                 if matches!(mouse.kind, MouseKind::Moved | MouseKind::Dragged) {
+                    // A move comes with no button held: a press whose
+                    // release AppKit kept, as after a drag of the window, is
+                    // over.
+                    if mouse.kind == MouseKind::Moved {
+                        self.pressed = None;
+                    }
+                    self.point_bar(view, mouse.x, mouse.y);
                     self.hover(view, mouse.x, mouse.y, mouse.modifiers);
                 }
                 let target = match mouse.kind {
@@ -761,10 +777,7 @@ impl Viewer {
                         if mouse.kind == MouseKind::Up && mouse.button == 0 && !again && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
                             // Until the pointer moves, what slides under it
                             // shows no buttons.
-                            if let Some(bar) = &mut self.bar {
-                                bar.point_at(None);
-                            }
-                            view.request_frame();
+                            self.forget_pointer(view);
                             match button {
                                 Button::New => self.new_terminal(),
                                 Button::Right(id) => self.open_beside(id, 1),
@@ -850,6 +863,10 @@ impl Viewer {
             }
             Event::Focus(focused) => {
                 self.key = focused;
+                // A window that is not the key one hears no moves.
+                if !focused {
+                    self.forget_pointer(view);
+                }
                 if self.tell_focus() {
                     view.request_frame();
                 }
@@ -944,6 +961,7 @@ impl Viewer {
             return;
         }
         self.closing = Some(CloseCard::new(id, bar.name(id).into_owned(), running, helpers));
+        self.forget_pointer(view);
         self.place();
         view.request_frame();
     }
@@ -1012,6 +1030,7 @@ impl Viewer {
             Some(_) => None,
             None => Some(SettingsScreen::new(self.remembered)),
         };
+        self.forget_pointer(view);
         self.place();
         view.request_frame();
     }
@@ -1226,16 +1245,35 @@ impl Viewer {
 
     /// Underlines the link the pointer is over with ⌘ held, and shows a
     /// hand over it.
-    fn hover(&mut self, view: View, x: f64, y: f64, held: usize) {
-        self.pointed = Some((x, y));
-        // The card and the row under the pointer show their buttons, while
-        // nothing is pressed and no card is shown over the window.
-        let free = self.pressed.is_none() && self.closing.is_none() && self.hooking.is_none() && self.screen.is_none();
+    /// The card and the row under the pointer, which moved, show their
+    /// buttons while nothing is pressed and no card is shown over the
+    /// window. A button pressed keeps them as they were, to be let go of
+    /// over it; any other press shows none.
+    fn point_bar(&mut self, view: View, x: f64, y: f64) {
+        let at = match self.pressed {
+            Some(Pressed::Button(_)) => return,
+            Some(_) => None,
+            None => (self.closing.is_none() && self.hooking.is_none() && self.screen.is_none()).then_some((x, y)),
+        };
         if let Some(bar) = &mut self.bar
-            && bar.point_at(free.then_some((x, y)))
+            && bar.point_at(at)
         {
             view.request_frame();
         }
+    }
+
+    /// The card and the row under the pointer show no buttons until it
+    /// moves.
+    fn forget_pointer(&mut self, view: View) {
+        if let Some(bar) = &mut self.bar
+            && bar.point_at(None)
+        {
+            view.request_frame();
+        }
+    }
+
+    fn hover(&mut self, view: View, x: f64, y: f64, held: usize) {
+        self.pointed = Some((x, y));
         let found = match (held & modifiers::COMMAND != 0, self.target(x, y)) {
             (true, Some(Pressed::Pane(i))) => self.panes.get(i).and_then(|pane| pane.link_at(x, y)).map(|(link, uri)| (i, link, uri)),
             _ => None,

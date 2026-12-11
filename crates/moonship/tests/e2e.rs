@@ -5514,6 +5514,17 @@ fn the_card_keys_go_to_has_buttons_that_open_a_pane_beside_it_or_close_it() {
     ms.wait_for_screen(&second, |rows| rows.iter().any(|row| row.trim() == "started"));
     ms.ok(&["focus", &second]);
     let shown = app.describe_until(|d| button(d, &second, "close").is_some());
+    // Shown over the window by a key, a card takes the buttons the pointer
+    // showed on another card away.
+    let (x, y) = shown.center("pane", &first);
+    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+    let pointed = app.describe();
+    assert!(button(&pointed, &first, "close").is_some(), "{:?}", pointed.0);
+    key(&mut app, "down", 0x0d, COMMAND, ["w"; 3]);
+    let asking = app.describe_until(|d| d.find("close", "card").is_some());
+    assert!(button(&asking, &first, "close").is_none(), "{:?}", asking.0);
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| d.find("close", "card").is_none());
     app.click_at(center(&shown, &second, "close"));
     app.describe_until(|d| d.find("close", "card").is_some());
     // While it asks, the pointer shows no other card's buttons.
@@ -5576,21 +5587,50 @@ fn the_card_and_the_row_under_the_pointer_show_their_buttons_too() {
     let point = |app: &mut AppWindow, (x, y): (usize, usize)| assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
     let shown = app.describe_until(|d| d.find("pane", &right).is_some() && button(d, &left, "close").is_some() && d.find("folder", &tab).is_some());
     assert!(button(&shown, &right, "close").is_none(), "{:?}", shown.0);
+    // A click that moves a pixel or two while pressed is a click.
+    let jitter = |app: &mut AppWindow, (x, y): (usize, usize)| {
+        for line in [format!("mouse down 0 {x} {y}"), format!("mouse drag 0 {} {}", x + 2, y + 1), format!("mouse up 0 {} {}", x + 2, y + 1)] {
+            assert_eq!(app.ask(&line), "ok");
+        }
+    };
+    // A press AppKit never lets go of, as one that moved the window, is
+    // over once the pointer moves with no button held.
+    let [x, y, _, h] = shown.find("button", "new").unwrap();
+    assert_eq!(app.ask(&format!("mouse down 0 {} {}", x - 40, y + h / 2)), "ok");
     // Over the other card, its buttons show too, and its Pane below opens
     // under it, not under the one keys go to.
     point(&mut app, shown.center("pane", &right));
     let shown = app.describe();
     assert!(button(&shown, &left, "close").is_some() && button(&shown, &right, "close").is_some(), "{:?}", shown.0);
+    // With the window no longer the key one, which hears no more moves,
+    // none show; back, they do once the pointer moves.
+    assert_eq!(app.ask("focus out"), "ok");
+    let away = app.describe();
+    assert!(button(&away, &right, "close").is_none(), "{:?}", away.0);
+    assert_eq!(app.ask("focus in"), "ok");
+    // Nor while the settings screen shows over the window.
+    point(&mut app, shown.center("pane", &right));
+    let pointed = app.describe();
+    assert!(button(&pointed, &right, "close").is_some(), "{:?}", pointed.0);
+    assert_eq!(app.ask("settings"), "ok");
+    let settings = app.describe();
+    assert!(button(&settings, &right, "close").is_none(), "{:?}", settings.0);
+    assert_eq!(app.ask("settings"), "ok");
     point(&mut app, center(&shown, &right, "below"));
-    app.click_at(center(&shown, &right, "below"));
+    jitter(&mut app, center(&shown, &right, "below"));
     let shown = app.describe_until(|d| rows(d).len() == 4);
     let beside = rows(&shown).into_iter().find(|id| ![&left, &right, &tab].contains(&id)).unwrap();
     let shown = app.describe_until(|d| d.find("pane", &beside).is_some() && d.find("pane", &right).is_some() && button(d, &beside, "close").is_some());
     let (r, b) = (shown.find("pane", &right).unwrap(), shown.find("pane", &beside).unwrap());
     assert!(b[1] > r[1] + r[3] && b[0] == r[0], "{r:?} {b:?}");
     // Used, a button leaves the card under the pointer showing none until
-    // the pointer moves, though keys went on to the Pane it opened.
+    // the pointer moves, though keys went on to the Pane it opened; a key
+    // held brings none back.
     assert!(button(&shown, &right, "close").is_none() && button(&shown, &left, "close").is_none(), "{:?}", shown.0);
+    key(&mut app, "flags", 0x38, SHIFT | LEFT_SHIFT, NOTHING);
+    key(&mut app, "flags", 0x38, 0, NOTHING);
+    let held = app.describe();
+    assert!(button(&held, &right, "close").is_none(), "{:?}", held.0);
     // Its × closes it, a shell at its prompt, at once; keys stay where they
     // went.
     point(&mut app, shown.center("pane", &right));
@@ -5621,17 +5661,19 @@ fn the_card_and_the_row_under_the_pointer_show_their_buttons_too() {
     let away = app.describe();
     assert!(button(&away, &tab, "row-close").is_none() && away.find("folder", &tab).is_some(), "{:?}", away.0);
     // Pressed and dragged off, over another row, it closes nothing, drags
-    // no row, and shows no other row's button.
+    // no row, and shows no other row's button: the one pressed stays, to
+    // be let go of over it.
     let at = (close[0] + close[2] / 2, close[1] + close[3] / 2);
     let other = away.find("row", &left).unwrap();
     point(&mut app, at);
     let dragging = app.drag(at, (at.0, other[1] + other[3] / 2));
-    assert!(dragging.0.iter().all(|(kind, id, _)| kind != "drop" && !id.ends_with("row-close")), "{:?}", dragging.0);
+    let pressed = format!("{tab}.row-close");
+    assert!(dragging.0.iter().all(|(kind, id, _)| kind != "drop" && (!id.ends_with("row-close") || *id == pressed)), "{:?}", dragging.0);
     std::thread::sleep(Duration::from_millis(300));
     assert!(rows(&app.describe()).contains(&tab));
     // Clicked, it closes its Terminal, and keys stay where they went.
     point(&mut app, at);
-    app.click_at(at);
+    jitter(&mut app, at);
     let shown = app.describe_until(|d| !rows(d).contains(&tab));
     assert!(shown.find("close", "card").is_none() && button(&shown, &beside, "close").is_some(), "{:?}", shown.0);
     // A double click on a card's × closes one Terminal: the second click
@@ -5660,6 +5702,48 @@ fn the_card_and_the_row_under_the_pointer_show_their_buttons_too() {
         assert_eq!(app.ask(&format!("mouse {kind} 0 {x} {y} {clicks}")), "ok");
     }
     app.describe_until(|d| rows(d).len() == before + 2);
+    // Laid out anew under a pointer that did not move, a row that comes
+    // under it shows no button until the pointer moves: here the row above
+    // it goes.
+    let (upper, lower) = (ms.open(&["sh"]), ms.open(&["sh"]));
+    let shown = app.describe_until(|d| d.find("row", &upper).is_some() && d.find("row", &lower).is_some());
+    let (x, y) = shown.center("row", &upper);
+    point(&mut app, (x, y));
+    let pointed = app.describe();
+    assert!(button(&pointed, &upper, "row-close").is_some(), "{:?}", pointed.0);
+    ms.ok(&["close", &upper]);
+    let moved = app.describe_until(|d| d.find("row", &upper).is_none() && d.find("row", &lower).is_some_and(|[_, top, _, high]| (top..top + high).contains(&y)));
+    assert!(button(&moved, &lower, "row-close").is_none(), "{:?}", moved.0);
+    point(&mut app, (x + 1, y));
+    let pointed = app.describe();
+    assert!(button(&pointed, &lower, "row-close").is_some(), "{:?}", pointed.0);
+    // So with a card: here the card the pointer is over goes, and the one
+    // beside it, which keys do not go to, grows under it.
+    let (a, b, c) = (ms.open(&["sh"]), ms.open(&["sh"]), ms.open(&["sh"]));
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["join", &c, &b, "right"]);
+    for id in [&a, &b, &c] {
+        ms.wait_for_screen(id, at_prompt);
+    }
+    ms.ok(&["focus", &a]);
+    let shown = app.describe_until(|d| [&a, &b, &c].iter().all(|id| d.find("pane", id).is_some()) && button(d, &a, "close").is_some());
+    let (x, y) = shown.center("pane", &c);
+    point(&mut app, (x, y));
+    let pointed = app.describe();
+    assert!(button(&pointed, &c, "close").is_some(), "{:?}", pointed.0);
+    ms.ok(&["close", &c]);
+    let grown = app.describe_until(|d| d.find("pane", &c).is_none() && d.find("pane", &b).is_some_and(|[left, _, wide, _]| (left..left + wide).contains(&x)));
+    assert!(button(&grown, &b, "close").is_none(), "{:?}", grown.0);
+    point(&mut app, (x + 1, y));
+    let pointed = app.describe();
+    assert!(button(&pointed, &b, "close").is_some(), "{:?}", pointed.0);
+    // A press elsewhere, dragged over a row, shows none of its buttons:
+    // here text is selected from a Pane.
+    let shown = app.describe();
+    let from = shown.center("pane", &b);
+    point(&mut app, from);
+    let dragging = app.drag(from, shown.center("row", &lower));
+    assert!(dragging.0.iter().all(|(_, id, _)| !id.ends_with("row-close")), "{:?}", dragging.0);
 }
 
 #[test]
@@ -7782,9 +7866,18 @@ fn a_command_click_opens_a_link_to_the_web_or_to_mail_and_no_other() {
     let (_, _, hovered) = app.frame(&ms);
     let changed: Vec<(usize, usize)> = (0..plain.len() / 4).filter(|&i| plain[i * 4..][..4] != hovered[i * 4..][..4]).map(|i| (i % width, i / width)).collect();
     assert!(!changed.is_empty() && changed.iter().all(|&(x, y)| x < 3 * cw && y < ch), "changed {} pixels, among them {:?}", changed.len(), changed.iter().find(|&&(x, y)| x >= 3 * cw || y >= ch));
-    // Letting go of ⌘ takes the underline away.
+    // Letting go of ⌘ takes the underline away; so does leaving the window
+    // with it held.
     assert_eq!(app.ask("key flags 37 0 - - -"), "ok");
     assert_eq!((app.ask("link"), app.frame(&ms).2 == plain), ("ok".to_owned(), true));
+    assert_eq!(app.ask(&format!("mouse move 0 {} 1 command", at(1, 0))), "ok");
+    assert_eq!(app.ask("link"), "ok https://example.com/a");
+    assert_eq!(app.ask("leave"), "ok");
+    assert_eq!((app.ask("link"), app.frame(&ms).2 == plain), ("ok".to_owned(), true));
+    // ⌘ held out there finds no link where the pointer was.
+    assert_eq!(app.ask("key flags 37 100000 - - -"), "ok");
+    assert_eq!(app.ask("link"), "ok");
+    assert_eq!(app.ask("key flags 37 0 - - -"), "ok");
     // A ⌘-click opens it; a file link it does not open, nor a ⌘-click on
     // no link. In control mode nothing opens: the App tells what would.
     for col in [1, 5, 12] {

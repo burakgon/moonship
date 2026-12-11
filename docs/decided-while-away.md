@@ -829,13 +829,25 @@ say the word and it changes.
   moves, and the second click of a double click uses no card's or row's
   button: what slides under the pointer after a close is another
   Terminal's, which a second click must not close; a double click on +
-  still opens two shells, as + stays where it was. Nothing shows while a
-  press is held, a Terminal dragged, or a card shown over the window, nor
-  once the pointer leaves the window, as off the Sidebar's edge: AppKit
-  tells the view so through a tracking area. Proven by a test of the App
-  and one of the Sidebar, against 18 deliberately broken builds; the
-  test stands in for AppKit by sending the view what it would, and a
-  real pointer leaving the window is not yet seen.
+  still opens two shells, as + stays where it was. A button pressed keeps
+  what shows as it was, so a click that moves a pixel or two is still a
+  click; any other press, a Terminal dragged, or a card shown over the
+  window, by a click or by a key, shows none. Nor does a window that is
+  not the key one, which hears no moves, nor one the pointer left, as off
+  the Sidebar's edge: AppKit tells the view so through a tracking area,
+  and a link under ⌘ is let go of too. A card or a row laid out anew
+  under a pointer that did not move, as when the row above it closes,
+  shows none until the pointer moves: one that slid there may be about to
+  be clicked for another. A move with no button held ends a press whose
+  release AppKit kept, as after a drag of the window, which AppKit says
+  may send none. + is lit under the pointer as well. Proven by a test of
+  the App and one of the Sidebar, against 29 deliberately broken builds;
+  the test stands in for AppKit by sending the view what it would, and a
+  real pointer leaving the window is not yet seen. Gemini's review
+  (2026-12-11) found the half of this after "a button pressed": the first
+  version cancelled a click that moved, went dead after a drag of the
+  window, and showed buttons behind a card a key opened, on a window in
+  the background, and on a row that slid under a still pointer.
 - **The icons are Moonship's own**: a few strokes and fills, each pixel
   shaded by its distance from them, kept in the glyph atlas at the
   display's scale. SF Symbols are not offered through CoreText, which

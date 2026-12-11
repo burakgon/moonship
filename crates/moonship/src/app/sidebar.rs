@@ -362,8 +362,10 @@ pub struct Bar {
     scale: f64,
     drag: Option<Drag>,
     /// Where the pointer is, while nothing is pressed and no card is shown
-    /// over the window: the card and the row under it show their buttons.
+    /// over the window, and the card and the row it came to there: they
+    /// show their buttons while they are still under it.
     pointer: Option<(f64, f64)>,
+    came_to: (Option<u32>, Option<u32>),
     /// Where each row is drawn, gliding to where it is laid out, and when
     /// they last moved.
     drawn: HashMap<u32, (f64, f64)>,
@@ -405,6 +407,7 @@ impl Bar {
             scale: 1.0,
             drag: None,
             pointer: None,
+            came_to: (None, None),
             drawn: HashMap::new(),
             glided: None,
             slots: Vec::new(),
@@ -550,6 +553,7 @@ impl Bar {
     pub fn point_at(&mut self, at: Option<(f64, f64)>) -> bool {
         let before = self.pointed();
         self.pointer = at;
+        self.came_to = (self.card_under(), self.row_under().map(|line| line.id));
         self.pointed() != before
     }
 
@@ -558,14 +562,24 @@ impl Bar {
         (self.pointed_card(), self.pointed_row().map(|line| line.id), button)
     }
 
-    /// The card under the pointer.
+    /// The card under the pointer, if the pointer came to it: one laid out
+    /// anew under a pointer that did not move shows no buttons until it
+    /// does, as one that slid there may be about to be clicked for another.
     fn pointed_card(&self) -> Option<u32> {
+        self.card_under().filter(|&id| self.came_to.0 == Some(id))
+    }
+
+    /// The row under the pointer, if the pointer came to it.
+    fn pointed_row(&self) -> Option<Line> {
+        self.row_under().filter(|line| self.came_to.1 == Some(line.id))
+    }
+
+    fn card_under(&self) -> Option<u32> {
         let (x, y) = self.pointer?;
         self.shown.iter().find(|shown| shown.part.contains(x, y)).map(|shown| shown.id)
     }
 
-    /// The row under the pointer.
-    fn pointed_row(&self) -> Option<Line> {
+    fn row_under(&self) -> Option<Line> {
         let (x, y) = self.pointer?;
         self.lines.iter().find(|line| line.rect.contains(x, y)).copied()
     }
@@ -1062,7 +1076,7 @@ impl Bar {
             _ if self.pointed_row().is_some_and(|line| line.id == id) => {
                 let at = self.row_close(id, rect);
                 self.button_mark(Button::RowClose(id), at, theme, marks);
-                (at.x - text_x).max(0) as u16
+                (at.x - px(size::FOLDER_GAP) - text_x).max(0) as u16
             }
             Some((at, name)) => {
                 marks.push(Mark::Label { text: Cow::Borrowed(name), style: Style::Note, x: at.x, y: base, width: at.width.max(0) as u16, align: Align::End, color: chrome.secondary });
@@ -1205,10 +1219,7 @@ impl Bar {
         let mut marks = Vec::new();
         let rect = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
         for button in BUTTONS {
-            let (at, icon) = (self.button(button), button.icon());
-            let (w, h) = icons::size(icon);
-            let [r, g, b] = chrome.secondary;
-            marks.push(Mark::Icon { icon, x: at.x + (at.width - px(w)) / 2, y: at.y + (at.height - px(h)) / 2, color: [r, g, b, 255] });
+            self.button_mark(button, self.button(button), theme, &mut marks);
         }
         if let Some(rule) = self.rule {
             marks.push(rect(rule, 0.0, chrome.rule));
@@ -1492,7 +1503,8 @@ mod tests {
                 Button::Below(_) => Icon::PaneBelow,
                 _ => Icon::Close,
             };
-            bar.card_buttons_shown().into_iter().map(|(button, at)| (icon(button), at.x + (at.width - 14) / 2, at.y + (at.height - 14) / 2)).collect()
+            let side = (14.0 * bar.scale).round() as i32;
+            bar.card_buttons_shown().into_iter().map(|(button, at)| (icon(button), at.x + (at.width - side) / 2, at.y + (at.height - side) / 2)).collect()
         };
         assert_eq!(drawn(&bar), centered(&bar));
         // Keys going to the other, its card shows them, and nothing moves.
@@ -1523,15 +1535,16 @@ mod tests {
                 bar.measure(&mut glyphs(scale));
                 bar.look_at(1);
                 assert_eq!(buttons(&bar), names, "{main} wide at {scale}");
+                assert_eq!(drawn(&bar), centered(&bar), "{main} wide at {scale}");
                 let header = bar.shown[0].header;
                 let end = bar.card_buttons_shown().last().map_or(header.x + header.width, |(_, first)| first.x);
                 let labels = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
-                    Mark::Label { x, y, width, .. } if header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width))),
+                    Mark::Label { x, y, width, style, .. } if header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width), matches!(style, Style::Title))),
                     _ => None,
                 });
-                for (x, width) in labels.collect::<Vec<_>>() {
+                for (x, width, title) in labels.collect::<Vec<_>>() {
                     assert!(x + width <= end, "a label to {} past {end}, {main} wide at {scale}", x + width);
-                    if names.len() > 1 {
+                    if names.len() > 1 && title {
                         assert!(width >= px(28) as i32, "a title {width} wide, {main} wide at {scale}");
                     }
                 }
@@ -1575,6 +1588,10 @@ mod tests {
         assert!(!bar.point_at(Some((middle(second.room).0 + 1.0, middle(second.room).1))));
         assert_eq!(closes(bar.over(&theme)), [at(bar.card_buttons(&second)[0].1)]);
         assert_eq!(closes(bar.marks(&theme)), [focused]);
+        let over = bar.over(&theme);
+        let last_fade = over.iter().rposition(|mark| matches!(mark, Mark::Rect { .. })).unwrap();
+        let first_icon = over.iter().position(|mark| matches!(mark, Mark::Icon { .. })).unwrap();
+        assert!(first_icon > last_fade, "{over:?}");
         // Over the card keys go to, nothing more is drawn.
         assert!(bar.point_at(Some(middle(bar.shown[0].room))));
         assert_eq!((closes(bar.marks(&theme)), closes(bar.over(&theme))), (vec![focused], vec![]));
@@ -1597,6 +1614,17 @@ mod tests {
         };
         let fill = marks.iter().any(|mark| matches!(*mark, Mark::Rect { x, y, color, .. } if (x, y) == (cross.x, cross.y) && color == theme.chrome.tile));
         assert!(fill && colored(at(cross), theme.chrome.label) && colored(focused, theme.chrome.secondary));
+        // The title ends a folder's gap before it.
+        let title_end = marks.iter().find_map(|mark| match *mark {
+            Mark::Label { style: Style::Title, x, y, width, .. } if row.contains(f64::from(x), f64::from(y) - 1.0) => Some(x + i32::from(width)),
+            _ => None,
+        });
+        assert!(title_end.is_some_and(|end| end <= cross.x - size::FOLDER_GAP as i32), "{title_end:?} {cross:?}");
+        // + is lit too.
+        let plus = bar.button(Button::New);
+        assert!(bar.point_at(Some(middle(plus))));
+        let lit = bar.marks(&theme).iter().any(|mark| matches!(*mark, Mark::Rect { x, y, color, .. } if (x, y) == (plus.x, plus.y) && color == theme.chrome.tile));
+        assert!(lit);
         // Nowhere, as before.
         assert!(bar.point_at(None));
         assert!(folder(&bar) && bar.button_at(middle(bar.row_close(3, row)).0, middle(bar.row_close(3, row)).1).is_none());
