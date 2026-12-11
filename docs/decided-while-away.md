@@ -857,6 +857,14 @@ say the word and it changes.
   Minimize and Bring All to Front last; and a Help menu, where AppKit puts
   its search of the menus, leads to the README. Proven against 4
   deliberately broken builds.
+- **Secure Keyboard Entry** (since 2026-12-11): in the App's menu, under
+  Settings, as Terminal.app, iTerm2 and Ghostty offer it, checked while on
+  and remembered. On, macOS gives no other app the keys typed, nor lets
+  one watch them; as that holds for the whole system, the App holds the
+  keys only while its window has them, and lets them go when another
+  window takes them, as Ghostty and iTerm2 do. Rex has no such item; the
+  three alike made it undisputed. Proven against 4 deliberately broken
+  builds; a test only tells what it would hold, never holding the keys.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

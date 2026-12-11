@@ -49,6 +49,10 @@ type Controls = Arc<Mutex<VecDeque<String>>>;
 /// menu's item's titles for what it does next.
 const SIDEBAR_HIDDEN: &str = "SidebarHidden";
 
+/// The user's defaults' flag for Secure Keyboard Entry, which is kept on
+/// once asked for, as Terminal.app, iTerm2 and Ghostty keep it.
+const SECURE_KEYBOARD: &str = "SecureKeyboardEntry";
+
 /// What the Help menu leads to: the README, which tells how to use it.
 const HELP: &str = "https://github.com/burakgon/moonship#readme";
 const HIDE_SIDEBAR: &str = "Hide Sidebar";
@@ -197,6 +201,10 @@ fn open(
         switching: None,
         context: None,
         titled: String::new(),
+        // Never remembered for a test, which must leave the user's
+        // defaults alone.
+        secure: !control && appkit::remembered(SECURE_KEYBOARD),
+        secured: false,
         hooking: None,
         foregrounds: Arc::default(),
         copied: Arc::default(),
@@ -222,6 +230,9 @@ fn open(
     window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
     if hidden {
         window.view().retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)?;
+    }
+    if !control && appkit::remembered(SECURE_KEYBOARD) {
+        window.view().check(Command::SecureKeyboardEntry as isize, true)?;
     }
     if control {
         // Tests must never touch the user's clipboard.
@@ -541,6 +552,10 @@ struct Viewer {
     context: Option<Vec<MenuItem>>,
     /// What the window was last called: after the Terminal with keys.
     titled: String,
+    /// Whether Secure Keyboard Entry was asked for, and whether the keys
+    /// are held for the App now: only while its window has them.
+    secure: bool,
+    secured: bool,
     /// The card that asks, once, whether to add Moonship's hook to Claude
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
@@ -694,6 +709,7 @@ impl Viewer {
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
                         Command::Help => self.open(HELP),
+                        Command::SecureKeyboardEntry => self.toggle_secure_keyboard(view),
                         Command::Find => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.open_finding(view);
@@ -1014,6 +1030,7 @@ impl Viewer {
             }
             Event::Focus(focused) => {
                 self.key = focused;
+                self.hold_keys();
                 // A window that is not the key one hears no moves.
                 if !focused {
                     self.forget_pointer(view);
@@ -1543,6 +1560,37 @@ impl Viewer {
         }
         self.place();
         view.request_frame();
+    }
+
+    /// Turns Secure Keyboard Entry on or off, as the App's menu asks, and
+    /// remembers it.
+    fn toggle_secure_keyboard(&mut self, view: View) {
+        self.secure = !self.secure;
+        if !self.control {
+            appkit::remember(SECURE_KEYBOARD, self.secure);
+        }
+        if let Err(reason) = view.check(Command::SecureKeyboardEntry as isize, self.secure) {
+            eprintln!("moonship: {reason}");
+        }
+        self.hold_keys();
+    }
+
+    /// Holds the keys for the App while Secure Keyboard Entry is on and its
+    /// window has them, and lets them go otherwise: macOS keeps them from
+    /// every other app while held, so they are never held from behind, as
+    /// Ghostty and iTerm2 let them go. A test only tells it.
+    fn hold_keys(&mut self) {
+        let hold = self.secure && self.key;
+        if hold == self.secured {
+            return;
+        }
+        if !self.control
+            && let Err(reason) = appkit::secure_keyboard(hold)
+        {
+            eprintln!("moonship: {reason}");
+            return;
+        }
+        self.secured = hold;
     }
 
     /// Opens a shell in a folder given to the App from outside its window,
@@ -2326,6 +2374,8 @@ impl Viewer {
             ["serve-folder", path @ ..] => reply(appkit::serve_through(&format!("com.bgnresearch.moonship.test.service.{}", std::process::id()), "public.file-url", &format!("file://{}", path.join(" ")))),
             ["dock-menu"] => reply_text(&appkit::dock_titles().join("\n")),
             ["dock-choose", title @ ..] => reply(appkit::choose_in_dock(&title.join(" "))),
+            ["menu-checked", "secure-keyboard-entry"] => reply_text(&view.checked(Command::SecureKeyboardEntry as isize).to_string()),
+            ["secure-keyboard"] => reply_text(&format!("asked {} held {}", self.secure, self.secured)),
             ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
             [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {

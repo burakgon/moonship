@@ -4807,6 +4807,46 @@ fn the_window_is_called_after_the_terminal_with_keys() {
 }
 
 #[test]
+fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
+    let ms = Moonship::new();
+    let mut app = AppWindow::open_app(&ms);
+    wait_for_layout(&ms, |layout| layout.starts_with("tab "));
+    // In the App's menu, under Settings, as Terminal.app's, iTerm2's and
+    // Ghostty's; off at first, as nothing was remembered for a test.
+    let menus = app.ask("menus");
+    let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
+    let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
+    let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
+    assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Settings…\t"), "{app_menu:#?}");
+    let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
+    assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
+    assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
+    // Asked for while the window has the keys: they are held at once, and
+    // the item is checked.
+    assert_eq!(app.ask("focus in"), "ok");
+    assert_eq!(app.ask(&format!("command {tag}")), "ok");
+    assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok true");
+    assert_eq!(app.ask("secure-keyboard"), "ok asked true held true");
+    // Let go while another window has the keys, as it would keep them from
+    // every other app; held again on coming back.
+    assert_eq!(app.ask("focus out"), "ok");
+    assert_eq!(app.ask("secure-keyboard"), "ok asked true held false");
+    assert_eq!(app.ask("focus in"), "ok");
+    assert_eq!(app.ask("secure-keyboard"), "ok asked true held true");
+    // Turned off: let go, and unchecked.
+    assert_eq!(app.ask(&format!("command {tag}")), "ok");
+    assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
+    assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
+    // Asked for while away: held only once the window has the keys.
+    assert_eq!(app.ask("focus out"), "ok");
+    assert_eq!(app.ask(&format!("command {tag}")), "ok");
+    assert_eq!(app.ask("secure-keyboard"), "ok asked true held false");
+    assert_eq!(app.ask("focus in"), "ok");
+    assert_eq!(app.ask("secure-keyboard"), "ok asked true held true");
+}
+
+#[test]
 fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
     let ms = Moonship::new();
     let mut app = AppWindow::open_app(&ms);

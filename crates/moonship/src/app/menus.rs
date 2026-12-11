@@ -69,10 +69,12 @@ pub enum Command {
     ZoomPane,
     /// Open Moonship's README, which tells how to use it.
     Help,
+    /// Keep the keys typed from every other app, or stop.
+    SecureKeyboardEntry,
 }
 
 impl Command {
-    const ALL: [Command; 41] = [
+    const ALL: [Command; 42] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -114,6 +116,7 @@ impl Command {
         Command::PaneDown,
         Command::ZoomPane,
         Command::Help,
+        Command::SecureKeyboardEntry,
     ];
 
     /// The command a menu item gives by its number.
@@ -129,6 +132,8 @@ const MOONSHIP: Menu = Menu {
         Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
+        Separator,
+        Do("Secure Keyboard Entry", Command::SecureKeyboardEntry as isize, "", 0),
         Separator,
         Services,
         Separator,

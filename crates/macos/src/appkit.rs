@@ -398,6 +398,8 @@ methods! {
     fn item_with_tag(tag: isize) -> Id = Instance c"NSMenu" c"itemWithTag:";
     fn submenu() -> Id = Instance c"NSMenuItem" c"submenu";
     fn set_item_title(title: Id) = Instance c"NSMenuItem" c"setTitle:";
+    fn set_item_state(state: isize) = Instance c"NSMenuItem" c"setState:";
+    fn item_state() -> isize = Instance c"NSMenuItem" c"state";
     fn windows_menu() -> Id = Instance c"NSApplication" c"windowsMenu";
     fn set_windows_menu(menu: Id) = Instance c"NSApplication" c"setWindowsMenu:";
     fn set_services_menu(menu: Id) = Instance c"NSApplication" c"setServicesMenu:";
@@ -1096,6 +1098,21 @@ impl View {
         // SAFETY: an item of the live menu bar; the title is retained by it.
         unsafe { set_item_title(item, title.as_id()) };
         Ok(())
+    }
+
+    /// Checks the menu bar's item for command `command`, or unchecks it.
+    pub fn check(self, command: isize, on: bool) -> Result<(), String> {
+        let item = menu_item(command).ok_or("no such menu item")?;
+        // SAFETY: an item of the live menu bar. NSControlStateValueOn is 1.
+        unsafe { set_item_state(item, isize::from(on)) };
+        Ok(())
+    }
+
+    /// Whether the menu bar's item for command `command` is checked: for
+    /// tests.
+    pub fn checked(self, command: isize) -> bool {
+        // SAFETY: an item of the live menu bar, read at once.
+        menu_item(command).is_some_and(|item| unsafe { item_state(item) } == 1)
     }
 
     /// What the menu bar's item for command `command` is called: for tests.
@@ -1812,6 +1829,18 @@ pub fn remembered(key: &str) -> bool {
     let (Some(defaults), Ok(key)) = (objc::class(c"NSUserDefaults"), cf::string(key)) else { return false };
     // SAFETY: the user's defaults, and a key this side owns.
     unsafe { bool_for_key(standard_user_defaults(defaults), key.as_id()) }
+}
+
+/// Holds the keyboard's input for this process alone, or lets it go: with
+/// it held, macOS gives no other process the keys typed, as a password, nor
+/// lets one watch them. It holds for the whole system until let go, so it
+/// is held only while the App's window has the keys.
+pub fn secure_keyboard(on: bool) -> Result<(), String> {
+    let hi = &os()?.hi;
+    // SAFETY: HIToolbox's functions, which take nothing; each call that
+    // holds is balanced by one that lets go.
+    let status = unsafe { if on { (hi.EnableSecureEventInput)() } else { (hi.DisableSecureEventInput)() } };
+    if status == 0 { Ok(()) } else { Err(format!("secure keyboard entry: OSStatus {status}")) }
 }
 
 /// Sets the flag `key` of the user's defaults for the App: never for a

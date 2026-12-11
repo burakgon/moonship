@@ -184,6 +184,15 @@ framework! {
 }
 
 framework! {
+    pub struct HIToolbox = c"/System/Library/Frameworks/Carbon.framework/Frameworks/HIToolbox.framework/HIToolbox";
+    fn {
+        fn EnableSecureEventInput() -> i32;
+        fn DisableSecureEventInput() -> i32;
+    }
+    const {}
+}
+
+framework! {
     pub struct Metal = c"/System/Library/Frameworks/Metal.framework/Metal";
     fn {
         fn MTLCreateSystemDefaultDevice() -> Id;
@@ -198,6 +207,7 @@ pub struct Os {
     pub cg: CoreGraphics,
     pub ct: CoreText,
     pub io: ImageIO,
+    pub hi: HIToolbox,
     pub metal: Metal,
 }
 
@@ -221,6 +231,7 @@ pub fn os() -> Result<&'static Os, String> {
             cg: CoreGraphics::load()?,
             ct: CoreText::load()?,
             io: ImageIO::load()?,
+            hi: HIToolbox::load()?,
             metal: Metal::load()?,
         })
     })
