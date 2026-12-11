@@ -1,0 +1,192 @@
+"""The README's pictures of the App, in a home of its own: Agents in every
+Status, a Split of an Agent at work, a dev server and an Agent asking
+leave; in dark, light and OLED; the settings screen; the update's pill.
+Each is put in a window's frame by frame.swift.
+
+python3 -I tools/readme/shots.py target/release/moonship docs/images
+
+The screens are stand-ins: programs that name themselves, report a Status
+and print what an Agent would.
+"""
+import base64
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+BINARY, IMAGES = sys.argv[1], os.path.abspath(sys.argv[2])
+FRAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frame.swift")
+DIR = tempfile.mkdtemp(prefix="moonship-shots-")
+OUT = f"{DIR}/raw"
+os.makedirs(OUT)
+os.makedirs(f"{DIR}/home")
+# The App runs from a bundle of its own, so that it can tell of an update.
+APP = f"{DIR}/Moonship.app"
+os.makedirs(f"{APP}/Contents/MacOS")
+shutil.copy(BINARY, f"{APP}/Contents/MacOS/moonship")
+with open(f"{APP}/Contents/Info.plist", "wb") as f:
+    plistlib.dump({"CFBundleIdentifier": "com.bgnresearch.moonship", "CFBundleExecutable": "moonship",
+                   "CFBundleShortVersionString": "0.1.0", "CFBundlePackageType": "APPL"}, f)
+subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", "com.bgnresearch.moonship", APP], check=True, capture_output=True)
+EXE = f"{APP}/Contents/MacOS/moonship"
+with open(f"{DIR}/update.txt", "w") as f:
+    f.write("version 0.2.0\nurl file:///nowhere/Moonship.zip\n")
+
+ENV = {k: v for k, v in os.environ.items() if k not in ("MOONSHIP_TERMINAL", "CLAUDE_CONFIG_DIR")}
+ENV.update({"MOONSHIP_RUNTIME_DIR": f"{DIR}/run", "MOONSHIP_SETTINGS": f"{DIR}/config/settings",
+            "MOONSHIP_RESTORE": f"{DIR}/state/restore", "HOME": f"{DIR}/home", "SHELL": "/bin/sh",
+            "MOONSHIP_UPDATE_FEED": f"file://{DIR}/update.txt",
+            "MOONSHIP_UPDATE_TRUST": 'identifier "com.bgnresearch.moonship"'})
+os.makedirs(f"{DIR}/config")
+with open(f"{DIR}/config/settings", "w") as f:
+    f.write("updates = off\n")
+
+for folder in ("moonship", "site", "api"):
+    os.makedirs(f"{DIR}/home/Developer/{folder}")
+
+
+def ms(*args, cwd=None):
+    done = subprocess.run([EXE, *args], env=ENV, capture_output=True, text=True, timeout=30, cwd=cwd)
+    if done.returncode != 0:
+        raise SystemExit(f"moonship {' '.join(args)}: {done.stderr}")
+    return done.stdout.strip()
+
+
+def b64(text):
+    return base64.b64encode(text.encode()).decode().rstrip("=")
+
+
+def agent(title, state, app, msg, body, folder="moonship"):
+    """A stand-in Agent: names itself, reports a Status, draws a screen, waits."""
+    report = f"state={state}:app={app}" + (f":msg={b64(msg)}" if msg else "")
+    script = (f"printf '\\033]0;{title}\\007'; printf '\\033]7501;{report}\\033\\\\'; "
+              f"printf '%b' '{body}'; read x")
+    return ms("open", "--", "sh", "-c", script, cwd=f"{DIR}/home/Developer/{folder}")
+
+
+B, D, R, G, Y, C, M, X = "\\033[1m", "\\033[2m", "\\033[31m", "\\033[32m", "\\033[33m", "\\033[36m", "\\033[35m", "\\033[0m"
+N = "\\r\\n"
+claude_body = (
+    f"{D}> make the renderer skip frames that nothing changed in{X}{N}{N}"
+    f"{B}●{X} I will keep a dirty flag on each pane, and encode{N}"
+    f"  only the panes that changed since the last frame.{N}{N}"
+    f"{B}●{X} {B}Read{X}(src/renderer.rs){N}"
+    f"  {D}⎿  Read 644 lines{X}{N}{N}"
+    f"{B}●{X} {B}Update{X}(src/renderer.rs){N}"
+    f"  {D}⎿  3 additions and 1 removal{X}{N}"
+    f"      {D}210{X}        let frame = self.next_frame()?;{N}"
+    f"      {D}211{X} {R}-      self.encode(&frame);{X}{N}"
+    f"      {D}211{X} {G}+      if pane.dirty.take() {{{X}{N}"
+    f"      {D}212{X} {G}+          self.encode(&frame);{X}{N}"
+    f"      {D}213{X} {G}+      }}{X}{N}{N}"
+    f"{B}●{X} {B}Bash{X}(cargo test --release){N}"
+    f"  {D}⎿  test result: ok. 216 passed; 0 failed{X}{N}{N}"
+    f"{B}●{X} {B}Bash{X}(cargo bench frame){N}"
+    f"  {D}⎿  frame: 0.07 ms median, 0.15 ms at p99{X}{N}{N}"
+    f"{B}●{X} Frames that nothing changed in now cost nothing.{N}"
+    f"  Next I will measure a full screen of output.{N}{N}"
+    f"{M}✻ Measuring frame times…{X}{N}"
+)
+claude = agent("refactor the renderer", "working", "claude", "Measuring frame times", claude_body)
+codex = agent("fix the flaky test", "blocked", "codex", "Run cargo test?",
+              f"{B}codex{X}{N}{N}  The test waits on a timer it never arms. I armed it in{N}"
+              f"  {C}keeper.rs{X} and want to run the suite again.{N}{N}"
+              f"  {B}Allow command?{X}{N}{N}  {C}$ cargo test --workspace{X}{N}{N}"
+              f"  {B}›{X} {B}1. Yes{X}{N}    2. Yes, and do not ask again{N}    3. No, tell codex what to do{N}")
+done = agent("write the release notes", "done", "claude", "Wrote docs/release.md", "Done. 3 files changed." + N, "site")
+error = agent("deploy preview", "error", "gemini", "Build failed", f"{R}error:{X} could not find target{N}", "api")
+server = ms("open", "--", "sh", "-c",
+            f"printf '\\033]0;npm run dev\\007'; printf '%b' '{N}  {G}{B}dev server{X} ready in 412 ms{N}{N}"
+            f"  {G}➜{X}  Local:   {C}http://localhost:5173/{X}{N}  {G}➜{X}  Network: use --host to expose{N}{N}"
+            f"{D}10:42:07{X} {C}[hmr]{X} update {D}/src/App.tsx{X}{N}"
+            f"{D}10:42:31{X} {C}[hmr]{X} update {D}/src/components/Sidebar.tsx{X}{N}'; read x",
+            cwd=f"{DIR}/home/Developer/site")
+shell = ms("open", "--", "sh", "-c", "printf '\\033]0;zsh\\007'; read x", cwd=f"{DIR}/home/Developer/moonship")
+ms("join", server, claude, "right")
+ms("join", codex, server, "down")
+time.sleep(1.0)
+
+app = subprocess.Popen([EXE, "app", "--control"], env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+
+def ask(line):
+    app.stdin.write(line + "\n")
+    app.stdin.flush()
+    return app.stdout.readline().strip()
+
+
+def shot(name):
+    path = f"{OUT}/{name}.png"
+    reply = ask(f"frame {path}")
+    assert reply == "ok", reply
+    print(path, flush=True)
+
+
+def described():
+    found = {}
+    for line in ask("describe").split("\\n"):
+        parts = line.split()
+        if len(parts) >= 6:
+            found[(parts[0], parts[1])] = tuple(int(n) for n in parts[2:6])
+    return found
+
+
+try:
+    deadline = time.time() + 15
+    while "pane" not in ask("describe"):
+        assert time.time() < deadline, "the App showed no Pane"
+        time.sleep(0.2)
+    assert ask("resize 1280 800") == "ok"
+    time.sleep(1.0)
+    for theme in ("dark", "light", "oled"):
+        assert ask(f"theme {theme}") == "ok"
+        ms("focus", claude)
+        time.sleep(0.8)
+        assert ask("leave") == "ok"
+        time.sleep(0.4)
+        shot(f"{theme}-hero")
+    # Told of an update.
+    with open(f"{DIR}/config/settings", "w") as f:
+        f.write("updates = check\n")
+    time.sleep(0.8)
+    assert ask("check-updates") == "ok"
+    deadline = time.time() + 10
+    while ("update", "available") not in described():
+        assert time.time() < deadline, "no update was told"
+        time.sleep(0.2)
+    time.sleep(0.4)
+    for theme in ("dark", "light"):
+        assert ask(f"theme {theme}") == "ok"
+        time.sleep(0.6)
+        shot(f"{theme}-update")
+    # The settings screen, over the dark theme, last: it stays. Updates
+    # as they are by default.
+    with open(f"{DIR}/config/settings", "w") as f:
+        f.write("updates = download\n")
+    time.sleep(0.8)
+    assert ask("theme dark") == "ok"
+    time.sleep(0.4)
+    assert ask("settings") == "ok"
+    time.sleep(0.8)
+    shot("dark-settings")
+    print("describe:", ask("describe").replace("\\n", "\n"))
+finally:
+    app.stdin.close()
+    app.terminate()
+    app.wait(timeout=10)
+    subprocess.run([EXE, "shutdown"], env=ENV, capture_output=True, timeout=30)
+
+# Each in a window's frame: the whole window, and the Sidebar's head with
+# the update's pill.
+subprocess.run(["swiftc", "-O", FRAME, "-o", f"{DIR}/frame"], check=True)
+for raw, image, look, size in [("dark-hero", "hero-dark", "dark", []), ("light-hero", "hero-light", "light", []),
+                               ("oled-hero", "oled", "dark", []), ("dark-settings", "settings", "dark", []),
+                               ("dark-update", "update-dark", "dark", ["0", "0", "258", "162"]),
+                               ("light-update", "update-light", "light", ["0", "0", "258", "162"])]:
+    width = "860" if size else "1600"
+    subprocess.run([f"{DIR}/frame", f"{OUT}/{raw}.png", f"{IMAGES}/{image}.png", look, width, *size], check=True)
+    print(f"{IMAGES}/{image}.png", flush=True)
+shutil.rmtree(DIR)
