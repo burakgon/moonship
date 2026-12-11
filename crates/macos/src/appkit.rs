@@ -243,12 +243,15 @@ methods! {
     fn perform_window_drag(event: Id) = Instance c"NSWindow" c"performWindowDragWithEvent:";
     fn zoom(sender: Id) = Instance c"NSWindow" c"zoom:";
     fn miniaturize(sender: Id) = Instance c"NSWindow" c"miniaturize:";
+    fn is_miniaturized() -> bool = Instance c"NSWindow" c"isMiniaturized";
+    fn deminiaturize(sender: Id) = Instance c"NSWindow" c"deminiaturize:";
     fn standard_user_defaults() -> Id = Class c"NSUserDefaults" c"standardUserDefaults";
     fn string_for_key(key: Id) -> Id = Instance c"NSUserDefaults" c"stringForKey:";
     fn bool_for_key(key: Id) -> bool = Instance c"NSUserDefaults" c"boolForKey:";
     fn set_bool_for_key(value: bool, key: Id) = Instance c"NSUserDefaults" c"setBool:forKey:";
     fn main_bundle() -> Id = Class c"NSBundle" c"mainBundle";
     fn bundle_identifier() -> Id = Instance c"NSBundle" c"bundleIdentifier";
+    fn bundle_path_of() -> Id = Instance c"NSBundle" c"bundlePath";
     fn set_activation_policy(policy: isize) -> bool = Instance c"NSApplication" c"setActivationPolicy:";
     fn activation_policy() -> isize = Instance c"NSApplication" c"activationPolicy";
     fn run() = Instance c"NSApplication" c"run";
@@ -548,6 +551,20 @@ pub fn bundle() -> Option<String> {
             let bundle = main_bundle(class);
             let identifier = if bundle.is_null() { std::ptr::null_mut() } else { bundle_identifier(bundle) };
             (!identifier.is_null()).then(|| cf::text(identifier))
+        }
+    })
+}
+
+/// The path of the main bundle the running program is in, as macOS knows it.
+pub fn bundle_path() -> Option<String> {
+    let class = crate::objc::class(c"NSBundle")?;
+    crate::objc::autoreleasepool(|| {
+        // SAFETY: the main bundle lives as long as the process; its path,
+        // autoreleased, is read within the pool.
+        unsafe {
+            let bundle = main_bundle(class);
+            let path = if bundle.is_null() { std::ptr::null_mut() } else { bundle_path_of(bundle) };
+            (!path.is_null()).then(|| cf::text(path))
         }
     })
 }
@@ -1337,6 +1354,27 @@ impl View {
         }
     }
 
+    /// Brings the application and the view's window forward, restoring it if
+    /// minimized. Never called in tests.
+    pub fn bring_forward(self) {
+        let Some(app) = objc::class(c"NSApplication") else { return };
+        // SAFETY: the shared application, and the live view's live window.
+        unsafe {
+            let window = view_window(self.0);
+            if is_miniaturized(window) {
+                deminiaturize(window, std::ptr::null_mut());
+            }
+            activate_app(shared_application(app));
+            make_key_and_order_front(window, std::ptr::null_mut());
+        }
+    }
+
+    /// Tells the view its window came on screen or left it, as AppKit would:
+    /// for tests.
+    pub fn visible(self, shown: bool) {
+        deliver(self.0, Event::Visible(shown));
+    }
+
     /// Tells the view its window entered native full screen, as AppKit
     /// would: for tests, without putting the window on screen.
     pub fn enter_full_screen(self) {
@@ -1725,11 +1763,8 @@ fn open_paths(served: &Served, paths: Vec<String>) {
 
 /// Brings the application and the view's window forward, when it may.
 fn bring_forward(served: &Served) {
-    let Some(app) = objc::class(c"NSApplication").filter(|_| served.forward) else { return };
-    // SAFETY: the shared application, and the live view's live window.
-    unsafe {
-        activate_app(shared_application(app));
-        make_key_and_order_front(view_window(served.view as Id), std::ptr::null_mut());
+    if served.forward {
+        View(served.view as Id).bring_forward();
     }
 }
 

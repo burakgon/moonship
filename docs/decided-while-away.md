@@ -719,15 +719,16 @@ say the word and it changes.
   AppKit to follow it as well. In control mode the App's own appearance
   stands in for the system's, dark, and an `appearance` control changes
   it: the tests never read nor touch the user's.
-- **Focus (Do Not Disturb) is respected once the App is bundled, not
-  before** (`docs/research/focus-and-alerts.md`): a bare executable
+- **Focus (Do Not Disturb) is respected in the bundled App, not in a bare
+  binary** (`docs/research/focus-and-alerts.md`): a bare executable
   cannot learn whether a Focus is on, and asking for notifications
-  outside an `.app` kills the process. Bundled, an Alert for a window at
-  the back will be a notification with Moonship's sound, which Focus
-  silences as it does every app's it does not allow; reading Focus
-  itself (`INFocusStatusCenter`) needs an entitlement only a Developer ID
-  build can have, and the user's consent. Until then Alerts sound in a
-  Focus too; `sounds = off` silences them.
+  outside an `.app` kills the process. Bundled, an Alert while the window
+  is at the back or off screen is posted as a system notification with
+  Moonship's sound, which Focus silences as it does every app's it does
+  not allow; reading Focus itself (`INFocusStatusCenter`) needs an
+  entitlement only a Developer ID build can have, and the user's consent.
+  Outside a bundle, Alerts still sound in a Focus too; `sounds = off`
+  silences both.
 - **The Dock counts the Agents that wait for the user**: the number in
   the Attention strip, on the App's icon, and nothing when none waits. In
   control mode the App only reports it.
@@ -865,6 +866,31 @@ say the word and it changes.
   window takes them, as Ghostty and iTerm2 do. Rex has no such item; the
   three alike made it undisputed. Proven against 4 deliberately broken
   builds; a test only tells what it would hold, never holding the keys.
+- **System notifications while the window is behind** (since 2026-12-11),
+  as Rex, Ghostty and iTerm2 post them through `UNUserNotificationCenter`:
+  in a real `Moonship.app` bundle (decided once at launch from
+  `NSBundle.mainBundle`: identifier `com.bgnresearch.moonship` and a path
+  ending in `.app`), an Alert whose window is not key or not on screen
+  posts a notification instead of playing the sound locally. Its title is
+  the Terminal's Sidebar name, its body the Status's message if any, its
+  thread identifier the Terminal's id so macOS groups them, and its sound
+  Moonship's own alert WAV (`blocked.wav`, `done.wav` or `error.wav`,
+  written into `Contents/Resources/` by `tools/bundle.sh`, falling back
+  to the default sound if absent, and silent when `sounds = off`); a
+  merged burst puts the sound on the most urgent Terminal alone.
+  Authorization (alert, sound and badge) is asked the first time a
+  notification would be posted, never at launch; while unanswered or if
+  denied, the App sounds as before so nothing is lost. Clicking a
+  notification brings the App forward (unminimizing the window if needed)
+  and shows that Terminal, or just brings the App forward if it is gone;
+  attending to a Terminal clears its delivered notifications
+  (`removeDeliveredNotificationsWithIdentifiers:`). Outside a bundle and
+  in control mode, `UNUserNotificationCenter` is never touched. Proven
+  through control mode against 8 deliberately broken builds, with the
+  Objective-C block ABI unit-tested against `NSArray`, libdispatch and
+  `NSMethodSignature` and every `UserNotifications` selector checked
+  against the runtime; real banners and authorization prompts wait to be
+  tried in an installed bundle.
 - **A row** is 36 points tall, 52 with an Agent's message, rounded by 9
   and 2 points from the next. It starts with an icon on a square of its
   own: a prompt for a program, a star of four points for an Agent, the

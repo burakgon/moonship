@@ -36,6 +36,10 @@ log=$(xcrun actool "$icon" --compile "$resources" \
 	--optimization space --output-format human-readable-text --errors --warnings) &&
 	[ -s "$resources/Assets.car" ] && [ -s "$resources/Moonship.icns" ] ||
 	{ printf '%s\n' "$log" >&2; exit 1; }
+for sound in blocked done error; do
+	"$whole/Moonship.app/Contents/MacOS/moonship" sound "$sound" --wav "$resources/$sound.wav"
+	[ -s "$resources/$sound.wav" ] || { printf 'cannot write %s.wav\n' "$sound" >&2; exit 1; }
+done
 cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

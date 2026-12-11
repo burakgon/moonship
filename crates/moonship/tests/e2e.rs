@@ -8743,7 +8743,7 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     // Its icon: the layers macOS draws in every appearance, and the flat
     // one for where it cannot.
     assert_eq!((key("CFBundleIconName"), key("CFBundleIconFile")), ("Moonship".into(), "Moonship".into()));
-    for made in ["Assets.car", "Moonship.icns"] {
+    for made in ["Assets.car", "Moonship.icns", "blocked.wav", "done.wav", "error.wav"] {
         assert!(std::fs::metadata(bundle.join("Contents/Resources").join(made)).is_ok_and(|m| m.len() > 0), "no {made}");
     }
     // Signed, though by no one: ad hoc.
@@ -10812,4 +10812,280 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
         assert_eq!(one.ask(&format!("layout {layout}")), "ok");
         assert_eq!(equivalent(&mut one, 0x03, COMMAND | CONTROL, ["\u{06}", "f", "F"]), "ok left", "ONE {layout}");
     }
+}
+
+/// Notifications recorded as posted in control mode:
+/// `(identifier, terminal_id, sound, title, body)` per line.
+fn notifications(app: &mut AppWindow) -> Vec<(String, String, String, String, String)> {
+    let reply = app.ask("notifications");
+    let text = reply.strip_prefix("ok").unwrap_or_else(|| panic!("notifications: {reply}")).trim_start().replace("\\n", "\n");
+    text.lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let parts: Vec<&str> = line.splitn(5, '\t').collect();
+            assert_eq!(parts.len(), 5, "malformed notification line: {line:?}");
+            let body = if parts[4] == "-" { String::new() } else { parts[4].to_owned() };
+            (parts[0].to_owned(), parts[1].to_owned(), parts[2].to_owned(), parts[3].to_owned(), body)
+        })
+        .collect()
+}
+
+fn notifications_until(app: &mut AppWindow, count: usize) -> Vec<(String, String, String, String, String)> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let posted = notifications(app);
+        if posted.len() >= count {
+            return posted;
+        }
+        assert!(Instant::now() < deadline, "only {posted:?} posted, not {count}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn notifications_removed(app: &mut AppWindow) -> Vec<String> {
+    let reply = app.ask("notifications-removed");
+    let text = reply.strip_prefix("ok").unwrap_or_else(|| panic!("notifications-removed: {reply}")).trim_start().replace("\\n", "\n");
+    text.lines().filter(|line| !line.is_empty()).map(str::to_owned).collect()
+}
+
+fn removed_until(app: &mut AppWindow, wanted: &[&str]) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let removed = notifications_removed(app);
+        if wanted.iter().all(|id| removed.iter().any(|r| r == id)) {
+            return removed;
+        }
+        assert!(Instant::now() < deadline, "expected {wanted:?} in removed {removed:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_attended() {
+    let ms = Moonship::new();
+    // Helper: an Agent with a custom title and base64-encoded OSC 7501 message
+    // ("Allow Bash?" = QWxsb3cgQmFzaD8=), one without a message, and one that
+    // reports error with a message ("Build failed" = QnVpbGQgZmFpbGVk).
+    // Sending "err" to BLOCKS_MSG transitions straight from blocked to error
+    // without clearing unseen, producing a second notification in the same thread.
+    const BLOCKS_MSG: &str = r#"printf '\033]2;api-refactor\033\\\033]7501;state=working:app=test-agent\033\\'; while read x; do if [ "$x" = err ]; then printf '\033]7501;state=error:msg=QnVpbGQgZmFpbGVk\033\\'; else printf '\033]7501;state=blocked:kind=permission:msg=QWxsb3cgQmFzaD8=\033\\'; read y; if [ "$y" = err ]; then printf '\033]7501;state=error:msg=QnVpbGQgZmFpbGVk\033\\'; read z; fi; printf '\033]7501;state=working\033\\'; fi; done"#;
+    const ERRORS_MSG: &str = r"printf '\033]2;builder\033\\\033]7501;state=working:app=test-agent\033\\'; while read x; do printf '\033]7501;state=error:msg=QnVpbGQgZmFpbGVk\033\\'; read x; printf '\033]7501;state=working\033\\'; done";
+
+    let a = ms.open(&["sh", "-c", BLOCKS_MSG]);
+    let b = ms.open(&["sh", "-c", DONES]);
+    let c = ms.open(&["sh", "-c", ERRORS_MSG]);
+    let shell = ms.open(&["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &shell]);
+    wait_for_status(&ms, &a, "working");
+    wait_for_status(&ms, &b, "working");
+    wait_for_status(&ms, &c, "working");
+
+    // 1. Unbundled binary: never uses notifications, behaves exactly as today.
+    {
+        let mut unbundled = AppWindow::open_app(&ms);
+        unbundled.describe_until(|d| d.find("pane", &shell).is_some());
+        assert_eq!(unbundled.ask("notify-auth"), "ok unavailable");
+        assert_eq!(unbundled.ask("focus out"), "ok");
+        ms.ok(&["write", &a, "\r"]);
+        assert_eq!(alerts_until(&mut unbundled, 1), [format!("blocked {a}")]);
+        assert!(notifications(&mut unbundled).is_empty());
+        ms.ok(&["write", &a, "\r"]);
+        wait_for_status(&ms, &a, "working");
+    }
+
+    // 2. Bundle with wrong identifier or path not ending in `.app`: never uses
+    //    notifications, behaves as today.
+    for (dir_name, ident) in [("Wrong.app", "com.example.other"), ("NotAnApp", BUNDLE_ID)] {
+        let wrong = ms.dir.join(dir_name);
+        make_bundle(&wrong, env!("CARGO_PKG_VERSION"), ident);
+        let mut other = AppWindow::open_app_from(&ms, &wrong.join("Contents/MacOS/moonship"), &[]);
+        other.describe_until(|d| d.find("pane", &shell).is_some());
+        assert_eq!(other.ask("notify-auth"), "ok unavailable", "{dir_name}");
+        assert_eq!(other.ask("focus out"), "ok");
+        ms.ok(&["write", &a, "\r"]);
+        assert_eq!(alerts_until(&mut other, 1), [format!("blocked {a}")], "{dir_name}");
+        assert!(notifications(&mut other).is_empty(), "{dir_name}");
+        ms.ok(&["write", &a, "\r"]);
+        wait_for_status(&ms, &a, "working");
+    }
+
+    // 3. Real Moonship.app bundle (with sound WAVs in Contents/Resources) in
+    //    control mode: never touches UNUserNotificationCenter, records every
+    //    post, removal, auth transition and click.
+    let bundle = ms.dir.join("Moonship.app");
+    make_bundle(&bundle, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    let resources = bundle.join("Contents/Resources");
+    std::fs::create_dir_all(&resources).unwrap();
+    for name in ["blocked", "done", "error"] {
+        ms.ok(&["sound", name, "--wav", resources.join(format!("{name}.wav")).to_str().unwrap()]);
+    }
+    let binary = bundle.join("Contents/MacOS/moonship");
+    let mut app = AppWindow::open_app_from(&ms, &binary, &[]);
+    app.describe_until(|d| d.find("pane", &shell).is_some());
+    assert_eq!(app.ask("bundle"), "ok com.bgnresearch.moonship");
+
+    // Authorization is never asked at launch.
+    assert_eq!(app.ask("notify-auth"), "ok not-asked");
+
+    // Window key & on screen: Alert sounds as today, nothing posted, auth not asked.
+    assert_eq!(app.ask("focus in"), "ok");
+    ms.ok(&["write", &a, "\r"]);
+    assert_eq!(alerts_until(&mut app, 1), [format!("blocked {a}")]);
+    assert!(notifications(&mut app).is_empty());
+    assert_eq!(app.ask("notify-auth"), "ok not-asked");
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "working");
+
+    // First Alert while window is not key: asks authorization, and because not
+    // yet answered, sounds as today so nothing is lost.
+    assert_eq!(app.ask("focus out"), "ok");
+    ms.ok(&["write", &a, "\r"]);
+    assert_eq!(alerts_until(&mut app, 2)[1], format!("blocked {a}"));
+    assert_eq!(app.ask("notify-auth"), "ok asking");
+    assert!(notifications(&mut app).is_empty());
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "working");
+
+    // Denied authorization: sounds as today, nothing posted.
+    assert_eq!(app.ask("notify-auth denied"), "ok");
+    assert_eq!(app.ask("notify-auth"), "ok denied");
+    ms.ok(&["write", &a, "\r"]);
+    assert_eq!(alerts_until(&mut app, 3)[2], format!("blocked {a}"));
+    assert!(notifications(&mut app).is_empty());
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "working");
+
+    // Granted authorization:
+    assert_eq!(app.ask("notify-auth granted"), "ok");
+    assert_eq!(app.ask("notify-auth"), "ok granted");
+
+    // Window key & on screen: still sounds locally, nothing posted.
+    assert_eq!(app.ask("focus in"), "ok");
+    ms.ok(&["write", &b, "\r"]);
+    assert_eq!(alerts_until(&mut app, 4)[3], format!("done {b}"));
+    assert!(notifications(&mut app).is_empty());
+    ms.ok(&["write", &b, "\r"]);
+    wait_for_status(&ms, &b, "working");
+
+    // Window not key (focus out): posted with title, body, Moonship's sound and
+    // thread id; NOT sounded locally.
+    assert_eq!(app.ask("focus out"), "ok");
+    ms.ok(&["write", &a, "\r"]);
+    let posted = notifications_until(&mut app, 1);
+    assert_eq!((&posted[0].1, &posted[0].2, &posted[0].3, &posted[0].4), (&a, &"blocked.wav".to_owned(), &"api-refactor".to_owned(), &"Allow Bash?".to_owned()));
+    let a_notif_1 = posted[0].0.clone();
+    assert_eq!(alerts(&mut app).len(), 4, "background Alert must not sound locally");
+
+    // Status with no message: empty body, done.wav sound.
+    ms.ok(&["write", &b, "\r"]);
+    let posted = notifications_until(&mut app, 2);
+    assert_eq!((&posted[1].1, &posted[1].2, &posted[1].3, &posted[1].4), (&b, &"done.wav".to_owned(), &"sh".to_owned(), &String::new()));
+    let b_notif = posted[1].0.clone();
+
+    // Error status with message: error.wav sound.
+    ms.ok(&["write", &c, "\r"]);
+    let posted = notifications_until(&mut app, 3);
+    assert_eq!((&posted[2].1, &posted[2].2, &posted[2].3, &posted[2].4), (&c, &"error.wav".to_owned(), &"builder".to_owned(), &"Build failed".to_owned()));
+    let c_notif = posted[2].0.clone();
+    assert_eq!(alerts(&mut app).len(), 4);
+
+    // Window key, NOT on screen (minimized / hidden / occluded): still posts,
+    // does not sound locally. Send a second unattended alert on the same
+    // Terminal (blocked -> error) so clicking removes both delivered ids.
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "working");
+    removed_until(&mut app, &[&a_notif_1]);
+    assert_eq!(app.ask("focus in"), "ok");
+    assert_eq!(app.ask("visible off"), "ok");
+    ms.ok(&["write", &a, "\r"]);
+    let posted = notifications_until(&mut app, 4);
+    assert_eq!((&posted[3].1, &posted[3].2, &posted[3].3, &posted[3].4), (&a, &"blocked.wav".to_owned(), &"api-refactor".to_owned(), &"Allow Bash?".to_owned()));
+    let a_notif_2 = posted[3].0.clone();
+    ms.ok(&["write", &a, "err\r"]);
+    let posted = notifications_until(&mut app, 5);
+    assert_eq!((&posted[4].1, &posted[4].2, &posted[4].3, &posted[4].4), (&a, &"error.wav".to_owned(), &"api-refactor".to_owned(), &"Build failed".to_owned()));
+    let a_notif_3 = posted[4].0.clone();
+    assert_eq!(alerts(&mut app).len(), 4);
+    assert_eq!(app.ask("visible on"), "ok");
+    assert_eq!(app.ask("focus out"), "ok");
+
+    // Clicking a notification brings the App forward, shows that Terminal, and
+    // removes all of its delivered notifications (leaving b and c untouched).
+    assert_eq!(app.ask("forwarded"), "ok 0");
+    assert_eq!(app.ask(&format!("notify-click {a}")), "ok");
+    assert_eq!(app.ask("forwarded"), "ok 1");
+    app.describe_until(|d| d.find("pane", &a).is_some());
+    wait_for_layout(&ms, |l| l.lines().any(|line| line == format!("focus {a}")));
+    let removed = removed_until(&mut app, &[&a_notif_1, &a_notif_2, &a_notif_3]);
+    assert!(!removed.contains(&b_notif), "unattended b should not be removed: {removed:?}");
+    assert!(!removed.contains(&c_notif), "unattended c should not be removed: {removed:?}");
+
+    // Attending to b by clicking its Sidebar row removes b's delivered
+    // notification, leaving c untouched.
+    assert_eq!(app.ask("focus in"), "ok");
+    let described = app.describe_until(|d| d.find("row", &b).is_some());
+    app.click_at(described.center("row", &b));
+    app.describe_until(|d| d.find("pane", &b).is_some());
+    let removed = removed_until(&mut app, &[&b_notif]);
+    assert!(!removed.contains(&c_notif), "unattended c should not be removed: {removed:?}");
+
+    // Clearing c by closing it removes c's delivered notification; clicking a
+    // stale notification for gone Terminal c still brings the App forward
+    // without changing focus.
+    ms.ok(&["close", &c]);
+    removed_until(&mut app, &[&c_notif]);
+    assert_eq!(app.ask("focus out"), "ok");
+    assert_eq!(app.ask(&format!("notify-click {c}")), "ok");
+    assert_eq!(app.ask("forwarded"), "ok 2");
+    assert!(app.describe().find("pane", &b).is_some(), "gone Terminal click must keep focus on b");
+
+    // Merged Alert (two Agents within 150 ms while unfocused): both post with
+    // their own thread ids, only the most urgent carries the sound.
+    ms.ok(&["write", &a, "\r"]);
+    ms.ok(&["write", &b, "\r"]);
+    wait_for_status(&ms, &a, "working");
+    wait_for_status(&ms, &b, "working");
+    ms.ok(&["write", &b, "\r"]);
+    ms.ok(&["write", &a, "\r"]);
+    let posted = notifications_until(&mut app, 7);
+    let batch = &posted[5..7];
+    let by_term = |id: &str| batch.iter().find(|n| n.1 == id).unwrap_or_else(|| panic!("missing {id} in {batch:?}"));
+    let a_merged = by_term(&a).0.clone();
+    let b_merged = by_term(&b).0.clone();
+    assert_eq!(by_term(&a).2, "blocked.wav");
+    assert_eq!(by_term(&b).2, "none");
+    assert_eq!(alerts(&mut app).len(), 4);
+
+    // Bringing the window back to the front (`focus in`) attends to the
+    // currently focused Terminal (b) and removes its notification, leaving a's.
+    assert_eq!(app.ask("focus in"), "ok");
+    let removed = removed_until(&mut app, &[&b_merged]);
+    assert!(!removed.contains(&a_merged), "unattended a should stay until attended: {removed:?}");
+    assert_eq!(app.ask("focus out"), "ok");
+
+    // sounds = off: background Alert still posts, with no sound.
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "working");
+    write_settings(&ms, "sounds = off\n");
+    // Give the settings watcher a moment to reload, then alert.
+    std::thread::sleep(Duration::from_millis(300));
+    ms.ok(&["write", &a, "\r"]);
+    let posted = notifications_until(&mut app, 8);
+    assert_eq!((&posted[7].1, &posted[7].2, &posted[7].3, &posted[7].4), (&a, &"none".to_owned(), &"api-refactor".to_owned(), &"Allow Bash?".to_owned()));
+    assert_eq!(alerts(&mut app).len(), 4);
+    drop(app);
+
+    // 4. Bundle without sound WAV files falls back to the default sound.
+    write_settings(&ms, "sounds = on\n");
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "working");
+    let no_wav = ms.dir.join("NoWav.app");
+    make_bundle(&no_wav, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    let mut fallback = AppWindow::open_app_from(&ms, &no_wav.join("Contents/MacOS/moonship"), &[]);
+    fallback.describe_until(|d| d.find("pane", &b).is_some());
+    assert_eq!(fallback.ask("notify-auth granted"), "ok");
+    assert_eq!(fallback.ask("focus out"), "ok");
+    ms.ok(&["write", &a, "\r"]);
+    let posted = notifications_until(&mut fallback, 1);
+    assert_eq!((&posted[0].1, &posted[0].2, &posted[0].3, &posted[0].4), (&a, &"default".to_owned(), &"api-refactor".to_owned(), &"Allow Bash?".to_owned()));
 }

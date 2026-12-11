@@ -226,6 +226,7 @@ pub fn os() -> Result<&'static Os, String> {
         crate::dl::open(c"/System/Library/Frameworks/Foundation.framework/Foundation")?;
         crate::dl::open(c"/System/Library/Frameworks/AppKit.framework/AppKit")?;
         crate::dl::open(c"/System/Library/Frameworks/QuartzCore.framework/QuartzCore")?;
+        crate::dl::open(c"/System/Library/Frameworks/UserNotifications.framework/UserNotifications")?;
         Ok(Os {
             cf: CoreFoundation::load()?,
             cg: CoreGraphics::load()?,

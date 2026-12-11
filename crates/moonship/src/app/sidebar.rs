@@ -944,7 +944,7 @@ impl Bar {
     }
 
     /// Whether an Agent waits for the user: unseen, and not looked at now.
-    fn needs(&self, id: u32) -> bool {
+    pub fn needs(&self, id: u32) -> bool {
         self.sidebar.unseen.contains(&id) && self.looked != Some(id)
     }
 
@@ -1428,8 +1428,13 @@ impl Bar {
     }
 
     /// What an Agent last said.
-    fn message(&self, id: u32) -> &str {
+    pub fn message(&self, id: u32) -> &str {
         self.agent(id).map_or("", |facts| &facts.message)
+    }
+
+    /// The Alert sound of Terminal `id`'s current Status, if it needs the user.
+    pub fn alert_sound(&self, id: u32) -> Option<super::alerts::Sound> {
+        self.agent(id).and_then(|facts| super::alerts::Sound::of(&facts.status))
     }
 
     /// An Agent's Status, as an index into the theme's colors.

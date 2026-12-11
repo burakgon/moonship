@@ -9,16 +9,19 @@
 //! instead, for tests, and answers each on standard output.
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::cell::OnceCell;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use macos::appkit::{self, App, Dropped, Event, Handler, KeyKind, MenuItem, MouseKind, Pointer, Policy, View, Waker, Window, modifiers};
 use macos::metal::Target;
+use macos::notify::{self, Auth};
 
 use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
@@ -64,6 +67,121 @@ const SHOW_SIDEBAR: &str = "Show Sidebar";
 
 /// The window's size when it first opens, in points.
 const APP_SIZE: (f64, f64) = (1100.0, 700.0);
+
+/// Moonship's bundle identifier: `UNUserNotificationCenter` is only touched
+/// when running inside a `.app` bundle with this identifier.
+const BUNDLE_ID: &str = "com.bgnresearch.moonship";
+
+/// A notification recorded in control mode (which never touches
+/// `UNUserNotificationCenter`).
+struct RecordedNotification {
+    identifier: String,
+    terminal_id: u32,
+    sound: String,
+    title: String,
+    body: String,
+}
+
+/// How the App posts and removes system notifications: only in a real
+/// `Moonship.app` bundle, and recorded in control mode instead of touching
+/// `UNUserNotificationCenter`.
+enum Notifications {
+    /// Outside a real `Moonship.app` bundle: behaves identically to today.
+    Unavailable,
+    /// Real `Moonship.app` bundle outside control mode.
+    Real(Rc<OnceCell<notify::Center>>),
+    /// Real `Moonship.app` bundle in control mode: records posts and removals.
+    Control {
+        auth: Auth,
+        posted: Vec<RecordedNotification>,
+        removed: Vec<String>,
+    },
+}
+
+impl Notifications {
+    fn available(&self) -> bool {
+        match self {
+            Notifications::Unavailable => false,
+            Notifications::Real(cell) => cell.get().is_some(),
+            Notifications::Control { .. } => true,
+        }
+    }
+
+    fn auth(&self) -> Option<Auth> {
+        match self {
+            Notifications::Unavailable => None,
+            Notifications::Real(cell) => cell.get().map(notify::Center::auth),
+            Notifications::Control { auth, .. } => Some(*auth),
+        }
+    }
+
+    fn request_authorization(&mut self) {
+        match self {
+            Notifications::Unavailable => {}
+            Notifications::Real(cell) => {
+                if let Some(center) = cell.get() {
+                    center.request_authorization();
+                }
+            }
+            Notifications::Control { auth, .. } => {
+                if *auth == Auth::NotAsked {
+                    *auth = Auth::Asking;
+                }
+            }
+        }
+    }
+
+    fn post(&mut self, identifier: &str, terminal_id: u32, title: &str, body: &str, sound: notify::Sound<'_>) {
+        match self {
+            Notifications::Unavailable => {}
+            Notifications::Real(cell) => {
+                if let Some(center) = cell.get()
+                    && let Err(reason) = center.post(identifier, &terminal_id.to_string(), title, body, sound)
+                {
+                    eprintln!("moonship: cannot post a notification: {reason}");
+                }
+            }
+            Notifications::Control { posted, .. } => {
+                let sound = match sound {
+                    notify::Sound::None => "none".to_owned(),
+                    notify::Sound::Default => "default".to_owned(),
+                    notify::Sound::Named(name) => name.to_owned(),
+                };
+                posted.push(RecordedNotification {
+                    identifier: identifier.to_owned(),
+                    terminal_id,
+                    sound,
+                    title: title.to_owned(),
+                    body: body.to_owned(),
+                });
+            }
+        }
+    }
+
+    fn remove_delivered(&mut self, identifiers: &[String]) {
+        if identifiers.is_empty() {
+            return;
+        }
+        match self {
+            Notifications::Unavailable => {}
+            Notifications::Real(cell) => {
+                if let Some(center) = cell.get() {
+                    center.remove_delivered(identifiers);
+                }
+            }
+            Notifications::Control { removed, .. } => {
+                removed.extend(identifiers.iter().cloned());
+            }
+        }
+    }
+
+    fn take_clicks(&self) -> Vec<Option<u32>> {
+        match self {
+            Notifications::Real(cell) => cell.get().map_or_else(Vec::new, notify::Center::take_clicks),
+            Notifications::Unavailable | Notifications::Control { .. } => Vec::new(),
+        }
+    }
+}
 
 /// The settings as the file says them, each line not understood leaving
 /// its setting as in `now`, and the problems, which are told; the defaults
@@ -174,6 +292,17 @@ fn open(
     let first = if control { Duration::from_millis(300) } else { updater::FIRST };
     let (updater, worker) = with_bar.then(|| Updater::new(settings.updates, first)).flatten().unzip();
     let option = settings.option;
+    // Decided once at launch from NSBundle.mainBundle: only a real Moonship.app
+    // bundle uses UserNotifications, and control mode records without touching it.
+    let in_bundle = with_bar && notify::is_app_bundle(BUNDLE_ID);
+    let (notifications, notify_slot) = match (in_bundle, control) {
+        (true, false) => {
+            let slot = Rc::new(OnceCell::new());
+            (Notifications::Real(slot.clone()), Some(slot))
+        }
+        (true, true) => (Notifications::Control { auth: Auth::NotAsked, posted: Vec::new(), removed: Vec::new() }, None),
+        (false, _) => (Notifications::Unavailable, None),
+    };
     let viewer = Viewer {
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         zoomed: 0.0,
@@ -183,6 +312,9 @@ fn open(
         size: (0, 0),
         pressed: None,
         key: false,
+        // Control mode never puts its window on screen, so assume visible
+        // until `visible off` simulates hiding/minimization.
+        visible: control,
         heard: None,
         pointer: Pointer::Arrow,
         link: None,
@@ -192,6 +324,11 @@ fn open(
         alerts: Alerts::default(),
         sounded: Vec::new(),
         player: Player::default(),
+        notifications,
+        delivered: HashMap::new(),
+        next_notification: 0,
+        pending_clicks: VecDeque::new(),
+        forwarded: 0,
         badge: 0,
         renderer,
         glyphs,
@@ -245,6 +382,14 @@ fn open(
         window.view().use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}", std::process::id()))?;
     }
     let waker = window.view().waker();
+    if let Some(slot) = notify_slot {
+        match notify::Center::start(BUNDLE_ID, waker.clone()) {
+            Ok(center) => {
+                let _ = slot.set(center);
+            }
+            Err(reason) => eprintln!("moonship: notifications unavailable: {reason}"),
+        }
+    }
     if let Some(worker) = worker {
         let woken = waker.clone();
         std::thread::spawn(move || worker.run(&woken));
@@ -506,9 +651,11 @@ struct Viewer {
     /// The window's size, in pixels.
     size: (usize, usize),
     pressed: Option<Pressed>,
-    /// The window is at the front, taking keys; and the Terminal last told
-    /// that keys go to it.
+    /// The window is at the front, taking keys; whether it is on screen (in
+    /// control mode, simulated via `visible`); and the Terminal last told that
+    /// keys go to it.
     key: bool,
+    visible: bool,
     heard: Option<u32>,
     /// What the pointer looks like.
     pointer: Pointer,
@@ -527,6 +674,16 @@ struct Viewer {
     /// The Alerts sounded, and when, in control mode, which sounds none.
     sounded: Vec<(Alert, SystemTime)>,
     player: Player,
+    /// System notifications through `UNUserNotificationCenter` (or recorded in
+    /// control mode), only when running inside a real `Moonship.app` bundle.
+    notifications: Notifications,
+    /// Delivered notification identifiers per Terminal, removed when attended.
+    delivered: HashMap<u32, Vec<String>>,
+    next_notification: u64,
+    /// Notification clicks received before the first Sidebar arrived.
+    pending_clicks: VecDeque<Option<u32>>,
+    /// In control mode, how many times a notification click brought the App forward.
+    forwarded: usize,
     /// How many Agents wait for the user, as the Dock's badge shows it.
     badge: usize,
     renderer: Renderer,
@@ -619,6 +776,7 @@ impl Handler for Viewer {
             self.panes.iter_mut().filter(|pane| Some(pane.id) == looked_at).for_each(|pane| pane.close_finding(view));
         }
         self.count_waiting();
+        self.clear_attended();
     }
 }
 
@@ -1046,14 +1204,15 @@ impl Viewer {
                 if !focused {
                     self.forget_pointer(view);
                 }
-                if self.tell_focus() {
+                if self.tell_focus(view) {
                     view.request_frame();
                 }
             }
             // Back on screen, a working Agent's arc turns on from where the
-            // clock has it.
+            // clock has it, and focus visibility updates.
             Event::Visible(shown) => {
-                if shown && self.bar.as_ref().is_some_and(Bar::spinning) {
+                self.visible = shown;
+                if self.tell_focus(view) || shown && self.bar.as_ref().is_some_and(Bar::spinning) {
                     view.request_frame();
                 }
             }
@@ -1348,13 +1507,13 @@ impl Viewer {
             self.show(view);
             self.hear(view);
         }
-        if let Some(alert) = self.alerts.due(Instant::now())
-            && self.settings.sounds
-        {
-            if self.control {
-                self.sounded.push((alert, SystemTime::now()));
-            } else {
-                self.player.play(alert.sound);
+        if let Some(alert) = self.alerts.due(Instant::now()) {
+            self.deliver_alert(view, alert);
+        }
+        self.pending_clicks.extend(self.notifications.take_clicks());
+        if self.told {
+            while let Some(id) = self.pending_clicks.pop_front() {
+                self.notification_clicked(view, id);
             }
         }
         let mut gone = false;
@@ -1376,15 +1535,109 @@ impl Viewer {
         }
     }
 
+    /// Whether the App's window is both the key window and on screen.
+    fn in_front(&self, view: View) -> bool {
+        self.key && if self.control { self.visible } else { view.on_screen() }
+    }
+
+    /// Delivers a due Alert: when the window is not key or not on screen inside
+    /// a real `Moonship.app` bundle, posts system notifications (asking
+    /// authorization on the first one); otherwise, or if authorization is
+    /// denied or unanswered, plays the sound itself as before.
+    fn deliver_alert(&mut self, view: View, alert: Alert) {
+        if !self.in_front(view) && self.notifications.available() {
+            match self.notifications.auth() {
+                Some(Auth::Granted) => {
+                    self.post_notifications(&alert);
+                    return;
+                }
+                Some(Auth::NotAsked) => {
+                    self.notifications.request_authorization();
+                }
+                Some(Auth::Asking | Auth::Denied) | None => {}
+            }
+        }
+        if self.settings.sounds {
+            if self.control {
+                self.sounded.push((alert, SystemTime::now()));
+            } else {
+                self.player.play(alert.sound);
+            }
+        }
+    }
+
+    /// Posts one notification per waiting Terminal in `alert`, carrying
+    /// Moonship's alert sound on the single most urgent Terminal when sounds
+    /// are enabled.
+    fn post_notifications(&mut self, alert: &Alert) {
+        let Some(bar) = &self.bar else { return };
+        let ids: Vec<u32> = alert.ids.iter().copied().filter(|&id| bar.needs(id)).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let sound_carrier = ids.iter().copied().find(|&id| bar.alert_sound(id) == Some(alert.sound)).or_else(|| ids.first().copied());
+        let sound_file = format!("{}.wav", alert.sound.name());
+        let resolved_sound = if !self.settings.sounds {
+            notify::Sound::None
+        } else if notify::bundle_has_resource(&sound_file) {
+            notify::Sound::Named(&sound_file)
+        } else {
+            notify::Sound::Default
+        };
+        let items: Vec<(u32, String, String)> = ids.into_iter().map(|id| (id, bar.name(id).into_owned(), bar.message(id).to_owned())).collect();
+        for (id, title, body) in items {
+            self.next_notification += 1;
+            let identifier = format!("moonship-{id}-{}", self.next_notification);
+            let sound = if Some(id) == sound_carrier { resolved_sound } else { notify::Sound::None };
+            self.notifications.post(&identifier, id, &title, &body, sound);
+            self.delivered.entry(id).or_default().push(identifier);
+        }
+    }
+
+    /// Handles a click on a notification for Terminal `id`: brings the App
+    /// forward and, if that Terminal is still open, shows it as a click on its
+    /// Sidebar row does.
+    fn notification_clicked(&mut self, view: View, id: Option<u32>) {
+        if self.control {
+            self.forwarded += 1;
+        } else {
+            view.bring_forward();
+        }
+        if let Some(id) = id
+            && self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id))
+        {
+            self.look_at(view, id);
+        }
+    }
+
+    /// Removes delivered notifications for any Terminal whose Alert has been
+    /// cleared (attended to, no longer waiting, or closed).
+    fn clear_attended(&mut self) {
+        let Some(bar) = &self.bar else { return };
+        if self.delivered.is_empty() {
+            return;
+        }
+        let cleared: Vec<u32> = self.delivered.keys().copied().filter(|&id| !bar.needs(id)).collect();
+        let mut identifiers = Vec::new();
+        for id in cleared {
+            if let Some(ids) = self.delivered.remove(&id) {
+                identifiers.extend(ids);
+            }
+        }
+        if !identifiers.is_empty() {
+            self.notifications.remove_delivered(&identifiers);
+        }
+    }
+
     /// Hears what the Core told of the Agents: an Alert for each that came
     /// to need the user, unless the user sees it, on screen with the window
     /// at the front; those that come together sound once. Decided as the
     /// Core tells it, drawn or not.
     fn hear(&mut self, view: View) {
+        let front = self.in_front(view);
         let Some(bar) = &self.bar else { return };
         let shown: Vec<u32> = bar.panes().iter().map(|pane| pane.id).collect();
-        let key = self.key;
-        if self.alerts.hear(&bar.ids(), bar.heard(), |id| key && shown.contains(&id), Instant::now()) {
+        if self.alerts.hear(&bar.ids(), bar.heard(), |id| front && shown.contains(&id), Instant::now()) {
             view.waker().wake_after(alerts::MERGE);
         }
     }
@@ -1718,7 +1971,7 @@ impl Viewer {
         self.panes.sort_by_key(|pane| wanted.iter().position(|&id| id == pane.id));
         self.focused = bar.focus().and_then(|id| self.panes.iter().position(|pane| pane.id == id)).unwrap_or(0);
         self.place();
-        self.tell_focus();
+        self.tell_focus(view);
         view.request_frame();
     }
 
@@ -1727,8 +1980,9 @@ impl Viewer {
     /// Pane; the Core tells those that asked. What the user looks at so,
     /// they have seen: it waits in no Attention strip. Whether the Sidebar
     /// changed.
-    fn tell_focus(&mut self) -> bool {
-        let now = self.panes.get(self.focused).map(|pane| pane.id).filter(|_| self.key);
+    fn tell_focus(&mut self, view: View) -> bool {
+        let front = self.in_front(view);
+        let now = self.panes.get(self.focused).map(|pane| pane.id).filter(|_| front);
         let mut changed = false;
         if let Some(bar) = &mut self.bar {
             changed = bar.look(now);
@@ -2344,6 +2598,10 @@ impl Viewer {
                 view.focus(*how == "in");
                 reply(Ok(()));
             }
+            ["visible", how @ ("on" | "off")] => {
+                view.visible(*how == "on");
+                reply(Ok(()));
+            }
             ["fullscreen", "enter"] => {
                 view.enter_full_screen();
                 reply(Ok(()));
@@ -2461,6 +2719,45 @@ impl Viewer {
                     .collect();
                 reply_text(&lines.join("\n"));
             }
+            ["notifications"] => {
+                let lines: Vec<String> = match &self.notifications {
+                    Notifications::Control { posted, .. } => posted
+                        .iter()
+                        .map(|n| format!("{}\t{}\t{}\t{}\t{}", n.identifier, n.terminal_id, n.sound, n.title, if n.body.is_empty() { "-" } else { &n.body }))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                reply_text(&lines.join("\n"));
+            }
+            ["notifications-removed"] => {
+                let lines: &[String] = match &self.notifications {
+                    Notifications::Control { removed, .. } => removed,
+                    _ => &[],
+                };
+                reply_text(&lines.join("\n"));
+            }
+            ["notify-click", id] => match id.parse::<u32>() {
+                Ok(id) => {
+                    self.notification_clicked(view, Some(id));
+                    reply(Ok(()));
+                }
+                Err(_) => reply(Err(format!("not a terminal id: {id}"))),
+            },
+            ["forwarded"] => reply_text(&self.forwarded.to_string()),
+            ["notify-auth"] => reply_text(match self.notifications.auth() {
+                None => "unavailable",
+                Some(Auth::NotAsked) => "not-asked",
+                Some(Auth::Asking) => "asking",
+                Some(Auth::Granted) => "granted",
+                Some(Auth::Denied) => "denied",
+            }),
+            ["notify-auth", state @ ("granted" | "denied")] => match &mut self.notifications {
+                Notifications::Control { auth, .. } => {
+                    *auth = if *state == "granted" { Auth::Granted } else { Auth::Denied };
+                    reply(Ok(()));
+                }
+                _ => reply(Err("notifications are unavailable".into())),
+            },
             ["badge"] => reply_text(&if self.badge > 0 { self.badge.to_string() } else { String::new() }),
             ["pointer"] => reply_text(match self.pointer {
                 Pointer::Arrow => "arrow",
