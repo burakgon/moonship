@@ -185,10 +185,18 @@ const GLIDE: f64 = 0.06;
 
 /// The design's sizes, in points.
 mod size {
-    /// The Sidebar's width; above its rows, the room the window's buttons
-    /// take; the margin its rows keep from its sides.
+    /// The Sidebar's width, as it starts; above its rows, the room the
+    /// window's buttons take; the margin its rows keep from its sides.
     pub const WIDTH: f64 = 260.0;
     pub const HEAD: f64 = 44.0;
+    /// The least and the most the Sidebar's edge makes it: the least keeps
+    /// the head's things apart, the most is as far past the start as
+    /// Herdr's most is past its own.
+    pub const LEAST_WIDTH: f64 = 220.0;
+    pub const MOST_WIDTH: f64 = 360.0;
+    /// Where the window's own buttons end, at the left of the head, and the
+    /// room they keep from the window's left after them.
+    pub const LIGHTS: f64 = 78.0;
     pub const PAD: f64 = 10.0;
     /// A button at the head, a square centered on the line the window's
     /// buttons are.
@@ -275,9 +283,6 @@ mod size {
     /// The least a divider dragged leaves a Pane, across or down.
     pub const LEAST: f64 = 80.0;
 }
-
-/// Where the Main area starts, in points from the window's left.
-const SIDE: f64 = size::WIDTH;
 
 /// What the Core has told of the Sidebar: shared by the thread that hears
 /// it and the window that draws it.
@@ -378,6 +383,8 @@ pub struct Bar {
     /// hide, so the head buttons center on the card header's line, dragging
     /// is off, and a hidden Sidebar needs no top strip.
     full_screen: bool,
+    /// How wide the user made the Sidebar, in points.
+    width: f64,
     sidebar: Sidebar,
     facts: HashMap<u32, Facts>,
     /// The focus the Core last told: a change to it is followed, so that
@@ -447,6 +454,7 @@ impl Bar {
             told,
             hidden: false,
             full_screen: false,
+            width: size::WIDTH,
             sidebar: Sidebar::default(),
             facts: HashMap::new(),
             told_focus: None,
@@ -491,13 +499,15 @@ impl Bar {
         true
     }
 
-    /// The update's pill, left of +, if it shows.
+    /// The update's pill, left of +, if it shows: never over the window's
+    /// own buttons, its words cut short in a Sidebar too narrow for them.
     fn update_pill(&self) -> Option<Rect> {
         let px = |points: f64| (points * self.scale).round() as i32;
         let (_, _, _, width) = self.update.as_ref().filter(|_| !self.hidden)?;
-        let plus = self.button(Button::New);
-        let (height, width) = (px(size::UPDATE), width + 2 * px(size::PILL_X + 3.0));
-        Some(Rect { x: plus.x - px(6.0) - width, y: px(self.button_line()) - height / 2, width, height })
+        let end = self.button(Button::New).x - px(6.0);
+        let start = px(if self.full_screen { size::PAD } else { size::LIGHTS });
+        let (height, width) = (px(size::UPDATE), (width + 2 * px(size::PILL_X + 3.0)).min(end - start).max(0));
+        Some(Rect { x: end - width, y: px(self.button_line()) - height / 2, width, height })
     }
 
     /// Measures each Terminal's name and what its row calls its folder, as
@@ -624,9 +634,58 @@ impl Bar {
     /// window's own buttons.
     fn button(&self, button: Button) -> Rect {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (side, index) = (px(size::BUTTON), BUTTONS.iter().position(|&b| b == button).unwrap_or(0) as i32);
-        let end = px(size::WIDTH - size::PAD) - index * side;
-        Rect { x: end - side, y: px(self.button_line()) - side / 2, width: side, height: side }
+        let (square, index) = (px(size::BUTTON), BUTTONS.iter().position(|&b| b == button).unwrap_or(0) as i32);
+        let end = self.side() - px(size::PAD) - index * square;
+        Rect { x: end - square, y: px(self.button_line()) - square / 2, width: square, height: square }
+    }
+
+    /// Where the Sidebar ends and the Main area starts, in pixels from the
+    /// window's left: as wide as the user made the Sidebar, whatever the
+    /// window's width, as a Mac's sidebars stay while their windows narrow.
+    fn side(&self) -> i32 {
+        (self.width * self.scale).round() as i32
+    }
+
+    /// The most the Sidebar can be made, in points, in the window as it
+    /// is: never so wide it leaves the Main area less than a Pane's least.
+    fn most_width(&self) -> f64 {
+        match self.size.0 {
+            0 => size::MOST_WIDTH,
+            window => (window as f64 / self.scale - size::MARGIN - size::LEAST).clamp(size::LEAST_WIDTH, size::MOST_WIDTH),
+        }
+    }
+
+    /// How wide the Sidebar is drawn, in points.
+    pub fn width(&self) -> f64 {
+        f64::from(self.side()) / self.scale
+    }
+
+    /// Makes the Sidebar `width` points wide, or as near as the least, the
+    /// most and the window let it be: whether its edge moved.
+    pub fn set_width(&mut self, width: f64) -> bool {
+        let side = self.side();
+        self.width = width.round().clamp(size::LEAST_WIDTH, self.most_width());
+        self.side() != side
+    }
+
+    /// Makes the Sidebar as wide as it starts: whether its edge moved.
+    pub fn reset_width(&mut self) -> bool {
+        let side = self.side();
+        self.width = size::WIDTH;
+        self.side() != side
+    }
+
+    /// The Sidebar's edge, which a drag makes it as wide as: the margin
+    /// between its rows and the Main area, the window's height down.
+    fn edge(&self) -> Option<Rect> {
+        let side = self.side();
+        let margin = (size::PAD * self.scale).round() as i32;
+        (!self.hidden).then(|| Rect { x: side - margin, y: 0, width: margin, height: self.size.1 as i32 })
+    }
+
+    /// Whether a pixel of the window is on the Sidebar's edge.
+    pub fn edge_at(&self, x: f64, y: f64) -> bool {
+        self.edge().is_some_and(|edge| edge.contains(x, y))
     }
 
     /// Sets whether the window is in native full screen: whether that
@@ -932,7 +991,7 @@ impl Bar {
         let (x, y) = if self.hidden {
             (px(size::MARGIN), px(if self.full_screen { size::MARGIN } else { size::STRIP }))
         } else {
-            (px(SIDE), px(size::MARGIN))
+            (self.side(), px(size::MARGIN))
         };
         Rect { x, y, width: (self.size.0 as i32 - x - px(size::MARGIN)).max(1), height: (self.size.1 as i32 - y - px(size::MARGIN)).max(1) }
     }
@@ -1175,7 +1234,7 @@ impl Bar {
         let px = |points: f64| (points * scale).round() as i32;
         let (mut lines, mut slots, mut rule, mut room) = (Vec::new(), Vec::new(), None, None);
         let left = px(size::PAD);
-        let width = px(size::WIDTH - 2.0 * size::PAD);
+        let width = self.side() - 2 * left;
         let mut y = px(size::HEAD);
         // The Attention strip, above the rows: the Agents that need the
         // user, in the Sidebar's order.
@@ -1470,7 +1529,7 @@ impl Bar {
 
     /// Whether a pixel of the window is the Sidebar's.
     pub fn owns(&self, x: f64) -> bool {
-        !self.hidden && x < SIDE * self.scale
+        !self.hidden && x < f64::from(self.side())
     }
 
     /// What a Terminal is called: the name the user gave it, else the title
@@ -1536,7 +1595,10 @@ impl Bar {
             let over = *active && self.pointer.is_some_and(|(x, y)| pill.contains(x, y));
             marks.push(rect(pill, size::UPDATE / 2.0, [r, g, b, if over { 0x55 } else { 0x2e }]));
             let color = if *active { [r, g, b] } else { chrome.secondary };
-            marks.push(Mark::Label { text: Cow::Borrowed(text), style: Style::Note, x: pill.x, y: pill.y + px(size::UPDATE / 2.0 + 4.0), width: pill.width.max(0) as u16, align: Align::Center, color });
+            // Its words in the room inside its padding, and the pixel each
+            // side antialiasing draws beyond.
+            let pad = px(size::PILL_X + 3.0) - 1;
+            marks.push(Mark::Label { text: Cow::Borrowed(text), style: Style::Note, x: pill.x + pad, y: pill.y + px(size::UPDATE / 2.0 + 4.0), width: (pill.width - 2 * pad).max(0) as u16, align: Align::Center, color });
         }
         if let Some(rule) = self.rule {
             marks.push(rect(rule, 0.0, chrome.rule));
@@ -1622,6 +1684,11 @@ impl Bar {
         // `update <stage> ...`: the update's pill, by where the update stands.
         if let (Some(pill), Some((word, ..))) = (self.update_pill(), &self.update) {
             text += &format!("update {word} {pill}\n");
+        }
+        // `edge sidebar ...`: the Sidebar's edge, dragged to make it wider
+        // or narrower.
+        if let Some(edge) = self.edge() {
+            text += &format!("edge sidebar {edge}\n");
         }
         text.extend(self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)));
         // `folder <id> ... <name>`: what a row calls its Terminal's folder,
@@ -2019,6 +2086,94 @@ mod tests {
         assert_eq!(bar.folder_in(2, 80), Some(("moonship", 80)));
         assert_eq!(bar.folder_in(2, 56), Some(("moonship", 56)));
         assert_eq!(bar.folder_in(2, 55), None);
+    }
+
+    #[test]
+    fn the_sidebar_is_as_wide_as_it_is_made_from_its_least_to_its_most_leaving_the_main_area_a_panes_least() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows.push(Node::Terminal(1));
+        bar.lay_out((2400, 1400), 2.0);
+        // As it starts: the edge is the margin between the rows and the
+        // Main area, the window's height down.
+        assert_eq!((bar.width(), bar.edge(), bar.main_area().x), (260.0, Some(Rect { x: 500, y: 0, width: 20, height: 1400 }), 520));
+        // Made wider, on whole points: the rows, the head's button, the
+        // Main area and what the Sidebar owns go with its edge.
+        assert!(bar.set_width(300.4));
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!((bar.width(), bar.main_area().x), (300.0, 600));
+        assert_eq!((bar.lines[0].rect.x, bar.lines[0].rect.width), (20, 560));
+        let plus = bar.button(Button::New);
+        assert_eq!(plus.x + plus.width, 580);
+        assert!(bar.owns(599.0) && !bar.owns(600.0));
+        assert!(bar.edge_at(580.0, 0.0) && bar.edge_at(599.0, 1399.0));
+        assert!(!bar.edge_at(579.0, 700.0) && !bar.edge_at(600.0, 700.0) && !bar.edge_at(590.0, 1400.0));
+        assert!(!bar.set_width(300.0), "where it is already");
+        // From its least to its most.
+        assert!(bar.set_width(1000.0));
+        assert_eq!(bar.width(), 360.0);
+        assert!(bar.set_width(10.0));
+        assert_eq!(bar.width(), 220.0);
+        // As wide in a window narrowed, and made no wider there than leaves
+        // the Main area a Pane's least.
+        assert!(bar.set_width(300.0));
+        bar.lay_out((800, 1400), 2.0);
+        assert_eq!(bar.width(), 300.0);
+        assert!(bar.set_width(350.0));
+        assert_eq!((bar.width(), bar.main_area().width), (312.0, 160));
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!(bar.width(), 312.0);
+        // Before the window is known, a width kept from before is taken
+        // whole, from the least to the most.
+        let mut kept = Bar::new(Shared::default());
+        kept.set_width(350.0);
+        assert_eq!(kept.width(), 350.0);
+        kept.set_width(400.0);
+        assert_eq!(kept.width(), 360.0);
+        // Put back as it starts; put away, it has no edge.
+        assert!(bar.reset_width());
+        assert_eq!(bar.width(), 260.0);
+        bar.hide(true);
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!(bar.edge(), None);
+        assert!(!bar.edge_at(510.0, 700.0));
+        bar.hide(false);
+        bar.lay_out((2400, 1400), 2.0);
+        assert!(bar.edge_at(510.0, 700.0));
+    }
+
+    #[test]
+    fn the_update_pill_is_cut_short_rather_than_reach_the_windows_own_buttons() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows.push(Node::Terminal(1));
+        bar.show_update(Some(("available", "Update to 0.10.12".into(), true)));
+        bar.lay_out((1200, 700), 1.0);
+        let mut glyphs = glyphs(1.0);
+        bar.measure(&mut glyphs);
+        let whole = (glyphs.width("Update to 0.10.12", Style::Note)).ceil() as i32 + 20;
+        let theme = Theme::named("dark").unwrap();
+        let label = |bar: &Bar| {
+            bar.marks(&theme).into_iter().find_map(|mark| match mark {
+                Mark::Label { text, x, width, .. } if text == "Update to 0.10.12" => Some((x, i32::from(width))),
+                _ => None,
+            })
+        };
+        // In a Sidebar as it starts, the pill is as wide as its words.
+        let pill = bar.update_pill().unwrap();
+        assert_eq!((pill.width, pill.x + pill.width), (whole, 218));
+        assert_eq!(label(&bar), Some((pill.x + 9, whole - 18)));
+        // At its least, it starts where the window's buttons end, and its
+        // words are cut to the room inside it.
+        bar.set_width(220.0);
+        bar.lay_out((1200, 700), 1.0);
+        let pill = bar.update_pill().unwrap();
+        assert_eq!((pill.x, pill.x + pill.width), (78, 178));
+        assert_eq!(label(&bar), Some((87, 100 - 18)));
+        assert_eq!(bar.button_at(80.0, 16.0), Some(Button::Update));
+        assert_eq!(bar.button_at(77.0, 16.0), None);
+        // In full screen, with no buttons of the window's, it is whole.
+        bar.set_full_screen(true);
+        bar.lay_out((1200, 700), 1.0);
+        assert_eq!(bar.update_pill().unwrap().width, whole);
     }
 
     #[test]

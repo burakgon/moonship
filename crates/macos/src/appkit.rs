@@ -249,6 +249,9 @@ methods! {
     fn string_for_key(key: Id) -> Id = Instance c"NSUserDefaults" c"stringForKey:";
     fn bool_for_key(key: Id) -> bool = Instance c"NSUserDefaults" c"boolForKey:";
     fn set_bool_for_key(value: bool, key: Id) = Instance c"NSUserDefaults" c"setBool:forKey:";
+    fn double_for_key(key: Id) -> f64 = Instance c"NSUserDefaults" c"doubleForKey:";
+    fn set_double_for_key(value: f64, key: Id) = Instance c"NSUserDefaults" c"setDouble:forKey:";
+    fn remove_object_for_key(key: Id) = Instance c"NSUserDefaults" c"removeObjectForKey:";
     fn main_bundle() -> Id = Class c"NSBundle" c"mainBundle";
     fn bundle_identifier() -> Id = Instance c"NSBundle" c"bundleIdentifier";
     fn bundle_path_of() -> Id = Instance c"NSBundle" c"bundlePath";
@@ -1892,6 +1895,30 @@ pub fn remember(key: &str, on: bool) {
     let (Some(defaults), Ok(key)) = (objc::class(c"NSUserDefaults"), cf::string(key)) else { return };
     // SAFETY: as above; the defaults copy the key.
     unsafe { set_bool_for_key(standard_user_defaults(defaults), on, key.as_id()) }
+}
+
+/// The number `key` of the user's defaults for the App keeps, if it keeps
+/// one other than 0.
+pub fn remembered_number(key: &str) -> Option<f64> {
+    let (Some(defaults), Ok(key)) = (objc::class(c"NSUserDefaults"), cf::string(key)) else { return None };
+    // SAFETY: the user's defaults, and a key this side owns; a key not
+    // kept, or kept as no number, reads as 0.
+    let number = unsafe { double_for_key(standard_user_defaults(defaults), key.as_id()) };
+    (number != 0.0 && number.is_finite()).then_some(number)
+}
+
+/// Sets the number `key` of the user's defaults for the App, or takes it
+/// away: never for a test, which must leave them alone.
+pub fn remember_number(key: &str, number: Option<f64>) {
+    let (Some(defaults), Ok(key)) = (objc::class(c"NSUserDefaults"), cf::string(key)) else { return };
+    // SAFETY: as above; the defaults copy the key.
+    unsafe {
+        let defaults = standard_user_defaults(defaults);
+        match number {
+            Some(number) => set_double_for_key(defaults, number, key.as_id()),
+            None => remove_object_for_key(defaults, key.as_id()),
+        }
+    }
 }
 
 /// Shows a menu of `items` where the mouse is, for the event being

@@ -54,6 +54,10 @@ type Controls = Arc<Mutex<VecDeque<String>>>;
 /// menu's item's titles for what it does next.
 const SIDEBAR_HIDDEN: &str = "SidebarHidden";
 
+/// The user's default that keeps how wide the Sidebar's edge made it, in
+/// points, as Rex keeps its.
+const SIDEBAR_WIDTH: &str = "SidebarWidth";
+
 /// The user's defaults' flag for Secure Keyboard Entry, which is kept on
 /// once asked for, as Terminal.app, iTerm2 and Ghostty keep it.
 const SECURE_KEYBOARD: &str = "SecureKeyboardEntry";
@@ -234,6 +238,9 @@ pub fn run_app(control: bool) -> Result<(), String> {
     // must leave the user's defaults alone.
     if !control {
         bar.hide(appkit::remembered(SIDEBAR_HIDDEN));
+        if let Some(width) = appkit::remembered_number(SIDEBAR_WIDTH) {
+            bar.set_width(width);
+        }
     }
     let (window, app, waker, controls) = open(control, APP_SIZE, true, writer, Some(bar), |_, _, _| Vec::new())?;
     // The Dock's menu, and folders given to the App from outside it; the
@@ -339,6 +346,7 @@ fn open(
         pointed: None,
         links_opened: Vec::new(),
         moves: Vec::new(),
+        told_defaults: Vec::new(),
         alerts: Alerts::default(),
         sounded: Vec::new(),
         player: Player::default(),
@@ -596,6 +604,9 @@ enum Pressed {
     Find,
     /// A divider between Panes, dragged to divide its row or column anew.
     Divider(Divider),
+    /// The Sidebar's edge, dragged to make it wider or narrower: where it
+    /// was pressed, and how wide the Sidebar was then, in points.
+    Edge { at: f64, width: f64 },
     /// An entry in the Attention strip, which looks at its Agent when let
     /// go of.
     Entry(u32),
@@ -693,6 +704,9 @@ struct Viewer {
     /// In control mode, how many clicks each press that would have moved
     /// the window was, for the control channel's `moves`.
     moves: Vec<usize>,
+    /// In control mode, what the user's defaults would have been told, a
+    /// line each, for the control channel's `defaults`.
+    told_defaults: Vec<String>,
     alerts: Alerts,
     /// The Alerts sounded, and when, in control mode, which sounds none.
     sounded: Vec<(Alert, SystemTime)>,
@@ -1232,6 +1246,34 @@ impl Viewer {
                             let _ = self.requests.send((divider.to((mouse.x, mouse.y)), None));
                         }
                     }
+                    // The Sidebar's edge goes where it is dragged, and stays
+                    // there for the next launch; a double click puts it back
+                    // where it starts, as Herdr's does.
+                    Some(Pressed::Edge { at, width }) => {
+                        let scale = self.glyphs.scale;
+                        let Some(bar) = &mut self.bar else { return };
+                        let moved = match mouse.kind {
+                            MouseKind::Down if mouse.clicks > 1 => {
+                                self.pressed = None;
+                                let moved = bar.reset_width();
+                                self.remember_width(None);
+                                moved
+                            }
+                            MouseKind::Dragged => bar.set_width(width + (mouse.x - at) / scale),
+                            MouseKind::Up => {
+                                let now = bar.width();
+                                if now != width {
+                                    self.remember_width(Some(now));
+                                }
+                                false
+                            }
+                            _ => false,
+                        };
+                        if moved {
+                            self.place();
+                            view.request_frame();
+                        }
+                    }
                     Some(Pressed::Find) => {}
                     Some(Pressed::Pane(i)) => {
                         // A press on a Pane closes the find bar of the one keys
@@ -1739,6 +1781,8 @@ impl Viewer {
             None => Some(Pressed::Pane(self.focused)),
             Some(bar) if let Some(id) = bar.entry_at(x, y) => Some(Pressed::Entry(id)),
             Some(bar) if let Some(button) = bar.button_at(x, y) => Some(Pressed::Button(button)),
+            // Before the head, which moves the window, and the rows' margin.
+            Some(bar) if bar.edge_at(x, y) => Some(Pressed::Edge { at: x, width: bar.width() }),
             Some(bar) if bar.moves_window(x, y) => Some(Pressed::Chrome),
             Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false, by_row: true }),
             Some(bar) if let Some(divider) = bar.divider_at(x, y) => Some(Pressed::Divider(divider)),
@@ -1836,6 +1880,7 @@ impl Viewer {
             Some(Pressed::Pane(_)) if self.link.is_some() => Pointer::Link,
             Some(Pressed::Divider(divider)) if divider.across() => Pointer::ResizeAcross,
             Some(Pressed::Divider(_)) => Pointer::ResizeDown,
+            Some(Pressed::Edge { .. }) => Pointer::ResizeAcross,
             Some(Pressed::Pane(i)) if self.panes.get(i).is_some_and(|pane| lock(&pane.live).screen.modes().mouse == vt::MouseTracking::None) => Pointer::Text,
             _ => Pointer::Arrow,
         };
@@ -1886,10 +1931,6 @@ impl Viewer {
         true
     }
 
-    /// Opens a shell as a login shell, at the end of the Sidebar, and shows
-    /// it once it is open: in the folder the Terminal with keys works in, as
-    /// Terminal.app, Ghostty and Rex open a tab, or else in the user's home
-    /// folder, also when that folder is gone.
     /// Puts the Sidebar away, or shows it again, as the next launch will;
     /// the View menu's item says what it does next.
     fn toggle_sidebar(&mut self, view: View) {
@@ -1904,6 +1945,17 @@ impl Viewer {
         }
         self.place();
         view.request_frame();
+    }
+
+    /// Keeps how wide the Sidebar is for the next launch, or forgets it, for
+    /// the width it starts at; in control mode, which must leave the user's
+    /// defaults alone, it keeps what it would tell them instead.
+    fn remember_width(&mut self, width: Option<f64>) {
+        if self.control {
+            self.told_defaults.push(format!("{SIDEBAR_WIDTH} {}", width.map_or("-".into(), |width| width.to_string())));
+        } else {
+            appkit::remember_number(SIDEBAR_WIDTH, width);
+        }
     }
 
     /// Turns Secure Keyboard Entry on or off, as the App's menu asks, and
@@ -1947,6 +1999,10 @@ impl Viewer {
         let _ = self.requests.send((Request::Open { argv, cwd: folder.to_string_lossy().into_owned(), env }, Some(Asker::Show)));
     }
 
+    /// Opens a shell as a login shell, at the end of the Sidebar, and shows
+    /// it once it is open: in the folder the Terminal with keys works in, as
+    /// Terminal.app, Ghostty and Rex open a tab, or else in the user's home
+    /// folder, also when that folder is gone.
     fn new_terminal(&self) {
         let (argv, home, env) = cli::new_shell();
         let here = self.panes.get(self.focused).and_then(|pane| self.bar.as_ref()?.works_in(pane.id));
@@ -2730,6 +2786,7 @@ impl Viewer {
             },
             ["links"] => reply_text(&self.links_opened.join("\n")),
             ["moves"] => reply_text(&self.moves.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
+            ["defaults"] => reply_text(&self.told_defaults.join("\n")),
             ["bundle"] => reply_text(&appkit::bundle().unwrap_or_default()),
             ["surfaces"] => reply_text(&view.surfaces().to_string()),
             ["restorable"] => reply_text(&view.restorable().to_string()),
@@ -2794,7 +2851,8 @@ impl Viewer {
             },
             // When the first frame was committed, in nanoseconds since 1970;
             // then the time each frame took and each echo, in microseconds;
-            // then the times the Panes' threads took in what the Core sent.
+            // then the times the Panes' threads took in what the Core sent;
+            // then the bytes of glyphs sent to the GPU.
             ["stats"] => {
                 let micros = |times: &[Duration]| times.iter().map(|t| t.as_micros().to_string()).collect::<Vec<_>>().join(",");
                 let first = self.stats.first.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());

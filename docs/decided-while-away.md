@@ -1391,6 +1391,28 @@ say the word and it changes.
   the App and the Core and under a Core of before, against 11
   deliberately broken builds; a twelfth, which asks the Core to put a
   divider where it is already, changes nothing anyone could see.
+- **The Sidebar's edge, dragged, makes it wider or narrower**, as Rex's
+  does (its app has a handle for it, and keeps the width a user gives
+  it) and Herdr's: the margin between the rows and the Main area, the
+  window's height down, the head's too, where a press otherwise moves
+  the window; over it, the pointer shows it moves sideways. From 220
+  points, where the head still holds the window's buttons, the update's
+  pill and +, to 360, as far past its 260 as Herdr's most, 36 columns,
+  is past its 26. A drag makes it no wider than leaves the Main area a
+  Pane's least, and a window narrowed after keeps it as wide, as a Mac's
+  sidebars stay. Let go of, the width is kept in the user's defaults
+  for the next launch, as Rex keeps its; a double click on the edge puts
+  back 260 and forgets it, as Herdr's does (nothing tells what Rex's
+  does). Put away and shown again, the Sidebar is as wide as it was made.
+- **The update's pill never reaches the window's own buttons**: in a
+  Sidebar too narrow for its words, they are cut short; in full screen,
+  where the window shows none, it is whole.
+- **A label that fits its room is drawn once, whatever the room**: with
+  the rows drawn anew at each width the edge passes, every row's labels
+  went to the GPU again at each width, and filled the glyphs' atlases
+  until they were emptied, every glyph with them. Now only the labels a room cuts are drawn anew.
+  Proven, with the edge and the pill, by tests of the App, the Bar and
+  the glyphs, against 25 deliberately broken builds.
 - **`moonship tab` without a position puts the Tab right after the Split
   it leaves**, where the eye already is.
 - **A pinned Pane keeps its whole Split at the top.** Unpinned, a row goes
@@ -2303,6 +2325,9 @@ these are checked only in pictures of them):
   may want it turned on in System Settings › Keyboard › Keyboard
   Shortcuts › Services), and New Terminal in the Dock icon's menu: each
   should open a Terminal there and bring the window forward.
+- The Sidebar's edge: drag it wider, quit the App and open it again: it
+  should open as wide, and a double click on the edge put it back. Tests
+  never touch your defaults, so only you can see it kept.
 - What 0.1.4 adds, on your screen: ⌘E with text selected (the find bar
   opens on it), and ⌘G on from there; the scroll bar as the wheel moves
   the history, in each theme, and dragging its thumb; the Option key row

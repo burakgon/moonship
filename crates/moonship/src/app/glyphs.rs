@@ -169,6 +169,8 @@ pub struct Glyphs {
     /// The App's fonts, made when first used, and its labels.
     ui: [Option<Font>; Style::ALL.len()],
     labels: HashMap<LabelKey, Option<Glyph>>,
+    /// For each style, how wide text in it is whole, in points.
+    wholes: [HashMap<Box<str>, f64>; Style::ALL.len()],
     icons: HashMap<Icon, Option<Glyph>>,
     /// Counts the times the atlases were emptied, each time taking every
     /// glyph handed out before with them.
@@ -210,6 +212,7 @@ impl Glyphs {
             clusters: Default::default(),
             ui: Default::default(),
             labels: HashMap::new(),
+            wholes: Default::default(),
             icons: HashMap::new(),
             emptied: 0,
             emptied_this_frame: false,
@@ -266,7 +269,12 @@ impl Glyphs {
     /// `room` pixels, drawn in `color`; to be placed with its baseline's
     /// start at the point it is drawn at. None for text without ink.
     pub fn label(&mut self, text: &str, style: Style, room: usize, color: [u8; 3]) -> Option<Glyph> {
-        let key: LabelKey = (text.into(), style, room.min(usize::from(u16::MAX)) as u16, color);
+        // Text that fits its room whole is one label in any room it fits
+        // in, kept once: a room that changes, as the Sidebar's rows' do
+        // while its edge is dragged, draws anew only the labels it cuts.
+        let whole = self.whole(text, style)? <= room as f64 / self.scale;
+        let room = if whole { usize::from(u16::MAX) } else { room.min(usize::from(u16::MAX)) };
+        let key: LabelKey = (text.into(), style, room as u16, color);
         if let Some(&glyph) = self.labels.get(&key) {
             return glyph;
         }
@@ -311,7 +319,19 @@ impl Glyphs {
 
     /// How wide text in one of the App's styles is, in points, uncut.
     pub fn width(&mut self, text: &str, style: Style) -> f64 {
-        self.ui_font(style).and_then(|font| font.line(text)).map_or(0.0, |line| line.bounds().0)
+        self.whole(text, style).unwrap_or(0.0)
+    }
+
+    /// How wide text in one of the App's styles is whole, in points:
+    /// measured once, until the atlases are emptied.
+    fn whole(&mut self, text: &str, style: Style) -> Option<f64> {
+        let index = Style::ALL.iter().position(|&s| s == style)?;
+        if let Some(&width) = self.wholes[index].get(text) {
+            return Some(width);
+        }
+        let width = self.ui_font(style)?.line(text)?.bounds().0;
+        self.wholes[index].insert(text.into(), width);
+        Some(width)
     }
 
     /// The font of one of the App's styles, made when first asked for.
@@ -372,6 +392,7 @@ impl Glyphs {
         self.cache.clear();
         self.clusters.iter_mut().for_each(HashMap::clear);
         self.labels.clear();
+        self.wholes.iter_mut().for_each(HashMap::clear);
         self.icons.clear();
     }
 
@@ -421,6 +442,21 @@ mod tests {
     fn test_glyphs() -> Glyphs {
         let font = Font::monospaced(13.0).expect("monospaced font");
         Glyphs::new(font, 2.0)
+    }
+
+    #[test]
+    fn a_label_that_fits_its_room_is_drawn_once_whatever_the_room_and_one_cut_anew_for_each() {
+        let mut glyphs = test_glyphs();
+        let color = [255, 255, 255];
+        let whole = glyphs.label("Moonship", Style::Title, 400, color).unwrap();
+        let wide = (glyphs.width("Moonship", Style::Title) * 2.0).ceil() as usize;
+        // The same place in the atlas: not drawn again.
+        for room in [wide, wide + 1, 401, 2000, usize::from(u16::MAX) + 9] {
+            assert_eq!(glyphs.label("Moonship", Style::Title, room, color), Some(whole), "in {room} pixels");
+        }
+        let (cut, shorter) = (glyphs.label("Moonship", Style::Title, wide - 1, color).unwrap(), glyphs.label("Moonship", Style::Title, wide / 2, color).unwrap());
+        assert!(cut != whole && cut.width <= whole.width && shorter.width < cut.width, "{whole:?} {cut:?} {shorter:?}");
+        assert_eq!(glyphs.label("Moonship", Style::Title, wide / 2, color), Some(shorter));
     }
 
     #[test]

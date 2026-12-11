@@ -4173,6 +4173,9 @@ fn a_name_the_user_gives_a_terminal_shows_in_place_of_its_title_through_crashes_
     let c = ms.open(&["sleep", "60"]);
     ms.ok(&["rename", &c, "gone"]);
     ms.ok(&["close", &c]);
+    // The Core keeps what a reboot brings back after the turn it closed
+    // the Terminal in: by the time the next turn answers, it has.
+    ms.ok(&["layout"]);
     let kept = std::fs::read(ms.dir.join("state/restore")).unwrap();
     assert!(kept.windows(b"api server".len()).any(|w| w == b"api server"));
     assert!(!kept.windows(b"gone".len()).any(|w| w == b"gone"), "a closed Terminal's name is kept");
@@ -4929,6 +4932,127 @@ fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
     app.drag((x_cd + w_cd / 2, y_cd + h_cd / 2), (x_cd + w_cd / 2, height + 50));
     app.describe_until(|described| described.find("header", &d).is_some_and(|h| h[1] == bottom - 80 * scale));
     app.settles();
+}
+
+#[test]
+fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_a_double_click_puts_it_back() {
+    let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
+    let mut app = AppWindow::open_app(&ms);
+    let (width, height, _) = app.frame(&ms);
+    let scale = width / 1100;
+    let edge = |d: &Described| d.find("edge", "sidebar");
+    let fitted_until = |wanted: &dyn Fn(usize) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match last_size(&ms, &shell) {
+                Some((_, cols)) if wanted(cols) => return cols,
+                size => assert!(Instant::now() < deadline, "the Terminal was never fitted so: {size:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // As it starts: its edge is the margin between its rows and the Main
+    // area, the window's height down; over it, the pointer shows it moves
+    // sideways.
+    let described = app.describe_until(|d| d.find("pane", &shell).is_some());
+    assert_eq!(edge(&described), Some([250 * scale, 0, 10 * scale, height]));
+    assert_eq!(described.find("header", &shell).unwrap()[0], 260 * scale);
+    let cols = fitted_until(&|_| true);
+    let middle = (255 * scale, height / 2);
+    assert_eq!(app.ask(&format!("mouse move 0 {} {}", middle.0, middle.1)), "ok");
+    assert_eq!(app.ask("pointer"), "ok resize-across");
+
+    // Dragged 40 points right, the edge follows the pointer, and the Main
+    // area and its Terminal, fitted anew, come after it; let go of, the
+    // width is kept for the next launch.
+    app.drag_holding(middle, (middle.0 + 40 * scale, middle.1));
+    let described = app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] == 290 * scale));
+    assert_eq!(described.find("header", &shell).unwrap()[0], 300 * scale);
+    assert_eq!(described.find("row", &shell).map(|row| row[0] + row[2]), Some(290 * scale));
+    assert_eq!(app.ask("pointer"), "ok resize-across");
+    app.let_go((middle.0 + 40 * scale, middle.1));
+    let narrower = fitted_until(&|now| now < cols);
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300");
+
+    // As far as it goes each way: 360 points, then 220.
+    let middle = (295 * scale, height / 2);
+    app.drag(middle, (width - 10, middle.1));
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 360 * scale));
+    let middle = (355 * scale, height / 2);
+    app.drag(middle, (5, middle.1));
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 220 * scale));
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220");
+
+    // In the head, where a press moves the window, a press on the edge
+    // moves the edge alone; a press that moves it nowhere keeps nothing.
+    let middle = (215 * scale, 10 * scale);
+    app.drag(middle, (middle.0 + 120 * scale, middle.1));
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 340 * scale));
+    assert_eq!(app.ask("moves"), "ok");
+    app.drag((335 * scale, middle.1), (335 * scale, height - 10));
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220\\nSidebarWidth 340");
+
+    // Put away and shown again, it is as wide as it was made.
+    key(&mut app, "down", 0x2C, COMMAND, ["/", "/", "?"]);
+    app.describe_until(|d| edge(d).is_none() && d.find("row", &shell).is_none());
+    key(&mut app, "down", 0x2C, COMMAND, ["/", "/", "?"]);
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 340 * scale));
+
+    // As wide in a window narrowed, it is made no wider there than leaves
+    // the Main area a Pane's least.
+    assert_eq!(app.ask("resize 400 700"), "ok");
+    app.describe_until(|d| d.find("header", &shell).is_some_and(|header| header[0] + header[2] == 392 * scale));
+    assert_eq!(edge(&app.describe()).map(|edge| edge[0] + edge[2]), Some(340 * scale));
+    app.drag((335 * scale, height / 2), (395 * scale, height / 2));
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 312 * scale) && d.find("header", &shell).is_some_and(|header| header[2] == 80 * scale));
+    assert_eq!(app.ask("resize 1100 700"), "ok");
+    app.describe_until(|d| d.find("header", &shell).is_some_and(|header| header[0] + header[2] == 1092 * scale));
+    assert_eq!(edge(&app.describe()).map(|edge| edge[0] + edge[2]), Some(312 * scale));
+
+    // A double click puts it back as it starts, and keeps no width.
+    let middle = (307 * scale, height / 2);
+    for clicks in [1, 2] {
+        assert_eq!(app.ask(&format!("mouse down 0 {} {} {clicks}", middle.0, middle.1)), "ok");
+        assert_eq!(app.ask(&format!("mouse up 0 {} {} {clicks}", middle.0, middle.1)), "ok");
+    }
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 260 * scale));
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220\\nSidebarWidth 340\\nSidebarWidth 312\\nSidebarWidth -");
+    fitted_until(&|now| now == cols);
+    assert!(narrower < cols);
+}
+
+#[test]
+fn rows_the_sidebar_holds_whole_are_drawn_once_as_its_edge_is_dragged_across_them() {
+    let ms = Moonship::new();
+    let ids: Vec<String> = (0..24).map(|_| ms.open(&["sh", "-c", "exec cat"])).collect();
+    for (i, id) in ids.iter().enumerate() {
+        ms.ok(&["rename", id, &format!("t{i:02}")]);
+    }
+    let mut app = AppWindow::open_app(&ms);
+    let (width, height, _) = app.frame(&ms);
+    let scale = width / 1100;
+    app.describe_until(|d| ids.iter().all(|id| d.find("row", id).is_some()));
+    app.settles();
+    // The bytes of glyphs the App has sent the GPU.
+    let uploaded = |app: &mut AppWindow| app.ask("stats").split(' ').nth(5).unwrap().to_owned();
+    let before = uploaded(&mut app);
+    // From its least to its most, a point at a time, each width drawn.
+    let y = height / 2;
+    assert_eq!(app.ask(&format!("mouse down 0 {} {y}", 255 * scale)), "ok");
+    assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", 215 * scale)), "ok");
+    for points in 216..=355 {
+        let drawn = app.frames();
+        assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", points * scale)), "ok");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.frames() == drawn {
+            assert!(Instant::now() < deadline, "no frame drawn at {points} points");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert_eq!(app.ask(&format!("mouse up 0 {} {y}", 355 * scale)), "ok");
+    app.describe_until(|d| d.find("edge", "sidebar").is_some_and(|edge| edge[0] + edge[2] == 360 * scale));
+    assert_eq!(uploaded(&mut app), before, "labels were drawn anew for each width");
 }
 
 #[test]
