@@ -1,24 +1,87 @@
-# Moonship
+<p align="center">
+  <img src="docs/images/icon.png" width="128" height="128" alt="">
+</p>
 
-> Apollo landed on the Moon with 4 kilobytes of memory.
+<h1 align="center">Moonship</h1>
 
-Moonship is a home for coding agents and the terminals they run in. It is in development and not yet released: there is nothing to install yet. Every decision so far is written down in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr), and what is built and measured in [docs/roadmap.md](docs/roadmap.md).
+<p align="center">
+  <b>A native home for your coding agents and the terminals they run in.</b><br>
+  Rust and the operating system. Nothing else.
+</p>
 
-## What it will be
+<p align="center">
+  <a href="https://github.com/burakgon/moonship/releases/latest/download/Moonship.dmg"><b>Download for macOS</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/burakgon/moonship/releases">Releases</a>
+  &nbsp;·&nbsp;
+  macOS 26 or later, Apple Silicon
+</p>
 
-- **One flat list.** Every terminal sits in a vertical list on the left. No sessions, no workspaces, no tabs inside tabs.
-- **Tabs and panes are the same thing.** Drag a tab into the main area and it becomes a pane beside the others; drag a pane back and it is a tab again.
-- **Agents tell you what they are doing.** Working, blocked, done or failed: shown on every row and gathered at the top until you look, with a short sound when an agent needs you, finishes or fails.
-- **Updates never touch your terminals.** A new version takes over every running terminal intact: screen, scrollback, and the output produced during the switch. Even if the core crashes, your programs keep running.
-- **Every byte has a reason.** Rust and the operating system, nothing else. Native macOS, no web view, no telemetry, no account, no kill switch.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+  <img src="docs/images/hero-light.png" alt="Moonship: Agents in the Sidebar, and an Agent at work beside a dev server and an Agent asking to run a command">
+</picture>
 
-## Promises we will measure
+### Every agent at a glance
 
-Before claiming anything we will publish a benchmark suite that anyone can run with one command: input latency, memory with 1 and 20 terminals, bundle size, throughput, idle CPU, frame pacing and update time, against Ghostty and other agent multiplexers. Moonship's own side of it runs today: `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
+Working, waiting for you, done or failed: it shows on every row and gathers at the top until you look, with a soft sound when an agent needs you. Claude Code reports its own status; any other agent that rings or notifies is understood too.
 
-## Status
+### Terminals that never die
 
-In development. The first target is macOS 26 or later on Apple Silicon; Linux comes next, then Windows.
+Quit the app, crash it, update it: every program keeps running, its screen and scrollback intact. After a reboot the layout comes back, and Claude Code's conversations resume where they were.
+
+### Tabs and panes are the same thing
+
+One flat list on the left. Drag a row beside another and they become a split; drag it out and it is a row again.
+
+### Fast because it is small
+
+A binary under 2 MB that links only the system, drawn with Metal. Output streams at 344 MB/s where Ghostty does 309 on the same Mac, and a key's echo is on screen 0.36 ms later.<sup>[1](#measured)</sup>
+
+### Updates you will not miss
+
+Moonship fetches new versions by itself and offers them at the top of the Sidebar. Click, or just quit: your terminals carry on in the new version. Only builds signed by BGN Research are ever installed.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.png">
+    <img src="docs/images/update-light.png" width="420" alt="The Sidebar's head offering Update to 0.2.0">
+  </picture>
+</p>
+
+### Yours to set
+
+Light, dark and true-black OLED themes that follow the system, your font, sounds and updates: one plain text file, applied as you save it.
+
+<table>
+  <tr>
+    <td><img src="docs/images/oled.png" alt="Moonship in its OLED theme"></td>
+    <td><img src="docs/images/settings.png" alt="Moonship's settings"></td>
+  </tr>
+</table>
+
+## From the command line
+
+Every terminal in Moonship has `moonship` on its path:
+
+```sh
+moonship open -- claude    # a new terminal, running claude
+moonship status            # every agent, and what it is doing
+moonship update            # the newest version, now
+```
+
+`moonship help` tells the rest.
+
+## Build it yourself
+
+```sh
+cargo build --release
+sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
+```
+
+How Moonship works, and why, is in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr); what is built and measured, in [docs/roadmap.md](docs/roadmap.md).
+
+<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27, in December 2026. `cargo test --release --test e2e benchmark -- --ignored --nocapture` measures them again.
 
 ## License
 
