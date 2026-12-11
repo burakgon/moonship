@@ -103,7 +103,9 @@ pub struct Header {
 }
 
 /// `Block_descriptor_1` + `Block_descriptor_3` for a global block with no
-/// copy/dispose helpers and `BLOCK_HAS_SIGNATURE`.
+/// copy/dispose helpers and `BLOCK_HAS_SIGNATURE`. `Block_descriptor_3`
+/// ends in a layout, null here as Clang leaves it without
+/// `BLOCK_HAS_EXTENDED_LAYOUT`, and read by libclosure's `_Block_layout`.
 #[repr(C)]
 #[derive(Debug)]
 #[doc(hidden)]
@@ -111,6 +113,7 @@ pub struct GlobalDescriptor {
     reserved: usize,
     size: usize,
     signature: *const c_char,
+    layout: *const c_char,
 }
 
 // SAFETY: holds only immutable integers and a pointer to static bytes.
@@ -125,6 +128,7 @@ struct CopyDescriptor {
     copy: unsafe extern "C" fn(*mut c_void, *const c_void),
     dispose: unsafe extern "C" fn(*mut c_void),
     signature: *const c_char,
+    layout: *const c_char,
 }
 
 // SAFETY: holds only immutable integers, function pointers and static bytes.
@@ -188,6 +192,7 @@ impl GlobalDescriptor {
             reserved: 0,
             size: std::mem::size_of::<GlobalBlock>(),
             signature: A::ENCODING.as_ptr(),
+            layout: std::ptr::null(),
         }
     }
 }
@@ -317,6 +322,7 @@ impl<T: Send + Sync + 'static, A: Signature<R>, R: Encode> CopyDescriptorFor<T, 
         copy: copy_helper::<T>,
         dispose: dispose_helper::<T>,
         signature: A::ENCODING.as_ptr(),
+        layout: std::ptr::null(),
     };
 }
 

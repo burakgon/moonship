@@ -11,6 +11,8 @@ use macos::cf;
 use macos::objc::{self, Args, Id, Owner, Signature};
 
 unsafe extern "C" {
+    fn _Block_layout(block: *const c_void) -> *const c_char;
+    fn _Block_extended_layout(block: *const c_void) -> *const c_char;
     fn dispatch_get_global_queue(identifier: isize, flags: usize) -> *const c_void;
     fn dispatch_async(queue: *const c_void, block: BlockPtr);
     fn dispatch_block_create(flags: usize, block: BlockPtr) -> BlockPtr;
@@ -239,4 +241,19 @@ fn block_signatures_are_accepted_by_foundation_and_match_runtime_methods() {
             assert_eq!(count, arg_count, "wrong arg count for {expected:?}");
         }
     });
+}
+
+#[test]
+fn descriptors_end_in_a_null_layout_as_clang_writes_them() {
+    macos::os().expect("frameworks load");
+    // libclosure reads the layout after the signature: none here, as in a
+    // block Clang compiles without BLOCK_HAS_EXTENDED_LAYOUT.
+    let heap = HeapBlock::once2(|_granted: bool, _err: Id| {});
+    for block in [GLOBAL_ENUM.as_ptr(), heap.as_ptr()] {
+        // SAFETY: live blocks with BLOCK_HAS_SIGNATURE.
+        unsafe {
+            assert!(_Block_layout(block.0).is_null());
+            assert!(_Block_extended_layout(block.0).is_null());
+        }
+    }
 }
