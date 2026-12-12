@@ -186,6 +186,58 @@ fn copy_search_starts_beyond_the_cursor_and_wraps_in_the_screen_being_read() {
 }
 
 #[test]
+fn copy_find_and_scrollback_agree_on_rows_printed_straight_into_history() {
+    // Three lines in history and a fourth that wraps onto the screen.
+    // The colored blank, the space before one wrap and the long cluster
+    // must survive both the first read and a checkpoint.
+    let mut s = Screen::new(10, 4);
+    s.set_history_lines(3);
+    s.feed(b"\x1b[4H");
+    s.feed(concat!(
+        "\x1b[4:3;38;2;12;24;36mhit 日本\x1b[m\r\n\x1b[41m  \u{3000}\x1b[0m\r\n",
+        "123456789 hit!\r\nabcdefghijhit\r\n",
+    ).as_bytes());
+    // First read the wrap while both rows are visible. Now let just
+    // its first row scroll off, after the read has populated its cells.
+    assert_eq!(s.copy_text((7, 8), (8, 2), Shape::Cells), "ijhit");
+    s.feed("e\u{301} 👩🏽‍💻\r\n最後 hit\r\n".as_bytes());
+    let check = |s: &Screen| {
+        assert_eq!((s.copy_rows(), s.history_total()), ((3, 12), 8));
+        assert_eq!(s.copy_motion((3, 1), ParagraphForward, 1, ""), (4, 1));
+        assert_eq!(s.copy_motion((7, 1), ParagraphBackward, 1, ""), (4, 1));
+        assert_eq!(s.copy_motion((5, 0), WordForward, 1, ""), (6, 0));
+        assert_eq!(s.copy_motion((7, 8), Char { forward: true, till: false }, 1, "t"), (8, 2));
+        assert_eq!(s.copy_text((8, 2), (5, 8), Shape::Cells), "9 hit!\nabcdefghijhit");
+        assert_eq!(s.copy_text((8, 1), (10, 3), Shape::Block), "it\n 👩🏽‍💻\n最後");
+        let found = |first, last| Some(Found { first, last });
+        let search = |from, back| s.start_copy_find("hit", from, back).step(s, Duration::MAX).unwrap().found;
+        assert_eq!(search((8, 1), true), found((6, 0), (6, 2)));
+        assert_eq!(search((10, 5), false), found((3, 0), (3, 2)));
+        assert_eq!(s.find("9 hit", (3, 0), false), found((5, 8), (6, 2)));
+        assert_eq!(s.find("jhit", (3, 0), false), found((7, 9), (8, 2)));
+        assert_eq!(s.find_count("hit", (6, 0), false), vt::FindCount { found: found((6, 0), (6, 2)), index: 3, total: 4 });
+        assert_eq!(s.history(), ["hit 日本", "", "123456789", "hit!", "abcdefghij"]);
+        assert_eq!(s.rows(), ["hit", "e\u{301} 👩🏽‍💻", "最後 hit", ""]);
+        let text = "hit 日本\n\n123456789 hit!\nabcdefghijhit\ne\u{301} 👩🏽‍💻\n最後 hit";
+        assert_eq!(s.all_text(), text);
+        assert_eq!(s.copy_text((3, 0), (10, 9), Shape::Rows), text);
+        let mut page = Screen::new(10, 4);
+        page.feed(&s.viewport(3));
+        assert_eq!(page.line(0)[0].style.underline, vt::Underline::Curly);
+        assert_ne!(page.line(1)[0].style.bg, vt::Color::DEFAULT);
+        assert_eq!(page.all_text(), "hit 日本\n\n123456789 hit!");
+        let mut page = Screen::new(10, 4);
+        page.feed(&s.viewport(7));
+        assert_eq!(page.all_text(), "abcdefghijhit\ne\u{301} 👩🏽‍💻\n最後 hit");
+    };
+    check(&s);
+    let mut restored = Screen::new(10, 4);
+    restored.feed(&s.snapshot());
+    restored.number_history_from(s.history_start());
+    check(&restored);
+}
+
+#[test]
 #[ignore = "a measurement: cargo test --release -p vt --test copy -- --ignored --nocapture"]
 fn going_through_a_full_history_and_copying_it() {
     let mut s = Screen::new(200, 24);

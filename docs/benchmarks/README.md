@@ -1,5 +1,8 @@
 # Benchmarks
 
+For the two terminal engines processing identical input in memory, see
+[Moonship and libghostty-vt](vt.md).
+
 What the README's comparison rests on: every reading of every round, as the
 harness printed it, one JSON line each.
 

@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use crate::cell::Cell;
-use crate::{FindCount, Found, Grid, Screen};
+use crate::{FindCount, Found, Grid, Row, Screen};
 
 const ONE: u64 = 0x0101_0101_0101_0101;
 const HIGH: u64 = 0x8080_8080_8080_8080;
@@ -165,7 +165,7 @@ impl Finder {
         finder
     }
 
-    fn rows<'a>(&self, screen: &'a Screen) -> (u64, &'a [Vec<Cell>]) {
+    fn rows<'a>(&self, screen: &'a Screen) -> (u64, &'a [Row]) {
         let g = &screen.grid;
         if self.copy {
             (screen.copy_rows().0, &g.cells)
@@ -267,7 +267,7 @@ impl Finder {
     }
 
     /// Visits logical line `first..=last`; returns whether it decoded cells.
-    fn visit_line(&mut self, g: &Grid, main: &[Vec<Cell>], start: u64, total: u64, first: u64, last: u64) -> bool {
+    fn visit_line(&mut self, g: &Grid, main: &[Row], start: u64, total: u64, first: u64, last: u64) -> bool {
         let probe = self.probe.expect("non-blank needle");
         if last < total {
             let (a, b) = g.history.range((first - start) as usize, (last - start) as usize);
@@ -310,7 +310,7 @@ impl Finder {
     }
 
     /// Exact cell-based search for main-screen lines and non-ASCII lines.
-    fn visit_decoded(&mut self, g: &Grid, main: &[Vec<Cell>], start: u64, total: u64, first: u64, last: u64) {
+    fn visit_decoded(&mut self, g: &Grid, main: &[Row], start: u64, total: u64, first: u64, last: u64) {
         self.chars.clear();
         self.at.clear();
         let cols = g.cols();
@@ -395,7 +395,7 @@ impl Finder {
 }
 
 #[inline]
-fn row_wrapped(g: &Grid, main: &[Vec<Cell>], start: u64, total: u64, n: u64) -> bool {
+fn row_wrapped(g: &Grid, main: &[Row], start: u64, total: u64, n: u64) -> bool {
     match n.checked_sub(total) {
         Some(row) => main[row as usize].last().is_some_and(Cell::wrapped),
         None => g.history.wrapped((n - start) as usize),

@@ -2482,7 +2482,7 @@ fn the_screen_is_the_same_however_its_output_is_split() {
     }
 }
 
-/// Writes lines as `cat` of a file prints them, printable ASCII ending in
+/// Writes lines as `cat` of a file prints them, plain text ending in
 /// CR LF (some as wide as the screen, some wider, some empty, some ending
 /// in spaces), and now and then anything else: what changes where text
 /// goes or how (margins ending above the bottom row with the cursor on it,
@@ -2520,6 +2520,26 @@ fn flood(random: &mut Random, cols: u16, rows: u16, out: &mut Vec<u8>) {
                     " \x1b[?7l\r".into(),
                 ];
                 out.extend_from_slice(states[random.below(states.len())].as_bytes());
+            }
+            4 | 5 => {
+                let tokens = [
+                    "a", " ", "  ", "Ü", "→", "├─┤", "語", "🇹🇷", "👩🏽‍💻", "e\u{301}", "\u{fe0f}", "\u{600}", "\u{200d}",
+                    "\u{1100}", "\u{1161}", "\u{11a8}", "\u{301}", "\u{200b}", "\u{7f}", "\u{915}\u{94d}\u{937}",
+                ];
+                for _ in 0..1 + random.below(usize::from(cols)) {
+                    out.extend_from_slice(tokens[random.below(tokens.len())].as_bytes());
+                }
+                out.extend_from_slice(b"\r\n");
+            }
+            6 | 7 => {
+                let pieces = [
+                    " ", "  ", "✓", "語", "├", "ş", "a", "e\u{301}", "\x1b[0m", "\x1b[m", "\x1b[1m", "\x1b[7m", "\x1b[31m",
+                    "\x1b[48;5;219m", "\x1b[4:3;58:2::9:40:255m", "\x1b[38;2;0;255;10m", "\x1b[1;3;4;5;7;8;9;53;97;106m",
+                ];
+                for _ in 0..1 + random.below(10) {
+                    out.extend_from_slice(pieces[random.below(pieces.len())].as_bytes());
+                }
+                out.extend_from_slice(b"\x1b[0m\r\n");
             }
             _ => {
                 let cols = usize::from(cols);
@@ -2593,6 +2613,152 @@ fn lines_printed_many_at_a_time_forget_the_character_before_them_as_one_at_a_tim
 }
 
 #[test]
+fn a_styled_line_keeps_the_canonical_sgr_and_only_colored_trailing_spaces() {
+    // The foreground fills the first 16 parameters. The background and
+    // underline start a new SGR, with the color space still omitted.
+    let bytes = b"\x1b[1;2;3;5;7;8;9;53;4:3;38;2;0;127;255;48;5;203;58:2::9:10:100mA  \x1b[m   \r\n";
+    let encoded = b"\x1b[0;1;2;3;5;7;8;9;53;4:3;38;2;0;127;255m\x1b[48;5;203;58:2::9:10:100mA  \x1b[0m\r\n";
+    let mut s = screen(10, 1, bytes);
+    assert!(s.snapshot().starts_with(encoded));
+    s.set_history_bytes(encoded.len() - 2 + vt::HISTORY_ROW_BYTES);
+    assert_eq!(s.history_len(), 1);
+    s.set_history_bytes(encoded.len() - 3 + vt::HISTORY_ROW_BYTES);
+    assert_eq!(s.history_len(), 0);
+}
+
+#[test]
+fn wrapped_ascii_keeps_spaces_pending_wrap_and_reflow_at_every_read_boundary() {
+    for (cols, rows, keep) in [(1, 1, 5), (3, 3, 2), (9, 4, 0), (99, 5, 40)] {
+        let full = format!("{} ", "x".repeat(cols - 1));
+        let bytes = format!(
+            "\x1b[{rows}H{}\r\n{}q\u{301}語\r\n{full}\u{301}\x1b[6n\r\n\
+             \x1b[?7l{}{full}\r\n\x1b[?7h\x1b[4h{}a\r\n\x1b[4l{}",
+            full.repeat(3), full.repeat(6), full, full.repeat(2), full.repeat(4),
+        );
+        let feed = |split: Option<usize>| {
+            let mut s = Screen::new(cols as u16, rows);
+            s.set_history_lines(keep);
+            s.set_history_bytes(12 * (cols + vt::HISTORY_ROW_BYTES));
+            if let Some(at) = split {
+                s.feed(&bytes.as_bytes()[..at]);
+                s.feed(&bytes.as_bytes()[at..]);
+            } else {
+                for byte in bytes.as_bytes() {
+                    s.feed(std::slice::from_ref(byte));
+                }
+            }
+            let before = (s.snapshot(), s.history(), s.scrolled(), s.history_total(), s.take_events());
+            s.feed(b"Z\x1b[6n");
+            s.resize(7, 6);
+            (before, s.snapshot(), s.take_events())
+        };
+        let bytewise = feed(None);
+        for at in 0..=bytes.len() {
+            assert_eq!(feed(Some(at)), bytewise, "{cols}x{rows}, split at {at}");
+        }
+    }
+}
+
+#[test]
+fn utf8_lines_keep_their_cells_history_and_events_at_every_read_boundary() {
+    let mut bytes = "İzmir   \r\n語字 ──\r\n  #️⃣\r\ne\u{301} 👩🏽‍💻 🇹🇷\r\n".repeat(3).into_bytes();
+    bytes.extend_from_slice("\x1b[31m✓\x1b[m ├  \r\nab\x1b[44m  \x1b[0m  \r\n".repeat(4).as_bytes());
+    bytes.extend_from_slice(b"\x1b[31m\x1b[1mX\x1b[0m\x1b[32m\x1b[m\r\n\x1b[6n\x1b[0m\r\n");
+    bytes.extend_from_slice("ü\u{600} \r\n\u{301}ä\r\n中\u{200b}文\r\n".as_bytes());
+    bytes.extend_from_slice(format!("x{}\r\n", "\u{301}".repeat(vt::CLUSTER_MAX)).as_bytes());
+    // Overlong encodings, a surrogate, bad continuations and a truncated
+    // sequence must still go through the parser, even inside a plain line.
+    bytes.extend_from_slice(b"\xc0\xaf\xe0\x84\x80\xed\xa0\x80\r\n\xc3x\xe2\x7f\x80\xe2\x94\r\n");
+    bytes.extend_from_slice("\x1b[1;32m│語│\x1b[0m\u{301}\x1b[6n\r\n─日──\x1b[2b".as_bytes());
+    for (cols, rows, keep) in [(8, 1, 100), (9, 3, 12), (80, 4, 100), (10, 3, 0)] {
+        let feed = |split: Option<usize>| {
+            let mut s = Screen::new(cols, rows);
+            s.set_history_lines(keep);
+            if let Some(at) = split {
+                s.feed(&bytes[..at]);
+                s.feed(&bytes[at..]);
+            } else {
+                for &byte in &bytes {
+                    s.feed(&[byte]);
+                }
+            }
+            let before = (s.snapshot(), s.take_events(), s.scrolled(), s.history_total());
+            s.resize(5, 6);
+            (before, s.snapshot())
+        };
+        let bytewise = feed(None);
+        for at in 0..=bytes.len() {
+            assert_eq!(feed(Some(at)), bytewise, "{cols}x{rows}, split at {at}");
+        }
+    }
+}
+
+#[test]
+fn reading_or_editing_complete_lines_before_they_scroll_keeps_the_right_bytes() {
+    let lines = [
+        "zero  \r\n",
+        "İzmir ── 日本語  \r\n",
+        "\x1b[31m✓\x1b[m \x1b[44m   \x1b[0m \r\n",
+        "a\u{301} 👩🏽‍💻 🇹🇷  \r\n",
+        "spaces       \r\n",
+    ];
+    for read in [false, true] {
+        for edit in ["", "\x1b[2;3Hnew", "\x1b[3;2H\x1b[2P", "\x1b[4;4H\x1b[1K", "\x1b[1;4r\x1b[S\x1b[r"] {
+            let mut s = Screen::new(20, 6);
+            let mut bytewise = Screen::new(20, 6);
+            let feed = |s: &mut Screen, bytewise: &mut Screen, text: &str| {
+                s.feed(text.as_bytes());
+                for byte in text.as_bytes() {
+                    bytewise.feed(std::slice::from_ref(byte));
+                }
+            };
+            feed(&mut s, &mut bytewise, "\x1b[6H");
+            for line in lines {
+                feed(&mut s, &mut bytewise, line);
+                if read {
+                    assert_eq!(visible(&s), visible(&bytewise));
+                }
+            }
+            feed(&mut s, &mut bytewise, edit);
+            feed(&mut s, &mut bytewise, "\x1b[6Hlast\r\nnext\r\n");
+            feed(&mut s, &mut bytewise, "a\r\nb\r\nc\r\nd\r\ne\r\n");
+            assert_eq!(s.snapshot(), bytewise.snapshot(), "read={read}, edit={edit:?}");
+            for screen in [&mut s, &mut bytewise] {
+                screen.resize(9, 12);
+            }
+            assert_eq!(s.snapshot(), bytewise.snapshot());
+        }
+    }
+}
+
+#[test]
+fn cluster_numbers_can_change_in_the_middle_of_a_complete_line() {
+    // One long cluster then pairs, so renumbering falls between the
+    // two in a pair. Some earlier rows already have cells, others don't.
+    let mut s = screen(12, 5, "\x1b[5Hz\u{301}\u{302}\r\n".as_bytes());
+    s.set_history_lines(3);
+    let mut last = std::collections::VecDeque::new();
+    for i in 0..2200 {
+        let a = char::from_u32(0x300 + i % 100).unwrap();
+        let b = char::from_u32(0x300 + i / 100).unwrap();
+        let text = format!("傳a{a}{b} e\u{301} b{a}{b}");
+        s.feed(format!("{text}\r\n").as_bytes());
+        last.push_back(text);
+        if last.len() > 4 {
+            last.pop_front();
+        }
+        if i % 2 == 0 {
+            let _ = s.line(3);
+        }
+        if s.compactions() > 0 {
+            assert_eq!(s.rows()[..4], *last.make_contiguous());
+            return;
+        }
+    }
+    panic!("the clusters were never renumbered");
+}
+
+#[test]
 fn text_that_is_not_utf_8_goes_through_as_fast_as_any() {
     // A binary file printed to the terminal: bytes no UTF-8 sequence
     // starts with, and sequences cut short, 256 KiB of each.
@@ -2614,8 +2780,6 @@ fn text_that_is_not_utf_8_goes_through_as_fast_as_any() {
 
 #[test]
 fn a_code_point_takes_its_own_width_whatever_came_before_it() {
-    // Text keeps to a few code points at a time, and the code points a
-    // screen looks up are found again quickly: never in place of another.
     let width = |c: u32| char::from_u32(c).map(|c| vt::cluster_width(c.encode_utf8(&mut [0; 4])));
     for c in 1..0x11_0000 {
         let alone = (width(u32::from(b'a')), width(c)).1;
@@ -2839,6 +3003,61 @@ fn lines_printed_many_at_a_time_on_a_tall_screen_and_around_every_edge_of_printa
         byte.feed(&[b]);
     }
     assert_eq!(bulk.snapshot(), byte.snapshot());
+}
+
+#[test]
+fn narrowing_keeps_the_exact_suffix_that_fits_the_history_byte_limit() {
+    let input = (0..19).map(|i| format!("{i:024}\r\n")).collect::<String>();
+    let text = input.trim_end().replace("\r\n", "\n");
+    // Each 24-column line becomes five rows. The blank cursor row
+    // stays on screen, alone or with the last two rows of text. Make
+    // room for everything, or for all but two lines and two more rows.
+    let row = vt::HISTORY_ROW_BYTES;
+    let line = 24 + 5 * row;
+    for (rows, visible) in [(1, 0), (3, 9 + 2 * row)] {
+        let all = 19 * line - visible;
+        for (limit, expected) in [(all, &text[..]), (all - 2 * line - 2 * (5 + row), &text[2 * 25 + 10..])] {
+            let mut s = Screen::new(24, rows);
+            s.set_history_bytes(limit);
+            s.feed(input.as_bytes());
+            assert_eq!(s.all_text(), text);
+            for cols in [5, 24] {
+                s.resize(cols, rows);
+                assert_eq!(s.all_text(), expected, "{limit} bytes at {cols} columns");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_long_line_keeps_its_order_and_cursor_through_two_resizes() {
+    let mut s = Screen::new(4, 3);
+    let text = "abc日xyz👩🏽‍💻".repeat(2048);
+    s.feed(b"top\r\n\x1b]8;;https://example.com\x1b\\");
+    s.feed(text.as_bytes());
+    s.feed(b"\x1b\\"); // Forget the last character for REP, as a resize does.
+    let before = (s.snapshot(), s.history_total(), s.cursor());
+    s.resize(80, 7);
+    s.resize(4, 3);
+    assert_eq!((s.history_total(), s.cursor()), (before.1, before.2));
+    assert!(s.snapshot() == before.0);
+}
+
+#[test]
+#[ignore = "a measurement: cargo test --release -p vt --test screen measure_resize -- --ignored --nocapture"]
+fn measure_resize_of_one_line_wrapped_across_the_history() {
+    for n in [12_000, 24_000, 48_000] {
+        let mut s = screen(4, 3, &b"abcdefgh".repeat(n / 2));
+        s.feed(b"\x1b\\");
+        let before = s.snapshot();
+        let start = std::time::Instant::now();
+        s.resize(80, 3);
+        let wider = start.elapsed();
+        let start = std::time::Instant::now();
+        s.resize(4, 3);
+        println!("{n} rows, 4 to 80 columns {wider:?}, back to 4 {:?}", start.elapsed());
+        assert!(s.snapshot() == before);
+    }
 }
 
 /// How fast a screen takes output that scrolls into its history, as `cat`

@@ -135,6 +135,34 @@ say the word and it changes.
   row of the history in two parts dropped as it is laid out anew, which
   no test had reached: a history's bytes go round their buffer, and one
   now does where a new width lays it out anew.
+- **Complete rows can stay in bytes until someone reads their cells.**
+  With the cursor at the start of a blank bottom row and the whole screen
+  scrolling, the engine measures complete lines as they arrive. A full
+  row of ASCII wraps if another printable ASCII byte follows, keeping
+  even a space in its last column. At the end of a read it waits for
+  the next character. Lines with color go into history
+  with the same changes of pen the cells would have written. The first
+  read builds the cells once, an edit makes them the only copy, and long
+  clusters keep their text even if the screen renumbers them halfway
+  through a line. The Unicode tables share identical pages. All 1,114,112
+  entries agreed with the old runs.
+  [Measured with copy mode](benchmarks/vt.md), the mixed log in 4 KiB
+  writes went from 96 to 923 MB/s, or 95 to 443 reading every visible row
+  after every write. The tests compare every split of a stream with one
+  byte at a time, and compare what copy mode, Find and its count, Select
+  All, `read --all` and Scrollback see before and after a checkpoint.
+- **A resize moves the rows of a long line together.** Bringing each back
+  at the top used to move every row already there. Taking a line of
+  48,000 rows from 4 columns to 80 and back took 7.91 ms here, down from
+  784.55. The same 8 MiB still hold the history. On a 40-row screen,
+  7,600 lines of 1,024 ASCII characters each, narrowed to 50 columns and
+  widened again, left 7,039 whole lines and the last 274 bytes of the
+  preceding one on both builds. With 16 MiB both kept every byte. A test
+  sets the limit to the byte and checks the exact suffix left at both
+  widths, with one row on screen and with three.
+  The tests caught twelve deliberately broken builds across these two
+  changes. Two got through at first, a wrap lost on the first read of
+  a visible row and one byte too few allowed when rewrapping history.
 - **The Core passes output on without copying it, and judges a Terminal
   only when output changed what it is judged by.** It copied each message
   from the Keeper out of its inbox, decoded the output into a second copy

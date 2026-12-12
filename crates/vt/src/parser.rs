@@ -46,6 +46,34 @@ pub struct Csi {
 }
 
 impl Csi {
+    /// Parameters of an SGR sequence already known to contain only
+    /// digits and separators.
+    pub(crate) fn from_params(bytes: &[u8]) -> Self {
+        let mut seq = Self::default();
+        for &byte in bytes {
+            seq.push_param(byte);
+        }
+        seq
+    }
+
+    /// Takes a digit or separator of a header's parameters.
+    fn push_param(&mut self, byte: u8) {
+        if byte.is_ascii_digit() {
+            if self.len == 0 {
+                self.len = 1;
+            }
+            if let Some(p) = self.params.get_mut(self.len - 1) {
+                *p = p.saturating_mul(10).saturating_add(u16::from(byte - b'0'));
+            }
+        } else {
+            // A leading separator means an omitted first parameter.
+            self.len = (self.len.max(1) + 1).min(MAX_PARAMS + 1);
+            if byte == b':' && self.len <= MAX_PARAMS {
+                self.sub |= 1 << (self.len - 1);
+            }
+        }
+    }
+
     /// How many parameters the sequence carries, at most `MAX_PARAMS`.
     pub fn len(&self) -> usize {
         self.len.min(MAX_PARAMS)
@@ -186,25 +214,6 @@ impl Parser {
         }
     }
 
-    /// Takes a digit or separator of a header's parameters.
-    fn param(&mut self, byte: u8) {
-        let csi = &mut self.csi;
-        if byte.is_ascii_digit() {
-            if csi.len == 0 {
-                csi.len = 1;
-            }
-            if let Some(p) = csi.params.get_mut(csi.len - 1) {
-                *p = p.saturating_mul(10).saturating_add(u16::from(byte - b'0'));
-            }
-        } else {
-            // A leading separator means an omitted first parameter.
-            csi.len = (csi.len.max(1) + 1).min(MAX_PARAMS + 1);
-            if byte == b':' && csi.len <= MAX_PARAMS {
-                csi.sub |= 1 << (csi.len - 1);
-            }
-        }
-    }
-
     fn collect(&mut self, byte: u8) {
         if self.string.len() < STRING_MAX {
             self.string.push(byte);
@@ -331,7 +340,7 @@ impl Parser {
                 0x00..=0x1f => actions.execute(byte),
                 b'0'..=b';' => {
                     self.state = State::CsiParam;
-                    self.param(byte);
+                    self.csi.push_param(byte);
                 }
                 0x3c..=0x3f if self.state == State::CsiEntry => {
                     self.csi.private = Some(byte);
@@ -373,7 +382,7 @@ impl Parser {
                 0x00..=0x1f => {}
                 b'0'..=b';' => {
                     self.state = State::DcsParam;
-                    self.param(byte);
+                    self.csi.push_param(byte);
                 }
                 0x3c..=0x3f if self.state == State::DcsEntry => {
                     self.csi.private = Some(byte);

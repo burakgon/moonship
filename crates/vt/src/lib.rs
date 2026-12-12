@@ -8,6 +8,7 @@ mod graphics;
 mod inflate;
 mod reflow;
 mod input;
+mod output;
 mod paint;
 mod parser;
 mod status;
@@ -25,6 +26,7 @@ pub use parser::STRING_MAX;
 pub use status::{Kind, RECORDS_MAX, Record, Status};
 pub use unicode::{cluster_width, graphemes, is_symbol};
 pub use unicode_data::VERSION as UNICODE_VERSION;
+use output::Row;
 use parser::{Actions, Csi, Parser};
 use std::collections::{HashMap, VecDeque};
 
@@ -58,28 +60,13 @@ fn printable_run(bytes: &[u8]) -> usize {
     run + bytes[run..].iter().position(|byte| !PRINTABLE.contains(byte)).unwrap_or(bytes.len() - run)
 }
 
-/// The lines at the start of `bytes` that are printable ASCII no wider than
-/// `cols`, each ending in CR LF: without their ends.
-fn plain_lines(bytes: &[u8], cols: usize) -> impl Iterator<Item = &[u8]> {
-    let mut rest = bytes;
-    std::iter::from_fn(move || {
-        let (line, after) = rest.split_at(printable_run(rest));
-        let ended = line.len() <= cols && after.starts_with(b"\r\n");
-        ended.then(|| {
-            rest = &after[2..];
-            line
-        })
-    })
-}
-
-/// The most rows a Screen keeps above its top. Bounded, so that memory and
-/// every snapshot stay bounded however long a program runs.
+/// The default number of complete lines kept above the screen. A line
+/// can occupy many rows, each of which counts toward the byte limit.
 pub const HISTORY_LINES: usize = 10_000;
 
-/// The most bytes the history keeps its rows in, as the bytes that draw
-/// them and [`HISTORY_ROW_BYTES`] for each: ten thousand rows of 200
-/// columns of plain text take 2 MB, so only output styled at nearly every
-/// cell keeps fewer rows.
+/// The default byte limit for history, counting the bytes that draw
+/// each row and [`HISTORY_ROW_BYTES`] for the row itself. Narrowing the
+/// screen can cost more rows and push the oldest ones past this limit.
 pub const HISTORY_BYTES: usize = 8 << 20;
 
 /// What keeping a row of the history takes besides the bytes that draw it:
@@ -203,7 +190,7 @@ impl Screen {
         Self {
             parser: Parser::default(),
             grid: Grid {
-                cells: vec![vec![Cell::BLANK; cols as usize]; rows as usize],
+                cells: vec![Row::from(vec![Cell::BLANK; cols as usize]); rows as usize],
                 history: History::default(),
                 row: 0,
                 col: 0,
@@ -242,17 +229,22 @@ impl Screen {
     /// Applies bytes written by the program.
     pub fn feed(&mut self, bytes: &[u8]) {
         let mut rest = bytes;
+        let mut try_lines = true;
         while let Some((&byte, after)) = rest.split_first() {
             if self.parser.in_ground() {
-                // Printable ASCII, most of what programs write, is printed a
-                // run at a time.
-                if PRINTABLE.contains(&byte) {
-                    // Lines of plain text at the foot of the screen, as
-                    // `cat` of a file prints them, many at a time.
+                // Look ahead once per line. A series of SGR resets may
+                // leave the cursor at the start of the same blank row.
+                if byte == b'\n' {
+                    try_lines = true;
+                } else if try_lines && rest.len() >= 3 && (PRINTABLE.contains(&byte) || byte >= 0xc2 || rest.starts_with(b"\x1b[")) {
+                    // A successful run has already tried the next line.
+                    try_lines = false;
                     if let Some(taken) = self.grid.flood(rest) {
                         rest = &rest[taken..];
                         continue;
                     }
+                }
+                if PRINTABLE.contains(&byte) {
                     let run = printable_run(rest);
                     self.grid.print_ascii(&rest[..run]);
                     rest = &rest[run..];
@@ -262,6 +254,13 @@ impl Screen {
                 // it is valid UTF-8 a code point at a time, the rest by the
                 // parser, a byte at a time.
                 if byte >= 0x80 {
+                    if (0xe0..=0xef).contains(&byte) {
+                        let taken = self.grid.print_triples(rest);
+                        if taken > 0 {
+                            rest = &rest[taken..];
+                            continue;
+                        }
+                    }
                     let end = rest.iter().position(|&b| b < 0x80).unwrap_or(rest.len());
                     let (mut run, after) = rest.split_at(end);
                     while let Some((&first, left)) = run.split_first() {
@@ -1306,51 +1305,75 @@ fn mend(row: &mut [Cell], at: usize, blank: Cell) {
 pub(crate) fn write_sgr(out: &mut Vec<u8>, style: &Style) {
     // Each group is one setting; a sequence carries at most 16 parameters,
     // which every terminal reads, so a long pen takes more than one.
-    let mut groups: Vec<String> = vec!["0".into()];
-    let attrs = [
-        (Attrs::BOLD, "1"),
-        (Attrs::DIM, "2"),
-        (Attrs::ITALIC, "3"),
-        (Attrs::BLINK, "5"),
-        (Attrs::INVERSE, "7"),
-        (Attrs::HIDDEN, "8"),
-        (Attrs::STRIKE, "9"),
-        (Attrs::OVERLINE, "53"),
-    ];
-    groups.extend(attrs.iter().filter(|(attr, _)| style.attrs.contains(*attr)).map(|(_, code)| (*code).into()));
-    let underline = match style.underline {
-        Underline::None => None,
-        Underline::Single => Some("4"),
-        Underline::Double => Some("4:2"),
-        Underline::Curly => Some("4:3"),
-        Underline::Dotted => Some("4:4"),
-        Underline::Dashed => Some("4:5"),
-    };
-    groups.extend(underline.map(Into::into));
-    let color = |color: Color, base: u8, bright: u8, extended: u8| match color.kind() {
-        ColorKind::Default => None,
-        ColorKind::Indexed(n @ 0..8) => Some(format!("{}", base + n)),
-        ColorKind::Indexed(n @ 8..16) => Some(format!("{}", bright + n - 8)),
-        ColorKind::Indexed(n) => Some(format!("{extended};5;{n}")),
-        ColorKind::Rgb(r, g, b) => Some(format!("{extended};2;{r};{g};{b}")),
-    };
-    groups.extend(color(style.fg, 30, 90, 38));
-    groups.extend(color(style.bg, 40, 100, 48));
-    groups.extend(match style.underline_color.kind() {
-        ColorKind::Default => None,
-        ColorKind::Indexed(n) => Some(format!("58:5:{n}")),
-        ColorKind::Rgb(r, g, b) => Some(format!("58:2::{r}:{g}:{b}")),
-    });
-    let mut params = 0;
-    for group in groups {
-        let count = group.split([';', ':']).count();
-        if params > 0 && params + count > 16 {
-            out.push(b'm');
+    // Write the digits straight into the row. Even a short colored log
+    // line can change the pen many times.
+    if *style == Style::DEFAULT {
+        out.extend_from_slice(b"\x1b[0m");
+        return;
+    }
+    out.extend_from_slice(b"\x1b[0");
+    let mut params = 1;
+    let mut group = |values: &[u8], separator| {
+        if params + values.len() > 16 {
+            out.extend_from_slice(b"m\x1b[");
             params = 0;
         }
-        out.extend_from_slice(if params == 0 { b"\x1b[" } else { b";" });
-        out.extend_from_slice(group.as_bytes());
-        params += count;
+        for (i, &n) in values.iter().enumerate() {
+            if i > 0 {
+                out.push(separator);
+            } else if params > 0 {
+                out.push(b';');
+            }
+            // The color space in 58:2::r:g:b is left empty.
+            if i == 2 && values.starts_with(&[58, 2]) {
+                continue;
+            }
+            if n >= 100 {
+                out.push(b'0' + n / 100);
+            }
+            if n >= 10 {
+                out.push(b'0' + n / 10 % 10);
+            }
+            out.push(b'0' + n % 10);
+        }
+        params += values.len();
+    };
+    let attrs = [
+        (Attrs::BOLD, 1),
+        (Attrs::DIM, 2),
+        (Attrs::ITALIC, 3),
+        (Attrs::BLINK, 5),
+        (Attrs::INVERSE, 7),
+        (Attrs::HIDDEN, 8),
+        (Attrs::STRIKE, 9),
+        (Attrs::OVERLINE, 53),
+    ];
+    for (attr, code) in attrs {
+        if style.attrs.contains(attr) {
+            group(&[code], b';');
+        }
+    }
+    match style.underline {
+        Underline::None => {}
+        Underline::Single => group(&[4], b':'),
+        Underline::Double => group(&[4, 2], b':'),
+        Underline::Curly => group(&[4, 3], b':'),
+        Underline::Dotted => group(&[4, 4], b':'),
+        Underline::Dashed => group(&[4, 5], b':'),
+    }
+    for (color, base) in [(style.fg, 30), (style.bg, 40)] {
+        match color.kind() {
+            ColorKind::Default => {}
+            ColorKind::Indexed(n @ 0..8) => group(&[base + n], b';'),
+            ColorKind::Indexed(n @ 8..16) => group(&[base + 60 + n - 8], b';'),
+            ColorKind::Indexed(n) => group(&[base + 8, 5, n], b';'),
+            ColorKind::Rgb(r, g, b) => group(&[base + 8, 2, r, g, b], b';'),
+        }
+    }
+    match style.underline_color.kind() {
+        ColorKind::Default => {}
+        ColorKind::Indexed(n) => group(&[58, 5, n], b':'),
+        ColorKind::Rgb(r, g, b) => group(&[58, 2, 0, r, g, b], b':'),
     }
     out.push(b'm');
 }
@@ -1363,7 +1386,7 @@ pub struct Cursor {
 
 #[derive(Debug)]
 struct Grid {
-    cells: Vec<Vec<Cell>>,
+    cells: Vec<Row>,
     history: History,
     row: usize,
     /// One past the last column means a wrap is pending: the grid wraps
@@ -1466,7 +1489,7 @@ impl Links {
 /// the cursor, pen, modes, tab stops and scroll region are shared.
 #[derive(Debug)]
 struct Underneath {
-    cells: Vec<Vec<Cell>>,
+    cells: Vec<Row>,
     saved: Option<Saved>,
     keyboard: Vec<u8>,
     images: graphics::Images,
@@ -1640,7 +1663,7 @@ const KEYBOARD_STACK: usize = 8;
 
 impl Grid {
     fn cols(&self) -> usize {
-        self.cells[0].len()
+        self.cells[0].columns()
     }
 
     /// Moves the cursor, which always stays on the screen; any pending wrap
@@ -1655,7 +1678,7 @@ impl Grid {
     /// origin mode as `origin`, given the origin mode of the screen being
     /// written to.
     #[allow(clippy::too_many_arguments)]
-    fn write_place(&self, out: &mut Vec<u8>, style: &mut Style, now: &mut bool, origin: bool, cells: &[Vec<Cell>], row: usize, col: usize) {
+    fn write_place(&self, out: &mut Vec<u8>, style: &mut Style, now: &mut bool, origin: bool, cells: &[Row], row: usize, col: usize) {
         if origin != *now {
             out.extend_from_slice(if origin { b"\x1b[?6h" } else { b"\x1b[?6l" });
             *now = origin;
@@ -1749,10 +1772,19 @@ impl Grid {
             let cols = self.cols();
             if self.col == cols {
                 self.wrap();
+                // A long run may have begun in a previous PTY read, in
+                // the middle of a row. Once it wraps at the bottom the
+                // remaining full rows can go straight into history.
+                if rest.len() > cols && self.row == self.bottom {
+                    self.last = None;
+                    if let Some(taken) = self.flood(rest) {
+                        rest = &rest[taken..];
+                    }
+                }
             }
             let (col, pen, blank) = (self.col, self.pen, self.blank());
             let n = rest.len().min(cols - col);
-            let line = &mut self.cells[self.row];
+            let line = &mut self.cells[self.row][..];
             let wrapped = line[cols - 1].wrapped();
             for (cell, &byte) in line[col..col + n].iter_mut().zip(rest) {
                 *cell = Cell::ascii(byte, pen);
@@ -1766,11 +1798,43 @@ impl Grid {
         }
     }
 
+    /// A run of independent UTF-8 characters on this row. As with ASCII,
+    /// only the two edges of the run can leave half a wide cell behind.
+    fn print_triples(&mut self, bytes: &[u8]) -> usize {
+        if !self.modes.autowrap || self.modes.insert || self.last.is_some_and(|col| self.cells[self.row][col].as_ascii().is_none()) {
+            return 0;
+        }
+        let (start, cols, blank) = (self.col, self.cols(), self.blank());
+        let line = &mut self.cells[self.row][..];
+        let wrapped = line[cols - 1].wrapped();
+        let (mut at, mut col) = (0, start);
+        for &triple in bytes.as_chunks::<3>().0 {
+            let width = unicode::triple_width(triple);
+            if width == 0 || col + width > cols {
+                break;
+            }
+            line[col] = Cell::triple(triple, self.pen, width);
+            if width == 2 {
+                line[col + 1] = Cell::tail(self.pen);
+            }
+            self.last = Some(col);
+            col += width;
+            at += 3;
+        }
+        if at > 0 {
+            mend(line, start, blank);
+            mend(line, col, blank);
+            keep_wrap(line, wrapped);
+            self.col = col;
+        }
+        at
+    }
+
     /// Writes `cell`, `width` columns wide, at `col` of the cursor's row;
     /// when `inserting`, insert mode first pushes the rest of the row right.
     fn place_cluster(&mut self, col: usize, cell: Cell, width: usize, inserting: bool) {
         let (cols, blank) = (self.cols(), self.blank());
-        let line = &mut self.cells[self.row];
+        let line = &mut self.cells[self.row][..];
         let wrapped = line[cols - 1].wrapped();
         if self.modes.insert && inserting {
             line[col..].rotate_right(width);
@@ -1822,7 +1886,7 @@ impl Grid {
                 return;
             }
             let blank = self.blank();
-            let line = &mut self.cells[self.row];
+            let line = &mut self.cells[self.row][..];
             line[col] = blank;
             mend(line, col, blank);
             self.line_feed();
@@ -1834,7 +1898,7 @@ impl Grid {
             if width > old.width() && self.modes.insert {
                 // Growing in insert mode pushes the rest of the row right.
                 let blank = self.blank();
-                let line = &mut self.cells[self.row];
+                let line = &mut self.cells[self.row][..];
                 line[col + 1..].rotate_right(1);
                 mend(line, cols, blank);
             }
@@ -1854,8 +1918,12 @@ impl Grid {
         if let Some(cell) = Cell::inline(text, style, width) {
             return cell;
         }
+        Cell::indexed(self.intern_cluster(text), style, width)
+    }
+
+    fn intern_cluster(&mut self, text: &str) -> u32 {
         if let Some(&index) = self.clusters.index.get(text) {
-            return Cell::indexed(index, style, width);
+            return index;
         }
         if self.clusters.texts.len() >= CLUSTERS_MIN.max(2 * self.clusters.kept) {
             self.renumber();
@@ -1863,7 +1931,7 @@ impl Grid {
         let index = self.clusters.texts.len() as u32;
         self.clusters.texts.push(text.into());
         self.clusters.index.insert(text.into(), index);
-        Cell::indexed(index, style, width)
+        index
     }
 
     /// A command of the kitty graphics protocol: what follows the `G`.
@@ -1941,7 +2009,7 @@ impl Grid {
     fn full_reset(&mut self) {
         let (cols, rows) = (self.cols(), self.cells.len());
         self.underneath = None;
-        self.cells = vec![vec![Cell::BLANK; cols]; rows];
+        self.cells = vec![Row::from(vec![Cell::BLANK; cols]); rows];
         (self.row, self.col, self.pen, self.last) = (0, 0, Style::DEFAULT, None);
         (self.top, self.bottom) = (0, rows - 1);
         (self.modes, self.saved, self.charsets) = (Modes::default(), None, Charsets::default());
@@ -2043,16 +2111,15 @@ impl Grid {
         let mut map = vec![u32::MAX; old.texts.len()];
         let underneath = self.underneath.iter_mut().flat_map(|main| main.cells.iter_mut());
         for row in self.cells.iter_mut().chain(underneath) {
-            for cell in row.iter_mut() {
-                let Some(index) = cell.index() else { continue };
+            row.renumber(|index| {
                 let index = index as usize;
                 if map[index] == u32::MAX {
                     map[index] = new.texts.len() as u32;
                     new.index.insert(old.texts[index].clone(), map[index]);
                     new.texts.push(old.texts[index].clone());
                 }
-                cell.set_index(map[index]);
-            }
+                map[index]
+            });
         }
         new.kept = new.texts.len();
         self.clusters = new;
@@ -2126,41 +2193,20 @@ impl Grid {
         cols as u16
     }
 
-    /// A row printed from `text`, printable ASCII in the default pen, leaves
-    /// the top of the main screen for the history: kept as its bytes but
-    /// for the spaces at its end, as encoding its cells gives.
-    fn enter_history_text(&mut self, text: &[u8]) {
-        self.history_total += 1;
-        if self.history_lines == 0 {
+    /// Brings the newest `count` rows of the history back to the top of
+    /// the screen. One long line can span many thousands of rows, so move
+    /// the rows already on screen only once.
+    fn take_back(&mut self, which: Rows, count: usize) {
+        if count == 0 {
             return;
         }
-        let end = text.iter().rposition(|&byte| byte != b' ').map_or(0, |last| last + 1);
-        self.history.add(&text[..end], end as u16, false, self.history_lines, self.history_bytes);
-    }
-
-    /// A row leaves the top of the main screen for the history: counted,
-    /// and kept unless no row is.
-    fn enter_history(&mut self, row: &[Cell]) {
-        self.history_total += 1;
-        if self.history_lines == 0 {
-            return;
-        }
+        let mut decoder = Screen::decoder(self.cols());
         let mut bytes = std::mem::take(&mut self.encoded);
-        bytes.clear();
-        let cols = self.encode(row, &mut bytes);
-        let wrapped = row.last().is_some_and(Cell::wrapped);
-        self.history.add(&bytes, cols, wrapped, self.history_lines, self.history_bytes);
-        self.encoded = bytes;
-    }
-
-    /// The newest row of the history leaves it for the top of `which`
-    /// rows, as it was shown; false if there is none.
-    fn take_back(&mut self, which: Rows, decoder: &mut Option<Box<Screen>>) -> bool {
-        let mut bytes = std::mem::take(&mut self.encoded);
-        let wrapped = self.history.pop(&mut bytes);
-        if let Some(wrapped) = wrapped {
-            self.history_total -= 1;
-            let decoder = decoder.get_or_insert_with(|| Box::new(Screen::decoder(self.cols())));
+        let cells = self.rows_of(which);
+        cells.resize_with(cells.len() + count, Row::default);
+        cells.rotate_right(count);
+        for at in (0..count).rev() {
+            let wrapped = self.history.pop(&mut bytes).expect("a row counted in the history");
             let mut row = decoder.decode(&bytes, &[]).to_vec();
             // A cluster too long for its cell, and a link, take their
             // numbers here once the row is in place, where renumbering finds
@@ -2176,24 +2222,23 @@ impl Grid {
                     *cell = Cell::BLANK;
                 }
             }
-            self.rows_of(which).insert(0, row);
-            // The rows below move down, and the places on them.
-            self.images_of(which).scrolls -= 1;
+            self.rows_of(which)[at] = row.into();
             for (col, text, style, width) in long {
                 let cell = self.store(&text, style, width);
-                self.rows_of(which)[0][col] = cell;
+                self.rows_of(which)[at][col] = cell;
             }
             for (col, uri) in linked {
                 let link = self.intern_link(&uri);
-                self.rows_of(which)[0][col].style.link = link;
+                self.rows_of(which)[at][col].style.link = link;
             }
             // Its bytes have no way to say it goes on in the next row.
-            if let (true, Some(last)) = (wrapped, self.rows_of(which)[0].last_mut()) {
+            if let (true, Some(last)) = (wrapped, self.rows_of(which)[at].last_mut()) {
                 *last = last.ending_wrapped();
             }
         }
+        self.history_total -= count as u64;
+        self.images_of(which).scrolls -= count as i64;
         self.encoded = bytes;
-        wrapped.is_some()
     }
 
     /// Lays the main screen's lines out anew at `cols` columns, from where
@@ -2202,7 +2247,6 @@ impl Grid {
     /// keep their places in their lines; `which` holds the main screen.
     fn reflow(&mut self, which: Rows, cols: usize) {
         let old = self.cols();
-        let mut decoder = None;
         let mut places: Vec<reflow::Place> = Vec::new();
         if let Rows::Shown = which {
             places.push((self.row, self.col));
@@ -2220,15 +2264,17 @@ impl Grid {
         // In the history, by its row: the oldest kept is 0.
         let kept = self.history.len() as i64;
         let mut history_anchors: Vec<(usize, usize, usize)> = in_history.iter().filter(|&&(_, (row, _))| row >= -kept).map(|&(i, (row, col))| (i, (kept + row) as usize, col)).collect();
-        while self.history.rows.back().is_some_and(|kept| kept.wrapped) && self.take_back(which, &mut decoder) {
-            places.iter_mut().for_each(|place| place.0 += 1);
-            let last = self.history.len();
-            for &(i, _, col) in history_anchors.iter().filter(|&&(_, row, _)| row == last) {
+        let count = self.history.rows.iter().rev().take_while(|row| row.wrapped).count();
+        self.take_back(which, count);
+        places.iter_mut().for_each(|place| place.0 += count);
+        let first = self.history.len();
+        history_anchors.retain(|&(i, row, col)| {
+            if row >= first {
                 screen_anchors.push(i);
-                places.push((0, col));
+                places.push((row - first, col));
             }
-            history_anchors.retain(|&(_, row, _)| row < last);
-        }
+            row < first
+        });
         let rows = reflow::reflow(self.rows_of(which), cols, &mut places);
         *self.rows_of(which) = rows;
         let mut moved: Vec<(usize, (i64, usize))> = screen_anchors.iter().zip(&places[first_anchor..]).map(|(&i, &(row, col))| (i, (row as i64, col))).collect();
@@ -2345,7 +2391,7 @@ impl Grid {
         }
     }
 
-    fn rows_of(&mut self, which: Rows) -> &mut Vec<Vec<Cell>> {
+    fn rows_of(&mut self, which: Rows) -> &mut Vec<Row> {
         match (which, self.underneath.as_deref_mut()) {
             (Rows::Main, Some(main)) => &mut main.cells,
             _ => &mut self.cells,
@@ -2362,14 +2408,18 @@ impl Grid {
         while cells.len() > rows && row + 1 < cells.len() && cells.last().is_some_and(|r| r.iter().all(|c| *c == Cell::BLANK)) {
             cells.pop();
         }
-        while self.rows_of(which).len() > rows && row > 0 {
-            let gone = self.rows_of(which).remove(0);
+        let count = cells.len().saturating_sub(rows).min(row);
+        if count > 0 {
+            let mut above = std::mem::take(cells);
+            *cells = above.split_off(count);
             if history {
-                self.enter_history(&gone);
+                for gone in above {
+                    self.enter_history(&gone);
+                }
             }
             // The rows below move up, and the places on them.
-            self.images_of(which).scrolls += 1;
-            row -= 1;
+            self.images_of(which).scrolls += count as i64;
+            row -= count;
         }
         self.rows_of(which).truncate(rows);
         self.images_of(which).cut_below(rows);
@@ -2377,14 +2427,12 @@ impl Grid {
         if let Some(last) = self.rows_of(which).last_mut().and_then(|row| row.last_mut()) {
             *last = last.unwrapped();
         }
-        let mut decoder = None;
-        while self.rows_of(which).len() < rows {
-            if history && self.take_back(which, &mut decoder) {
-                row += 1;
-            } else {
-                self.rows_of(which).push(vec![Cell::BLANK; cols]);
-            }
+        if history {
+            let count = (rows - self.rows_of(which).len()).min(self.history.len());
+            self.take_back(which, count);
+            row += count;
         }
+        self.rows_of(which).resize_with(rows, || vec![Cell::BLANK; cols].into());
         row
     }
 
@@ -2399,7 +2447,7 @@ impl Grid {
         let blank = self.blank();
         let cols = self.cols();
         let (from, to) = (from.min(cols), to.min(cols));
-        let line = &mut self.cells[row];
+        let line = &mut self.cells[row][..];
         line[from..to].fill(blank);
         mend(line, from, blank);
         mend(line, to, blank);
@@ -2584,7 +2632,7 @@ impl Grid {
         if save_cursor {
             self.save_cursor();
         }
-        let blank = vec![vec![Cell::BLANK; self.cols()]; self.cells.len()];
+        let blank = vec![Row::from(vec![Cell::BLANK; self.cols()]); self.cells.len()];
         // The alternate screen's images begin with none, as its rows do.
         let images = self.images.after();
         self.underneath = Some(Box::new(Underneath {
@@ -2656,89 +2704,6 @@ impl Grid {
         }
     }
 
-    /// Prints lines of printable ASCII no wider than the screen, each ending
-    /// in CR LF, as `cat` of a file does: when the cursor starts them at
-    /// the start of the bottom row of the main screen, blank, in the
-    /// default pen and without DEC's graphics, the whole screen scrolling.
-    /// (Neither insert mode nor autowrap changes what such lines leave on a
-    /// blank row.) The rows they push off the top go into the history, and
-    /// the lines that would only pass through the screen go there as their
-    /// bytes, never made into cells; the screen is left as printing each
-    /// would leave it. Returns how many bytes it took, if any.
-    fn flood(&mut self, bytes: &[u8]) -> Option<usize> {
-        let (rows, cols) = (self.cells.len(), self.cols());
-        let plain = self.row == rows - 1 && self.col == 0 && self.top == 0 && self.bottom == rows - 1;
-        if !plain || self.pen != Style::DEFAULT || self.charsets.graphics() || self.underneath.is_some() {
-            return None;
-        }
-        if self.cells[rows - 1].iter().any(|cell| *cell != Cell::BLANK) {
-            return None;
-        }
-        // One pass over the plain lines, keeping a ring of the last `keep`
-        // lines that will stay on the screen: each earlier line leaves for
-        // the history as soon as `keep` lines follow it.
-        let keep = rows - 1;
-        let mut stack = [&b""[..]; 64];
-        let mut heap = Vec::new();
-        let ring: &mut [&[u8]] = if keep <= stack.len() {
-            &mut stack[..keep]
-        } else {
-            heap.resize(keep, &b""[..]);
-            &mut heap
-        };
-        let keeping = self.history_lines > 0;
-        let (mut count, mut taken, mut slot) = (0usize, 0usize, 0usize);
-        for line in plain_lines(bytes, cols) {
-            taken += line.len() + 2;
-            if keep == 0 {
-                if keeping {
-                    self.enter_history_text(line);
-                }
-            } else if count < keep {
-                if keeping {
-                    let cells = std::mem::take(&mut self.cells[count]);
-                    self.enter_history(&cells);
-                    self.cells[count] = cells;
-                }
-                ring[count] = line;
-            } else {
-                if keeping {
-                    self.enter_history_text(ring[slot]);
-                }
-                ring[slot] = line;
-                slot += 1;
-                if slot == keep {
-                    slot = 0;
-                }
-            }
-            count += 1;
-        }
-        if count == 0 {
-            return None;
-        }
-        if !keeping {
-            self.history_total += count as u64;
-        }
-        // The rest stay above the cursor's row, which is left blank.
-        let shown = count.min(keep);
-        self.cells.rotate_left(shown);
-        let tail = if count <= keep {
-            ring[..count].iter().chain([].iter())
-        } else {
-            ring[slot..keep].iter().chain(ring[..slot].iter())
-        };
-        for (row, line) in self.cells[rows - 1 - shown..].iter_mut().zip(tail.copied().map(Some).chain([None])) {
-            row.clear();
-            row.extend(line.unwrap_or_default().iter().map(|&byte| Cell::ascii(byte, Style::DEFAULT)));
-            row.resize(cols, Cell::BLANK);
-        }
-        self.scrolled += count as u64;
-        self.images.scrolls += count as i64;
-        // As each line's carriage return left it.
-        self.last = None;
-        Some(taken)
-    }
-
     /// Up one row, scrolling the region down when at its top.
     fn reverse_index(&mut self) {
         self.col = self.col.min(self.cols() - 1);
@@ -2770,10 +2735,8 @@ impl Grid {
                     self.enter_history(&row);
                 }
             }
-            // The row comes back blank at the bottom: scrolling makes no
-            // new rows.
-            row.clear();
-            row.resize(cols, blank);
+            // Reuse the row at the bottom, blank in the current background.
+            row.reset(cols, blank);
             self.cells.insert(bottom, row);
         }
         // Above the region, a row went on in one now gone.
@@ -2783,7 +2746,7 @@ impl Grid {
     /// Moves rows `from..=bottom` of the region down by `n`, bringing in
     /// blank rows at `from`; rows pushed past the bottom are lost.
     fn scroll_down_from(&mut self, from: usize, n: usize) {
-        let blank = vec![self.blank(); self.cols()];
+        let blank = Row::from(vec![self.blank(); self.cols()]);
         let n = n.min(self.bottom - from + 1);
         self.images.moved((from, self.bottom), n as i64, false);
         for _ in 0..n {
@@ -2810,7 +2773,7 @@ impl Grid {
 
     /// Removes `n` rows at `from`, pulling the rest of the region up.
     fn delete_rows(&mut self, from: usize, n: usize) {
-        let blank = vec![self.blank(); self.cols()];
+        let blank = Row::from(vec![self.blank(); self.cols()]);
         let n = n.min(self.bottom - from + 1);
         self.images.moved((from, self.bottom), -(n as i64), false);
         for _ in 0..n {
@@ -3096,7 +3059,7 @@ impl Actions for Grid {
                 self.last = None;
                 return;
             }
-            let line = &mut self.cells[self.row];
+            let line = &mut self.cells[self.row][..];
             line[self.col] = Cell::BLANK;
             mend(line, self.col, Cell::BLANK);
             self.wrap();
@@ -3195,7 +3158,7 @@ impl Actions for Grid {
             },
             (None, None, b'@') => {
                 let (col, blank, cols) = (self.col.min(self.cols() - 1), self.blank(), self.cols());
-                let line = &mut self.cells[self.row];
+                let line = &mut self.cells[self.row][..];
                 let (n, wrapped) = (n.min(cols - col), line[cols - 1].wrapped());
                 line[col..].rotate_right(n);
                 line[col..col + n].fill(blank);
@@ -3207,7 +3170,7 @@ impl Actions for Grid {
             }
             (None, None, b'P') => {
                 let (col, blank, cols) = (self.col.min(self.cols() - 1), self.blank(), self.cols());
-                let line = &mut self.cells[self.row];
+                let line = &mut self.cells[self.row][..];
                 let (n, wrapped) = (n.min(cols - col), line[cols - 1].wrapped());
                 line[col..].rotate_left(n);
                 line[cols - n..].fill(blank);
@@ -3297,7 +3260,7 @@ impl Actions for Grid {
                 let col = self.col.min(self.cols() - 1);
                 self.erase(self.row, col, col + n);
             }
-            (None, None, b'm') => self.sgr(seq),
+            (None, None, b'm') => self.pen.sgr(seq),
             // XTMODKEYS for modifyOtherKeys, as vim sets it and sets it
             // back; and XTQMODKEYS, which asks it.
             (Some(b'>'), None, b'm') if seq.get(0) == 4 => self.modes.modify_other_keys = seq.get(1).min(2) as u8,
@@ -3329,16 +3292,16 @@ impl Actions for Grid {
     }
 }
 
-impl Grid {
+impl Style {
     /// Select Graphic Rendition: sets the pen.
     fn sgr(&mut self, seq: &Csi) {
         let n = seq.len();
         // SGR resets all but the link, which OSC 8 sets.
-        let reset = Style { link: self.pen.link, ..Style::DEFAULT };
+        let reset = Style { link: self.link, ..Style::DEFAULT };
         if n == 0 {
-            self.pen = reset;
+            *self = reset;
         }
-        let pen = &mut self.pen;
+        let pen = self;
         let mut i = 0;
         while i < n {
             // A parameter and the sub-parameters after it are one group.

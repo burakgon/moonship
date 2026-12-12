@@ -1,7 +1,7 @@
 //! A main screen's lines laid out anew at another width, as printing them
 //! there would: a row, then the rows autowrap continued it on.
 
-use crate::cell::Cell;
+use crate::{Cell, Row};
 
 /// A place on a screen: its row, and its column, one past the last for a
 /// pending wrap.
@@ -10,7 +10,7 @@ pub(crate) type Place = (usize, usize);
 /// `rows` wrapped anew at `cols` columns, each line from its start; each of
 /// `places` keeps its place in its line, a place past the line's text its
 /// distance from the line's start.
-pub(crate) fn reflow(rows: &[Vec<Cell>], cols: usize, places: &mut [Place]) -> Vec<Vec<Cell>> {
+pub(crate) fn reflow(rows: &[Row], cols: usize, places: &mut [Place]) -> Vec<Row> {
     let given = places.to_vec();
     let mut out = Vec::with_capacity(rows.len());
     let mut first = 0;
@@ -39,7 +39,7 @@ pub(crate) fn reflow(rows: &[Vec<Cell>], cols: usize, places: &mut [Place]) -> V
         for (&(i, _), (row, col)) in at.iter().zip(placed) {
             places[i] = (out.len() + row, col);
         }
-        out.extend(wrapped);
+        out.extend(wrapped.into_iter().map(Row::from));
         first = last + 1;
     }
     out

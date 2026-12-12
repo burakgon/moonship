@@ -33,6 +33,11 @@ impl Cell {
         Self { text: [byte, 0, 0, 0], style, shape: 1 }
     }
 
+    /// A complete three-byte character checked by `unicode::triple_width`.
+    pub(crate) const fn triple([a, b, c]: [u8; 3], style: Style, width: usize) -> Self {
+        Self { text: [a, b, c, 0], style, shape: width as u8 }
+    }
+
     /// The byte of a cell [`Cell::as_ascii`] found printable ASCII.
     pub(crate) fn ascii_byte(&self) -> u8 {
         self.text[0]

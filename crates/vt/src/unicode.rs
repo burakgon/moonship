@@ -3,8 +3,7 @@
 //! grapheme clusters, as Unicode Standard Annex #29 says for extended
 //! grapheme clusters. The data is generated from one version of Unicode.
 
-use crate::unicode_data::RUNS;
-use std::cell::Cell;
+use crate::unicode_data::{BLOCKS, PAGES, PROPERTIES};
 
 /// The properties of a code point, as the generated table packs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,27 +78,50 @@ impl Props {
     }
 }
 
-/// The properties of `c`, found in the run of code points that holds it.
-fn props(c: char) -> Props {
-    let c = u32::from(c);
-    LAST_RUN.with(|last| {
-        let (first, end, props) = last.get();
-        if (first..end).contains(&c) {
-            return props;
-        }
-        let run = RUNS.partition_point(|&run| run <= (c << 11 | 0x7ff)) - 1;
-        let end = RUNS.get(run + 1).map_or(0x11_0000, |next| next >> 11);
-        let found = (RUNS[run] >> 11, end, Props(RUNS[run] & 0x7ff));
-        last.set(found);
-        found.2
-    })
+/// A fixed number of lookups even when alternating between scripts.
+#[inline]
+const fn props(c: char) -> Props {
+    let c = c as usize;
+    let block = BLOCKS[c >> 9] as usize;
+    let page = PAGES[block * 32 + ((c >> 4) & 31)] as usize;
+    Props(PROPERTIES[page * 16 + (c & 15)] as u32)
 }
 
-thread_local! {
-    /// The run of code points the last one looked up is in, as first, end
-    /// and properties: text keeps to a few runs at a time, box drawing or
-    /// a script's letters, and its code points are found again here.
-    static LAST_RUN: Cell<(u32, u32, Props)> = const { Cell::new((0, 0, Props(0))) };
+/// The first two bytes of a three-byte character identify 64 code points. In
+/// the CJK and box-drawing ranges all 64 stand alone at the same width.
+/// Zero sends mixed blocks, overlong encodings and surrogates to the
+/// regular decoder.
+const PREFIX_WIDTH: [u8; 1024] = {
+    let mut widths = [0; 1024];
+    let mut first = 0x800;
+    while first <= 0xffff {
+        let mut offset = 0;
+        let mut width = 0;
+        while offset < 64 {
+            let Some(c) = char::from_u32(first + offset) else { break };
+            // Low six bits are width and Grapheme_Cluster_Break (Other = 0).
+            let next = (props(c).0 & 63) as u8;
+            if (next != 1 && next != 2) || (offset != 0 && next != width) {
+                break;
+            }
+            width = next;
+            offset += 1;
+        }
+        if offset == 64 {
+            widths[first as usize >> 6] = width;
+        }
+        first += 64;
+    }
+    widths
+};
+
+#[inline]
+pub(crate) fn triple_width([a, b, c]: [u8; 3]) -> usize {
+    if a & 0xf0 == 0xe0 && b & 0xc0 == 0x80 && c & 0xc0 == 0x80 {
+        PREFIX_WIDTH[usize::from(a & 15) << 6 | usize::from(b & 63)] as usize
+    } else {
+        0
+    }
 }
 
 /// Whether `c` is a symbol (of mathematics, currency, a modifier or any
@@ -119,21 +141,95 @@ pub(crate) fn width(c: char) -> usize {
     }
 }
 
+/// A two- or three-byte character that takes its own columns among
+/// others like it. Two adjacent Other characters always break apart.
+/// Incomplete input and anything more complex go to the full decoder.
+#[inline]
+pub(crate) fn simple(bytes: &[u8]) -> Option<(char, usize)> {
+    let code = match *bytes {
+        [a @ 0xc2..=0xdf, b @ 0x80..=0xbf, ..] =>
+            u32::from(a & 31) << 6 | u32::from(b & 63),
+        [a @ 0xe0..=0xef, b @ 0x80..=0xbf, c @ 0x80..=0xbf, ..] => {
+            let code = u32::from(a & 15) << 12 | u32::from(b & 63) << 6 | u32::from(c & 63);
+            if code < 0x800 {
+                return None; // Overlong.
+            }
+            code
+        }
+        _ => return None,
+    };
+    let c = char::from_u32(code)?; // Also rules out surrogates.
+    let p = props(c);
+    (p.kind() == Kind::Other && p.width() > 0).then(|| (c, p.width()))
+}
+
+/// Width of a line that would survive printing and encoding unchanged.
+/// A mark at the start, an invisible character or a cluster exceeding
+/// the cell limit would lose bytes. A Prepend could make a trailing
+/// space part of a cluster instead of a blank. Also return the span
+/// covering all clusters too long to fit inline in a cell.
+pub(crate) fn plain_width(text: &str) -> Option<(usize, std::ops::Range<usize>)> {
+    let mut cluster = Cluster::default();
+    let mut width = Width::default();
+    let (mut cols, mut len) = (0, 0);
+    let (mut first, mut end, mut start) = (usize::MAX, 0, 0);
+    for (at, c) in text.char_indices() {
+        let p = props(c);
+        if cluster.starts(p) {
+            if at - start > 4 {
+                first = first.min(start);
+                end = at;
+            }
+            start = at;
+            if p.width() == 0 || p.kind() == Kind::Prepend {
+                return None;
+            }
+            cols += width.cols;
+            width = Width::default();
+            len = 0;
+        }
+        len += 1;
+        if len > crate::CLUSTER_MAX {
+            return None;
+        }
+        width.push(c, p);
+    }
+    if text.len() - start > 4 {
+        first = first.min(start);
+        end = text.len();
+    }
+    Some((cols + width.cols, first.min(end)..end))
+}
+
+#[derive(Default)]
+struct Width {
+    cols: usize,
+    regional: bool,
+    variation: bool,
+}
+
+impl Width {
+    fn push(&mut self, c: char, p: Props) {
+        let regional = p.kind() == Kind::Regional;
+        if (regional && self.regional) || (c == '\u{fe0f}' && self.variation) {
+            self.cols = 2;
+        } else {
+            self.cols = self.cols.max(p.width());
+        }
+        self.regional |= regional;
+        self.variation = p.has_emoji_variation();
+    }
+}
+
 /// Columns a cluster takes: those of its widest code point, or 2 for a
 /// pair of regional indicators, a flag, and for a code point that U+FE0F
 /// turns into an emoji.
 pub fn cluster_width(text: &str) -> usize {
-    let (mut width, mut regional, mut before) = (0, 0, None);
+    let mut width = Width::default();
     for c in text.chars() {
-        let p = props(c);
-        width = width.max(p.width());
-        regional += usize::from(p.kind() == Kind::Regional);
-        if c == '\u{fe0f}' && before.is_some_and(Props::has_emoji_variation) {
-            width = 2;
-        }
-        before = Some(p);
+        width.push(c, props(c));
     }
-    if regional >= 2 { 2 } else { width }
+    width.cols
 }
 
 /// Whether `c` joins the cluster `text` rather than starting another.
@@ -155,9 +251,9 @@ pub(crate) fn joins(text: &str, c: char) -> bool {
     }
     let mut cluster = Cluster::default();
     for c in text.chars() {
-        cluster.starts(c);
+        cluster.starts(props(c));
     }
-    !cluster.starts(c)
+    !cluster.starts(p)
 }
 
 /// What of a cluster so far decides whether the next code point joins it.
@@ -191,10 +287,17 @@ enum Conjunct {
 }
 
 impl Cluster {
-    /// Takes `c` in: whether a cluster starts with it.
-    fn starts(&mut self, c: char) -> bool {
+    /// Takes a code point in and tells whether a cluster starts with it.
+    #[inline]
+    fn starts(&mut self, p: Props) -> bool {
         use Kind::*;
-        let p = props(c);
+        // Ordinary letters and punctuation can only attach to a Prepend.
+        // They also end all three kinds of context the next break needs.
+        if p.kind() == Other && !p.pictographic() && p.conjunct() == 0 {
+            let starts = self.last != Some(Prepend);
+            *self = Self { last: Some(Other), ..Self::default() };
+            return starts;
+        }
         let next = p.kind();
         let starts = match (self.last, next) {
             (None, _) => true,
@@ -234,10 +337,39 @@ pub fn graphemes(text: &str) -> impl Iterator<Item = &str> {
         let mut chars = rest.char_indices();
         let (_, first) = chars.next()?;
         let mut cluster = Cluster::default();
-        cluster.starts(first);
-        let end = chars.find(|&(_, c)| cluster.starts(c)).map_or(rest.len(), |(at, _)| at);
+        cluster.starts(props(first));
+        let end = chars.find(|&(_, c)| cluster.starts(props(c))).map_or(rest.len(), |(at, _)| at);
         let (taken, left) = rest.split_at(end);
         rest = left;
         Some(taken)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_prefix_taken_by_the_shortcuts_is_valid_utf8_of_the_right_width() {
+        // Include overlong encodings, surrogates, bad continuations and
+        // bytes whose high bits alone resemble a three-byte character.
+        for prefix in 0..1u32 << 24 {
+            let [_, a, b, c] = prefix.to_be_bytes();
+            let bytes = [a, b, c];
+            let ordinary = simple(&bytes);
+            if let Some((ch, width)) = ordinary {
+                assert_eq!(ch.encode_utf8(&mut [0; 4]).as_bytes(), &bytes[..ch.len_utf8()]);
+                assert_eq!(props(ch).kind(), Kind::Other);
+                assert_eq!(props(ch).width(), width);
+                assert!(width > 0);
+            }
+            let width = triple_width(bytes);
+            if width > 0 {
+                let text = std::str::from_utf8(&bytes).unwrap();
+                let ch = text.chars().next().unwrap();
+                assert_eq!(ch.len_utf8(), 3);
+                assert_eq!(ordinary, Some((ch, width)));
+            }
+        }
+    }
 }
