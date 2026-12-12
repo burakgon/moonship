@@ -6012,6 +6012,38 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
 }
 
 #[test]
+fn the_app_applies_settings_saved_while_it_opens() {
+    let ms = Moonship::new();
+    // A line not understood is told as the App reads its settings, which
+    // is long before it has a window, or watches them: saved anew at that
+    // very moment, they apply all the same.
+    write_settings(&ms, "nonsense\n");
+    let mut child = ms.command(&["app", "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let replies = BufReader::new(child.stdout.take().unwrap());
+    let told = BufReader::new(child.stderr.take().unwrap());
+    let mut app = AppWindow { child, replies };
+    let (lines, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in told.lines().map_while(Result::ok) {
+            let _ = lines.send(line);
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let line = said.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("the App never told of the line");
+        if line.contains("settings:1: not a setting") {
+            break;
+        }
+    }
+    write_settings(&ms, "option = alt\n");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("option-key") != "ok alt" {
+        assert!(Instant::now() < deadline, "settings saved while the App opened never applied");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     let ms = Moonship::new();
     let settings = |ms: &Moonship| {

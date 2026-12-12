@@ -663,6 +663,23 @@ say the word and it changes.
   PostScript name of a monospaced font; `SF Mono`, the default, is the
   system's, which macOS keeps to itself), `font-size` (points, 6 to 72),
   `sounds` (on or off).
+- **What is saved while the App opens applies too.** The App reads its
+  settings before it has a window and watches them once it has one, and
+  what was saved in between, a fraction of a second at every launch, was
+  lost until the next save. The watcher now begins from what the file
+  and the themes held just before the App read them, and tells at once
+  of what differs. The test of the settings' command found it: run
+  alone it saves in that very moment, and failed seven times in ten,
+  though among the others it had failed but once. Every end-to-end test
+  was then run one at a time, twice, and no other failed; and as a
+  broken build's test runs alone, where one that fails by itself would
+  catch anything, the eleven broken builds that test had caught were run
+  again, and caught again. A launch reads the settings file and each
+  imported theme once more for it: 0.04 ms with none imported, 0.12 ms
+  with five, 4 ms with 400. Proven by watchers begun after a save, by a
+  test that saves as the App tells what it read, and against 9
+  deliberately broken builds. One that takes the snapshot just after the
+  reading differs for the microseconds between the two, and by no test.
 - **The settings screen** is a card over the window (Settings… ⌘, in the
   app menu), for the settings most often changed: Appearance (Auto,
   Light, Dark), the light theme and the dark theme (each of its kind,

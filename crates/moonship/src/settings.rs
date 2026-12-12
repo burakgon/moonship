@@ -363,38 +363,40 @@ const WATCHED_THEMES: usize = 128;
 /// Watches the settings file, its themes folder and its nearest existing
 /// ancestor, calling `changed` when the settings file or an imported theme
 /// file has changed and been still for `SETTLE`, or for `SETTLE_AT_MOST`.
-/// Returns only if it cannot watch.
-pub fn watch(path: &Path, changed: impl Fn()) -> std::io::Result<()> {
+/// It begins from `seen`, the `snapshot` whoever watches took before it
+/// read them: what was saved since, before the watching began, is told at
+/// once. Returns only if it cannot watch.
+pub fn watch(path: &Path, seen: Snapshot, changed: impl Fn()) -> std::io::Result<()> {
     let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 4];
     let mut watched = watching(path)?;
-    let mut last = snapshot(path);
+    let mut last = seen;
     loop {
-        let Some((kqueue, _files)) = &watched else { return Ok(()) };
-        kqueue.wait(&mut events, None)?;
-        let until = std::time::Instant::now() + SETTLE_AT_MOST;
-        while std::time::Instant::now() < until && kqueue.wait(&mut events, Some(SETTLE))? > 0 {}
-        // Watched anew, the file or themes folder being perhaps another now,
-        // before it is read: no change goes unseen. Another file written
-        // beside the settings file leaves everything as it was, and wakes
-        // nobody.
-        watched = watching(path)?;
+        // Watched before it is read: no change goes unseen. Another file
+        // written beside the settings file leaves everything as it was,
+        // and wakes nobody.
         let now = snapshot(path);
         if now != last {
             last = now;
             changed();
         }
+        let Some((kqueue, _files)) = &watched else { return Ok(()) };
+        kqueue.wait(&mut events, None)?;
+        let until = std::time::Instant::now() + SETTLE_AT_MOST;
+        while std::time::Instant::now() < until && kqueue.wait(&mut events, Some(SETTLE))? > 0 {}
+        // Watched anew, the file or themes folder being perhaps another now.
+        watched = watching(path)?;
     }
 }
 
 /// What the settings file and its themes folder hold, for `watch` to compare.
 #[derive(PartialEq, Eq)]
-struct Snapshot {
+pub struct Snapshot {
     settings: Result<Vec<u8>, std::io::ErrorKind>,
     themes: Vec<(String, Vec<u8>)>,
 }
 
 /// What the settings file and every valid imported theme file hold.
-fn snapshot(path: &Path) -> Snapshot {
+pub fn snapshot(path: &Path) -> Snapshot {
     let settings = std::fs::read(path).map_err(|e| e.kind());
     let themes = theme::folder_for(path)
         .map(|dir| {
@@ -580,8 +582,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config").join("settings");
         let calls = Arc::new(AtomicUsize::new(0));
-        let (seen, watched) = (calls.clone(), path.clone());
-        std::thread::spawn(move || watch(&watched, move || _ = seen.fetch_add(1, Ordering::SeqCst)));
+        let (count, watched, seen) = (calls.clone(), path.clone(), snapshot(&path));
+        std::thread::spawn(move || watch(&watched, seen, move || _ = count.fetch_add(1, Ordering::SeqCst)));
         // How many times it has been woken in all, once it has been `n`
         // times or two seconds have gone by, and then a while longer.
         let woken = |n: usize| {
@@ -592,7 +594,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             calls.load(Ordering::SeqCst)
         };
-        std::thread::sleep(Duration::from_millis(300));
         // With no settings file yet, a file written in the folder watched
         // for it wakes nothing.
         std::fs::write(dir.join("restore"), "layout").unwrap();
@@ -621,9 +622,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config").join("settings");
         let calls = Arc::new(AtomicUsize::new(0));
-        let (seen, watched) = (calls.clone(), path.clone());
-        std::thread::spawn(move || watch(&watched, move || _ = seen.fetch_add(1, Ordering::SeqCst)));
-        std::thread::sleep(Duration::from_millis(300));
+        let (count, watched, seen) = (calls.clone(), path.clone(), snapshot(&path));
+        std::thread::spawn(move || watch(&watched, seen, move || _ = count.fetch_add(1, Ordering::SeqCst)));
         // The folder watched while there is no settings file, a home folder
         // perhaps, has a file made and taken away in it every 10 ms.
         let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -692,8 +692,8 @@ mod tests {
         let path = dir.join("config").join("settings");
         let themes = dir.join("config").join("themes");
         let calls = Arc::new(AtomicUsize::new(0));
-        let (seen, watched) = (calls.clone(), path.clone());
-        std::thread::spawn(move || watch(&watched, move || _ = seen.fetch_add(1, Ordering::SeqCst)));
+        let (count, watched, seen) = (calls.clone(), path.clone(), snapshot(&path));
+        std::thread::spawn(move || watch(&watched, seen, move || _ = count.fetch_add(1, Ordering::SeqCst)));
         let woken = |n: usize| {
             let deadline = Instant::now() + Duration::from_secs(2);
             while calls.load(Ordering::SeqCst) < n && Instant::now() < deadline {
@@ -702,8 +702,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             calls.load(Ordering::SeqCst)
         };
+        // Watching must not create the settings or themes folders: looked
+        // at once it has had the time to begin.
         std::thread::sleep(Duration::from_millis(300));
-        // Watching must not create the settings or themes folders.
         assert!(!themes.exists());
         // Making an empty themes folder wakes nothing yet, but begins watching it.
         std::fs::create_dir_all(&themes).unwrap();
@@ -729,6 +730,45 @@ mod tests {
         // Removing the file wakes again.
         std::fs::remove_file(&file).unwrap();
         assert_eq!(woken(4), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_app_is_woken_for_what_was_saved_after_it_read_and_before_it_watched() {
+        let dir = std::env::temp_dir().join(format!("ms-settings-early-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config").join("settings");
+        let theme = dir.join("config").join("themes").join("Mocha");
+        std::fs::create_dir_all(theme.parent().unwrap()).unwrap();
+        std::fs::write(&path, "theme = Mocha\n").unwrap();
+        std::fs::write(&theme, "background = #1e1e2e\n").unwrap();
+        // How many times a watcher that begins from `seen` wakes the App
+        // while nothing more is saved: once it has, or a while has gone by
+        // for one that is to wake nobody, and then a while longer.
+        let woken = |seen: Snapshot, wakes: bool| {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let (count, watched) = (calls.clone(), path.clone());
+            std::thread::spawn(move || watch(&watched, seen, move || _ = count.fetch_add(1, Ordering::SeqCst)));
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while wakes && calls.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            calls.load(Ordering::SeqCst)
+        };
+        // As they were read: nobody is woken.
+        assert_eq!(woken(snapshot(&path), false), 0);
+        // The settings saved since, a theme of theirs, or the file taken
+        // away: woken once for each, though nothing is saved after.
+        let seen = snapshot(&path);
+        std::fs::write(&path, "theme = oled\n").unwrap();
+        assert_eq!(woken(seen, true), 1);
+        let seen = snapshot(&path);
+        std::fs::write(&theme, "background = #202030\n").unwrap();
+        assert_eq!(woken(seen, true), 1);
+        let seen = snapshot(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(woken(seen, true), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

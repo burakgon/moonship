@@ -302,6 +302,13 @@ fn open(
         // for the system's, dark until told otherwise.
         app.set_appearance(Some(true))?;
     }
+    // What the settings hold, taken before they are read: their watcher
+    // begins from it, so that what is saved while the App opens, before it
+    // watches anything, is not lost between the two.
+    let watched = settings::path().map(|path| {
+        let seen = settings::snapshot(&path);
+        (path, seen)
+    });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
@@ -424,14 +431,14 @@ fn open(
     }
     let replies = waker.clone();
     std::thread::spawn(move || write(writer, &queue, &replies));
-    if let Some(path) = settings::path() {
+    if let Some((path, seen)) = watched {
         let saved = waker.clone();
         std::thread::spawn(move || {
             let changed = || {
                 reload.store(true, Ordering::Release);
                 saved.wake();
             };
-            if let Err(e) = settings::watch(&path, changed) {
+            if let Err(e) = settings::watch(&path, seen, changed) {
                 eprintln!("moonship: cannot watch {}: {e}", path.display());
             }
         });
