@@ -1,7 +1,7 @@
 //! Keys from the window, named as the engine names them: which key it is,
 //! what it types, and what goes with it.
 
-use macos::appkit::{self, KeyKind, modifiers};
+use desktop::window::{self, KeyKind, modifiers};
 use vt::{Key, KeyAction, KeyEvent, Keypad, Modes, Modifiers};
 
 /// The keys whose press was sent: a release is sent only if its press was,
@@ -25,7 +25,7 @@ struct Pressed {
 /// ⌥← and ⌥→ go a word back and on (Escape and B, Escape and F), as shells
 /// and readline take them. ⌘⌦ erases the rest of the line (Control-K) and
 /// ⌥⌦ the word ahead (Escape and D), as text on a Mac does.
-fn in_line(event: &appkit::Key) -> Option<&'static [u8]> {
+fn in_line(event: &window::Key) -> Option<&'static [u8]> {
     const LEFT: u16 = 0x7b;
     const RIGHT: u16 = 0x7c;
     const DELETE: u16 = 0x33;
@@ -45,7 +45,7 @@ fn in_line(event: &appkit::Key) -> Option<&'static [u8]> {
 
 impl Keyboard {
     /// The bytes a key from the window sends, as the program asked.
-    pub fn bytes(&mut self, event: &appkit::Key, modes: &Modes) -> Vec<u8> {
+    pub fn bytes(&mut self, event: &window::Key, modes: &Modes) -> Vec<u8> {
         let held = held(event.modifiers);
         match event.kind {
             Some(KeyKind::Down) => {
@@ -122,7 +122,7 @@ pub fn held(flags: usize) -> Modifiers {
 
 /// The key a key code is, with what it types with Shift and the key in its
 /// place on a U.S. keyboard; `None` for keys the engine has no name for.
-fn name(event: &appkit::Key) -> Option<Pressed> {
+fn name(event: &window::Key) -> Option<Pressed> {
     let code = event.code;
     if let Some(key) = named(code) {
         return Some(Pressed { code, key, shifted: None, base: None });

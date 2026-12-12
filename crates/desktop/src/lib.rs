@@ -1,0 +1,12 @@
+//! The platform interface used by the App. Neither the Core nor the
+//! Keeper needs a display, an audio device or a running desktop.
+#[cfg(target_os = "macos")]
+pub use macos::{
+    appkit as window, browser, cf::locale, color, font, metal as graphics, notify, objc::autoreleasepool, plist, png,
+    sound,
+};
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;

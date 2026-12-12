@@ -1,0 +1,770 @@
+//! The same event loop on both sides. A channel is a local Unix stream.
+//! Never let a slow viewer hold up another channel. The sender can put a
+//! fixed window of bytes into flight, and gets credit only after delivery.
+//! One ready channel contributes at most one chunk a round.
+use super::worker::Local;
+use crate::{
+    cli, settings, sys,
+    wire::{Queue, Request},
+};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+const OPEN: u8 = 1;
+const DATA: u8 = 2;
+const CLOSE: u8 = 3;
+const CREDIT: u8 = 4;
+const PING: u8 = 5;
+const PONG: u8 = 6;
+const CHUNK: usize = 32 << 10;
+const WINDOW: usize = 1 << 20;
+const QUEUED: usize = 256 << 10;
+const MARK: u8 = 7;
+const ACK: u8 = 8;
+const LEAVE: u8 = 9;
+const RESERVE: usize = 16 << 10;
+const STREAMS: usize = 256;
+const MAX_REQUEST: usize = 16 << 20;
+const MAX_PENDING: usize = 32 << 20;
+const IDLE: Duration = Duration::from_secs(5);
+const ACTIVE: Duration = Duration::from_secs(1);
+const EXPIRED: Duration = Duration::from_secs(12);
+const EMPTY: sys::Kevent = sys::Kevent {
+    ident: 0,
+    filter: 0,
+    flags: 0,
+    fflags: 0,
+    data: 0,
+    udata: 0,
+};
+
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid bridge frame")
+}
+
+// The local write queue cannot see bytes already inside SSH. Keep a
+// bounded number of bytes and receipt markers in flight across all
+// channels, with a small reserve for interactive messages. An ACK means
+// the other end parsed the bytes. Per-viewer credit still requires delivery.
+struct Flight {
+    marks: std::collections::VecDeque<(u32, Instant, usize)>,
+    serial: u32,
+    bytes: usize,
+    outstanding: usize,
+    limit: usize,
+    fastest: Duration,
+    mean: Duration,
+    growing: bool,
+    changed: Instant,
+}
+
+impl Flight {
+    fn new() -> Self {
+        Self {
+            marks: Default::default(),
+            serial: 0,
+            bytes: 0,
+            outstanding: 0,
+            limit: 2 * CHUNK,
+            fastest: Duration::MAX,
+            mean: Duration::ZERO,
+            growing: true,
+            changed: Instant::now(),
+        }
+    }
+    fn full(&self) -> bool {
+        self.outstanding >= self.limit || self.marks.len() >= 32
+    }
+    fn blocked(&self, bulk: bool) -> bool {
+        self.full() && (bulk || self.bytes >= RESERVE)
+    }
+    fn quantum(&self) -> usize {
+        if self.full() { 1024 } else { CHUNK.min(self.limit / 8) }
+    }
+    fn sent(&mut self, n: usize) -> Option<u32> {
+        self.bytes += n;
+        // Sample the first message even when it's just the greeting.
+        let batch = (self.limit / 32).max(4096);
+        if self.full() || self.serial != 0 && self.bytes < batch {
+            return None;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        self.outstanding += self.bytes;
+        self.marks
+            .push_back((self.serial, Instant::now(), std::mem::take(&mut self.bytes)));
+        Some(self.serial)
+    }
+    fn ack(&mut self, serial: u32) -> io::Result<()> {
+        let (first, sent, n) = self.marks.pop_front().ok_or_else(invalid)?;
+        if first != serial {
+            return Err(invalid());
+        }
+        let delay = sent.elapsed();
+        self.fastest = self.fastest.min(delay);
+        self.mean = if self.mean.is_zero() {
+            delay
+        } else {
+            (self.mean * 3 + delay) / 4
+        };
+        // At most one adjustment per round trip. Sparse typing should
+        // measure the path without increasing the bulk allowance.
+        if sent >= self.changed && self.outstanding >= self.limit * 3 / 4 {
+            // While opening the window, the tail of the previous burst
+            // can report delay even when the first new packet sees an
+            // empty path. Use the mean once we know the link has filled.
+            self.adjust(if self.growing { delay } else { self.mean.max(delay) });
+            self.changed = Instant::now();
+        }
+        self.outstanding -= n;
+        Ok(())
+    }
+    fn adjust(&mut self, delay: Duration) {
+        self.fastest = self.fastest.min(delay);
+        let queued = delay - self.fastest;
+        // Measure queueing above the path's own transit time. An 80 ms
+        // route with no backlog has as much reason to grow as a LAN.
+        let margin = (self.fastest / 20).clamp(Duration::from_millis(3), Duration::from_millis(6));
+        if queued > 2 * margin {
+            self.growing = false;
+            let ratio = (self.fastest + margin / 2).as_secs_f64() / delay.as_secs_f64();
+            self.limit = ((self.limit as f64 * ratio) as usize).max(self.limit / 2).max(8192);
+        } else if queued < margin {
+            // Bound each increase to three packets. Once the path
+            // fills, smaller steps keep keystrokes ahead of the flood.
+            let growth = if !self.growing {
+                self.limit / 12
+            } else if self.fastest > Duration::from_millis(40) && self.limit < WINDOW / 2 {
+                self.limit * 3 / 4
+            } else {
+                self.limit / 4
+            };
+            self.limit = (self.limit + growth.clamp(4096, 3 * CHUNK)).min(WINDOW);
+        }
+    }
+}
+
+struct Channel {
+    bulk: bool,
+    socket: UnixStream,
+    read: bool,
+    ready: Queue,
+    partial: Queue,
+    closing: bool,
+    available: usize,
+    delivered: usize,
+}
+
+pub(super) enum Side<'a> {
+    Client(&'a Local<'a>),
+    Host(super::worker::Keeper, &'a std::os::unix::net::UnixDatagram),
+}
+// An idle route costs one small exchange per five seconds. With a
+// live viewer we must also recognize a connection that stops moving
+// without closing the pipe. A slow transfer is still making progress.
+struct Heartbeat {
+    sent: Instant,
+    waiting: bool,
+    progress: Instant,
+    reported: Option<Instant>,
+    tolerance: Duration,
+    serial: u32,
+}
+impl Heartbeat {
+    fn new(now: Instant) -> Self {
+        Self {
+            sent: now - IDLE,
+            waiting: false,
+            progress: now,
+            reported: None,
+            tolerance: EXPIRED,
+            serial: 0,
+        }
+    }
+
+    fn poll(&mut self, now: Instant, active: bool) -> io::Result<(Option<u32>, Duration)> {
+        let interval = if active { ACTIVE } else { IDLE };
+        if !self.waiting {
+            if now < self.sent + interval {
+                return Ok((None, self.sent + interval - now));
+            }
+            self.sent = now;
+            self.progress = now;
+            self.waiting = true;
+            self.serial = self.serial.wrapping_add(1);
+            return Ok((Some(self.serial), if active { self.tolerance } else { EXPIRED }));
+        }
+        let mut until = self.sent + EXPIRED;
+        if active {
+            until = until.min(self.progress + self.tolerance);
+        }
+        if now >= until {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "bridge heartbeat expired"));
+        }
+        Ok((None, until - now))
+    }
+
+    fn reply(&mut self, now: Instant) -> Option<Duration> {
+        if !self.waiting {
+            return None;
+        }
+        self.waiting = false;
+        let elapsed = now - self.sent;
+        // Eight round trips give a high-latency path time to recover
+        // from loss. A single slow reply extends the next deadline.
+        self.tolerance = (elapsed * 8).clamp(Duration::from_secs(2), EXPIRED);
+        if self.reported.is_some_and(|at| now - at < IDLE) {
+            return None;
+        }
+        self.reported = Some(now);
+        Some(elapsed)
+    }
+}
+
+struct Link<'a> {
+    stop: RawFd,
+    stopped: bool,
+    keeper: Option<super::worker::Keeper>,
+    events: sys::Kqueue,
+    reader: File,
+    writer: File,
+    input: Queue,
+    output: Queue,
+    channels: HashMap<u32, Channel>,
+    ids: HashMap<RawFd, u32>,
+    next: u32,
+    slow: bool,
+    flight: Flight,
+    pending: usize,
+    local: Option<&'a Local<'a>>,
+    heartbeat: Heartbeat,
+}
+
+fn listen(q: &sys::Kqueue, fd: RawFd, read: bool) -> io::Result<()> {
+    q.change(
+        fd as usize,
+        sys::EVFILT_READ,
+        if read { sys::EV_ADD } else { sys::EV_DELETE },
+        0,
+    )
+}
+
+/// Return true only for an explicit local disconnect.
+pub(super) fn run(reader: File, writer: File, side: Side<'_>) -> io::Result<bool> {
+    let (local, keeper, stop) = match side {
+        Side::Client(client) => (Some(client), None, client.stop.as_raw_fd()),
+        Side::Host(keeper, stop) => (None, Some(keeper), stop.as_raw_fd()),
+    };
+    let events = sys::Kqueue::new()?;
+    if let Some(k) = keeper {
+        events.change(
+            k.pid as usize,
+            sys::EVFILT_PROC,
+            sys::EV_ADD | sys::EV_ONESHOT,
+            sys::NOTE_EXIT,
+        )?;
+        k.check()?;
+    }
+    for file in [&reader, &writer] {
+        sys::set_nonblocking(file.as_raw_fd())?;
+    }
+    listen(&events, reader.as_raw_fd(), true)?;
+    if let Some(host) = local {
+        listen(&events, host.clients.as_raw_fd(), true)?;
+    }
+    listen(&events, stop, true)?;
+    Link {
+        stop,
+        stopped: false,
+        keeper,
+        events,
+        reader,
+        writer,
+        input: Queue::default(),
+        output: Queue::default(),
+        channels: HashMap::new(),
+        ids: HashMap::new(),
+        next: 1,
+        slow: false,
+        flight: Flight::new(),
+        pending: 0,
+        local,
+        heartbeat: Heartbeat::new(Instant::now()),
+    }
+    .serve()
+}
+
+impl Link<'_> {
+    fn packet(&mut self, kind: u8, id: u32, data: &[u8]) {
+        self.output.push(&[kind]);
+        self.output.push(&id.to_le_bytes());
+        self.output.push(&(data.len() as u32).to_le_bytes());
+        self.output.push(data);
+    }
+
+    fn add(&mut self, id: u32, socket: UnixStream) -> io::Result<()> {
+        if self.channels.len() >= STREAMS || self.channels.contains_key(&id) || id == 0 {
+            return Err(invalid());
+        }
+        let fd = socket.as_raw_fd();
+        socket.set_nonblocking(true)?;
+        let read = !self.slow && !self.flight.blocked(false);
+        if read {
+            listen(&self.events, fd, true)?;
+        }
+        self.ids.insert(fd, id);
+        self.channels.insert(
+            id,
+            Channel {
+                socket,
+                read,
+                bulk: false,
+                ready: Queue::default(),
+                partial: Queue::default(),
+                closing: false,
+                available: WINDOW,
+                delivered: 0,
+            },
+        );
+        Ok(())
+    }
+
+    fn remove(&mut self, id: u32, notify: bool) {
+        if let Some(ch) = self.channels.remove(&id) {
+            self.pending -= ch.partial.len() + ch.ready.len();
+            let fd = ch.socket.as_raw_fd();
+            self.ids.remove(&fd);
+            if ch.read {
+                let _ = listen(&self.events, fd, false);
+            }
+            if notify {
+                self.packet(CLOSE, id, &[]);
+            }
+        }
+    }
+
+    fn watch(&mut self, id: u32) -> io::Result<()> {
+        let Some(ch) = self.channels.get_mut(&id) else {
+            return Ok(());
+        };
+        let read = !self.slow && !self.flight.blocked(ch.bulk) && !ch.closing && ch.available > 0;
+        if ch.read != read {
+            listen(&self.events, ch.socket.as_raw_fd(), read)?;
+            ch.read = read;
+        }
+        Ok(())
+    }
+
+    fn refresh(&mut self) -> io::Result<()> {
+        for id in self.channels.keys().copied().collect::<Vec<_>>() {
+            self.watch(id)?;
+        }
+        Ok(())
+    }
+
+    fn send(&mut self, id: u32, buffer: &mut [u8]) -> io::Result<()> {
+        let Some(ch) = self.channels.get_mut(&id) else {
+            return Ok(());
+        };
+        if !ch.read {
+            return Ok(());
+        }
+        match ch.socket.read(&mut buffer[..self.flight.quantum().min(ch.available)]) {
+            Ok(n @ 1..) => {
+                if self.local.is_none() {
+                    ch.available -= n;
+                }
+                ch.bulk = n >= 1024;
+                self.packet(DATA, id, &buffer[..n]);
+                let blocked = (self.flight.full(), self.flight.blocked(false));
+                if let Some(mark) = self.flight.sent(n) {
+                    self.packet(MARK, mark, &[]);
+                }
+                if blocked != (self.flight.full(), self.flight.blocked(false)) {
+                    self.refresh()?;
+                } else {
+                    self.watch(id)?;
+                }
+            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {}
+            _ => self.remove(id, true),
+        }
+        Ok(())
+    }
+
+    fn accept(&mut self) -> io::Result<()> {
+        let local = self.local.unwrap();
+        let socket = match local.clients.accept() {
+            Ok((s, _)) => s,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if self.channels.len() >= STREAMS {
+            return Ok(());
+        }
+        let id = self.next;
+        self.next = self.next.checked_add(1).ok_or_else(invalid)?;
+        self.add(id, socket)?;
+        self.packet(OPEN, id, &[]);
+        Ok(())
+    }
+
+    fn deliver(&mut self, id: u32) -> io::Result<()> {
+        let Some(ch) = self.channels.get_mut(&id) else {
+            return Ok(());
+        };
+        let before = ch.ready.len();
+        if flush(&self.events, &mut ch.socket, &mut ch.ready).is_err() {
+            self.pending -= before - ch.ready.len();
+            self.remove(id, true);
+            return Ok(());
+        }
+        let n = before - ch.ready.len();
+        self.pending -= n;
+        if ch.ready.is_empty() && ch.closing {
+            self.remove(id, false);
+        } else if self.local.is_some() {
+            ch.delivered += n;
+            if ch.delivered >= WINDOW / 8 {
+                let bytes = std::mem::take(&mut ch.delivered) as u32;
+                self.packet(CREDIT, id, &bytes.to_le_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    fn receive(&mut self, kind: u8, id: u32, bytes: &[u8]) -> io::Result<()> {
+        match kind {
+            LEAVE if self.local.is_some() && bytes.is_empty() && id == 0 => self.stopped = true,
+            MARK if bytes.is_empty() => self.packet(ACK, id, &[]),
+            ACK if bytes.is_empty() => {
+                let blocked = self.flight.full();
+                self.flight.ack(id)?;
+                if blocked != self.flight.full() {
+                    self.refresh()?;
+                }
+            }
+            PING if self.local.is_none() && bytes.is_empty() => self.packet(PONG, id, &[]),
+            PONG if self.local.is_some() && bytes.is_empty() && self.heartbeat.serial == id => {
+                if let Some(delay) = self.heartbeat.reply(Instant::now()) {
+                    self.local.unwrap().measured(delay);
+                }
+            }
+            OPEN if self.local.is_none() && bytes.is_empty() => match cli::connect_running()? {
+                Some(socket) => {
+                    self.keeper.ok_or_else(invalid)?.check()?;
+                    self.add(id, socket)?;
+                }
+                None => return Err(io::Error::other("remote Core exited")),
+            },
+            CLOSE if bytes.is_empty() => {
+                if let Some(ch) = self.channels.get_mut(&id) {
+                    ch.closing = true;
+                    self.watch(id)?;
+                    self.deliver(id)?;
+                }
+            }
+            CREDIT if self.local.is_none() && bytes.len() == 4 => {
+                if let Some(ch) = self.channels.get_mut(&id) {
+                    let n = u32::from_le_bytes(bytes.try_into().unwrap()) as usize;
+                    if n > WINDOW - ch.available {
+                        return Err(invalid());
+                    }
+                    ch.available += n;
+                    self.watch(id)?;
+                }
+            }
+            DATA if !bytes.is_empty() => {
+                let Some(ch) = self.channels.get_mut(&id) else {
+                    return Ok(());
+                }; // crossed a close
+                if ch.closing {
+                    return Err(invalid());
+                }
+                let before = ch.ready.len() + ch.partial.len();
+                if self.local.is_some() {
+                    if ch.ready.len() + bytes.len() > WINDOW {
+                        return Err(invalid());
+                    }
+                    ch.ready.push(bytes);
+                } else {
+                    // Only the host creates an environment. Never pass
+                    // another machine's shell, PATH or secrets to its Core.
+                    ch.partial.push(bytes);
+                    loop {
+                        let request = match ch.partial.take_frame(MAX_REQUEST) {
+                            Ok(Some(frame)) => host_request(&frame),
+                            Ok(None) => break,
+                            Err(()) => Err(invalid()),
+                        };
+                        match request {
+                            Ok(encoded) => ch.ready.push(&encoded),
+                            Err(_) => {
+                                self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                                self.remove(id, true);
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+                self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                if self.pending > MAX_PENDING {
+                    self.remove(id, true);
+                } else if !ch.ready.is_empty() {
+                    self.deliver(id)?;
+                }
+            }
+            _ => return Err(invalid()),
+        }
+        Ok(())
+    }
+
+    fn read_link(&mut self, buffer: &mut [u8]) -> io::Result<()> {
+        let n = match self.reader.read(buffer) {
+            Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "SSH connection ended")),
+            Ok(n) => n,
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if self.heartbeat.waiting {
+            self.heartbeat.progress = Instant::now();
+        }
+        self.input.push(&buffer[..n]);
+        // Keep the input allocation across rounds. The packet body
+        // borrows it until receive returns.
+        let mut input = std::mem::take(&mut self.input);
+        while input.len() >= 9 {
+            let raw = input.as_slice();
+            let id = u32::from_le_bytes(raw[1..5].try_into().unwrap());
+            let len = u32::from_le_bytes(raw[5..9].try_into().unwrap()) as usize;
+            if len > CHUNK {
+                return Err(invalid());
+            }
+            if raw.len() < len + 9 {
+                break;
+            }
+            self.receive(raw[0], id, &raw[9..9 + len])?;
+            input.take(9 + len);
+        }
+        self.input = input;
+        Ok(())
+    }
+
+    fn leave(&mut self) -> io::Result<bool> {
+        if self.local.is_none() {
+            // Tell the client this is deliberate before closing the
+            // encrypted pipe, so the supervisor will not redial it.
+            self.packet(LEAVE, 0, &[]);
+            let q = sys::Kqueue::new()?;
+            let until = Instant::now() + Duration::from_secs(3);
+            while !self.output.is_empty() && Instant::now() < until {
+                flush(&q, &mut self.writer, &mut self.output)?;
+                if !self.output.is_empty() {
+                    q.wait(&mut [EMPTY; 2], Some(until.saturating_duration_since(Instant::now())))?;
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn serve(mut self) -> io::Result<bool> {
+        let mut batch = [EMPTY; 64];
+        let mut buf = vec![0; 2 * CHUNK];
+        loop {
+            let timeout = if self.local.is_some() {
+                let (ping, after) = self.heartbeat.poll(Instant::now(), !self.channels.is_empty())?;
+                if let Some(serial) = ping {
+                    self.packet(PING, serial, &[]);
+                }
+                Some(after)
+            } else {
+                None
+            };
+            if !self.output.is_empty() {
+                flush(&self.events, &mut self.writer, &mut self.output)?;
+            }
+            let slow = self.output.len() >= if self.slow { QUEUED / 4 } else { QUEUED };
+            if self.slow != slow {
+                self.slow = slow;
+                self.refresh()?;
+            }
+            let n = self.events.wait(&mut batch, timeout)?;
+            if batch[..n].iter().any(|e| e.filter == sys::EVFILT_PROC) {
+                return Ok(false);
+            }
+            for event in &batch[..n] {
+                let fd = event.ident as RawFd;
+                if fd == self.reader.as_raw_fd() {
+                    self.read_link(&mut buf)?;
+                    if self.stopped {
+                        return Ok(true);
+                    }
+                } else if fd == self.writer.as_raw_fd() {
+                    continue;
+                } else if fd == self.stop {
+                    return self.leave();
+                } else if self.local.is_some_and(|l| l.clients.as_raw_fd() == fd) {
+                    self.accept()?;
+                } else if let Some(id) = self.ids.get(&fd).copied() {
+                    if event.filter == sys::EVFILT_READ {
+                        self.send(id, &mut buf)?;
+                    } else {
+                        self.deliver(id)?;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn flush(q: &sys::Kqueue, stream: &mut (impl Write + AsRawFd), out: &mut Queue) -> io::Result<()> {
+    while !out.is_empty() {
+        match stream.write(out.as_slice()) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => out.take(n),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                q.change(
+                    stream.as_raw_fd() as usize,
+                    sys::EVFILT_WRITE,
+                    sys::EV_ADD | sys::EV_ONESHOT,
+                    0,
+                )?;
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
+    use crate::consult::Call;
+    let host_shell = || {
+        let (shell, folder, mut vars) = cli::new_shell(&settings::current());
+        vars.retain(|v| !v.starts_with("SSH_") && !v.starts_with("MOONSHIP_TERMINAL="));
+        (shell, folder, vars)
+    };
+    let mut request = Request::decode(frame).ok_or_else(invalid)?;
+    if let Request::Helper { argv, .. } = &mut request
+        && let [name] = argv.as_mut_slice()
+        && crate::agents::Agent::named(name).is_some()
+        && let Some(path) = crate::directory::program(name)
+        && let Some(path) = path.to_str()
+    {
+        // A program in ~/.local/bin may be absent from sshd's PATH.
+        *name = path.to_owned();
+    }
+    match &mut request {
+        Request::Open { argv, cwd, env }
+        | Request::Helper { argv, cwd, env, .. }
+        | Request::Beside { argv, cwd, env, .. }
+        | Request::Restore { argv, cwd, env } => {
+            let (shell, folder, vars) = host_shell();
+            if argv.is_empty() {
+                *argv = shell;
+            }
+            if cwd.is_empty() || !std::path::Path::new(cwd).is_absolute() || !std::path::Path::new(cwd).is_dir() {
+                *cwd = folder;
+            }
+            *env = vars;
+        }
+        Request::Consult(Call::Ask { question, env } | Call::Start { question, env })
+        | Request::LegacyConsult(Call::Ask { question, env } | Call::Start { question, env }) => {
+            // Only the Core on the host knows the opening Terminal's folder.
+            question.cwd.clear();
+            *env = host_shell().2;
+            env.retain(|v| v.split_once('=').is_some_and(|(k, _)| !crate::core::foreign(k)));
+        }
+        Request::LegacyConsult(Call::Get { .. })
+        | Request::Consult(
+            Call::Get { .. } | Call::Inbox { .. } | Call::Reply { .. } | Call::Cancel { .. }
+            | Call::Resume { .. } | Call::Collected { .. },
+        ) => {}
+        // Neither protocol allows a Bridge to act as the running Helper.
+        Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
+        // Local administrative commands never travel through a Bridge.
+        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } => return Err(invalid()),
+        _ => {}
+    }
+    Ok(request.encode())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn both_consultation_protocols_use_the_host_environment_and_reject_helper_actions() {
+        use crate::consult::{Call, Question};
+        for wrap in [Request::LegacyConsult, Request::Consult] {
+            let frame = wrap(Call::Ask {
+                question: Question { cwd: "/client/project".into(), ..Question::default() },
+                env: vec!["CLIENT_PRIVATE=test".into()],
+            }).encode();
+            let forwarded = host_request(&frame[4..]).unwrap();
+            assert_eq!(forwarded[4], frame[4]);
+            let Some(Request::LegacyConsult(Call::Ask { question, env }) | Request::Consult(Call::Ask { question, env })) =
+                Request::decode(&forwarded[4..]) else { panic!("lost remote question") };
+            assert!(question.cwd.is_empty());
+            assert!(!env.iter().any(|s| s == "CLIENT_PRIVATE=test"));
+            assert!(host_request(&wrap(Call::Next).encode()[4..]).is_err());
+            assert!(host_request(&wrap(Call::Say { task: true, text: "edit".into(), key: "x".into() }).encode()[4..]).is_err());
+        }
+    }
+    #[test]
+    fn a_silent_route_expires_sooner_for_a_viewer_but_a_slow_route_can_keep_moving() {
+        let t = Instant::now();
+        let s = Duration::from_secs;
+        let mut pulse = Heartbeat::new(t);
+        assert_eq!(pulse.poll(t, false).unwrap(), (Some(1), s(12)));
+        let latency = Duration::from_millis(10);
+        assert_eq!(pulse.reply(t + latency), Some(latency));
+        assert_eq!(pulse.poll(t + s(1), false).unwrap(), (None, s(4)));
+        assert_eq!(pulse.poll(t + s(1), true).unwrap(), (Some(2), s(2)));
+        pulse.progress = t + s(2);
+        assert_eq!(pulse.poll(t + s(3), true).unwrap(), (None, s(1)));
+        assert!(pulse.poll(t + s(4), true).is_err());
+        assert_eq!(pulse.reply(t + s(4)), None);
+        assert_eq!(pulse.poll(t + s(4), true).unwrap(), (Some(3), s(12)));
+        pulse.progress = t + s(15);
+        assert!(pulse.poll(t + s(16), true).is_err());
+    }
+
+    #[test]
+    fn a_long_fast_path_can_fill_its_pipe_without_filling_a_slow_path_with_old_output() {
+        let mut link = Flight::new();
+        let long = Duration::from_millis(80);
+        for _ in 0..20 {
+            link.adjust(long);
+        }
+        assert_eq!(link.limit, WINDOW);
+        for _ in 0..12 {
+            link.adjust(long + Duration::from_millis(80));
+        }
+        assert!(link.limit <= CHUNK);
+        for _ in 0..10 {
+            link.adjust(Duration::from_millis(2));
+        }
+        assert!(link.limit > CHUNK);
+    }
+
+    #[test]
+    fn a_slow_transport_has_bounded_batches_and_a_separate_interactive_reserve() {
+        let mut link = Flight::new();
+        let first = link.sent(CHUNK).unwrap();
+        let second = link.sent(CHUNK).unwrap();
+        assert!(link.blocked(true));
+        assert!(!link.blocked(false));
+        for _ in 0..RESERVE / 1024 {
+            assert_eq!(link.quantum(), 1024);
+            assert!(link.sent(1024).is_none());
+        }
+        assert!(link.blocked(false));
+        link.ack(first).unwrap();
+        assert!(!link.blocked(true));
+        assert!(link.ack(second + 1).is_err());
+    }
+}

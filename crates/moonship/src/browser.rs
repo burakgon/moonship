@@ -59,6 +59,9 @@ must run in a Moonship Terminal. Open Moonship.app before using them."#;
 
 const LIMIT: u64 = 256 * 1024;
 const RESPONSE: u64 = 32 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const UNAVAILABLE: &str = "Chromium is unavailable. Start the installed Moonship desktop with 'moonship app' and try again";
+#[cfg(not(target_os = "linux"))]
 const UNAVAILABLE: &str = "Chromium is unavailable. Open Moonship.app and try again";
 
 fn socket() -> std::path::PathBuf {
@@ -67,6 +70,9 @@ fn socket() -> std::path::PathBuf {
 
 pub fn run(args: &[&str]) -> Result<(), String> {
     if matches!(args, [] | ["help" | "--help" | "-h"]) {
+        #[cfg(target_os = "linux")]
+        println!("{}", HELP.replace("Open Moonship.app", "Start the installed desktop with 'moonship app'"));
+        #[cfg(not(target_os = "linux"))]
         println!("{HELP}");
         return Ok(());
     }
@@ -193,5 +199,5 @@ fn request(stream: &mut UnixStream) -> Result<(), String> {
         }
         _ => return Err("browser access requires a process in the requesting Terminal".into()),
     };
-    macos::browser::submit(id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
+    desktop::browser::submit(id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
 }

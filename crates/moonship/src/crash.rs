@@ -16,7 +16,11 @@ pub fn report_panics(role: &'static str) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if let Some(home) = std::env::var_os("HOME") {
-            let _ = write(&Path::new(&home).join("Library/Logs/Moonship"), role, info);
+            let _ = write(
+                &Path::new(&home).join(if cfg!(target_os = "linux") { ".local/state/moonship/logs" } else { "Library/Logs/Moonship" }),
+                role,
+                info,
+            );
         }
         previous(info);
     }));

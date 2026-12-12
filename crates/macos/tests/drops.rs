@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 //! What a drop gives the App, read from a pasteboard as AppKit hands one
 //! to `performDragOperation:`: here a pasteboard of the test's own, never
 //! the user's clipboard.

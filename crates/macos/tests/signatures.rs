@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 //! Every Objective-C method the App sends is sent as a function of the
 //! types it is declared with: a wrong type is undefined behavior that
 //! nothing reports. These tests hold the declarations to the runtime's.

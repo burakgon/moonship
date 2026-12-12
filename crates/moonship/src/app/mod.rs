@@ -9,6 +9,8 @@ mod pane;
 pub mod renderer;
 mod card;
 mod close_card;
+mod computers;
+mod connection;
 mod find_bar;
 mod hook_card;
 pub mod icons;
@@ -27,8 +29,8 @@ pub mod window;
 use std::path::Path;
 
 use glyphs::Glyphs;
-use macos::font::Font;
-use macos::metal::Target;
+use desktop::font::Font;
+use desktop::graphics::Target;
 use renderer::{Renderer, View};
 use theme::Theme;
 
@@ -43,10 +45,10 @@ pub fn render_png(screen: &vt::Screen, theme: &Theme, font: Font, path: &Path) -
     let mut renderer = Renderer::new()?;
     let (cols, rows) = screen.size();
     let size = (usize::from(cols) * glyphs.cell.0, usize::from(rows) * glyphs.cell.1);
-    let texture = renderer.device().texture(macos::metal::PixelFormat::Bgra8, size.0, size.1, true)?;
+    let texture = renderer.device().texture(desktop::graphics::PixelFormat::Bgra8, size.0, size.1, true)?;
     let view = View { id: 0, connection: 0, screen, pictures: (screen, 0), x: 0, y: 0, cursor: true, copy_cursor: None, composing: ("", 0), selection: None, link: None, found: None };
     let frame = renderer.draw(Target::Texture(&texture), size, theme.background, theme, &mut glyphs, &[], &[view], None, &[])?;
     frame.commit();
     frame.wait();
-    macos::png::write(path, size.0, size.1, &texture.read())
+    desktop::png::write(path, size.0, size.1, &texture.read())
 }

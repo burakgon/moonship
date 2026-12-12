@@ -1,8 +1,8 @@
 //! The App's menus, and the commands they give it.
 
-use macos::appkit::MenuItem::{Action, Command as Do, Hidden, Separator, Services};
-use macos::appkit::Menu;
-use macos::appkit::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+use desktop::window::MenuItem::{Action, Command as Do, Hidden, Separator, Services};
+use desktop::window::Menu;
+use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
 
 /// What the App can be told to do, from a menu or by its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,10 +99,11 @@ pub enum Command {
     RestoreBrowser,
     ReopenBrowser,
     MarkupBrowser,
+    Computers,
 }
 
 impl Command {
-    const ALL: [Command; 61] = [
+    const ALL: [Command; 62] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -164,6 +165,7 @@ impl Command {
         Command::RestoreBrowser,
         Command::ReopenBrowser,
         Command::MarkupBrowser,
+        Command::Computers,
     ];
 
     pub fn browser_action(self) -> Option<&'static str> {
@@ -193,6 +195,7 @@ const MOONSHIP: Menu = Menu {
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
         Do("Set Up Agents…", Command::SetUpAgents as isize, "", 0),
         Separator,
+        #[cfg(target_os = "macos")]
         Do("Secure Keyboard Entry", Command::SecureKeyboardEntry as isize, "", 0),
         Separator,
         Services,
@@ -258,6 +261,7 @@ const VIEW: Menu = view!();
 /// The App's View menu, which puts the Sidebar away with Rex's key, its
 /// title saying what it does next, as Finder's and Mail's.
 const APP_VIEW: Menu = view!(
+    Do("Computers…", Command::Computers as isize, "", 0),
     Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
     Do("Hide Sidebar", Command::ToggleSidebar as isize, "/", COMMAND),
     Do("Toggle Browser Pane", Command::Browser as isize, "b", COMMAND | SHIFT),
@@ -340,7 +344,7 @@ const HELP: Menu = Menu { title: "Help", items: &[Do("Moonship Help", Command::H
 
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
 /// Ghostty's and iTerm2's open a terminal from it.
-pub const DOCK: [macos::appkit::MenuItem; 1] = [Do("New Terminal", Command::NewTerminal as isize, "", 0)];
+pub const DOCK: [desktop::window::MenuItem; 1] = [Do("New Terminal", Command::NewTerminal as isize, "", 0)];
 
 /// The menus of a window that shows one Terminal, with no Sidebar.
 pub const ONE: [Menu; 5] = [

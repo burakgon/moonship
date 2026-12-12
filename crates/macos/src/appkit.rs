@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::ffi::{CStr, c_void};
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -34,25 +34,9 @@ unsafe impl Encode for *mut NSRange {
 /// `NSNotFound`: no position.
 const NOT_FOUND: usize = isize::MAX as usize;
 
-/// `NSEventModifierFlags`: which modifiers are down. The low bits tell the
-/// left key from the right one.
-pub mod modifiers {
-    pub const CAPS_LOCK: usize = 1 << 16;
-    pub const SHIFT: usize = 1 << 17;
-    pub const CONTROL: usize = 1 << 18;
-    pub const OPTION: usize = 1 << 19;
-    pub const COMMAND: usize = 1 << 20;
-    pub const NUMERIC_PAD: usize = 1 << 21;
-    pub const FUNCTION: usize = 1 << 23;
-    pub const LEFT_CONTROL: usize = 0x1;
-    pub const LEFT_SHIFT: usize = 0x2;
-    pub const RIGHT_SHIFT: usize = 0x4;
-    pub const LEFT_COMMAND: usize = 0x8;
-    pub const RIGHT_COMMAND: usize = 0x10;
-    pub const LEFT_OPTION: usize = 0x20;
-    pub const RIGHT_OPTION: usize = 0x40;
-    pub const RIGHT_CONTROL: usize = 0x2000;
-}
+#[path = "../../desktop/events.rs"]
+mod events;
+pub use events::*;
 
 const KEY_DOWN: usize = 10;
 const KEY_UP: usize = 11;
@@ -69,170 +53,8 @@ const RIGHT_KEY: u16 = 0x7c;
 const DOWN_KEY: u16 = 0x7d;
 const UP_KEY: u16 = 0x7e;
 
-/// How the application shows itself (`NSApplicationActivationPolicy`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Policy {
-    /// In the Dock and the menu bar, as an ordinary app.
-    Regular = 0,
-    /// Never: no Dock icon, no menu bar, and it can never become active,
-    /// so it never takes focus. For tests.
-    Prohibited = 2,
-}
-
-/// What happened to a key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyKind {
-    Down,
-    Up,
-    /// A modifier key went down or up: `modifiers` says which are down now.
-    Modifiers,
-}
-
-/// A key pressed or released.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Key {
-    pub kind: Option<KeyKind>,
-    /// The key's virtual key code (`kVK_…`): where it is on the keyboard.
-    pub code: u16,
-    /// [`modifiers`] down with it.
-    pub modifiers: usize,
-    /// What the key types with its modifiers, in the keyboard's layout.
-    pub characters: String,
-    /// What it types with no modifiers at all.
-    pub base: String,
-    /// What it types with Shift alone.
-    pub shifted: String,
-    /// Held down long enough to repeat.
-    pub repeat: bool,
-    /// The text input methods made of the key press: empty if they made
-    /// none, as for keys that type nothing.
-    pub text: String,
-    /// The key went to text being composed by an input method, such as a
-    /// dead key or a Japanese input method's: then `text` is all it sends.
-    pub composing: bool,
-}
-
-/// What Option does to the keys pressed with it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OptionKey {
-    /// It types what the keyboard layout gives it, as in other apps.
-    Types,
-    /// It is Alt: its keys go to the handler with no text, never through
-    /// an input method.
-    Alt,
-    /// Alt on the U.S. layouts (U.S., ABC and U.S. International), whose
-    /// Option characters few type; it types on the others, which need it
-    /// for characters such as the @ of a Turkish keyboard.
-    #[default]
-    AltOnUsLayouts,
-    /// The left one is Alt, the right one types; or the other way round.
-    LeftAlt,
-    RightAlt,
-}
-
 /// The input sources on which Option is Alt for [`OptionKey::AltOnUsLayouts`].
 const US_LAYOUTS: [&str; 3] = ["com.apple.keylayout.US", "com.apple.keylayout.ABC", "com.apple.keylayout.USInternational-PC"];
-
-/// What the view tells its handler.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Event {
-    /// A change requested by the native browser pane.
-    Browser { id: u32, action: u32 },
-    Key(Key),
-    /// Text an input method commits outside a key press, as when a
-    /// candidate is clicked, or the emoji picker's.
-    Text(String),
-    /// Text an input method is composing, shown where the text cursor is
-    /// until it is committed or cancelled; empty when there is none.
-    /// `selected` is where the input method's own cursor is in it, in chars.
-    Marked { text: String, selected: usize },
-    /// The display is ready for the frame [`View::request_frame`] asked for.
-    Frame,
-    /// The view's size changed: in pixels, and pixels to a point.
-    Resized { width: usize, height: usize, scale: f64 },
-    /// A [`Waker`] woke the main thread.
-    Wake,
-    /// The window is closing.
-    Close,
-    /// A mouse button went down or came up, or the pointer moved.
-    Mouse(Mouse),
-    /// The pointer left the view, as off the window's edge.
-    Left,
-    /// The wheel or the trackpad scrolled.
-    Scroll(Scroll),
-    /// The window became the key window, or stopped being it.
-    Focus(bool),
-    /// Some of the window came to show on a screen, or none of it shows
-    /// any more: hidden, minimized, or covered whole by other windows.
-    Visible(bool),
-    /// Paste was chosen: the text on the pasteboard.
-    Paste(String),
-    /// Files or text were dropped on the view, at a pixel of it: each file
-    /// by its path, each piece of text as it is, in the order dragged.
-    Drop { items: Vec<Dropped>, x: f64, y: f64 },
-    /// Copy was chosen.
-    Copy,
-    /// The view's appearance changed: its window's, the application's or
-    /// the system's, whichever it follows.
-    Appearance,
-    /// One of the application's commands was chosen, from a menu or by its
-    /// key.
-    Command(isize),
-    /// A folder, or a file in one, was given to the application from
-    /// outside its window: dropped on its Dock icon, opened with it from
-    /// Finder, or sent by Finder's service.
-    Open(String),
-    /// The window entered or left native full screen, where its title bar
-    /// and traffic lights hide.
-    FullScreen(bool),
-}
-
-/// What was dropped on the view: a file, by its path, or text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Dropped {
-    File(String),
-    Text(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MouseKind {
-    Down,
-    Up,
-    /// Moved with a button held.
-    Dragged,
-    /// Moved with none held.
-    Moved,
-}
-
-/// What the mouse did.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Mouse {
-    pub kind: MouseKind,
-    /// 0 for the left button, 1 the right, 2 the middle, then the others.
-    pub button: usize,
-    /// Where, in pixels from the view's top left.
-    pub x: f64,
-    pub y: f64,
-    /// [`modifiers`] held.
-    pub modifiers: usize,
-    /// 1 for a single click, 2 for a double: for presses and releases.
-    pub clicks: usize,
-}
-
-/// A scroll of the wheel or the trackpad.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Scroll {
-    /// Positive toward the top and the left of what is scrolled: in lines,
-    /// or in points when `precise`.
-    pub dx: f64,
-    pub dy: f64,
-    /// A trackpad's (or a precise mouse's) scroll, in points.
-    pub precise: bool,
-    /// Where, in pixels from the view's top left.
-    pub x: f64,
-    pub y: f64,
-    pub modifiers: usize,
-}
 
 /// Where the view's events go, one at a time.
 pub trait Handler {
@@ -447,19 +269,6 @@ methods! {
     fn insert_text_message(string: Id, replacement: NSRange) = Protocol c"NSTextInputClient" c"insertText:replacementRange:";
 }
 
-/// What the pointer looks like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pointer {
-    Arrow,
-    /// Over text that can be selected.
-    Text,
-    /// Over a divider between things side by side, or one above the other.
-    ResizeAcross,
-    ResizeDown,
-    /// Over a link a click opens.
-    Link,
-}
-
 /// Shows the pointer as `pointer` until it is shown otherwise.
 pub fn set_pointer(pointer: Pointer) {
     let Some(class) = crate::objc::class(c"NSCursor") else { return };
@@ -606,30 +415,6 @@ fn appearance(dark: Option<bool>) -> Result<Id, String> {
     // SAFETY: an appearance's name.
     let appearance = unsafe { appearance_named(class, name.as_id()) };
     if appearance.is_null() { Err("no such appearance".into()) } else { Ok(appearance) }
-}
-
-/// A menu of the menu bar: its title and its items.
-#[derive(Debug)]
-pub struct Menu {
-    pub title: &'static str,
-    pub items: &'static [MenuItem],
-}
-
-/// An item of a menu, with its key and the modifier keys held with it.
-#[derive(Debug)]
-pub enum MenuItem {
-    /// One of AppKit's actions, sent to whatever responds to it.
-    Action(&'static str, &'static CStr, &'static str, usize),
-    /// One of the application's commands, told to the view as
-    /// `Event::Command` with its number.
-    Command(&'static str, isize, &'static str, usize),
-    /// A label discovered while opening a contextual menu.
-    Choice(String, isize),
-    /// Another key for a command, which the menu does not show.
-    Hidden(isize, &'static str, usize),
-    /// The Services submenu, which macOS fills.
-    Services,
-    Separator,
 }
 
 /// The window, holding the one view Moonship draws into.

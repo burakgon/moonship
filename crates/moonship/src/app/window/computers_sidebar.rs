@@ -1,0 +1,501 @@
+//! A computer has its own subscription, writer and navigation history.
+//! Only the visible one attaches to screens. Looking at a Sidebar must
+//! never dial a saved SSH address or create a new Terminal.
+use super::super::sidebar::machines::{Action, Group};
+use super::*;
+use crate::bridge::{self, Computer};
+
+#[derive(Default)]
+pub(super) struct Fleet {
+    hosts: Vec<Computer>,
+    others: HashMap<String, Parked>,
+    due: Option<Instant>,
+    scan: Option<mpsc::Receiver<Option<Scan>>>,
+    pressed: Option<Action>,
+    jobs: HashMap<String, mpsc::Receiver<Result<(), String>>>,
+    errors: HashMap<String, String>,
+    after: Option<(String, bool, Instant)>,
+}
+
+struct Parked {
+    connection: Connection,
+    bar: Bar,
+    requests: mpsc::Sender<Ask>,
+    alerts: Alerts,
+    trail: Trail,
+    told: bool,
+}
+
+impl Parked {
+    fn open(view: View, connection: Connection, writer: UnixStream) -> Self {
+        let (requests, queue) = mpsc::channel();
+        let told = sidebar::Shared::default();
+        let bar = Bar::new(told.clone());
+        let route = connection.clone();
+        let waker = view.waker();
+        std::thread::spawn(move || sidebar::follow(&told, &waker, &route, false));
+        let route = connection.clone();
+        let replies = view.waker();
+        std::thread::spawn(move || write(writer, &queue, route.remote(), || route.reconnect(|| true), || replies.wake()));
+        Self {
+            connection,
+            bar,
+            requests,
+            alerts: Alerts::default(),
+            trail: Trail::default(),
+            told: false,
+        }
+    }
+
+    fn ready(&self) -> bool {
+        self.told && !self.connection.stale()
+    }
+}
+
+// File systems, process checks and Unix listeners can stall. A slow
+// profile must never hold up the event thread, even on a different host.
+struct Scan {
+    hosts: Vec<Computer>,
+    opened: Vec<(Connection, UnixStream)>,
+    obsolete: Vec<Connection>,
+}
+impl Scan {
+    fn read(known: HashMap<String, Connection>, active: String, requested: Option<String>) -> Option<Self> {
+        let mut hosts = bridge::computers().ok()?;
+        hosts.retain(|h| !h.name.starts_with('@'));
+        let mut obsolete = Vec::new();
+        for (name, c) in &known {
+            if c.outdated() || (c.remote() && !hosts.iter().any(|h| h.name == *name && h.state != "offline")) {
+                obsolete.push(c.clone());
+            }
+        }
+        let mut opened = Vec::new();
+        for name in std::iter::once("local").chain(hosts.iter().filter(|h| h.state == "online").map(|h| h.name.as_str())) {
+            if name == active && requested.as_deref() != Some(name) {
+                continue;
+            }
+            if let Some(route) = known.get(name)
+                && !obsolete.iter().any(|old| old.same(route))
+            {
+                continue;
+            }
+            let host = if name == "local" {
+                None
+            } else {
+                let Ok(Some(host)) = bridge::online(name) else {
+                    continue;
+                };
+                Some(host)
+            };
+            let c = Connection::new(host, false);
+            if let Ok(writer) = c.stream(false) {
+                opened.push((c, writer));
+            }
+        }
+        Some(Self { hosts, opened, obsolete })
+    }
+}
+
+impl Fleet {
+    pub(super) fn bar(&self, route: &Connection) -> Option<&Bar> {
+        self.others.get(route.name()).filter(|p| p.connection.same(route)).map(|p| &p.bar)
+    }
+
+    pub(super) fn waiting(&self) -> usize {
+        self.others.values().filter(|p| p.ready()).map(|p| p.bar.waiting()).sum()
+    }
+    fn change(&mut self, view: View, name: String, connect: bool) {
+        if self.jobs.contains_key(&name) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.errors.remove(&name);
+        self.jobs.insert(name.clone(), rx);
+        self.due = None;
+        let waker = view.waker();
+        std::thread::spawn(move || {
+            let result = if name == "local" {
+                cli::local_connection(true).map(|_| ()).map_err(|e| e.to_string())
+            } else {
+                bridge::change(if connect { "connect" } else { "disconnect" }, &name, "")
+            };
+            let _ = tx.send(result);
+            waker.wake();
+        });
+    }
+
+    fn poll(&mut self, view: View, active: &Connection) -> bool {
+        self.jobs.retain(|name, rx| {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => Err("Connection stopped".into()),
+            };
+            self.due = None;
+            if let Err(reason) = result {
+                if self.after.as_ref().is_some_and(|(n, ..)| n == name) {
+                    self.after = None;
+                }
+                self.errors.insert(name.clone(), reason);
+            }
+            false
+        });
+        let mut dirty = false;
+        if let Some(job) = &self.scan {
+            match job.try_recv() {
+                Ok(Some(scan)) => {
+                    self.scan = None;
+                    self.hosts = scan.hosts;
+                    for old in scan.obsolete {
+                        let name = old.name();
+                        if self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
+                            self.pressed = None;
+                            self.others.remove(name);
+                            old.retire();
+                        }
+                    }
+                    for (route, writer) in scan.opened {
+                        let name = route.name().to_owned();
+                        if name == active.name() && !self.after.as_ref().is_some_and(|(n, ..)| *n == name) {
+                            continue;
+                        }
+                        if !self.others.contains_key(&name) {
+                            self.pressed = None;
+                            self.errors.remove(&name);
+                            self.others.insert(name, Parked::open(view, route, writer));
+                        }
+                    }
+                    dirty = true;
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.scan = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if self.scan.is_none() && self.due.is_none_or(|at| Instant::now() >= at) {
+            let interval = Duration::from_secs(1);
+            self.due = Some(Instant::now() + interval);
+            view.waker().wake_after(interval + Duration::from_millis(2));
+            let (tx, rx) = mpsc::channel();
+            self.scan = Some(rx);
+            let mut known = HashMap::from([(active.name().to_owned(), active.clone())]);
+            known.extend(self.others.iter().map(|(name, p)| (name.clone(), p.connection.clone())));
+            let active = active.name().to_owned();
+            let requested = self.after.as_ref().map(|(n, ..)| n.clone());
+            let waker = view.waker();
+            std::thread::spawn(move || {
+                let _ = tx.send(Scan::read(known, active, requested));
+                waker.wake();
+            });
+        }
+        for computer in self.others.values_mut() {
+            if computer.bar.take() {
+                computer.told = true;
+                let bar = &computer.bar;
+                if computer.alerts.hear(&bar.ids(), bar.heard(), |_| false, Instant::now()) {
+                    view.waker().wake_after(alerts::MERGE);
+                }
+                dirty = true;
+            }
+        }
+        dirty
+    }
+    fn groups(&self, active: &Connection) -> Vec<Group> {
+        let rows = |name: &str| self.others.get(name).filter(|p| p.ready()).map_or_else(Vec::new, |p| p.bar.previews());
+        let mut local = Group::local();
+        local.rows = rows("local");
+        let mut groups = vec![local];
+        for h in &self.hosts {
+            let (status, detail) = if self.jobs.contains_key(&h.name) {
+                ("connecting", "Updating…".to_owned())
+            } else if let Some(reason) = self.errors.get(&h.name) {
+                ("offline", format!("Failed · {reason}"))
+            } else if h.name == active.name() && h.state == "online" && active.stale() {
+                ("retrying", "Reconnecting…".into())
+            } else {
+                match h.state.as_str() {
+                    "online" => (
+                        "online",
+                        if h.detail.is_empty() {
+                            "Online".into()
+                        } else {
+                            format!("Online · {}", h.detail)
+                        },
+                    ),
+                    "connecting" => ("connecting", "Connecting…".into()),
+                    "retrying" => ("retrying", "Reconnecting…".into()),
+                    _ => (
+                        "offline",
+                        if h.detail.is_empty() {
+                            "Offline".into()
+                        } else {
+                            format!("Offline · {}", h.detail)
+                        },
+                    ),
+                }
+            };
+            groups.push(Group {
+                name: h.name.clone(),
+                status: status.into(),
+                detail,
+                rows: rows(&h.name),
+            });
+        }
+        if active.remote() && !groups.iter().any(|g| g.name == active.name()) {
+            groups.push(Group {
+                name: active.name().into(),
+                status: "removed".into(),
+                detail: "Removed".into(),
+                rows: vec![],
+            });
+        }
+        groups
+    }
+}
+
+impl Viewer {
+    pub(super) fn refresh_machines(&mut self, view: View) {
+        if self.bar.is_none() {
+            return;
+        }
+        if self.fleet.poll(view, &self.connection) {
+            self.update_groups(view);
+        }
+        let due: Vec<_> = self
+            .fleet
+            .others
+            .values_mut()
+            .filter_map(|p| p.alerts.due(Instant::now()).map(|alert| (p.connection.clone(), alert)))
+            .collect();
+        for (route, alert) in due {
+            self.deliver_alert(view, &route, alert);
+        }
+        if self.machine_blocked() {
+            self.fleet.after = None;
+        }
+        if let Some((name, create, until)) = self.fleet.after.clone() {
+            if Instant::now() > until {
+                self.fleet.after = None;
+            } else if !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) {
+                self.fleet.after = None;
+                if create {
+                    self.new_terminal();
+                }
+            }
+        }
+    }
+    fn update_groups(&mut self, view: View) {
+        let groups = self.fleet.groups(&self.connection);
+        if let Some(bar) = &mut self.bar
+            && bar.groups_changed(self.connection.name(), groups)
+        {
+            view.request_frame();
+        }
+    }
+
+    pub(super) fn show_waiting(&mut self, view: View) {
+        if let Some(id) = self.bar.as_ref().and_then(Bar::first_waiting) {
+            if let Some(bar) = &mut self.bar {
+                bar.expand_active();
+            }
+            self.look_at(view, id);
+            return;
+        }
+        let found = std::iter::once("local")
+            .chain(self.fleet.hosts.iter().map(|h| h.name.as_str()))
+            .find_map(|name| {
+                let p = self.fleet.others.get(name).filter(|p| p.ready())?;
+                Some((name.to_owned(), p.bar.first_waiting()?))
+            });
+        if let Some((name, id)) = found {
+            self.activate(view, &name, Some(id));
+        }
+    }
+
+    pub(super) fn visit_notification(&mut self, view: View, route: &Connection, id: u32) {
+        if self.machine_blocked() || route.stale() {
+            return;
+        }
+        if self.connection.same(route) {
+            if self.bar.as_ref().is_some_and(|b| b.ids().contains(&id)) {
+                if let Some(bar) = &mut self.bar {
+                    bar.expand_active();
+                }
+                self.look_at(view, id);
+            }
+        } else if self.fleet.bar(route).is_some() {
+            self.activate(view, route.name(), Some(id));
+        }
+    }
+
+    fn activate(&mut self, view: View, name: &str, id: Option<u32>) -> bool {
+        let Some(current) = &mut self.bar else {
+            return false;
+        };
+        if name == self.connection.name() && !self.connection.stale() {
+            current.expand_active();
+            view.request_frame();
+            return true;
+        }
+        if !self
+            .fleet
+            .others
+            .get(name)
+            .is_some_and(|p| p.ready() && id.is_none_or(|id| p.bar.ids().contains(&id)))
+        {
+            return false;
+        }
+        let mut next = self.fleet.others.remove(name).unwrap();
+        if let Some(id) = self.heard.take() {
+            let _ = self.requests.send((Request::Focused { id, focused: false }, None));
+        }
+        current.look(None);
+        current.browsers.sync(view, true, self.glyphs.scale, false);
+        if current.browsers.active.is_some() {
+            let _ = view.browser("focus-terminal");
+        }
+        current.point_at(None);
+        next.bar.inherit(current);
+        std::mem::swap(&mut self.connection, &mut next.connection);
+        std::mem::swap(current, &mut next.bar);
+        std::mem::swap(&mut self.requests, &mut next.requests);
+        std::mem::swap(&mut self.trail, &mut next.trail);
+        std::mem::swap(&mut self.alerts, &mut next.alerts);
+        std::mem::swap(&mut self.told, &mut next.told);
+        if next.connection.name() == name {
+            next.connection.retire();
+        } else {
+            self.fleet.others.insert(next.connection.name().to_owned(), next);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            view.cancel_paste();
+            view.set_desktop_commands(!self.connection.remote(), self.updater.is_some());
+        }
+        self.panes.clear();
+        self.pressed = None;
+        self.marked = Default::default();
+        self.keyboard = Keyboard::default();
+        self.link = None;
+        self.context = None;
+        self.copied = Arc::default();
+        self.foregrounds = Arc::default();
+        if std::mem::take(&mut self.copy_wanted) {
+            reply_text("");
+        }
+        self.focused = 0;
+        self.update_groups(view);
+        if let Some(bar) = &mut self.bar {
+            bar.expand_active();
+            bar.lay_out(self.size, self.glyphs.scale);
+        }
+        if let Some(id) = id {
+            self.select(view, id, true);
+        } else {
+            self.show(view);
+        }
+        self.hear(view);
+        true
+    }
+    fn machine_action(&mut self, view: View, action: Action) {
+        use super::super::computers::Map;
+        self.fleet.after = None;
+        let create = matches!(action, Action::New(_));
+        match action {
+            Action::Add => self.computers = Some(Map::adding(view)),
+            Action::Manage(name) => self.computers = Some(Map::manage(view, &name)),
+            Action::Fold(name) => {
+                if let Some(bar) = &mut self.bar {
+                    bar.fold_machine(name);
+                }
+            }
+            Action::Toggle(name, connect) => {
+                self.fleet.change(view, name, connect);
+                self.refresh_machines(view);
+            }
+            Action::Terminal(name, id) => {
+                self.activate(view, &name, Some(id));
+            }
+            Action::Select(name) | Action::New(name) => {
+                if self.activate(view, &name, None) {
+                    if create {
+                        self.new_terminal();
+                    }
+                } else {
+                    if name == "local" || self.fleet.hosts.iter().any(|h| h.name == name && h.state == "offline") {
+                        self.fleet.change(view, name.clone(), true);
+                    }
+                    self.fleet.due = None;
+                    self.fleet.after = Some((name, create, Instant::now() + Duration::from_secs(20)));
+                    self.refresh_machines(view);
+                }
+            }
+        }
+        view.request_frame();
+    }
+
+    fn machine_blocked(&self) -> bool {
+        self.bar.is_none()
+            || self.screen.is_some()
+            || self.hooking.is_some()
+            || self.closing.is_some()
+            || self.switching.is_some()
+            || self.renaming.is_some()
+            || self.computers.is_some()
+    }
+    pub(super) fn machine_input(&mut self, view: View, event: &Event) -> bool {
+        if self.machine_blocked() {
+            self.fleet.pressed = None;
+            self.fleet.after = None;
+            return false;
+        }
+        let Event::Mouse(mouse) = event else {
+            if matches!(event, Event::Key(_) | Event::Text(_) | Event::Command(_) | Event::Paste(_)) {
+                self.fleet.after = None;
+            }
+            return false;
+        };
+        if mouse.kind == MouseKind::Down {
+            self.fleet.after = None;
+            self.fleet.pressed = None;
+        }
+        if self.pressed.is_some() {
+            return false;
+        }
+        let hit = self.bar.as_ref().and_then(|bar| bar.machine_at(mouse.x, mouse.y));
+        match mouse.kind {
+            MouseKind::Down if mouse.button == 1 => match hit {
+                Some(Action::Manage(name) | Action::Select(name) | Action::New(name) | Action::Toggle(name, _))
+                    if name != "local" && self.fleet.hosts.iter().any(|h| h.name == name) =>
+                {
+                    self.machine_action(view, Action::Manage(name));
+                    true
+                }
+                _ => false,
+            },
+            MouseKind::Down if mouse.button == 0 && hit.is_some() => {
+                self.fleet.pressed = hit;
+                self.context = None;
+                self.point_bar(view, mouse.x, mouse.y);
+                true
+            }
+            MouseKind::Up if mouse.button == 0 && self.fleet.pressed.is_some() => {
+                let pressed = self.fleet.pressed.take();
+                if let Some(action) = hit
+                    && pressed.as_ref() == Some(&action)
+                    && (mouse.clicks <= 1 || matches!(action, Action::New(_)))
+                {
+                    self.machine_action(view, action);
+                }
+                true
+            }
+            MouseKind::Dragged if self.fleet.pressed.is_some() => true,
+            MouseKind::Moved if hit.is_some() => {
+                self.fleet.pressed = None;
+                self.hover(view, mouse.x, mouse.y, mouse.modifiers);
+                self.point_bar(view, mouse.x, mouse.y);
+                true
+            }
+            _ => false,
+        }
+    }
+}

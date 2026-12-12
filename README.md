@@ -9,17 +9,19 @@
 
 <p align="center">
   <b>A native home for your coding agents and the terminals they run in.</b><br>
-  A Rust terminal drawn with Metal and a built-in Chromium browser shared with your Moonship agents.
+  A Rust terminal for macOS and Linux with a built-in Chromium browser and live connections between computers.
 </p>
 
 <p align="center">
   <a href="https://github.com/burakgon/moonship/releases/latest/download/Moonship.dmg"><b>Download for macOS</b></a>
   &nbsp;·&nbsp;
-  <a href="#chromium-in-moonship">Browser controls</a>
+  <a href="docs/linux.md"><b>Install on Linux</b></a>
+  &nbsp;·&nbsp;
+  <a href="#connect-computers">Connect computers</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/burakgon/moonship/releases">Releases</a>
   &nbsp;·&nbsp;
-  macOS 26 or later, Apple Silicon
+  macOS 26+ on Apple Silicon · Linux x86-64
 </p>
 
 <picture>
@@ -28,6 +30,26 @@
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
+
+## Connect computers
+
+Click **Add computer** at the bottom of the Sidebar. Each computer has its own heading and **+** button. Click a Terminal to switch computers in the same window. Use the power button to connect or disconnect. **•••** opens the route details, where you can edit the address or remove the computer. When a link breaks, the programs keep running there. Moonship keeps your last screen visible and waits for a fresh one before accepting input.
+
+<p align="center">
+  <img src="docs/images/computers.png" width="850" alt="The Computers map with a connected studio and an offline build host. This illustration uses two isolated local test profiles.">
+</p>
+
+After verifying the host key and setting up SSH key login, try these commands with your own address.
+
+```sh
+moonship bridge add studio dev@studio.example.net
+moonship bridge connect studio
+moonship bridge map
+moonship --on studio layout
+moonship --on studio app
+```
+
+Use your LAN, a VPN or an SSH alias with a jump host. [The Bridge guide](docs/bridges.md) covers setup, the CLI, incoming connections, recovery and performance tests. The picture shows the [local test fixture](crates/moonship/tests/bridges.rs). Its time excludes the network. See [latency, recovery and CLI measurements](docs/benchmarks/bridges.md) for a real two-computer test.
 
 ## Terminal benchmarks
 
@@ -67,13 +89,19 @@ Moonship refreshes its installed skill on app updates and at launch. It preserve
 
 ## The window
 
+On Linux, **F10** opens the GTK menu. The button on the left toggles the Sidebar, and the magnifying glass on the right searches the current Terminal. See the [Linux guide](docs/linux.md) for shortcuts and setup on Wayland and X11.
+
+<p align="center">
+  <img src="docs/images/linux-sidebar.png" width="850" alt="Moonship on Linux with the GTK menu open, a local Terminal, Studio connected and Workshop offline. The test uses isolated local profiles.">
+</p>
+
 **Tabs and panes are the same thing.** Drag a row beside another to make a split. Drag it out to make it a tab again. Its Helpers follow it. Pin the ones you keep at the top.
 
-**Find that counts.** ⌘F shows "3 of 14" as you type, matching case only when you type a capital.
+**Find that counts.** ⌘F on macOS or Ctrl+Shift+F on Linux shows "3 of 14" as you type, matching case only when you type a capital.
 
-**Copy without the mouse.** ⇧⌘C puts a cursor in the history: move as in vim, select cells, lines or a block, search with `/`, and `y` copies. Your program keeps writing underneath.
+**Copy without the mouse.** Press ⇧⌘C on macOS or Ctrl+Shift+X on Linux to put a cursor in the history. Move as in vim, select cells, lines or a block, search with `/`, and `y` copies. Your program keeps writing underneath.
 
-**Links and files.** ⌘-click opens a link, even one wrapped across lines; drop a file and its path is typed, escaped for the shell. Closing a terminal whose program is still at work asks first.
+**Links and files.** ⌘-click on macOS or Ctrl+click on Linux opens a link, even one wrapped across lines. Drop a file and its path is typed, escaped for the shell. Closing a terminal whose program is still at work asks first.
 
 **Any terminal, from anywhere.** `moonship attach <id>` shows a Moonship terminal inside any other terminal and lets you type into it; Ctrl-\ lets go.
 
@@ -91,7 +119,7 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 | You quit the app, or it crashes | Every program keeps running, its screen and history intact |
 | Moonship updates itself | The engine moves to the new version in place: the same processes, not a byte lost or repeated |
 | The engine crashes, even to `kill -9` | It starts again and every screen is rebuilt exactly |
-| The Mac restarts | The layout and folders return, and agents resume their conversations |
+| The computer restarts | The layout and folders return, and agents resume their conversations |
 
 ## Its own terminal engine
 
@@ -114,11 +142,11 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 
 ## What ships in Moonship
 
-**One app.** The terminal uses Rust and macOS without third-party crates. Moonship.app also contains the Chromium Embedded Framework, a native browser adapter and sandboxed browser helpers. The Apple Silicon bundle contains about 334 MiB of files. After copying the app from the disk image, we measured about 300 MiB on APFS with file compression. All bundled Chromium languages are included.
+**One app.** The terminal uses Rust without third-party crates. Metal draws the Mac window. GTK and OpenGL draw the Linux window. The distribution also contains the Chromium Embedded Framework, a native browser adapter and sandboxed browser helpers. The Apple Silicon bundle contains about 334 MiB of files. After copying the app from the disk image, we measured about 300 MiB on APFS with file compression. All bundled Chromium languages are included.
 
 **Smaller updates.** Starting with 0.1.13, Moonship checks whether it can update a copy of your installed app by downloading only the changed blocks. It automatically uses a full archive if needed and verifies the complete app before installing it. Moonship 0.1.12 and earlier use the full ZIP for this upgrade, which can leave the files uncompressed until the next update.
 
-**No Moonship account, telemetry or activation.** Set `updates = off` to turn off the automatic update check to GitHub. An update installs only if BGN Research signed it, and crash reports stay on your Mac. Chromium makes network requests when you browse.
+**No Moonship account, telemetry or activation.** Set `updates = off` to turn off the automatic update check to GitHub. An update installs only if BGN Research signed it, and crash reports stay on your computer. Chromium makes network requests when you browse.
 
 **Yours to set.** Light, dark and true-black OLED themes that follow macOS, or any Ghostty or iTerm2 theme you import, the App tinted to match; your font, sounds, and what a new Terminal runs: one plain text file, applied as you save it.
 
@@ -170,11 +198,11 @@ Press **⇧⌘P** or click the magnifying glass above the Sidebar. Type part of 
 
 ## Chromium in Moonship
 
-Chromium comes with Moonship.app and updates with it. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. The browser appears in the Sidebar with a globe and the selected tab’s title. Click the row to focus the page.
+Chromium comes with both desktop packages and updates with them. The shortcuts here are for macOS. See [Linux keyboard controls](docs/linux.md) for GTK. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. The browser appears in the Sidebar with a globe and the selected tab’s title. Click the row to focus the page.
 
 Drag the six dots, a tab title or the Sidebar row to an edge of a pane. The highlight shows where the browser will land. Drop it between groups in the Sidebar for a tab of its own. To put it back, select the terminal and drag the browser row onto the terminal. Esc cancels a drag. Right-click a browser row to move or close the pane.
 
-Moving a pane keeps its tabs and their page IDs. Closing the original terminal closes its browser tabs wherever they are displayed. **Extensions → Visit Chrome Web Store** and **Manage extensions** open in tabs inside the same pane.
+Moving a pane keeps its tabs and their page IDs. Closing the original terminal closes its browser tabs wherever they are displayed. On macOS, **Extensions → Visit Chrome Web Store** and **Manage extensions** open in tabs inside the same pane. On Linux, use the pane menu to open them in a separate Chromium window.
 
 | To | Use |
 | --- | --- |
@@ -227,7 +255,9 @@ Chromium starts on the first page. Closing the last page frees its renderer. The
 
 ## Build it yourself
 
-With Rust and Xcode, whose `actool` makes the icon:
+On Linux, see the [package, build and test instructions](docs/linux.md).
+
+On macOS, use Rust and Xcode. Xcode’s `actool` makes the icon.
 
 ```sh
 cargo build --release

@@ -12,7 +12,6 @@ use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -233,8 +232,7 @@ impl Burst {
 
 impl Keeper {
     fn start(runtime: Runtime) -> io::Result<Option<Self>> {
-        std::fs::create_dir_all(&runtime.dir)?;
-        std::fs::set_permissions(&runtime.dir, std::fs::Permissions::from_mode(0o700))?;
+        runtime.ensure_private()?;
         let lock = File::options().create(true).truncate(false).write(true).open(runtime.lock())?;
         if !sys::try_lock(&lock)? {
             return Ok(None);

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 /// Reissue a read or a keyed change lost during a Core restart. The
 /// Keeper keeps the Terminal, the receipt and the outstanding question.
 pub(super) fn exchange(call: Call) -> Result<Vec<Turn>, String> {
-    let request = Request::Consult(call);
+    let mut request = Request::Consult(call);
     for attempt in 0..50 {
         match crate::cli::ask_running(&request) {
             Ok(Some(Reply::Turns(turns))) => return Ok(turns),
@@ -20,6 +20,16 @@ pub(super) fn exchange(call: Call) -> Result<Vec<Turn>, String> {
             Ok(Some(Reply::Failed { reason })) => return Err(reason),
             Ok(Some(_)) => return Err("unexpected reply from the Core".into()),
             Ok(None) if attempt == 0 => return Err("ask from a running Moonship Terminal".into()),
+            // Through 0.2.1 a Bridge closes just this channel for a new
+            // request number. Reuse the original key if the reply was lost.
+            Err(e) if crate::bridge::selected().is_some()
+                && matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe) =>
+            {
+                if let Request::Consult(call @ (Call::Ask { .. } | Call::Get { .. })) = request {
+                    request = Request::LegacyConsult(call);
+                    continue;
+                }
+            }
             _ => (),
         }
         std::thread::sleep(Duration::from_millis(40));
@@ -44,10 +54,14 @@ fn message(text: &str) -> Result<String, String> {
     Ok(input)
 }
 
+fn cli_prefix() -> String {
+    crate::bridge::selected().map_or_else(|| "moonship".into(), |host| format!("moonship --on {}", host.name))
+}
+
 fn json(t: &Turn) -> String {
     let q = &t.question;
     let next = if t.state == State::NeedsInput {
-        let command = format!("moonship reply --parent {} {} <text>", q.parent, t.id);
+        let command = format!("{} reply --parent {} {} <text>", cli_prefix(), q.parent, t.id);
         format!(r#","next":{}"#, quoted(&command))
     } else {
         String::new()
@@ -72,6 +86,7 @@ pub(super) fn submit(question: Question) -> Result<Turn, String> {
     question.check()?;
     let env = match question.target()? {
         super::Target::Helper(_) => vec![],
+        super::Target::Program(_) if crate::bridge::selected().is_some() => vec![],
         super::Target::Program(name) if crate::directory::program(name).is_none() => {
             return Err(format!("cannot start {name}, run moonship agents to see available programs"));
         }
@@ -178,7 +193,14 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
             q.agent = (*name).into();
             q.text = message(text)?;
             q.task = cmd == "assign";
-            q.cwd = std::env::current_dir().map_err(|e| e.to_string())?.display().to_string();
+            q.cwd = if crate::bridge::selected().is_some() {
+                if q.parent == 0 {
+                    return Err("specify --parent with a Terminal on the other computer".into());
+                }
+                "/".into()
+            } else {
+                std::env::current_dir().map_err(|e| e.to_string())?.display().to_string()
+            };
             if q.key.is_empty() {
                 q.key = receipt()?;
             }
@@ -199,17 +221,17 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
     } else if matches!(cmd, "cancel" | "unqueue") && turn.state == State::Cancelled {
         println!("{}", clean(&turn.answer));
     } else if turn.pending() {
-        eprintln!("still working, continue with moonship answer {}", turn.id);
+        eprintln!("still working, continue with {} answer {}", cli_prefix(), turn.id);
     } else if matches!(turn.state, State::Answered | State::NeedsInput | State::Clarified) {
         println!("{}", clean(&turn.answer));
         if turn.state == State::NeedsInput {
             if turn.question.task {
                 eprintln!("Reply continues this Task with edits allowed in {}", clean(&turn.question.cwd));
             }
-            eprintln!("reply with moonship reply {} <text>", turn.id);
+            eprintln!("reply with {} reply --parent {} {} <text>", cli_prefix(), turn.question.parent, turn.id);
         }
     } else if turn.state == State::Paused {
-        eprintln!("queue paused, check moonship history {}", turn.id);
+        eprintln!("queue paused, check {} history {}", cli_prefix(), turn.id);
     } else {
         eprintln!("{} @{}  ·  {}", turn.question.agent, turn.terminal, clean(&turn.answer));
     }

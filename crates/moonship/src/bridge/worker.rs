@@ -1,0 +1,558 @@
+//! A single detached process owns each live SSH connection. The SSH
+//! process never inherits the Terminal, its input or a local Core socket.
+//! The lock is authoritative even if the App or worker died abruptly.
+use super::{mux, profile::Host};
+use crate::{cli, runtime::Runtime, sys};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const MAGIC: &[u8; 8] = b"MOONBR01";
+const HELLO: usize = 8 + 16 + 4 + 8;
+const DIAL: Duration = Duration::from_secs(12);
+
+fn private_file(path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
+    file.write_all(data)?;
+    file.sync_all()
+}
+
+fn device() -> io::Result<[u8; 16]> {
+    let settings = crate::settings::path().ok_or_else(|| io::Error::other("no configuration directory"))?;
+    let dir = settings
+        .parent()
+        .ok_or_else(|| io::Error::other("no settings directory"))?;
+    let file = dir.join("device-id");
+    if !file.exists() {
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        let mut id = [0; 16];
+        sys::random(&mut id)?;
+        let staged = dir.join(format!(".device-{}", std::process::id()));
+        private_file(&staged, &id)?;
+        let result = fs::hard_link(&staged, &file);
+        let _ = fs::remove_file(staged);
+        if let Err(e) = result
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e);
+        }
+    }
+    fs::read(file)?
+        .try_into()
+        .map_err(|_| io::Error::other("invalid Moonship device identity"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Keeper {
+    pub pid: i32,
+    started: u64,
+}
+impl Keeper {
+    pub fn current() -> io::Result<Self> {
+        let pid = fs::read_to_string(Runtime::locate().keeper_pid_file())?
+            .trim()
+            .parse::<i32>()
+            .map_err(io::Error::other)?;
+        let started = sys::process(pid)
+            .ok_or_else(|| io::Error::other("Keeper is gone"))?
+            .started;
+        Ok(Self { pid, started })
+    }
+
+    // Check after connect, before the first byte. The socket is fixed
+    // now and cannot move to a replacement with recycled Terminal IDs.
+    pub fn check(self) -> io::Result<()> {
+        if Self::current()? != self {
+            return Err(io::Error::other("remote Keeper changed"));
+        }
+        Ok(())
+    }
+}
+
+/// The only network-facing entry point. Its stdin and stdout are carried
+/// by the user's authenticated SSH command. It never listens on TCP.
+pub fn serve() -> io::Result<()> {
+    let identity = device()?;
+    // Waiting for a real reply also orders the welcome after publication
+    // of the Keeper's pid file on a cold start.
+    if !matches!(cli::ask(&crate::wire::Request::Layout)?, crate::wire::Reply::Sidebar(_)) {
+        return Err(io::Error::other("remote Core did not become ready"));
+    }
+    let keeper = Keeper::current()?;
+    let reader = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let mut writer = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    let mut hello = Vec::with_capacity(HELLO);
+    hello.extend_from_slice(MAGIC);
+    hello.extend_from_slice(&identity);
+    hello.extend_from_slice(&keeper.pid.to_le_bytes());
+    hello.extend_from_slice(&keeper.started.to_le_bytes());
+    let incoming = super::incoming::Incoming::new()?;
+    writer.write_all(&hello)?;
+    match mux::run(reader, writer, mux::Side::Host(keeper, &incoming.stop)) {
+        Err(e) if matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe) => Ok(()),
+        result => result.map(drop),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Paths {
+    base: PathBuf,
+    pin: PathBuf,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut result = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(result, "{byte:02x}");
+    }
+    result
+}
+
+#[derive(Debug)]
+pub(super) enum Status {
+    Offline(String),
+    Connecting,
+    Retrying(String),
+    Online { epoch: String, delay: String },
+}
+impl Status {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Offline(_) => "offline",
+            Self::Connecting => "connecting",
+            Self::Retrying(_) => "retrying",
+            Self::Online { .. } => "online",
+        }
+    }
+    pub fn detail(self) -> String {
+        match self {
+            Self::Offline(reason) | Self::Retrying(reason) => reason,
+            Self::Connecting => String::new(),
+            Self::Online { delay, .. } => delay,
+        }
+    }
+}
+
+impl Paths {
+    pub fn for_host(h: &Host) -> io::Result<Self> {
+        let runtime = Runtime::locate();
+        runtime.ensure_private()?;
+        let digest = hex(&sys::sha256(h.pin().map_err(io::Error::other)?.as_os_str().as_encoded_bytes())[..8]);
+        let base = runtime.dir.join(format!("b{digest}"));
+        Ok(Self {
+            base,
+            pin: h.pin().map_err(io::Error::other)?,
+        })
+    }
+    fn file(&self, extension: &str) -> PathBuf {
+        self.base.with_extension(extension)
+    }
+    fn lock(&self) -> io::Result<File> {
+        File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(self.file("lock"))
+    }
+    fn running(&self) -> io::Result<bool> {
+        // Probing with an exclusive flock can race another probe or the
+        // worker that is starting. Only the active worker owns this socket.
+        match UnixDatagram::unbound()?.connect(self.file("stop")) {
+            Ok(()) => Ok(true),
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+    fn publish(&self, s: &str) -> io::Result<()> {
+        let tmp = self.file("tmp");
+        fs::write(&tmp, s)?;
+        fs::rename(tmp, self.file("status"))
+    }
+    fn state(&self) -> String {
+        fs::read_to_string(self.file("status")).unwrap_or_default()
+    }
+    pub(super) fn status(&self) -> Status {
+        let running = self.running().unwrap_or(false);
+        let text = self.state();
+        let (name, data) = text.split_once(' ').unwrap_or((&text, ""));
+        match name {
+            "offline" => Status::Offline(data.into()),
+            _ if !running => Status::Offline(String::new()),
+            "retrying" => Status::Retrying(data.into()),
+            "online" => {
+                let (epoch, delay) = data.split_once(' ').unwrap_or((data, ""));
+                Status::Online {
+                    epoch: epoch.into(),
+                    delay: delay.into(),
+                }
+            }
+            _ => Status::Connecting,
+        }
+    }
+    pub fn forget(&self) -> io::Result<()> {
+        self.stop()?;
+        for path in [
+            self.pin.clone(),
+            self.file("status"),
+            self.file("log"),
+            self.file("sock"),
+            self.file("stop"),
+        ] {
+            if let Err(e) = fs::remove_file(path)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+    pub fn stop(&self) -> io::Result<()> {
+        let until = Instant::now() + Duration::from_secs(4);
+        let tx = UnixDatagram::unbound()?;
+        tx.set_nonblocking(true)?;
+        while self.running()? {
+            let _ = tx.send_to(b"stop", self.file("stop"));
+            if Instant::now() >= until {
+                return Err(io::Error::other("bridge did not stop"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
+    fn socket(&self, epoch: &str) -> PathBuf {
+        self.file(&hex(&sys::sha256(epoch.as_bytes())[..6]))
+    }
+    fn check(&self, hello: &[u8; HELLO]) -> io::Result<String> {
+        if &hello[..8] != MAGIC {
+            return Err(io::Error::other("incompatible bridge, or login shell wrote to stdout"));
+        }
+        let identity = &hello[8..24];
+        match private_file(&self.pin, identity) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if fs::read(&self.pin)? != identity {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Moonship device identity changed. Check the remote computer before pairing again",
+                    ));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(hex(&hello[8..]))
+    }
+}
+
+pub struct Local<'a> {
+    paths: &'a Paths,
+    pub clients: UnixListener,
+    pub stop: &'a UnixDatagram,
+    epoch: String,
+}
+impl Local<'_> {
+    pub fn measured(&self, latency: Duration) {
+        let _ = self.paths.publish(&format!(
+            "online {} {:.2} ms",
+            self.epoch,
+            latency.as_secs_f64() * 1000.
+        ));
+    }
+}
+impl Drop for Local<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.paths.socket(&self.epoch));
+    }
+}
+
+/// One App must never silently switch machines, or bind old Terminal
+/// numbers to new programs after a reboot. The socket includes a digest
+/// of the host device ID and the Keeper's process identity.
+#[derive(Debug, Clone)]
+pub struct Destination {
+    pub name: String,
+    paths: Paths,
+    epoch: String,
+}
+
+impl Destination {
+    // Listing a computer must never start or restart its transport.
+    pub(super) fn online(host: &Host) -> io::Result<Option<Self>> {
+        let paths = Paths::for_host(host)?;
+        if let Status::Online { epoch, .. } = paths.status()
+            && epoch.len() == 56 && paths.socket(&epoch).exists()
+        {
+            return Ok(Some(Self { name: host.name.clone(), paths, epoch }));
+        }
+        Ok(None)
+    }
+    pub fn stream(&self) -> io::Result<UnixStream> {
+        UnixStream::connect(self.paths.socket(&self.epoch))
+    }
+    pub fn state(&self) -> &'static str {
+        match self.paths.status() {
+            Status::Online { epoch, .. } if epoch == self.epoch => "online",
+            Status::Online { .. } => "restarted",
+            Status::Retrying(_) | Status::Connecting => "retrying",
+            Status::Offline(_) => "offline",
+        }
+    }
+    pub fn retrying(&self) -> bool {
+        matches!(self.state(), "online" | "retrying")
+    }
+    pub fn connect(host: &Host) -> io::Result<Self> {
+        let paths = Paths::for_host(host)?;
+        let mut child = None;
+        if !paths.running()? {
+            let mut command = Command::new(std::env::current_exe()?);
+            command
+                .args(["bridge", "supervise", &host.name])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            child = Some(cli::detached(&mut command)?);
+        }
+        let started = Instant::now();
+        loop {
+            let state = paths.status();
+            if let Status::Online { epoch, .. } = &state
+                && epoch.len() == 56
+                && paths.socket(epoch).exists()
+            {
+                if let Some(mut child) = child {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                }
+                return Ok(Self {
+                    name: host.name.clone(),
+                    paths,
+                    epoch: epoch.clone(),
+                });
+            }
+            if let Some(process) = &mut child
+                && process.try_wait()?.is_some()
+            {
+                child = None;
+            }
+            if started.elapsed() > DIAL + Duration::from_secs(1)
+                || (child.is_none()
+                    && matches!(state, Status::Offline(_))
+                    && started.elapsed() > Duration::from_millis(65))
+            {
+                return Err(io::Error::other(format!(
+                    "{} unavailable. {} {}",
+                    host.name,
+                    state.name(),
+                    state.detail()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+// Consume stderr concurrently so that an SSH diagnostic cannot block the
+// transport. Keep the bounded tail in memory, including host key failures.
+fn diagnostic(mut pipe: impl Read) -> String {
+    let mut buf = [0; 4096];
+    let mut last = Vec::with_capacity(buf.len());
+    while let Ok(n @ 1..) = pipe.read(&mut buf) {
+        let discard = (last.len() + n).saturating_sub(buf.len());
+        last.drain(..discard);
+        last.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8_lossy(&last)
+        .lines()
+        .next_back()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(220)
+        .collect()
+}
+
+fn ssh(host: &Host) -> io::Result<Child> {
+    let mut ssh = Command::new("ssh");
+    ssh.args([
+        "-T",
+        "-oBatchMode=yes",
+        "-oStrictHostKeyChecking=yes",
+        "-oConnectTimeout=8",
+        "-oConnectionAttempts=1",
+        "-oControlPath=none",
+        "-oControlMaster=no",
+        "-oForwardAgent=no",
+        "-oForwardX11=no",
+        "-oClearAllForwardings=yes",
+        "-oPermitLocalCommand=no",
+        "-oServerAliveInterval=5",
+        "-oServerAliveCountMax=2",
+        "-oRemoteCommand=none",
+    ]);
+    if let Some(identity) = &host.identity {
+        // OpenSSH otherwise warns and tries its defaults if -i is missing.
+        if !Path::new(identity).is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "SSH identity file unavailable",
+            ));
+        }
+        ssh.args(["-oIdentitiesOnly=yes", "-i", identity]);
+    }
+    if let Some(port) = host.port {
+        ssh.arg("-p").arg(port.to_string());
+    }
+    if let Some(key) = &host.key {
+        ssh.arg("-o").arg(format!("HostKeyAlias={key}"));
+    }
+    let addr = if let Some((user, addr)) = host.address.split_once('@') {
+        ssh.args(["-l", user]);
+        addr
+    } else {
+        &host.address
+    };
+    ssh.args(["--", addr]);
+    // The only user-controlled token in the remote command can be an
+    // absolute path with a strictly validated character set.
+    if let Some(bin) = &host.binary {
+        ssh.arg(format!("exec {bin} bridge serve"));
+    } else {
+        ssh.arg(r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then exec "$p" bridge serve; fi; done; exec moonship bridge serve'"#);
+    }
+    ssh.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> io::Result<bool> {
+    let mut child = ssh(host)?;
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(diagnostic(stderr));
+    });
+    let result = (|| {
+        let mut reader = File::from(OwnedFd::from(child.stdout.take().unwrap()));
+        let writer = File::from(OwnedFd::from(child.stdin.take().unwrap()));
+        let events = sys::Kqueue::new()?;
+        for fd in [reader.as_raw_fd(), stop.as_raw_fd()] {
+            events.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
+        }
+        let mut hello = [0; HELLO];
+        let mut got = 0;
+        let mut ready = [sys::Kevent {
+            ident: 0,
+            filter: 0,
+            flags: 0,
+            fflags: 0,
+            data: 0,
+            udata: 0,
+        }; 4];
+        let until = Instant::now() + DIAL;
+        while got < HELLO {
+            if Instant::now() >= until {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "SSH handshake timed out"));
+            }
+            let n = events.wait(&mut ready, Some(until.saturating_duration_since(Instant::now())))?;
+            if ready[..n].iter().any(|e| e.ident == stop.as_raw_fd() as usize) {
+                return Ok(true);
+            }
+            if n == 0 {
+                continue;
+            }
+            let read = reader.read(&mut hello[got..])?;
+            if read == 0 {
+                return Err(io::Error::other("SSH ended before the remote Moonship answered"));
+            }
+            got += read;
+        }
+        drop(events);
+        let epoch = paths.check(&hello)?;
+        let socket = paths.socket(&epoch);
+        let _ = fs::remove_file(&socket);
+        let clients = UnixListener::bind(socket)?;
+        clients.set_nonblocking(true)?;
+        let local = Local {
+            clients,
+            stop,
+            paths,
+            epoch,
+        };
+        paths.publish(&format!("online {}", local.epoch))?;
+        *ever = true;
+        mux::run(reader, writer, mux::Side::Client(&local))
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    let hint = rx.recv_timeout(Duration::from_millis(125)).unwrap_or_default();
+    if hint.is_empty() {
+        return result;
+    }
+    result.map_err(|error| {
+        let kind = if [
+            "Host key verification failed",
+            "Permission denied",
+            "REMOTE HOST IDENTIFICATION HAS CHANGED",
+            "no matching host key type",
+            "Too many authentication failures",
+        ]
+        .iter()
+        .any(|s| hint.contains(s))
+        {
+            io::ErrorKind::PermissionDenied
+        } else {
+            error.kind()
+        };
+        io::Error::new(kind, format!("{error}. {hint}"))
+    })
+}
+
+pub fn supervise(host: &Host) -> io::Result<()> {
+    let paths = Paths::for_host(host)?;
+    let lock = paths.lock()?;
+    if !sys::try_lock(&lock)? {
+        return Ok(());
+    }
+    let stop_path = paths.file("stop");
+    let _ = fs::remove_file(&stop_path);
+    paths.publish("connecting")?;
+    let stop = UnixDatagram::bind(&stop_path)?;
+    let mut ever = false;
+    let mut delay = Duration::from_millis(100);
+    loop {
+        let start = Instant::now();
+        let reason = match attempt(host, &paths, &stop, &mut ever) {
+            Ok(true) => break,
+            Err(e) if !ever || e.kind() == io::ErrorKind::PermissionDenied => {
+                paths.publish(&format!("offline {e}"))?;
+                return Err(e);
+            }
+            Err(e) => format!("retrying {e}"),
+            Ok(false) => "retrying".into(),
+        };
+        if start.elapsed() > Duration::from_secs(10) {
+            delay = Duration::from_millis(100);
+        }
+        paths.publish(&reason)?;
+        let mut jitter = [0u8; 1];
+        let _ = sys::random(&mut jitter);
+        stop.set_read_timeout(Some(delay + delay * u32::from(jitter[0]) / 1024))?;
+        if stop.recv(&mut [0; 8]).is_ok() {
+            break;
+        }
+        delay = (delay * 2).min(Duration::from_secs(5));
+    }
+    paths.publish("offline")?;
+    drop(lock);
+    drop(stop);
+    Ok(())
+}

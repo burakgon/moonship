@@ -1,0 +1,121 @@
+# Moonship on Linux
+
+Use the x86-64 package on a recent Linux system with glibc 2.39 or later.
+The desktop needs a Wayland or X11 session, GTK 4.14 or later, Pango, Cairo, libpng 1.6,
+OpenGL 3.3 and EGL. Use a UTF-8 locale and a monospaced font. Install
+libnotify for desktop alerts, PulseAudio or its PipeWire compatibility
+service for sound, and libplist for iTerm theme import. The CLI and host
+side of a Bridge run without a display. SSH hosts need key-based login.
+
+The browser needs Chromium's system libraries (including NSS, ALSA,
+ATK, libdrm, GBM and the X11 libraries) and permission to create
+unprivileged user namespaces. The browser checks this before startup.
+Use the system FFmpeg with libx264 or libopenh264 to record MP4 clips
+and GTK's media backend for preview. The extension manager opens a
+separate Chromium window in the same profile. Only web tabs in a
+Moonship pane can receive agent input. Ctrl+L focuses the address bar,
+Ctrl+T opens a browser tab and Ctrl+Alt+B returns to the terminal.
+
+The release was tested on CachyOS x86-64. Other distributions may have
+different library versions or Chromium sandbox policies. Leave sandbox
+protections enabled. Automatic updates use curl, OpenSSL 3 or later, GNU
+tar, xz and sha256sum. The desktop libraries are loaded on demand.
+
+## Install the release
+
+Download the Linux archive and both manifest files from the
+[release](https://github.com/burakgon/moonship/releases/tag/v0.2.1).
+These commands fetch and check them in a private temporary directory.
+Check the public key digest against a trusted checkout of
+[linux-release.pem](../tools/linux-release.pem) before your first install.
+
+```sh
+(
+  set -eu
+  d=$(mktemp -d)
+  trap 'rm -rf "$d"' EXIT
+  cd "$d"
+  repo=https://github.com/burakgon/moonship
+  version=0.2.1
+  base=$repo/releases/download/v$version
+  get() { curl --proto '=https' --proto-redir '=https' -fLsS "$1" -o "$2"; }
+  get "https://raw.githubusercontent.com/burakgon/moonship/v$version/tools/linux-release.pem" public.pem
+  echo '3e15da2b82deba8857709323223cbbbc8ed4554dbb18d96f1be0ab53a136ccc9  public.pem' | sha256sum -c -
+  get "$base/linux-x86_64.txt" manifest
+  get "$base/linux-x86_64.txt.sig" signature
+  openssl pkeyutl -verify -pubin -inkey public.pem -rawin -in manifest -sigfile signature
+  read -r target release bytes sha < manifest
+  test "$target" = moonship-linux-x86_64-v1
+  test "$release" = "$version"
+  get "$base/Moonship-$version-linux-x86_64.tar.xz" moonship.tar.xz
+  test "$bytes" = "$(stat -c %s moonship.tar.xz)"
+  printf '%s  moonship.tar.xz\n' "$sha" | sha256sum -c -
+  tar -xJf moonship.tar.xz --no-same-owner
+  moonship/bin/moonship install
+)
+```
+
+This installs for your user in `~/.local/lib/moonship`, adds
+`~/.local/bin/moonship`, and registers the launcher and icon under
+`~/.local/share`. Run as your usual account. Put `~/.local/bin` on your
+PATH if needed. Start Moonship from the app menu or run the command below.
+
+```sh
+~/.local/bin/moonship app
+```
+
+The title bar has a Sidebar button on the left and Find and the main menu
+on the right. Press F10 for the menu, including in full screen. Open
+**Computers…** there to manage saved connections or use **Add computer**
+at the bottom of the Sidebar. The **+** beside a computer opens a
+Terminal on that computer.
+
+| Action | Shortcut |
+| --- | --- |
+| New Terminal, close Terminal | Ctrl+Shift+T, Ctrl+Shift+W |
+| Copy, paste | Ctrl+Shift+C, Ctrl+Shift+V |
+| Find, search commands, go to Terminal | Ctrl+Shift+F, Ctrl+Shift+P, Ctrl+Shift+O |
+| Split right, split below | Ctrl+Shift+D, Ctrl+Alt+Shift+D |
+| Focus a Pane, resize a split | Ctrl+Shift+arrow, Alt+Shift+arrow |
+| Toggle Browser Pane | Ctrl+Shift+B |
+| Toggle full screen | F11 |
+
+Ctrl+C still reaches the program. Ctrl+click opens a web link in the Browser
+Pane on this computer. Ctrl+Shift+click opens it in the default browser.
+Right-click shows the context menu. The settings file is `~/.config/moonship/settings`
+or `$XDG_CONFIG_HOME/moonship/settings`. Use
+[Computers](bridges.md) to connect a second installation.
+
+Run `moonship update --check` to check the feed and `moonship update` to
+install a newer signed release. Use `updates = off` in settings to stop
+automatic checks. A Handoff keeps existing programs running.
+
+## Build and test
+
+Use the Rust toolchain in Cargo.toml, a C++ compiler, GTK development
+headers, pkg-config, curl, xz and GNU tar. The desktop bundle includes
+Chromium. The bare Cargo binary can host Terminals and run the App
+without the browser. A package you build yourself updates by hand.
+
+```sh
+cargo build --release --locked -p moonship
+sh tools/bundle-linux.sh
+xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --locked --workspace -- --test-threads=4
+archive=target/linux-0.2.1/Moonship-0.2.1-linux-x86_64.tar.xz
+python3 -I tools/test-linux-install.py "$archive"
+test_dir=$(mktemp -d)
+tar -xf "$archive" -C "$test_dir"
+client=$test_dir/moonship/bin/moonship
+python3 -I tools/test-linux-window.py "$client"
+python3 -I tools/test-linux-desktop.py "$client"
+python3 -I tools/test-linux-wayland.py "$client"
+python3 -I tools/test-linux-web-input.py "$client"
+MOONSHIP_TEST_BROWSER_WINDOWS=1 xvfb-run -a dbus-run-session -- python3 -I tools/test-chromium.py "$client"
+```
+
+The X11 tests use Xvfb and xdotool. The desktop test also needs xclip.
+The Wayland smoke test starts a private virtual KWin session. Use a disposable
+display for the extension windows. The web input test checks the renderers'
+seccomp filters, PID namespaces and the App's listening sockets. The
+installation test uses a fresh HOME and desktop-file-validate. [ADR-0009](adr/0009-linux-desktop.md) describes
+the release signatures and the platform boundary.

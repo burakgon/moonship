@@ -1,0 +1,66 @@
+#!/bin/sh
+# A relocatable, unprivileged install. Keep the Core and CLI independent
+# of the optional desktop libraries, including the Chromium runtime.
+set -eu
+cd "$(dirname "$0")/.."
+[ "$(uname -sm)" = 'Linux x86_64' ] || { echo 'build the Linux package on x86_64 Linux' >&2; exit 1; }
+cargo build --locked --release -p moonship
+version=$(target/release/moonship --version | cut -d' ' -f2)
+out=$PWD/target/linux-$version
+mkdir -p "$out"
+if [ "${1:-}" = client ]; then
+    install -m 755 target/release/moonship "$out/moonship"
+    printf 'moonship-linux-client-x86_64-v1 %s %s %s\n' "$version" "$(stat -c %s "$out/moonship")" "$(sha256sum "$out/moonship" | cut -d' ' -f1)" > "$out/client.txt"
+    exit 0
+fi
+scratch=$(mktemp -d "$out/work.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+root=$scratch/moonship
+mkdir -p "$root/bin" "$root/share"
+install -m 755 target/release/moonship "$root/bin/moonship"
+printf '%s\n' "$version" > "$root/VERSION"
+cp LICENSE LICENSE-UNICODE "$root/"
+mkdir -p "$root/docs/adr" "$root/tools"
+cp docs/linux.md docs/bridges.md docs/agent-communication.md "$root/docs/"
+cp docs/adr/0009-linux-desktop.md "$root/docs/adr/"
+cp tools/linux-release.pem "$root/tools/"
+printf '%s\n' '# Moonship' '' 'Run bin/moonship install from this directory.' '' \
+    'See [Linux setup](docs/linux.md) and [Connect computers](docs/bridges.md).' \
+    'For the full manual, see [Moonship](https://github.com/burakgon/moonship).' > "$root/README.md"
+if [ "${1:-}" = signed ]; then
+    openssl pkeyutl -verify -rawin -pubin -inkey tools/linux-release.pem -in "$out/client.txt" -sigfile "$out/client.txt.sig"
+    read -r purpose v bytes sha < "$out/client.txt"
+    test "$purpose" = moonship-linux-client-x86_64-v1
+    test "$v" = "$version"
+    test "$bytes" = "$(stat -c %s "$root/bin/moonship")"
+    test "$sha" = "$(sha256sum "$root/bin/moonship" | cut -d' ' -f1)"
+    cp "$out/client.txt" "$out/client.txt.sig" "$root/"
+fi
+# Reuse the exact paths in the platform icon's layers and its brand colors.
+{
+    echo '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 1024 1024">'
+    echo '<defs><linearGradient id="b" x2="0" y2="1"><stop stop-color="#719aff"/><stop offset="1" stop-color="#365eff"/></linearGradient><linearGradient id="moon" x2=".75" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#dce3ff"/></linearGradient></defs>'
+    echo '<rect width="1024" height="1024" rx="228" fill="url(#b)"/>'
+    layer() {
+        printf '<g opacity="%s">' "$3"
+        sed -e 's@^<svg [^>]*>@@' -e 's@</svg>@@' -e "s|#000|$2|g" -e "s|id=\"m\"|id=\"$1\"|g" -e "s|url(#m)|url(#$1)|g" "assets/Moonship.icon/Assets/$1.svg"
+        echo '</g>'
+    }
+    layer ring-far '#fff' 0.92
+    layer moon 'url(#moon)' 1
+    layer shade '#2b46be' 0.32
+    layer craters '#8fa3ee' 0.3
+    layer ring-near '#fff' 1
+    layer glow '#fff6dc' 0.58
+    layer ship '#fff6dc' 1
+    echo '</svg>'
+} > "$root/share/moonship.svg"
+sh tools/chromium-linux.sh "$root"
+test -s "$root/lib/moonship/browser.so"
+archive="$out/Moonship-$version-linux-x86_64.tar.xz"
+# No root privileges or setuid helpers in this distribution.
+if find "$root" -perm /6000 | grep -q .; then echo 'unexpected privileged file' >&2; exit 1; fi
+tar -I 'xz -T4 -4' --owner=0 --group=0 --numeric-owner -cf "$scratch/dist.tar.xz" -C "$scratch" moonship
+mv "$scratch/dist.tar.xz" "$archive"
+printf 'moonship-linux-x86_64-v1 %s %s %s\n' "$version" "$(stat -c %s "$archive")" "$(sha256sum "$archive" | cut -d' ' -f1)" > "$out/linux-x86_64.txt"
+printf '%s\n' "$archive"

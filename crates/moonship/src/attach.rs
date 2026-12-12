@@ -41,6 +41,7 @@ pub fn run(id: u32) -> Result<(), String> {
         stream,
         inbox: Queue::default(),
         writer,
+        pending: 0,
         screen,
         owed,
         painter: vt::Painter::default(),
@@ -50,7 +51,7 @@ pub fn run(id: u32) -> Result<(), String> {
         synchronized: None,
     };
     let _ = session.out.write_all(b"\x1b[?1049h");
-    let result = session.serve();
+    let result = session.follow();
     let release = session.painter.release();
     let _ = session.out.write_all(&release);
     let _ = session.out.write_all(b"\x1b[?1049l");
@@ -66,6 +67,7 @@ struct Session {
     inbox: Queue,
     /// Requests: what is typed, and resizes.
     writer: UnixStream,
+    pending: usize,
     screen: vt::Screen,
     /// Bytes of the screen the Core is still sending: nothing is painted
     /// until they have all come.
@@ -79,6 +81,59 @@ struct Session {
 }
 
 impl Session {
+    fn follow(&mut self) -> io::Result<()> {
+        loop {
+            match self.serve() {
+                Err(e) if crate::bridge::selected().is_some() && interrupted(&e) => {
+                    if !self.resume()? {
+                        return Ok(());
+                    }
+                }
+                result => return result,
+            }
+        }
+    }
+
+    // Keep the last screen. While the route is down, drain input (including
+    // detach) but never queue it for later execution on the host.
+    fn resume(&mut self) -> io::Result<bool> {
+        let host = crate::bridge::selected().unwrap();
+        self.out.write_all(&self.painter.release())?;
+        self.out.write_all(b"\x1b[H\x1b[2K\x1b[7m Offline  |  Ctrl-\\ detaches \x1b[0m")?;
+        self.out.flush()?;
+        let q = Kqueue::new()?;
+        q.change(0, EVFILT_READ, EV_ADD, 0)?;
+        let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 2];
+        let mut pause = Duration::from_millis(20);
+        loop {
+            if q.wait(&mut events, Some(pause))? > 0 {
+                if !self.typed(false)? {
+                    return Ok(false);
+                }
+                continue;
+            }
+            if host.state() == "restarted" {
+                return Err(io::Error::other("remote computer restarted, choose the Terminal again"));
+            }
+            if let Ok(mut stream) = host.stream()
+                && let Ok(writer) = host.stream()
+            {
+                cli::for_output(&stream);
+                if wire::send(&mut stream, &Request::Attach { id: self.id }.encode()).is_ok() {
+                    self.writer = writer;
+                    self.pending = 0;
+                    self.stream = stream;
+                    self.inbox = Queue::default();
+                    self.owed = u64::MAX;
+                    self.dirty = false;
+                    self.synchronized = None;
+                    return Ok(true);
+                }
+            }
+            pause = (pause * 2).min(Duration::from_millis(400));
+        }
+    }
+
     fn serve(&mut self) -> io::Result<()> {
         let kq = Kqueue::new()?;
         let socket = self.stream.as_raw_fd();
@@ -86,15 +141,19 @@ impl Session {
         kq.change(0, EVFILT_READ, EV_ADD, 0)?;
         kq.change(socket as usize, EVFILT_READ, EV_ADD, 0)?;
         kq.change(sys::SIGWINCH as usize, EVFILT_SIGNAL, EV_ADD, 0)?;
+        if crate::bridge::selected().is_some() {
+            kq.change(self.writer.as_raw_fd() as usize, EVFILT_READ, EV_ADD, 0)?;
+        }
         self.fit()?;
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 8];
         loop {
             self.paint_if_due()?;
-            let timeout = self.dirty.then(|| self.wait_for_paint());
+            let timeout = (self.dirty && self.owed == 0).then(|| self.wait_for_paint());
             let n = kq.wait(&mut events, timeout)?;
             for event in &events[..n] {
                 let more = match (event.filter, event.ident) {
-                    (EVFILT_READ, 0) => self.typed()?,
+                    (EVFILT_READ, 0) => self.typed(self.owed != u64::MAX)?,
+                    (EVFILT_READ, fd) if fd == self.writer.as_raw_fd() as usize => self.ack()?,
                     (EVFILT_READ, _) => self.changed()?,
                     _ => {
                         self.fit()?;
@@ -136,7 +195,7 @@ impl Session {
     }
 
     /// Sends what was typed to the program; `false` once detached.
-    fn typed(&mut self) -> io::Result<bool> {
+    fn typed(&mut self, online: bool) -> io::Result<bool> {
         let mut buf = [0; 64 * 1024];
         // Standard input, unbuffered and left open.
         let mut stdin = ManuallyDrop::new(stdin_file());
@@ -147,7 +206,7 @@ impl Session {
         let typed = &buf[..n];
         let detach = typed.iter().position(|&b| b == DETACH).into_iter().chain(find(typed, DETACH_KITTY)).min();
         let send = &typed[..detach.unwrap_or(n)];
-        if !send.is_empty() && !self.ask(&Request::Write { id: self.id, bytes: send.to_vec() })? {
+        if online && !send.is_empty() && !self.ask(&Request::Write { id: self.id, bytes: send.to_vec() })? {
             return Ok(false);
         }
         Ok(detach.is_none())
@@ -156,9 +215,13 @@ impl Session {
     /// Takes in the screen's changes; `false` once its program is done.
     fn changed(&mut self) -> io::Result<bool> {
         let mut buf = [0; 64 * 1024];
-        loop {
+        let mut closed = false;
+        for _ in 0..8 {
             match self.stream.read(&mut buf) {
-                Ok(0) => return Ok(false),
+                Ok(0) => {
+                    closed = true;
+                    break;
+                }
                 Ok(n) => self.inbox.push(&buf[..n]),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
@@ -166,9 +229,14 @@ impl Session {
             }
         }
         loop {
-            let frame = self.inbox.take_frame(wire::MAX_FRAME)
-                .map_err(|()| io::Error::new(io::ErrorKind::InvalidData, "frame too large"))?;
-            let Some(frame) = frame else { return Ok(true) };
+            let frame =
+                self.inbox.take_frame(wire::MAX_FRAME).map_err(|()| io::Error::new(io::ErrorKind::InvalidData, "frame too large"))?;
+            let Some(frame) = frame else {
+                if closed && crate::bridge::selected().is_some() {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                return Ok(!closed);
+            };
             match Reply::decode(&frame) {
                 Some(Reply::Output { bytes }) => {
                     self.screen.feed(&bytes);
@@ -185,6 +253,7 @@ impl Session {
                     self.painter.forget_rows();
                 }
                 Some(Reply::Done) => return Ok(false),
+                Some(Reply::Failed { reason }) => return Err(io::Error::other(reason)),
                 _ => {}
             }
             self.dirty = true;
@@ -205,9 +274,25 @@ impl Session {
     /// Asks the Core on the request connection; `false` if the Terminal is gone.
     fn ask(&mut self, request: &Request) -> io::Result<bool> {
         wire::send(&mut self.writer, &request.encode())?;
+        self.pending += 1;
+        // Keep typing independent of network latency. Bound the number
+        // of outstanding acknowledgements even during a large paste.
+        if crate::bridge::selected().is_some() && self.pending < 64 {
+            return Ok(true);
+        }
+        self.ack()
+    }
+
+    fn ack(&mut self) -> io::Result<bool> {
         let reply = wire::receive(&mut self.writer, wire::MAX_FRAME)?;
+        self.pending = self.pending.saturating_sub(1);
         Ok(matches!(Reply::decode(&reply), Some(Reply::Done)))
     }
+}
+
+fn interrupted(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(e.kind(), UnexpectedEof | BrokenPipe | ConnectionReset | ConnectionAborted | NotConnected | TimedOut)
 }
 
 /// Where `needle` first occurs in `haystack`.

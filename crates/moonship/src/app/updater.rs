@@ -4,7 +4,7 @@
 //! it stands.
 
 use crate::update::{self, Release, Source, Version};
-use macos::appkit::Waker;
+use desktop::window::Waker;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};

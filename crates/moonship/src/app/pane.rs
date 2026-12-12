@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use macos::appkit::{self, MouseKind, View, Waker, modifiers};
+use desktop::window::{self, MouseKind, View, Waker, modifiers};
 
 mod copy_mode;
 
@@ -31,6 +31,7 @@ const ENDED_BY_TYPING: Duration = Duration::from_secs(3);
 /// What the thread that reads the screen's changes shares with the main
 /// thread.
 pub struct Live {
+    connection: super::connection::Connection,
     pub screen: vt::Screen,
     /// Bytes of the screen the Core is still sending: nothing is drawn
     /// until they have all come.
@@ -70,6 +71,12 @@ pub struct Live {
 }
 
 impl Live {
+    // Input belongs only to the subscription that supplied the screen.
+    pub fn incomplete(&self) -> bool { self.owed > 0 }
+
+    pub fn accepting(&self) -> Option<u64> {
+        (!self.connection.stale() && self.stream.is_some() && self.owed == 0 && !self.detached && !self.done).then_some(self.connections)
+    }
     /// The number of the screen's first row now.
     fn top(&self) -> u64 {
         self.first + self.screen.history_total()
@@ -205,6 +212,8 @@ pub type Ask = (Request, Option<Asker>);
 
 /// Who waits on a request's reply.
 pub enum Asker {
+    /// Remote input and its original screen subscription.
+    Input(Shared, u64),
     /// A Pane, told what the Core answered.
     Pane(Shared),
     /// The window, which shows the Terminal a request opened.
@@ -288,6 +297,7 @@ impl Selection {
 
 /// A Terminal shown in the window.
 pub struct Pane {
+    remote: bool,
     pub id: u32,
     pub live: Shared,
     requests: mpsc::Sender<Ask>,
@@ -346,8 +356,8 @@ pub struct Pane {
 
 /// Attaches to Terminal `id`: the stream its changes come on, and the
 /// screen they come to.
-pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
-    let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+pub fn attach(id: u32, connection: &super::connection::Connection) -> Result<(UnixStream, Shared), String> {
+    let mut stream = connection.stream(false).map_err(|e| e.to_string())?;
     cli::for_output(&stream);
     wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
     let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
@@ -356,25 +366,82 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, ended: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, resized: 0, version: 0 };
-    Ok((stream, Arc::new(Mutex::new(live))))
+    Ok(subscribed(stream, cols, rows, owed, connection.clone()))
+}
+
+/// A remote split starts all its subscriptions in the same round trip.
+/// The reader installs the initial Attached frame, just as on reconnect.
+pub fn subscribe(id: u32, connection: &super::connection::Connection) -> Result<(UnixStream, Shared), String> {
+    if !connection.remote() {
+        return attach(id, connection);
+    }
+    let mut stream = connection.stream(false).map_err(|e| e.to_string())?;
+    cli::for_output(&stream);
+    wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
+    Ok(subscribed(stream, 80, 24, u64::MAX, connection.clone()))
+}
+
+fn next_connection() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: super::connection::Connection) -> (UnixStream, Shared) {
+    let live = Live {
+        connection,
+        screen: screen(cols, rows),
+        owed,
+        changed: true,
+        done: false,
+        ended: false,
+        clipboard: None,
+        connections: next_connection(),
+        detached: false,
+        stream: stream.try_clone().ok(),
+        first: 0,
+        viewport: None,
+        found: None,
+        resized: 0,
+        version: 0,
+    };
+    (stream, Arc::new(Mutex::new(live)))
 }
 
 /// Takes in the screen's changes until the Terminal is gone. When the Core
 /// crashes, attaches to the one the Keeper starts next, which sends the
 /// screen afresh.
 pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
+    let connection = lock(live).connection.clone();
     let mut inbox = Queue::default();
     let mut buf = vec![0; 64 * 1024];
     loop {
         let n = match stream.read(&mut buf) {
             Ok(n @ 1..) => n,
             _ => {
-                if lock(live).detached {
-                    return;
+                {
+                    let mut shared = lock(live);
+                    if shared.detached {
+                        return;
+                    }
+                    shared.stream = None;
                 }
+                connection.screen_ready(false);
+                waker.wake();
                 inbox.clear();
-                let attached = cli::reconnect().inspect(cli::for_output).and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
+                // The route can change again between opening the stream
+                // and subscribing. An Attach is safe to repeat.
+                let attached = loop {
+                    let Some(mut next) = connection.reconnect(|| !lock(live).detached) else { break None };
+                    cli::for_output(&next);
+                    if wire::send(&mut next, &Request::Attach { id }.encode()).is_ok() {
+                        break Some(next);
+                    }
+                    if !connection.remote() {
+                        break None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                };
                 match attached {
                     Some(next) => {
                         let mut shared = lock(live);
@@ -382,7 +449,10 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                             return;
                         }
                         shared.stream = next.try_clone().ok();
-                        shared.connections += 1;
+                        shared.connections = next_connection();
+                        if connection.remote() {
+                            shared.owed = u64::MAX;
+                        }
                         drop(shared);
                         stream = next;
                         continue;
@@ -427,7 +497,9 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
             // Answers to the program's queries come from the Core,
             // never from here; the clipboard it sets, from here.
             for event in live.screen.take_events() {
-                if let vt::Event::Clipboard(text) = event {
+                if let vt::Event::Clipboard(text) = event
+                    && !live.connection.remote()
+                {
                     live.clipboard = Some(text);
                 }
             }
@@ -455,6 +527,9 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     // comes while a frame waits for the display is drawn with that frame.
     // Woken too when the Terminal ends, or the Core sends the screen anew.
     let done = live.done;
+    if !was_ready && live.owed == 0 {
+        live.connection.screen_ready(true);
+    }
     let wake_now = (!was_ready && live.owed == 0) || done || anew;
     drop(live);
     if wake_now {
@@ -482,7 +557,9 @@ pub fn answered(live: &Shared, reply: &[u8]) {
 
 impl Pane {
     pub fn new(id: u32, live: Shared, requests: mpsc::Sender<Ask>, cell: (usize, usize), scale: f64) -> Pane {
+        let remote = lock(&live).connection.remote();
         Pane {
+            remote,
             id,
             live,
             requests,
@@ -905,7 +982,7 @@ impl Pane {
 
     /// Gives the mouse to the program, if it tracks it and Shift is not
     /// held; else it selects.
-    pub fn mouse(&mut self, view: View, mouse: appkit::Mouse) {
+    pub fn mouse(&mut self, view: View, mouse: window::Mouse) {
         if self.scroll_bar(view, &mouse) {
             return;
         }
@@ -946,7 +1023,7 @@ impl Pane {
     /// words or lines it touches for a double or triple click; a drag moves
     /// its end, and so does a single press with Shift, as in Terminal.app,
     /// iTerm2 and Ghostty.
-    fn select(&mut self, view: View, mouse: appkit::Mouse) {
+    fn select(&mut self, view: View, mouse: window::Mouse) {
         if mouse.button != 0 {
             return;
         }
@@ -977,7 +1054,7 @@ impl Pane {
 
     /// Steps of the wheel for the program, a line each: a trackpad's points
     /// are counted in lines of the cells' height.
-    pub fn scroll(&mut self, view: View, scroll: appkit::Scroll) {
+    pub fn scroll(&mut self, view: View, scroll: window::Scroll) {
         let modes = lock(&self.live).screen.modes();
         let lines = |delta: f64| if scroll.precise { delta * self.scale / self.cell.1 as f64 } else { delta };
         self.scrolled = (self.scrolled.0 + lines(scroll.dy), self.scrolled.1 + lines(scroll.dx));
@@ -1068,7 +1145,7 @@ impl Pane {
     /// on its thumb holds it, and the history follows it as it is dragged,
     /// and a press on its track above or below the thumb shows a screen
     /// more back or on. Whether it took the mouse from the Terminal.
-    fn scroll_bar(&mut self, view: View, mouse: &appkit::Mouse) -> bool {
+    fn scroll_bar(&mut self, view: View, mouse: &window::Mouse) -> bool {
         if let Some(grip) = self.gripped {
             match mouse.kind {
                 MouseKind::Dragged => self.drag_thumb(view, mouse.y - grip),
@@ -1197,6 +1274,9 @@ impl Pane {
     /// A newline pasted before bracketed paste is known could run a
     /// command. Wait for the same complete screen that will be drawn.
     pub fn paste(&mut self, text: String) {
+        if self.remote && lock(&self.live).accepting().is_none() {
+            return;
+        }
         self.pending.push(Input::Paste(text));
         self.flush_input();
     }
@@ -1221,7 +1301,13 @@ impl Pane {
     /// may point at a program as it ends.
     fn report(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
-            let _ = self.requests.send((Request::Write { id: self.id, bytes }, None));
+            let origin = if self.remote {
+                let Some(connection) = lock(&self.live).accepting() else { return };
+                Some(Asker::Input(self.live.clone(), connection))
+            } else {
+                None
+            };
+            let _ = self.requests.send((Request::Write { id: self.id, bytes }, origin));
         }
     }
 }
@@ -1255,6 +1341,7 @@ mod tests {
 
     pub(super) fn test_live(owed: u64, changed: bool) -> Shared {
         Arc::new(Mutex::new(Live {
+            connection: Default::default(),
             screen: screen(20, 5),
             owed,
             changed,

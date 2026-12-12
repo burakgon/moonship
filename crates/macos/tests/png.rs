@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 //! PNG files and PNG bytes, through ImageIO.
 
 #[test]

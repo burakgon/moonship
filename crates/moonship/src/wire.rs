@@ -47,6 +47,7 @@ pub enum Request {
     Attach { id: u32 },
     /// Live Agents only, without the text of any Terminal.
     Directory,
+    Programs,
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -302,7 +303,8 @@ impl Request {
             Request::Attach { id } => w.tag(9).u32(*id),
             Request::Directory => w.tag(37),
             Request::LegacyConsult(call) => { call.write(w.tag(38)); &mut w }
-            Request::Consult(call) => { call.write(w.tag(39)); &mut w }
+            Request::Programs => w.tag(39),
+            Request::Consult(call) => { call.write(w.tag(40)); &mut w }
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
             Request::Layout => w.tag(12),
@@ -416,7 +418,8 @@ impl Request {
             36 => Request::Owner { pid: r.u32()? },
             37 => Request::Directory,
             38 => Request::LegacyConsult(crate::consult::Call::read(&mut r)?),
-            39 => Request::Consult(crate::consult::Call::read(&mut r)?),
+            39 => Request::Programs,
+            40 => Request::Consult(crate::consult::Call::read(&mut r)?),
             _ => return None,
         };
         r.end(request)
@@ -802,6 +805,20 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_helpers_and_bridge_discovery_keep_their_request_numbers() {
+        use crate::consult::Call;
+        for (tag, request) in [
+            (38, Request::LegacyConsult(Call::Next)),
+            (39, Request::Programs),
+            (40, Request::Consult(Call::Inbox { parent: 3 })),
+        ] {
+            let frame = request.encode();
+            assert_eq!(frame[4], tag);
+            assert_eq!(Request::decode(&frame[4..]), Some(request));
+        }
+    }
 
     #[test]
     fn output_borrows_bytes_from_the_message_and_rejects_other_or_malformed_ones() {

@@ -1,0 +1,1287 @@
+//! Each test gets a private runtime and host registry. No real Moonship
+//! or SSH configuration is used, even when the test runs in a Terminal.
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Client(PathBuf);
+impl Client {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mb-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_moonship"));
+        c.args(args)
+            .env("HOME", &self.0)
+            .env("MOONSHIP_SETTINGS", self.0.join("config/settings"))
+            .env("MOONSHIP_RUNTIME_DIR", self.0.join("r"))
+            .env("MOONSHIP_RESTORE", self.0.join("state/restore"))
+            .env_remove("MOONSHIP_TERMINAL")
+            .env("SHELL", "/bin/sh")
+            .env("PATH", "/usr/bin:/bin");
+        c
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.run(&["bridge", "disconnect", "studio"]);
+        let _ = self.run(&["shutdown"]);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_bridge_remembers_a_chosen_ssh_route_without_dialing_it() {
+    let ms = Client::new();
+    ms.ok(&["bridge", "add", "studio", "dev@2001:db8::7", "--port", "2222"]);
+    let list = ms.ok(&["bridge", "list"]);
+    assert!(
+        list.contains("studio")
+            && list.contains("dev@2001:db8::7")
+            && list.contains("2222")
+            && list.contains("offline"),
+        "{list}"
+    );
+    assert!(!ms.run(&["bridge", "add", "studio", "new-host"]).status.success());
+    assert_eq!(ms.ok(&["bridge", "list"]), list);
+    ms.ok(&["bridge", "remove", "studio"]);
+    assert!(ms.ok(&["bridge", "list"]).is_empty());
+}
+
+/// The test substitutes only SSH's encrypted pipe. Both ends, both
+/// Keepers and both Core processes are the actual installed command.
+struct Pair {
+    here: Client,
+    there: Client,
+}
+impl Pair {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let (here, there) = (Client::new(), Client::new());
+        let ssh = here.0.join("ssh");
+        let bin = env!("CARGO_BIN_EXE_moonship");
+        std::fs::write(&ssh,format!(r#"#!/bin/sh
+set -eu
+echo $$ >> '{local}/connections'
+exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' '{bin}' bridge serve
+"#,local=here.0.display(),remote=there.0.display())).unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+        here.ok(&["bridge", "add", "studio", "dev@studio"]);
+        let pair = Self { here, there };
+        pair.run(&["bridge", "connect", "studio"]);
+        pair
+    }
+    fn run(&self, args: &[&str]) -> String {
+        let out = self
+            .here
+            .command(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", self.here.0.display()))
+            .env("ORIGIN", "client")
+            .env("PRIVATE_TEST_VALUE", "private")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+
+#[test]
+fn the_host_owns_the_program_its_folder_and_environment_on_a_shared_bridge() {
+    let pair = Pair::new();
+    let id = pair.run(&[
+        "--on",
+        "studio",
+        "open",
+        "--",
+        "sh",
+        "-c",
+        "echo \"$ORIGIN:${PRIVATE_TEST_VALUE-absent}\"; pwd; read x; echo $x; exit 17",
+    ]);
+    let id = id.trim();
+    pair.run(&["--on", "studio", "write", id, "hello\r"]);
+    let wait = pair.here.run(&["--on", "studio", "wait", id]);
+    assert_eq!(wait.status.code(), Some(17));
+    let text = pair.run(&["--on", "studio", "read", id]);
+    assert!(
+        text.contains("host:absent") && text.contains(pair.there.0.to_str().unwrap()) && text.contains("hello"),
+        "{text:?}"
+    );
+    assert_eq!(text, pair.there.ok(&["read", id]));
+    assert!(!pair.here.ok(&["layout"]).contains("tab "));
+    assert_eq!(
+        std::fs::read_to_string(pair.here.0.join("connections"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    pair.run(&["bridge", "disconnect", "studio"]);
+    assert_eq!(text, pair.there.ok(&["read", id]));
+}
+
+fn until(mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !condition() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the bridge never reached the expected state"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+#[test]
+fn the_target_is_explicit_and_profiles_cannot_add_shell_or_ssh_options() {
+    let client = Client::new();
+    for route in [
+        &["../x", "host"][..],
+        &["local", "host"],
+        &["pc", "-F"],
+        &["pc", "dev@-oBatchMode"],
+        &["pc", "pc\ncommand"],
+        &["pc", "host", "--bin", "/tmp/x;exit"],
+        &["pc", "host", "--port", "65536"],
+        &["pc", "host", "--identity", "-oProxyCommand"],
+        &["pc", "host", "--identity", "/tmp/a\n-b"],
+        &["pc", "host", "--host-key-alias", "a -A"],
+    ] {
+        let mut args = vec!["bridge", "add"];
+        args.extend_from_slice(route);
+        assert!(!client.run(&args).status.success(), "{args:?}");
+    }
+    let id = client.ok(&["open", "--", "cat"]);
+    assert!(!client.run(&["--on", "unknown", "close", id.trim()]).status.success());
+    assert!(client.ok(&["layout"]).contains("tab "));
+    assert!(client.ok(&["bridge", "list"]).is_empty());
+}
+
+#[test]
+fn a_lost_transport_and_a_core_handoff_preserve_the_program_and_do_not_repeat_input() {
+    let pair = Pair::new();
+    let id = pair.run(&[
+        "--on",
+        "studio",
+        "open",
+        "--",
+        "sh",
+        "-c",
+        "stty -echo; echo listening; while read x; do echo got-$x; done",
+    ]);
+    let id = id.trim();
+    until(|| pair.there.ok(&["read", id]).contains("listening"));
+    pair.run(&["--on", "studio", "write", id, "once\r"]);
+    until(|| pair.there.ok(&["read", id]).contains("got-once"));
+    let connections = || std::fs::read_to_string(pair.here.0.join("connections")).unwrap();
+    let pid = connections().trim().parse::<u32>().unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    until(|| connections().lines().count() == 2 && pair.here.ok(&["bridge", "status", "studio"]).contains("online"));
+    pair.there.ok(&["handoff"]);
+    pair.run(&["--on", "studio", "write", id, "twice\r"]);
+    until(|| pair.there.ok(&["read", id]).contains("got-twice"));
+    let screen = pair.run(&["--on", "studio", "read", id]);
+    assert_eq!(screen.matches("got-once").count(), 1);
+    assert_eq!(screen.matches("got-twice").count(), 1);
+    assert!(pair.run(&["bridge", "ping", "studio", "20"]).contains("p99"));
+    assert_eq!(connections().lines().count(), 2);
+}
+
+#[test]
+fn an_open_transport_that_stops_answering_does_not_freeze_a_live_window() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let id = id.trim();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.ask("describe").contains(&format!("pane {id} ")));
+    app.ask("commit received");
+    until(|| pair.there.ok(&["read", id]).contains("received"));
+    let journal = pair.here.0.join("connections");
+    let pid: u32 = std::fs::read_to_string(&journal).unwrap().trim().parse().unwrap();
+    // An open pipe can still accept writes after a laptop loses its route.
+    // Stop our stand-in for SSH, keeping both descriptors open.
+    assert!(
+        Command::new("kill")
+            .args(["-STOP", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    pair.there.ok(&["write", id, " changed"]);
+    until(|| {
+        std::fs::read_to_string(&journal).unwrap().lines().count() == 2
+            && app.ask("describe").contains("bridge studio 0 0 0 0 online")
+    });
+    app.ask("commit restored");
+    until(|| pair.there.ok(&["read", id]).contains("received changedrestored"));
+}
+
+#[test]
+fn changing_routes_keeps_the_original_computers_identity() {
+    let pair = Pair::new();
+    pair.run(&["bridge", "set", "studio", "user@192.0.2.5", "--port", "22"]);
+    assert!(pair.here.ok(&["bridge", "status", "studio"]).contains("192.0.2.5"));
+    pair.run(&["bridge", "connect", "studio"]);
+    pair.run(&["bridge", "disconnect", "studio"]);
+    std::fs::write(pair.there.0.join("config/device-id"), [77u8; 16]).unwrap();
+    let result = pair
+        .here
+        .command(&["bridge", "connect", "studio"])
+        .env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display()))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("identity changed"),
+        "{result:?}"
+    );
+    assert!(pair.here.ok(&["bridge", "status", "studio"]).contains("offline"));
+    assert!(!pair.here.run(&["--on", "studio", "shutdown"]).status.success());
+}
+
+struct App {
+    child: std::process::Child,
+    output: std::io::BufReader<std::process::ChildStdout>,
+}
+impl App {
+    fn start(client: &Client, args: &[&str]) -> Self {
+        use std::process::Stdio;
+        let mut child = client
+            .command(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", client.0.display()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = std::io::BufReader::new(child.stdout.take().unwrap());
+        Self { child, output }
+    }
+    fn ask(&mut self, command: &str) -> String {
+        use std::io::{BufRead, Write};
+        writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
+        let mut s = String::new();
+        self.output.read_line(&mut s).unwrap();
+        assert!(s.starts_with("ok"), "{command}: {s}");
+        s
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn a_remote_desktop_shows_its_destination_and_reattaches_with_a_fresh_screen() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let id = id.trim();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.ask("describe").contains(&format!("pane {id} ")));
+    assert!(app.ask("window-title").contains("studio"));
+    for _ in 0..30 {
+        app.ask("commit ab");
+    }
+    until(|| pair.there.ok(&["read", id]).contains(&"ab".repeat(30)));
+    let connections = || std::fs::read_to_string(pair.here.0.join("connections")).unwrap();
+    let pid = connections().trim().parse::<u32>().unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    pair.there.ok(&["write", id, "-after\r"]);
+    until(|| connections().lines().count() == 2 && pair.here.ok(&["bridge", "status", "studio"]).contains("online"));
+    until(|| app.ask("describe").contains("bridge studio 0 0 0 0 online"));
+    app.ask("commit resumed");
+    until(|| pair.there.ok(&["read", id]).contains("resumed"));
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| app.ask("describe").contains("bridge studio 0 0 0 0 offline"));
+    app.ask("commit NEVER-REPLAY");
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| app.ask("describe").contains("bridge studio 0 0 0 0 online"));
+    app.ask("commit online");
+    until(|| pair.there.ok(&["read", id]).contains("online"));
+    assert!(!pair.there.ok(&["read", id]).contains("NEVER-REPLAY"));
+    assert!(!pair.here.ok(&["layout"]).contains("tab "));
+}
+
+#[test]
+fn the_map_shows_each_live_route_and_can_disconnect_without_closing_a_terminal() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    std::fs::create_dir(pair.here.0.join("moonship")).unwrap();
+    pair.here.ok(&[
+        "open",
+        "--",
+        "sh",
+        "-c",
+        r#"cd "$HOME/moonship" && "$MOONSHIP_EXE" --version; exec cat"#,
+    ]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 442");
+    app.ask("computers");
+    let scene = app.ask("describe").replace("\\n", "\n");
+    assert!(
+        scene.contains("computer studio ")
+            && scene.contains("computer build ")
+            && scene.contains("online")
+            && scene.contains("offline"),
+        "{scene}"
+    );
+    let frame = pair.here.0.join("computers.png");
+    app.ask(&format!("frame {}", frame.display()));
+    assert!(frame.metadata().unwrap().len() > 1000);
+    if let Ok(path) = std::env::var("MOONSHIP_TEST_MAP") {
+        std::fs::copy(&frame, path).unwrap();
+    }
+    let line = scene.lines().find(|l| l.starts_with("disconnect studio ")).unwrap();
+    let v: Vec<i32> = line
+        .split_whitespace()
+        .skip(2)
+        .take(4)
+        .map(|x| x.parse().unwrap())
+        .collect();
+    app.ask(&format!("click {} {}", v[0] + v[2] / 2, v[1] + v[3] / 2));
+    until(|| pair.here.ok(&["bridge", "status", "studio"]).contains("offline"));
+    assert!(pair.there.ok(&["layout"]).contains(&format!("tab {}", id.trim())));
+}
+
+#[test]
+fn the_benchmark_measures_real_pty_output_and_cleans_up_only_its_own_terminals() {
+    let pair = Pair::new();
+    let _ = pair.there.ok(&["open", "cat"]);
+    let before = pair.there.ok(&["layout"]);
+    let result = pair.run(&["bridge", "bench", "studio", "40"]);
+    for what in ["echo", "busy", "MiB/s", "p50", "p95", "p99"] {
+        assert!(result.contains(what), "{result}");
+    }
+    eprintln!("{result}");
+    assert_eq!(pair.there.ok(&["layout"]), before);
+}
+
+#[test]
+fn attach_recovers_in_the_same_pty_and_discards_offline_keys() {
+    let pair = Pair::new();
+    let terminal = pair.there.ok(&["open", "--", "cat"]);
+    let terminal = terminal.trim();
+    pair.there.ok(&["write", terminal, "first\r"]);
+    let config = format!("MOONSHIP_SETTINGS={}/config/settings", pair.here.0.display());
+    let viewer = pair.here.ok(&[
+        "open",
+        "--",
+        "/usr/bin/env",
+        &config,
+        env!("CARGO_BIN_EXE_moonship"),
+        "--on",
+        "studio",
+        "attach",
+        terminal,
+    ]);
+    let viewer = viewer.trim();
+    let shown = |text: &str| pair.here.ok(&["read", viewer]).contains(text);
+    until(|| shown("first"));
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| shown("Offline"));
+    pair.here.ok(&["write", viewer, "discard-this\r"]);
+    pair.there.ok(&["write", terminal, "second\r"]);
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| shown("second"));
+    pair.here.ok(&["write", viewer, "live\r"]);
+    until(|| shown("live"));
+    assert!(!pair.there.ok(&["read", terminal]).contains("discard-this"));
+    pair.here.ok(&["write", viewer, "\x1c"]);
+    assert!(pair.here.run(&["wait", viewer]).status.success());
+    assert!(pair.there.ok(&["read", terminal]).contains("live"));
+}
+
+#[test]
+fn a_keeper_restart_never_retargets_a_viewer_to_a_reused_terminal_number() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.ask("describe").contains(&format!("pane {} ", id.trim())));
+    pair.there.ok(&["shutdown"]);
+    let next = pair.there.ok(&["open", "--", "cat"]);
+    assert_eq!(next, id);
+    until(|| app.ask("describe").contains("bridge studio 0 0 0 0 restarted"));
+    app.ask("commit WRONG-TERMINAL");
+    pair.run(&["--on", "studio", "write", next.trim(), "chosen\r"]);
+    until(|| pair.there.ok(&["read", next.trim()]).contains("chosen"));
+    assert!(!pair.there.ok(&["read", next.trim()]).contains("WRONG-TERMINAL"));
+}
+
+#[test]
+fn even_an_idle_bridge_expires_when_the_host_keeper_leaves() {
+    let pair = Pair::new();
+    let connections = pair.here.0.join("connections");
+    pair.there.ok(&["shutdown"]);
+    pair.there.ok(&["open", "--", "cat"]);
+    until(|| std::fs::read_to_string(&connections).unwrap().lines().count() >= 2);
+}
+
+#[test]
+fn a_single_remote_window_blocks_keys_until_its_screen_returns() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let id = id.trim();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", id, "--control"]);
+    until(|| app.ask("describe").contains("bridge studio 0 0 0 0 online"));
+    until(|| app.ask("window-title").contains("studio"));
+    app.ask("commit first");
+    until(|| pair.there.ok(&["read", id]).contains("first"));
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| app.ask("describe").contains("bridge studio 0 0 0 0 offline"));
+    app.ask("commit WRONG-INPUT");
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| app.ask("describe").contains("bridge studio 0 0 0 0 online"));
+    app.ask("commit live");
+    until(|| pair.there.ok(&["read", id]).contains("live"));
+    assert!(!pair.there.ok(&["read", id]).contains("WRONG-INPUT"));
+}
+
+#[test]
+fn a_changed_ssh_key_stops_retries_and_leaves_a_bounded_reason() {
+    let pair = Pair::new();
+    let path = pair.here.0.join("connections");
+    let pid = std::fs::read_to_string(&path).unwrap();
+    let bin = pair.here.0.join("ssh");
+    std::fs::write(bin,format!("#!/bin/sh\necho $$ >> '{}'\ndd if=/dev/zero bs=65536 count=16 >&2 2>/dev/null\necho '\\033[31mHost key verification failed.' >&2\nexit 255\n",path.display())).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", pid.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    until(|| pair.here.ok(&["bridge", "status", "studio"]).contains("offline"));
+    let status = pair.here.ok(&["bridge", "status", "studio"]);
+    assert!(
+        status.len() < 512 && !status.contains('\x1b') && status.contains("Host key verification failed"),
+        "{status}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn the_host_sees_and_can_end_an_incoming_bridge_without_losing_the_program() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let incoming = pair.there.ok(&["bridge", "list"]);
+    let peer = incoming
+        .split_ascii_whitespace()
+        .next()
+        .expect("missing incoming connection");
+    assert!(peer.starts_with('@') && incoming.contains("incoming"), "{incoming}");
+    assert!(pair.there.ok(&["bridge", "map"]).contains(peer));
+    assert!(pair.there.ok(&["bridge", "status", peer]).contains("incoming"));
+    assert!(!pair.there.run(&["--on", peer, "status"]).status.success());
+    pair.there.ok(&["bridge", "disconnect", peer]);
+    until(|| pair.here.ok(&["bridge", "status", "studio"]).contains("offline"));
+    until(|| pair.there.ok(&["bridge", "list"]).is_empty());
+    pair.there.ok(&["write", id.trim(), "survived\r"]);
+    until(|| pair.there.ok(&["read", id.trim()]).contains("survived"));
+    assert!(pair.here.ok(&["bridge", "status", "studio"]).contains("offline"));
+}
+
+#[test]
+fn waiting_for_an_exit_code_resubscribes_after_transport_loss() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "sh", "-c", "read x; exit 23"]);
+    let mut wait = pair
+        .here
+        .command(&["--on", "studio", "wait", id.trim()])
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(wait.try_wait().unwrap().is_none());
+    let connections = pair.here.0.join("connections");
+    let pid = std::fs::read_to_string(&connections).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", pid.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    until(|| {
+        std::fs::read_to_string(&connections).unwrap().lines().count() == 2
+            && pair.here.ok(&["bridge", "status", "studio"]).contains("online")
+    });
+    pair.there.ok(&["write", id.trim(), "exit\r"]);
+    until(|| wait.try_wait().unwrap().is_some());
+    assert_eq!(wait.wait().unwrap().code(), Some(23));
+}
+
+#[test]
+fn consultations_use_the_hosts_agents_folder_and_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let pair = Pair::new();
+    let folder = pair.there.0.join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let agent = pair.there.0.join(".local/bin/codex");
+    std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    std::fs::write(
+        &agent,
+        r#"#!/bin/sh
+grep -q "over the bridge" || exit 23
+echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let entries = pair.run(&["--on", "studio", "agents"]);
+    assert!(entries.contains("program\tcodex\tavailable\n"), "{entries}");
+    let parent = pair.run(&[
+        "--on",
+        "studio",
+        "open",
+        "--",
+        "sh",
+        "-c",
+        "cd project && echo ready && exec cat",
+    ]);
+    let id = parent.trim();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !pair.run(&["--on", "studio", "read", id]).contains("ready") {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let call = [
+        "--on",
+        "studio",
+        "ask",
+        "--parent",
+        id,
+        "--async",
+        "--key",
+        "check-4",
+        "codex",
+        "over the bridge",
+    ];
+    let receipt = pair.run(&call);
+    assert_eq!(pair.run(&call), receipt);
+    let result = pair.run(&["--on", "studio", "answer", "--timeout", "6", receipt.trim()]);
+    let path = folder.canonicalize().unwrap();
+    assert_eq!(result, format!("host:{}:absent\n", path.display()));
+    assert!(
+        pair.run(&["--on", "studio", "history", receipt.trim()])
+            .contains("over the bridge")
+    );
+    assert_eq!(pair.run(&["--on", "studio", "inbox", "--parent", id, "--json"]), "[]\n");
+}
+
+#[test]
+fn a_remote_assignment_keeps_its_folder_and_permission_through_a_question() {
+    use std::os::unix::fs::PermissionsExt;
+    let pair = Pair::new();
+    let agent = pair.there.0.join(".config/moonship/agents/reviewer");
+    std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    std::fs::write(&agent, r#"#!/bin/sh
+input=$(cat)
+case "$input" in
+    *"file.rs") echo "$ORIGIN:$PWD:$MOONSHIP_MODE:$MOONSHIP_MODEL";;
+    *) token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+       printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token";;
+esac
+"#).unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let parent = pair.run(&["--on", "studio", "open", "--", "cat"]);
+    let id = parent.trim();
+    let first = pair.run(&["--on", "studio", "assign", "--parent", id, "--async", "--model", "one", "reviewer", "edit"]);
+    let inbox = || pair.run(&["--on", "studio", "inbox", "--parent", id, "--json"]);
+    until(|| inbox().contains("Which file?"));
+    assert!(inbox().contains(&format!("moonship --on studio reply --parent {id} {}", first.trim())));
+    assert!(!pair.here.run(&["--on", "studio", "reply", first.trim(), "file.rs"]).status.success());
+    let answer = pair.run(&["--on", "studio", "reply", "--parent", id, first.trim(), "file.rs"]);
+    assert_eq!(answer, format!("host:{}:assign:one\n", pair.there.0.canonicalize().unwrap().display()));
+    assert_eq!(inbox(), "[]\n");
+    assert!(!pair.here.ok(&["layout"]).contains("helper "));
+}
+
+#[test]
+fn the_agents_button_uses_the_selected_computers_programs() {
+    use std::os::unix::fs::PermissionsExt;
+    let pair = Pair::new();
+    for (home, name) in [(&pair.here, "here-only"), (&pair.there, "there-only")] {
+        let agent = home.0.join(".config/moonship/agents").join(name);
+        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+        std::fs::write(&agent, "#!/bin/sh\ncat >/dev/null\necho \"$ORIGIN reply\"\n").unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let id = id.trim();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    let button = format!("button {id}.agents");
+    until(|| app.scene().contains(&button));
+    app.click(&button);
+    let scene = app.scene();
+    assert!(scene.contains("Ask there-only…") && !scene.contains("Ask here-only…"), "{scene}");
+    app.ask("context-choose Ask there-only…");
+    app.ask("paste check host");
+    app.ask("key down 24 0 - - -");
+    until(|| pair.there.ok(&["layout"]).contains("helper "));
+    let layout = pair.there.ok(&["layout"]);
+    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
+    until(|| pair.there.ok(&["read", helper]).contains("host reply"));
+    assert!(!pair.here.ok(&["layout"]).contains("helper "));
+}
+
+#[test]
+fn a_stalled_watcher_does_not_hold_up_another_terminal_or_lose_bytes() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let pair = Pair::new();
+    let busy = pair.run(&[
+        "--on",
+        "studio",
+        "open",
+        "--",
+        "sh",
+        "-c",
+        "stty raw -echo; echo ready; read go; exec dd if=/dev/zero bs=65536 count=128 2>/dev/null",
+    ]);
+    let other = pair.run(&["--on", "studio", "open", "--", "cat"]);
+    let busy = busy.trim();
+    let other = other.trim();
+    until(|| pair.run(&["--on", "studio", "read", busy]).contains("ready"));
+    let mut watch = pair
+        .here
+        .command(&["--on", "studio", "watch", busy])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(watch.stderr.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.contains("watching"), "{line}");
+    pair.run(&["--on", "studio", "write", busy, "go\n"]);
+    // The unconsumed stdout pipe and the viewer's receive credit both
+    // fill. The same SSH connection must still carry another channel.
+    std::thread::sleep(std::time::Duration::from_millis(180));
+    assert_eq!(watch.try_wait().unwrap(), None);
+    pair.run(&["--on", "studio", "write", other, "still responsive\r"]);
+    until(|| {
+        pair.run(&["--on", "studio", "read", other])
+            .contains("still responsive")
+    });
+    let output = watch.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout.len(), 8 << 20);
+    assert!(output.stdout.iter().all(|&byte| byte == 0));
+    let connections = std::fs::read_to_string(pair.here.0.join("connections")).unwrap();
+    assert_eq!(connections.lines().count(), 1);
+}
+
+#[test]
+fn an_explicit_identity_is_an_ssh_argument_only_and_never_sent_to_the_host() {
+    use std::os::unix::fs::PermissionsExt;
+    let client = Client::new();
+    let identity = client.0.join("studio_key");
+    let ssh = client.0.join("ssh");
+    std::fs::write(&identity, "dummy identity").unwrap();
+    std::fs::write(&ssh, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/args\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let identity = identity.to_str().unwrap();
+    client.ok(&["bridge", "add", "studio", "dev@studio", "--identity", identity]);
+    let dial = || {
+        client
+            .command(&["bridge", "connect", "studio"])
+            .env("PATH", format!("{}:/usr/bin:/bin", client.0.display()))
+            .output()
+            .unwrap()
+    };
+    assert!(!dial().status.success());
+    let args = std::fs::read_to_string(client.0.join("args")).unwrap();
+    assert!(
+        args.contains(&format!("-i\n{identity}\n")) && args.contains("-oIdentitiesOnly=yes\n"),
+        "{args}"
+    );
+    assert!(!args.lines().last().unwrap().contains(identity));
+    assert!(!args.contains("dummy identity"));
+    std::fs::remove_file(identity).unwrap();
+    assert!(!dial().status.success());
+    assert!(client.ok(&["bridge", "status", "studio"]).contains("identity file"));
+}
+
+impl App {
+    fn scene(&mut self) -> String {
+        self.ask("describe").replace("\\n", "\n")
+    }
+    fn click(&mut self, what: &str) {
+        let scene = self.scene();
+        let line = scene.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
+            .unwrap_or_else(|| panic!("missing {what}: {scene}"));
+        let b: Vec<i32> = line.split_whitespace().take(4).map(|n| n.parse().unwrap()).collect();
+        self.ask(&format!("click {} {}", b[0]+b[2]/2, b[1]+b[3]/2));
+    }
+}
+
+#[test]
+fn sidebar_switches_computers_without_confusing_identical_terminal_numbers() {
+    let pair=Pair::new();
+    let a=pair.here.ok(&["open","--","cat"]);
+    let b=pair.there.ok(&["open","--","cat"]);
+    assert_eq!(a,b);
+    let (a,b)=(a.trim(),b.trim());
+    let mut app=App::start(&pair.here,&["app","--control"]);
+    until(|| app.scene().contains(&format!("pane {a} ")));
+    let scene=app.scene();
+    assert!(scene.contains("machine local ") && scene.contains("add-computer sidebar "),"{scene}");
+    until(|| app.scene().contains(&format!("machine-row studio.{b} ")));
+    app.click(&format!("machine-row studio.{b}"));
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    app.ask("commit remote-only");
+    until(|| pair.there.ok(&["read",b]).contains("remote-only"));
+    assert!(!pair.here.ok(&["read",a]).contains("remote-only"));
+    app.click(&format!("machine-row local.{a}"));
+    until(|| app.scene().contains("active-computer local "));
+    app.ask("commit local-only");
+    until(|| pair.here.ok(&["read",a]).contains("local-only"));
+    assert!(!pair.there.ok(&["read",b]).contains("local-only"));
+    app.click("machine-new studio");
+    until(|| pair.there.ok(&["layout"]).matches("tab ").count()==2);
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
+    app.click("machine-new local");
+    until(|| pair.here.ok(&["layout"]).matches("tab ").count()==2);
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),2);
+    // A Core reply precedes the Sidebar snapshot. Wait until both
+    // trees have their new rows before aiming at the second header.
+    until(|| {
+        let scene = app.scene();
+        scene.matches("\nrow ").count() == 2 && scene.matches("machine-row studio.").count() == 2
+    });
+    app.click("machine-fold studio");
+    assert!(!app.scene().contains("machine-row studio."));
+    app.click("machine-fold studio");
+    app.click("machine-toggle studio");
+    until(|| pair.here.ok(&["bridge","status","studio"]).contains("offline"));
+    assert!(pair.there.ok(&["read",b]).contains("remote-only"));
+    until(|| app.scene().lines().any(|l| l.starts_with("machine studio ") && l.contains("offline")));
+    app.click("machine-toggle studio");
+    until(|| app.scene().contains(&format!("machine-row studio.{b} ")));
+    app.click("add-computer sidebar");
+    assert!(app.scene().contains("field route "), "{}",app.scene());
+}
+
+#[test]
+fn listing_offline_computers_never_dials_and_plus_connects_only_the_chosen_host() {
+    let pair = Pair::new();
+    pair.run(&["bridge", "disconnect", "studio"]);
+    pair.here.ok(&["bridge", "add", "spare", "different"]);
+    let first = pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains("machine studio "));
+    app.click("machine-fold studio");
+    app.click("machine-manage studio");
+    assert!(app.scene().contains("computer studio "));
+    app.click("close map");
+    assert_eq!(std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().count(), 1);
+    app.click("machine-new studio");
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    until(|| pair.there.ok(&["layout"]).matches("tab ").count() == 1);
+    assert!(pair.here.ok(&["bridge", "status", "spare"]).contains("offline"));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
+    app.click("machine-toggle studio");
+    until(|| app.scene().lines().any(|s|s.starts_with("machine studio ") && s.contains("offline")));
+    app.ask("commit dropped-while-offline");
+    app.click(&format!("machine-row local.{}", first.trim()));
+    until(|| app.scene().contains("active-computer local "));
+    app.ask("commit safe-here");
+    until(|| pair.here.ok(&["read",first.trim()]).contains("safe-here"));
+    assert!(!pair.here.ok(&["read",first.trim()]).contains("dropped-while-offline"));
+    app.click("machine-new studio");
+    until(|| pair.there.ok(&["layout"]).matches("tab ").count()==2);
+    app.click("machine-fold studio");
+    assert!(!app.scene().contains("\nrow "));
+    assert!(app.scene().contains("\npane "));
+    app.click("machine-new studio");
+    until(|| app.scene().matches("\nrow ").count()==3);
+    assert_eq!(std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().count(), 3);
+}
+
+#[test]
+fn changing_hosts_from_a_remote_window_keeps_the_local_shell_local() {
+    let pair = Pair::new();
+    let there = pair.there.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    app.click("machine-new local");
+    until(|| app.scene().contains("active-computer local ") && app.scene().contains("\npane "));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
+    app.ask("commit echo local-shell");
+    until(|| pair.here.ok(&["read","1"]).contains("local-shell"));
+    assert!(!pair.there.ok(&["read",there.trim()]).contains("local-shell"));
+    app.click("machine studio");
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    app.ask("commit there-again");
+    until(|| pair.there.ok(&["read",there.trim()]).contains("there-again"));
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),1);
+}
+
+fn rect_of(scene: &str, prefix: &str) -> [i32; 4] {
+    let line = scene
+        .lines()
+        .find(|l| l.starts_with(prefix))
+        .unwrap_or_else(|| panic!("missing {prefix:?} in:\n{scene}"));
+    let v: Vec<i32> = line
+        .split_whitespace()
+        .skip(2)
+        .take(4)
+        .map(|x| x.parse().unwrap())
+        .collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+fn click_rect(app: &mut App, rect: [i32; 4]) {
+    app.ask(&format!("click {} {}", rect[0] + rect[2] / 2, rect[1] + rect[3] / 2));
+}
+
+fn send_key(app: &mut App, code: u16, mods: usize) {
+    app.ask(&format!("key down {code:x} {mods:x} - - -"));
+}
+
+fn write_fake_ssh(here: &Client, there: &Client, succeed: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let ssh = here.0.join("ssh");
+    let bin = env!("CARGO_BIN_EXE_moonship");
+    let body = if succeed {
+        format!(
+            "#!/bin/sh\nset -eu\necho \"$*\" >> '{local}/ssh_calls'\nexec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' '{bin}' bridge serve\n",
+            local = here.0.display(),
+            remote = there.0.display(),
+        )
+    } else {
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{local}/ssh_calls'\necho 'Permission denied (publickey).' >&2\nexit 255\n",
+            local = here.0.display(),
+        )
+    };
+    std::fs::write(&ssh, body).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn maybe_save_frame(app: &mut App, dir: &std::path::Path, name: &str) {
+    let frame = dir.join(format!("{name}.png"));
+    app.ask(&format!("frame {}", frame.display()));
+    assert!(frame.metadata().unwrap().len() > 1000, "{name}");
+    if let Ok(out_dir) = std::env::var("MOONSHIP_TEST_MAP_DIR") {
+        let dest = PathBuf::from(out_dir).join(format!("{name}.png"));
+        std::fs::copy(&frame, dest).unwrap();
+    }
+}
+
+#[test]
+fn first_run_keyboard_flow_text_editing_and_save_connect() {
+    let (here, there) = (Client::new(), Client::new());
+    write_fake_ssh(&here, &there, true);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+
+    // First-run empty state has a clear Add computer action.
+    let empty = app.ask("describe").replace("\\n", "\n");
+    assert!(empty.contains("map card ") && empty.contains(" empty\n"), "{empty}");
+    assert!(empty.contains("add computer "), "{empty}");
+    maybe_save_frame(&mut app, &here.0, "empty_dark");
+
+    // Return on empty map opens the Add computer form immediately.
+    send_key(&mut app, 0x24, 0);
+    let form = app.ask("describe").replace("\\n", "\n");
+    assert!(form.contains(" add\n") && form.contains("field name ") && form.contains(" active "), "{form}");
+    maybe_save_frame(&mut app, &here.0, "add_empty_dark");
+
+    // Exercise typing, caret Left/Right, Shift-selection, Backspace, Select All, and Paste.
+    app.ask("commit studxo");
+    send_key(&mut app, 0x7b, 0); // Left -> before 'o'
+    send_key(&mut app, 0x33, 0); // Backspace -> deletes 'x' -> "studo"
+    app.ask("commit i"); // inserts 'i' -> "studio"
+    let edited = app.ask("describe").replace("\\n", "\n");
+    assert!(edited.contains(" active studio\n"), "{edited}");
+
+    // Tab advances to SSH route; paste with leading newline/tabs is sanitized.
+    send_key(&mut app, 0x30, 0);
+    app.ask("paste   dev@wrong.local");
+    // Select All (Command::SelectAll = 21) and replace with real route.
+    app.ask("command 21");
+    app.ask("paste dev@studio");
+    // Shift+Left selects 'o', Backspace removes it, commit 'o' restores it.
+    send_key(&mut app, 0x7b, 1 << 17);
+    send_key(&mut app, 0x33, 0);
+    app.ask("commit o");
+    let ready = app.ask("describe").replace("\\n", "\n");
+    assert!(ready.contains("field route ") && ready.contains(" active dev@studio\n"), "{ready}");
+    maybe_save_frame(&mut app, &here.0, "add_filled_dark");
+
+    // Return submits: saves AND connects automatically.
+    send_key(&mut app, 0x24, 0);
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" list\n") && s.contains("computer studio ") && s.contains("online")
+    });
+    assert!(here.ok(&["bridge", "status", "studio"]).contains("online"));
+}
+
+#[test]
+fn new_bridge_connect_failure_offers_retry_and_edit_without_readding() {
+    let (here, there) = (Client::new(), Client::new());
+    write_fake_ssh(&here, &there, false);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 500");
+    app.ask("computers");
+
+    let empty = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&empty, "add computer "));
+
+    app.ask("commit lab");
+    send_key(&mut app, 0x30, 0); // Tab to route
+    app.ask("commit dev@wrong-host");
+    let filled = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&filled, "save map "));
+
+    // Bridge is saved on disk, connect fails, UI stays in retry/edit with Name locked.
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" retry\n") && s.contains("map error ")
+    });
+    let failed = app.ask("describe").replace("\\n", "\n");
+    assert!(failed.contains("field name ") && failed.contains(" locked lab\n"), "{failed}");
+    assert!(failed.contains("field route ") && failed.contains(" active dev@wrong-host\n"), "{failed}");
+    assert!(failed.contains("Saved") && failed.contains("Permission denied"), "{failed}");
+    assert!(here.ok(&["bridge", "list"]).contains("lab\tdev@wrong-host"));
+    maybe_save_frame(&mut app, &here.0, "add_retry_error_dark");
+
+    // Clicking Retry without changing the route retries connect, NEVER "add" (no "already exists").
+    click_rect(&mut app, rect_of(&failed, "save map "));
+    until(|| {
+        std::fs::read_to_string(here.0.join("ssh_calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+            >= 2
+            && !app.ask("describe").contains("map pending ")
+    });
+    let after_retry = app.ask("describe").replace("\\n", "\n");
+    assert!(!after_retry.contains("already exists"), "{after_retry}");
+    assert!(after_retry.contains(" retry\n"), "{after_retry}");
+
+    // Now edit the route and switch fake SSH to succeed; Save & Retry updates via "set" and connects.
+    write_fake_ssh(&here, &there, true);
+    app.ask("command 21"); // Select All in active route field
+    app.ask("paste dev@lab.local --port 2222");
+    let edited = app.ask("describe").replace("\\n", "\n");
+    assert!(edited.contains(" active dev@lab.local --port 2222\n"), "{edited}");
+    click_rect(&mut app, rect_of(&edited, "save map "));
+
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" list\n") && s.contains("computer lab ") && s.contains("online")
+    });
+    let list = here.ok(&["bridge", "list"]);
+    assert!(list.contains("lab\tdev@lab.local --port 2222\tonline"), "{list}");
+}
+
+#[test]
+fn editing_routes_and_removing_a_bridge_require_confirmation_and_preserve_remote_terminals() {
+    let pair = Pair::new();
+    let remote_id = pair.there.ok(&["open", "--", "cat"]);
+    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 500");
+    app.ask("computers");
+
+    // Edit route of existing "build" Bridge.
+    let list_scene = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&list_scene, "edit build "));
+    let edit_scene = app.ask("describe").replace("\\n", "\n");
+    assert!(edit_scene.contains(" edit\n") && edit_scene.contains(" locked build\n"), "{edit_scene}");
+    maybe_save_frame(&mut app, &pair.here.0, "edit_route_dark");
+    app.ask("paste b@2001:db8::9 --port 2222");
+    click_rect(&mut app, rect_of(&edit_scene, "save map "));
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" list\n") && pair.here.ok(&["bridge", "list"]).contains("b@2001:db8::9 --port 2222")
+    });
+
+    // Click Remove on live "studio" Bridge -> must show confirmation before removing.
+    let list_scene = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&list_scene, "remove studio "));
+    let confirm = app.ask("describe").replace("\\n", "\n");
+    assert!(
+        confirm.contains(" confirm-remove\n")
+            && confirm.contains("confirm-remove studio ")
+            && confirm.contains("cancel map "),
+        "{confirm}"
+    );
+    assert!(pair.here.ok(&["bridge", "list"]).contains("studio"));
+    maybe_save_frame(&mut app, &pair.here.0, "confirm_remove_dark");
+
+    // Cancel keeps the Bridge intact and still online.
+    click_rect(&mut app, rect_of(&confirm, "cancel map "));
+    let back = app.ask("describe").replace("\\n", "\n");
+    assert!(back.contains(" list\n") && back.contains("computer studio "), "{back}");
+    assert!(pair.here.ok(&["bridge", "status", "studio"]).contains("online"));
+
+    // Confirm removal disconnects and deletes the Bridge, leaving remote Terminals running.
+    click_rect(&mut app, rect_of(&back, "remove studio "));
+    let confirm = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&confirm, "confirm-remove studio "));
+    until(|| !pair.here.ok(&["bridge", "list"]).contains("studio"));
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" list\n") && !s.contains("computer studio ")
+    });
+    assert!(pair.there.ok(&["layout"]).contains(&format!("tab {}", remote_id.trim())));
+}
+
+#[test]
+fn map_is_responsive_in_small_windows_light_theme_and_hides_bridge_edits_for_incoming() {
+    let pair = Pair::new();
+    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    pair.here.ok(&["open", "--", "cat"]);
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    std::fs::write(pair.here.0.join("config/settings"), "theme = light\n").unwrap();
+
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+    maybe_save_frame(&mut app, &pair.here.0, "populated_light");
+
+    // Compact small window: every control stays visible, non-overlapping, inside the card.
+    app.ask("resize 320 340");
+    let small = app.ask("describe").replace("\\n", "\n");
+    let card = rect_of(&small, "map card ");
+    let inside = |r: [i32; 4]| {
+        r[2] > 0
+            && r[3] > 0
+            && r[0] >= card[0]
+            && r[1] >= card[1]
+            && r[0] + r[2] <= card[0] + card[2]
+            && r[1] + r[3] <= card[1] + card[3]
+    };
+    let overlaps = |a: [i32; 4], b: [i32; 4]| {
+        a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]
+    };
+    let add = rect_of(&small, "add computer ");
+    let close = rect_of(&small, "close map ");
+    let open = rect_of(&small, "open build ");
+    let conn = rect_of(&small, "connect build ");
+    let edit = rect_of(&small, "edit build ");
+    let rem = rect_of(&small, "remove build ");
+    for r in [add, close, open, conn, edit, rem] {
+        assert!(inside(r), "rect {r:?} outside card {card:?} in:\n{small}");
+    }
+    assert!(!overlaps(add, close));
+    for (i, a) in [open, conn, edit, rem].iter().enumerate() {
+        for b in &[open, conn, edit, rem][i + 1..] {
+            assert!(!overlaps(*a, *b), "buttons {a:?} and {b:?} overlap in:\n{small}");
+        }
+    }
+    maybe_save_frame(&mut app, &pair.here.0, "compact_light");
+
+    // Small window in Add mode keeps fields and actions inside the card without overlap.
+    click_rect(&mut app, add);
+    app.ask("resize 320 290");
+    let small_add = app.ask("describe").replace("\\n", "\n");
+    let add_card = rect_of(&small_add, "map card ");
+    let name_f = rect_of(&small_add, "field name ");
+    let route_f = rect_of(&small_add, "field route ");
+    let cancel_b = rect_of(&small_add, "cancel map ");
+    let save_b = rect_of(&small_add, "save map ");
+    for r in [name_f, route_f, cancel_b, save_b] {
+        assert!(
+            r[2] > 0
+                && r[3] > 0
+                && r[0] >= add_card[0]
+                && r[1] >= add_card[1]
+                && r[0] + r[2] <= add_card[0] + add_card[2]
+                && r[1] + r[3] <= add_card[1] + add_card[3],
+            "edit rect {r:?} outside {add_card:?}:\n{small_add}"
+        );
+    }
+    assert!(!overlaps(name_f, route_f));
+    assert!(!overlaps(route_f, save_b));
+    assert!(!overlaps(cancel_b, save_b));
+    drop(app);
+
+    // Incoming SSH connection on the remote host only exposes Disconnect (never Open/Edit/Remove).
+    pair.there.ok(&["open", "--", "cat"]);
+    let mut remote_app = App::start(&pair.there, &["app", "--control"]);
+    until(|| remote_app.ask("describe").contains("pane "));
+    remote_app.ask("resize 850 480");
+    remote_app.ask("computers");
+    let host_scene = remote_app.ask("describe").replace("\\n", "\n");
+    assert!(host_scene.contains("computer @") && host_scene.contains("incoming"), "{host_scene}");
+    assert!(host_scene.contains("disconnect @"), "{host_scene}");
+    assert!(!host_scene.contains("open @") && !host_scene.contains("edit @") && !host_scene.contains("remove @"), "{host_scene}");
+}
+
+#[test]
+fn map_keyboard_shortcuts_validation_and_focus_unwind_cleanly() {
+    let pair = Pair::new();
+    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+
+    // '+' opens Add form; submitting empty shows validation error without saving.
+    app.ask("key down 18 20000 2b 3d 2b"); // '+'
+    let add = app.ask("describe").replace("\\n", "\n");
+    assert!(add.contains(" add\n"), "{add}");
+    click_rect(&mut app, rect_of(&add, "save map "));
+    let err = app.ask("describe").replace("\\n", "\n");
+    assert!(err.contains("map error ") && err.contains("Enter a name"), "{err}");
+
+    // Helpful SSH route validation for pasted "ssh ..." and "host:port".
+    app.ask("commit demo");
+    send_key(&mut app, 0x30, 0); // Tab to route
+    app.ask("commit ssh dev@demo.local");
+    send_key(&mut app, 0x24, 0); // Return -> submits -> validation hint
+    let ssh_err = app.ask("describe").replace("\\n", "\n");
+    assert!(ssh_err.contains("map error ") && ssh_err.contains("Omit \"ssh\""), "{ssh_err}");
+
+    app.ask("command 21"); // Select All
+    app.ask("paste dev@demo.local:2222");
+    send_key(&mut app, 0x24, 0);
+    let port_err = app.ask("describe").replace("\\n", "\n");
+    assert!(port_err.contains("map error ") && port_err.contains("--port 2222"), "{port_err}");
+
+    // Clicking inside the route field near its start places caret there so typing inserts at start.
+    let route_box = rect_of(&port_err, "field route ");
+    app.ask(&format!("click {} {}", route_box[0] + 2, route_box[1] + route_box[3] / 2));
+    app.ask("commit x");
+    let clicked = app.ask("describe").replace("\\n", "\n");
+    assert!(clicked.contains(" active xdev@demo.local:2222\n"), "{clicked}");
+
+    // Esc exits Add back to List; 'e' edits selected host; Esc back to List; Backspace opens Remove confirm; Esc back; Esc closes map.
+    send_key(&mut app, 0x35, 0);
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
+    app.ask("key down 0e 0 65 65 45"); // 'e'
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" edit\n"));
+    send_key(&mut app, 0x35, 0);
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
+    send_key(&mut app, 0x33, 0); // Backspace -> confirm-remove
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" confirm-remove\n"));
+    send_key(&mut app, 0x35, 0);
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
+    send_key(&mut app, 0x35, 0); // Esc in list -> closes overlay
+    assert!(!app.ask("describe").contains("map card "));
+    assert!(!pair.here.ok(&["bridge", "list"]).contains("demo"));
+}
+
+
+#[test]
+fn a_hidden_sidebar_can_be_reopened_while_the_selected_host_is_offline() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open","--","cat"]);
+    let local = pair.here.ok(&["open","--","cat"]);
+    let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
+    until(||app.scene().contains(&format!("machine-row local.{} ",local.trim())));
+    app.ask("toggle-sidebar");
+    assert!(!app.scene().contains("machine studio "));
+    pair.run(&["bridge","disconnect","studio"]);
+    until(||app.scene().contains("bridge studio 0 0 0 0 offline"));
+    app.ask("toggle-sidebar");
+    until(||app.scene().contains("machine studio "));
+    app.click("machine local");
+    until(||app.scene().contains("active-computer local "));
+    app.ask("commit still-local");
+    until(||pair.here.ok(&["read",local.trim()]).contains("still-local"));
+    assert!(!pair.there.ok(&["read",id.trim()]).contains("still-local"));
+}
+
+#[test]
+fn a_parked_local_keeper_can_be_restarted_with_its_own_plus() {
+    let pair = Pair::new();
+    pair.here.ok(&["open","--","cat"]);
+    pair.there.ok(&["open","--","cat"]);
+    let mut app=App::start(&pair.here,&["app","--control"]);
+    until(||app.scene().contains("machine-row studio.1 "));
+    app.click("machine studio");
+    until(||app.scene().contains("bridge studio 0 0 0 0 online"));
+    pair.here.ok(&["shutdown"]);
+    until(||!app.scene().contains("machine-row local.1 "));
+    app.click("machine-new local");
+    until(||app.scene().contains("active-computer local ") && app.scene().contains("\npane "));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),1);
+}
+
+#[test]
+fn folded_computers_still_report_waiting_agents_and_can_take_focus() {
+    let pair = Pair::new();
+    let script=r#"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=permission\033\\'; exec cat"#;
+    let id=pair.there.ok(&["open","--","sh","-c",script]);
+    pair.here.ok(&["open","--","cat"]);
+    let mut app=App::start(&pair.here,&["app","--control"]);
+    until(||app.scene().contains("machine-row studio.1 "));
+    app.ask("focus out");
+    app.click("machine-fold studio");
+    pair.there.ok(&["write",id.trim(),"\r"]);
+    until(|| app.ask("badge").trim()=="ok 1");
+    app.ask("show-waiting-agent");
+    until(||app.scene().contains("bridge studio 0 0 0 0 online"));
+    assert!(app.scene().contains("\nrow 1 "));
+}
+
+#[test]
+fn the_submit_action_stays_inside_short_windows_including_after_validation() {
+    let here=Client::new();
+    here.ok(&["open","--","cat"]);
+    let mut app=App::start(&here,&["app","--control"]);
+    until(||app.scene().contains("pane 1 "));
+    app.ask("resize 320 240");
+    app.click("add-computer sidebar");
+    for expected in [" add\n","map error "]{
+        let s=app.scene();
+        assert!(s.contains(expected),"{s}");
+        let [x,y,w,h]=rect_of(&s,"map card ");
+        let [bx,by,bw,bh]=rect_of(&s,"save map ");
+        let [_,fy,_,fh]=rect_of(&s,"field route ");
+        assert!(bx>=x && by>=fy+fh && bx+bw<=x+w && by+bh<=y+h,"{s}");
+        app.click("save map");
+    }
+}

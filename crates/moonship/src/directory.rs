@@ -28,9 +28,9 @@ impl Provider {
         }
     }
 
-    pub fn choices() -> Vec<Self> {
+    pub fn choices(programs: Vec<String>) -> Vec<Self> {
         let mut items = Vec::new();
-        for agent in available() {
+        for agent in programs {
             items.push(Self { agent: agent.clone(), model: String::new() });
             let model = match agent.as_str() {
                 "claude" => "claude-fable-5-2@max",
@@ -126,9 +126,36 @@ pub fn live() -> Result<Vec<Live>, String> {
     })
 }
 
+/// Query the other installation once for the App's menu, off the UI
+/// thread. A CLI invocation always gets a fresh list. The local PATH is
+/// irrelevant to a program that will run on the other computer.
+fn remote_programs() -> Result<Vec<(String, &'static str)>, String> {
+    let Some(Reply::Text { text }) = crate::cli::ask_running(&Request::Programs).map_err(|e| e.to_string())? else {
+        return Err("could not list the other computer's agent programs".into());
+    };
+    decode_programs(&text)
+}
+
+pub fn decode_programs(text: &str) -> Result<Vec<(String, &'static str)>, String> {
+    text.lines()
+        .map(|line| match line.split_once('\t') {
+            Some((name, state)) if valid_name(name) => Ok((
+                name.to_owned(),
+                match state {
+                    "available" => "available",
+                    "config-only" => "config-only",
+                    "missing" => "missing",
+                    _ => return Err("invalid agent program state".into()),
+                },
+            )),
+            _ => Err("invalid agent program".into()),
+        })
+        .collect()
+}
+
 pub fn show(json: bool) -> Result<(), String> {
     let live = live()?;
-    let programs = programs();
+    let programs = if crate::bridge::selected().is_some() { remote_programs()? } else { programs() };
     if json {
         let programs = programs
             .iter()

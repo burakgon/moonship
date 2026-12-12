@@ -1,0 +1,497 @@
+//! Linux x86-64 and arm64. Keep kernel handles for exactly the lifetime of
+//! a watch. The Keeper and Core reconstruct them on the far side of exec.
+use super::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::Read;
+use std::time::Instant;
+
+// GTK chooses the display's shared GL API at initialization, before
+// individual GL areas can select one. Since 4.14 it prefers GLES on
+// Wayland. Our grid shader and the GL area use desktop GL 3.3.
+static GL_PREFERENCE: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+pub fn prepare_desktop() {
+    let original = std::env::var_os("GDK_DEBUG");
+    let mut flags = original.clone().unwrap_or_default();
+    if flags
+        .to_string_lossy()
+        .split([',', ':', ' '])
+        .any(|item| item == "gl-prefer-gl")
+    {
+        return;
+    }
+    if !flags.is_empty() {
+        flags.push(",");
+    }
+    flags.push("gl-prefer-gl");
+    if GL_PREFERENCE.set(original).is_ok() {
+        // SAFETY: called only by main before any GTK call, thread or Bridge.
+        unsafe {
+            std::env::set_var("GDK_DEBUG", flags);
+        }
+    }
+}
+pub fn restore_desktop_env(command: &mut std::process::Command) {
+    if let Some(value) = GL_PREFERENCE.get() {
+        command.env_remove("GDK_DEBUG");
+        if let Some(value) = value {
+            command.env("GDK_DEBUG", value);
+        }
+    }
+}
+pub fn shell_desktop_env(env: &mut Vec<String>) {
+    if let Some(value) = GL_PREFERENCE.get() {
+        env.retain(|s| !s.starts_with("GDK_DEBUG="));
+        if let Some(value) = value {
+            env.push(format!("GDK_DEBUG={}", value.to_string_lossy()));
+        }
+    }
+}
+
+pub const O_EVTONLY: i32 = 0x20_0000; // O_PATH
+pub const SIGCONT: c_int = 18;
+pub(super) const O_NONBLOCK: c_int = 0x800;
+pub(super) const O_NOCTTY: c_int = 0x100;
+pub(super) const TIOCSWINSZ: c_ulong = 0x5414;
+pub(super) const TIOCGWINSZ: c_ulong = 0x5413;
+pub(super) const TIOCSCTTY: c_ulong = 0x540e;
+pub(super) const SIG_SETMASK: c_int = 2;
+pub(super) const NSIG: c_int = 65;
+pub(super) const MAP_ANON: c_int = 0x20;
+const CLOEXEC: i32 = 0x80000;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Termios {
+    flags: [u32; 4],
+    line: u8,
+    cc: [u8; 32],
+    speed: [u32; 2],
+}
+
+// Linux packs epoll_event only on x86.
+#[cfg_attr(target_arch = "x86_64", repr(C, packed))]
+#[cfg_attr(not(target_arch = "x86_64"), repr(C))]
+#[derive(Clone, Copy, Default)]
+struct Ready {
+    events: u32,
+    token: u64,
+}
+
+unsafe extern "C" {
+    fn epoll_create1(flags: i32) -> i32;
+    fn epoll_ctl(ep: i32, op: i32, fd: i32, event: *mut Ready) -> i32;
+    fn epoll_wait(ep: i32, events: *mut Ready, max: i32, timeout: i32) -> i32;
+    fn syscall(number: i64, ...) -> i64;
+    fn signalfd(fd: i32, mask: *const u32, flags: i32) -> i32;
+    fn inotify_init1(flags: i32) -> i32;
+    fn inotify_add_watch(fd: i32, path: *const c_char, mask: u32) -> i32;
+    fn sysconf(name: i32) -> i64;
+}
+
+/// libcrypto's one-shot SHA-256 ABI is the same in OpenSSL 3 and 4.
+/// Resolve on demand to keep the desktop and plain CLI independent of
+/// the distribution's OpenSSL soname.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    type Hash = unsafe extern "C" fn(*const u8, usize, *mut u8) -> *mut u8;
+    static SHA256: std::sync::OnceLock<Hash> = std::sync::OnceLock::new();
+    let hash = SHA256.get_or_init(|| {
+        unsafe extern "C" {
+            fn dlopen(file: *const c_char, mode: i32) -> *mut c_void;
+            fn dlsym(lib: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        }
+        for name in [c"libcrypto.so.4", c"libcrypto.so.3"] {
+            // SAFETY: both strings are terminated, the library remains
+            // loaded, and Hash is the public SHA256 declaration.
+            unsafe {
+                let lib = dlopen(name.as_ptr(), 1);
+                if !lib.is_null() {
+                    let f = dlsym(lib, c"SHA256".as_ptr());
+                    if !f.is_null() {
+                        return std::mem::transmute::<*mut c_void, Hash>(f);
+                    }
+                }
+            }
+        }
+        panic!("Moonship needs the system OpenSSL 3 or 4 library")
+    });
+    let mut digest = [0; 32];
+    // SAFETY: data and digest are disjoint with the requested lengths.
+    let result = unsafe { hash(data.as_ptr(), data.len(), digest.as_mut_ptr()) };
+    assert!(!result.is_null(), "system SHA-256 failed");
+    digest
+}
+
+/// A follower wants the newest Facts, even when its consumer stalls.
+/// Linux's default Unix send buffer can queue hundreds of obsolete titles.
+pub fn follower_buffer(fd: RawFd) {
+    let bytes: i32 = 4096;
+    // SAFETY: SOL_SOCKET, SO_SNDBUF and a pointer to one integer.
+    unsafe {
+        setsockopt(fd, 1, 7, (&raw const bytes).cast(), size_of::<i32>() as u32);
+    }
+}
+
+pub fn peer_pid(fd: RawFd) -> Option<u32> {
+    // struct ucred is pid_t, uid_t, gid_t.
+    let mut cred = [0u32; 3];
+    let mut len = size_of_val(&cred) as u32;
+    // SAFETY: SOL_SOCKET, SO_PEERCRED and room for a complete ucred.
+    let ok = unsafe { getsockopt(fd, 1, 17, cred.as_mut_ptr().cast(), &mut len) };
+    (ok == 0 && len == 12 && cred[1] == uid() && cred[0] > 1).then_some(cred[0])
+}
+
+pub fn folder(pid: Pid) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()?
+        .into_os_string()
+        .into_string()
+        .ok()
+        .map(|path| {
+            // procfs appends this marker after unlink. Display the
+            // original name, but never follow an unrelated location.
+            if let Some(old) = path.strip_suffix(" (deleted)")
+                && !std::path::Path::new(&path).exists()
+            {
+                return old.to_string();
+            }
+            path
+        })
+}
+
+pub fn process(pid: Pid) -> Option<Process> {
+    // comm can contain spaces, newlines, parentheses and non-UTF-8 bytes.
+    let raw = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let stat = String::from_utf8_lossy(&raw);
+    let (name, fields) = stat.split_once('(')?.1.rsplit_once(") ")?;
+    let mut fields = fields.split_ascii_whitespace();
+    if matches!(fields.next()?, "Z" | "X") {
+        return None;
+    }
+    let parent = fields.next()?.parse().ok()?; // field 4
+    let foreground = fields.nth(3)?.parse::<Pid>().ok()?.max(0); // 8
+    let ticks = fields.nth(13)?.parse::<u64>().ok()?; // 22
+    // A PID and start time can recur on the next boot. Include the boot
+    // epoch in the identity kept for Restore, as on Darwin.
+    static CLOCK: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
+    let &(boot, hz) = CLOCK.get_or_init(|| {
+        let boot = std::fs::read_to_string("/proc/stat")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find_map(|line| line.strip_prefix("btime ")?.parse::<u64>().ok())
+            })
+            .unwrap_or(0);
+        // SAFETY: _SC_CLK_TCK takes no pointers.
+        let hz = unsafe { sysconf(2) };
+        (boot, if hz > 0 { hz as u64 } else { 100 })
+    });
+    let started = boot * 1_000_000 + ticks * 1_000_000 / hz;
+    Some(Process {
+        name: name.into(),
+        parent,
+        foreground,
+        started,
+    })
+}
+
+const INPUT: u32 = 1;
+const OUTPUT: u32 = 4;
+const HANGUP: u32 = 8 | 16;
+const ONCE: u32 = 1 << 30;
+const PROCESS: u64 = 1 << 32;
+const SIGNAL: u64 = 2 << 32;
+const FILES: u64 = 3 << 32;
+const ADD: i32 = 1;
+const DEL: i32 = 2;
+const MODIFY: i32 = 3;
+
+#[derive(Debug, Default)]
+struct Watches {
+    // epoll has one mask per fd. The two interests can be one-shot
+    // independently, including a writer waiting on a readable socket.
+    io: HashMap<RawFd, (u32, u32)>,
+    processes: HashMap<Pid, OwnedFd>,
+    // Only used where pidfd_open is filtered or unavailable.
+    fallback: HashMap<Pid, u64>,
+    probe: Option<Instant>,
+    timers: HashMap<usize, Instant>,
+    resize: Option<File>,
+    changes: Option<File>,
+}
+
+#[derive(Debug)]
+pub struct Kqueue {
+    ep: OwnedFd,
+    watches: RefCell<Watches>,
+}
+
+fn owned(fd: i32) -> io::Result<OwnedFd> {
+    // SAFETY: called only on newly created descriptors.
+    Ok(unsafe { OwnedFd::from_raw_fd(check(fd)?) })
+}
+
+impl Kqueue {
+    pub fn new() -> io::Result<Self> {
+        // SAFETY: epoll_create1 returns a fresh descriptor or -1.
+        let ep = owned(unsafe { epoll_create1(CLOEXEC) })?;
+        Ok(Self {
+            ep,
+            watches: RefCell::default(),
+        })
+    }
+
+    fn set(&self, op: i32, fd: RawFd, events: u32, token: u64) -> io::Result<()> {
+        let mut event = Ready { events, token };
+        // SAFETY: the kernel copies this event synchronously.
+        check(unsafe { epoll_ctl(self.ep.as_raw_fd(), op, fd, &mut event) }).map(drop)
+    }
+
+    pub fn change(&self, ident: usize, filter: i16, flags: u16, _: u32) -> io::Result<()> {
+        let mut watches = self.watches.borrow_mut();
+        let fd = ident as i32;
+        match filter {
+            EVFILT_PROC => {
+                if watches.processes.contains_key(&fd) || watches.fallback.contains_key(&fd) {
+                    return Ok(());
+                }
+                // SAFETY: __NR_pidfd_open(pid, 0) returns an owned fd.
+                let process = match owned(unsafe { syscall(434, fd, 0u32) as i32 }) {
+                    Err(e) if matches!(e.raw_os_error(), Some(1 | 13 | 38)) => {
+                        let started = process(fd)
+                            .map(|p| p.started)
+                            .ok_or_else(|| io::Error::from_raw_os_error(ESRCH))?;
+                        watches.fallback.insert(fd, started);
+                        watches.probe.get_or_insert_with(Instant::now);
+                        return Ok(());
+                    }
+                    result => result?,
+                };
+                self.set(ADD, process.as_raw_fd(), INPUT, PROCESS | ident as u64)?;
+                watches.processes.insert(fd, process);
+            }
+            EVFILT_SIGNAL if fd == SIGWINCH => {
+                let mut mask = [0u32; 32];
+                mask[0] = 1 << (SIGWINCH - 1);
+                // SAFETY: attach runs on one thread. The mask is a full
+                // sigset_t and only SIGWINCH is blocked, until attach exits.
+                let signal = unsafe {
+                    check(sigprocmask(0, mask.as_ptr(), ptr::null_mut()))?;
+                    owned(signalfd(-1, mask.as_ptr(), CLOEXEC | O_NONBLOCK))?
+                };
+                self.set(ADD, signal.as_raw_fd(), INPUT, SIGNAL | ident as u64)?;
+                watches.resize = Some(signal.into());
+            }
+            EVFILT_VNODE => {
+                if watches.changes.is_none() {
+                    // SAFETY: inotify_init1 returns a fresh descriptor.
+                    let file = owned(unsafe { inotify_init1(CLOEXEC | O_NONBLOCK) })?;
+                    self.set(ADD, file.as_raw_fd(), INPUT, FILES)?;
+                    watches.changes = Some(file.into());
+                }
+                let path = CString::new(format!("/proc/self/fd/{fd}")).unwrap();
+                let changes = watches.changes.as_ref().unwrap().as_raw_fd();
+                // SAFETY: watch the opened inode, including replacement
+                // through its parent. Never wake for a plain read or open.
+                check(unsafe { inotify_add_watch(changes, path.as_ptr(), 0x0fce) })?;
+            }
+            EVFILT_READ | EVFILT_WRITE => {
+                let bit = if filter == EVFILT_READ { INPUT } else { OUTPUT };
+                let add = flags & EV_DELETE == 0;
+                let once = if flags & EV_ONESHOT != 0 { bit } else { 0 };
+                let old = watches.io.get(&fd).copied();
+                let (active, single) = old.unwrap_or_default();
+                let active = if add { active | bit } else { active & !bit };
+                let single = (single & !bit) | once;
+                if active == 0 {
+                    if watches.io.remove(&fd).is_some() {
+                        self.set(DEL, fd, 0, 0)?;
+                    }
+                    return Ok(());
+                }
+                let mask = active | if single == active { ONCE } else { 0 };
+                let op = if old.is_some() { MODIFY } else { ADD };
+                match self.set(op, fd, mask, ident as u64) {
+                    Ok(()) => {
+                        watches.io.insert(fd, (active, single));
+                    }
+                    // Closing an fd silently removes its kernel watch. A new
+                    // socket with that number must start with fresh interests.
+                    Err(e) if op == MODIFY && e.kind() == io::ErrorKind::NotFound => {
+                        watches.io.remove(&fd);
+                        if add {
+                            self.set(ADD, fd, bit | if once != 0 { ONCE } else { 0 }, ident as u64)?;
+                            watches.io.insert(fd, (bit, once));
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        }
+        Ok(())
+    }
+
+    pub fn after(&self, ident: usize, delay: Duration) -> io::Result<()> {
+        self.watches.borrow_mut().timers.insert(ident, Instant::now() + delay);
+        Ok(())
+    }
+
+    pub fn wait(&self, events: &mut [Kevent], timeout: Option<Duration>) -> io::Result<usize> {
+        let mut watches = self.watches.borrow_mut();
+        let deadline = watches.timers.values().copied().chain(watches.probe).min();
+        let left = deadline.map(|when| when.saturating_duration_since(Instant::now()));
+        let ms = timeout.into_iter().chain(left).min().map_or(-1, |delay| {
+            delay.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
+        });
+        let mut ready = [Ready::default(); 64];
+        // Each descriptor can yield two independent events.
+        let max = ready.len().min(events.len() / 2);
+        // SAFETY: max bounds the kernel's writes to ready.
+        let n = unsafe { epoll_wait(self.ep.as_raw_fd(), ready.as_mut_ptr(), max as i32, ms) };
+        if n < 0 {
+            let err = io::Error::last_os_error();
+            return if err.kind() == io::ErrorKind::Interrupted {
+                Ok(0)
+            } else {
+                Err(err)
+            };
+        }
+        let mut count = 0;
+        let mut emit = |ident, filter| {
+            events[count] = Kevent {
+                ident,
+                filter,
+                flags: 0,
+                fflags: 0,
+                data: 0,
+                udata: 0,
+            };
+            count += 1;
+        };
+        for &Ready { token, events: bits } in &ready[..n as usize] {
+            let fd = token as i32;
+            let id = fd as usize;
+            match token & !0xffff_ffff {
+                PROCESS => {
+                    if watches.processes.remove(&fd).is_some() {
+                        emit(id, EVFILT_PROC);
+                    }
+                }
+                SIGNAL => {
+                    let _ = watches.resize.as_mut().unwrap().read(&mut [0; 128]);
+                    emit(id, EVFILT_SIGNAL);
+                }
+                FILES => {
+                    let _ = watches.changes.as_mut().unwrap().read(&mut [0; 4096]);
+                    emit(id, EVFILT_VNODE);
+                }
+                _ => {
+                    let Some((active, single)) = watches.io.get_mut(&fd) else {
+                        continue;
+                    };
+                    let fired = if bits & HANGUP != 0 { *active } else { bits & *active };
+                    if fired & INPUT != 0 {
+                        emit(id, EVFILT_READ);
+                    }
+                    if fired & OUTPUT != 0 {
+                        emit(id, EVFILT_WRITE);
+                    }
+                    if fired & *single != 0 {
+                        let all_once = *single == *active;
+                        *active &= !(fired & *single);
+                        *single &= !fired;
+                        // Keep a disabled EPOLLONESHOT for rearming by MOD.
+                        if !all_once || *active != 0 {
+                            let mask = *active | if *active == *single { ONCE } else { 0 };
+                            self.set(MODIFY, fd, mask, token)?;
+                        }
+                    }
+                }
+            }
+        }
+        let now = Instant::now();
+        if watches.probe.is_some_and(|when| when <= now) {
+            watches.fallback.retain(|&pid, started| {
+                if count == events.len() || process(pid).is_some_and(|p| p.started == *started) {
+                    return true;
+                }
+                events[count] = Kevent {
+                    ident: pid as usize,
+                    filter: EVFILT_PROC,
+                    flags: 0,
+                    fflags: 0,
+                    data: 0,
+                    udata: 0,
+                };
+                count += 1;
+                false
+            });
+            watches.probe = (!watches.fallback.is_empty()).then_some(now + Duration::from_millis(100));
+        }
+        watches.timers.retain(|&ident, when| {
+            if *when > now || count == events.len() {
+                return true;
+            }
+            events[count] = Kevent {
+                ident,
+                filter: EVFILT_TIMER,
+                flags: 0,
+                fflags: 0,
+                data: 0,
+                udata: 0,
+            };
+            count += 1;
+            false
+        });
+        Ok(count)
+    }
+}
+
+/// Both trees stay reachable throughout an update, including if the
+/// installing process is interrupted. RENAME_EXCHANGE requires one mount.
+pub fn exchange_paths(a: &std::path::Path, b: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn renameat2(old_dir: i32, old: *const c_char, new_dir: i32, new: *const c_char, flags: u32) -> i32;
+    }
+    let a = CString::new(a.as_os_str().as_bytes())?;
+    let b = CString::new(b.as_os_str().as_bytes())?;
+    // SAFETY: both NUL-terminated paths outlive this system call.
+    check(unsafe { renameat2(-100, a.as_ptr(), -100, b.as_ptr(), 2) }).map(drop)
+}
+
+#[cfg(test)]
+#[test]
+fn restricted_kernel_watch_recognizes_an_exit_once_and_returns_to_idle() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "read a"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id() as Pid;
+    let kq = Kqueue::new().unwrap();
+    let started = process(pid).unwrap().started;
+    kq.watches.borrow_mut().fallback.insert(pid, started);
+    kq.watches.borrow_mut().probe = Some(Instant::now());
+    let mut events = [Kevent {
+        ident: 0,
+        filter: 0,
+        flags: 0,
+        fflags: 0,
+        data: 0,
+        udata: 0,
+    }; 2];
+    assert_eq!(kq.wait(&mut events, Some(Duration::ZERO)).unwrap(), 0);
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    assert_eq!(kq.wait(&mut events, Some(Duration::from_secs(1))).unwrap(), 1);
+    assert_eq!((events[0].filter, events[0].ident), (EVFILT_PROC, pid as usize));
+    assert!(kq.watches.borrow().probe.is_none());
+}
+
+impl Termios {
+    pub(super) fn keep_editor_flags(&mut self, saved: &Self) {
+        self.flags[1] = saved.flags[1]; // c_oflag
+    }
+}

@@ -1017,8 +1017,18 @@ fn a_reply_overtaken_by_an_agent_keeps_both_drafts_and_no_edit_permission() {
 #[test]
 #[ignore = "builds 0.1.14 for a Handoff with a running Helper"]
 fn a_previous_version_helper_still_distinguishes_the_agent_from_the_user() {
+    check_helper_handoff("v0.1.14");
+}
+
+#[test]
+#[ignore = "builds 0.2.1 for a Handoff with a running Helper"]
+fn a_previous_version_bridge_release_preserves_its_live_helper() {
+    check_helper_handoff("v0.2.1");
+}
+
+fn check_helper_handoff(version: &str) {
     let ms = Moonship::with_agents();
-    ms.install(&std::fs::read(version_at("v0.1.14")).unwrap());
+    ms.install(&std::fs::read(version_at(version)).unwrap());
     std::fs::write(
         ms.dir.join("bin/codex"),
         r#"#!/bin/sh

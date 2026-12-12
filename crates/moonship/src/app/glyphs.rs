@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use macos::font::{Bitmap, Font};
+use desktop::font::{Bitmap, Font};
 
 use super::icons::{self, Icon};
 use super::sprites::sprite;
@@ -120,8 +120,8 @@ impl Style {
     const ALL: [Style; 7] = [Style::Title, Style::Message, Style::Heading, Style::Caption, Style::Entry, Style::Note, Style::Code];
 
     /// Its size in points, and its weight.
-    fn font(self) -> (f64, f64) {
-        match self {
+    pub(super) fn font(self) -> (f64, f64) {
+        let (size, weight) = match self {
             Style::Title => (13.0, 0.23),
             Style::Message => (12.0, 0.0),
             Style::Heading => (13.0, 0.3),
@@ -129,7 +129,10 @@ impl Style {
             Style::Entry => (12.5, 0.0),
             Style::Note => (11.5, 0.0),
             Style::Code => (11.0, 0.0),
-        }
+        };
+        #[cfg(target_os = "linux")]
+        let size = size + 0.8;
+        (size, weight)
     }
 }
 
@@ -376,6 +379,7 @@ impl Glyphs {
         let index = Style::ALL.iter().position(|&s| s == style)?;
         if self.ui[index].is_none() {
             let (size, weight) = style.font();
+
             let font = if style == Style::Code { Font::monospaced(size) } else { Font::system(size, weight) };
             self.ui[index] = Some(font.ok()?);
         }
@@ -550,7 +554,8 @@ mod tests {
     fn printable_ascii_a_face_lacks_is_drawn_as_any_other_character() {
         // A font of emoji has no equals sign, a symbol: drawn by another
         // font, it may take the room of a blank after it.
-        let font = Font::named("Apple Color Emoji", 13.0).unwrap().expect("Apple Color Emoji");
+        let family = if cfg!(target_os = "macos") { "Apple Color Emoji" } else { "Noto Color Emoji" };
+        let font = Font::named(family, 13.0).unwrap().expect("a color emoji font");
         assert_eq!(font.glyph('='), None);
         let mut glyphs = Glyphs::new(font, 2.0);
         let wide = glyphs.text("=", 1, 2, false, false);

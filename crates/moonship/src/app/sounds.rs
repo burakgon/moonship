@@ -109,14 +109,14 @@ fn rise(x: f64) -> f64 {
 /// Plays the Alerts' sounds, each made the first time it sounds.
 #[derive(Debug, Default)]
 pub struct Player {
-    made: [Option<macos::sound::Sound>; 3],
+    made: [Option<desktop::sound::Sound>; 3],
 }
 
 impl Player {
     pub fn play(&mut self, sound: Sound) {
         let made = &mut self.made[sound as usize];
         if made.is_none() {
-            match macos::sound::Sound::new(&wav(sound)) {
+            match desktop::sound::Sound::new(&wav(sound)) {
                 Ok(new) => *made = Some(new),
                 Err(reason) => eprintln!("moonship: cannot make the {} sound: {reason}", sound.name()),
             }
@@ -124,7 +124,7 @@ impl Player {
         if let Some(made) = made
             && !made.play()
         {
-            eprintln!("moonship: AppKit would not play the {} sound", sound.name());
+            eprintln!("moonship: could not play the {} sound", sound.name());
         }
     }
 }
@@ -136,10 +136,10 @@ pub fn run(name: &str, file: Option<&str>) -> Result<(), String> {
     let wav = wav(sound);
     match file {
         Some(path) => std::fs::write(path, wav).map_err(|e| format!("cannot write {path}: {e}")),
-        None => macos::objc::autoreleasepool(|| {
-            let sound = macos::sound::Sound::new(&wav)?;
+        None => desktop::autoreleasepool(|| {
+            let sound = desktop::sound::Sound::new(&wav)?;
             if !sound.play() {
-                return Err(format!("AppKit would not play the {name} sound"));
+                return Err(format!("could not play the {name} sound"));
             }
             std::thread::sleep(std::time::Duration::from_secs_f64(sound.seconds() + 0.05));
             Ok(())

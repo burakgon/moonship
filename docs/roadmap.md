@@ -7,6 +7,15 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 
 ## Done
 
+- **[Computers](bridges.md)**. The App and CLI share one authenticated
+  SSH connection to each named computer. The host owns its Terminals,
+  Agents and Helpers. Reconnect restores the view while the programs
+  remain alive. [ADR-0010](adr/0010-desktop-bridges.md) records the
+  transport choice and the limits of reconnecting.
+- **[Linux desktop](linux.md)**. One Rust scene for both platforms, a
+  GTK 4 window on Wayland or X11, and the same Keeper, Core and Handoff
+  on Linux. See [ADR-0009](adr/0009-linux-desktop.md).
+
 - **Handoff spike**: the Keeper holds every Terminal; the Core crashes and
   comes back with every screen and its history rebuilt exactly; a Handoff
   moves both processes to the new binary with nothing lost or repeated and

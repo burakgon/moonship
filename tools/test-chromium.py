@@ -1,4 +1,8 @@
-"""Exercise Chromium via PTYs and a local site. --window-input also needs the foreground."""
+"""Exercise Chromium via PTYs and a local site.
+
+Pass a .app on macOS or the packaged executable on Linux. Linux native
+pointer tests run separately in test-linux-web-input.py.
+"""
 import http.server
 import json
 import os
@@ -11,6 +15,8 @@ import sys
 import tempfile
 import threading
 import time
+
+LINUX = sys.platform == "linux"
 
 DOC = """<!doctype html><html lang="tr"><meta charset=utf-8><title>Moonship Chromium Test</title>
 <label for=name>Mesaj</label><input id=name autocomplete=off> <button id=send>Gönder</button>
@@ -108,6 +114,12 @@ def exercise(home, cli, httpd, listener, window_input=False):
     env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(home), SHELL="/bin/sh",
                LANG="en_US.UTF-8", MOONSHIP_RUNTIME_DIR=str(home / "run"),
                MOONSHIP_RESTORE=str(home / "restore"), MOONSHIP_SETTINGS=str(home / "settings"))
+    if LINUX:
+        for key in ("MOONSHIP_TEST_BROWSER_WINDOWS", "DISPLAY", "XAUTHORITY", "GDK_BACKEND", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        env.update(XDG_CONFIG_HOME=str(home / "config"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_STATE_HOME=str(home / "state"), LANG="C.UTF-8")
     url = f"http://127.0.0.1:{httpd.server_port}/"
     path = str(home / "test.sock")
     listener.bind(path)
@@ -225,7 +237,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         ask(f"click {x} {y} 0 command")
         first = state()
         print("Command-click", first)
-        assert first["attached"] and first["chrome"] and first["toolbar"] and first["content"]
+        assert first["attached"] and first["windowless" if LINUX else "chrome"] and first["toolbar"] and first["content"]
         retry(lambda: width() < original)
         retry(lambda: state()["loaded"] and state()["visible"])
         def rect(kind, name=tid):
@@ -266,31 +278,44 @@ def exercise(home, cli, httpd, listener, window_input=False):
             return page["page"]
 
         store_url = "https://chromewebstore.google.com/"
-        for command, destination in [
-            ("visit-store", store_url),
-            ("manage-extensions", "chrome://extensions/"),
-        ]:
-            opened = open_extension_page(command, destination)
-            tabs = run("list")
-            here = next(t for t in tabs if t["current"])
-            assert len(tabs) == 2 and here["page"] == opened and here["url"] == destination
-            run("wait", "current")
-            if destination.startswith("chrome://"):
-                run("show", "current")
-                for op, arg in [("eval", "document.readyState"), ("cdp", "Runtime.enable"), ("type", "x")]:
-                    assert "web page" in run(op, "current", arg, deny=True)
-            else:
-                assert run("eval", "current", "document.readyState") == "complete"
-            assert url in ms("read", tid) and width() < original
-            state("click-close")
-            retry(lambda: state()["page"] == first["page"] and state()["pages"] == 1)
+        if LINUX and env.get("MOONSHIP_TEST_BROWSER_WINDOWS") == "1":
+            # Run only on an isolated display. Chrome owns the Extensions
+            # window. It shares this profile but cannot receive agent commands.
+            for name, destination in [("manage-extensions", "chrome://extensions/"),
+                                      ("visit-store", store_url)]:
+                assert state("click-menu-" + name)["clicked"]
+                retry(lambda: state()["admin"] == destination)
+                assert len(run("list")) == 1 and state()["page"] == first["page"]
+                assert state("click-menu-close-admin")["clicked"]
+                retry(lambda: not state()["admin"])
+            print("Chrome extension settings and store isolation passed", flush=True)
+        if not LINUX:
+            for command, destination in [
+                ("visit-store", store_url),
+                ("manage-extensions", "chrome://extensions/"),
+            ]:
+                opened = open_extension_page(command, destination)
+                tabs = run("list")
+                here = next(t for t in tabs if t["current"])
+                assert len(tabs) == 2 and here["page"] == opened and here["url"] == destination
+                run("wait", "current")
+                if destination.startswith("chrome://"):
+                    run("show", "current")
+                    for op, arg in [("eval", "document.readyState"), ("cdp", "Runtime.enable"), ("type", "x")]:
+                        assert "web page" in run(op, "current", arg, deny=True)
+                else:
+                    assert run("eval", "current", "document.readyState") == "complete"
+                assert url in ms("read", tid) and width() < original
+                state("click-close")
+                retry(lambda: state()["page"] == first["page"] and state()["pages"] == 1)
 
-        assert state("click-app-menu")["clicked"]
-        retry(lambda: state("click-chrome-new-window")["clicked"])
-        retry(lambda: state()["pages"] == 2 and state()["address"] == "about:blank")
-        assert state()["attached"]
-        state("click-close")
-        retry(lambda: state()["pages"] == 1)
+            assert state("click-app-menu")["clicked"]
+            retry(lambda: state("click-chrome-new-window")["clicked"])
+            retry(lambda: state()["pages"] == 2 and state()["address"] == "about:blank")
+            assert state()["attached"]
+            state("click-close")
+            retry(lambda: state()["pages"] == 1)
+
         def center(rect):
             x, y, w, h = rect
             return x + w // 2, y + h // 2
@@ -298,6 +323,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
         # Cross both native windows through NSApplication. Calling the Rust
         # mouse handler directly skips AppKit's first-click routing.
         def round_trip(tab, count):
+            if LINUX:
+                # The GTK overlay and terminal share one parent. Exercise
+                # actual GTK focus traversal in test-linux-web-input.py.
+                return
             xy = run("eval", tab, "(()=>{const r=document.querySelector('#name').getBoundingClientRect();"
                                   "return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)]})()")
             for i in range(count):
@@ -335,12 +364,18 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert scale in (1, 2)
         px, py, pw, ph = rect("pane")
         # AppKit's title and handle must both drag. The content remains live.
-        state(f"click-drag-tab-{px+4}-{py+ph//2}")
+        if LINUX:
+            drag(rect("browser-header"), (px+4, py+ph//2))
+        else:
+            state(f"click-drag-tab-{px+4}-{py+ph//2}")
         retry(lambda: state()["side"] == 0)
         assert rect("browser-row")[1] < rect("row")[1]
         assert rect("browser-pane")[0] < rect("pane")[0]
         x, y = center(rect("row"))
-        state(f"click-drag-grip-{x}-{y+220}")
+        if LINUX:
+            drag(rect("browser-header"), (x, y+220))
+        else:
+            state(f"click-drag-grip-{x}-{y+220}")
         retry(lambda: width() is None and state()["attached"])
         assert state()["page"] == first["page"] and "browser-divider " not in ask("describe")
         assert state()["standalone"]
@@ -359,7 +394,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert state()["page"] == first["page"]
         drag(rect("browser-header"), (x, y+220), cancel=True)
         assert width() < original and state()["attached"]
-        print("Store, Extensions, tab/handle drag, sidebar, detach, rejoin, cancel passed",flush=True)
+        print("Pane drag, sidebar, detach, rejoin, cancel passed", flush=True)
 
         before = width()
         dx, dy, dw, dh = rect("browser-divider")
@@ -662,7 +697,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         field = "document.querySelector('#name').value"
         run("fill", tab, "#name", "Yenilendi")
         assert run("eval", tab, field) == "Yenilendi"
-        store = open_extension_page("visit-store", store_url)
+        store = int(run("open", url + "next")) if LINUX else open_extension_page("visit-store", store_url)
         tabs = run("list")
         assert len(tabs) == 2 and not next(t for t in tabs if t["page"] == int(tab))["visible"]
         assert next(t for t in tabs if t["visible"])["page"] == store
@@ -772,7 +807,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
         retry(lambda: state()["pages"] == 1)
         assert url in ms("read", tid)
         x, y = center(rect("pane"))
-        state(f"click-main-{x}-{y}")
+        if LINUX:
+            ask(f"click {x} {y} 0")
+        else:
+            state(f"click-main-{x}-{y}")
         ask("key down 0d 100000 77 77 77")
         retry(lambda: "close card" in ask("describe"))
         ask("key down 35 0 1b 1b 1b")
@@ -802,7 +840,11 @@ if __name__ == "__main__":
     if sys.argv[1] == "client":
         client(*sys.argv[2:])
     else:
-        cli = Path(sys.argv[1]).resolve() / "Contents/MacOS/moonship"
+        cli = Path(sys.argv[1]).resolve()
+        if not LINUX:
+            cli /= "Contents/MacOS/moonship"
+        elif "--window-input" in sys.argv[2:]:
+            raise SystemExit("Use tools/test-linux-web-input.py on Linux")
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="msc-") as wd, \
                 http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server) as httpd, \
                 socket.socket(socket.AF_UNIX) as listener:

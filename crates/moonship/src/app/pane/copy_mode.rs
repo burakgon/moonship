@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::mpsc;
 
-use macos::appkit::{Key, KeyKind, View, modifiers};
+use desktop::window::{Key, KeyKind, View, modifiers};
 use vt::{Motion, Shape};
 
 use super::{Asker, Live, Pane, Place, Reply, Request, lock};

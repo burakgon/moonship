@@ -7,7 +7,6 @@ use crate::wire::{self, Reply, Request};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -18,13 +17,25 @@ use std::time::{Duration, Instant};
 /// environment but for what was its own shell's, so that one opened from a
 /// Terminal is not that Terminal's Helper.
 pub fn new_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
-    let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| "/bin/zsh".to_owned());
+    if crate::bridge::selected().is_some() {
+        return Default::default();
+    }
+    local_shell(settings)
+}
+
+pub fn local_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|shell| shell.starts_with('/'))
+        .unwrap_or_else(|| if cfg!(target_os = "linux") { "/bin/sh" } else { "/bin/zsh" }.into());
     let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
     let folder = settings.start_folder().map_or(home, |folder| folder.to_string_lossy().into_owned());
     let mut env: Vec<String> = std::env::vars()
         .filter(|(name, _)| !["MOONSHIP_TERMINAL", "PWD", "OLDPWD", "SHLVL"].contains(&name.as_str()))
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
+    #[cfg(target_os = "linux")]
+    sys::shell_desktop_env(&mut env);
     // A program needs a language to read and write UTF-8, as Turkish letters
     // do; launchd, which starts the App from the Finder or the Dock, sets
     // none. The user's, as macOS has it, if there is a locale for it.
@@ -55,8 +66,14 @@ fn startup(shell: String, words: Vec<String>) -> Vec<String> {
 
 /// The user's language as a locale of UTF-8, as macOS names it: theirs if
 /// there is a locale for it (`tr_TR.UTF-8`), else U.S. English.
+#[cfg(target_os = "linux")]
 fn language() -> String {
-    let identifier = macos::cf::locale().unwrap_or_default();
+    "C.UTF-8".into()
+}
+
+#[cfg(target_os = "macos")]
+fn language() -> String {
+    let identifier = desktop::locale().unwrap_or_default();
     let identifier = identifier.split('@').next().unwrap_or_default();
     let locale = format!("{identifier}.UTF-8");
     let known = !identifier.is_empty() && std::path::Path::new("/usr/share/locale").join(&locale).is_dir();
@@ -88,6 +105,21 @@ const RECONNECT_PAUSE: Duration = Duration::from_millis(50);
 /// A connection to the Core the Keeper starts after the last one crashed,
 /// unless none comes.
 pub fn reconnect() -> Option<UnixStream> {
+    reconnect_while(|| true)
+}
+
+pub fn reconnect_while(wanted: impl Fn() -> bool) -> Option<UnixStream> {
+    if let Some(host) = crate::bridge::selected() {
+        let mut pause = RECONNECT_PAUSE;
+        while wanted() && host.retrying() {
+            if let Ok(stream) = host.stream() {
+                return Some(stream);
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(500));
+        }
+        return None;
+    }
     for _ in 0..RECONNECT_TRIES {
         if let Ok(Some(stream)) = connect_running() {
             return Some(stream);
@@ -99,9 +131,21 @@ pub fn reconnect() -> Option<UnixStream> {
 
 /// Asks the Core only if one is running.
 pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
-    match connect_running()? {
-        Some(mut stream) => exchange(&mut stream, request).map(Some),
-        None => Ok(None),
+    let Some(mut stream) = connect_running()? else { return Ok(None) };
+    loop {
+        match exchange(&mut stream, request) {
+            // Exit status remains in the Core, so a lost response can
+            // be recovered without rerunning the program or its input.
+            Err(e)
+                if matches!(request, Request::Wait { .. })
+                    && crate::bridge::selected().is_some()
+                    && matches!(e.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof) =>
+            {
+                let Some(next) = reconnect() else { return Err(e) };
+                stream = next;
+            }
+            result => return result.map(Some),
+        }
     }
 }
 
@@ -121,7 +165,17 @@ pub fn for_output(stream: &UnixStream) {
 }
 
 fn connect_to(start: bool) -> io::Result<Option<UnixStream>> {
+    if let Some(host) = crate::bridge::selected() {
+        return host.stream().map(Some);
+    }
+    local_connection(start)
+}
+
+pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
     let runtime = Runtime::locate();
+    if runtime.dir.exists() {
+        runtime.ensure_private()?;
+    }
     match UnixStream::connect(runtime.socket()) {
         Ok(stream) => return Ok(Some(stream)),
         Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => return Err(e),
@@ -142,25 +196,23 @@ fn connect_to(start: bool) -> io::Result<Option<UnixStream>> {
 /// Starts a Keeper, which starts a Core, in a session of its own, so that
 /// both outlive this command and the terminal it was typed in.
 fn start_keeper(runtime: &Runtime) -> io::Result<()> {
-    std::fs::create_dir_all(&runtime.dir)?;
+    runtime.ensure_private()?;
     let log = std::fs::File::options().create(true).append(true).open(runtime.log())?;
     let mut command = Command::new(std::env::current_exe()?);
     command.arg("keeper").stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
-    // Nothing of the terminal this was typed in, whose own sweep may end
-    // whatever carries its variables (herdr-core's HC_SCOPE).
+    // The process started goes on as the Keeper in another, and ends at
+    // once: collected here, it leaves nothing behind.
+    detached(&mut command)?.wait().map(drop)
+}
+
+/// Keep another terminal's cleanup scope out of every background service.
+pub fn detached(command: &mut Command) -> io::Result<std::process::Child> {
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(crate::core::foreign) {
             command.env_remove(name);
         }
     }
-    // SAFETY: `detach` only calls setsid, which is async-signal-safe.
-    #[allow(unsafe_code)]
-    unsafe {
-        command.pre_exec(sys::detach);
-    }
-    // The process started goes on as the Keeper in another, and ends at
-    // once: collected here, it leaves nothing behind.
-    command.spawn()?.wait().map(drop)
+    sys::detached(command)
 }
 
 #[cfg(test)]

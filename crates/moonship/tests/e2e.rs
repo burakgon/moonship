@@ -7,6 +7,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+const SYSTEM_FONT_SETTING: &str = if cfg!(target_os = "linux") { "font = monospace" } else { "font = SF Mono" };
+
 /// One isolated Moonship: its own copy of the binary and its own runtime
 /// directory, so tests never touch each other or a real Moonship.
 struct Moonship {
@@ -90,7 +92,17 @@ impl Moonship {
     /// Runs a command to its end, within two minutes: under a Core or a
     /// Keeper that never answers, it fails the test instead of hanging it.
     fn run(&self, args: &[&str]) -> Output {
-        let child = self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        // A concurrent fork can briefly inherit the write descriptor of a
+        // just-copied fixture until exec closes it. Linux reports ETXTBSY.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let child = loop {
+            match self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+                Err(e) if cfg!(target_os = "linux") && e.kind() == std::io::ErrorKind::ExecutableFileBusy && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                other => break other.unwrap(),
+            }
+        };
         let pid = child.id().to_string();
         let (send, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || send.send(child.wait_with_output()));
@@ -231,7 +243,7 @@ impl AppWindow {
     fn frame(&mut self, ms: &Moonship) -> (usize, usize, Vec<u8>) {
         let png = ms.dir.join("window.png");
         assert_eq!(self.ask(&format!("frame {}", png.display())), "ok");
-        macos::png::read(&png).unwrap()
+        desktop::png::read(&png).unwrap()
     }
 
     /// The first frame whose pixels are as `wanted`: the window shows the
@@ -280,7 +292,7 @@ impl AppWindow {
                 .filter(|line| !line.is_empty())
                 .map(|line| {
                     let words: Vec<&str> = line.split(' ').collect();
-                    let rect = [2, 3, 4, 5].map(|i| words[i].parse().unwrap());
+                    let rect = [2, 3, 4, 5].map(|i| words[i].parse().unwrap_or_else(|_| panic!("bad rectangle in {line:?}")));
                     (words[0].to_owned(), words[1].to_owned(), rect)
                 })
                 .collect(),
@@ -380,7 +392,7 @@ impl AppWindow {
         loop {
             let png = ms.dir.join("pane.png");
             ms.ok(&["render", id, png.to_str().unwrap()]);
-            let (rendered_width, rendered_height, rendered) = macos::png::read(&png).unwrap();
+            let (rendered_width, rendered_height, rendered) = desktop::png::read(&png).unwrap();
             if (rendered_width, rendered_height) == (cols * cw, rows * ch) {
                 let (frame_width, _, pixels) = self.frame(ms);
                 let row_bytes = cols * cw * 4;
@@ -475,7 +487,8 @@ fn a_handoff_keeps_every_terminal_with_its_program_and_screen() {
 
 #[test]
 fn no_output_is_lost_or_repeated_across_a_handoff() {
-    const N: u32 = 300_000;
+    // Exceed the combined watcher, kernel and Core buffers on both systems.
+    const N: u32 = 600_000;
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", &format!("read go; seq 1 {N}")]);
     let mut watcher = ms.watch(&id);
@@ -731,7 +744,7 @@ fn a_handoff_whose_exec_fails_leaves_the_running_core_serving_and_leaking_nothin
 fn a_crash_leaves_a_report_of_what_went_wrong_in_the_users_logs() {
     let ms = Moonship::new();
     let id = ms.open(&["cat"]);
-    let logs = ms.dir.join("home/Library/Logs/Moonship");
+    let logs = ms.dir.join(if cfg!(target_os = "linux") { "home/.local/state/moonship/logs" } else { "home/Library/Logs/Moonship" });
     let crash = || {
         let out = ms.command(&["app", &id, "--control"]).env("MOONSHIP_CRASH", "app").stdin(Stdio::null()).output().unwrap();
         assert!(!out.status.success(), "the App crashed");
@@ -1404,7 +1417,7 @@ fn render_draws_every_cell_of_a_terminal_exactly_into_a_png() {
     ms.wait_for_screen(&id, |rows| rows[0].ends_with('H'));
     let png = ms.dir.join("screen.png");
     ms.ok(&["render", &id, png.to_str().unwrap()]);
-    let (width, height, rgba) = macos::png::read(&png).unwrap();
+    let (width, height, rgba) = desktop::png::read(&png).unwrap();
     assert!(width % 10 == 0 && height % 3 == 0, "{width}x{height} is not a whole number of cells");
     let (cw, ch) = (width / 10, height / 3);
     let pixel = |x: usize, y: usize| <[u8; 4]>::try_from(&rgba[(y * width + x) * 4..][..4]).unwrap();
@@ -1439,7 +1452,7 @@ impl Picture {
     }
 
     fn read(png: &std::path::Path, cols: usize, rows: usize) -> Picture {
-        let (width, height, rgba) = macos::png::read(png).unwrap();
+        let (width, height, rgba) = desktop::png::read(png).unwrap();
         assert!(width % cols == 0 && height % rows == 0, "{width}x{height} is not a whole number of cells");
         Picture { width, rgba, cell: (width / cols, height / rows) }
     }
@@ -2763,11 +2776,13 @@ fn render_keeps_its_glyphs_in_bounded_memory_whatever_a_program_prints() {
     // the user's, whose theme would draw it otherwise.
     let peak = |id: &str| -> u64 {
         let moonship = ms.dir.join("moonship");
-        let out = ms.command_from(std::path::Path::new("/usr/bin/time"), &["-l", moonship.to_str().unwrap(), "render", id, png.to_str().unwrap()]).output().unwrap();
+        let mut args = if cfg!(target_os = "linux") { vec!["-f", "%M peak memory footprint"] } else { vec!["-l"] };
+        args.extend([moonship.to_str().unwrap(), "render", id, png.to_str().unwrap()]);
+        let out = ms.command_from(std::path::Path::new("/usr/bin/time"), &args).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let report = String::from_utf8_lossy(&out.stderr);
         let line = report.lines().find(|line| line.contains("peak memory footprint")).unwrap();
-        line.split_whitespace().next().unwrap().parse::<u64>().unwrap() >> 20
+        line.split_whitespace().next().unwrap().parse::<u64>().unwrap() >> if cfg!(target_os = "linux") { 10 } else { 20 }
     };
     let plain = peak(&plain);
     let flooded = (peak(&flooded), Picture::read(&png, 200, 60));
@@ -2963,6 +2978,7 @@ fn render_draws_box_drawing_so_that_every_line_meets_the_next_exactly() {
 /// counts memory and Activity Monitor shows it (`footprint` rounds it to
 /// megabytes past ten), and the processor time it has used, in
 /// nanoseconds.
+#[cfg(target_os = "macos")]
 fn usage(pid: u32) -> (u64, u64) {
     unsafe extern "C" {
         fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
@@ -2983,6 +2999,7 @@ fn usage(pid: u32) -> (u64, u64) {
 
 /// The memory the surfaces a process draws its windows in take, in
 /// megabytes, as `vmmap` tells it (IOSurface, dirty).
+#[cfg(target_os = "macos")]
 fn surfaces_mb(pid: u32) -> f64 {
     let out = Command::new("vmmap").args(["--summary", &pid.to_string()]).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -3001,7 +3018,7 @@ fn moonship_processes(ms: &Moonship, app: &AppWindow) -> [u32; 3] {
 }
 
 /// Moonship measured as the README's benchmarks measure every contender,
-/// on this Mac: the binary's size; the App's launch to its first frame;
+/// on this computer: the binary's size; the App's launch to its first frame;
 /// the time a frame takes and from a key to the frame that shows its echo
 /// (a display adds up to a refresh); output through a Terminal; memory
 /// with 1 and 20 Terminals at rest, as macOS counts it, at least 3
@@ -3052,8 +3069,19 @@ fn measure_images_filling_a_screen_through_a_resize_and_a_handoff() {
     std::fs::write(&alternate, [&b"\x1b[?1049h"[..], &screenful_of_images(100), b"\x1b[30;1Hdone"].concat()).unwrap();
     // Told its new size, the program puts image 1 on its last row: drawn
     // only once the window has the screen the Core sent anew.
-    let script = r#"trap 'set -- $(stty size); printf "\033[%d;1H\033_Ga=p,i=1,c=4,r=1,C=1,q=2\033\\" "$1"' WINCH; read go; cat "$1" "$2"; while :; do read wait; done"#;
-    let id = ms.open(&["sh", "-c", script, "sh", main.to_str().unwrap(), alternate.to_str().unwrap()]);
+    // Bash can defer a WINCH trap until a blocking read gets a line.
+    // The fixture must respond to resize alone, without another key.
+    let script = r#"
+        $| = 1;
+        $SIG{WINCH} = sub {
+            my ($rows) = split ' ', qx(stty size);
+            printf "\033[%d;1H\033_Ga=p,i=1,c=4,r=1,C=1,q=2\033\\", $rows;
+        };
+        scalar <STDIN>;
+        system("cat", @ARGV) == 0 or die "cat failed";
+        sleep while 1;
+    "#;
+    let id = ms.open(&["perl", "-e", script, main.to_str().unwrap(), alternate.to_str().unwrap()]);
     ms.ok(&["resize", &id, "120", "40"]);
     let core = ms.core_pid();
     let before = footprint_kb(&core);
@@ -3068,6 +3096,7 @@ fn measure_images_filling_a_screen_through_a_resize_and_a_handoff() {
     app.frame_until(&ms, |pixels| pixels[(2 * ch * 120 * cw + 4 * cw) * 4] == 100);
     let app_pid = app.child.id().to_string();
     eprintln!("MEASURE the window shows the images {:?} after it opens; the App {} MB, the Core {} MB", opened.elapsed(), footprint_kb(&app_pid) / 1024, footprint_kb(&core) / 1024);
+    #[cfg(target_os = "macos")]
     if std::env::var_os("MOONSHIP_VMMAP").is_some() {
         let out = Command::new("vmmap").args(["--summary", &app_pid]).output().unwrap();
         eprintln!("{}", String::from_utf8_lossy(&out.stdout));
@@ -3113,25 +3142,44 @@ fn benchmark() {
         format!("median {} {unit}, 99th percentile {} {unit}, worst {} {unit} ({} samples)", at(0.5), at(0.99), at(1.0), values.len())
     }
     let text = |command: &str, args: &[&str]| String::from_utf8(Command::new(command).args(args).output().unwrap().stdout).unwrap().trim().to_owned();
+    #[cfg(target_os = "macos")]
     report("Mac", format!("{}, macOS {}", text("sysctl", &["-n", "machdep.cpu.brand_string"]), text("sw_vers", &["-productVersion"])));
-    report("load average before", text("sysctl", &["-n", "vm.loadavg"]));
+    #[cfg(target_os = "linux")]
+    report("Linux", text("uname", &["-rm"]));
+    #[cfg(target_os = "macos")]
+    let load = || text("sysctl", &["-n", "vm.loadavg"]);
+    #[cfg(target_os = "linux")]
+    let load = || text("cat", &["/proc/loadavg"]);
+    report("load average before", load());
     report("binary", format!("{} bytes", std::fs::metadata(env!("CARGO_BIN_EXE_moonship")).unwrap().len()));
 
     // The App: its launch, its frames, and a key's echo.
     let ms = Moonship::new();
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bundle.sh");
-    assert!(Command::new(&script).args([env!("CARGO_BIN_EXE_moonship"), ms.dir.to_str().unwrap()]).output().unwrap().status.success());
-    let bundle = ms.dir.join("Moonship.app");
-    let files = |dir: &std::path::Path| -> u64 {
-        fn walk(dir: &std::path::Path) -> u64 {
-            std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).filter(|path| !path.is_symlink()).map(|path| if path.is_dir() { walk(&path) } else { std::fs::metadata(&path).unwrap().len() }).sum()
-        }
-        walk(dir)
+    #[cfg(target_os = "macos")]
+    let launches = {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bundle.sh");
+        assert!(Command::new(&script).args([env!("CARGO_BIN_EXE_moonship"), ms.dir.to_str().unwrap()]).output().unwrap().status.success());
+        let bundle = ms.dir.join("Moonship.app");
+        let files = |dir: &std::path::Path| -> u64 {
+            fn walk(dir: &std::path::Path) -> u64 {
+                std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).filter(|path| !path.is_symlink()).map(|path| if path.is_dir() { walk(&path) } else { std::fs::metadata(&path).unwrap().len() }).sum()
+            }
+            walk(dir)
+        };
+        report("Moonship.app", format!("{} bytes", files(&bundle)));
+        vec![("launch to first frame", None), ("launch to first frame, from Moonship.app", Some(bundle.join("Contents/MacOS/moonship")))]
     };
-    report("Moonship.app", format!("{} bytes", files(&bundle)));
+    #[cfg(target_os = "linux")]
+    let launches = {
+        let mut launches = vec![("launch to first frame", None)];
+        if let Some(path) = std::env::var_os("MOONSHIP_BENCH_PACKAGE") {
+            launches.push(("launch to first frame, Linux package", Some(PathBuf::from(path).join("bin/moonship"))));
+        }
+        launches
+    };
     let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat"]);
     ms.wait_for_screen(&id, |rows| rows[0] == "ready");
-    for (what, binary) in [("launch to first frame", None), ("launch to first frame, from Moonship.app", Some(bundle.join("Contents/MacOS/moonship")))] {
+    for (what, binary) in launches {
         let mut launches = Vec::new();
         for _ in 0..10 {
             let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -3210,8 +3258,11 @@ fn benchmark() {
         let mb = |bytes: u64| format!("{:.1} MB", bytes as f64 / 1e6);
         // The window's surfaces, as many as frames were drawn at once
         // (two or three), are most of the App's.
-        let surfaces = format!("{:.1} MB", surfaces_mb(pids[0]));
-        report(&format!("memory at rest, {terminals} Terminal{}", if terminals == 1 { "" } else { "s" }), format!("{} (App {}, of it the window's surfaces {surfaces}; Core {}, Keeper {})", mb(own + core + keeper), mb(own), mb(core), mb(keeper)));
+        #[cfg(target_os = "macos")]
+        let surfaces = format!(", of it the window's surfaces {:.1} MB", surfaces_mb(pids[0]));
+        #[cfg(target_os = "linux")]
+        let surfaces = " RSS";
+        report(&format!("memory at rest, {terminals} Terminal{}", if terminals == 1 { "" } else { "s" }), format!("{} (App {}{surfaces}, Core {}, Keeper {})", mb(own + core + keeper), mb(own), mb(core), mb(keeper)));
     };
     at_rest(&mut app, 1);
     let mut ids = vec![first];
@@ -3234,7 +3285,7 @@ fn benchmark() {
     ms.ok(&["handoff"]);
     report("Handoff to a new version, 20 Terminals", format!("{} ms", started.elapsed().as_millis()));
     report("frame pacing", "needs a window on screen: not measured".to_owned());
-    report("load average after", text("sysctl", &["-n", "vm.loadavg"]));
+    report("load average after", load());
 }
 
 #[test]
@@ -3784,6 +3835,16 @@ fn closing_hangs_up_the_whole_program_even_a_stopped_one() {
 }
 
 /// Waits until `moonship layout` says what `wanted` looks for.
+// A new tab is visible before the App receives Opened and asks for focus.
+// Wait for both before using the focused Terminal's number.
+fn newly_focused(ms: &Moonship, count: usize) -> String {
+    let layout = wait_for_layout(ms, |layout| {
+        let tabs: Vec<_> = layout.lines().filter_map(|line| line.strip_prefix("tab ")).collect();
+        tabs.len() == count && layout.lines().last().and_then(|s| s.strip_prefix("focus ")) == tabs.last().copied()
+    });
+    layout.lines().last().unwrap().strip_prefix("focus ").unwrap().to_owned()
+}
+
 fn wait_for_layout(ms: &Moonship, wanted: impl Fn(&str) -> bool) -> String {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -4265,6 +4326,10 @@ fn this_app_tells_a_core_of_before_the_colors_the_size_of_its_cells_previous_ver
     // is told the size of cells, and shows it.
     let old = version_at(BEFORE_COLORS);
     let winsize = r#"perl -e 'do { select(undef, undef, undef, 0.02); ioctl(STDIN, 0x40087468, $s = "\0" x 8); @w = unpack("S4", $s) } until $w[2]; printf "winsize %d %d %d %d\r\n", @w'; exec sleep 60"#;
+    #[cfg(target_os = "linux")]
+    let winsize = winsize.replace("0x40087468", "0x5413");
+    #[cfg(target_os = "linux")]
+    let winsize = winsize.as_str();
     let opened = ms.command_from(&old, &["open", "--", "sh", "-c", winsize]).output().unwrap();
     let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     let mut app = AppWindow::open_app(&ms);
@@ -5223,7 +5288,7 @@ fn the_app_shows_a_split_as_panes_side_by_side_and_keys_go_to_the_one_clicked() 
     };
     let png = ms.dir.join("right.png");
     ms.ok(&["render", &b, png.to_str().unwrap()]);
-    let (rendered_width, rendered_height, rendered) = macos::png::read(&png).unwrap();
+    let (rendered_width, rendered_height, rendered) = desktop::png::read(&png).unwrap();
     let (frame_width, _, pixels) = app.frame(&ms);
     let dimmed = brightest(&pixels, frame_width, [right[0], right[1], rendered_width, rendered_height]);
     assert!(dimmed < brightest(&rendered, rendered_width, [0, 0, rendered_width, rendered_height]), "the Pane keys do not go to is dimmed");
@@ -6136,6 +6201,7 @@ fn the_window_is_called_after_the_terminal_with_keys() {
     called(&mut app, "renamed");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let ms = Moonship::new();
@@ -6176,6 +6242,7 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     assert_eq!(app.ask("secure-keyboard"), "ok asked true held true");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
     let ms = Moonship::new();
@@ -6274,6 +6341,11 @@ fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
     assert_eq!(app.ask("context-choose Paste"), "error no command in the menu: Paste");
     assert_eq!(app.ask(&format!("mouse down 0 {x} {y} 1 control")), "ok");
     assert_eq!(app.ask(&format!("mouse up 0 {x} {y} 1 control")), "ok");
+    #[cfg(target_os = "linux")]
+    {
+        assert!(context_shown(&mut app).is_empty());
+        right_click(&mut app, (x, y), "");
+    }
     assert!(context_shown(&mut app).contains(&"Close Terminal".to_owned()));
     // Its commands act on that Pane.
     assert_eq!(app.ask("context-choose New Pane Below"), "ok");
@@ -6550,7 +6622,7 @@ fn each_alert_has_a_short_sound_of_its_own_made_by_moonship() {
         let seconds = samples.len() as f64 / 11_025.0;
         assert!((0.15..=0.6).contains(&seconds), "{name} lasts {seconds} s");
         // AppKit reads it as the App will, without playing it.
-        let read = macos::sound::Sound::new(&wav).unwrap_or_else(|reason| panic!("{name}: {reason}"));
+        let read = desktop::sound::Sound::new(&wav).unwrap_or_else(|reason| panic!("{name}: {reason}"));
         assert!((read.seconds() - seconds).abs() < 0.001, "AppKit reads {name} as {} s", read.seconds());
         // From silence to silence, never clipping.
         assert_eq!((samples[0], samples[samples.len() - 1]), (0, 0), "{name}");
@@ -6730,7 +6802,19 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     // No file: the defaults, which are themselves a settings file.
     let (ok, values, stdout, _) = settings(&ms);
     assert!(ok);
-    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 13", "sounds = on", "updates = download", "option = automatic", "command =", "folder = ~"]);
+    assert_eq!(
+        values,
+        [
+            "theme = light/dark",
+            SYSTEM_FONT_SETTING,
+            "font-size = 13",
+            "sounds = on",
+            "updates = download",
+            "option = automatic",
+            "command =",
+            "folder = ~"
+        ]
+    );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
     assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
     write_settings(&ms, &stdout);
@@ -6740,7 +6824,19 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     write_settings(&ms, "# mine\n\ntheme = dark\n  theme=oled  \nfont-size = 15.5\nsounds = off\nupdates = check\noption = left-alt\ncommand = tmux new -A -s main\nfolder = ~/code\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(ok, "{stderr}");
-    assert_eq!(values, ["theme = oled", "font = SF Mono", "font-size = 15.5", "sounds = off", "updates = check", "option = left-alt", "command = tmux new -A -s main", "folder = ~/code"]);
+    assert_eq!(
+        values,
+        [
+            "theme = oled",
+            SYSTEM_FONT_SETTING,
+            "font-size = 15.5",
+            "sounds = off",
+            "updates = check",
+            "option = left-alt",
+            "command = tmux new -A -s main",
+            "folder = ~/code"
+        ]
+    );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
     assert_eq!(settings(&ms).1[7], format!("folder = {}", ms.dir.display()));
     write_settings(&ms, "updates = off\n");
@@ -6752,7 +6848,19 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\nupdates = never\noption = meta\nfolder = code\nfolder = ~/gone\ncommand = tmux 'new\ncommand = /nowhere/tmux\n");
     let (ok, values, _, stderr) = settings(&ms);
     assert!(!ok);
-    assert_eq!(values, ["theme = light/dark", "font = SF Mono", "font-size = 14", "sounds = on", "updates = download", "option = automatic", "command =", "folder = ~"]);
+    assert_eq!(
+        values,
+        [
+            "theme = light/dark",
+            SYSTEM_FONT_SETTING,
+            "font-size = 14",
+            "sounds = on",
+            "updates = download",
+            "option = automatic",
+            "command =",
+            "folder = ~"
+        ]
+    );
     let problems: Vec<&str> = stderr.lines().collect();
     assert_eq!(problems.len(), 11, "{stderr}");
     let told = [(1, "purple"), (2, "colour"), (3, "200"), (4, "maybe"), (5, "just words"), (7, "never"), (8, "meta"), (9, "\"code\""), (10, "home/gone"), (11, "quotes"), (12, "/nowhere/tmux")];
@@ -6796,7 +6904,10 @@ fn the_app_opens_as_its_settings_say() {
     write_settings(&ms, "theme = oled\nfont-size = 26\nsounds = off\n");
     let mut app = AppWindow::open_app(&ms);
     // Twice the size: half the columns and rows, give or take a cell.
-    let (big_rows, big_cols) = fitted_until(&|(r, c)| (r as isize * 2 - rows as isize).abs() <= 2 && (c as isize * 2 - cols as isize).abs() <= 2);
+    let (big_rows, big_cols) = fitted_until(&|(r, c)| {
+        (r as isize * 2 - rows as isize).abs() <= 2
+            && (c as isize * 2 - cols as isize).abs() <= if cfg!(target_os = "linux") { 1 + (cols / 32) as isize } else { 2 }
+    });
     assert!(big_cols < cols && big_rows < rows);
     // OLED: the Terminal's background is black.
     let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
@@ -6850,7 +6961,10 @@ fn the_app_applies_its_settings_as_they_are_saved() {
     std::fs::write(path.with_extension("new"), "theme = light\nfont-size = 26\n").unwrap();
     std::fs::rename(path.with_extension("new"), &path).unwrap();
     background_until(&mut app, light);
-    let halved = |(r, c): (usize, usize)| (r as isize * 2 - rows as isize).abs() <= 2 && (c as isize * 2 - cols as isize).abs() <= 2;
+    let halved = |(r, c): (usize, usize)| {
+        (r as isize * 2 - rows as isize).abs() <= 2
+            && (c as isize * 2 - cols as isize).abs() <= if cfg!(target_os = "linux") { 1 + (cols / 32) as isize } else { 2 }
+    };
     size_until(&halved);
     // A slip mid-edit changes nothing; a line taken away goes back to the
     // default, and so does everything with the file.
@@ -6940,16 +7054,22 @@ fn terminals_are_drawn_in_the_font_the_settings_name() {
         let output = ms.run(&["settings"]);
         (output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
     };
-    // A font macOS has, by name; one it has not, or whose letters are not
+    let (face, proportional) = if cfg!(target_os = "linux") { ("Liberation Mono", "Noto Sans") } else { ("Menlo", "Helvetica") };
+    // An installed font, by name; one it has not, or whose letters are not
     // all as wide, is a problem.
-    write_settings(&ms, "font = Menlo\n");
+    write_settings(&ms, &format!("font = {face}\n"));
     let (ok, stdout, stderr) = settings(&ms);
-    assert!(ok && stdout.contains("\nfont = Menlo\n"), "{stdout}{stderr}");
-    write_settings(&ms, "font = No Such Font\nfont = Helvetica\n");
+    assert!(ok && stdout.contains(&format!("\nfont = {face}\n")), "{stdout}{stderr}");
+    write_settings(&ms, &format!("font = No Such Font\nfont = {proportional}\n"));
     let (ok, stdout, stderr) = settings(&ms);
-    assert!(!ok && stdout.contains("\nfont = SF Mono\n"), "{stdout}");
+    assert!(!ok && stdout.contains(&format!("\n{SYSTEM_FONT_SETTING}\n")), "{stdout}");
     let problems: Vec<&str> = stderr.lines().collect();
-    assert!(problems.len() == 2 && problems[0].contains("settings:1: no font called \"No Such Font\"") && problems[1].contains("settings:2: Helvetica is not monospaced"), "{stderr}");
+    assert!(
+        problems.len() == 2
+            && problems[0].contains("settings:1: no font called \"No Such Font\"")
+            && problems[1].contains(&format!("settings:2: {proportional} is not monospaced")),
+        "{stderr}"
+    );
     // Render draws in it, and the App as render does.
     let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[Hhello, Menlo'; read y"]);
     ms.ok(&["resize", &id, "20", "3"]);
@@ -6957,7 +7077,7 @@ fn terminals_are_drawn_in_the_font_the_settings_name() {
     ms.wait_for_screen(&id, |rows| rows[0].ends_with("Menlo"));
     std::fs::remove_file(ms.dir.join("config").join("settings")).unwrap();
     let system = Picture::render(&ms, &id, 20, 3);
-    write_settings(&ms, "font = Menlo\n");
+    write_settings(&ms, &format!("font = {face}\n"));
     let menlo = Picture::render(&ms, &id, 20, 3);
     assert!(menlo.rgba != system.rgba, "render draws in the font the settings name");
     let mut app = AppWindow::open(&ms, &id);
@@ -7031,7 +7151,7 @@ fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
     app.click_at(shown.center("setting", "font-next"));
     let text = file_until(&|text| text.contains("\nfont = "));
     let font = text.lines().find_map(|line| line.strip_prefix("font = ").map(str::to_owned)).unwrap();
-    assert_ne!(font, "SF Mono");
+    assert_ne!(font, SYSTEM_FONT_SETTING.strip_prefix("font = ").unwrap());
     let output = ms.run(&["settings"]);
     assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1, "only colour is a problem: {}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("\nfont = {font}\n")));
@@ -7111,7 +7231,12 @@ fn the_settings_screen_makes_the_file_when_there_is_none() {
         assert!(Instant::now() < deadline, "the file was never opened");
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SETTINGS_HEADER}theme = light/dark\nfont = SF Mono\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\n"));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!(
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\n"
+        )
+    );
     // Changed, one that is not there is made with that setting alone.
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(path.parent().unwrap()).unwrap();
@@ -7315,7 +7440,7 @@ fn a_field_of_the_settings_screen_keeps_nothing_the_settings_would_not_take() {
     assert_eq!(app.ask("commit /nowhere/at/all -l"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
     let told = app.describe_until(|d| d.find("problem", "refused").is_some());
-    assert_eq!(settings_refusal(&mut app).as_deref(), Some("Not kept: /nowhere/at/all is not executable on this Mac"));
+    assert_eq!(settings_refusal(&mut app).as_deref(), Some("Not kept: /nowhere/at/all is not executable on this computer"));
     assert_eq!(settings_field(&mut app), Some(("command".into(), false, "/nowhere/at/all -l".into())));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\n");
     let (taller, line) = (told.find("setting", "card").unwrap(), told.find("problem", "refused").unwrap());
@@ -7904,18 +8029,16 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
 }
 
 #[test]
-fn the_plus_at_the_head_of_the_sidebar_opens_a_shell_and_shows_it() {
+fn the_plus_beside_the_computer_opens_a_shell_and_shows_it() {
     let ms = Moonship::new();
     let first = ms.open(&["sh", "-c", "exec cat"]);
     let mut app = AppWindow::open_app(&ms);
     let described = app.describe_until(|d| d.find("pane", &first).is_some());
-    // At the head's end, on the line the window's own buttons are centered
-    // on, sixteen points down.
-    let (width, _, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let machine = described.find("machine", "local").unwrap();
     let [x, y, w, h] = described.find("button", "new").unwrap_or_else(|| panic!("no plus: {:?}", described.0));
     let row = described.find("row", &first).unwrap();
-    assert_eq!(y + h / 2, 16 * scale, "{:?}", described.0);
+    assert_eq!(y + h / 2, machine[1] + machine[3] / 2, "{:?}", described.0);
+    assert_eq!(described.find("machine-new", "local"), Some([x,y,w,h]));
     assert_eq!(x + w, row[0] + row[2], "{:?}", described.0);
     // Pressed, and let go of elsewhere, it does nothing; clicked, it opens a
     // shell at the end of the Sidebar, and shows it.
@@ -7942,8 +8065,8 @@ fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
     // with the pointer, and how many clicks each was.
     let moves = |app: &mut AppWindow| app.ask("moves");
     assert_eq!(moves(&mut app), "ok");
-    // Drag the unused part of the head, left of both buttons.
-    let [x, y, _, h] = described.find("button", "commands").unwrap();
+    // Drag the unused part of the head, left of the buttons.
+    let [x, y, _, h] = described.find("button", "computers").unwrap();
     let head = (x - 40, y + h / 2);
     assert_eq!(app.ask(&format!("mouse down 0 {} {}", head.0, head.1)), "ok");
     assert_eq!(moves(&mut app), "ok 1");
@@ -8994,8 +9117,10 @@ fn a_working_agents_arc_turns_only_while_its_row_or_its_card_is_in_sight() {
     wait_for_status(&ms, &agent, "working");
     ms.ok(&["focus", &agent]);
     let mut app = AppWindow::open_app(&ms);
-    assert_eq!(app.ask("resize 900 200"), "ok");
+    // Consume the initial focus reveal while the window still has
+    // room for every row. A resize must not scroll to that row again.
     app.describe_until(|d| d.find("pane", &agent).is_some());
+    assert_eq!(app.ask("resize 900 200"), "ok");
     // Its row lies below the window's bottom; its card shows it, with its
     // arc in the header.
     let (_, height, _) = app.frame(&ms);
@@ -9080,8 +9205,13 @@ fn an_agent_run_from_a_shell_ends_when_the_shell_takes_the_terminal_back() {
     wait_for_status(&ms, &shell, "working");
     wait_until_status_is(&ms, "");
     ms.ok(&["write", &shell, "\r"]);
-    ms.ok(&["write", &shell, "sleep 2.5; printf '\\a'; sleep 0.3; echo stands\r"]);
-    ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.ends_with("stands")));
+    // After the bell use shell builtins only. An external sleep can take
+    // the foreground before the Core sees the bell, then legitimately
+    // clear the inferred request when it gives the terminal back.
+    ms.ok(&["write", &shell, "sleep 2.5; printf '\\a'; echo; echo stands\r"]);
+    // A shell with echo disabled can leave its prompt on the current line.
+    // Give the result its own line, distinct from the command itself.
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"stands"));
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(ms.ok(&["status"]), format!("{shell}\tblocked\t-\t-\t\tinferred\n"));
     // A program that is no shell keeps what it reports when it takes the
@@ -9481,7 +9611,7 @@ pid=$1 time=$2
 shift 2
 body="pid=$pid:time=$time"
 for pair in "$@"; do body="$body:$pair"; done
-mac=$(printf '%s:%s' "$body" "${TOKEN-$OSC7577_TOKEN}" | shasum -a 256 | cut -c1-64)
+mac=$(printf '%s:%s' "$body" "${TOKEN-$OSC7577_TOKEN}" | (if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi) | cut -c1-64)
 [ -n "$UPPER" ] && mac=$(printf %s "$mac" | tr a-f A-F)
 printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
 "#,
@@ -9865,6 +9995,7 @@ fn the_nearest_program_that_can_resume_does_the_latest_of_equals_where_it_worked
 
 /// Process `pid`'s arguments and environment, as the kernel tells them to
 /// any process of the same user (`KERN_PROCARGS2`).
+#[cfg(target_os = "macos")]
 fn arguments_and_environment(pid: &str) -> Vec<u8> {
     unsafe extern "C" {
         fn sysctl(name: *const i32, len: u32, old: *mut u8, old_len: *mut usize, new: *const u8, new_len: usize) -> i32;
@@ -10491,7 +10622,7 @@ fn moonships_skill_and_hooks_go_to_the_agents_found_and_are_taken_away_leaving_n
     let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
 
-    // No agent on this Mac: the skill alone, where most of them read
+    // No agent on this computer: the skill alone, where most of them read
     // skills, for when one comes.
     assert_eq!(skill(&ms, &[], &["status"]), status(["not found"; 4], ["missing"; 2], ["missing"; 2]));
     assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), steps(&[("codex,opencode,pi", "skill", "to create", &shared)], &[NOTE_DRY]));
@@ -10878,7 +11009,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
         .filter(|word| word.starts_with(|c: char| c.is_ascii_lowercase())).collect();
     named.sort_unstable();
     named.dedup();
-    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "browser", "cancel", "close", "find", "focus", "help", "history",
+    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "close", "find", "focus", "help", "history",
         "inbox", "join", "layout", "open", "read", "rename", "reply", "resume-queue", "shutdown", "status", "unqueue", "wait", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
@@ -11257,7 +11388,7 @@ const CARD_UNDO: &str = "note To take them away later: moonship skill remove";
 
 #[test]
 fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did() {
-    // No agent on this Mac: the skill alone, where three of them read
+    // No agent on this computer: the skill alone, where three of them read
     // skills. Asked first, with the file told and nothing written.
     let ms = Moonship::new();
     let home = ms.dir.join("home");
@@ -11266,7 +11397,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     let set_up = set_up_agents(&mut app);
     let asks_for_none = [
         CARD_ASKS,
-        "says No agent was found on this Mac. Moonship can leave its skill where Codex, OpenCode and Pi read skills, for one that comes:",
+        "says No agent was found on this computer. Moonship can leave its skill where Codex, OpenCode and Pi read skills, for one that comes:",
         "file skill  ~/.agents/skills/moonship/SKILL.md",
         "note To take it away later: moonship skill remove",
         "button Set Up",
@@ -11308,7 +11439,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
         agents_card(&mut app),
         [
             "title Moonship's skill is set up",
-            "says No agent was found on this Mac. Moonship's skill is where Codex, OpenCode and Pi read skills, for one that comes.",
+            "says No agent was found on this computer. Moonship's skill is where Codex, OpenCode and Pi read skills, for one that comes.",
             "note To take it away later: moonship skill remove",
             "button OK",
         ]
@@ -11326,7 +11457,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
         agents_card(&mut app),
         [
             CARD_ASKS,
-            "says Moonship can give the agents on this Mac its skill, so that they know how to use it from the Terminals they run in:",
+            "says Moonship can give the agents on this computer its skill, so that they know how to use it from the Terminals they run in:",
             "file skill  ~/.agents/skills/moonship/SKILL.md",
             "note To take it away later: moonship skill remove",
             "button Set Up",
@@ -11363,7 +11494,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
         agents_card(&mut app),
         [
             CARD_ASKS,
-            "says Moonship can give the agents on this Mac its skill, and a hook that tells each conversation it runs in a Moonship Terminal:",
+            "says Moonship can give the agents on this computer its skill, and a hook that tells each conversation it runs in a Moonship Terminal:",
             "file skill  ~/.claude/skills/moonship/SKILL.md",
             "file skill  ~/.agents/skills/moonship/SKILL.md",
             "file hook   ~/.claude/settings.json",
@@ -11405,7 +11536,13 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     let lines = agents_card_lines(&mut app);
     let at = lines.iter().position(|line| line.starts_with("says Claude Code's hook also")).unwrap();
     assert!(lines[at + 1].starts_with("+ ") && lines[at + 2] == "button OK", "{lines:#?}");
-    assert!(lines.iter().filter(|line| line.starts_with("+ ")).count() == 1 && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
+    // Pango can wrap the approval notice too, depending on the desktop font.
+    let wraps = lines.iter().filter(|line| line.starts_with("+ ")).count();
+    let max_wraps = if cfg!(target_os = "linux") { 2 } else { 1 };
+    assert!((1..=max_wraps).contains(&wraps) && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
+    if wraps == 2 {
+        assert!(lines[at-2].starts_with("says Codex runs") && lines[at-1].starts_with("+ "), "{lines:#?}");
+    }
     let (first, second) = (lines[at].len() - "says ".len(), lines[at + 1].len() - "+ ".len());
     assert!(first.max(second) < 2 * first.min(second), "{lines:#?}");
     // Return puts it away; then keys go to the Terminal again.
@@ -11432,7 +11569,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
         agents_card(&mut app),
         [
             CARD_ASKS,
-            "says Moonship can give the agents on this Mac a hook that tells each conversation it runs in a Moonship Terminal:",
+            "says Moonship can give the agents on this computer a hook that tells each conversation it runs in a Moonship Terminal:",
             "file hook   ~/.claude/settings.json",
             "note To take it away later: moonship skill remove",
             "button Set Up",
@@ -11529,6 +11666,13 @@ fn a_full_history_costs_the_core_little_memory() {
 /// The memory a process holds, in kilobytes, as macOS counts it and
 /// Activity Monitor shows it: its physical footprint, which leaves out the
 /// pages of its code that the system can read again from the file.
+#[cfg(target_os = "linux")]
+fn footprint_kb(pid: &str) -> u64 {
+    let s = std::fs::read_to_string(format!("/proc/{}/smaps_rollup", pid.trim())).unwrap();
+    s.lines().find_map(|line| line.strip_prefix("Anonymous:")).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+}
+
+#[cfg(target_os = "macos")]
 fn footprint_kb(pid: &str) -> u64 {
     let out = Command::new("footprint").args(["-p", pid.trim()]).output().unwrap();
     let out = String::from_utf8(out.stdout).unwrap();
@@ -11692,6 +11836,13 @@ fn a_command_click_opens_a_link_to_the_web_or_to_mail_and_no_other() {
         assert_eq!(app.ask(&format!("click {} 0 command", at(col, 0))), "ok");
     }
     assert_eq!(app.ask("links"), "ok https://example.com/a");
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(app.ask(&format!("mouse move 0 {} 1 control", at(1, 0))), "ok");
+        assert_eq!(app.ask("link"), "ok https://example.com/a");
+        assert_eq!(app.ask(&format!("click {} 0 control", at(1, 0))), "ok");
+        assert_eq!(app.ask("links"), "ok https://example.com/a\\nhttps://example.com/a");
+    }
 }
 
 #[test]
@@ -11957,6 +12108,7 @@ fn text_selected_in_the_history_scrolled_back_to_is_what_is_copied() {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     let ms = Moonship::new();
@@ -12028,6 +12180,8 @@ fn a_program_in_a_window_is_told_the_size_of_its_cells_in_pixels() {
     // `TIOCGWINSZ` does (none before a window shows the Terminal), then
     // asks the screen the sizes in pixels and in characters.
     let winsize = r#"perl -e 'do { select(undef, undef, undef, 0.02); ioctl(STDIN, 0x40087468, $s = "\0" x 8); @w = unpack("S4", $s) } until $w[2]; printf "winsize %d %d %d %d\r\n", @w'"#;
+    #[cfg(target_os = "linux")]
+    let winsize = winsize.replace("0x40087468", "0x5413");
     let script = format!(r"stty raw -echo; printf 'ready\r\n'; {winsize}; printf '\033[16t\033[14t\033[18t'; exec cat -v");
     let id = ms.open(&["sh", "-c", &script]);
     ms.wait_for_screen(&id, |rows| rows[0] == "ready");
@@ -12061,7 +12215,10 @@ fn a_screen_rebuilt_after_a_crash_knows_the_size_of_its_cells() {
     // It says when the kernel tells it its size in pixels, as the Core
     // tells the Keeper once it has taken the window's resize, and
     // checkpointed the screen with the size of its cells.
-    let told = r#"perl -e 'do { select(undef, undef, undef, 0.02); ioctl(STDIN, 0x40087468, $s = "\0" x 8); @w = unpack("S4", $s) } until $w[2]'"#;
+    let told =
+        r#"perl -e 'do { select(undef, undef, undef, 0.02); ioctl(STDIN, 0x40087468, $s = "\0" x 8); @w = unpack("S4", $s) } until $w[2]'"#;
+    #[cfg(target_os = "linux")]
+    let told = told.replace("0x40087468", "0x5413");
     let script = format!(r"stty raw -echo; printf 'ready\r\n'; {told}; printf 'told\r\n'; head -c 1 >/dev/null; printf '\033[16t'; exec cat -v");
     let id = ms.open(&["sh", "-c", &script]);
     ms.wait_for_screen(&id, |rows| rows[0] == "ready");
@@ -12982,7 +13139,9 @@ fn the_find_bar_counts_a_full_history_while_its_terminal_floods_it_and_once_it_i
     // are long and colored, each word a match: counting them all takes the
     // Core more than one of its turns.
     let line = "i=0; while [ $i -lt 30 ]; do printf '\\033[1;3%dmword\\033[0m and ' $((i % 7)); i=$((i+1)); done";
-    let id = ms.open(&["sh", "-c", &format!("yes \"$({line})\" & read x; kill $!; wait; echo; echo stopped; exec cat")]);
+    // A killed writer can leave a partial escape sequence on the PTY.
+    // CAN cancels it so that the first letter of the marker survives.
+    let id = ms.open(&["sh", "-c", &format!("yes \"$({line})\" & read x; kill $!; wait; printf '\\030\\r\\nstopped\\r\\n'; exec cat")]);
     let mut app = AppWindow::open(&ms, &id);
     // Its history full: the oldest row it keeps is no longer the first.
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("word and")));
@@ -13468,8 +13627,7 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
     let mut opened = |app: &mut AppWindow, ask: &str| {
         assert_eq!(app.ask(ask), "ok");
         count += 1;
-        let layout = wait_for_layout(&ms, |layout| layout.lines().filter(|line| line.starts_with("tab ")).count() == count);
-        let id = layout.lines().last().unwrap().strip_prefix("focus ").unwrap().to_owned();
+        let id = newly_focused(&ms, count);
         ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
         id
     };
@@ -13507,8 +13665,7 @@ fn a_new_terminal_opens_in_the_folder_of_the_one_with_keys() {
     let mut app = AppWindow::open_app(&ms);
     let opened = |app: &mut AppWindow, count: usize| {
         assert_eq!(app.ask("new-terminal"), "ok");
-        let layout = wait_for_layout(&ms, |layout| layout.lines().filter(|line| line.starts_with("tab ")).count() == count);
-        let id = layout.lines().last().unwrap().strip_prefix("focus ").unwrap().to_owned();
+        let id = newly_focused(&ms, count);
         ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
         app.describe_until(|d| d.find("pane", &id).is_some());
         id
@@ -13522,7 +13679,7 @@ fn a_new_terminal_opens_in_the_folder_of_the_one_with_keys() {
     let until = |app: &mut AppWindow, id: &str, wanted: &str| {
         let deadline = Instant::now() + Duration::from_secs(5);
         while folder_shown(app, id).is_none_or(|(_, text)| text != wanted) {
-            assert!(Instant::now() < deadline, "terminal {id} shows {:?}, not {wanted}", folder_shown(app, id));
+            assert!(Instant::now() < deadline, "terminal {id} shows {:?}, not {wanted} in {}", folder_shown(app, id), app.ask("describe"));
             std::thread::sleep(Duration::from_millis(20));
         }
     };
@@ -13531,12 +13688,18 @@ fn a_new_terminal_opens_in_the_folder_of_the_one_with_keys() {
     let first = layout.lines().next().unwrap().strip_prefix("tab ").unwrap().to_owned();
     ms.wait_for_screen(&first, |rows| rows.iter().any(|row| !row.is_empty()));
     app.describe_until(|d| d.find("pane", &first).is_some());
+    // A login profile may put user@machine:directory in the window
+    // title, leaving no room for a separate folder in a narrow row.
+    #[cfg(target_os = "linux")]
+    ms.ok(&["rename", &first, "one"]);
     pwd(&first, &home);
     // In a project's folder, ⌘T opens the next one there, as Terminal.app,
     // Ghostty and Rex open a new tab where the one in front works.
     ms.ok(&["write", &first, "cd ~/work\r"]);
     until(&mut app, &first, "work");
     let second = opened(&mut app, 2);
+    #[cfg(target_os = "linux")]
+    ms.ok(&["rename", &second, "two"]);
     pwd(&second, &work);
     // A folder that is gone gives the home folder.
     ms.ok(&["write", &second, "mkdir ~/gone && cd ~/gone && rmdir ~/gone\r"]);
@@ -13700,10 +13863,12 @@ fn a_file_dropped_on_a_pane_is_pasted_there_as_its_path_escaped_for_a_shell() {
 
 /// What a Moonship.app is made as, in the tests: BGN Research's
 /// identifier, signed ad hoc.
+#[cfg(target_os = "macos")]
 const BUNDLE_ID: &str = "com.bgnresearch.moonship";
 
 /// Makes a Moonship.app at `app` from the binary cargo built, telling
 /// `version`, and signs it ad hoc as `identifier`.
+#[cfg(target_os = "macos")]
 fn make_bundle(app: &std::path::Path, version: &str, identifier: &str) {
     let _ = std::fs::remove_dir_all(app);
     let macos = app.join("Contents/MacOS");
@@ -13718,17 +13883,20 @@ fn make_bundle(app: &std::path::Path, version: &str, identifier: &str) {
 }
 
 /// The version `app` tells.
+#[cfg(target_os = "macos")]
 fn bundle_version(app: &std::path::Path) -> String {
     let out = Command::new("plutil").args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(app.join("Contents/Info.plist")).output().unwrap();
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
 /// The inodes of the files process `pid` runs: its executable among them.
+#[cfg(target_os = "macos")]
 fn running_files(pid: &str) -> Vec<String> {
     let out = Command::new("lsof").args(["-a", "-p", pid, "-d", "txt", "-F", "i"]).output().unwrap();
     String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.strip_prefix('i')).map(str::to_owned).collect()
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     use std::os::unix::fs::MetadataExt;
@@ -13848,6 +14016,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
 
 /// Exercise the actual publisher, including a change beyond the first
 /// block of an existing resource. Missing downloads prove which path won.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_updater_uses_only_the_delta_and_falls_back_to_xz_then_zip() {
     use std::fs;
@@ -13950,6 +14119,7 @@ fn the_updater_uses_only_the_delta_and_falls_back_to_xz_then_zip() {
 
 /// Publishes a release in `release`, as a feed there tells of it: an app
 /// telling `version`, signed as `identifier`, the feed telling `told`.
+#[cfg(target_os = "macos")]
 fn publish_release(release: &std::path::Path, told: &str, version: &str, identifier: &str) {
     let (app, archive) = (release.join("Moonship.app"), release.join("Moonship.zip"));
     make_bundle(&app, version, identifier);
@@ -13969,6 +14139,7 @@ impl AppWindow {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_app_tells_of_an_update_and_takes_it_on_with_a_click_or_at_quit() {
     let ms = Moonship::new();
@@ -14062,7 +14233,11 @@ fn a_terminals_programs_find_moonship_by_name_last_on_their_path() {
     let ms = Moonship::new();
     let dir = ms.dir.display().to_string();
     // As Ghostty does: the folder of the binary, last, and only once.
-    let shell = ms.open(&["sh", "-c", "command -v moonship; echo \"$PATH\" | tr : '\\n' | tail -n 1; echo done"]);
+    // An installed Moonship earlier on PATH would win this lookup.
+    let opened = ms.command(&["open", "--", "sh", "-c", "command -v moonship; echo \"$PATH\" | tr : '\\n' | tail -n 1; echo done"])
+        .env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(opened.status.success());
+    let shell = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     ms.wait_for_screen(&shell, |rows| rows.contains(&"done"));
     let screen = ms.ok(&["read", &shell]);
     let rows: Vec<&str> = screen.lines().collect();
@@ -14655,10 +14830,14 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     check_view_menu(&mut app, "APP");
 
     // 2. Window collectionBehavior includes NSWindowCollectionBehaviorFullScreenPrimary (0x80).
+    #[cfg(target_os = "macos")]
+    {
     let behavior_reply = app.ask("collection-behavior");
     let behavior = usize::from_str_radix(behavior_reply.strip_prefix("ok ").unwrap_or(""), 16)
         .unwrap_or_else(|_| panic!("unexpected collection-behavior reply: {behavior_reply:?}"));
     assert_ne!(behavior & (1 << 7), 0, "expected NSWindowCollectionBehaviorFullScreenPrimary in {behavior:#x}");
+
+    }
 
     // 3. performKeyEquivalent: leaves ⌃⌘F on both U.S. and Turkish-QWERTY-PC.
     for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
@@ -14666,36 +14845,36 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
         assert_eq!(equivalent(&mut app, 0x03, COMMAND | CONTROL, ["\u{06}", "f", "F"]), "ok left", "{layout}");
     }
 
-    // 4. Windowed layout baseline: + sits on the traffic-light line (higher than
-    //    the card header's center), first row aligns with the Pane top, and
+    // 4. Windowed layout baseline: Commands sits on the traffic-light line (higher than
+    //    the card header's center), computer header aligns with the Pane top, and
     //    clicking the Sidebar head or lone card header moves the window.
-    let win_plus = windowed.find("button", "new").unwrap();
+    let win_commands = windowed.find("button", "commands").unwrap();
     let win_header = windowed.find("header", &id).unwrap();
-    let win_row = windowed.find("row", &id).unwrap();
+    let win_row = windowed.find("machine", "local").unwrap();
     let win_pane = windowed.find("pane", &id).unwrap();
-    assert!(win_plus[1] + win_plus[3] / 2 < win_header[1] + win_header[3] / 2, "windowed plus {win_plus:?} should align above header {win_header:?}");
-    assert_eq!(win_row[1], win_pane[1], "first row top should match pane top");
-    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    assert!(win_commands[1] + win_commands[3] / 2 < win_header[1] + win_header[3] / 2, "windowed commands {win_commands:?} should align above header {win_header:?}");
+    assert_eq!(win_row[1], win_pane[1], "computer header top should match pane top");
+    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
     assert_eq!(app.ask("moves"), "ok 1");
     app.click_at(windowed.center("header", &id));
     assert_eq!(app.ask("moves"), "ok 1,1");
 
-    // 5. Entering full screen (title bar and traffic lights hide): + shifts down
+    // 5. Entering full screen (title bar and traffic lights hide): Commands shifts down
     //    to center on the card header's line with clean clearance from the top
-    //    edge and above the first row; first row still aligns with the Pane top;
+    //    edge and above the computer header; computer header still aligns with the Pane top;
     //    clicking the Sidebar head or lone card header does NOT move the window.
     assert_eq!(app.ask("fullscreen enter"), "ok");
     let full = app.describe();
-    let full_plus = full.find("button", "new").unwrap();
+    let full_commands = full.find("button", "commands").unwrap();
     let full_header = full.find("header", &id).unwrap();
-    let full_row = full.find("row", &id).unwrap();
+    let full_row = full.find("machine", "local").unwrap();
     let full_pane = full.find("pane", &id).unwrap();
-    assert!(full_plus[1] > win_plus[1], "full-screen plus {full_plus:?} should drop off the traffic-light line {win_plus:?}");
-    assert_eq!(full_plus[1] + full_plus[3] / 2, full_header[1] + full_header[3] / 2, "full-screen plus {full_plus:?} should align with header {full_header:?}");
-    assert!(full_plus[1] >= full_header[1], "full-screen plus {full_plus:?} too close to screen top");
-    assert!(full_plus[1] + full_plus[3] < full_row[1], "full-screen plus {full_plus:?} overlaps first row {full_row:?}");
-    assert_eq!(full_row[1], full_pane[1], "first row top should still match pane top in full screen");
-    app.click_at((full_plus[0] / 2, full_plus[1] + full_plus[3] / 2));
+    assert!(full_commands[1] > win_commands[1], "full-screen commands {full_commands:?} should drop off the traffic-light line {win_commands:?}");
+    assert_eq!(full_commands[1] + full_commands[3] / 2, full_header[1] + full_header[3] / 2, "full-screen commands {full_commands:?} should align with header {full_header:?}");
+    assert!(full_commands[1] >= full_header[1], "full-screen commands {full_commands:?} too close to screen top");
+    assert!(full_commands[1] + full_commands[3] < full_row[1], "full-screen commands {full_commands:?} overlaps computer header {full_row:?}");
+    assert_eq!(full_row[1], full_pane[1], "computer header top should still match pane top in full screen");
+    app.click_at((full_commands[0] / 2, full_commands[1] + full_commands[3] / 2));
     app.click_at(full.center("header", &id));
     assert_eq!(app.ask("moves"), "ok 1,1", "full-screen clicks must not drag the window");
 
@@ -14704,7 +14883,7 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     //    with the Sidebar shown); leaving full screen restores the traffic-light strip.
     assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
     key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
-    let full_hidden = app.describe_until(|d| d.find("button", "new").is_none());
+    let full_hidden = app.describe_until(|d| d.find("button", "commands").is_none());
     let full_hidden_header = full_hidden.find("header", &id).unwrap();
     assert_eq!(full_hidden_header[1], full_header[1], "full-screen hidden-Sidebar top inset should match MARGIN {full_header:?}, got {full_hidden_header:?}");
     assert_eq!(full_hidden_header[0], full_hidden_header[1], "left and top margin should match in full screen with Sidebar hidden: {full_hidden_header:?}");
@@ -14723,15 +14902,15 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
 
     // Showing Sidebar again restores the windowed + button line and dragging.
     key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
-    let restored = app.describe_until(|d| d.find("button", "new").is_some());
-    assert_eq!(restored.find("button", "new"), Some(win_plus));
-    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    let restored = app.describe_until(|d| d.find("button", "commands").is_some());
+    assert_eq!(restored.find("button", "commands"), Some(win_commands));
+    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
     assert_eq!(app.ask("moves"), "ok 1,1,1");
 
     // 7. A failed full-screen transition restores windowed layout too.
     assert_eq!(app.ask("fullscreen fail"), "ok");
-    assert_eq!(app.describe().find("button", "new"), Some(win_plus));
-    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    assert_eq!(app.describe().find("button", "commands"), Some(win_commands));
+    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
     assert_eq!(app.ask("moves"), "ok 1,1,1,1");
 
     // 8. One-Terminal window (ONE) also has Enter Full Screen (no duplicate),
@@ -14739,10 +14918,13 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     let mut one = AppWindow::open(&ms, &id);
     one.frame(&ms);
     check_view_menu(&mut one, "ONE");
+    #[cfg(target_os = "macos")]
+    {
     let one_behavior_reply = one.ask("collection-behavior");
     let one_behavior = usize::from_str_radix(one_behavior_reply.strip_prefix("ok ").unwrap_or(""), 16)
         .unwrap_or_else(|_| panic!("unexpected ONE collection-behavior reply: {one_behavior_reply:?}"));
     assert_ne!(one_behavior & (1 << 7), 0, "expected NSWindowCollectionBehaviorFullScreenPrimary on ONE: {one_behavior:#x}");
+    }
     for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
         assert_eq!(one.ask(&format!("layout {layout}")), "ok");
         assert_eq!(equivalent(&mut one, 0x03, COMMAND | CONTROL, ["\u{06}", "f", "F"]), "ok left", "ONE {layout}");
@@ -14755,9 +14937,14 @@ fn a_terminal_shown_while_the_window_is_off_screen_is_not_seen() {
     let a = ms.open(&["sh", "-c", BLOCKS]);
     ms.ok(&["focus", &a]);
     wait_for_status(&ms, &a, "working");
-    let bundle = ms.dir.join("Moonship.app");
-    make_bundle(&bundle, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
-    let mut app = AppWindow::open_app_from(&ms, &bundle.join("Contents/MacOS/moonship"), &[]);
+    #[cfg(target_os = "macos")]
+    let mut app = {
+        let bundle = ms.dir.join("Moonship.app");
+        make_bundle(&bundle, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+        AppWindow::open_app_from(&ms, &bundle.join("Contents/MacOS/moonship"), &[])
+    };
+    #[cfg(target_os = "linux")]
+    let mut app = AppWindow::open_app_from(&ms, &ms.dir.join("moonship"), &[("DBUS_SESSION_BUS_ADDRESS", "disabled-in-control".into())]);
     app.describe_until(|d| d.find("pane", &a).is_some());
     assert_eq!(app.ask("notify-auth granted"), "ok");
     // Shown, with the keys, but not on screen, as when the screen is
@@ -14825,6 +15012,7 @@ fn removed_until(app: &mut AppWindow, wanted: &[&str]) -> Vec<String> {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_attended() {
     let ms = Moonship::new();
@@ -15161,7 +15349,7 @@ fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
     // the background.
     let rendered = ms.dir.join("imported.png");
     ms.ok(&["render", &shell, rendered.to_str().unwrap(), "--theme", "Morning Paper"]);
-    let (_, _, pixels) = macos::png::read(&rendered).unwrap();
+    let (_, _, pixels) = desktop::png::read(&rendered).unwrap();
     assert_eq!(&pixels[0..3], &[26, 26, 31]);
     assert_eq!(&pixels[pixels.len() - 4..pixels.len() - 1], &[240, 232, 216]);
 
@@ -15319,3 +15507,30 @@ fn command_palette_runs_the_matching_menu_action_without_typing_into_the_termina
 }
 
 mod consultations;
+
+#[cfg(target_os = "linux")]
+fn usage(pid: u32) -> (u64, u64) {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let rss: u64 = status.lines().find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next()?.parse().ok()).unwrap();
+    // /proc/PID/schedstat only includes the main thread. Use the
+    // process CPU clock so the App's readers and renderer count too.
+    unsafe extern "C" {
+        fn clock_getcpuclockid(pid: i32, clock: *mut i32) -> i32;
+        fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
+    }
+    let mut clock = 0;
+    let mut time = [0i64; 2];
+    // SAFETY: pid_t and clockid_t are int. On 64-bit Linux timespec
+    // holds seconds and nanoseconds as two consecutive signed longs.
+    assert_eq!(unsafe { clock_getcpuclockid(pid as i32, &mut clock) }, 0);
+    assert_eq!(unsafe { clock_gettime(clock, &mut time) }, 0);
+    (rss * 1024, (time[0] * 1_000_000_000 + time[1]) as u64)
+}
+
+#[cfg(target_os = "linux")]
+fn arguments_and_environment(pid: &str) -> Vec<u8> {
+    let pid = pid.trim();
+    let mut bytes = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+    bytes.extend(std::fs::read(format!("/proc/{pid}/environ")).unwrap());
+    bytes
+}

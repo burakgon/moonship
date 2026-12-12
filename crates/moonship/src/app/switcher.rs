@@ -274,10 +274,10 @@ struct Action {
 fn actions() -> impl Iterator<Item = Action> {
     use super::menus::{APP, Command};
     APP.into_iter().flat_map(|menu| menu.items.iter().filter_map(move |item| {
-        let &macos::appkit::MenuItem::Command(mut title, tag, key, flags) = item else { return None };
+        let &desktop::window::MenuItem::Command(mut title, tag, key, flags) = item else { return None };
         match Command::numbered(tag)? {
             Command::Commands | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
-            command if command.browser_action().is_some() && !macos::browser::available() => return None,
+            command if command.browser_action().is_some() && !desktop::browser::available() => return None,
             Command::ToggleSidebar => title = "Toggle Sidebar",
             _ => {}
         }
@@ -291,6 +291,7 @@ pub fn matching_actions(query: &str) -> Vec<u32> {
         let aliases = match Command::numbered(a.id as isize) {
             Some(Command::Browser) => "chromium chrome web split panel",
             Some(Command::BrowserTab) => "chromium web open link url",
+            Some(Command::Computers) => "bridge remote ssh connect network machines",
             Some(Command::MarkupBrowser) => "annotate feedback capture draw",
             Some(Command::RestoreBrowser) => "recover session group",
             Some(Command::NewPaneBelow) => "split bottom horizontal",
@@ -312,8 +313,14 @@ pub fn matching_actions(query: &str) -> Vec<u32> {
 }
 
 impl Action {
+    #[cfg(target_os = "linux")]
     fn shortcut(&self) -> String {
-        use macos::appkit::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+        desktop::window::shortcut_label(self.key, self.flags)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn shortcut(&self) -> String {
+        use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
         if self.key.is_empty() { return String::new(); }
         let mut text = String::new();
         for (mask, name) in [(CONTROL,"⌃"),(OPTION,"⌥"),(SHIFT,"⇧"),(COMMAND,"⌘")] {
@@ -358,8 +365,9 @@ impl Card {
         }
         let mut right = end;
         if !shortcut.is_empty() && rect.width > px(206.0) {
-            right -= px(88.0);
-            marks.push(label(Cow::Owned(shortcut), right, px(88.0), Style::Note, Align::End, detail));
+            let room = px(if cfg!(target_os = "linux") { 128.0 } else { 88.0 });
+            right -= room;
+            marks.push(label(Cow::Owned(shortcut), right, room, Style::Note, Align::End, detail));
         }
         marks.push(label(Cow::Borrowed(action.title), left, right-left, Style::Entry, Align::Start, chrome.label));
     }
@@ -374,7 +382,10 @@ mod tests {
         use super::super::menus::Command;
         let results = matching_actions("pane below");
         assert_eq!(results[0], Command::NewPaneBelow as u32);
-        assert_eq!(actions().find(|a| a.id == results[0]).unwrap().shortcut(), "⇧⌘D");
+        assert_eq!(
+            actions().find(|a| a.id == results[0]).unwrap().shortcut(),
+            if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" }
+        );
         assert!(!matching_actions("").contains(&(Command::Quit as u32)));
         assert_eq!(matching_actions("rename term")[0], Command::RenameTerminal as u32);
         assert_eq!(matching_actions("split right")[0], Command::NewPaneRight as u32);

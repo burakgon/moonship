@@ -9,6 +9,8 @@
 //! instead, for tests, and answers each on standard output. The explicit
 //! --window-input variant gives the isolated test a real key window.
 
+mod computers_sidebar;
+
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
@@ -20,9 +22,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use macos::appkit::{self, App, Dropped, Event, Handler, KeyKind, MenuItem, MouseKind, Pointer, Policy, View, Waker, Window, modifiers};
-use macos::metal::Target;
-use macos::notify::{self, Auth};
+use desktop::window::{
+    self as native, App, Dropped, Event, Handler, KeyKind, MenuItem, MouseKind, Pointer, Policy, View, Waker, Window, modifiers,
+};
+use desktop::graphics::Target;
+use desktop::notify::{self, Auth};
 
 use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
@@ -30,6 +34,7 @@ use super::find_bar::{FindBar, Labels};
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
 use super::trail::Trail;
+use super::connection::Connection;
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
 use super::settings_screen::{Control, Kept, SettingsScreen, Typed};
@@ -238,32 +243,39 @@ pub enum Mode {
 pub fn run_app(mode: Mode) -> Result<(), String> {
     let control = mode != Mode::Normal;
     // Finder installs and manual replacements do not run the updater.
-    if !control && let Err(reason) = agents::refresh() {
+    let connection = Connection::new(crate::bridge::selected().cloned(), false);
+    let remote = connection.remote();
+    if !control
+        && !remote
+        && let Err(reason) = agents::refresh()
+    {
         eprintln!("moonship: cannot refresh agent skills: {reason}");
     }
     // Opening the App starts Moonship, if it is not running, and brings back
     // the Terminals of before a reboot, if they wait to be.
     let writer = cli::connect().map_err(|e| e.to_string())?;
-    let (argv, cwd, env) = cli::new_shell(&settings::current());
-    let _ = cli::ask(&Request::Restore { argv, cwd, env });
+    if !remote {
+        let (argv, cwd, env) = cli::new_shell(&settings::current());
+        let _ = cli::ask(&Request::Restore { argv, cwd, env });
+    }
     let told = sidebar::Shared::default();
     let mut bar = Bar::new(told.clone());
     // Put away as it was left, as Rex keeps it; never in a test, which
     // must leave the user's defaults alone.
     if !control {
-        bar.hide(appkit::remembered(SIDEBAR_HIDDEN));
-        if let Some(width) = appkit::remembered_number(SIDEBAR_WIDTH) {
+        bar.hide(native::remembered(SIDEBAR_HIDDEN));
+        if let Some(width) = native::remembered_number(SIDEBAR_WIDTH) {
             bar.set_width(width);
         }
     }
-    if let Err(reason) = macos::browser::prepare() {
+    if !remote && let Err(reason) = desktop::browser::prepare() {
         eprintln!("moonship: browser initialization failed: {reason}");
     }
-    let (window, app, waker, controls) = open(mode, APP_SIZE, true, writer, Some(bar), |_, _, _| Vec::new())?;
+    let (window, app, waker, controls) = open(mode, APP_SIZE, true, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
     // The Dock's menu, and folders given to the App from outside it; the
     // App comes forward for them, unless a test drives it.
     window.view().serve(&menus::DOCK, !control)?;
-    if macos::browser::available() {
+    if desktop::browser::available() {
         window.view().browser(match mode {
             Mode::Normal => "bind",
             Mode::Control => "bind-test",
@@ -274,7 +286,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         }
     }
     let follower = waker.clone();
-    std::thread::spawn(move || sidebar::follow(&told, &follower));
+    std::thread::spawn(move || sidebar::follow(&told, &follower, &connection, true));
     if control {
         if mode == Mode::WindowInput {
             window.show();
@@ -294,7 +306,11 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
 /// Shows Terminal `id` in a window until it is closed, or the Terminal is
 /// gone.
 pub fn run(id: u32, control: bool) -> Result<(), String> {
-    let (stream, live) = pane::attach(id)?;
+    let connection = Connection::new(crate::bridge::selected().cloned(), true);
+    let (stream, live) = pane::attach(id, &connection)?;
+    if lock(&live).owed == 0 {
+        connection.screen_ready(true);
+    }
     let (cols, rows) = lock(&live).screen.size();
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
     let (settings, _) = read_settings(&Settings::default()).unwrap_or_default();
@@ -303,7 +319,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let reading = live.clone();
     let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
     let mode = if control { Mode::Control } else { Mode::Normal };
-    let (window, app, waker, controls) = open(mode, size, false, writer, None, panes)?;
+    let (window, app, waker, controls) = open(mode, size, false, writer, connection, None, panes)?;
     let reader = waker.clone();
     std::thread::spawn(move || pane::read(stream, id, &reading, &reader));
     if control {
@@ -323,6 +339,7 @@ fn open(
     size: (f64, f64),
     seamless: bool,
     writer: UnixStream,
+    connection: Connection,
     bar: Option<Bar>,
     panes: impl FnOnce(mpsc::Sender<Ask>, (usize, usize), f64) -> Vec<Pane>,
 ) -> Result<(Window, App, Waker, Controls), String> {
@@ -354,7 +371,8 @@ fn open(
     let remembered = SettingsScreen::remembered(&settings, (LIGHT, DARK));
     // Tests see the first look at once.
     let first = if control { Duration::from_millis(300) } else { updater::FIRST };
-    let (updater, worker) = with_bar.then(|| Updater::new(settings.updates, first)).flatten().unzip();
+    let (updater, worker) =
+        (with_bar && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
     let option = settings.option;
     // Decided once at launch from NSBundle.mainBundle: only a real Moonship.app
     // bundle uses UserNotifications, and control mode records without touching it.
@@ -368,6 +386,8 @@ fn open(
         (false, _) => (Notifications::Unavailable, None),
     };
     let viewer = Viewer {
+        fleet: Default::default(),
+        connection: connection.clone(),
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         zoomed: 0.0,
         focused: 0,
@@ -413,9 +433,10 @@ fn open(
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
         // defaults alone.
-        secure: !control && appkit::remembered(SECURE_KEYBOARD),
+        secure: !control && native::remembered(SECURE_KEYBOARD),
         secured: false,
         hooking: None,
+        computers: None,
         foregrounds: Arc::default(),
         copied: Arc::default(),
         opened: None,
@@ -435,14 +456,18 @@ fn open(
         updater,
         relaunched: None,
     };
+    #[cfg(target_os = "linux")]
+    let commands = (!viewer.connection.remote(), viewer.updater.is_some());
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
+    #[cfg(target_os = "linux")]
+    window.view().set_desktop_commands(commands.0, commands.1);
     window.set_appearance(fixed)?;
     window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
     window.view().set_option(option);
     if hidden {
         window.view().retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)?;
     }
-    if !control && appkit::remembered(SECURE_KEYBOARD) {
+    if !control && native::remembered(SECURE_KEYBOARD) {
         window.view().check(Command::SecureKeyboardEntry as isize, true)?;
     }
     if control {
@@ -463,7 +488,7 @@ fn open(
         std::thread::spawn(move || worker.run(&woken));
     }
     let replies = waker.clone();
-    std::thread::spawn(move || write(writer, &queue, &replies));
+    std::thread::spawn(move || write(writer, &queue, connection.remote(), || connection.reconnect(|| true), || replies.wake()));
     if let Some((path, seen)) = watched {
         let saved = waker.clone();
         std::thread::spawn(move || {
@@ -491,9 +516,16 @@ fn fixed(settings: &Settings) -> Option<bool> {
 /// and passes on what the Core answers to the Pane that asked. When the
 /// Core crashes, asks the one the Keeper starts next; but what was typed
 /// and may have reached the Core that crashed is never typed twice.
-fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
+fn write(
+    mut stream: UnixStream,
+    queue: &mpsc::Receiver<Ask>,
+    remote: bool,
+    mut reconnect: impl FnMut() -> Option<UnixStream>,
+    wake: impl Fn(),
+) {
     let mut waiting: VecDeque<Ask> = VecDeque::new();
-    loop {
+    let mut outstanding = 0;
+    'requests: loop {
         if waiting.is_empty() {
             match queue.recv() {
                 Ok(ask) => waiting.push_back(ask),
@@ -506,26 +538,74 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
             continue;
         }
         let frame = request.encode();
-        let reply = match exchange(&mut stream, &frame) {
-            Ok(reply) => reply,
-            Err(sent) => {
-                let Some(next) = cli::reconnect() else { return };
+        // Keep all requests in order on one stream. Writes are the hot
+        // path. They can be in flight together, and later questions drain
+        // those acknowledgements before reading their own answer.
+        let typing = remote && matches!(request, Request::Write { .. });
+        let still_current =
+            || matches!(&asker,Some(Asker::Input(live,seq)) if lock(live).accepting()==Some(*seq));
+        if typing && !still_current() {
+            continue;
+        }
+        if outstanding > 0 && (!typing || outstanding >= 64) {
+            let drained = (0..outstanding).all(|_| wire::receive(&mut stream, 4096).is_ok());
+            outstanding = 0;
+            if !drained {
+                let Some(next) = reconnect() else { return };
                 stream = next;
-                if sent && matches!(request, Request::Write { .. }) {
+            }
+        }
+        if typing {
+            if !still_current() {
+                continue;
+            }
+            if wire::send(&mut stream, &frame).is_err() {
+                // A failed write_all never sent a complete framed request.
+                // Never resend after a complete write, including on EOF.
+                outstanding = 0;
+                let Some(next) = reconnect() else { return };
+                stream = next;
+                if !still_current() || wire::send(&mut stream, &frame).is_err() {
                     continue;
                 }
-                match exchange(&mut stream, &frame) {
-                    Ok(reply) => reply,
-                    Err(_) => return,
-                }
             }
+            outstanding += 1;
+            continue;
+        }
+        // The replacement stream can disappear too, for example while
+        // sending the first resize after a route change. Keep the writer
+        // alive across successive cuts. Once a complete frame was sent
+        // only repeat queries and the idempotent resize.
+        let mut retried = false;
+        let reply = loop {
+            let sent = match exchange(&mut stream, &frame) {
+                Ok(reply) => break reply,
+                Err(sent) => sent,
+            };
+            if retried {
+                if !remote {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let Some(next) = reconnect() else { return };
+            stream = next;
+            if sent && (matches!(request, Request::Write { .. }) || remote && !matches!(
+                request,
+                Request::Resize { .. } | Request::Scrollback { .. } | Request::Find { .. }
+                    | Request::CopyMove { .. } | Request::CopyFind { .. } | Request::CopyText { .. }
+                    | Request::Text { .. } | Request::Foreground { .. }
+            )) {
+                continue 'requests;
+            }
+            retried = true;
         };
         if let Some(Asker::Reply(answer)) = asker {
             if let Some(reply) = Reply::decode(&reply) {
                 let _ = answer.send((request, reply));
             }
             drop(answer);
-            waker.wake();
+            wake();
             continue;
         }
         // A Core of before the colors refuses a resize that tells them, and
@@ -557,7 +637,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
         match asker {
             Some(Asker::Pane(live)) => {
                 pane::answered(&live, &reply);
-                waker.wake();
+                wake();
             }
             // A Terminal opened to be shown is shown next.
             Some(Asker::Show) => {
@@ -572,8 +652,9 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
             }
             Some(Asker::Found(live, asked)) => {
                 pane::found(&live, asked, &reply);
-                waker.wake();
+                wake();
             }
+            Some(Asker::Input(..)) => unreachable!("sent by the remote writer"),
             Some(Asker::Reply(_)) => unreachable!("answered with its request"),
             Some(Asker::Copied(copied)) => {
                 let text = match Reply::decode(&reply) {
@@ -581,7 +662,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                     _ => None,
                 };
                 *copied.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text);
-                waker.wake();
+                wake();
             }
             Some(Asker::Closing(id, answers)) => {
                 let answer = match Reply::decode(&reply) {
@@ -589,10 +670,44 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                     _ => None,
                 };
                 answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((id, answer));
-                waker.wake();
+                wake();
             }
             None => {}
         }
+    }
+}
+
+#[test]
+fn a_second_cut_during_resize_cannot_silence_the_window_or_repeat_a_command() {
+    use std::net::Shutdown;
+    // One dead socket. Its replacement accepts a frame, then closes
+    // without a reply. Only the third socket can finish an exchange.
+    for resize in [true, false] {
+        let dead = UnixStream::pair().unwrap().0;
+        let (second, mut partial) = UnixStream::pair().unwrap();
+        partial.shutdown(Shutdown::Write).unwrap();
+        let (third, mut live) = UnixStream::pair().unwrap();
+        for _ in 0..2 {
+            wire::send(&mut live, &Reply::Done.encode()).unwrap();
+        }
+        let first = if resize {
+            Request::Resize { id: 1, cols: 80, rows: 24, cell: None, colors: None }
+        } else {
+            Request::Close { id: 1, helpers: false }
+        };
+        let original = first.encode();
+        let (tx, queue) = mpsc::channel();
+        tx.send((first, None)).unwrap();
+        tx.send((Request::Focus { id: 2 }, None)).unwrap();
+        drop(tx);
+        let mut routes = [second, third].into_iter();
+        write(dead, &queue, true, || routes.next(), || {});
+        drop(routes);
+        assert_eq!(wire::receive(&mut partial, 1024).unwrap(), original[4..]);
+        if resize {
+            assert_eq!(wire::receive(&mut live, 1024).expect("resize was abandoned"), original[4..]);
+        }
+        assert_eq!(wire::receive(&mut live, 1024).expect("writer terminated"), Request::Focus { id: 2 }.encode()[4..]);
     }
 }
 
@@ -740,7 +855,10 @@ const ENTER: u16 = 0x4c;
 const DELETE: u16 = 0x33;
 
 /// What the Main area says when there is no Terminal.
-const HINT: &str = "⌘T opens a Terminal";
+const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
+    modifiers::COMMAND | modifiers::CONTROL
+} else {modifiers::COMMAND};
+const HINT: &str = if cfg!(target_os = "linux") { "Ctrl+Shift+T opens a Terminal" } else { "⌘T opens a Terminal" };
 
 /// Tab's key, the brackets' and the equals sign's, in their places on a
 /// U.S. keyboard.
@@ -761,7 +879,15 @@ const UP: u16 = 0x7e;
 /// How far the pointer goes, in points, before a press is a drag.
 const DRAG: f64 = 4.0;
 
+struct Delivered {
+    route: Connection,
+    terminal: u32,
+    identifiers: Vec<String>,
+}
+
 struct Viewer {
+    fleet: computers_sidebar::Fleet,
+    connection: Connection,
     /// The Terminals shown, in the order they are drawn.
     panes: Vec<Pane>,
     /// The text of a Terminal selected whole, once the Core tells it.
@@ -807,7 +933,7 @@ struct Viewer {
     /// control mode), only when running inside a real `Moonship.app` bundle.
     notifications: Notifications,
     /// Delivered notification identifiers per Terminal, removed when attended.
-    delivered: HashMap<u32, Vec<String>>,
+    delivered: HashMap<u32, Delivered>,
     next_notification: u64,
     /// Notification clicks received before the first Sidebar arrived.
     pending_clicks: VecDeque<Option<u32>>,
@@ -858,6 +984,7 @@ struct Viewer {
     /// The card that asks, once, whether to add Moonship's hook to Claude
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
+    computers: Option<super::computers::Map>,
     foregrounds: pane::Foregrounds,
     app: App,
     control: bool,
@@ -908,7 +1035,12 @@ impl Handler for Viewer {
         let helper = self.bar.as_ref().and_then(Bar::popup).is_some();
         self.handle(view, event);
         if let Some(bar) = &mut self.bar {
-            let covered = self.screen.is_some() || self.switching.is_some() || self.renaming.is_some() || self.hooking.is_some() || self.closing.is_some();
+            let covered = self.computers.is_some()
+                || self.screen.is_some()
+                || self.switching.is_some()
+                || self.renaming.is_some()
+                || self.hooking.is_some()
+                || self.closing.is_some();
             bar.browsers.sync(view, covered, self.glyphs.scale, bar.dragging());
         }
         if self.bar.as_ref().and_then(Bar::popup).is_some() != helper {
@@ -920,6 +1052,8 @@ impl Handler for Viewer {
         // The find bar is the Pane's keys go to: it closes as they go to
         // another.
         if self.panes.get(self.focused).map(|pane| pane.id) != looked_at {
+            #[cfg(target_os = "linux")]
+            view.cancel_paste();
             self.panes.iter_mut().filter(|pane| Some(pane.id) == looked_at).for_each(|pane| pane.close_finding(view));
         }
         view.take_selection_arrows(self.panes.get(self.focused).is_some_and(Pane::copying));
@@ -930,6 +1064,60 @@ impl Handler for Viewer {
 
 impl Viewer {
     fn handle(&mut self, view: View, event: Event) {
+        #[cfg(target_os = "linux")]
+        if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
+            view.cancel_paste();
+        }
+        if let Some(map) = &mut self.computers {
+            match &event {
+                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::SelectAll)) => {
+                    self.computers = None;
+                    view.request_frame();
+                    if matches!(Command::numbered(*n), Some(Command::Computers | Command::CloseTerminal)) {
+                        return;
+                    }
+                }
+                Event::Mouse(_)
+                | Event::Key(_)
+                | Event::Scroll(_)
+                | Event::Drop { .. }
+                | Event::Paste(_)
+                | Event::Text(_)
+                | Event::Copy
+                | Event::Marked { .. }
+                | Event::Command(_) => {
+                    if !map.input(view, &event, self.size, self.glyphs.scale) {
+                        self.computers = None;
+                        view.request_frame();
+                    }
+                    return;
+                }
+                Event::Wake => map.refresh(view),
+                _ => {}
+            }
+        }
+        if self.connection.disconnected() {
+            if self.bar.as_mut().is_some_and(Bar::cancel_drag) {
+                self.pressed = None;
+                view.request_frame();
+            }
+            if matches!(event, Event::Wake) && !matches!(self.pressed, Some(Pressed::Button(Button::Computers))) {
+                self.pressed = None;
+            }
+        }
+        if self.machine_input(view,&event) { return; }
+        if self.connection.remote() && matches!(event, Event::Browser { .. }) { return; }
+        if self.connection.stale() {
+            match &event {
+                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings)) => return,
+                _ if self.screen.is_some() => {},
+                Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
+                Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
+                Event::Mouse(m) if self.bar.as_ref().and_then(|bar| bar.button_at(m.x, m.y)) != Some(Button::Computers) => return,
+                Event::Wake => view.request_frame(),
+                _ => {}
+            }
+        }
         match event {
             Event::Wake => self.woken(view),
             Event::Browser { id, action: 10 } => {
@@ -1105,6 +1293,9 @@ impl Viewer {
                         }
                         Command::CheckForUpdates => match &self.updater {
                             Some(updater) => updater.check_now(),
+                            #[cfg(target_os = "linux")]
+                            None => eprintln!("moonship: start the installed desktop to check for updates"),
+                            #[cfg(not(target_os = "linux"))]
                             None => eprintln!("moonship: this moonship is not in Moonship.app: it is updated with the app it came in"),
                         },
                         Command::Quit => self.quit(view),
@@ -1119,6 +1310,11 @@ impl Viewer {
                             }
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
+                        Command::Computers => {
+                            self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
+                            self.pressed = None;
+                            view.request_frame();
+                        }
                         Command::Commands => {
                             self.switching = self.bar.as_ref().filter(|_| !palette).map(|_| Switcher::commands());
                             view.request_frame();
@@ -1130,11 +1326,7 @@ impl Viewer {
                             };
                             view.request_frame();
                         }
-                        Command::ShowWaitingAgent => {
-                            if let Some(id) = self.bar.as_ref().and_then(Bar::first_waiting) {
-                                self.look_at(view, id);
-                            }
-                        }
+                        Command::ShowWaitingAgent => self.show_waiting(view),
                         Command::NewPaneRight => self.new_pane(1),
                         Command::NewPaneBelow => self.new_pane(3),
                         Command::NextTerminal => self.step_terminal(view, 1),
@@ -1177,7 +1369,7 @@ impl Viewer {
                         Command::ZoomPane => self.zoom_pane(view),
                         Command::Browser | Command::FocusBrowser | Command::BrowserTab | Command::MarkupBrowser
                         | Command::ReopenBrowser | Command::RestoreBrowser => {
-                            if let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::browser_target), command.browser_action()) {
+                            if !self.connection.remote() && let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::browser_target), command.browser_action()) {
                                 let _ = view.browser(&format!("{action} {id}"));
                             }
                         }
@@ -1367,11 +1559,11 @@ impl Viewer {
                     view.request_frame();
                 }
             }
-            // A right click, or a click with Control, shows a menu where no
+            // A right click, or Control-click on macOS, shows a menu where no
             // program takes the mouse.
             Event::Mouse(mouse)
                 if mouse.kind == MouseKind::Down
-                    && (mouse.button == 1 || mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0)
+                    && (mouse.button == 1 || cfg!(target_os = "macos") && mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0)
                     && let Some(items) = self.context_menu(view, mouse.x, mouse.y, mouse.modifiers) =>
             {
                 match self.control {
@@ -1402,12 +1594,15 @@ impl Viewer {
                 // its release, as nothing was pressed.
                 if mouse.kind == MouseKind::Down
                     && mouse.button == 0
-                    && mouse.modifiers & modifiers::COMMAND != 0
+                    && mouse.modifiers & LINK_MODIFIERS != 0
                     && let Some(Pressed::Pane(i)) = self.target(mouse.x, mouse.y)
                     && let Some((_, uri)) = self.panes.get(i).and_then(|pane| pane.link_at(mouse.x, mouse.y))
                 {
-                    if mouse.modifiers & modifiers::SHIFT == 0 && macos::browser::available()
-                        && uri.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+                    if mouse.modifiers & modifiers::SHIFT == 0
+                        && !self.connection.remote() && desktop::browser::available()
+                        && uri
+                            .split_once(':')
+                            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
                     {
                         // Never send a failed in-app navigation to the
                         // user's personal browser without their request.
@@ -1506,13 +1701,13 @@ impl Viewer {
                     // click uses no card's or row's button: where the
                     // first's was, another Terminal's may be now.
                     Some(Pressed::Button(button)) => {
-                        let again = mouse.clicks > 1 && button != Button::New;
+                        let again = mouse.clicks > 1;
                         if mouse.kind == MouseKind::Up && mouse.button == 0 && !again && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
                             // Until the pointer moves, what slides under it
                             // shows no buttons.
                             self.forget_pointer(view);
                             match button {
-                                Button::New => self.new_terminal(),
+                                Button::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
                                 Button::Commands => self.handle(view, Event::Command(Command::Commands as isize)),
                                 Button::Browser(id) => {
                                     self.look_at(view, id);
@@ -1803,7 +1998,7 @@ impl Viewer {
     /// Shows on the Dock how many Agents wait for the user, after each
     /// event, as it changes; in control mode, only for the control channel.
     fn count_waiting(&mut self) {
-        let count = self.bar.as_ref().map_or(0, Bar::waiting);
+        let count = self.bar.as_ref().map_or(0, Bar::waiting) + self.fleet.waiting();
         if count == self.badge {
             return;
         }
@@ -1811,7 +2006,7 @@ impl Viewer {
         if !self.control
             && let Err(reason) = self.app.set_badge((count > 0).then(|| count.to_string()).as_deref())
         {
-            eprintln!("moonship: cannot show {count} on the Dock: {reason}");
+            eprintln!("moonship: cannot show the badge for {count}: {reason}");
         }
     }
 
@@ -1949,7 +2144,13 @@ impl Viewer {
             if self.control {
                 self.opened = Some(path);
             } else {
-                match std::process::Command::new("/usr/bin/open").arg("-t").arg(&path).spawn() {
+                #[cfg(target_os = "macos")]
+                let mut editor = std::process::Command::new("/usr/bin/open");
+                #[cfg(target_os = "macos")]
+                editor.arg("-t");
+                #[cfg(target_os = "linux")]
+                let mut editor = std::process::Command::new("xdg-open");
+                match editor.arg(&path).spawn() {
                     // Waited for, so that it leaves nothing behind.
                     Ok(mut open) => drop(std::thread::spawn(move || open.wait())),
                     Err(e) => eprintln!("moonship: cannot open {}: {e}", path.display()),
@@ -2004,7 +2205,7 @@ impl Viewer {
     /// and the arrows edit as in the card that names a Terminal; what keys
     /// type goes in the field. With none: escape puts the screen away, and
     /// tab opens the first field, with shift the last.
-    fn settings_key(&mut self, view: View, key: &appkit::Key) {
+    fn settings_key(&mut self, view: View, key: &native::Key) {
         if key.kind != Some(KeyKind::Down) {
             return;
         }
@@ -2124,6 +2325,7 @@ impl Viewer {
     }
 
     fn woken(&mut self, view: View) {
+        self.refresh_machines(view);
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
         }
@@ -2180,13 +2382,15 @@ impl Viewer {
                 if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
                     self.new_terminal();
                 }
-                self.ask_about_hook();
+                if !self.connection.remote() {
+                    self.ask_about_hook();
+                }
             }
             self.show(view);
             self.hear(view);
         }
         if let Some(alert) = self.alerts.due(Instant::now()) {
-            self.deliver_alert(view, alert);
+            self.deliver_alert(view, &self.connection.clone(), alert);
         }
         self.pending_clicks.extend(self.notifications.take_clicks());
         if self.told {
@@ -2226,11 +2430,11 @@ impl Viewer {
     /// a real `Moonship.app` bundle, posts system notifications (asking
     /// authorization on the first one); otherwise, or if authorization is
     /// denied or unanswered, plays the sound itself as before.
-    fn deliver_alert(&mut self, view: View, alert: Alert) {
+    fn deliver_alert(&mut self, view: View, route: &Connection, alert: Alert) {
         if !self.in_front(view) && self.notifications.available() {
             match self.notifications.auth() {
                 Some(Auth::Granted) => {
-                    self.post_notifications(&alert);
+                    self.post_notifications(route, &alert);
                     return;
                 }
                 Some(Auth::NotAsked) => {
@@ -2251,8 +2455,9 @@ impl Viewer {
     /// Posts one notification per waiting Terminal in `alert`, carrying
     /// Moonship's alert sound on the single most urgent Terminal when sounds
     /// are enabled.
-    fn post_notifications(&mut self, alert: &Alert) {
-        let Some(bar) = &self.bar else { return };
+    fn post_notifications(&mut self, route: &Connection, alert: &Alert) {
+        let origin = if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) };
+        let Some(bar) = origin else { return };
         let ids: Vec<u32> = alert.ids.iter().copied().filter(|&id| bar.needs(id)).collect();
         if ids.is_empty() {
             return;
@@ -2271,8 +2476,15 @@ impl Viewer {
             self.next_notification += 1;
             let identifier = format!("moonship-{id}-{}", self.next_notification);
             let sound = if Some(id) == sound_carrier { resolved_sound } else { notify::Sound::None };
-            self.notifications.post(&identifier, id, &title, &body, sound);
-            self.delivered.entry(id).or_default().push(identifier);
+            // Native callbacks only carry a number. Keep the route with
+            // that number so a click cannot jump to the same ID elsewhere.
+            let (token,title) = if route.remote() {
+                let token = self.delivered.iter().find(|(_, d)| d.terminal == id && d.route.same(route))
+                    .map_or(u32::MAX - self.next_notification as u32, |(&key,_)|key);
+                (token,format!("{} · {title}",route.name()))
+            } else { (id,title) };
+            self.notifications.post(&identifier, token, &title, &body, sound);
+            self.delivered.entry(token).or_insert_with(|| Delivered { route: route.clone(), terminal: id, identifiers: Vec::new() }).identifiers.push(identifier);
         }
     }
 
@@ -2285,10 +2497,12 @@ impl Viewer {
         } else {
             view.bring_forward();
         }
-        if let Some(id) = id
-            && self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id))
-        {
-            self.look_at(view, id);
+        if let Some(token) = id {
+            if let Some(entry)=self.delivered.get(&token) {
+                self.visit_notification(view,&entry.route.clone(),entry.terminal);
+            } else if !self.connection.remote() {
+                self.visit_notification(view,&self.connection.clone(), token);
+            }
         }
     }
 
@@ -2299,11 +2513,14 @@ impl Viewer {
         if self.delivered.is_empty() {
             return;
         }
-        let cleared: Vec<u32> = self.delivered.keys().copied().filter(|&id| !bar.needs(id)).collect();
+        let cleared: Vec<u32> = self.delivered.iter().filter_map(|(&token, entry)| {
+            let origin = if self.connection.same(&entry.route) {Some(bar)} else {self.fleet.bar(&entry.route)};
+            (!origin.is_some_and(|b| b.needs(entry.terminal))).then_some(token)
+        }).collect();
         let mut identifiers = Vec::new();
         for id in cleared {
             if let Some(ids) = self.delivered.remove(&id) {
-                identifiers.extend(ids);
+                identifiers.extend(ids.identifiers);
             }
         }
         if !identifiers.is_empty() {
@@ -2416,7 +2633,7 @@ impl Viewer {
 
     fn hover(&mut self, view: View, x: f64, y: f64, held: usize) {
         self.pointed = Some((x, y));
-        let found = match (held & modifiers::COMMAND != 0, self.target(x, y)) {
+        let found = match (held & LINK_MODIFIERS != 0, self.target(x, y)) {
             (true, Some(Pressed::Pane(i))) => self.panes.get(i).and_then(|pane| pane.link_at(x, y)).map(|(link, uri)| (i, link, uri)),
             _ => None,
         };
@@ -2454,7 +2671,7 @@ impl Viewer {
         }
         if self.control {
             self.links_opened.push(uri.to_owned());
-        } else if let Err(reason) = appkit::open_url(uri) {
+        } else if let Err(reason) = native::open_url(uri) {
             eprintln!("moonship: {reason}");
         }
     }
@@ -2464,6 +2681,7 @@ impl Viewer {
     /// program takes the mouse; else an arrow.
     fn point(&mut self, x: f64, y: f64) {
         self.pointer = match self.pressed.or_else(|| self.target(x, y)) {
+            None if self.bar.as_ref().is_some_and(|b| b.machine_at(x, y).is_some()) => Pointer::Link,
             Some(Pressed::Pane(_)) if self.link.is_some() => Pointer::Link,
             Some(Pressed::BrowserDivider(slot)) if slot.across() => Pointer::ResizeAcross,
             Some(Pressed::BrowserDivider(_)) => Pointer::ResizeDown,
@@ -2476,7 +2694,7 @@ impl Viewer {
             _ => Pointer::Arrow,
         };
         // AppKit may show the arrow again behind our back: set it each time.
-        appkit::set_pointer(self.pointer);
+        native::set_pointer(self.pointer);
     }
 
     /// Shows a Terminal's row, its keys going to it; the Core keeps where
@@ -2486,7 +2704,7 @@ impl Viewer {
     /// layout: ⌘1 to ⌘8 show the Sidebar's Terminals by their places, ⌘9
     /// its last; and the keys of the menus' commands, for a layout whose
     /// characters the menus do not know them by. Whether it was such a key.
-    fn shortcut(&mut self, view: View, key: &appkit::Key) -> bool {
+    fn shortcut(&mut self, view: View, key: &native::Key) -> bool {
         use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
         const TERMINALS: [Command; 9] = [
             Command::Terminal1, Command::Terminal2, Command::Terminal3,
@@ -2530,7 +2748,7 @@ impl Viewer {
         let hidden = !bar.hidden();
         bar.hide(hidden);
         if !self.control {
-            appkit::remember(SIDEBAR_HIDDEN, hidden);
+            native::remember(SIDEBAR_HIDDEN, hidden);
         }
         if let Err(reason) = view.retitle(Command::ToggleSidebar as isize, if hidden { SHOW_SIDEBAR } else { HIDE_SIDEBAR }) {
             eprintln!("moonship: {reason}");
@@ -2546,7 +2764,7 @@ impl Viewer {
         if self.control {
             self.told_defaults.push(format!("{SIDEBAR_WIDTH} {}", width.map_or("-".into(), |width| width.to_string())));
         } else {
-            appkit::remember_number(SIDEBAR_WIDTH, width);
+            native::remember_number(SIDEBAR_WIDTH, width);
         }
     }
 
@@ -2555,7 +2773,7 @@ impl Viewer {
     fn toggle_secure_keyboard(&mut self, view: View) {
         self.secure = !self.secure;
         if !self.control {
-            appkit::remember(SECURE_KEYBOARD, self.secure);
+            native::remember(SECURE_KEYBOARD, self.secure);
         }
         if let Err(reason) = view.check(Command::SecureKeyboardEntry as isize, self.secure) {
             eprintln!("moonship: {reason}");
@@ -2573,7 +2791,7 @@ impl Viewer {
             return;
         }
         if !self.control
-            && let Err(reason) = appkit::secure_keyboard(hold)
+            && let Err(reason) = native::secure_keyboard(hold)
         {
             eprintln!("moonship: {reason}");
             return;
@@ -2585,9 +2803,12 @@ impl Viewer {
     /// or in the folder of a file given, and shows it, as Terminal.app and
     /// Ghostty open a window there.
     fn open_folder(&self, path: &str) {
+        if self.connection.remote() {
+            return;
+        }
         let path = Path::new(path);
         let Some(folder) = (if path.is_dir() { Some(path) } else { path.parent().filter(|_| path.exists()) }).filter(|folder| folder.is_dir()) else { return };
-        let (argv, _, env) = cli::new_shell(&self.settings);
+        let (argv, _, env) = self.connection.shell(&self.settings);
         let _ = self.requests.send((Request::Open { argv, cwd: folder.to_string_lossy().into_owned(), env }, Some(Asker::Show)));
     }
 
@@ -2597,15 +2818,21 @@ impl Viewer {
     /// open a tab, or else in the folder the settings give, as Ghostty's
     /// `working-directory` is second to it, also when that folder is gone.
     fn new_terminal(&self) {
-        let (argv, start, env) = cli::new_shell(&self.settings);
+        let (argv, start, env) = self.connection.shell(&self.settings);
         let here = self.panes.get(self.focused).and_then(|pane| self.bar.as_ref()?.works_in(pane.id));
-        let cwd = here.filter(|folder| std::path::Path::new(folder).is_dir()).map_or(start, str::to_owned);
+        let cwd =
+            here.filter(|folder| self.connection.remote() || std::path::Path::new(folder).is_dir()).map_or(start, str::to_owned);
         let _ = self.requests.send((Request::Open { argv, cwd, env }, Some(Asker::Show)));
     }
 
     fn new_helper(&self, parent: u32, agent: Option<agents::Agent>) {
         let settings = agent.map(|agent| Settings { command: agent.name().into(), ..self.settings.clone() });
-        let (argv, cwd, env) = cli::new_shell(settings.as_ref().unwrap_or(&self.settings));
+        let (mut argv, cwd, env) = self.connection.shell(settings.as_ref().unwrap_or(&self.settings));
+        if self.connection.remote()
+            && let Some(agent) = agent
+        {
+            argv.push(agent.name().to_owned());
+        }
         let name = agent.map(|agent| Asker::Name(agent.title()));
         let _ = self.requests.send((Request::Helper { parent, argv, cwd, env, focus: true }, name));
     }
@@ -2633,7 +2860,7 @@ impl Viewer {
     /// Opens a shell, or the command the settings give, beside Terminal
     /// `id`, in its folder, on a side as `Join` numbers them, and shows it.
     fn open_beside(&self, id: u32, side: u32) {
-        let (argv, cwd, env) = cli::new_shell(&self.settings);
+        let (argv, cwd, env) = self.connection.shell(&self.settings);
         let _ = self.requests.send((Request::Beside { id, side, argv, cwd, env }, None));
     }
 
@@ -2744,7 +2971,7 @@ impl Viewer {
             if self.panes.iter().any(|pane| pane.id == id) {
                 continue;
             }
-            match pane::attach(id) {
+            match pane::subscribe(id, &self.connection) {
                 Ok((stream, live)) => {
                     let pane = Pane::new(id, live.clone(), self.requests.clone(), self.glyphs.cell, self.glyphs.scale);
                     let waker = view.waker();
@@ -2828,8 +3055,17 @@ impl Viewer {
     /// Where the App draws each thing, a line each: the Sidebar's rows,
     /// then the Panes, as `pane <id> <x> <y> <width> <height>`, in pixels.
     fn describe(&self) -> String {
-        let rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
-        let panes: String = self.panes.iter().map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)).collect();
+        let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
+        if let Some(host) = self.connection.host() {
+            let state = host.state();
+            let syncing = self.connection.stale() || self.panes.iter().any(|p| lock(&p.live).accepting().is_none());
+            rows.push_str(&format!("bridge {} 0 0 0 0 {}\n", host.name, if syncing && state == "online" { "syncing" } else { state }));
+        }
+        let panes: String = self
+            .panes
+            .iter()
+            .map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1))
+            .collect();
         let now = Instant::now();
         let scrollers: String = self
             .panes
@@ -2858,6 +3094,7 @@ impl Viewer {
             MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
+        if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
         rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
     }
 
@@ -2866,6 +3103,9 @@ impl Viewer {
     fn switcher(&self) -> Option<(Card, Vec<u32>)> {
         let (switcher, bar) = (self.switching.as_ref()?, self.bar.as_ref()?);
         let mut matches = if switcher.commands { super::switcher::matching_actions(&switcher.text) } else { bar.matching(&switcher.text) };
+        if switcher.commands && self.connection.remote() {
+            matches.retain(|&n| Command::numbered(n as isize).is_none_or(|command| command.browser_action().is_none()));
+        }
         if let Some(parent) = switcher.parent {
             matches.retain(|&id| bar.parent(id) == Some(parent));
         }
@@ -2877,7 +3117,7 @@ impl Viewer {
     }
 
     fn provider_items(&mut self, id: u32) -> Vec<MenuItem> {
-        self.provider_choices = crate::directory::Provider::choices();
+        self.provider_choices = crate::directory::Provider::choices(self.connection.programs());
         self.provider_choices.iter().take(65536 - ROW_PROVIDER as usize).enumerate()
             .map(|(i, provider)| MenuItem::Choice(format!("Ask {}…", provider.title()), row_tag(id, ROW_PROVIDER + i as isize)))
             .collect()
@@ -2916,7 +3156,7 @@ impl Viewer {
                     items.push(Separator);
                     items.extend(choices);
                 }
-                let interactive = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| a.program().is_some())
+                let interactive = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| self.connection.available(*a))
                     .map(|(i, agent)| Do(agent.title(), row_tag(id, ROW_AGENT + i as isize), "", 0));
                 let mut interactive = interactive.peekable();
                 if interactive.peek().is_some() {
@@ -2951,7 +3191,7 @@ impl Viewer {
                     Separator,
                     Do("Close Terminal", row_tag(id, ROW_CLOSE), "", 0),
                 ]);
-                if macos::browser::available() {
+                if !self.connection.remote() && desktop::browser::available() {
                     let title = if self.bar.as_ref().is_some_and(|bar| bar.browsers.visible(id)) { "Hide Browser Pane" } else { "Show Browser Pane" };
                     items.insert(items.len() - 4, Do(title, Command::Browser as isize, "", 0));
                 }
@@ -3091,7 +3331,7 @@ impl Viewer {
     /// names it as the field says, unless nothing was changed; escape puts
     /// the card away; delete and the arrows edit as in the find bar; what
     /// keys type goes in the field.
-    fn rename_key(&mut self, view: View, key: &appkit::Key) {
+    fn rename_key(&mut self, view: View, key: &native::Key) {
         const LEFT: u16 = 0x7b;
         const RIGHT: u16 = 0x7c;
         if key.kind != Some(KeyKind::Down) {
@@ -3109,7 +3349,11 @@ impl Viewer {
             ESCAPE => self.renaming = None,
             0x30 if let Some(message) = &mut renaming.message => message.task = !message.task,
             RETURN | ENTER if let Some(message) = &mut renaming.message => {
-                let (_, cwd, env) = cli::new_shell(&self.settings);
+                let (_, mut cwd, env) = self.connection.shell(&self.settings);
+                // The host chooses the actual folder before starting a Helper.
+                if self.connection.remote() {
+                    cwd = "/".into();
+                }
                 let question = crate::consult::Question {
                     parent: renaming.id, agent: message.provider.agent.clone(), model: message.provider.model.clone(), task: message.task, text: renaming.text.trim().into(),
                     cwd, key: crate::consult::receipt().unwrap_or_default()
@@ -3117,7 +3361,10 @@ impl Viewer {
                 if let Err(reason) = question.check() {
                     message.error = reason;
                 } else {
-                    let request = Request::Consult(crate::consult::Call::Start { question, env });
+                    // Opening a card only returns its Terminal number. Keep
+                    // the request understood by 0.2.0 and 0.2.1 hosts.
+                    let call = crate::consult::Call::Start { question, env };
+                    let request = if self.connection.remote() { Request::LegacyConsult(call) } else { Request::Consult(call) };
                     let (send, receive) = mpsc::channel();
                     if self.requests.send((request, Some(Asker::Reply(send)))).is_ok() {
                         message.waiting = Some(receive);
@@ -3155,7 +3402,7 @@ impl Viewer {
     /// A key pressed while the switcher shows: up and down, or ⌃P and ⌃N,
     /// choose; return shows what is chosen; escape puts it away; delete
     /// takes back as in the find bar; what keys type is looked for.
-    fn switch_key(&mut self, view: View, key: &appkit::Key) {
+    fn switch_key(&mut self, view: View, key: &native::Key) {
         const UP: u16 = 0x7e;
         const DOWN: u16 = 0x7d;
         const P: u16 = 0x23;
@@ -3214,7 +3461,7 @@ impl Viewer {
 
     /// The mouse while the switcher shows: over a row, it chooses it; a
     /// click on one shows it; a click off the card puts the card away.
-    fn switch_mouse(&mut self, view: View, mouse: &appkit::Mouse) {
+    fn switch_mouse(&mut self, view: View, mouse: &native::Mouse) {
         let Some((card, matches)) = self.switcher() else { return };
         let row = card.row_at(mouse.x, mouse.y);
         match mouse.kind {
@@ -3245,8 +3492,12 @@ impl Viewer {
         // The window is called after the Terminal with keys, as Terminal.app's,
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
         // and VoiceOver.
-        if let Some(bar) = &self.bar {
-            let title = bar.selection().map_or(Cow::Borrowed("Moonship"), |id| bar.name(id));
+        if self.bar.is_some() || self.connection.remote() {
+            let title = self.bar.as_ref().and_then(|b| b.selection().map(|id| b.name(id))).unwrap_or(Cow::Borrowed("Moonship"));
+            let title = match self.connection.host() {
+                Some(host) => Cow::Owned(format!("{} · {title}", host.name)),
+                None => title,
+            };
             if title != self.titled.as_str() {
                 view.set_window_title(&title);
                 self.titled = title.into_owned();
@@ -3264,7 +3515,10 @@ impl Viewer {
         for (pane, live) in self.panes.iter_mut().zip(&lives) {
             ready &= pane.ready(live, view);
         }
-        if !ready {
+        // Waiting for a new computer must never leave the previous
+        // computer on screen with the new one's hit targets.
+        let waiting = !ready && self.connection.remote() && self.bar.is_some() && lives.iter().any(|live| live.incomplete());
+        if !ready && !waiting {
             return;
         }
         let Some(drawable) = view.next_drawable() else {
@@ -3279,6 +3533,7 @@ impl Viewer {
             .panes
             .iter()
             .zip(&lives)
+            .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| pane.view(live, if i == self.focused { marked } else { ("", 0) }))
             .collect();
@@ -3296,7 +3551,7 @@ impl Viewer {
             bar.measure(&mut self.glyphs);
         }
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
-        let popup = self.bar.as_ref().and_then(|bar| {
+        let popup = self.bar.as_ref().filter(|_| !waiting).and_then(|bar| {
             let pane = self.panes.last()?;
             if pane.id != bar.popup()?.id {
                 return None;
@@ -3310,6 +3565,11 @@ impl Viewer {
             }
         }
         let mut over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
+        if waiting && !self.connection.disconnected() && let Some(bar) = &self.bar {
+            let main = bar.main_area();
+            over.push(Mark::Label { text: Cow::Borrowed("Loading terminal…"), style: Style::Entry, x: main.x,
+                y: main.y + main.height / 2, width: main.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
+        }
         if let Some(hint) = self.hint() {
             let baseline = (14.0 * self.glyphs.scale).round() as i32;
             let text = std::borrow::Cow::Borrowed(HINT);
@@ -3388,6 +3648,29 @@ impl Viewer {
         if let Some(card) = &self.hooking {
             card.marks(&self.theme, &mut over);
         }
+        if self.connection.disconnected()
+            && let Some(host) = self.connection.host()
+        {
+            let scale = self.glyphs.scale;
+            let px = |n: f64| (n * scale).round() as i32;
+            let width = px(386.).min(self.size.0 as i32);
+            let x = (self.size.0 as i32 - width) / 2;
+            let y = px(44.);
+            let text = format!("{}  ·  Disconnected. Open Computers to check the link.", host.name);
+            over.push(super::card::filled(Rect { x, y, width, height: px(31.) }, 9., scale, [107, 43, 27, 254]));
+            over.push(Mark::Label {
+                text: text.into(),
+                style: Style::Note,
+                x: x + px(8.),
+                y: y + px(20.),
+                width: (width - px(16.)).max(0) as u16,
+                color: [255; 3],
+                align: Align::Center,
+            });
+        }
+        if let Some(map) = &self.computers {
+            map.scene(self.size, self.glyphs.scale).marks(map, &self.theme, self.size, &mut over);
+        }
         // With the Sidebar, the window is its color under the cards; alone,
         // a Terminal fills it.
         let clear = if self.bar.is_some() { self.theme.chrome.window } else { self.theme.background };
@@ -3398,6 +3681,7 @@ impl Viewer {
         // the window again, and a frame that could not be drawn is tried
         // again then.
         for (pane, mut live) in self.panes.iter_mut().zip(lives) {
+            if waiting { continue; }
             live.changed = false;
             pane.drawn(&live);
             // What a program shown set the clipboard to.
@@ -3431,7 +3715,7 @@ impl Viewer {
         let captured = match (self.capture.take(), copy) {
             (Some(path), Some(copy)) => {
                 frame.wait();
-                Some(copy.and_then(|(copy, width, height)| macos::png::write(&path, width, height, &copy.read())))
+                Some(copy.and_then(|(copy, width, height)| desktop::png::write(&path, width, height, &copy.read())))
             }
             _ => None,
         };
@@ -3500,7 +3784,7 @@ impl Viewer {
             return;
         }
         use std::os::unix::process::CommandExt;
-        let helper = bundle.join("Contents/MacOS/moonship");
+        let helper = bundle.join(if cfg!(target_os = "linux") { "bin/moonship" } else { "Contents/MacOS/moonship" });
         let pid = std::process::id().to_string();
         let opened = std::process::Command::new(helper)
             .args(["relaunch", &pid])
@@ -3545,7 +3829,7 @@ impl Viewer {
     /// the last character, with ⌥ the last word and what follows it, with
     /// ⌘ all of it, as in any text field, whose caret is at the end; what
     /// keys type is looked for after the rest.
-    fn find_key(&mut self, view: View, key: &appkit::Key) {
+    fn find_key(&mut self, view: View, key: &native::Key) {
         let Some(pane) = self.panes.get_mut(self.focused) else { return };
         let Some(text) = pane.finding().map(|finding| finding.text.clone()) else { return };
         if key.kind != Some(KeyKind::Down) {
@@ -3632,7 +3916,7 @@ impl Viewer {
             ["links"] => reply_text(&self.links_opened.join("\n")),
             ["moves"] => reply_text(&self.moves.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
             ["defaults"] => reply_text(&self.told_defaults.join("\n")),
-            ["bundle"] => reply_text(&appkit::bundle().unwrap_or_default()),
+            ["bundle"] => reply_text(&native::bundle().unwrap_or_default()),
             ["surfaces"] => reply_text(&view.surfaces().to_string()),
             ["restorable"] => reply_text(&view.restorable().to_string()),
             ["tabbing"] => reply_text(&view.tabbing_mode().to_string()),
@@ -3714,6 +3998,10 @@ impl Viewer {
                 view.pretend_layout(layout);
                 reply(Ok(()));
             }
+            ["computers"] => {
+                self.handle(view, Event::Command(Command::Computers as isize));
+                reply(Ok(()));
+            }
             ["describe"] => reply_text(&self.describe()),
             ["menus"] => match view.menus() {
                 Ok(menus) => reply_text(&menus),
@@ -3741,10 +4029,14 @@ impl Viewer {
                 Err(_) => reply(Err(format!("not a command's number: {number}"))),
             },
             // What Finder, the Dock and Finder's service ask of the App.
-            ["open-with", path @ ..] => reply(appkit::open_with_app(&[&path.join(" ")])),
-            ["serve-folder", path @ ..] => reply(appkit::serve_through(&format!("com.bgnresearch.moonship.test.service.{}", std::process::id()), "public.file-url", &format!("file://{}", path.join(" ")))),
-            ["dock-menu"] => reply_text(&appkit::dock_titles().join("\n")),
-            ["dock-choose", title @ ..] => reply(appkit::choose_in_dock(&title.join(" "))),
+            ["open-with", path @ ..] => reply(native::open_with_app(&[&path.join(" ")])),
+            ["serve-folder", path @ ..] => reply(native::serve_through(
+                &format!("com.bgnresearch.moonship.test.service.{}", std::process::id()),
+                "public.file-url",
+                &format!("file://{}", path.join(" ")),
+            )),
+            ["dock-menu"] => reply_text(&native::dock_titles().join("\n")),
+            ["dock-choose", title @ ..] => reply(native::choose_in_dock(&title.join(" "))),
             ["menu-checked", "secure-keyboard-entry"] => reply_text(&view.checked(Command::SecureKeyboardEntry as isize).to_string()),
             ["option-key"] => reply_text(settings::option_name(view.option())),
             ["secure-keyboard"] => reply_text(&format!("asked {} held {}", self.secure, self.secured)),
@@ -3942,7 +4234,7 @@ fn key_control(view: View, kind: &str, code: &str, held: &str, texts: [&str; 3])
 /// A key as the control channel gives it: its kind, its virtual key code
 /// and the modifier flags held, in hexadecimal; what it types with them,
 /// with none and with Shift alone, as UTF-8 in hexadecimal, `-` for none.
-fn parsed_key(kind: &str, code: &str, held: &str, [characters, base, shifted]: [&str; 3]) -> Result<appkit::Key, String> {
+fn parsed_key(kind: &str, code: &str, held: &str, [characters, base, shifted]: [&str; 3]) -> Result<native::Key, String> {
     let (kind, repeat) = match kind {
         "down" => (KeyKind::Down, false),
         "repeat" => (KeyKind::Down, true),
@@ -3960,7 +4252,7 @@ fn parsed_key(kind: &str, code: &str, held: &str, [characters, base, shifted]: [
     };
     let code = u16::try_from(hex(code)?).map_err(|_| format!("not a key code: {code}"))?;
     let (characters, base, shifted) = (text(characters)?, text(base)?, text(shifted)?);
-    Ok(appkit::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..appkit::Key::default() })
+    Ok(native::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..native::Key::default() })
 }
 
 /// The card that tells what setting up the agents did, or with nothing

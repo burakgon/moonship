@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use macos::color::{ColorSpace, to_srgb};
-use macos::plist::{self, Value};
+use desktop::color::{ColorSpace, to_srgb};
+use desktop::plist::{self, Value};
 
 /// An opaque sRGB color: red, green, blue.
 pub type Rgb = [u8; 3];

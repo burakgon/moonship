@@ -19,6 +19,9 @@ pub enum Icon {
     Agent,
     /// Opens a Pane beside another, to its right or below it: a window
     /// divided across or down.
+    Computers,
+    Power,
+    More,
     Search,
     Browser,
     PaneRight,
@@ -114,8 +117,21 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 /// An icon's box, in points.
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
-        Icon::Search | Icon::Browser | Icon::Plus | Icon::Prompt | Icon::Agent | Icon::Spinner(_) | Icon::PaneRight | Icon::PaneBelow | Icon::Close
-        | Icon::NewHelper | Icon::Detach | Icon::Right | Icon::Down => (14.0, 14.0),
+        Icon::Computers
+        | Icon::Power | Icon::More
+        | Icon::Search
+        | Icon::Browser
+        | Icon::Plus
+        | Icon::Prompt
+        | Icon::Agent
+        | Icon::Spinner(_)
+        | Icon::PaneRight
+        | Icon::PaneBelow
+        | Icon::Close
+        | Icon::NewHelper
+        | Icon::Detach
+        | Icon::Right
+        | Icon::Down => (14.0, 14.0),
     }
 }
 
@@ -124,6 +140,20 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
     let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
     let parts = match icon {
         Icon::Plus => vec![line((7.0, 2.2), (7.0, 11.8), 1.6), line((2.2, 7.0), (11.8, 7.0), 1.6)],
+        Icon::Computers => {
+            let mut parts = Vec::new();
+            for (x, y, w, h) in [(1., 1.4, 8.3, 6.3), (5., 6., 8., 6.3)] {
+                for (a, b) in [((x, y), (x + w, y)), ((x, y), (x, y + h)), ((x, y + h), (x + w, y + h)), ((x + w, y + h), (x + w, y))] {
+                    parts.push(line(a, b, 1.25));
+                }
+            }
+            parts
+        }
+        Icon::Power => vec![
+            Part { form: Form::Arc { center: (7., 7.6), radius: 5.2, from: -0.96, to: 4.10, width: 1.45 }, ink: 1.0 },
+            line((7., 1.), (7., 6.8), 1.5),
+        ],
+        Icon::More => [2.3, 7., 11.7].into_iter().map(|x| line((x, 7.), (x+0.05, 7.), 2.4)).collect(),
         Icon::Search => vec![
             Part { form: Form::Arc { center: (5.9, 5.9), radius: 4.55, from: 0.0, to: TAU, width: 1.45 }, ink: 1.0 },
             line((9.3, 9.3), (12.9, 12.9), 1.65),

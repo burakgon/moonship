@@ -347,7 +347,7 @@ pub(crate) fn import_into(themes_dir: &Path, ghostty_dirs: &[PathBuf], source: &
         ));
     }
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let palette = if macos::plist::parse(&bytes).is_ok() {
+    let palette = if desktop::plist::parse(&bytes).is_ok() {
         Palette::from_iterm(&bytes).map_err(|reason| format!("{}: {reason}", path.display()))?
     } else {
         let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not valid UTF-8", path.display()))?;
@@ -441,9 +441,21 @@ fn ghostty_theme_dirs() -> Vec<PathBuf> {
     if let Some(config) = config.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))) {
         dirs.push(config.join("ghostty").join("themes"));
     }
-    dirs.push(PathBuf::from("/Applications/Ghostty.app/Contents/Resources/ghostty/themes"));
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join("Applications/Ghostty.app/Contents/Resources/ghostty/themes"));
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push(PathBuf::from("/Applications/Ghostty.app/Contents/Resources/ghostty/themes"));
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(home).join("Applications/Ghostty.app/Contents/Resources/ghostty/themes"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+        if let Some(data) = data.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))) {
+            dirs.push(data.join("ghostty/themes"));
+        }
+        let roots = std::env::var_os("XDG_DATA_DIRS").filter(|dirs| !dirs.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        dirs.extend(std::env::split_paths(&roots).filter(|p| p.is_absolute()).map(|p| p.join("ghostty/themes")));
     }
     dirs
 }

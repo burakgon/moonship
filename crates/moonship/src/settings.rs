@@ -3,7 +3,7 @@
 //! name, `=` and a value; `#` begins a comment; a later line wins.
 
 use crate::app::updater::Mode;
-use macos::appkit::OptionKey;
+use desktop::window::OptionKey;
 use std::fmt;
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -34,7 +34,10 @@ pub fn option_name(option: OptionKey) -> &'static str {
 }
 
 /// The font by default, which is the system's: macOS keeps it to itself.
+#[cfg(target_os = "macos")]
 pub const SYSTEM_FONT: &str = "SF Mono";
+#[cfg(target_os = "linux")]
+pub const SYSTEM_FONT: &str = "monospace";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -110,13 +113,16 @@ impl Settings {
                 let (light, dark) = value.split_once('/').unwrap_or((value, value));
                 self.theme = Theme::named_in(themes, light.trim()).zip(Theme::named_in(themes, dark.trim())).ok_or_else(|| {
                     let names = theme::available_names_in(themes);
-                    format!("theme is {}, or two as macOS's appearance is light and dark, such as light/oled; not {value:?}", names.join(", "))
+                    format!(
+                        "theme is {}, or two for the system's light and dark appearances, such as light/oled; not {value:?}",
+                        names.join(", ")
+                    )
                 })?;
             }
             "font" => {
                 if !value.eq_ignore_ascii_case(SYSTEM_FONT) {
-                    match macos::font::Font::named(value, crate::app::FONT_SIZE)? {
-                        None => return Err(format!("no font called {value:?} on this Mac")),
+                    match desktop::font::Font::named(value, crate::app::FONT_SIZE)? {
+                        None => return Err(format!("no font called {value:?} on this computer")),
                         Some(font) if !font.is_monospaced() => return Err(format!("{value} is not monospaced: a Terminal's letters must all be as wide")),
                         Some(_) => {}
                     }
@@ -157,7 +163,9 @@ impl Settings {
                     // A program named by its path is one this Mac can run,
                     // as Rex checks; one named alone is looked for as the
                     // Terminal would.
-                    Some(program) if program.contains('/') && !runnable(Path::new(program)) => return Err(format!("{program} is not executable on this Mac")),
+                    Some(program) if program.contains('/') && !runnable(Path::new(program)) => {
+                        return Err(format!("{program} is not executable on this computer"));
+                    }
                     _ => {}
                 }
                 self.command = value.into();
@@ -351,16 +359,16 @@ pub const FONT_SIZES: std::ops::RangeInclusive<f64> = 6.0..=72.0;
 
 impl Settings {
     /// The Terminals' font, as these settings name it.
-    pub fn terminal_font(&self) -> Result<macos::font::Font, String> {
+    pub fn terminal_font(&self) -> Result<desktop::font::Font, String> {
         self.terminal_font_at(self.font_size)
     }
 
     /// The Terminals' font, as these settings name it, at `size` points.
-    pub fn terminal_font_at(&self, size: f64) -> Result<macos::font::Font, String> {
+    pub fn terminal_font_at(&self, size: f64) -> Result<desktop::font::Font, String> {
         if self.font.eq_ignore_ascii_case(SYSTEM_FONT) {
-            return macos::font::Font::monospaced(size);
+            return desktop::font::Font::monospaced(size);
         }
-        macos::font::Font::named(&self.font, size)?.ok_or_else(|| format!("no font called {:?} on this Mac", self.font))
+        desktop::font::Font::named(&self.font, size)?.ok_or_else(|| format!("no font called {:?} on this computer", self.font))
     }
 }
 
@@ -803,7 +811,7 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!(
             problems[0].1,
-            "theme is light, dark, oled, Alpha Light, Zeta, or two as macOS's appearance is light and dark, such as light/oled; not \"Missing\""
+            "theme is light, dark, oled, Alpha Light, Zeta, or two for the system's light and dark appearances, such as light/oled; not \"Missing\""
         );
 
         let (_, problems) = Settings::parse_in("theme = Broken\n", &Settings::default(), Some(&dir));

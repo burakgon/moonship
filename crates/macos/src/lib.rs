@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 //! The parts of macOS that Moonship's App uses, declared by hand: the
 //! Objective-C runtime, Core Foundation, CoreGraphics, CoreText, ImageIO,
 //! Metal and AppKit (ADR-0001). The App's only unsafe code lives here.
