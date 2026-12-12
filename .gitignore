@@ -1,5 +1,7 @@
 /target
 .DS_Store
+# What Python compiles as the tools import one another.
+__pycache__/
 # Local research notes: they include observations of one developer's machine.
 /docs/research/
 # Worktrees of helper agents.
