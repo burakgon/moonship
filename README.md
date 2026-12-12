@@ -27,7 +27,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/numbers-dark.png">
-  <img src="docs/images/numbers-light.png" alt="0 dependencies: not one third-party crate. 1.8 MB: the whole program, linked to the system alone. 0 bytes lost of your programs' output when Moonship updates itself. 0.4 ms from a key to the frame that shows it.">
+  <img src="docs/images/numbers-light.png" alt="0 dependencies: not one third-party crate. 2.0 MB: the whole program, linked to the system alone. 0 bytes lost of your programs' output when Moonship updates itself. 0.4 ms from a key to the frame that shows it.">
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
@@ -38,7 +38,7 @@ Measured against Ghostty and Terminal.app on the same Mac:<sup>[1](#measured)</s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.png">
-  <img src="docs/images/measured-light.png" alt="Output: a 99 MB log in 0.29 s, where Ghostty takes 0.38 and Terminal.app 2.25. Processor for it: 0.42 s, Ghostty 1.10, Terminal.app 2.63. Memory with one terminal: 55 MB, Ghostty 260, Terminal.app 59. With twenty: 57 MB, Ghostty 434, Terminal.app 345. Size: 3.3 MB, Ghostty 67, Terminal.app 7.6. Updates: 21 of 21 programs still running after Moonship's, none after Ghostty's or Terminal.app's.">
+  <img src="docs/images/measured-light.png" alt="Output: a 99 MB log in 0.29 s, where Ghostty takes 0.38 and Terminal.app 2.25. Processor for it: 0.42 s, Ghostty 1.10, Terminal.app 2.63. Memory with one terminal: 55 MB, Ghostty 260, Terminal.app 59. With twenty: 57 MB, Ghostty 434, Terminal.app 345. Size: 3.5 MB, Ghostty 67, Terminal.app 7.6. Updates: 21 of 21 programs still running after Moonship's, none after Ghostty's or Terminal.app's.">
 </picture>
 
 ## Made for agents
@@ -85,12 +85,13 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 
 ## Its own terminal engine
 
-`vt` turns bytes into a screen: some 7,800 lines of Rust, written for Moonship, that forbid `unsafe` code.
+`vt` turns bytes into a screen: some 9,300 lines of Rust, written for Moonship, that forbid `unsafe` code.
 
+- **Fast on what agents print.** A log of color, box drawing, Turkish, CJK and emoji goes through a terminal at 332 MB/s, where plain ASCII goes at 353. While eight terminals print it, a key typed in a ninth echoes within 2.3 ms, 95 times in 100. Measured [through a real pseudo-terminal](docs/benchmarks/pty.md), without the window.
 - **Unicode 18**, its tables generated from Unicode's own data. It passes all 853 of Unicode's grapheme tests, and its widths agree with those Claude Code's Ink and Codex's ratatui measure, so agents' interfaces line up to the cell.
 - **Snapshots exact to the byte.** One taken between any two bytes continues exactly as the original does, proven over millions of random inputs: that is what lets an update hand every screen over without a seam.
 - **History kept as the bytes that draw it.** 10,000 lines in at most 8 MiB: a full history costs 2 MB, where cells would take 40.
-- **Reflow** of the screen and its history when a pane changes width, the cursor keeping its place.
+- **Reflow** of the screen and its history when a pane changes width, the cursor keeping its place. One line wrapped over 48,000 rows goes from 4 columns to 80 and back in 8 ms.
 - **The kitty keyboard protocol**, tested against assertions taken from kitty's and Ghostty's own sources, and **kitty graphics**: images that survive scrolling, reflow, crashes and updates.
 - **What programs ask of a modern terminal**: synchronized output, truecolor, OSC 8 hyperlinks, bracketed paste, focus events and the mouse in every encoding.
 - **Lines that meet.** Box drawing and block elements are drawn by Moonship, not taken from the font, so they join without a gap.

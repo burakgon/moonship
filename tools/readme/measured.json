@@ -96,14 +96,14 @@
   },
   {
    "eyebrow": "Size",
-   "headline": "The whole app in 3.3 MB",
-   "claim": "21× smaller than Ghostty",
+   "headline": "The whole app in 3.5 MB",
+   "claim": "19× smaller than Ghostty",
    "kind": "bars",
    "rows": [
     {
      "name": "Moonship",
-     "value": 3.28,
-     "label": "3.3 MB"
+     "value": 3.53,
+     "label": "3.5 MB"
     },
     {
      "name": "Ghostty",
