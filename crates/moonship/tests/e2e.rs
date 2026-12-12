@@ -2999,6 +2999,7 @@ fn usage(pid: u32) -> (u64, u64) {
 
 /// The memory the surfaces a process draws its windows in take, in
 /// megabytes, as `vmmap` tells it (IOSurface, dirty).
+#[cfg(target_os = "macos")]
 fn surfaces_mb(pid: u32) -> f64 {
     let out = Command::new("vmmap").args(["--summary", &pid.to_string()]).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -3068,8 +3069,19 @@ fn measure_images_filling_a_screen_through_a_resize_and_a_handoff() {
     std::fs::write(&alternate, [&b"\x1b[?1049h"[..], &screenful_of_images(100), b"\x1b[30;1Hdone"].concat()).unwrap();
     // Told its new size, the program puts image 1 on its last row: drawn
     // only once the window has the screen the Core sent anew.
-    let script = r#"trap 'set -- $(stty size); printf "\033[%d;1H\033_Ga=p,i=1,c=4,r=1,C=1,q=2\033\\" "$1"' WINCH; read go; cat "$1" "$2"; while :; do read wait; done"#;
-    let id = ms.open(&["sh", "-c", script, "sh", main.to_str().unwrap(), alternate.to_str().unwrap()]);
+    // Bash can defer a WINCH trap until a blocking read gets a line.
+    // The fixture must respond to resize alone, without another key.
+    let script = r#"
+        $| = 1;
+        $SIG{WINCH} = sub {
+            my ($rows) = split ' ', qx(stty size);
+            printf "\033[%d;1H\033_Ga=p,i=1,c=4,r=1,C=1,q=2\033\\", $rows;
+        };
+        scalar <STDIN>;
+        system("cat", @ARGV) == 0 or die "cat failed";
+        sleep while 1;
+    "#;
+    let id = ms.open(&["perl", "-e", script, main.to_str().unwrap(), alternate.to_str().unwrap()]);
     ms.ok(&["resize", &id, "120", "40"]);
     let core = ms.core_pid();
     let before = footprint_kb(&core);
@@ -3084,6 +3096,7 @@ fn measure_images_filling_a_screen_through_a_resize_and_a_handoff() {
     app.frame_until(&ms, |pixels| pixels[(2 * ch * 120 * cw + 4 * cw) * 4] == 100);
     let app_pid = app.child.id().to_string();
     eprintln!("MEASURE the window shows the images {:?} after it opens; the App {} MB, the Core {} MB", opened.elapsed(), footprint_kb(&app_pid) / 1024, footprint_kb(&core) / 1024);
+    #[cfg(target_os = "macos")]
     if std::env::var_os("MOONSHIP_VMMAP").is_some() {
         let out = Command::new("vmmap").args(["--summary", &app_pid]).output().unwrap();
         eprintln!("{}", String::from_utf8_lossy(&out.stdout));
@@ -3129,25 +3142,44 @@ fn benchmark() {
         format!("median {} {unit}, 99th percentile {} {unit}, worst {} {unit} ({} samples)", at(0.5), at(0.99), at(1.0), values.len())
     }
     let text = |command: &str, args: &[&str]| String::from_utf8(Command::new(command).args(args).output().unwrap().stdout).unwrap().trim().to_owned();
+    #[cfg(target_os = "macos")]
     report("Mac", format!("{}, macOS {}", text("sysctl", &["-n", "machdep.cpu.brand_string"]), text("sw_vers", &["-productVersion"])));
-    report("load average before", text("sysctl", &["-n", "vm.loadavg"]));
+    #[cfg(target_os = "linux")]
+    report("Linux", text("uname", &["-rm"]));
+    #[cfg(target_os = "macos")]
+    let load = || text("sysctl", &["-n", "vm.loadavg"]);
+    #[cfg(target_os = "linux")]
+    let load = || text("cat", &["/proc/loadavg"]);
+    report("load average before", load());
     report("binary", format!("{} bytes", std::fs::metadata(env!("CARGO_BIN_EXE_moonship")).unwrap().len()));
 
     // The App: its launch, its frames, and a key's echo.
     let ms = Moonship::new();
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bundle.sh");
-    assert!(Command::new(&script).args([env!("CARGO_BIN_EXE_moonship"), ms.dir.to_str().unwrap()]).output().unwrap().status.success());
-    let bundle = ms.dir.join("Moonship.app");
-    let files = |dir: &std::path::Path| -> u64 {
-        fn walk(dir: &std::path::Path) -> u64 {
-            std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).filter(|path| !path.is_symlink()).map(|path| if path.is_dir() { walk(&path) } else { std::fs::metadata(&path).unwrap().len() }).sum()
-        }
-        walk(dir)
+    #[cfg(target_os = "macos")]
+    let launches = {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/bundle.sh");
+        assert!(Command::new(&script).args([env!("CARGO_BIN_EXE_moonship"), ms.dir.to_str().unwrap()]).output().unwrap().status.success());
+        let bundle = ms.dir.join("Moonship.app");
+        let files = |dir: &std::path::Path| -> u64 {
+            fn walk(dir: &std::path::Path) -> u64 {
+                std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).filter(|path| !path.is_symlink()).map(|path| if path.is_dir() { walk(&path) } else { std::fs::metadata(&path).unwrap().len() }).sum()
+            }
+            walk(dir)
+        };
+        report("Moonship.app", format!("{} bytes", files(&bundle)));
+        vec![("launch to first frame", None), ("launch to first frame, from Moonship.app", Some(bundle.join("Contents/MacOS/moonship")))]
     };
-    report("Moonship.app", format!("{} bytes", files(&bundle)));
+    #[cfg(target_os = "linux")]
+    let launches = {
+        let mut launches = vec![("launch to first frame", None)];
+        if let Some(path) = std::env::var_os("MOONSHIP_BENCH_PACKAGE") {
+            launches.push(("launch to first frame, Linux package", Some(PathBuf::from(path).join("bin/moonship"))));
+        }
+        launches
+    };
     let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat"]);
     ms.wait_for_screen(&id, |rows| rows[0] == "ready");
-    for (what, binary) in [("launch to first frame", None), ("launch to first frame, from Moonship.app", Some(bundle.join("Contents/MacOS/moonship")))] {
+    for (what, binary) in launches {
         let mut launches = Vec::new();
         for _ in 0..10 {
             let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -3226,8 +3258,11 @@ fn benchmark() {
         let mb = |bytes: u64| format!("{:.1} MB", bytes as f64 / 1e6);
         // The window's surfaces, as many as frames were drawn at once
         // (two or three), are most of the App's.
-        let surfaces = format!("{:.1} MB", surfaces_mb(pids[0]));
-        report(&format!("memory at rest, {terminals} Terminal{}", if terminals == 1 { "" } else { "s" }), format!("{} (App {}, of it the window's surfaces {surfaces}; Core {}, Keeper {})", mb(own + core + keeper), mb(own), mb(core), mb(keeper)));
+        #[cfg(target_os = "macos")]
+        let surfaces = format!(", of it the window's surfaces {:.1} MB", surfaces_mb(pids[0]));
+        #[cfg(target_os = "linux")]
+        let surfaces = " RSS";
+        report(&format!("memory at rest, {terminals} Terminal{}", if terminals == 1 { "" } else { "s" }), format!("{} (App {}{surfaces}, Core {}, Keeper {})", mb(own + core + keeper), mb(own), mb(core), mb(keeper)));
     };
     at_rest(&mut app, 1);
     let mut ids = vec![first];
@@ -3250,7 +3285,7 @@ fn benchmark() {
     ms.ok(&["handoff"]);
     report("Handoff to a new version, 20 Terminals", format!("{} ms", started.elapsed().as_millis()));
     report("frame pacing", "needs a window on screen: not measured".to_owned());
-    report("load average after", text("sysctl", &["-n", "vm.loadavg"]));
+    report("load average after", load());
 }
 
 #[test]
@@ -15458,8 +15493,19 @@ mod consultations;
 fn usage(pid: u32) -> (u64, u64) {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     let rss: u64 = status.lines().find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next()?.parse().ok()).unwrap();
-    let time: u64 = std::fs::read_to_string(format!("/proc/{pid}/schedstat")).unwrap().split_whitespace().next().unwrap().parse().unwrap();
-    (rss * 1024, time)
+    // /proc/PID/schedstat only includes the main thread. Use the
+    // process CPU clock so the App's readers and renderer count too.
+    unsafe extern "C" {
+        fn clock_getcpuclockid(pid: i32, clock: *mut i32) -> i32;
+        fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
+    }
+    let mut clock = 0;
+    let mut time = [0i64; 2];
+    // SAFETY: pid_t and clockid_t are int. On 64-bit Linux timespec
+    // holds seconds and nanoseconds as two consecutive signed longs.
+    assert_eq!(unsafe { clock_getcpuclockid(pid as i32, &mut clock) }, 0);
+    assert_eq!(unsafe { clock_gettime(clock, &mut time) }, 0);
+    (rss * 1024, (time[0] * 1_000_000_000 + time[1]) as u64)
 }
 
 #[cfg(target_os = "linux")]
