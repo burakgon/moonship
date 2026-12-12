@@ -480,7 +480,8 @@ fn open(
         std::thread::spawn(move || worker.run(&woken));
     }
     let replies = waker.clone();
-    std::thread::spawn(move || write(writer, &queue, &replies));
+    let remote = crate::bridge::selected().is_some();
+    std::thread::spawn(move || write(writer, &queue, remote, cli::reconnect, || replies.wake()));
     if let Some((path, seen)) = watched {
         let saved = waker.clone();
         std::thread::spawn(move || {
@@ -508,11 +509,16 @@ fn fixed(settings: &Settings) -> Option<bool> {
 /// and passes on what the Core answers to the Pane that asked. When the
 /// Core crashes, asks the one the Keeper starts next; but what was typed
 /// and may have reached the Core that crashed is never typed twice.
-fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
+fn write(
+    mut stream: UnixStream,
+    queue: &mpsc::Receiver<Ask>,
+    remote: bool,
+    mut reconnect: impl FnMut() -> Option<UnixStream>,
+    wake: impl Fn(),
+) {
     let mut waiting: VecDeque<Ask> = VecDeque::new();
-    let remote = crate::bridge::selected().is_some();
     let mut outstanding = 0;
-    loop {
+    'requests: loop {
         if waiting.is_empty() {
             match queue.recv() {
                 Ok(ask) => waiting.push_back(ask),
@@ -538,7 +544,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
             let drained = (0..outstanding).all(|_| wire::receive(&mut stream, 4096).is_ok());
             outstanding = 0;
             if !drained {
-                let Some(next) = cli::reconnect() else { return };
+                let Some(next) = reconnect() else { return };
                 stream = next;
             }
         }
@@ -550,7 +556,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 // A failed write_all never sent a complete framed request.
                 // Never resend after a complete write, including on EOF.
                 outstanding = 0;
-                let Some(next) = cli::reconnect() else { return };
+                let Some(next) = reconnect() else { return };
                 stream = next;
                 if !still_current() || wire::send(&mut stream, &frame).is_err() {
                     continue;
@@ -559,40 +565,40 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
             outstanding += 1;
             continue;
         }
-        let reply = match exchange(&mut stream, &frame) {
-            Ok(reply) => reply,
-            Err(sent) => {
-                let Some(next) = cli::reconnect() else { return };
-                stream = next;
-                if sent
-                    && (matches!(request, Request::Write { .. })
-                        || remote
-                            && !matches!(
-                                request,
-                                Request::Resize { .. }
-                                    | Request::Scrollback { .. }
-                                    | Request::Find { .. }
-                                    | Request::CopyMove { .. }
-                                    | Request::CopyFind { .. }
-                                    | Request::CopyText { .. }
-                                    | Request::Text { .. }
-                                    | Request::Foreground { .. }
-                            ))
-                {
-                    continue;
+        // The replacement stream can disappear too, for example while
+        // sending the first resize after a route change. Keep the writer
+        // alive across successive cuts. Once a complete frame was sent
+        // only repeat queries and the idempotent resize.
+        let mut retried = false;
+        let reply = loop {
+            let sent = match exchange(&mut stream, &frame) {
+                Ok(reply) => break reply,
+                Err(sent) => sent,
+            };
+            if retried {
+                if !remote {
+                    return;
                 }
-                match exchange(&mut stream, &frame) {
-                    Ok(reply) => reply,
-                    Err(_) => return,
-                }
+                std::thread::sleep(Duration::from_millis(20));
             }
+            let Some(next) = reconnect() else { return };
+            stream = next;
+            if sent && (matches!(request, Request::Write { .. }) || remote && !matches!(
+                request,
+                Request::Resize { .. } | Request::Scrollback { .. } | Request::Find { .. }
+                    | Request::CopyMove { .. } | Request::CopyFind { .. } | Request::CopyText { .. }
+                    | Request::Text { .. } | Request::Foreground { .. }
+            )) {
+                continue 'requests;
+            }
+            retried = true;
         };
         if let Some(Asker::Reply(answer)) = asker {
             if let Some(reply) = Reply::decode(&reply) {
                 let _ = answer.send((request, reply));
             }
             drop(answer);
-            waker.wake();
+            wake();
             continue;
         }
         // A Core of before the colors refuses a resize that tells them, and
@@ -624,7 +630,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
         match asker {
             Some(Asker::Pane(live)) => {
                 pane::answered(&live, &reply);
-                waker.wake();
+                wake();
             }
             // A Terminal opened to be shown is shown next.
             Some(Asker::Show) => {
@@ -639,7 +645,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
             }
             Some(Asker::Found(live, asked)) => {
                 pane::found(&live, asked, &reply);
-                waker.wake();
+                wake();
             }
             Some(Asker::Input(..)) => unreachable!("sent by the remote writer"),
             Some(Asker::Reply(_)) => unreachable!("answered with its request"),
@@ -649,7 +655,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                     _ => None,
                 };
                 *copied.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text);
-                waker.wake();
+                wake();
             }
             Some(Asker::Closing(id, answers)) => {
                 let answer = match Reply::decode(&reply) {
@@ -657,10 +663,44 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                     _ => None,
                 };
                 answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((id, answer));
-                waker.wake();
+                wake();
             }
             None => {}
         }
+    }
+}
+
+#[test]
+fn a_second_cut_during_resize_cannot_silence_the_window_or_repeat_a_command() {
+    use std::net::Shutdown;
+    // One dead socket. Its replacement accepts a frame, then closes
+    // without a reply. Only the third socket can finish an exchange.
+    for resize in [true, false] {
+        let dead = UnixStream::pair().unwrap().0;
+        let (second, mut partial) = UnixStream::pair().unwrap();
+        partial.shutdown(Shutdown::Write).unwrap();
+        let (third, mut live) = UnixStream::pair().unwrap();
+        for _ in 0..2 {
+            wire::send(&mut live, &Reply::Done.encode()).unwrap();
+        }
+        let first = if resize {
+            Request::Resize { id: 1, cols: 80, rows: 24, cell: None, colors: None }
+        } else {
+            Request::Close { id: 1, helpers: false }
+        };
+        let original = first.encode();
+        let (tx, queue) = mpsc::channel();
+        tx.send((first, None)).unwrap();
+        tx.send((Request::Focus { id: 2 }, None)).unwrap();
+        drop(tx);
+        let mut routes = [second, third].into_iter();
+        write(dead, &queue, true, || routes.next(), || {});
+        drop(routes);
+        assert_eq!(wire::receive(&mut partial, 1024).unwrap(), original[4..]);
+        if resize {
+            assert_eq!(wire::receive(&mut live, 1024).expect("resize was abandoned"), original[4..]);
+        }
+        assert_eq!(wire::receive(&mut live, 1024).expect("writer terminated"), Request::Focus { id: 2 }.encode()[4..]);
     }
 }
 

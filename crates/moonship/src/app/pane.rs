@@ -417,9 +417,19 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                 crate::bridge::screen_ready(false);
                 waker.wake();
                 inbox.clear();
-                let attached = cli::reconnect_while(|| !lock(live).detached)
-                    .inspect(cli::for_output)
-                    .and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
+                // The route can change again between opening the stream
+                // and subscribing. An Attach is safe to repeat.
+                let attached = loop {
+                    let Some(mut next) = cli::reconnect_while(|| !lock(live).detached) else { break None };
+                    cli::for_output(&next);
+                    if wire::send(&mut next, &Request::Attach { id }.encode()).is_ok() {
+                        break Some(next);
+                    }
+                    if crate::bridge::selected().is_none() {
+                        break None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                };
                 match attached {
                     Some(next) => {
                         let mut shared = lock(live);
