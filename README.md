@@ -9,17 +9,19 @@
 
 <p align="center">
   <b>A native home for your coding agents and the terminals they run in.</b><br>
-  A Rust terminal drawn with Metal and a built-in Chromium browser shared with your Moonship agents.
+  A Rust terminal for macOS and Linux with a built-in Chromium browser and live connections between computers.
 </p>
 
 <p align="center">
   <a href="https://github.com/burakgon/moonship/releases/latest/download/Moonship.dmg"><b>Download for macOS</b></a>
   &nbsp;·&nbsp;
-  <a href="#chromium-in-moonship">Browser controls</a>
+  <a href="docs/linux.md"><b>Install on Linux</b></a>
+  &nbsp;·&nbsp;
+  <a href="#connect-computers">Connect computers</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/burakgon/moonship/releases">Releases</a>
   &nbsp;·&nbsp;
-  macOS 26 or later, Apple Silicon
+  macOS 26+ on Apple Silicon · Linux x86-64
 </p>
 
 <picture>
@@ -28,6 +30,26 @@
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
+
+## Connect computers
+
+Open **View → Computers** to see which computers are online, the route to each one and its latest round trip. Open a Bridge to work in the other computer's Sidebar, or use the CLI. When a link breaks, the programs keep running there. Moonship keeps your last screen visible and waits for a fresh one before accepting input.
+
+<p align="center">
+  <img src="docs/images/computers.png" width="850" alt="The Computers map with a connected studio and an offline build host. This illustration uses two isolated local test profiles.">
+</p>
+
+After verifying the host key and setting up SSH key login, try these commands with your own address.
+
+```sh
+moonship bridge add studio dev@studio.example.net
+moonship bridge connect studio
+moonship bridge map
+moonship --on studio layout
+moonship --on studio app
+```
+
+Use your LAN, a VPN or an SSH alias with a jump host. [The Bridge guide](docs/bridges.md) covers setup, the CLI, incoming connections, recovery and performance tests. The picture shows the [local test fixture](crates/moonship/tests/bridges.rs). Its time excludes the network.
 
 ## Terminal benchmarks
 
@@ -89,7 +111,7 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 | You quit the app, or it crashes | Every program keeps running, its screen and history intact |
 | Moonship updates itself | The engine moves to the new version in place: the same processes, not a byte lost or repeated |
 | The engine crashes, even to `kill -9` | It starts again and every screen is rebuilt exactly |
-| The Mac restarts | The layout and folders return, and agents resume their conversations |
+| The computer restarts | The layout and folders return, and agents resume their conversations |
 
 ## Its own terminal engine
 
@@ -112,11 +134,11 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 
 ## What ships in Moonship
 
-**One app.** The terminal uses Rust and macOS without third-party crates. Moonship.app also contains the Chromium Embedded Framework, a native browser adapter and sandboxed browser helpers. The Apple Silicon bundle contains about 334 MiB of files. After copying the app from the disk image, we measured about 300 MiB on APFS with file compression. All bundled Chromium languages are included.
+**One app.** The terminal uses Rust without third-party crates. Metal draws the Mac window. GTK and OpenGL draw the Linux window. The distribution also contains the Chromium Embedded Framework, a native browser adapter and sandboxed browser helpers. The Apple Silicon bundle contains about 334 MiB of files. After copying the app from the disk image, we measured about 300 MiB on APFS with file compression. All bundled Chromium languages are included.
 
 **Smaller updates.** Starting with 0.1.13, Moonship checks whether it can update a copy of your installed app by downloading only the changed blocks. It automatically uses a full archive if needed and verifies the complete app before installing it. Moonship 0.1.12 and earlier use the full ZIP for this upgrade, which can leave the files uncompressed until the next update.
 
-**No Moonship account, telemetry or activation.** Set `updates = off` to turn off the automatic update check to GitHub. An update installs only if BGN Research signed it, and crash reports stay on your Mac. Chromium makes network requests when you browse.
+**No Moonship account, telemetry or activation.** Set `updates = off` to turn off the automatic update check to GitHub. An update installs only if BGN Research signed it, and crash reports stay on your computer. Chromium makes network requests when you browse.
 
 **Yours to set.** Light, dark and true-black OLED themes that follow macOS, or any Ghostty or iTerm2 theme you import, the App tinted to match; your font, sounds, and what a new Terminal runs: one plain text file, applied as you save it.
 
@@ -220,7 +242,9 @@ Chromium starts on the first page. Closing the last page frees its renderer. The
 
 ## Build it yourself
 
-With Rust and Xcode, whose `actool` makes the icon:
+On Linux, see the [package, build and test instructions](docs/linux.md).
+
+On macOS, use Rust and Xcode. Xcode’s `actool` makes the icon.
 
 ```sh
 cargo build --release
