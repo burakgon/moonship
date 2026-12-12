@@ -39,8 +39,14 @@ places it in `~/.local/bin`. Moonship finds both on a standard login.
 For a custom path provide `--bin /opt/moonship/bin/moonship`. Use
 `--port 2222` for a different port or `--host-key-alias studio` to look up
 a verified known-hosts entry for another address. Options are accepted
-in the App's address field too. Keep identity files and jump hosts in
-`~/.ssh/config`.
+in the App's address field too. Use `--identity /home/me/.ssh/studio` to
+select a local key with OpenSSH's `IdentitiesOnly`. The profile holds the
+path. SSH reads the key. For paths with spaces, identity agents, multiple
+keys and jump hosts, use an alias in `~/.ssh/config`.
+
+To control both computers, set up one outgoing Bridge on each. Each
+direction requires its own SSH login and host key verification. Neither
+computer automatically gains access to the other.
 
 ## Use the command line
 

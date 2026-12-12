@@ -32,7 +32,11 @@ It catches a route that now reaches a different installation. It is
 neither secret nor a replacement for checking the SSH host key. The
 host derives the shell and environment locally. Local update, shutdown,
 agent hook and browser control paths cannot target a Bridge. A remote
-program cannot set the local clipboard through terminal output.
+program cannot set the local clipboard through terminal output. Agent
+discovery queries the host's programs. A consultation uses a named
+opener on the host, its folder, a host-generated environment and the
+existing idempotent receipt mechanism. The connection cannot submit a
+Helper's answer or subscribe as if it were that Helper.
 
 ## Hot path and failure behavior
 
@@ -42,8 +46,13 @@ program cannot set the local clipboard through terminal output.
   An existing window can never silently follow a replacement Keeper.
 - Each packet has a one-byte kind and little-endian 32-bit stream number
   and size. Cap payloads at 32 KiB. Use bounded credit per viewer, plus
-  two adaptive batches across all streams. Receipt markers measure
-  transport progress. Per-stream credit advances only on local delivery.
+  one adaptive window across all streams. Receipt markers measure
+  transport progress. Compare their delay with the fastest round trip
+  on this connection, so propagation alone never looks like congestion.
+  Limit bulk traffic to 8 KiB through 1 MiB of outstanding batches,
+  allowing a final partial batch and a separate 16 KiB reserve for
+  interactive traffic. Adjust at most once per round trip. Per-stream
+  credit advances only on local delivery.
   A blocked viewer can exhaust its own credit without blocking keyboard
   input in a different pane. SSH shares a TCP loss-recovery path across
   streams, so a lost packet can still delay all of them.

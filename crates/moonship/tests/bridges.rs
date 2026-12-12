@@ -163,6 +163,8 @@ fn the_target_is_explicit_and_profiles_cannot_add_shell_or_ssh_options() {
         &["pc", "pc\ncommand"],
         &["pc", "host", "--bin", "/tmp/x;exit"],
         &["pc", "host", "--port", "65536"],
+        &["pc", "host", "--identity", "-oProxyCommand"],
+        &["pc", "host", "--identity", "/tmp/a\n-b"],
         &["pc", "host", "--host-key-alias", "a -A"],
     ] {
         let mut args = vec!["bridge", "add"];
@@ -568,4 +570,83 @@ echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
         pair.run(&["--on", "studio", "history", receipt.trim()])
             .contains("over the bridge")
     );
+}
+
+#[test]
+fn a_stalled_watcher_does_not_hold_up_another_terminal_or_lose_bytes() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let pair = Pair::new();
+    let busy = pair.run(&[
+        "--on",
+        "studio",
+        "open",
+        "--",
+        "sh",
+        "-c",
+        "stty raw -echo; echo ready; read go; exec dd if=/dev/zero bs=65536 count=128 2>/dev/null",
+    ]);
+    let other = pair.run(&["--on", "studio", "open", "--", "cat"]);
+    let busy = busy.trim();
+    let other = other.trim();
+    until(|| pair.run(&["--on", "studio", "read", busy]).contains("ready"));
+    let mut watch = pair
+        .here
+        .command(&["--on", "studio", "watch", busy])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(watch.stderr.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.contains("watching"), "{line}");
+    pair.run(&["--on", "studio", "write", busy, "go\n"]);
+    // The unconsumed stdout pipe and the viewer's receive credit both
+    // fill. The same SSH connection must still carry another channel.
+    std::thread::sleep(std::time::Duration::from_millis(180));
+    assert_eq!(watch.try_wait().unwrap(), None);
+    pair.run(&["--on", "studio", "write", other, "still responsive\r"]);
+    until(|| {
+        pair.run(&["--on", "studio", "read", other])
+            .contains("still responsive")
+    });
+    let output = watch.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout.len(), 8 << 20);
+    assert!(output.stdout.iter().all(|&byte| byte == 0));
+    let connections = std::fs::read_to_string(pair.here.0.join("connections")).unwrap();
+    assert_eq!(connections.lines().count(), 1);
+}
+
+#[test]
+fn an_explicit_identity_is_an_ssh_argument_only_and_never_sent_to_the_host() {
+    use std::os::unix::fs::PermissionsExt;
+    let client = Client::new();
+    let identity = client.0.join("studio_key");
+    let ssh = client.0.join("ssh");
+    std::fs::write(&identity, "dummy identity").unwrap();
+    std::fs::write(&ssh, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/args\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let identity = identity.to_str().unwrap();
+    client.ok(&["bridge", "add", "studio", "dev@studio", "--identity", identity]);
+    let dial = || {
+        client
+            .command(&["bridge", "connect", "studio"])
+            .env("PATH", format!("{}:/usr/bin:/bin", client.0.display()))
+            .output()
+            .unwrap()
+    };
+    assert!(!dial().status.success());
+    let args = std::fs::read_to_string(client.0.join("args")).unwrap();
+    assert!(
+        args.contains(&format!("-i\n{identity}\n")) && args.contains("-oIdentitiesOnly=yes\n"),
+        "{args}"
+    );
+    assert!(!args.lines().last().unwrap().contains(identity));
+    assert!(!args.contains("dummy identity"));
+    std::fs::remove_file(identity).unwrap();
+    assert!(!dial().status.success());
+    assert!(client.ok(&["bridge", "status", "studio"]).contains("identity file"));
 }

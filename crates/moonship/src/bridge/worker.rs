@@ -387,6 +387,16 @@ fn ssh(host: &Host) -> io::Result<Child> {
         "-oServerAliveCountMax=2",
         "-oRemoteCommand=none",
     ]);
+    if let Some(identity) = &host.identity {
+        // OpenSSH otherwise warns and tries its defaults if -i is missing.
+        if !Path::new(identity).is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "SSH identity file unavailable",
+            ));
+        }
+        ssh.args(["-oIdentitiesOnly=yes", "-i", identity]);
+    }
     if let Some(port) = host.port {
         ssh.arg("-p").arg(port.to_string());
     }

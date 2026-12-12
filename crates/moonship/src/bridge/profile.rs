@@ -13,6 +13,7 @@ pub struct Host {
     pub port: Option<u16>,
     pub key: Option<String>,
     pub binary: Option<String>,
+    pub identity: Option<String>,
 }
 
 fn valid(label: &str) -> bool {
@@ -45,6 +46,7 @@ impl Host {
             port: None,
             key: None,
             binary: None,
+            identity: None,
         };
         for option in options.chunks(2) {
             match option {
@@ -58,6 +60,16 @@ impl Host {
                 }
                 ["--host-key-alias", value] if result.key.is_none() && valid(value) => {
                     result.key = Some((*value).into())
+                }
+                ["--identity", value]
+                    if result.identity.is_none()
+                        && value.starts_with('/')
+                        && value.len() <= 1024
+                        && !value
+                            .chars()
+                            .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '%' | '$')) =>
+                {
+                    result.identity = Some((*value).into())
                 }
                 ["--bin", value]
                     if result.binary.is_none()
@@ -86,6 +98,9 @@ impl Host {
         }
         if let Some(alias) = &self.key {
             route.push_str(&format!(" --host-key-alias {alias}"));
+        }
+        if let Some(identity) = &self.identity {
+            route.push_str(&format!(" --identity {identity}"));
         }
         if let Some(binary) = &self.binary {
             route.push_str(&format!(" --bin {binary}"));

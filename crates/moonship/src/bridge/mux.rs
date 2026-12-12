@@ -45,15 +45,20 @@ fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid bridge frame")
 }
 
-// Per-viewer credit cannot see bytes already queued inside SSH. Put a
-// marker after each batch and wait for the receiver to parse it. Keep
-// two batches in flight, leaving room for small interactive channels.
-// Grow on fast paths and shorten the queue if acknowledgements slow.
+// The local write queue cannot see bytes already inside SSH. Keep a
+// bounded number of bytes and receipt markers in flight across all
+// channels, with a small reserve for interactive messages. An ACK means
+// the other end parsed the bytes. Per-viewer credit still requires delivery.
 struct Flight {
-    marks: std::collections::VecDeque<(u32, Instant)>,
+    marks: std::collections::VecDeque<(u32, Instant, usize)>,
     serial: u32,
     bytes: usize,
-    batch: usize,
+    outstanding: usize,
+    limit: usize,
+    fastest: Duration,
+    mean: Duration,
+    growing: bool,
+    changed: Instant,
 }
 
 impl Flight {
@@ -62,40 +67,82 @@ impl Flight {
             marks: Default::default(),
             serial: 0,
             bytes: 0,
-            batch: CHUNK,
+            outstanding: 0,
+            limit: 2 * CHUNK,
+            fastest: Duration::MAX,
+            mean: Duration::ZERO,
+            growing: true,
+            changed: Instant::now(),
         }
     }
     fn full(&self) -> bool {
-        self.marks.len() == 2
+        self.outstanding >= self.limit || self.marks.len() >= 32
     }
     fn blocked(&self, bulk: bool) -> bool {
         self.full() && (bulk || self.bytes >= RESERVE)
     }
     fn quantum(&self) -> usize {
-        if self.full() { 1024 } else { CHUNK }
+        if self.full() { 1024 } else { CHUNK.min(self.limit / 8) }
     }
     fn sent(&mut self, n: usize) -> Option<u32> {
         self.bytes += n;
-        if self.bytes < self.batch || self.full() {
+        // Sample the first message even when it's just the greeting.
+        let batch = (self.limit / 32).max(4096);
+        if self.full() || self.serial != 0 && self.bytes < batch {
             return None;
         }
-        self.bytes = 0;
         self.serial = self.serial.wrapping_add(1);
-        self.marks.push_back((self.serial, Instant::now()));
+        self.outstanding += self.bytes;
+        self.marks
+            .push_back((self.serial, Instant::now(), std::mem::take(&mut self.bytes)));
         Some(self.serial)
     }
     fn ack(&mut self, serial: u32) -> io::Result<()> {
-        let (first, sent) = self.marks.pop_front().ok_or_else(invalid)?;
+        let (first, sent, n) = self.marks.pop_front().ok_or_else(invalid)?;
         if first != serial {
             return Err(invalid());
         }
         let delay = sent.elapsed();
-        if delay > Duration::from_millis(45) {
-            self.batch = (self.batch / 2).max(CHUNK);
-        } else if delay < Duration::from_millis(10) {
-            self.batch = (self.batch + CHUNK).min(WINDOW / 2);
+        self.fastest = self.fastest.min(delay);
+        self.mean = if self.mean.is_zero() {
+            delay
+        } else {
+            (self.mean * 3 + delay) / 4
+        };
+        // At most one adjustment per round trip. Sparse typing should
+        // measure the path without increasing the bulk allowance.
+        if sent >= self.changed && self.outstanding >= self.limit * 3 / 4 {
+            // While opening the window, the tail of the previous burst
+            // can report delay even when the first new packet sees an
+            // empty path. Use the mean once we know the link has filled.
+            self.adjust(if self.growing { delay } else { self.mean.max(delay) });
+            self.changed = Instant::now();
         }
+        self.outstanding -= n;
         Ok(())
+    }
+    fn adjust(&mut self, delay: Duration) {
+        self.fastest = self.fastest.min(delay);
+        let queued = delay - self.fastest;
+        // Measure queueing above the path's own transit time. An 80 ms
+        // route with no backlog has as much reason to grow as a LAN.
+        let margin = (self.fastest / 20).clamp(Duration::from_millis(3), Duration::from_millis(6));
+        if queued > 2 * margin {
+            self.growing = false;
+            let ratio = (self.fastest + margin / 2).as_secs_f64() / delay.as_secs_f64();
+            self.limit = ((self.limit as f64 * ratio) as usize).max(self.limit / 2).max(8192);
+        } else if queued < margin {
+            // Bound each increase to three packets. Once the path
+            // fills, smaller steps keep keystrokes ahead of the flood.
+            let growth = if !self.growing {
+                self.limit / 12
+            } else if self.fastest > Duration::from_millis(40) && self.limit < WINDOW / 2 {
+                self.limit * 3 / 4
+            } else {
+                self.limit / 4
+            };
+            self.limit = (self.limit + growth.clamp(4096, 3 * CHUNK)).min(WINDOW);
+        }
     }
 }
 
@@ -337,7 +384,7 @@ impl Link<'_> {
             ACK if bytes.is_empty() => {
                 let blocked = self.flight.full();
                 self.flight.ack(id)?;
-                if blocked {
+                if blocked != self.flight.full() {
                     self.refresh()?;
                 }
             }
@@ -591,7 +638,25 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     #[test]
-    fn a_slow_transport_has_two_bounded_batches_and_a_separate_interactive_reserve() {
+    fn a_long_fast_path_can_fill_its_pipe_without_filling_a_slow_path_with_old_output() {
+        let mut link = Flight::new();
+        let long = Duration::from_millis(80);
+        for _ in 0..20 {
+            link.adjust(long);
+        }
+        assert_eq!(link.limit, WINDOW);
+        for _ in 0..12 {
+            link.adjust(long + Duration::from_millis(80));
+        }
+        assert!(link.limit <= CHUNK);
+        for _ in 0..10 {
+            link.adjust(Duration::from_millis(2));
+        }
+        assert!(link.limit > CHUNK);
+    }
+
+    #[test]
+    fn a_slow_transport_has_bounded_batches_and_a_separate_interactive_reserve() {
         let mut link = Flight::new();
         let first = link.sent(CHUNK).unwrap();
         let second = link.sent(CHUNK).unwrap();

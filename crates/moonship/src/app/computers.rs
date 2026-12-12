@@ -200,7 +200,7 @@ impl Map {
                 field.extend(
                     text.chars()
                         .take_while(|c| !c.is_control())
-                        .take(2048usize.saturating_sub(field.len())),
+                        .take(4096usize.saturating_sub(field.len())),
                 );
             }
             self.problem.clear();

@@ -13,7 +13,7 @@ use std::time::Instant;
 use worker::{Destination, Paths};
 
 const USAGE: &str =
-    "moonship bridge add|set <name> [user@]host [--port N] [--host-key-alias name] [--bin /absolute/path]
+    "moonship bridge add|set <name> [user@]host [--port N] [--host-key-alias name] [--identity /path/to/key] [--bin /absolute/path]
          moonship bridge list | map
          moonship bridge connect | disconnect | reconnect | remove | status <name>
          moonship bridge ping <name> [count]
