@@ -17,7 +17,7 @@ const HELP: &str = r#"Open a web page in Moonship from a Moonship Terminal.
 moonship browser status
 moonship browser open <http(s)://url>     print a new page id
 moonship browser open --background <url>  keep the pane and focus as they are
-moonship browser list                      pages owned by this Terminal
+moonship browser list                      all tabs in every browser pane
 moonship browser show <page>               bring the page back into view
 moonship browser close <page>
 moonship browser navigate <page> <url>
@@ -46,14 +46,16 @@ moonship browser viewport <page> <width> <height>
 moonship browser viewport <page> reset
 moonship browser cdp <page> <method> [params-json]
 moonship browser devtools <page>
-moonship browser release <page>            give control to the user
 
-Use a page id, or current for this Terminal’s selected agent tab. A personal
-tab is never an agent target. The list includes selection and visibility.
-Use a fresh snapshot after navigation and check the outcome of each action.
-Pages open in an isolated Chromium profile for your Terminal. Re-read the
-snapshot after navigation. Stop when the user takes over. Only the user
-can return control. Open Moonship.app before using browser commands."#;
+All Moonship agents can access all tabs, including signed-in pages.
+Each row in list includes the original terminal, selected and visible flags.
+Use the numeric page id for a stable target. The current alias selects this
+Terminal’s selected tab or, if none, the only visible tab. The current flag
+marks that row. The visible fallback is read-only. Use a numeric id to act
+across terminals. Chromium and extension screens are user-managed.
+Opening a page uses the shared Chromium profile.
+Check the live page after navigation or another person's input. Commands
+must run in a Moonship Terminal. Open Moonship.app before using them."#;
 
 const LIMIT: u64 = 256 * 1024;
 const RESPONSE: u64 = 32 * 1024 * 1024;

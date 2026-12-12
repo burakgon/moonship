@@ -27,6 +27,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
 @property(nonatomic, strong) Review *review;
 @property(nonatomic, strong) NSDictionary *feedback;
 @property(nonatomic, strong) NSData *attachment, *agentClip;
+@property(nonatomic) unsigned clipOwner;
 @property(nonatomic, copy) Response waiting;
 @property(nonatomic, copy) NSString *failure, *address;
 @end
@@ -47,6 +48,8 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
 
 - (void)reset:(NSString *)error {
   self.generation++;
+  BOOL reported = _recorder != 0;
+  _recorder = 0;
   self.busy = self.recording = self.stopping = self.byAgent = NO;
   self.ticket = 0;
   self.encoder = nil;
@@ -55,7 +58,10 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   self.waiting = nil;
   if (waiting)
     waiting(nil, error ?: @"Recording canceled");
-  refreshTabs(self.page.anchor);
+  if (reported)
+    updateBrowserActivity(self.page.anchor);
+  else
+    refreshTabs(self.page.anchor);
 }
 - (void)revoke {
   self.feedback = nil;
@@ -63,16 +69,6 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   [self.review hide];
   self.review = nil;
   [self reset:nil];
-}
-- (void)changeControl {
-  // The agent cannot erase a user's local work by yielding control.
-  self.feedback = nil;
-  self.attachment = self.agentClip = nil;
-  if (self.byAgent)
-    [self reset:@"Agent control changed"];
-  else if (self.recording)
-    [self stop];
-  [self.review update];
 }
 - (void)hide {
   [self.review hide];
@@ -85,7 +81,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   if (alert) {
     NSAlert *a = [NSAlert new];
     a.messageText = reason;
-    [a beginSheetModalForWindow:self.page.nativeWindow completionHandler:nil];
+    [a beginSheetModalForWindow:browserSheetParent() completionHandler:nil];
   }
 }
 - (void)present:(NSData *)data {
@@ -116,6 +112,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
                  } else {
                    Response waiting = self.waiting;
                    self.waiting = nil;
+                   self.clipOwner = self.recorder;
                    self.agentClip = movie; // A failed exclusive file create can be retried.
                    [self reset:nil];
                    if (waiting)
@@ -296,7 +293,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   refreshTabs(self.page.anchor);
 }
 - (void)publish:(NSData *)data details:(NSDictionary *)details {
-  if (!self.page.owner || self.page.paused || self.page.forgotten || !self.review || !data.length)
+  if (self.page.forgotten || !self.review || !data.length)
     return;
   NSMutableDictionary *info = [details mutableCopy];
   info[@"id"] = NSUUID.UUID.UUIDString;
@@ -308,7 +305,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   refreshTabs(self.page.anchor);
   [self.review update];
 }
-- (void)agent:(NSArray<NSString *> *)args reply:(Response)reply {
+- (void)agent:(NSArray<NSString *> *)args terminal:(unsigned)caller reply:(Response)reply {
   NSString *op = args.firstObject;
   if (args.count == 2 && [op isEqual:@"feedback"]) {
     reply(jsonData(self.feedback ?: NSNull.null), nil);
@@ -324,11 +321,18 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   if (args.count == 3 && [op isEqual:@"record"]) {
     if ([args[2] isEqual:@"start"]) {
       NSString *error = [self begin:YES agent:YES];
+      if (!error) {
+        _recorder = caller;
+        refreshTabs(self.page.anchor);
+      }
       reply(nil, error);
       return;
     }
     if ([args[2] isEqual:@"stop"]) {
-      if (self.agentClip) {
+      unsigned owner = self.agentClip ? self.clipOwner : self.recorder;
+      if (owner && owner != caller) {
+        reply(nil, @"Only the recording terminal can export this clip");
+      } else if (self.agentClip) {
         reply(self.agentClip, nil);
       } else if (!self.byAgent || self.waiting) {
         reply(nil, self.failure ?: @"No agent recording on this page");

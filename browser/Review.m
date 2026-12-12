@@ -276,7 +276,7 @@
   self.panel.contentMinSize = NSMakeSize(705, 402);
   self.panel.title = video ? @"Review Recording" : @"Mark Up Screenshot";
   NSView *view = self.panel.contentView;
-  CGFloat bottom = capture.page.owner && !capture.page.paused ? 135 : 85;
+  CGFloat bottom = 135;
   NSRect frame = NSMakeRect(0, bottom, 820, (video ? 606 : 559) - bottom);
   NSView *preview;
   if (video) {
@@ -305,7 +305,6 @@
     NSButton *undo = [self button:@"Undo" x:318 y:566 w:70 action:@selector(undoMark:)];
     undo.target = self.canvas;
     undo.enabled = NO;
-    undo.keyEquivalent = @"z";
     undo.autoresizingMask = NSViewMinYMargin;
     self.canvas.undo = undo;
     NSTextField *hint = [NSTextField labelWithString:@"Drag to draw  ·  Click to place a pin"];
@@ -341,7 +340,7 @@
     [self button:@"Copy Image" x:182 y:10 w:110 action:@selector(copyImage:)];
   self.unshare = [self button:@"Revoke" x:426 y:10 w:92 action:@selector(revoke:)];
   self.prompt = [self button:@"Copy Request" x:520 y:10 w:126 action:@selector(copyRequest:)];
-  self.share = [self button:@"Share with Agent" x:648 y:10 w:160 action:@selector(share:)];
+  self.share = [self button:@"Share with Agents" x:648 y:10 w:160 action:@selector(share:)];
   for (NSButton *button in @[ self.share, self.unshare, self.prompt ])
     button.autoresizingMask = NSViewMinXMargin;
   self.share.bezelColor = NSColor.controlAccentColor;
@@ -350,30 +349,14 @@
   return self;
 }
 - (void)update {
-  Page *page = self.capture.page;
   BOOL shared = self.capture.feedback != nil;
-  BOOL available = page.owner && !page.paused;
-  self.share.hidden = !available;
-  self.share.title = shared ? @"Update Share" : @"Share with Agent";
-  self.prompt.hidden = self.unshare.hidden = !shared || !available;
-  self.note.enclosingScrollView.hidden = !available;
-  NSRect frame = self.preview.frame;
-  CGFloat bottom = available ? 135 : 85;
-  frame.size.height = NSMaxY(frame) - bottom;
-  frame.origin.y = bottom;
-  self.preview.frame = frame;
-  self.status.stringValue =
-      available
-          ? [NSString
-                stringWithFormat:
-                    shared
-                        ? @"Shared with Terminal %u  ·  Update to include your latest edits"
-                        : @"Private draft  ·  Share the capture and optional note with Terminal %u",
-                    page.owner]
-          : @"Private capture  ·  Save locally or close this window to keep the draft on this tab";
+  self.share.title = shared ? @"Update Share" : @"Share with Agents";
+  self.prompt.hidden = self.unshare.hidden = !shared;
+  self.status.stringValue = shared ? @"Shared with all Moonship agents  ·  Update to include edits"
+                                   : @"Draft  ·  Share the capture and note with all Moonship agents";
   self.status.textColor = shared ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
   self.status.frame =
-      NSMakeRect(18, available ? 104 : 63, NSWidth(self.panel.contentView.bounds) - 36, 19);
+      NSMakeRect(18, 104, NSWidth(self.panel.contentView.bounds) - 36, 19);
   self.discard.title = shared ? @"Done" : @"Discard";
   self.discard.toolTip =
       shared ? @"Keep the shared version and close the editor. Revoke removes agent access."

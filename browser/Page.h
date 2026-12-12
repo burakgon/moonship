@@ -30,9 +30,15 @@ typedef NS_ENUM(unsigned, PaneAction) {
   FocusLeft,
   FocusRight,
   FocusAbove,
-  FocusBelow
+  FocusBelow,
+  PaneReveal,
+  PaneAgent,
+  PaneActivity,
+  PaneReconcile
 };
+@class Page;
 @interface TabStrip : NSView
+@property(nonatomic, weak) Page *page;
 @end
 
 @class Capture;
@@ -45,18 +51,17 @@ typedef NS_ENUM(unsigned, PaneAction) {
   cef_rect_t toolbar;
   cef_rect_t content;
 }
-@property(nonatomic) unsigned owner; // zero for a page opened by the user
 @property(nonatomic) int number;
 @property(nonatomic, copy) NSString *title, *address;
 @property(nonatomic, weak) NSWindow *nativeWindow;
-@property(nonatomic) unsigned anchor;
-@property(nonatomic) BOOL focusWhenShown, zoomed, forgotten, markWhenShown;
+@property(nonatomic) unsigned anchor, operatorID, lastAgent;
+@property(nonatomic) BOOL focusWhenShown, zoomed, forgotten, markWhenShown, standalone;
+@property(nonatomic) CGFloat stripHeight;
 @property(nonatomic) unsigned side;
 @property(nonatomic, strong) NSView *strip;
-@property(nonatomic, copy) NSString *activity, *objectGroup;
+@property(nonatomic, copy) NSString *objectGroup;
 @property(nonatomic, strong) NSNumber *picked;
 @property(nonatomic) BOOL picking;
-@property(nonatomic) BOOL paused;
 @property(nonatomic, strong) NSMutableArray *console, *network;
 @property(nonatomic, copy) Completion pending;
 @property(nonatomic) int serial;
@@ -67,9 +72,11 @@ typedef NS_ENUM(unsigned, PaneAction) {
 - (void)perform:(NSString *)action;
 - (void)newTab:(id)sender;
 - (void)activate:(BOOL)focus;
+- (void)reveal;
+- (void)visitAgent:(unsigned)agent;
 - (void)requestClose;
 - (void)inspect;
-- (void)toggleControl;
+- (BOOL)focusLocation;
 @end
 
 @interface Page (Strip)
@@ -89,10 +96,20 @@ typedef NS_ENUM(unsigned, PaneAction) {
 @end
 
 BOOL webURL(NSString *url);
+BOOL webDocument(NSString *url);
+NSWindow *browserSheetParent(void);
 NSData *jsonData(id value);
-void agentRequest(unsigned owner, NSArray<NSString *> *args, Response reply);
+@interface BrowserActivity : NSObject
+@property(nonatomic) unsigned terminal;
+@property(nonatomic, copy) NSString *name, *detail;
+@end
+NSArray<BrowserActivity *> *agentActivity(unsigned anchor, int page);
+NSString *lastAgent(Page *page);
+BOOL browserFirstMouse(NSTimeInterval timestamp);
+NSColor *browserBackground(void);
 
 void refreshTabs(unsigned anchor);
+void updateBrowserActivity(unsigned anchor);
 void assistCapture(void);
 
 BOOL browserTesting(void);
@@ -102,4 +119,4 @@ void rememberTab(Page *page);
 void forgetTabs(unsigned anchor);
 void browserNotice(Page *page, NSString *message);
 void manageTabs(unsigned anchor, Page *page, NSString *action, NSArray<Page *> *tabs);
-Page *openPersonal(unsigned anchor, NSString *address);
+Page *openTab(unsigned anchor, NSString *address);

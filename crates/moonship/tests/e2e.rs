@@ -10762,8 +10762,9 @@ fn told(id: &str, call: &str) -> String {
          taking focus. Use an interactive agent such as codex or claude with a\n\
          specific prompt. Keep its id for `moonship read` and `moonship write`.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
-         to open Chromium inside Moonship. See `moonship browser help` for how\n\
-         to inspect and control your page.\n\n\
+         to open Chromium inside Moonship. All agents can use all tabs. To work\n\
+         on an existing page, use `moonship browser list` and its numeric page id.\n\
+         See `moonship browser help` for controls.\n\n\
          The moonship skill ({call}) and `moonship skill show` give\n\
          the same guide.\n"
     )
@@ -13818,7 +13819,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v5.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v6.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15137,9 +15138,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v5.md");
+    let latest = include_str!("../skills/moonship-v6.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "5");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "6");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -15161,10 +15162,13 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     std::fs::write(&shared, include_str!("../skills/moonship-v4.md")).unwrap();
     refresh();
     assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
+    std::fs::write(&shared, include_str!("../skills/moonship-v5.md")).unwrap();
+    refresh();
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 5", "version 6"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 6", "version 7"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);

@@ -323,6 +323,7 @@ methods! {
     fn is_kind_of_class(class: Id) -> bool = Instance c"NSObject" c"isKindOfClass:";
     fn attributed_string_text() -> Id = Instance c"NSAttributedString" c"string";
     fn event_type() -> usize = Instance c"NSEvent" c"type";
+    fn event_timestamp() -> f64 = Instance c"NSEvent" c"timestamp";
     fn key_code() -> u16 = Instance c"NSEvent" c"keyCode";
     fn modifier_flags() -> usize = Instance c"NSEvent" c"modifierFlags";
     fn characters() -> Id = Instance c"NSEvent" c"characters";
@@ -721,12 +722,10 @@ impl Window {
                 set_window_delegate(window.id(), view.id());
                 make_first_responder(window.id(), view.id());
                 set_accepts_mouse_moved_events(window.id(), true);
-                // The pointer leaving the view is told whether the window
-                // is key or not: NSTrackingMouseEnteredAndExited,
-                // NSTrackingActiveAlways and NSTrackingInVisibleRect, which
-                // follows the view's size.
+                // Track hover in the active app even while the Chromium child
+                // is key. Enter/exit, movement, active app, visible rect.
                 let tracking = objc::class(c"NSTrackingArea").ok_or("no NSTrackingArea")?;
-                let area = Retained::take(init_tracking_area(cf::alloc(tracking), CGRect::default(), 0x01 | 0x80 | 0x200, view.id(), std::ptr::null_mut())).ok_or("no tracking area")?;
+                let area = Retained::take(init_tracking_area(cf::alloc(tracking), CGRect::default(), 0x01 | 0x02 | 0x40 | 0x200, view.id(), std::ptr::null_mut())).ok_or("no tracking area")?;
                 add_tracking_area(view.id(), area.id());
                 // Files and text may be dropped on it, as on any terminal.
                 let array = objc::class(c"NSArray").ok_or("no NSArray")?;
@@ -2090,6 +2089,7 @@ macro_rules! callbacks {
 
 callbacks! {
     fn accepts_first_responder() -> bool = Instance c"NSResponder" c"acceptsFirstResponder";
+    fn accepts_first_mouse(event: Id) -> bool = Instance c"NSView" c"acceptsFirstMouse:";
     fn is_flipped() -> bool = Instance c"NSView" c"isFlipped";
     fn mouse_down_can_move_window() -> bool = Instance c"NSView" c"mouseDownCanMoveWindow";
     fn key_down(event: Id) = Instance c"NSResponder" c"keyDown:";
@@ -2165,6 +2165,16 @@ fn view_class() -> Result<Id, String> {
 
 extern "C" fn accepts_first_responder(_: Id, _: Sel) -> bool {
     true
+}
+
+// A Chromium pane is a child window. Clicking back into the parent must
+// deliver the very same press to the Terminal, Sidebar or drag handle.
+extern "C" fn accepts_first_mouse(this: Id, _: Sel, event: Id) -> bool {
+    if !crate::browser::available() {
+        return false;
+    }
+    let time = if event.is_null() { 0.0 } else { unsafe { event_timestamp(event) } };
+    View(this).browser(&format!("first-mouse {time}")).is_ok_and(|answer| answer == "yes")
 }
 
 /// Rows count down from the top, as a terminal's do.

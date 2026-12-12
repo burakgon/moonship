@@ -436,6 +436,7 @@ pub struct Bar {
     reveal: Option<u32>,
     /// What the Main area shows, and the dividers between them.
     pub browsers: super::browser_pane::Browsers,
+    browser_agents: String,
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
     /// The Pane zoomed to fill the Main area, and the Split's Terminals when
@@ -501,6 +502,7 @@ impl Bar {
             scroll_max: 0.0,
             reveal: None,
             browsers: Default::default(),
+            browser_agents: String::new(),
             shown: Vec::new(),
             dividers: Vec::new(),
             zoomed: None,
@@ -1206,6 +1208,45 @@ impl Bar {
         self.browsers.register(id, |key| self.sidebar.contains(key));
     }
 
+    // Use reported agent names, never web titles or arbitrary terminal output.
+    // Keep the actual caller's number even when a Helper inherits its agent.
+    fn browser_agents(&self) -> String {
+        use std::fmt::Write;
+        let mut names = String::from("agents");
+        for (&id, facts) in &self.facts {
+            let mut app = facts.app.as_str();
+            let mut at = id;
+            while app.is_empty() && let Some(parent) = self.sidebar.helpers.parent(at) {
+                at = parent;
+                app = self.facts.get(&at).map_or("", |f| f.app.as_str());
+            }
+            if app.is_empty() || app.len() > 32 || !app.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+                continue;
+            }
+            let name = match app {
+                "codex" => "Codex",
+                "claude" => "Claude",
+                "opencode" => "OpenCode",
+                "pi" => "Pi",
+                "antigravity" => "Antigravity",
+                _ => app,
+            };
+            let _ = write!(names, " {id}={name}");
+        }
+        names
+    }
+
+    pub fn sync_browser_agents(&mut self, view: macos::appkit::View) {
+        if self.browsers.is_empty() {
+            self.browser_agents.clear();
+            return;
+        }
+        let names = self.browser_agents();
+        if names != self.browser_agents && view.browser(&names).is_ok() {
+            self.browser_agents = names;
+        }
+    }
+
     /// Browser rows participate in the same grouping, row order, hit tests
     /// and drag previews as Terminals, including pinned splits.
     fn groups(&self) -> Vec<(bool, Vec<u32>)> {
@@ -1730,7 +1771,11 @@ impl Bar {
             }
             None => room,
         };
-        marks.push(Mark::Label { text: self.name(id), style: Style::Title, x: text_x, y: base, width: title_room, align: Align::Start, color: chrome.label });
+        let (text, color) = match self.browsers.activity(id) {
+            Some(who) => (Cow::Owned(format!("{who} · {}", self.name(id))), chrome.status[1]),
+            None => (self.name(id), chrome.label),
+        };
+        marks.push(Mark::Label { text, style: Style::Title, x: text_x, y: base, width: title_room, align: Align::Start, color });
         let message = if told { self.message(id) } else { "" };
         if !message.is_empty() {
             let color = if unseen { chrome.label } else { chrome.secondary };
@@ -2029,6 +2074,9 @@ impl Bar {
         for line in &self.lines {
             if let Some(id) = self.browsers.anchor(line.id) {
                 text += &format!("browser-row {id} {} {}\n", line.rect, self.name(line.id));
+                if let Some(who) = self.browsers.activity(line.id) {
+                    text += &format!("browser-activity {id} {who}\n");
+                }
             } else {
                 text += &format!("row {} {}\n", line.id, line.rect);
             }
@@ -2066,7 +2114,7 @@ impl Bar {
         }
         for slot in &self.browsers.slots {
             text += &format!("browser-pane {} {}\n", slot.id, slot.frame);
-            let header = Rect { height: (36.0 * self.scale).round() as i32, ..slot.frame };
+            let header = slot.header(self.scale);
             text += &format!("browser-header {} {header}\n", slot.id);
             if !slot.zoom {
                 text += &format!("browser-divider {} {}\n", slot.id, slot.divider);

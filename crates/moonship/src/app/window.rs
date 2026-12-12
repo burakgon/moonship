@@ -919,6 +919,9 @@ impl Viewer {
             Event::Browser { id, action: 11 } => {
                 if let Some(bar) = &mut self.bar {
                     bar.register_browser(id);
+                    let [r, g, b] = self.theme.chrome.window;
+                    let _ = view.browser(&format!("color {r} {g} {b}"));
+                    bar.sync_browser_agents(view);
                 }
             }
             Event::Browser { id, action: 12 } => {
@@ -950,6 +953,30 @@ impl Viewer {
                     let side = [Side::Left, Side::Right, Side::Up, Side::Down][(direction - 15) as usize];
                     let next = bar.pane_in(side).unwrap_or_else(|| bar.browsers.host(id));
                     self.look_at(view, next);
+                }
+            }
+            Event::Browser { id, action: 19 } => {
+                if let Some(bar) = &self.bar && let Some(key) = bar.browsers.key(id) {
+                    // Showing a split from an agent must not leave the parent
+                    // window key with no Terminal selected.
+                    let target = if bar.browsers.needs_browser_focus(id) { key } else { bar.browsers.host(id) };
+                    self.look_at(view, target);
+                }
+            }
+            Event::Browser { id, action: 20 } => {
+                if self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id)) {
+                    self.look_at(view, id);
+                }
+            }
+            Event::Browser { id, action: 21 } => {
+                if let Some(bar) = &mut self.bar && let Ok(activity) = view.browser(&format!("activity {id}")) {
+                    bar.browsers.set_activity(id, activity);
+                    view.request_frame();
+                }
+            }
+            Event::Browser { id, action: 22 } => {
+                if self.bar.as_ref().is_some_and(|bar| bar.browsers.active == Some(id)) {
+                    let _ = view.browser(&format!("focus {id}"));
                 }
             }
             Event::Browser { id, action } => {
@@ -1378,6 +1405,16 @@ impl Viewer {
                 if mouse.kind == MouseKind::Up {
                     self.pressed = None;
                 }
+                // A neutral press makes the parent key, but has no pane
+                // action of its own. Give its visible Terminal the keyboard.
+                if mouse.kind == MouseKind::Down
+                    && matches!(target, None | Some(Pressed::BrowserDivider(_) | Pressed::Divider(_) | Pressed::Chrome | Pressed::Edge { .. } | Pressed::Row { id: None, .. }))
+                    && let Some(bar) = &self.bar
+                    && let Some(id) = bar.browsers.active
+                    && !bar.browsers.needs_browser_focus(id)
+                {
+                    self.look_at(view, bar.browsers.host(id));
+                }
                 self.point(mouse.x, mouse.y);
                 match target {
                     // A row is looked at when it is let go of where it was
@@ -1750,11 +1787,13 @@ impl Viewer {
             // Not knowing what runs, the App says so.
             _ => Some("A program".to_owned()),
         };
-        if running.is_none() && helpers.is_empty() {
+        let browser = bar.browsers.key(id).is_some();
+        let helper_browser = helpers.iter().any(|&helper| bar.browsers.key(helper).is_some());
+        if running.is_none() && helpers.is_empty() && !browser {
             let _ = self.requests.send((Request::Close { id, helpers: false }, None));
             return;
         }
-        self.closing = Some(CloseCard::new(id, bar.name(id).into_owned(), running, helpers));
+        self.closing = Some(CloseCard::new(id, bar.name(id).into_owned(), running, helpers, browser, helper_browser));
         self.forget_pointer(view);
         self.place();
         view.request_frame();
@@ -2030,6 +2069,10 @@ impl Viewer {
             view.set_option(settings.option);
         }
         self.settings = settings;
+        if self.theme.chrome.window != theme.chrome.window && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty()) {
+            let [r, g, b] = theme.chrome.window;
+            let _ = view.browser(&format!("color {r} {g} {b}"));
+        }
         self.theme = theme;
         self.place();
         view.request_frame();
@@ -2070,6 +2113,9 @@ impl Viewer {
             self.close_or_ask(view, id, answer);
         }
         if self.bar.as_mut().is_some_and(Bar::take) {
+            if let Some(bar) = &mut self.bar {
+                bar.sync_browser_agents(view);
+            }
             // A Terminal gone while the card asked about it needs no asking.
             if let Some(card) = &self.closing
                 && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&card.id))
@@ -2531,8 +2577,9 @@ impl Viewer {
     /// Opens a shell beside the Terminal keys go to, on a side as `Join`
     /// numbers them; a new Terminal with none.
     fn new_pane(&self, side: u32) {
-        match self.panes.get(self.focused) {
-            Some(pane) => self.open_beside(pane.id, side),
+        let terminal = self.panes.get(self.focused).map(|pane| pane.id).or_else(|| self.bar.as_ref().and_then(Bar::focus));
+        match terminal {
+            Some(id) => self.open_beside(id, side),
             None => self.new_terminal(),
         }
     }
@@ -3427,7 +3474,7 @@ impl Viewer {
                 }
                 _ => reply(Err(format!("not a size: {width} {height}"))),
             },
-            ["browser", action] if matches!(*action, "state" | "take" | "return" | "close" | "toggle" | "next") || action.starts_with("click-") => {
+            ["browser", action] if matches!(*action, "state" | "close" | "toggle" | "next") || action.starts_with("click-") => {
                 let id = self.bar.as_ref().and_then(Bar::browser_target).unwrap_or_default();
                 match view.browser(&format!("{action} {id}")) {
                     Ok(value) => reply_text(&value),

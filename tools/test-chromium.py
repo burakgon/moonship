@@ -58,6 +58,8 @@ class Server(http.server.BaseHTTPRequestHandler):
 
 def client(cli, path, url):
     # Run the real CLI with the Terminal's identity and process ancestry.
+    app = "codex" if os.environ["MOONSHIP_TERMINAL"] == "1" else "claude"
+    print(f"\033]7501;state=working:app={app}\033\\", end="")
     print(url, flush=True)
     with socket.socket(socket.AF_UNIX) as link:
         link.connect(path)
@@ -165,7 +167,7 @@ def exercise(home, cli, httpd, listener):
         ask(f"click {x} {y} 0 command")
         first = state()
         print("Command-click", first)
-        assert first["attached"] and first["chrome"] and first["toolbar"] and first["content"] and not first["owner"]
+        assert first["attached"] and first["chrome"] and first["toolbar"] and first["content"]
         retry(lambda: width() < original)
         retry(lambda: state()["loaded"] and state()["visible"])
         def rect(kind, name=tid):
@@ -174,24 +176,87 @@ def exercise(home, cli, httpd, listener):
             assert row, layout
             return tuple(map(int, row.groups()))
 
+        # Require a native address field in both a split and a new tab.
+        assert state("click-location")["clicked"]
+
+        # On Turkish Q PC, the US equals key produces minus. Page zoom
+        # changes CSS viewport width in the opposite direction.
+        page_id = str(first["page"])
+        def css_width():
+            return run("eval", page_id, "innerWidth")
+
+        baseline = css_width()
+        for key in ("tr-minus", "tr-plus", "tr-equal", "us-equal", "us-minus"):
+            assert state("click-key-" + key)["clicked"]
+            if key.endswith("minus"):
+                retry(lambda: css_width() > baseline)
+            else:
+                retry(lambda: css_width() < baseline)
+            assert state("click-key-reset")["clicked"]
+            retry(lambda: css_width() == baseline)
+        print("Turkish Q PC and US browser zoom shortcuts passed", flush=True)
+
         # Open the real Chrome app menu and press its submenu items. Tests block external DNS,
         # so validate the committed destination and lifecycle, not page text.
-        for command, destination in [
-            ("visit-store", "https://chromewebstore.google.com/"),
-            ("manage-extensions", "chrome://extensions/"),
-        ]:
+        def open_extension_page(command, destination):
             assert state("click-app-menu")["clicked"]
             retry(lambda: state("click-chrome-extensions")["clicked"])
             retry(lambda: state("click-chrome-" + command)["clicked"])
             retry(lambda: state()["pages"] == 2 and state()["address"] == destination)
-            assert state()["attached"] and not state()["owner"] and run("list") == []
+            page = state()
+            assert page["attached"]
+            return page["page"]
+
+        store_url = "https://chromewebstore.google.com/"
+        for command, destination in [
+            ("visit-store", store_url),
+            ("manage-extensions", "chrome://extensions/"),
+        ]:
+            opened = open_extension_page(command, destination)
+            tabs = run("list")
+            here = next(t for t in tabs if t["current"])
+            assert len(tabs) == 2 and here["page"] == opened and here["url"] == destination
+            run("wait", "current")
+            if destination.startswith("chrome://"):
+                run("show", "current")
+                for op, arg in [("eval", "document.readyState"), ("cdp", "Runtime.enable"), ("type", "x")]:
+                    assert "web page" in run(op, "current", arg, deny=True)
+            else:
+                assert run("eval", "current", "document.readyState") == "complete"
             assert url in ms("read", tid) and width() < original
             state("click-close")
             retry(lambda: state()["page"] == first["page"] and state()["pages"] == 1)
 
+        assert state("click-app-menu")["clicked"]
+        retry(lambda: state("click-chrome-new-window")["clicked"])
+        retry(lambda: state()["pages"] == 2 and state()["address"] == "about:blank")
+        assert state()["attached"]
+        state("click-close")
+        retry(lambda: state()["pages"] == 1)
         def center(rect):
             x, y, w, h = rect
             return x + w // 2, y + h // 2
+
+        # Cross both native windows through NSApplication. Calling the Rust
+        # mouse handler directly skips AppKit's first-click routing.
+        def round_trip(tab, count):
+            xy = run("eval", tab, "(()=>{const r=document.querySelector('#name').getBoundingClientRect();"
+                                  "return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)]})()")
+            for i in range(count):
+                assert state(f"click-content-{xy[0]}-{xy[1]}")["clicked"]
+                retry(lambda: f"browser-focus {tid}" in ask("describe"))
+                retry(lambda: run("eval", tab, "document.activeElement.id") == "name")
+                x, y = center(rect(("pane", "row", "header", "browser-divider")[i % 4]))
+                result = state(f"click-main-{x}-{y}")
+                assert result["clicked"] and result["firstMouse"] and result["terminalResponder"]
+                retry(lambda: "browser-focus " not in ask("describe"))
+                marker = f"Tap{tab}-{i}."
+                ask("commit " + marker)
+                retry(lambda: marker in ms("read", tid).replace("\n", ""))
+                assert marker not in run("eval", tab, "document.querySelector('#name').value")
+            print("First-click focus and terminal input passed", count, flush=True)
+
+        round_trip(str(first["page"]), 8)
 
         def drag(source, dest, cancel=False):
             x, y = center(source)
@@ -208,6 +273,8 @@ def exercise(home, cli, httpd, listener):
 
         retry(lambda: "Moonship Chromium Test" in ask("describe"))
         assert rect("browser-row")[1] > rect("row")[1]
+        scale = rect("browser-header")[3] / first["barHeight"]
+        assert scale in (1, 2)
         px, py, pw, ph = rect("pane")
         # AppKit's title and handle must both drag. The content remains live.
         state(f"click-drag-tab-{px+4}-{py+ph//2}")
@@ -218,6 +285,7 @@ def exercise(home, cli, httpd, listener):
         state(f"click-drag-grip-{x}-{y+220}")
         retry(lambda: width() is None and state()["attached"])
         assert state()["page"] == first["page"] and "browser-divider " not in ask("describe")
+        assert state()["standalone"]
         x, y = center(rect("row"))
         ask(f"click {x} {y} 0")
         retry(lambda: width() == original and not state()["attached"])
@@ -269,6 +337,7 @@ def exercise(home, cli, httpd, listener):
         retry(lambda: state()["pages"] == 2)
         assert state()["page"] != first["page"]
         new_page = state()["page"]
+        assert state("click-location")["clicked"]
         state("click-tab-" + str(first["page"]))
         retry(lambda: state()["page"] == first["page"])
         state("click-tab-" + str(new_page))
@@ -289,8 +358,8 @@ def exercise(home, cli, httpd, listener):
         state("toggle")
         retry(lambda: state()["attached"])
         retry(lambda: state()["visible"])
-        assert run("list") == []
-        run("eval", str(first["page"]), "1", deny=True)
+        assert run("list")[0]["page"] == first["page"]
+        assert run("eval", str(first["page"]), "1") == 1
         x, y = center(rect("browser-row"))
         ask(f"click {x} {y} 1")
         ask("context-choose Close Browser Pane")
@@ -305,10 +374,10 @@ def exercise(home, cli, httpd, listener):
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         ask("describe")
         assert not state()["started"]
-        # Restore on demand after an App restart. Never expose saved tabs to the agent.
+        # Restored tabs use the same shared browser as manually opened tabs.
         palette("restore saved browser")
         retry(lambda: state()["pages"] == 1 and state()["loaded"] and state()["attached"])
-        assert not state()["owner"] and run("list") == []
+        assert run("eval", "current", "location.href") == url
         restored = state()["page"]
         state("click-menu-restore-tabs")
         assert state()["page"] == restored and state()["pages"] == 1
@@ -326,9 +395,10 @@ def exercise(home, cli, httpd, listener):
         run("open", "file:///tmp", deny=True)
         tab = str(run("open", url))
         print("Agent page", state())
-        assert state()["owner"] == int(tid)
+        assert state()["anchor"] == int(tid)
         run("wait", tab, "#name", owner="unset")
         assert run("list")[0]["url"] == url
+        round_trip(tab, 8)
         assert state()["visible"] and state()["attached"]
 
         def viewport():
@@ -521,39 +591,100 @@ def exercise(home, cli, httpd, listener):
         assert run("eval", tab, "location.pathname") == "/next"
         run("reload", tab)
         run("wait", tab, "#send")
-        run("eval", tab, "localStorage.check = 'private'")
+        # A reload can leave the document without window focus. Filling this
+        # tab must also keep a user's foreground Store tab in front.
+        field = "document.querySelector('#name').value"
+        run("fill", tab, "#name", "Yenilendi")
+        assert run("eval", tab, field) == "Yenilendi"
+        store = open_extension_page("visit-store", store_url)
+        tabs = run("list")
+        assert len(tabs) == 2 and not next(t for t in tabs if t["page"] == int(tab))["visible"]
+        assert next(t for t in tabs if t["visible"])["page"] == store
+        run("fill", tab, "#name", "Arka planda 🌙")
+        assert run("eval", tab, field) == "Arka planda 🌙"
+        run("fill", tab, "#name", "")
+        assert run("eval", tab, field) == ""
+        assert state()["page"] == store and state()["attached"]
+        state("click-close")
+        retry(lambda: state()["page"] == int(tab) and state()["pages"] == 1)
+        run("eval", tab, "localStorage.check = 'shared'")
         run("click", tab, "#popup")
         retry(lambda: state()["pages"] == 2)
         popup = str(next(p["page"] for p in run("list") if str(p["page"]) != tab))
         run("wait", popup)
         assert run("eval", popup, "location.pathname") == "/next"
-        assert run("eval", popup, "localStorage.check") == "private"
+        assert run("eval", popup, "localStorage.check") == "shared"
         run("close", popup)
         retry(lambda: state()["pages"] == 1)
         second = str(run("open", url))
         run("wait", second)
-        assert run("eval", second, "localStorage.check") == "private"
+        assert run("eval", second, "localStorage.check") == "shared"
         tid2, other = terminal()
-        ms("focus", tid2)
+        run("show", tab)
+        retry(lambda: state()["page"] == int(tab))
+        assert other("text", "current")
+        assert "numeric page id" in other("eval", "current", "1", deny=True)
+        # A long command in one terminal must neither swallow a second
+        # command nor misattribute its caller.
+        run("eval", tab, "setTimeout(()=>document.body.id='ready', 1000)")
+        waited = []
+        waiter = threading.Thread(target=lambda: waited.append(run("wait", tab, "#ready")))
+        waiter.start()
+        retry(lambda: " · wait" in state()["activity"])
+        assert f"Codex #{tid}" in other("eval", tab, "1", deny=True)
+        waiter.join(timeout=6)
+        assert waited and other("eval", tab, "1") == 1
+        run("record", tab, "start")
+        time.sleep(0.35)
+        denied_clip = home / "other-agent.mp4"
+        other("record", tab, "stop", str(denied_clip), deny=True)
+        assert state()["recording"]
+        run("record", tab, "stop", str(home / "own-agent.mp4"))
+        other("record", tab, "stop", str(denied_clip), deny=True)
+        assert not denied_clip.exists()
+        time.sleep(2.15)
+        other("list")
+        assert not state()["activity"]
+        other("eval", tab, "1")
+        assert f"Claude #{tid2}" in state()["activity"]
+        assert state("click-agents")["clicked"]
+        retry(lambda: f"focus {tid2}" in ms("layout"))
         retry(lambda: not state()["attached"])
-        assert other("list") == []
-        other("snapshot", tab, deny=True)
-        other("attachment", tab, feedback["id"], str(home / "other.mp4"), deny=True)
+        assert {p["page"] for p in other("list")} == {int(tab), int(second)}
+        assert "Gönder" in str(other("snapshot", tab))
+        other("attachment", tab, feedback["id"], str(home / "other.mp4"))
+        assert (home / "other.mp4").read_bytes() == (home / "review.mp4").read_bytes()
         assert "requires a process" in other("list", owner=tid, deny=True)
-        isolated = str(other("open", url))
-        other("wait", isolated)
-        assert other("eval", isolated, "localStorage.check") is None
-        assert not any(t["visible"] for t in run("list"))
+        remote = str(other("open", url))
+        other("wait", remote)
+        assert other("eval", remote, "localStorage.check") == "shared"
+        assert [t["page"] for t in run("list") if t["visible"]] == [int(remote)]
+        assert run("eval", remote, "document.title") == "Moonship Chromium Test"
+        other("wait-text", remote, "Gönder")
+        assert f"Codex #{tid}" in state()["activity"] and f"Claude #{tid2} · wait-text" in state()["activity"]
+        retry(lambda: f"browser-activity {tid2}" in ask("describe"))
+        other("show", tab)
+        retry(lambda: state()["page"] == int(tab) and state()["attached"])
+        assert other("eval", tab, "location.pathname") == "/next"
+        assert "browser-focus " not in ask("describe")
+        ask("commit AfterShow")
+        retry(lambda: "AfterShow" in ms("read", tid).replace("\n", ""))
+        run("show", remote)
+        retry(lambda: state()["page"] == int(remote) and state()["attached"])
         ms("join", tid2, tid, "right")
-        retry(lambda: sum(p["visible"] for p in run("list")) == 1)
-        assert sum(p["visible"] for p in other("list")) == 1
+        retry(lambda: sum(p["visible"] for p in run("list")) == 2)
+        assert sum(p["visible"] for p in other("list")) == 2
+        assert next(p for p in run("list") if p["current"])["page"] == int(tab)
+        assert next(p for p in other("list") if p["current"])["page"] == int(remote)
         left, right = rect("browser-pane"), rect("browser-pane", tid2)
         assert left[0]+left[2] <= right[0]
         px, py, pw, ph = rect("pane", tid2)
         drag(rect("browser-row"), (px + 2, py + ph // 2))
         retry(lambda: rect("browser-pane")[0] >= right[0])
-        assert other("list")[0]["page"] == int(isolated)
-        other("snapshot", tab, deny=True)
+        assert next(p for p in other("list") if p["current"])["page"] == int(remote)
+        other("fill", tab, "#name", "Başka terminal")
+        assert run("eval", tab, field) == "Başka terminal"
+        assert "Gönder" in str(other("snapshot", tab))
         assert run("eval",tab,"document.title") == "Moonship Chromium Test"
         ms("close", tid2)
         retry(lambda: state()["pages"] == 2)
@@ -564,22 +695,27 @@ def exercise(home, cli, httpd, listener):
         state("toggle")
         retry(lambda: state()["page"] == int(tab) and state()["attached"])
         assert run("feedback", tab)["id"] == feedback["id"]
-        run("record", tab, "start")
-        run("release", tab)
-        assert not state()["feedback"] and not state()["recording"]
-        assert state()["paused"]
-        run("snapshot", second, deny=True)
-        run("open", url, deny=True)
-        assert all(p["paused"] and not p["url"] and not p["title"] for p in run("list"))
-        assert not state("click-take")["paused"]
+        state("click-menu-unshare")
+        assert not state()["feedback"] and run("feedback", tab) is None
         run("attachment", tab, feedback["id"], str(home / "revoked.mp4"), deny=True)
-        assert state("click-take")["paused"]
-        run("eval", tab, "document.title", deny=True)
-        assert not state("click-take")["paused"]
+        assert "paused" not in run("list")[0]
+        run("release", tab, deny=True)
+        assert run("snapshot", second)
         assert run("eval", tab, "document.title") == "Moonship Chromium Test"
         run("close", second)
         retry(lambda: state()["pages"] == 1)
         assert url in ms("read", tid)
+        x, y = center(rect("pane"))
+        state(f"click-main-{x}-{y}")
+        ask("key down 0d 100000 77 77 77")
+        retry(lambda: "close card" in ask("describe"))
+        ask("key down 35 0 1b 1b 1b")
+        retry(lambda: state()["attached"])
+        # Splitting while the page has focus targets its host Terminal.
+        state(f"click-content-50-30")
+        retry(lambda: f"browser-focus {tid}" in ask("describe"))
+        ask("new-pane-right")
+        retry(lambda: ms("layout").startswith(f"split row({tid}:"))
         proc.stdin.close()
         assert proc.wait(timeout=12) == 0
         print("Chromium integration passed")

@@ -40,11 +40,11 @@ Only the selected tab of each visible pane is attached. Switching rows
 or opening an overlay detaches covered pages. Closing the original
 Terminal retires its tabs, including background pages. Closing a different
 Terminal that hosts a moved pane returns it to the original Terminal.
-Moving a pane never transfers the ability to drive its pages.
+Moving a pane preserves each page ID and Chromium instance.
 
 Some Chrome menu commands create a top-level Chromium window outside
 CEF's popup delegate. The App handles the Web Store and browser utility
-pages as personal tabs after the menu callback returns. This keeps
+pages as managed tabs after the menu callback returns. This keeps
 their windows in the same focus and shutdown lifecycle. The signed
 integration test opens the Chrome menu and selects its Extensions
 submenu through the native accessibility tree.
@@ -57,13 +57,42 @@ readings exclude the Core, Keeper and terminal programs. CEF shuts down once,
 after the last browser and window close at App termination. Browser
 tabs and their state are outside terminal Handoff.
 
+The Metal view accepts the first mouse press when a Chromium child
+is attached and Moonship is active. This delivers the press to a terminal,
+its header or a Sidebar row without requiring a second click. The native
+integration test sends events into both windows through NSApplication
+and verifies input in the real terminal.
+
+The control harness runs without a key window. Also check the normal App
+with an isolated profile and a terminal that reports mouse presses.
+
+1. Focus a web input, click the terminal once and type. Verify the PTY
+   receives the press, release and key. The web input should stay empty.
+2. Focus the web input again, then click another Sidebar row once.
+   Its terminal should be selected immediately.
+3. Activate another application. The first click back should activate
+   Moonship. Only the next click should report a press to the PTY.
+4. Drag the active browser header and cancel with Escape. A key should
+   reach the same web input. Repeat after resizing the Sidebar.
+5. With the web input focused, press ⌘L and type. Check the address
+   replaces its selection and the web field stays unchanged. Repeat
+   with a new tab opened by ⌘T.
+
+CEF exposes the native address field separately from the BrowserView.
+The focus command can succeed while leaving the web field active.
+Moonship asks the toolbar in its own window to focus and select the
+address through AppKit. No other application or web content is queried.
+
 ## Who can drive a page
 
-Pages opened by a person use Moonship's own persistent profile. An
-agent's first page creates a separate in-memory CEF request context.
-Other pages and popups in that terminal share it. Programs within
-a terminal have the same authority. Use a separate terminal for each
-independent agent.
+Since 0.1.11 all Moonship terminals can use every browser tab. A single
+persistent request context covers manually opened tabs, agent commands,
+popups and restored tabs. The user and agents can interact concurrently.
+The anchor still governs placement and lifetime. A numeric page ID is
+stable until closure. The current alias uses the caller's selected page
+or, when absent, the only visible page. Multiple possible targets require
+a page ID. The fallback only supports reads. Use the numeric ID to
+act on another pane, even if it is the only visible one.
 
 The CLI connects to a private Unix socket. The App asks the kernel for
 the peer PID and the Core for its live terminal ancestor. A supplied
@@ -76,21 +105,23 @@ DevTools messages go through the page's CEF host. There is no TCP
 debugging listener. The allowlist in `browser/Control.m` covers inspection,
 input, emulation, script execution and diagnostics. Attachment to arbitrary
 targets, browser administration and host filesystem commands are excluded.
-Keep secrets out of automation pages. JavaScript can act as the page's
-signed-in user. A terminal boundary helps prevent accidental cross-talk
-between agents running as the same macOS user. It cannot sandbox arbitrary
-programs running under that account.
+Chrome settings and extension tabs can be shown, navigated and closed.
+Their privileged documents do not accept agent scripts or input.
+Any program in a Moonship terminal can access open pages, including form
+contents and authenticated sites. Use a separate browser for private work.
+The pane indicator uses the verified terminal number and a display
+name from the Sidebar's agent report. The name is advisory. A Helper can
+inherit its opener's name. Short commands remain visible for two seconds.
+The indicator groups concurrent callers and covers background tabs in
+the same pane. Its click target is the agent's actual Terminal. The
+Sidebar shows who is using a pane, even on another row. Tab tooltips
+retain the last caller until the tab closes. Listing tab metadata does
+not light up all panes. There is no polling loop when idle.
 
-The user can open an isolated copy of a personal tab’s URL after
-reviewing the address. The copy uses the Terminal's own request context.
-Element selection uses the Chromium inspector overlay on an agent page.
-The CLI returns the backend node number and a small set of identifying
-attributes, with viewport coordinates and computed styles when the selected node resolves. Navigation or taking control clears the selection.
-
-Taking control or running `browser release` stops further requests for
-the entire terminal profile, cancels outstanding replies and clears the
-diagnostic buffers. Only the panel can return control. The page itself
-keeps running, including any scripts or requests already started.
+Element selection uses the Chromium inspector overlay on any page.
+The CLI returns the backend node number and identifying attributes,
+with viewport coordinates and computed styles when available.
+A navigation clears the selection.
 
 ## Capture and restore
 
@@ -103,20 +134,22 @@ encode a silent MP4 on a serial queue. The longest side is capped at
 1920 pixels. The recording stops after 60 seconds or when the tab is
 hidden. The temporary movie lives in a private directory until released.
 The CLI creates owner-only files and refuses to replace existing ones.
+The originating terminal can export an agent recording and retry a
+failed export. A user can cancel it from the strip at any time.
 
 `Review.m` draws marks in source image pixels for both preview and export.
-An explicit share on an agent page publishes one immutable revision of
-the note and PNG or MP4. An attachment request needs both the authorized
-page and the exact current revision ID. Taking control drops access
-across that Terminal, cancels agent recordings and preserves local drafts.
+An explicit share publishes one immutable revision of
+the note and PNG or MP4. An attachment request needs the page ID and exact current revision ID.
+All agents can retrieve that revision until it is revoked or replaced.
+Draft edits remain local.
 The clipboard request is opt-in. It contains no page-supplied text.
 
-`Tabs.m` keeps the ten most recent eligible closed personal addresses
+`Tabs.m` keeps the ten most recent eligible closed addresses
 per Terminal in memory. An explicit save replaces one local snapshot of
 up to 24 HTTP(S) addresses and the active index. The file has mode 0600.
 It can contain URL query strings. Programs under the same macOS account
-can read it. The user decides when to restore it. Neither browser history
-nor agent pages are part of this snapshot. Launch stays independent of CEF.
+can read it. The user decides when to restore it. The snapshot includes eligible URLs from any opener.
+The legacy filename is retained for existing users. Launch stays independent of CEF.
 
 ## Shipping and updating
 

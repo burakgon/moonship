@@ -210,6 +210,10 @@ const MOONSHIP: Menu = Menu {
 const EDIT: Menu = Menu {
     title: "Edit",
     items: &[
+        Action("Undo", c"undo:", "z", COMMAND),
+        Action("Redo", c"redo:", "z", COMMAND | SHIFT),
+        Separator,
+        Action("Cut", c"cut:", "x", COMMAND),
         Action("Copy", c"copy:", "c", COMMAND),
         Action("Paste", c"paste:", "v", COMMAND),
         Do("Select All", Command::SelectAll as isize, "a", COMMAND),

@@ -50,6 +50,8 @@ pub struct CloseCard {
     /// Which Helpers the user saw counted, and whether they close too.
     pub helpers: Vec<u32>,
     pub with_helpers: bool,
+    browser: bool,
+    helper_browser: bool,
     scale: f64,
     card: Rect,
     controls: Vec<(CloseControl, Rect)>,
@@ -58,8 +60,8 @@ pub struct CloseCard {
 impl CloseCard {
     /// Asks about Terminal `id`, called `title`. As decided, its Helpers
     /// close with it unless the user says otherwise.
-    pub fn new(id: u32, title: String, running: Option<String>, helpers: Vec<u32>) -> CloseCard {
-        CloseCard { id, title, running, with_helpers: !helpers.is_empty(), helpers, scale: 1.0, card: Rect::default(), controls: Vec::new() }
+    pub fn new(id: u32, title: String, running: Option<String>, helpers: Vec<u32>, browser: bool, helper_browser: bool) -> CloseCard {
+        CloseCard { id, title, running, browser, helper_browser, with_helpers: !helpers.is_empty(), helpers, scale: 1.0, card: Rect::default(), controls: Vec::new() }
     }
 
     /// Lays the card out in the middle of a window `size` pixels, `scale`
@@ -69,11 +71,12 @@ impl CloseCard {
         self.scale = scale;
         let (width, height) = (size.0 as i32, size.1 as i32);
         let card_width = px(size::WIDTH).min(width - 2 * px(size::PAD)).max(0);
-        let lines = i32::from(self.running.is_some()) + i32::from(!self.helpers.is_empty());
+        let messages = i32::from(self.running.is_some()) + i32::from(self.browser || self.helper_browser);
+        let lines = messages + i32::from(!self.helpers.is_empty());
         let card_height = px(size::TITLE) + px(size::LINE) * lines + px(size::BUTTONS_GAP) + px(size::BUTTON.1) + px(size::PAD);
         self.card = Rect { x: (width - card_width) / 2, y: ((height - card_height) / 2).max(0), width: card_width, height: card_height };
         let left = self.card.x + px(size::PAD);
-        let mut y = self.card.y + px(size::TITLE) + px(size::LINE) * i32::from(self.running.is_some());
+        let mut y = self.card.y + px(size::TITLE) + px(size::LINE) * messages;
         self.controls.clear();
         if !self.helpers.is_empty() {
             self.controls.push((CloseControl::Helpers, Rect { x: left, y, width: card_width - 2 * px(size::PAD), height: px(size::LINE) }));
@@ -125,7 +128,16 @@ impl CloseCard {
         marks.push(label(Cow::Owned(format!("Close “{}”?", self.title)), Style::Heading, left, self.card.y + px(size::TITLE_BASE), width, Align::Start, chrome.label));
         if let Some(program) = &self.running {
             let y = self.card.y + px(size::TITLE) + px(size::LINE_BASE);
-            marks.push(label(Cow::Owned(format!("{program} is still running; closing ends it.")), Style::Entry, left, y, width, Align::Start, chrome.secondary));
+            marks.push(label(Cow::Owned(format!("Closing ends the running {program} process.")), Style::Entry, left, y, width, Align::Start, chrome.secondary));
+        }
+        if self.browser || self.helper_browser {
+            let message = if self.browser {
+                "Its browser tabs will close, even if moved."
+            } else {
+                "Closing Helpers also closes their browser tabs."
+            };
+            let y = self.card.y + px(size::TITLE) + px(size::LINE) * i32::from(self.running.is_some()) + px(size::LINE_BASE);
+            marks.push(label(Cow::Borrowed(message), Style::Entry, left, y, width, Align::Start, chrome.secondary));
         }
         for &(control, place) in &self.controls {
             match control {

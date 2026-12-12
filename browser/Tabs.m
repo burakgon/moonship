@@ -1,4 +1,4 @@
-// Only explicit snapshots of personal web tabs go to disk. Recently
+// Only explicit snapshots of web tabs go to disk. Recently
 // closed URLs live in this App alone and expire with the Terminal.
 #import "Page.h"
 
@@ -8,7 +8,7 @@ BOOL hasClosedTab(unsigned anchor) { return closed[@(anchor)].count != 0; }
 void forgetTabs(unsigned anchor) { [closed removeObjectForKey:@(anchor)]; }
 static BOOL eligible(NSString *address) { return address.length <= 8192 && webURL(address); }
 void rememberTab(Page *page) {
-  if (page.owner || page.forgotten || !eligible(page.address))
+  if (page.forgotten || !eligible(page.address))
     return;
   if (!closed)
     closed = [NSMutableDictionary dictionary];
@@ -29,6 +29,7 @@ static NSString *folder(void) {
                                  @"Library/Application Support/com.bgnresearch.moonship"];
 }
 static NSString *file(void) {
+  // Preserve snapshots saved by previous releases.
   return [folder() stringByAppendingPathComponent:@"PersonalTabs.json"];
 }
 static void save(Page *p, NSDictionary *snapshot) {
@@ -47,18 +48,18 @@ static void save(Page *p, NSDictionary *snapshot) {
                  }] ||
       rename(tmp.fileSystemRepresentation, file().fileSystemRepresentation)) {
     [fm removeItemAtPath:tmp error:nil];
-    browserNotice(p, @"Could not save personal tabs");
+    browserNotice(p, @"Could not save tabs");
   }
 }
 void manageTabs(unsigned anchor, Page *p, NSString *op, NSArray<Page *> *tabs) {
   if ([op isEqual:@"reopen"]) {
     NSMutableArray *stack = closed[@(anchor)];
-    Page *restored = stack.lastObject ? openPersonal(anchor, stack.lastObject) : nil;
+    Page *restored = stack.lastObject ? openTab(anchor, stack.lastObject) : nil;
     if (restored) {
       [stack removeLastObject];
       [restored activate:YES];
     } else
-      browserNotice(p, @"No recently closed personal tabs in this Terminal");
+      browserNotice(p, @"No recently closed tabs in this Terminal");
     return;
   }
   if ([op isEqual:@"forget-tabs"]) {
@@ -70,14 +71,14 @@ void manageTabs(unsigned anchor, Page *p, NSString *op, NSArray<Page *> *tabs) {
     NSMutableArray *addresses = [NSMutableArray array];
     NSUInteger selected = 0;
     for (Page *tab in tabs)
-      if (!tab.owner && eligible(tab.address)) {
+      if (eligible(tab.address)) {
         if (tab == p)
           selected = addresses.count;
         [addresses addObject:tab.address];
       }
     NSDictionary *snapshot = @{@"tabs" : addresses, @"active" : @(selected)};
     if (!addresses.count || addresses.count > 24) {
-      browserNotice(p, @"Open between 1 and 24 personal web tabs to save a group");
+      browserNotice(p, @"Open between 1 and 24 web tabs to save a group");
       return;
     }
     if (browserTesting()) {
@@ -86,13 +87,13 @@ void manageTabs(unsigned anchor, Page *p, NSString *op, NSArray<Page *> *tabs) {
     }
     NSAlert *a = [NSAlert new];
     a.messageText =
-        [NSString stringWithFormat:@"Save personal tabs on this Mac (%lu)?", addresses.count];
+        [NSString stringWithFormat:@"Save tabs on this Mac (%lu)?", addresses.count];
     a.informativeText = @"This replaces the saved group. Full URLs may include private links and "
-                        @"tokens. Agent tabs and addresses with embedded passwords are skipped. "
+                        @"tokens. Addresses with embedded passwords are skipped. "
                         @"Restore from Browser Actions after reopening Moonship.";
     [a addButtonWithTitle:@"Save Tabs"];
     [a addButtonWithTitle:@"Cancel"];
-    [a beginSheetModalForWindow:p.nativeWindow
+    [a beginSheetModalForWindow:browserSheetParent()
               completionHandler:^(NSModalResponse response) {
                 if (response == NSAlertFirstButtonReturn)
                   save(p, snapshot);
@@ -108,7 +109,7 @@ void manageTabs(unsigned anchor, Page *p, NSString *op, NSArray<Page *> *tabs) {
         data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     NSArray *entries = [snapshot isKindOfClass:NSDictionary.class] ? snapshot[@"tabs"] : nil;
     if (![entries isKindOfClass:NSArray.class] || !entries.count || entries.count > 24) {
-      browserNotice(p, @"No saved personal tabs to restore");
+      browserNotice(p, @"No saved tabs to restore");
       return;
     }
     NSUInteger selected = [snapshot[@"active"] isKindOfClass:NSNumber.class]
@@ -122,13 +123,13 @@ void manageTabs(unsigned anchor, Page *p, NSString *op, NSArray<Page *> *tabs) {
         continue;
       Page *existing = nil;
       for (Page *tab in available)
-        if (!tab.owner && [tab.address isEqual:address]) {
+        if ([tab.address isEqual:address]) {
           existing = tab;
           break;
         }
-      Page *opened = existing ?: openPersonal(anchor, address);
+      Page *opened = existing ?: openTab(anchor, address);
       if (!opened) {
-        browserNotice(p, @"Could not restore all personal tabs");
+        browserNotice(p, @"Could not restore all tabs");
         break;
       }
       if (existing)

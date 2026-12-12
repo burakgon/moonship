@@ -1,5 +1,5 @@
-//! Browser panes live only in the App. The anchor owns the CEF tabs and
-//! agent permissions. Dragging changes only where the pane is displayed.
+//! Browser panes live only in the App. The anchor determines their lifetime.
+//! Dragging changes only where the pane is displayed.
 use super::sidebar::Rect;
 use crate::layout::Side;
 use macos::appkit::View;
@@ -17,6 +17,7 @@ struct Pane {
     key: u32,
     dock: Dock,
     title: String,
+    activity: String,
     visible: bool,
     side: Option<Side>,
     share: f64,
@@ -43,10 +44,23 @@ pub struct Slot {
     pub frame: Rect,
     pub divider: Rect,
     pub zoom: bool,
+    standalone: bool,
     parent: Rect,
 }
 
 impl Slot {
+    // One geometry for AppKit, the drag target and the control protocol.
+    fn strip_points(self, scale: f64) -> i32 {
+        let pt = |v: i32| (f64::from(v) / scale).round() as i32;
+        let r = self.frame;
+        if pt(r.x + r.width) - pt(r.x) < 620 && pt(r.y + r.height) - pt(r.y) >= 126 { 66 } else { 36 }
+    }
+
+    pub fn header(self, scale: f64) -> Rect {
+        let height = (f64::from(self.strip_points(scale)) * scale).round() as i32;
+        Rect { height: height.min(self.frame.height), ..self.frame }
+    }
+
     pub fn across(self) -> bool {
         matches!(self.side, Side::Right | Side::Left)
     }
@@ -87,6 +101,7 @@ impl Browsers {
                 key: self.free_key(used),
                 dock: Dock::Beside(id),
                 title: "Browser".into(),
+                activity: String::new(),
                 visible: false,
                 side: None,
                 share: 0.5,
@@ -105,6 +120,17 @@ impl Browsers {
 
     pub fn title(&self, key: u32) -> Option<&str> {
         self.panes.iter().find(|p| p.key == key).map(|p| p.title.as_str())
+    }
+
+    pub fn set_activity(&mut self, id: u32, activity: String) {
+        if let Some(p) = self.panes.iter_mut().find(|p| p.anchor == id) {
+            p.activity = activity;
+        }
+    }
+
+    pub fn activity(&self, key: u32) -> Option<&str> {
+        self.panes.iter().find(|p| (p.key == key || (!p.visible && p.anchor == key)) && !p.activity.is_empty())
+            .map(|p| p.activity.as_str())
     }
 
     pub fn set_title(&mut self, id: u32, title: &str) {
@@ -148,12 +174,16 @@ impl Browsers {
         self.anchor(self.root(id)).is_some()
     }
 
+    pub fn needs_browser_focus(&self, id: u32) -> bool {
+        self.tab(id) || self.panes.iter().any(|p| p.anchor == id && p.zoom)
+    }
+
     pub fn visible(&self, id: u32) -> bool {
         self.panes.iter().any(|p| p.anchor == id && p.visible)
     }
 
     pub fn header_at(&self, x: f64, y: f64, scale: f64) -> Option<u32> {
-        self.slots.iter().rev().find(|s| s.frame.contains(x, y) && y < f64::from(s.frame.y) + 36.0 * scale).and_then(|s| self.key(s.id))
+        self.slots.iter().rev().find(|s| s.header(scale).contains(x, y)).and_then(|s| self.key(s.id))
     }
 
     pub fn in_order(&self, ids: &mut Vec<u32>) {
@@ -350,6 +380,7 @@ impl Browsers {
                 parent: area,
                 divider: Rect::default(),
                 zoom: true,
+                standalone: false,
             });
             return true;
         }
@@ -357,7 +388,7 @@ impl Browsers {
         let Some(id) = self.anchor(root) else { return false };
         let mut frame = area;
         self.split(root, &mut frame, scale, gap);
-        self.slots.push(Slot { id, frame, parent: area, divider: Rect::default(), side: Side::Right, zoom: true });
+        self.slots.push(Slot { id, frame, parent: area, divider: Rect::default(), side: Side::Right, zoom: true, standalone: true });
         true
     }
 
@@ -387,7 +418,7 @@ impl Browsers {
             _ if can_row && (parent.width >= px(760.0) || !can_stack) => Side::Right,
             _ => Side::Down,
         };
-        let mut slot = Slot { id, side, frame: parent, divider: Rect::default(), parent, zoom: !(can_row || can_stack) };
+        let mut slot = Slot { id, side, frame: parent, divider: Rect::default(), parent, zoom: !(can_row || can_stack), standalone: false };
         // On a very small split keep the original Terminal size behind
         // the browser. Hiding or zooming it never makes the PTY 1x1.
         if !slot.zoom {
@@ -435,14 +466,16 @@ impl Browsers {
             let pt = |n| (f64::from(n) / scale).round() as i32;
             let _ = write!(
                 layout,
-                " {},{},{},{},{},{},{}",
+                " {},{},{},{},{},{},{},{},{}",
                 slot.id,
                 pt(x),
                 pt(y),
                 pt(x + width) - pt(x),
                 pt(y + height) - pt(y),
                 slot.side as u32,
-                u8::from(slot.zoom)
+                u8::from(slot.zoom),
+                u8::from(slot.standalone),
+                slot.strip_points(scale)
             );
         }
         if view.browser(&layout).is_ok() {

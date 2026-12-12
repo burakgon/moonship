@@ -152,8 +152,6 @@ static NSString *shortText(NSString *s) {
     [self stopPicking];
     return;
   }
-  if (self.paused || !self.owner)
-    return;
   self.picking = YES;
   self.picked = nil;
   [self inspection:@"DOM.enable" params:@{}];
@@ -180,11 +178,6 @@ static NSString *shortText(NSString *s) {
   self.response = nil;
   self.pending = nil;
   self.generation++;
-  if (self.activity) {
-    self.activity = nil;
-    if (self.strip.superview)
-      refreshTabs(self.anchor);
-  }
   if (done)
     done(data, reason);
 }
@@ -208,8 +201,12 @@ static NSString *shortText(NSString *s) {
   [self send:@"Network.enable" params:@{}];
 }
 - (void)call:(NSString *)method params:(NSDictionary *)params done:(Completion)completion {
-  if (!self.response || self.paused || !host)
+  if (!self.response || !host)
     return;
+  if (!webDocument(self.address) && ![method isEqual:@"Page.navigate"]) {
+    [self cancel:@"This command requires a web page"];
+    return;
+  }
   self.pending = completion;
   [self send:method params:params];
 }
@@ -219,7 +216,7 @@ static NSString *shortText(NSString *s) {
   // Leave CEF's observer before sending a follow-up or closing the page.
   NSUInteger generation = self.generation;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.generation != generation || self.paused || !self.response)
+    if (self.generation != generation || !self.response)
       return;
     callback(result, error);
   });
@@ -305,6 +302,10 @@ static NSString *shortText(NSString *s) {
   };
   if (browser->is_loading(browser)) {
     retry();
+    return;
+  }
+  if (!selector && !webDocument(self.address)) {
+    [self finish:nil error:nil];
     return;
   }
   NSString *js = @"document.readyState === 'complete' && location.href !== 'about:blank'";
@@ -397,7 +398,9 @@ static NSString *shortText(NSString *s) {
                " if(e.readOnly||!e.matches('textarea,input:is([type=text],[type=email],[type=url],["
                "type=tel],[type=search],[type=password],:not([type]))'))throw Error('Expected an "
                "editable text field');"
-               " e.focus();if(!e.matches(':focus'))throw Error('Could not focus the field');"
+               // Background documents can have an active input without matching :focus.
+               // Check the target in its own document or shadow root before sending text.
+               " e.focus();if(e.getRootNode().activeElement!==e)throw Error('Could not focus the field');"
                " e.select();return true;}"
                "if(op==='select'){"
                " if(!(e instanceof HTMLSelectElement))throw Error('Expected a select menu');"
@@ -530,7 +533,7 @@ static NSString *shortText(NSString *s) {
             @autoreleasepool {
               NSData *png = opaqueScreenshot(r[@"data"] ?: @"");
               dispatch_async(dispatch_get_main_queue(), ^{
-                if (self.generation == generation && !self.paused)
+                if (self.generation == generation)
                   [self finish:png error:(png ? nil : @"Screenshot unavailable")];
               });
             }
@@ -580,11 +583,6 @@ static NSString *shortText(NSString *s) {
   }
   NSString *op = args.firstObject;
   NSUInteger count = args.count;
-  if (count == 2 && [op isEqual:@"release"]) {
-    [self toggleControl];
-    reply(nil, nil);
-    return;
-  }
   if (count == 2 && [op isEqual:@"close"]) {
     [self requestClose];
     reply(nil, nil);
@@ -593,19 +591,6 @@ static NSString *shortText(NSString *s) {
   self.response = reply;
   NSUInteger generation = ++self.generation;
   __weak Page *weak = self;
-  // Fast commands finish before the status label would be readable.
-  if ([@[
-        @"click", @"fill", @"navigate", @"snapshot", @"screenshot", @"wait", @"wait-text",
-        @"fullpage", @"text", @"eval"
-      ] containsObject:op])
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 240 * NSEC_PER_MSEC), dispatch_get_main_queue(),
-                   ^{
-                     Page *p = weak;
-                     if (p && p.generation == generation && p.response) {
-                       p.activity = op;
-                       refreshTabs(p.anchor);
-                     }
-                   });
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
     Page *p = weak;
     if (p && p.generation == generation)
@@ -624,7 +609,7 @@ static NSString *shortText(NSString *s) {
       if (!node) {
         [self cancel:self.picking
                          ? @"Waiting for the user to select an element"
-                         : @"No element selected. Use the target button in the agent tab."];
+                         : @"No element selected. Use the target button in the browser."];
         return;
       }
       [self call:@"DOM.describeNode"
@@ -688,7 +673,7 @@ static NSString *shortText(NSString *s) {
       return;
     }
     if ([op isEqual:@"show"])
-      [self activate:NO];
+      [self reveal];
     else if ([op isEqual:@"back"])
       browser->go_back(browser);
     else if ([op isEqual:@"forward"])

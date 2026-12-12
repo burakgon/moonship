@@ -7,6 +7,7 @@
 #include "include/capi/views/cef_browser_view_delegate_capi.h"
 #include "include/capi/views/cef_window_delegate_capi.h"
 #include "include/capi/views/cef_box_layout_capi.h"
+#include <Carbon/Carbon.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
 #include <sys/socket.h>
@@ -20,6 +21,20 @@ static NSMutableDictionary<NSNumber *, NSValue *> *frames;
 static BOOL testing, started, quitting, dragging;
 static NSMutableArray<Page *> *pages;
 static Page *selected;
+static NSTimeInterval activated;
+static NSColor *stripColor;
+NSColor *browserBackground(void) { return stripColor ?: NSColor.windowBackgroundColor; }
+
+BOOL browserFirstMouse(NSTimeInterval timestamp) {
+  NSWindow *parent = terminal.window;
+  if (!parent || parent.attachedSheet || NSApp.modalWindow ||
+      (!testing && (!NSApp.active || timestamp <= activated)))
+    return NO;
+  for (Page *p in current.allValues)
+    if (p.nativeWindow.parentWindow == parent)
+      return YES;
+  return NO;
+}
 
 BOOL browserTesting(void) { return testing; }
 static int nextNumber;
@@ -32,7 +47,6 @@ API(cef_id_for_command_id_name);
 API(cef_shutdown);
 API(cef_browser_view_create);
 API(cef_window_create_top_level);
-API(cef_request_context_create_context);
 API(cef_string_userfree_utf16_free);
 
 // CEF passes one reference for each ref-counted argument to a callback.
@@ -125,8 +139,8 @@ static NSArray<Page *> *group(unsigned anchor);
 static void fitBrowser(void);
 static void checkTermination(void);
 static void assistPump(void);
-static Page *newPage(unsigned anchor, unsigned owner, NSString *url, NSString **error);
-static Page *attachView(cef_browser_view_t *view, unsigned anchor, unsigned owner, BOOL popup);
+static Page *newPage(unsigned anchor, NSString *url, NSString **error);
+static Page *attachView(cef_browser_view_t *view, unsigned anchor, BOOL popup);
 static void switchPage(NSInteger delta);
 
 static void chromeCommand(Page *page, const char *name) {
@@ -135,6 +149,54 @@ static void chromeCommand(Page *page, const char *name) {
   int command = fn_cef_id_for_command_id_name(name);
   if (command > 0 && page->host->can_execute_chrome_command(page->host, command))
     page->host->execute_chrome_command(page->host, command, CEF_WOD_CURRENT_TAB);
+}
+
+// Resolve the native omnibox inside this window. Never search the DOM,
+// popups, or another application's accessibility tree.
+static id locationField(id node, BOOL inToolbar, unsigned depth) {
+  if (!depth || ![node respondsToSelector:@selector(accessibilityRole)])
+    return nil;
+  NSString *role = [node accessibilityRole];
+  if (inToolbar && [role isEqual:NSAccessibilityTextFieldRole])
+    return node;
+  if ([role isEqual:NSAccessibilityToolbarRole])
+    inToolbar = YES;
+  else if (![role isEqual:NSAccessibilityGroupRole] && ![role isEqual:NSAccessibilityUnknownRole])
+    return nil;
+  if ([node respondsToSelector:@selector(accessibilityChildren)])
+    for (id child in [node accessibilityChildren]) {
+      id field = locationField(child, inToolbar, depth - 1);
+      if (field)
+        return field;
+    }
+  return nil;
+}
+
+static NSString *browserKey(NSEvent *event) {
+  NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+  if (!(event.modifierFlags & NSEventModifierFlagCommand))
+    return key;
+  // Prefer the translated symbol. The US equals key is minus on
+  // Turkish Q PC. Use physical keys only for non-ASCII shortcuts.
+  if (key.length != 1 || [key characterAtIndex:0] <= 127)
+    return key;
+  switch (event.keyCode) {
+    case kVK_ANSI_LeftBracket: return @"[";
+    case kVK_ANSI_RightBracket: return @"]";
+    case kVK_ANSI_A: return @"a";
+    case kVK_ANSI_B: return @"b";
+    case kVK_ANSI_C: return @"c";
+    case kVK_ANSI_F: return @"f";
+    case kVK_ANSI_G: return @"g";
+    case kVK_ANSI_I: return @"i";
+    case kVK_ANSI_K: return @"k";
+    case kVK_ANSI_L: return @"l";
+    case kVK_ANSI_M: return @"m";
+    case kVK_ANSI_R: return @"r";
+    case kVK_ANSI_T: return @"t";
+    case kVK_ANSI_W: return @"w";
+    default: return key;
+  }
 }
 
 @interface MoonshipApplication : NSApplication <CefAppProtocol>
@@ -150,11 +212,13 @@ static void chromeCommand(Page *page, const char *name) {
   BOOL old = self.handlingSendEvent;
   self.handlingSendEvent = YES;
   @try {
-    if (event.type == NSEventTypeKeyDown || event.type == NSEventTypeLeftMouseDown) {
+    BOOL press = event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+                 event.type == NSEventTypeOtherMouseDown;
+    if (event.type == NSEventTypeKeyDown || press) {
       for (Page *p in current.allValues) {
         if (event.window && p.nativeWindow == event.window) {
           selected = p;
-          if (event.type == NSEventTypeLeftMouseDown)
+          if (press)
             pane(p.anchor, PaneFocus);
           break;
         }
@@ -165,7 +229,13 @@ static void chromeCommand(Page *page, const char *name) {
       NSEventModifierFlags flags =
           event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
                                  NSEventModifierFlagControl | NSEventModifierFlagOption);
-      NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+      NSString *key = browserKey(event);
+      // The Terminal's Clear Scrollback and Copy Mode must not swallow web shortcuts.
+      if ((flags == NSEventModifierFlagCommand && [key isEqual:@"k"]) ||
+          (flags == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"c"])) {
+        [event.window sendEvent:event];
+        return;
+      }
       if (!flags && event.keyCode == 53 && selected.picking) {
         [selected stopPicking];
         return;
@@ -179,7 +249,10 @@ static void chromeCommand(Page *page, const char *name) {
           return;
         }
         if ([key isEqual:@"l"]) {
-          chromeCommand(selected, "IDC_FOCUS_LOCATION");
+          if (!selected->toolbar.height)
+            [selected newTab:nil];
+          else
+            [selected focusLocation];
           return;
         }
         if ([key isEqual:@"f"]) {
@@ -252,7 +325,7 @@ static void chromeCommand(Page *page, const char *name) {
           chromeCommand(selected, "IDC_RELOAD_BYPASSING_CACHE");
           return;
         }
-        if ([key isEqual:@"+"]) {
+        if ([key isEqual:@"+"] || [key isEqual:@"="]) {
           chromeCommand(selected, "IDC_ZOOM_PLUS");
           return;
         }
@@ -280,6 +353,16 @@ static void chromeCommand(Page *page, const char *name) {
       }
     }
     [super sendEvent:event];
+    // A cancelled drag, dismissed menu or control that did not select a
+    // new pane can leave the parent key while Chromium is still selected.
+    if (!testing && (press || event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeRightMouseUp) &&
+        event.window && event.window == terminal.window &&
+        !NSEvent.pressedMouseButtons && terminal.window.keyWindow &&
+        terminal.window.firstResponder == terminal && !terminal.window.attachedSheet && NSApp.active) {
+      for (Page *p in current.allValues)
+        if (p.nativeWindow.parentWindow)
+          pane(p.anchor, PaneReconcile);
+    }
   } @finally {
     self.handlingSendEvent = old;
   }
@@ -435,6 +518,8 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
       Page *next = tabs[i + 1 < (NSInteger)tabs.count ? i + 1 : i - 1];
       next.side = page.side;
       next.zoomed = page.zoomed;
+      next.standalone = page.standalone;
+      next.stripHeight = page.stripHeight;
       next.focusWhenShown = focused;
       current[key] = next;
       if (!selected)
@@ -464,6 +549,12 @@ static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser, 
     Page *page = pageFor(browser);
     page.picked = nil;
     page.address = text(url);
+    if (!webDocument(page.address)) {
+      [page.console removeAllObjects];
+      [page.network removeAllObjects];
+      if (page.response)
+        [page cancel:@"Page changed to a Chromium or extension screen"];
+    }
     refreshTabs(page.anchor);
   }
   releaseCEF(frame);
@@ -471,6 +562,7 @@ static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser, 
 }
 
 static NSDictionary<NSNumber *, NSString *> *menuURLs;
+static NSSet<NSNumber *> *hiddenCommands;
 static BOOL menuDestination(NSString *url) {
   return [url hasPrefix:@"chrome://"] && [menuURLs.allValues containsObject:url];
 }
@@ -483,9 +575,11 @@ static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef
     cef_string_userfree_t raw = request->get_url(request);
     NSString *url = text(raw);
     // A page may not turn a web link into a local file or command.
+    BOOL internal = [url hasPrefix:@"chrome://"] || [url hasPrefix:@"chrome-extension://"];
+    BOOL fromChrome = [page.address hasPrefix:@"chrome://"];
     deny = !(webURL(url) || [url isEqual:@"about:blank"] || [url hasPrefix:@"blob:"] ||
-             (!page.owner && ((gesture && [url hasPrefix:@"chrome://"]) ||
-                              ([url isEqual:page.address] && menuDestination(url)))));
+             (internal && (gesture || fromChrome || (redirect && [page.address hasPrefix:@"chrome-extension://"]))) ||
+             ([url isEqual:page.address] && menuDestination(url)));
     if (raw)
       fn_cef_string_userfree_utf16_free(raw);
   }
@@ -517,7 +611,7 @@ static void methodResult(cef_dev_tools_message_observer_t *self, cef_browser_t *
     });
     return;
   }
-  if (!page.pending || page.paused || serial != page.serial)
+  if (!page.pending || serial != page.serial)
     return;
   if (length > 32 * 1024 * 1024) {
     [page cancel:@"Chromium response too large"];
@@ -535,7 +629,7 @@ static void devToolsEvent(cef_dev_tools_message_observer_t *self, cef_browser_t 
                           const cef_string_t *method, const void *bytes, size_t length) {
   Page *page = pageFor(browser);
   releaseCEF(browser);
-  if (!page.owner || page.paused || length > 256 * 1024)
+  if (!page || page.forgotten || length > 256 * 1024 || !webDocument(page.address))
     return;
   NSString *event = text(method);
   if (![event isEqual:@"Overlay.inspectNodeRequested"] &&
@@ -568,18 +662,17 @@ static int popupCreated(cef_browser_view_delegate_t *self, cef_browser_view_t *s
     releaseCEF(popup);
     return 0;
   }
-  Page *page = attachView(popup, opener.anchor, opener.owner, YES);
+  Page *page = attachView(popup, opener.anchor, YES);
   if (!page)
     return 0;
-  page.paused = opener.paused;
   if (current[@(opener.anchor)] == opener && opener.nativeWindow.parentWindow)
-    [page activate:!opener.owner];
+    [page activate:opener.nativeWindow.isKeyWindow];
   return 1;
 }
 
 // The Chrome app menu can create a separate BrowserNativeWidgetWindow.
 // It bypasses the popup delegate, tab ownership and CEF shutdown tracking.
-// Keep these destinations in personal BrowserViews. Resolve IDs at runtime
+// Keep these destinations in managed BrowserViews. Resolve IDs at runtime
 // since their numeric values change across Chromium builds.
 static void installMenuCommands(void) {
   NSMutableDictionary *urls = [NSMutableDictionary dictionary];
@@ -598,13 +691,20 @@ static void installMenuCommands(void) {
   route("IDC_OPTIONS", @"chrome://settings/");
   route("IDC_ABOUT", @"chrome://settings/help");
   route("IDC_NEW_TAB", @"about:blank");
+  route("IDC_NEW_WINDOW", @"about:blank");
+  route("IDC_SHOW_PASSWORD_MANAGER", @"chrome://password-manager/passwords");
   menuURLs = urls.copy;
+  hiddenCommands = [NSSet setWithObjects:
+      @(fn_cef_id_for_command_id_name("IDC_NEW_INCOGNITO_WINDOW")),
+      @(fn_cef_id_for_command_id_name("IDC_NEW_ISOLATED_WINDOW")),
+      @(fn_cef_id_for_command_id_name("IDC_MOVE_TAB_TO_NEW_WINDOW")),
+      @(fn_cef_id_for_command_id_name("IDC_OPEN_FILE")), nil];
 }
-// In the C API a missing predicate returns zero. Preserve every item
-// Chrome would normally display or enable.
+// In the C API a missing predicate returns zero. Keep the normal menu except
+// for operations that would leave the managed profile or open a file.
 static int allowMenuItem(cef_command_handler_t *self, cef_browser_t *browser, int command) {
   releaseCEF(browser);
-  return 1;
+  return ![hiddenCommands containsObject:@(command)];
 }
 static int allowPageIcon(cef_command_handler_t *self, cef_chrome_page_action_icon_type_t icon) {
   return 1;
@@ -619,7 +719,7 @@ static int chromeMenu(cef_command_handler_t *self, cef_browser_t *browser, int c
   Page *source = url ? pageFor(browser) : nil;
   releaseCEF(browser);
   if (!url)
-    return 0;
+    return [hiddenCommands containsObject:@(command)];
   if (!source)
     return 1;
   // Unwind Chrome's menu tracking before switching the key window.
@@ -627,7 +727,7 @@ static int chromeMenu(cef_command_handler_t *self, cef_browser_t *browser, int c
     if (quitting || !source->host || source.forgotten)
       return;
     NSString *error = nil;
-    Page *tab = newPage(source.anchor, 0, url, &error);
+    Page *tab = newPage(source.anchor, url, &error);
     if (!tab)
       browserNotice(source, error);
     else if (current[@(source.anchor)] == source && source.nativeWindow.parentWindow)
@@ -663,7 +763,6 @@ static NSString *startChromium(void) {
   LOAD(cef_id_for_command_id_name);
   LOAD(cef_browser_view_create);
   LOAD(cef_window_create_top_level);
-  LOAD(cef_request_context_create_context);
   LOAD(cef_string_userfree_utf16_free);
 #undef LOAD
 
@@ -790,7 +889,7 @@ static void present(Page *page) {
   // or unflipped. Child windows always take screen coordinates.
   BOOL flipped = terminal.isFlipped;
   CGFloat height = NSHeight(terminal.bounds);
-  CGFloat stripHeight = NSWidth(frame) < 700 && NSHeight(frame) >= 166 ? 66 : 36;
+  CGFloat stripHeight = page.stripHeight;
   NSRect bar = NSMakeRect(NSMinX(frame), flipped ? top : height - top - stripHeight, NSWidth(frame),
                           stripHeight);
   NSRect chrome = NSMakeRect(NSMinX(frame), flipped ? top + stripHeight : height - NSMaxY(frame),
@@ -801,6 +900,7 @@ static void present(Page *page) {
   }
   if (!page.strip) {
     page.strip = [[TabStrip alloc] initWithFrame:bar];
+    ((TabStrip *)page.strip).page = page;
     [page.strip setAccessibilityElement:YES];
     [page.strip setAccessibilityRole:NSAccessibilityGroupRole];
     [page.strip setAccessibilityLabel:@"Browser tabs and pane controls"];
@@ -824,7 +924,7 @@ static void present(Page *page) {
     [child makeKeyWindow];
     page->host->set_focus(page->host, 1);
     if (!page.address.length || [page.address isEqual:@"about:blank"])
-      chromeCommand(page, "IDC_FOCUS_LOCATION");
+      [page focusLocation];
   }
   page.focusWhenShown = NO;
   if (page.markWhenShown) {
@@ -842,13 +942,16 @@ static void fitBrowser(void) {
 static void applyLayout(NSString *arg) {
   [frames removeAllObjects];
   for (NSString *part in [arg componentsSeparatedByString:@" "]) {
-    unsigned anchor, side, zoom;
+    unsigned anchor, side, zoom, standalone, stripHeight;
     int x, y, w, h;
-    if (sscanf(part.UTF8String, "%u,%d,%d,%d,%d,%u,%u", &anchor, &x, &y, &w, &h, &side, &zoom) != 7)
+    if (sscanf(part.UTF8String, "%u,%d,%d,%d,%d,%u,%u,%u,%u", &anchor, &x, &y, &w, &h,
+               &side, &zoom, &standalone, &stripHeight) != 9)
       continue;
     frames[@(anchor)] = [NSValue valueWithRect:NSMakeRect(x, y, w, h)];
     Page *p = current[@(anchor)];
     p.zoomed = zoom;
+    p.standalone = standalone;
+    p.stripHeight = stripHeight;
     p.side = side;
   }
   fitBrowser();
@@ -860,6 +963,10 @@ static void hidePane(Page *page) {
   detach(page);
   pane(page.anchor, PaneHide);
   focusTerminal();
+}
+void updateBrowserActivity(unsigned anchor) {
+  refreshTabs(anchor);
+  pane(anchor, PaneActivity);
 }
 void refreshTabs(unsigned anchor) {
   Page *p = current[@(anchor)];
@@ -882,6 +989,23 @@ static void observePage(Page *page) {
   }
 }
 @implementation Page
+- (BOOL)focusLocation {
+  // Chrome reports IDC_FOCUS_LOCATION as enabled in a BrowserView, but
+  // the address field lives in a separate toolbar and can keep its old focus.
+  id field = locationField(self.nativeWindow.contentView, NO, 12);
+  if ([field respondsToSelector:@selector(setAccessibilityFocused:)] &&
+      [field respondsToSelector:@selector(accessibilityNumberOfCharacters)] &&
+      [field respondsToSelector:@selector(setAccessibilitySelectedTextRange:)]) {
+    [field setAccessibilityFocused:YES];
+    NSInteger length = [field accessibilityNumberOfCharacters];
+    if (length >= 0) {
+      [field setAccessibilitySelectedTextRange:NSMakeRange(0, length)];
+      return YES;
+    }
+  }
+  chromeCommand(self, "IDC_FOCUS_LOCATION");
+  return NO;
+}
 - (void)ensureObserver {
   observePage(self);
 }
@@ -890,7 +1014,10 @@ static void observePage(Page *page) {
     return;
   Page *previous = current[@(self.anchor)];
   if (previous != self) {
+    focus |= previous.nativeWindow.isKeyWindow;
     self.zoomed = previous.zoomed;
+    self.standalone = previous.standalone;
+    self.stripHeight = previous.stripHeight;
     self.side = previous.side;
     detach(previous);
     current[@(self.anchor)] = self;
@@ -905,9 +1032,17 @@ static void observePage(Page *page) {
     pane(self.anchor, PaneFocus);
   present(self);
 }
+- (void)reveal {
+  [self activate:NO];
+  if (!self.nativeWindow.parentWindow && current[@(self.anchor)] == self)
+    pane(self.anchor, PaneReveal);
+}
+- (void)visitAgent:(unsigned)agent {
+  pane(agent, PaneAgent);
+}
 - (void)newTab:(id)sender {
   NSString *error;
-  Page *page = newPage(self.anchor, 0, @"about:blank", &error);
+  Page *page = newPage(self.anchor, @"about:blank", &error);
   if (!page) {
     NSBeep();
     return;
@@ -924,7 +1059,12 @@ static void observePage(Page *page) {
   if (!host || self.forgotten)
     return;
   selected = self;
-  pane(self.anchor, PaneFocus);
+  if (![op isEqual:@"terminal"] && ![op isEqual:@"hide"] && ![op hasPrefix:@"tab-"]) {
+    pane(self.anchor, PaneFocus);
+    if (!testing && !self.nativeWindow.keyWindow && self.nativeWindow.parentWindow &&
+        !terminal.window.attachedSheet)
+      [self.nativeWindow makeKeyWindow];
+  }
   if ([@[ @"annotate", @"record", @"review", @"discard", @"unshare" ] containsObject:op])
     [[Capture forPage:self] perform:op];
   else if ([@[ @"save-tabs", @"restore-tabs", @"forget-tabs", @"reopen" ] containsObject:op])
@@ -943,8 +1083,6 @@ static void observePage(Page *page) {
     [self newTab:nil];
   else if ([op isEqual:@"close"])
     [self requestClose];
-  else if ([op isEqual:@"take"])
-    [self toggleControl];
   else if ([op isEqual:@"hide"])
     hidePane(self);
   else if ([op isEqual:@"zoom"])
@@ -974,37 +1112,13 @@ static void observePage(Page *page) {
     [self previewWidth:768 height:1024];
   else if ([op isEqual:@"fit"])
     [self previewWidth:0 height:0];
-  else if ([op isEqual:@"pick"] && self.owner && !self.paused)
+  else if ([op isEqual:@"pick"])
     [self pickElement];
   else if ([op isEqual:@"copy"] && webURL(self.address)) {
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setString:self.address forType:NSPasteboardTypeString];
   } else if ([op isEqual:@"external"] && webURL(self.address)) {
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:self.address]];
-  } else if ([op isEqual:@"share"] && !self.owner && webURL(self.address) && !testing) {
-    NSString *address = self.address;
-    NSAlert *alert = [NSAlert new];
-    alert.messageText =
-        [NSString stringWithFormat:@"Share this URL with Terminal %u?", self.anchor];
-    alert.informativeText = [NSString
-        stringWithFormat:@"The agent can see the full address, including any private links or "
-                         @"tokens. The new tab uses the agent’s own cookies and storage.\n\n%@",
-                         address];
-    [alert addButtonWithTitle:@"Open Agent Tab"];
-    [alert addButtonWithTitle:@"Cancel"];
-    [alert beginSheetModalForWindow:terminal.window
-                  completionHandler:^(NSModalResponse answer) {
-                    if (answer != NSAlertFirstButtonReturn || !self->host || self.forgotten)
-                      return;
-                    NSString *error;
-                    Page *p = newPage(self.anchor, self.anchor, address, &error);
-                    if (!p) {
-                      NSAlert *notice = [NSAlert new];
-                      notice.messageText = error;
-                      [notice beginSheetModalForWindow:terminal.window completionHandler:nil];
-                    } else
-                      [p activate:NO];
-                  }];
   }
 }
 - (void)inspect {
@@ -1014,31 +1128,11 @@ static void observePage(Page *page) {
   cef_browser_settings_t bs = {.size = sizeof(bs)};
   host->show_dev_tools(host, &wi, NULL, &bs, NULL);
 }
-- (void)toggleControl {
-  if (!self.owner)
-    return;
-  BOOL pause = !self.paused;
-  // Pages in one Terminal share a request context. Revoke all of them,
-  // including popups, so an adjacent page cannot read a paused profile.
-  for (Page *p in pages) {
-    if (p.owner != self.owner)
-      continue;
-    [p stopPicking];
-    p.picked = nil;
-    p.activity = nil;
-    p.paused = pause;
-    [p.capture changeControl];
-    [p cancel:@"The user has taken control"];
-    [p.console removeAllObjects];
-    [p.network removeAllObjects];
-  }
-  refreshTabs(self.anchor);
-}
 @end
 
 // Consumes the reference to the BrowserView. Each Chrome-style view has
 // its own CEF window. Only the selected one is attached to the App.
-static Page *attachView(cef_browser_view_t *view, unsigned anchor, unsigned owner, BOOL popup) {
+static Page *attachView(cef_browser_view_t *view, unsigned anchor, BOOL popup) {
   retainCEF(&windows.value);
   cef_window_t *window = fn_cef_window_create_top_level(&windows.value);
   if (!window) {
@@ -1083,7 +1177,6 @@ static Page *attachView(cef_browser_view_t *view, unsigned anchor, unsigned owne
   page->host = browser->get_host(browser);
   page.nativeWindow = native(window);
   page.number = ++nextNumber;
-  page.owner = owner;
   page.anchor = anchor;
   page.console = [NSMutableArray array];
   page.network = [NSMutableArray array];
@@ -1091,59 +1184,34 @@ static Page *attachView(cef_browser_view_t *view, unsigned anchor, unsigned owne
   assistPump();
   if (group(anchor).count == 1)
     pane(anchor, PaneRegister);
-  if (owner) {
-    [page ensureObserver];
-    [page startObserving];
-  }
+  [page ensureObserver];
+  [page startObserving];
   releaseCEF(toolbar);
   releaseCEF(view);
   refreshTabs(page.anchor);
   return page;
 }
 
-static Page *newPage(unsigned anchor, unsigned owner, NSString *url, NSString **error) {
+static Page *newPage(unsigned anchor, NSString *url, NSString **error) {
   if (quitting) {
     *error = @"Moonship is closing";
     return nil;
   }
-  if (!webURL(url) && !(owner == 0 && ([url isEqual:@"about:blank"] || menuDestination(url)))) {
+  if (!webURL(url) && ![url isEqual:@"about:blank"] && !menuDestination(url)) {
     *error = @"Expected an HTTP or HTTPS URL";
     return nil;
-  }
-  for (Page *p in pages) {
-    if (p.owner == owner && p.paused) {
-      *error = @"The user has taken control";
-      return nil;
-    }
   }
   *error = startChromium();
   if (*error)
     return nil;
-  cef_request_context_t *context = NULL;
-  if (owner) {
-    for (Page *p in pages) {
-      if (p.owner == owner && p->host) {
-        context = p->host->get_request_context(p->host);
-        break;
-      }
-    }
-    if (!context) {
-      cef_request_context_settings_t settings = {.size = sizeof(settings)};
-      context = fn_cef_request_context_create_context(&settings, NULL);
-    }
-    if (!context) {
-      *error = @"Cannot isolate the page";
-      return nil;
-    }
-  }
   cef_browser_settings_t settings = {.size = sizeof(settings)};
   cef_string_t address = string(url);
   retainCEF(&client.value);
   retainCEF(&views.value);
   cef_browser_view_t *view =
-      fn_cef_browser_view_create(&client.value, &address, &settings, NULL, context, &views.value);
+      fn_cef_browser_view_create(&client.value, &address, &settings, NULL, NULL, &views.value);
   free(address.str);
-  Page *page = view ? attachView(view, anchor, owner, NO) : nil;
+  Page *page = view ? attachView(view, anchor, NO) : nil;
   if (page && !page.address.length)
     page.address = url;
   if (!page)
@@ -1151,17 +1219,19 @@ static Page *newPage(unsigned anchor, unsigned owner, NSString *url, NSString **
   return page;
 }
 
+NSWindow *browserSheetParent(void) {
+  return terminal.window;
+}
 void browserNotice(Page *page, NSString *message) {
   if (!testing) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = message;
-    NSWindow *parent = page.nativeWindow.parentWindow ? page.nativeWindow : terminal.window;
-    [alert beginSheetModalForWindow:parent completionHandler:nil];
+    [alert beginSheetModalForWindow:browserSheetParent() completionHandler:nil];
   }
 }
-Page *openPersonal(unsigned anchor, NSString *address) {
+Page *openTab(unsigned anchor, NSString *address) {
   NSString *error;
-  Page *page = newPage(anchor, 0, address, &error);
+  Page *page = newPage(anchor, address, &error);
   return page;
 }
 NSData *jsonData(id value) {
@@ -1178,37 +1248,174 @@ BOOL webURL(NSString *url) {
          ([parts.scheme.lowercaseString isEqual:@"http"] ||
           [parts.scheme.lowercaseString isEqual:@"https"]);
 }
+BOOL webDocument(NSString *url) {
+  return [url hasPrefix:@"https://"] || [url hasPrefix:@"http://"] ||
+         [url hasPrefix:@"blob:https://"] || [url hasPrefix:@"blob:http://"] ||
+         [url isEqual:@"about:blank"];
+}
 static NSData *line(NSString *s) {
   return [[s stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
 }
-void agentRequest(unsigned owner, NSArray<NSString *> *args, Response reply) {
+// Identity comes from the authenticated Terminal. Names are display data
+// supplied by the Sidebar, never a field supplied in a browser request.
+static NSDictionary<NSNumber *, NSString *> *agentNames;
+
+@interface BrowserAccess : NSObject
+@property(nonatomic) unsigned terminal, anchor, pending;
+@property(nonatomic) int page;
+@property(nonatomic) NSTimeInterval last;
+@property(nonatomic, copy) NSString *operation;
+@property(nonatomic) BOOL expiring;
+@end
+
+// Keep fast commands readable without redrawing the strip on each poll.
+// A long-running wait remains visible until its reply or cancellation.
+static NSMutableArray<BrowserAccess *> *accesses;
+@implementation BrowserAccess
+- (void)expire {
+  self.expiring = NO;
+  if (self.pending)
+    return;
+  NSTimeInterval left = self.last + 2 - NSProcessInfo.processInfo.systemUptime;
+  if (left <= 0) {
+    [accesses removeObject:self];
+    updateBrowserActivity(self.anchor);
+    return;
+  }
+  self.expiring = YES;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(left * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{ [self expire]; });
+}
+- (void)finish {
+  self.pending--;
+  self.last = NSProcessInfo.processInfo.systemUptime;
+  if (!self.expiring && !self.pending)
+    [self expire];
+}
+@end
+
+static BrowserAccess *beginAccess(unsigned terminalID, Page *page, NSString *op) {
+  unsigned anchor = page.anchor;
+  page.lastAgent = terminalID;
+  BrowserAccess *a = nil;
+  for (BrowserAccess *entry in accesses)
+    if (entry.page == page.number && entry.terminal == terminalID) {
+      a = entry;
+      break;
+    }
+  if (!a) {
+    a = [BrowserAccess new];
+    a.anchor = anchor;
+    a.page = page.number;
+    a.terminal = terminalID;
+    if (!accesses)
+      accesses = [NSMutableArray array];
+    [accesses addObject:a];
+  }
+  BOOL promote = accesses.lastObject != a;
+  if (promote) {
+    [accesses removeObject:a];
+    [accesses addObject:a];
+  }
+  a.pending++;
+  if (promote || (!a.operation || (a.pending == 1 && ![op isEqual:a.operation]))) {
+    a.operation = op;
+    updateBrowserActivity(anchor);
+  }
+  return a;
+}
+static NSString *actor(unsigned terminalID) {
+  NSString *name = agentNames[@(terminalID)] ?: @"Terminal";
+  return [NSString stringWithFormat:@"%@ #%u", name, terminalID];
+}
+@implementation BrowserActivity
+@end
+
+NSString *lastAgent(Page *page) {
+  return page.lastAgent ? actor(page.lastAgent) : nil;
+}
+NSArray<BrowserActivity *> *agentActivity(unsigned anchor, int page) {
+  NSMutableArray *rows = [NSMutableArray array];
+  NSMutableSet *seen = [NSMutableSet set];
+  void (^add)(unsigned, NSString *) = ^(unsigned tid, NSString *op) {
+    if (!tid || [seen containsObject:@(tid)])
+      return;
+    [seen addObject:@(tid)];
+    BrowserActivity *row = [BrowserActivity new];
+    row.terminal = tid;
+    row.name = actor(tid);
+    row.detail = [NSString stringWithFormat:@"%@ · %@", row.name, op];
+    [rows addObject:row];
+  };
+  for (Page *p in pages)
+    if (p.anchor == anchor && (!page || p.number == page) && !p.forgotten && p.capture.recording)
+      add(p.capture.recorder, @"record");
+  for (int pass = 0; pass < 2; pass++)
+    for (BrowserAccess *a in accesses.reverseObjectEnumerator)
+      if (a.anchor == anchor && (!page || a.page == page) && (a.pending > 0) == (pass == 0))
+        add(a.terminal, a.operation);
+  return rows;
+}
+static NSString *activityLabel(unsigned anchor, BOOL detail) {
+  NSArray *rows = agentActivity(anchor, 0);
+  return [[rows valueForKey:detail ? @"detail" : @"name"]
+      componentsJoinedByString:detail ? @"\n" : @" · "];
+}
+
+static Page *currentPage(unsigned caller) {
+  Page *local = current[@(caller)];
+  if (local)
+    return local;
+  // A helper without its own pane can use a single visible tab. Do not
+  // guess between multiple panes or silently redirect a command on focus.
+  Page *only = nil;
+  for (Page *p in current.allValues) {
+    if (p.forgotten || !p.nativeWindow.parentWindow)
+      continue;
+    if (only)
+      return nil;
+    only = p;
+  }
+  return only;
+}
+
+static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response reply) {
   NSString *cmd = args.firstObject;
   if (quitting) {
     reply(nil, @"Moonship is closing");
     return;
   }
-  Page *active = current[@(owner)];
   if ([cmd isEqual:@"list"] && args.count == 1) {
     NSMutableArray *rows = [NSMutableArray array];
-    for (Page *p in pages)
-      if (p.owner == owner && !p.forgotten) {
-        [rows addObject:@{@"page":@(p.number),@"title":p.paused ? @"" : p.title ?: @"",
-                        @"url":p.paused ? @"" : p.address ?: @"",
-                        @"feedback":@(!p.paused && p.capture.feedback!=nil),
-                        @"recording":@(!p.paused && p.capture.recording),@"selected":@(p==active), @"visible":@(p.nativeWindow.parentWindow!=nil),@"paused":@(p.paused)}];
-      }
+    Page *active = currentPage(caller);
+    for (Page *p in pages) {
+      if (p.forgotten)
+        continue;
+      NSNumber *anchor = @(p.anchor);
+      [rows addObject:@{
+        @"page" : @(p.number), @"terminal" : anchor, @"title" : p.title ?: @"",
+        @"url" : p.address ?: @"", @"feedback" : @(p.capture.feedback != nil),
+        @"recording" : @(p.capture.recording), @"selected" : @(p == current[anchor]),
+        @"current" : @(p == active), @"visible" : @(p.nativeWindow.parentWindow != nil)
+      }];
+    }
     reply(jsonData(rows), nil);
     return;
   }
   BOOL background = args.count == 3 && [args[1] isEqual:@"--background"];
   if ([cmd isEqual:@"open"] && (args.count == 2 || background)) {
+    if (!webURL(args.lastObject)) {
+      reply(nil, @"Expected an HTTP or HTTPS URL");
+      return;
+    }
     NSString *error = nil;
-    Page *p = newPage(owner, owner, args.lastObject, &error);
+    Page *p = newPage(caller, args.lastObject, &error);
     if (!p) {
       reply(nil, error);
       return;
     }
-    if (!background && (!active || active.owner == owner))
+    [beginAccess(caller, p, cmd) finish];
+    if (!background)
       [p activate:NO];
     reply(line([@(p.number) stringValue]), nil);
     return;
@@ -1217,27 +1424,48 @@ void agentRequest(unsigned owner, NSArray<NSString *> *args, Response reply) {
     reply(nil, @"See moonship browser help for the command and page id");
     return;
   }
-  if ([args[1] isEqual:@"current"] && active.owner != owner) {
-    reply(nil, @"No selected agent tab here. Use browser list and specify a page id.");
-    return;
-  }
+  BOOL useCurrent = [args[1] isEqual:@"current"];
+  Page *active = useCurrent ? currentPage(caller) : nil;
   for (Page *p in pages) {
-    if (p.forgotten || p.owner != owner ||
-        !([args[1] isEqual:@(p.number).stringValue] ||
-          ([args[1] isEqual:@"current"] && active == p)))
+    if (p.forgotten || (useCurrent ? active != p : ![args[1] isEqual:@(p.number).stringValue]))
       continue;
-    if (p.paused) {
-      reply(nil, @"The user has taken control");
+    if (useCurrent && caller != p.anchor &&
+        ![@[ @"feedback", @"attachment", @"snapshot", @"text", @"wait", @"wait-text", @"picked",
+             @"console", @"network", @"screenshot", @"fullpage" ] containsObject:cmd]) {
+      reply(nil, @"Use the numeric page id from browser list to act in another terminal's pane.");
       return;
     }
-    if ([@[ @"feedback", @"attachment", @"record" ] containsObject:cmd])
-      [[Capture forPage:p] agent:args reply:reply];
-    else
-      [p run:args reply:reply];
+    NSCharacterSet *bad = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz-"].invertedSet;
+    NSString *op = cmd.length && cmd.length <= 24 && [cmd rangeOfCharacterFromSet:bad].location == NSNotFound
+        ? cmd : @"request";
+    BOOL capture = [@[ @"feedback", @"attachment", @"record" ] containsObject:cmd];
+    if (!capture && p.response) {
+      reply(nil, [NSString stringWithFormat:@"Page is busy with %@. Retry after it finishes.",
+                                            actor(p.operatorID)]);
+      return;
+    }
+    BrowserAccess *access = beginAccess(caller, p, op);
+    Response done = ^(NSData *data, NSString *error) {
+      [access finish];
+      reply(data, error);
+    };
+    // All terminals can manage all tabs. Chrome's internal administration
+    // UI and extension pages are not web documents for script or input.
+    if (!webDocument(p.address) &&
+        !([@[ @"show", @"close", @"back", @"forward", @"stop", @"reload", @"navigate" ]
+            containsObject:cmd] || ([cmd isEqual:@"wait"] && args.count == 2)))
+      done(nil, @"This command requires a web page. Chromium and extension screens are managed by the user.");
+    else if (capture)
+      [[Capture forPage:p] agent:args terminal:caller reply:done];
+    else {
+      p.operatorID = caller;
+      [p run:args reply:done];
+    }
     assistPump();
     return;
   }
-  reply(nil, @"No such page in this Terminal");
+  reply(nil, useCurrent ? @"No unique current tab. Use browser list and specify a page id."
+                        : @"No such page. Use browser list for open tabs.");
 }
 
 // The sole socket writer owns fd. Never block the main thread on a reader.
@@ -1289,6 +1517,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     MoonshipApplication *app = [MoonshipApplication sharedApplication];
     return [app isKindOfClass:MoonshipApplication.class] ? "installed" : NULL;
   }
+  if (!strncmp(action, "first-mouse ", 12))
+    return browserFirstMouse(strtod(action + 12, NULL)) ? "yes" : "no";
   if (!strncmp(action, "bind", 4)) {
     terminal = (__bridge NSView *)raw;
     notifyPane = callback;
@@ -1298,6 +1528,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     pages = [NSMutableArray array];
     nextNumber = (int)arc4random_uniform(900000) + 100000;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    // AppKit can ask for first mouse just after processing activation.
+    [center addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil
+                    usingBlock:^(NSNotification *note) {
+                      activated = NSProcessInfo.processInfo.systemUptime;
+                    }];
     for (NSString *event in @[
            NSWindowDidResizeNotification, NSWindowDidChangeScreenNotification,
            NSWindowDidExitFullScreenNotification, NSWindowDidEnterFullScreenNotification
@@ -1332,6 +1567,32 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   NSString *op = tokens.firstObject;
   unsigned anchor = tokens.count > 1 ? [tokens[1] intValue] : 0;
   Page *page = current[@(anchor)];
+  if ([op isEqual:@"color"] && tokens.count == 4) {
+    stripColor = [NSColor colorWithSRGBRed:[tokens[1] doubleValue] / 255
+                                      green:[tokens[2] doubleValue] / 255
+                                       blue:[tokens[3] doubleValue] / 255 alpha:1];
+    for (Page *p in current.allValues)
+      p.strip.needsDisplay = YES;
+    return "ok";
+  }
+  if ([op isEqual:@"activity"]) {
+    actionResult = activityLabel(anchor, NO);
+    return actionResult.UTF8String;
+  }
+  if ([op isEqual:@"agents"]) {
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    for (NSString *pair in tokens) {
+      NSArray *fields = [pair componentsSeparatedByString:@"="];
+      if (fields.count == 2 && [fields[0] intValue] > 0)
+        names[@([fields[0] intValue])] = fields[1];
+    }
+    if (![agentNames isEqual:names]) {
+      agentNames = names.copy;
+      for (NSNumber *key in current.allKeys)
+        updateBrowserActivity(key.unsignedIntValue);
+    }
+    return "ok";
+  }
   if ([op isEqual:@"focus-terminal"]) {
     focusTerminal();
     return "ok";
@@ -1408,7 +1669,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       NSString *url =
           link ? [request substringFromIndex:op.length + [tokens[1] length] + 2] : @"about:blank";
       NSString *error = nil;
-      p = newPage(anchor, 0, url, &error);
+      p = newPage(anchor, url, &error);
       if (!p) {
         if (!testing) {
           NSAlert *alert = [NSAlert new];
@@ -1422,10 +1683,6 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     [p activate:YES];
   } else if (testing) {
     selected = page;
-    if ([op isEqual:@"take"] && !selected.paused)
-      [selected toggleControl];
-    if ([op isEqual:@"return"] && selected.paused)
-      [selected toggleControl];
     if ([op isEqual:@"close"])
       [selected requestClose];
     if ([op isEqual:@"next"])
@@ -1450,6 +1707,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"address" : selected.address ?: @"",
     @"side" : @(selected.side),
     @"zoom" : @(selected.zoomed),
+    @"standalone" : @(selected.standalone),
     @"anchor" : @(selected.anchor),
     @"picking" : @(selected.picking),
     @"recording" : @(selected.capture.recording),
@@ -1460,10 +1718,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"strip" : @(selected.strip.superview != nil),
     @"dragging" : @(dragging),
     @"clicked" : @(clicked),
+    @"firstMouse" : @([terminal acceptsFirstMouse:nil]),
+    @"terminalResponder" : @(terminal.window.firstResponder == terminal),
     @"started" : @(started),
     @"page" : @(selected.number),
-    @"owner" : @(selected.owner),
-    @"paused" : @(selected.paused),
+    @"activity" : activityLabel(anchor, YES) ?: @"",
     @"chrome" : @(selected &&
                   selected->host->get_runtime_style(selected->host) == CEF_RUNTIME_STYLE_CHROME),
     @"toolbar" : @(selected ? selected->toolbar.height : 0),
