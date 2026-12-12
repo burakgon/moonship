@@ -1966,7 +1966,11 @@ say the word and it changes.
   replaced unforced and changed nothing, as a step with a problem is
   never taken: what is in the way now follows from what the step would
   do, so the rule is written once. Two were of the guide's wait for a
-  server, whose giving up no test counted until one did.
+  server, whose giving up no test counted until one did. The examples
+  run in a shell that gives its children no process groups of their
+  own, as an agent's does not: bash, giving them, told once of a child
+  it could give none, just as the Mac's process ids had come round
+  again, and told it into what the example printed.
 
 ## Links
 

@@ -9608,6 +9608,10 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     let me = ms.open(&["sh", "-i"]);
     ms.ok(&["focus", &other]);
     ms.wait_for_screen(&me, at_prompt);
+    // As an agent's shell, it gives its children no process groups of
+    // their own: a shell that does tells of each it could not give one,
+    // as when a process id comes round again, into what an example says.
+    ms.ok(&["write", &me, "set +m\r"]);
     // Runs example `n` in the shell, which keeps what it set: what it
     // printed, and the id it holds.
     let runs = std::cell::Cell::new(0);
