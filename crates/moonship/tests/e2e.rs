@@ -4284,6 +4284,290 @@ fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_ret
     named(&ms, &b, "-");
 }
 
+/// What the card that names a Terminal says, as the App describes it: the
+/// Terminal, what its field says, and whether all of it is selected; `None`
+/// while the card does not show.
+fn rename_card(app: &mut AppWindow) -> Option<String> {
+    described_text(app).lines().find_map(|line| line.strip_prefix("rename card ").map(|rest| rest.splitn(5, ' ').nth(4).unwrap().to_owned()))
+}
+
+/// Waits for the card that names a Terminal to say `wanted`, or to be away.
+fn rename_card_until(app: &mut AppWindow, wanted: Option<&str>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let card = rename_card(app);
+        if card.as_deref() == wanted {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the card shows {card:?}, not {wanted:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The cards the App shows, by what each is, in the order it describes them.
+fn cards(described: &Described) -> Vec<&str> {
+    described.0.iter().filter(|(_, id, _)| id == "card").map(|(kind, _, _)| kind.as_str()).collect()
+}
+
+#[test]
+fn command_w_closes_the_card_in_front_and_no_terminal_behind_it() {
+    let ms = Moonship::new();
+    // Claude Code without Moonship's hook: the App asks about it as it
+    // opens, in front of the shell it opened.
+    std::fs::create_dir_all(ms.dir.join("home/.claude")).unwrap();
+    let (mut app, shown) = app_told(&ms);
+    let shell = rows(&shown)[0].clone();
+    let close = |app: &mut AppWindow| key(app, "down", 0x0d, COMMAND, ["w"; 3]);
+    let rename = menu_command(&mut app, "File", "Rename Terminal…");
+    let go_to = menu_command(&mut app, "Window", "Go to Terminal…");
+    // The card that asks, and each the user opens: ⌘W closes the card, as
+    // it closes a Settings window and not the window behind it. The shell
+    // behind is there after, and has the keys.
+    let opened = [("hook", None), ("setting", Some("settings".to_owned())), ("rename", Some(format!("command {rename}"))), ("switcher", Some(format!("command {go_to}")))];
+    for (card, open) in opened {
+        if let Some(open) = open {
+            assert_eq!(app.ask(&open), "ok", "{card}");
+        }
+        app.describe_until(|d| cards(d) == [card]);
+        close(&mut app);
+        let shown = app.describe_until(|d| cards(d).is_empty());
+        assert_eq!(rows(&shown), std::slice::from_ref(&shell), "{card}");
+        let heard = format!("behind the {card} card");
+        assert_eq!(app.ask(&format!("commit echo {heard}")), "ok");
+        key(&mut app, "down", 0x24, 0, RETURN);
+        ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.trim() == heard));
+    }
+    // With nothing in front, it closes the Terminal: the shell, at its
+    // prompt, at once.
+    close(&mut app);
+    let shown = app.describe_until(|d| rows(d).is_empty());
+    assert!(cards(&shown).is_empty());
+}
+
+#[test]
+fn one_card_shows_at_a_time_and_any_other_command_puts_it_away() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &id]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Terminal…"));
+    let go_to = format!("command {}", menu_command(&mut app, "Window", "Go to Terminal…"));
+    let shows = |app: &mut AppWindow, how: &str, wanted: &[&str]| {
+        assert_eq!(app.ask(how), "ok", "{how}");
+        app.describe_until(|d| cards(d) == wanted);
+    };
+    // The settings screen opens in place of the card that names a
+    // Terminal, and of the switcher: put away, it leaves no card.
+    for (other, card) in [(&rename, "rename"), (&go_to, "switcher")] {
+        shows(&mut app, other, &[card]);
+        shows(&mut app, "settings", &["setting"]);
+        shows(&mut app, "settings", &[]);
+    }
+    // Each of the two opens in place of the settings screen, and of the
+    // other.
+    shows(&mut app, "settings", &["setting"]);
+    shows(&mut app, &go_to, &["switcher"]);
+    shows(&mut app, &rename, &["rename"]);
+    shows(&mut app, &go_to, &["switcher"]);
+    // ⌘P again puts the switcher away, and shows it again.
+    shows(&mut app, &go_to, &[]);
+    shows(&mut app, &go_to, &["switcher"]);
+    // Any other command puts it away, and does what it does: ⌘T opens a
+    // Terminal, which has the keys, and Find its find bar.
+    key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
+    let shown = app.describe_until(|d| cards(d).is_empty() && rows(d).len() == 2);
+    let opened = rows(&shown).into_iter().find(|row| *row != id).unwrap();
+    app.describe_until(|d| d.find("pane", &opened).is_some());
+    shows(&mut app, &go_to, &["switcher"]);
+    key(&mut app, "down", 0x03, COMMAND, ["f"; 3]);
+    app.describe_until(|d| cards(d).is_empty() && d.find("find", "bar").is_some());
+    assert_eq!(app.ask("commit found"), "ok");
+    let found = described_text(&mut app);
+    assert!(found.lines().any(|line| line.starts_with("find bar ") && line.ends_with(" text found")), "{found}");
+}
+
+#[test]
+fn the_card_that_names_a_terminal_selects_and_copies_what_it_says_and_nothing_behind_it() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", r"printf '\033]0;first\007'; echo behind the card; exec cat"]);
+    ms.ok(&["focus", &id]);
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("pane", &id).is_some());
+    ms.wait_for_screen(&id, |rows| rows.contains(&"behind the card"));
+    // A word of the Terminal is selected, and stays so behind the card.
+    let [x, y, _, _] = shown.find("pane", &id).unwrap();
+    assert_eq!(app.ask(&format!("mouse down 0 {} {} 2", x + 6, y + 6)), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {} {}", x + 6, y + 6)), "ok");
+    assert_eq!(app.ask("copy"), "ok behind");
+    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Terminal…"));
+    let says = |text: &str| format!("terminal {id} text {text}");
+    // What the card says, all selected as it opens, is what Copy copies:
+    // what the App calls the Terminal, as its window is called.
+    window_called(&mut app, "first");
+    assert_eq!(app.ask(&rename), "ok");
+    rename_card_until(&mut app, Some(&says("first selected")));
+    assert_eq!(app.ask("copy"), "ok first");
+    // With nothing selected, nothing is copied: neither what the card says
+    // nor what is selected in the Terminal behind it.
+    key(&mut app, "down", 0x7b, 0, LEFT);
+    assert_eq!(app.ask("commit  api"), "ok");
+    rename_card_until(&mut app, Some(&says("first api")));
+    assert_eq!(app.ask("copy"), "ok first");
+    // Select All selects what the card says again, and the card stays.
+    assert_eq!(app.ask("select-all"), "ok");
+    rename_card_until(&mut app, Some(&says("first api selected")));
+    assert_eq!(app.ask("copy"), "ok first api");
+    // What is typed then replaces it, as when the card opened; and return
+    // keeps what was typed, though all of it is selected again.
+    assert_eq!(app.ask("commit api"), "ok");
+    rename_card_until(&mut app, Some(&says("api")));
+    assert_eq!(app.ask("select-all"), "ok");
+    rename_card_until(&mut app, Some(&says("api selected")));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    rename_card_until(&mut app, None);
+    // The Core names it, and tells the App, whose window is called so.
+    window_called(&mut app, "api");
+    assert!(facts_line(&ms, &id).starts_with(&format!("terminal {id}\tapi\t")), "{}", facts_line(&ms, &id));
+    // All of nothing is nothing to copy.
+    assert_eq!(app.ask(&rename), "ok");
+    rename_card_until(&mut app, Some(&says("api selected")));
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    assert_eq!(app.ask("select-all"), "ok");
+    rename_card_until(&mut app, Some(&says(" selected")));
+    assert_eq!(app.ask("copy"), "ok first api");
+    // The card put away, Copy is the Terminal's again, and what was
+    // selected there still is: the word, not all of it.
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    rename_card_until(&mut app, None);
+    assert_eq!(app.ask("copy"), "ok behind");
+}
+
+#[test]
+fn a_terminal_that_closes_while_it_is_named_takes_its_card_with_it() {
+    let ms = Moonship::new();
+    let named = ms.open(&["sh", "-c", r"printf '\033]0;first\007'; exec cat"]);
+    let other = ms.open(&["sh", "-c", "echo behind the card; exec cat"]);
+    let third = ms.open(&["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &named]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &named).is_some() && d.find("row", &third).is_some());
+    ms.wait_for_screen(&other, |rows| rows.contains(&"behind the card"));
+    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Terminal…"));
+    let card = format!("terminal {named} text first selected");
+    window_called(&mut app, "first");
+    assert_eq!(app.ask(&rename), "ok");
+    rename_card_until(&mut app, Some(&card));
+    // Another Terminal closing leaves the card as it is.
+    ms.ok(&["close", &third]);
+    app.describe_until(|d| d.find("row", &third).is_none());
+    assert_eq!(rename_card(&mut app).as_deref(), Some(card.as_str()));
+    // Its own closed from elsewhere, as a script closes it: the card goes
+    // with it, and the App shows the Terminal beside it.
+    ms.ok(&["close", &named]);
+    let shown = app.describe_until(|d| d.find("row", &named).is_none() && d.find("pane", &other).is_some());
+    assert!(cards(&shown).is_empty(), "{:?}", cards(&shown));
+    // No card takes anything from behind nothing: what is typed reaches
+    // the Terminal shown, Select All and Copy are its own, and the first
+    // ⌘W is for it, a program at work, so the App asks.
+    assert_eq!(app.ask("commit typed"), "ok");
+    ms.wait_for_screen(&other, |rows| rows.contains(&"typed"));
+    assert_eq!(app.ask("select-all"), "ok");
+    let copied = app.ask("copy");
+    assert!(copied.starts_with("ok behind the card\\ntyped"), "{copied}");
+    key(&mut app, "down", 0x0d, COMMAND, ["w"; 3]);
+    app.describe_until(|d| cards(d) == ["close"]);
+}
+
+#[test]
+fn select_all_and_copy_reach_no_terminal_behind_the_switcher() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "echo behind the card; exec cat"]);
+    ms.ok(&["focus", &id]);
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("pane", &id).is_some());
+    ms.wait_for_screen(&id, |rows| rows.contains(&"behind the card"));
+    let [x, y, _, _] = shown.find("pane", &id).unwrap();
+    assert_eq!(app.ask(&format!("mouse down 0 {} {} 2", x + 6, y + 6)), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {} {}", x + 6, y + 6)), "ok");
+    assert_eq!(app.ask("copy"), "ok behind");
+    let go_to = format!("command {}", menu_command(&mut app, "Window", "Go to Terminal…"));
+    let typed = |app: &mut AppWindow| switcher_shown(app).map(|(typed, _, _)| typed);
+    // The switcher has no selection: Select All does nothing there. It
+    // stays, with what was typed, and what is typed next goes after it.
+    assert_eq!(app.ask(&go_to), "ok");
+    app.describe_until(|d| cards(d) == ["switcher"]);
+    assert_eq!(app.ask("commit ca"), "ok");
+    assert_eq!(app.ask("select-all"), "ok");
+    assert_eq!(app.ask("commit t"), "ok");
+    assert_eq!(typed(&mut app).as_deref(), Some("cat"));
+    // Nor did it select the Terminal behind: there, the word still is.
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| cards(d).is_empty());
+    assert_eq!(app.ask("copy"), "ok behind");
+    // All of the Terminal selected, Copy copies nothing of it from behind
+    // the switcher; with the switcher away, it does.
+    assert_eq!(app.ask("select-all"), "ok");
+    assert_eq!(app.ask(&go_to), "ok");
+    app.describe_until(|d| cards(d) == ["switcher"]);
+    assert_eq!(app.ask("copy"), "ok behind");
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| cards(d).is_empty());
+    assert_eq!(app.ask("copy"), "ok behind the card");
+}
+
+#[test]
+fn a_card_is_drawn_again_when_a_command_selects_all_it_says_or_closes_it() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &id]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    let frames = |app: &mut AppWindow| app.ask("stats").split(' ').nth(2).map_or(0, |drawn| drawn.split(',').filter(|time| !time.is_empty()).count());
+    // How many frames were drawn, once no more are: nothing is drawn while
+    // nothing changes, so a frame drawn after a command is the one it
+    // asked for.
+    let settled = |app: &mut AppWindow| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let before = frames(app);
+            std::thread::sleep(Duration::from_millis(300));
+            if frames(app) == before {
+                return before;
+            }
+            assert!(Instant::now() < deadline, "frames are drawn while nothing changes");
+        }
+    };
+    let drawn_after = |app: &mut AppWindow, before: usize, or: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while frames(app) == before {
+            assert!(Instant::now() < deadline, "{or}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Terminal…"));
+    let go_to = format!("command {}", menu_command(&mut app, "Window", "Go to Terminal…"));
+    // The card that names a Terminal, nothing of it selected: Select All
+    // shows all of it selected.
+    assert_eq!(app.ask(&rename), "ok");
+    app.describe_until(|d| cards(d) == ["rename"]);
+    key(&mut app, "down", 0x7b, 0, LEFT);
+    let before = settled(&mut app);
+    assert_eq!(app.ask("select-all"), "ok");
+    drawn_after(&mut app, before, "all the card says is selected, and not drawn so");
+    // ⌘W closes it, and the switcher: each is gone from the window.
+    for (card, open) in [("rename", None), ("switcher", Some(&go_to))] {
+        if let Some(open) = open {
+            assert_eq!(app.ask(open), "ok");
+        }
+        app.describe_until(|d| cards(d) == [card]);
+        let before = settled(&mut app);
+        key(&mut app, "down", 0x0d, COMMAND, ["w"; 3]);
+        app.describe_until(|d| cards(d).is_empty());
+        drawn_after(&mut app, before, &format!("the {card} card is put away, and still drawn"));
+    }
+}
+
 #[test]
 fn a_follower_that_falls_behind_hears_the_latest_not_everything() {
     let ms = Moonship::new();

@@ -693,7 +693,7 @@ say the word and it changes.
   its comment kept, or a new line at the end; every other line as it
   was; the file replaced whole by a rename, in the folder of the file it
   links to if it is a link, so dotfiles stay linked. Escape, a click
-  beside the card, or ⌘, again puts it away. The dark theme last chosen
+  beside the card, ⌘, again or ⌘W puts it away. The dark theme last chosen
   is remembered while the light theme alone is, so Auto comes back to it,
   and the light one while the dark one alone is.
 - **Opened with no Terminal at all, the App opens a shell**, as a terminal
@@ -726,6 +726,32 @@ say the word and it changes.
 - **An Agent with Helpers asks too, with "Close its Helpers too" checked**,
   as decided (offer to close them, never close them unasked); unchecking
   it leaves the Helpers open as ordinary Terminals.
+- **⌘W closes what is in front** (since 2026-12-12): with a card over the
+  window, that is the card, and no Terminal behind it, as ⌘W closes a
+  Settings window and not the window behind it. It puts away the
+  settings screen, the card that names a Terminal, ⌘P's card, or the
+  card that sets the agents up or asks about Claude Code's hook, which
+  it answers as any command does; pressed again, it closes the
+  Terminal. Measured before: a shell at its prompt was gone at once
+  with the settings screen or the card that names a Terminal, and
+  behind ⌘P's card, which stayed. The card that asks whether to close
+  stays: it is the question.
+- **One card shows at a time, and a command is the card's own or puts it
+  away** (since 2026-12-12). The settings screen opens in place of ⌘P's
+  card or the card that names a Terminal, as each of those opens in
+  place of it and of the other: two showed at once before. Every other
+  command puts ⌘P's card away too, as it did the others, and then does
+  what it does: before, ⌘T opened a Terminal behind it, and ⌘F a find
+  bar that took no keys. While a card is typed in, Select All and Copy
+  are the card's, as in any text field, and reach no Terminal behind
+  it: the card that names a Terminal selects what it says again, and
+  copies it while all of it is selected, as a field of the settings
+  screen does; ⌘P's card, which has no selection, does nothing. Before,
+  Select All put the card that names a Terminal away, what was typed
+  lost, and selected the Terminal behind. Return there keeps what was
+  typed however it is selected: only a card nothing was done to changes
+  nothing. Proven by tests of the card and of the App through the
+  control channel, against 35 deliberately broken builds.
 - **`moonship render` draws as the App would**: in the settings' font and
   size, and in their theme for a dark appearance unless `--theme` names
   one (a command has no appearance of its own to follow).
@@ -851,7 +877,8 @@ say the word and it changes.
   the start of a word in it, then within it, then in the folder or the
   Agent's name, then as letters in their order; among equals, the
   Sidebar's order. Up and down, or ⌃P and ⌃N, choose; return shows the one
-  chosen; escape, ⌘P again, or a click off the card puts it away; a click
+  chosen; escape, ⌘P again, a click off the card or any other command
+  puts it away (above, with ⌘W); a click
   on a row shows it. Nothing typed reaches a program while it shows. The
   chosen row is filled with a touch of the label's color, which shows on
   the card in the light theme too, where the Sidebar's white would not.
@@ -1642,7 +1669,10 @@ say the word and it changes.
   of it selected: typing replaces it, an arrow keeps it and types after
   it. Return keeps what is typed; Escape, or a click off the card, keeps
   the name as it was; Return with nothing changed changes nothing, so
-  that the title stays the program's to change. An empty name gives the
+  that the title stays the program's to change. Select All and Copy are
+  the card's (above). A Terminal that closes while it is named takes
+  its card with it: before, the card was shown no more, and still took
+  what was typed. An empty name gives the
   title back. `moonship rename <id> <name>` is its twin for scripts and
   tests. Not edited in place in the row: no peer does, and a double
   click on a row already shows its Terminal.
@@ -1848,7 +1878,8 @@ say the word and it changes.
   add there, from the same constant `moonship hooks install` writes, and
   the command that takes it away. Add adds it as that command does. Don't
   Add, escape, a click beside the card, a menu command or the settings
-  all put it away, and each is the answer: asked once means once. Return
+  all put it away, and each is the answer: asked once means once (⌘W
+  among them, which closes no Terminal from behind it). Return
   does not add it: the card comes unasked, and a return meant for a shell
   must not change another program's settings. Settings Moonship cannot
   change (not strictly JSON, say) stay as they were, and the card says

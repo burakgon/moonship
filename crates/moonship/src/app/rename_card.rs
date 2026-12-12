@@ -33,18 +33,20 @@ mod size {
 /// What the line at the top says.
 const CAPTION: &str = "Rename Terminal";
 
-/// A Terminal being named: which, what the field says, and whether all of
-/// it is still selected, as it is when the card opens.
+/// A Terminal being named: which, what the field says, whether all of it
+/// is selected, as it is when the card opens, and whether anything was done
+/// to it since.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renaming {
     pub id: u32,
     pub text: String,
     pub selected: bool,
+    edited: bool,
 }
 
 impl Renaming {
     pub fn new(id: u32, name: String) -> Renaming {
-        Renaming { id, text: name, selected: true }
+        Renaming { id, text: name, selected: true, edited: false }
     }
 
     /// Text typed or pasted: it replaces what is selected, else goes at the
@@ -54,6 +56,7 @@ impl Renaming {
         if line.is_empty() {
             return;
         }
+        self.edited = true;
         if std::mem::take(&mut self.selected) {
             self.text.clear();
         }
@@ -63,6 +66,7 @@ impl Renaming {
     /// Delete: what is selected, else the last character; with Option, the
     /// last word; with Command, everything, as the find bar takes back.
     pub fn delete(&mut self, option: bool, command: bool) {
+        self.edited = true;
         if std::mem::take(&mut self.selected) || command {
             self.text.clear();
         } else if option {
@@ -76,6 +80,24 @@ impl Renaming {
     /// An arrow: nothing is selected any more, and the caret is at the end.
     pub fn deselect(&mut self) {
         self.selected = false;
+        self.edited = true;
+    }
+
+    /// Select All: all the field says is selected again.
+    pub fn select_all(&mut self) {
+        self.selected = true;
+    }
+
+    /// What Copy copies: all the field says, while all of it is selected.
+    pub fn copied(&self) -> Option<&str> {
+        (self.selected && !self.text.is_empty()).then_some(self.text.as_str())
+    }
+
+    /// The name return gives, and the Terminal it is given to: what the
+    /// field says, unless nothing was done to what the card opened with.
+    /// That changes nothing, so that a title stays its program's to change.
+    pub fn name(self) -> Option<(u32, String)> {
+        self.edited.then_some((self.id, self.text))
     }
 }
 
@@ -190,6 +212,54 @@ mod tests {
         renaming.deselect();
         renaming.type_in(" logs");
         assert_eq!(renaming.text, "api logs");
+    }
+
+    #[test]
+    fn select_all_selects_what_the_field_says_again_and_copy_copies_it_only_then() {
+        let mut renaming = Renaming::new(3, "zsh".into());
+        assert_eq!(renaming.copied(), Some("zsh"));
+        renaming.deselect();
+        assert_eq!(renaming.copied(), None);
+        renaming.type_in(" logs");
+        renaming.select_all();
+        assert_eq!((renaming.selected, renaming.copied()), (true, Some("zsh logs")));
+        // What is typed replaces it, as when the card opened.
+        renaming.type_in("api");
+        assert_eq!((renaming.text.as_str(), renaming.selected, renaming.copied()), ("api", false, None));
+        // All of nothing is nothing to copy.
+        renaming.delete(false, true);
+        renaming.select_all();
+        assert_eq!((renaming.selected, renaming.copied()), (true, None));
+    }
+
+    #[test]
+    fn return_gives_the_name_once_anything_was_done_to_it_however_it_is_selected() {
+        let opened = || Renaming::new(3, "zsh".into());
+        // Nothing done, nothing to change; and Select All does nothing to
+        // what is all selected already.
+        assert_eq!(opened().name(), None);
+        let mut renaming = opened();
+        renaming.select_all();
+        assert_eq!(renaming.name(), None);
+        // Typed, taken back or kept by an arrow, it is the name, selected
+        // again or not.
+        let mut renaming = opened();
+        renaming.type_in("api");
+        assert_eq!(renaming.clone().name(), Some((3, "api".to_owned())));
+        renaming.select_all();
+        assert_eq!(renaming.name(), Some((3, "api".to_owned())));
+        let mut renaming = opened();
+        renaming.delete(false, false);
+        renaming.select_all();
+        assert_eq!(renaming.name(), Some((3, String::new())));
+        let mut renaming = opened();
+        renaming.deselect();
+        renaming.select_all();
+        assert_eq!(renaming.name(), Some((3, "zsh".to_owned())));
+        // Nothing typed is nothing done.
+        let mut renaming = opened();
+        renaming.type_in("\u{1b}");
+        assert_eq!(renaming.name(), None);
     }
 
     #[test]

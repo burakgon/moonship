@@ -903,26 +903,48 @@ impl Viewer {
             Event::Command(number) => match Command::numbered(number) {
                 // Asked already.
                 Some(Command::CloseTerminal) if self.closing.is_some() => {}
+                // One card at a time: the settings screen opens in place
+                // of the switcher or the card that names a Terminal.
                 Some(Command::Settings) => {
                     self.put_away_closing(view);
                     self.put_away_hook(view);
+                    self.switching = None;
+                    self.renaming = None;
                     self.toggle_settings(view);
                 }
-                // In a field of the settings screen, Select All selects
-                // what the field says, as in any text field.
+                // While a card is typed in, Select All is the card's, as in
+                // any text field, and selects nothing of the Terminal
+                // behind it: a field of the settings screen and the card
+                // that names a Terminal select what they say again; the
+                // switcher, which has no selection, does nothing.
                 Some(Command::SelectAll) if let Some(screen) = self.screen.as_mut().filter(|screen| screen.typing().is_some()) => {
                     screen.select_all();
                     view.request_frame();
                 }
+                Some(Command::SelectAll) if let Some(renaming) = &mut self.renaming => {
+                    renaming.select_all();
+                    view.request_frame();
+                }
+                Some(Command::SelectAll) if self.switching.is_some() => {}
                 Some(command) => {
-                    // Every other command puts the cards away.
+                    // Every other command puts the cards away: the one
+                    // that asks, and the one the user opened.
                     self.put_away_closing(view);
+                    let asked = self.hooking.is_some();
                     self.put_away_hook(view);
-                    self.renaming = None;
+                    let switching = self.switching.take().is_some();
+                    let in_front = asked | switching | self.renaming.take().is_some() | self.screen.is_some();
                     if self.screen.is_some() {
                         self.toggle_settings(view);
                     }
+                    if in_front {
+                        view.request_frame();
+                    }
                     match command {
+                        // Close Terminal closes what is in front, as ⌘W
+                        // closes a Settings window and not the window
+                        // behind it: with a card there, that was the card.
+                        Command::CloseTerminal if in_front => {}
                         Command::CloseTerminal => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.ask_to_close(id);
@@ -941,9 +963,9 @@ impl Viewer {
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::GoToTerminal => {
-                            self.switching = match self.switching {
-                                Some(_) => None,
-                                None => self.bar.as_ref().map(|_| Switcher::default()),
+                            self.switching = match switching {
+                                true => None,
+                                false => self.bar.as_ref().map(|_| Switcher::default()),
                             };
                             view.request_frame();
                         }
@@ -1448,11 +1470,11 @@ impl Viewer {
                 let bytes = lock(&pane.live).screen.modes().paste(&text);
                 self.type_in(view, bytes);
             }
-            // In a field of the settings screen, Copy copies what the
-            // field says while all of it is selected, as in any text
-            // field, and nothing of the Terminal behind the screen.
-            Event::Copy if self.screen.as_ref().is_some_and(|screen| screen.typing().is_some()) => {
-                if let Some(text) = self.screen.as_ref().and_then(SettingsScreen::selected)
+            // While a card is typed in, Copy is the card's too: it copies
+            // what the card says while all of it is selected, as in any
+            // text field, and nothing of the Terminal behind it.
+            Event::Copy if let Some(text) = self.typed_in() => {
+                if let Some(text) = text
                     && let Err(reason) = view.set_pasteboard_text(text)
                 {
                     eprintln!("moonship: cannot copy: {reason}");
@@ -1838,6 +1860,13 @@ impl Viewer {
                 && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&card.id))
             {
                 self.closing = None;
+            }
+            // Nor does one gone while it was being named need a name: its
+            // card, shown no more, would still take the keys.
+            if let Some(renaming) = &self.renaming
+                && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&renaming.id))
+            {
+                self.renaming = None;
             }
             if !std::mem::replace(&mut self.told, true) {
                 // Opened with no Terminal at all, the App opens one.
@@ -2543,6 +2572,20 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// What Copy copies while a card is typed in: all the card says, while
+    /// all of it is selected, else nothing. `None` while no card is: a
+    /// field of the settings screen, the card that names a Terminal, or the
+    /// switcher, which has no selection.
+    fn typed_in(&self) -> Option<Option<&str>> {
+        if let Some(screen) = &self.screen {
+            return screen.typing().map(|_| screen.selected());
+        }
+        if let Some(renaming) = &self.renaming {
+            return Some(renaming.copied());
+        }
+        self.switching.as_ref().map(|_| None)
+    }
+
     /// The card that names a Terminal, laid out over the Main area, while
     /// it shows and its Terminal is still there.
     fn rename_card(&self) -> Option<rename_card::Card> {
@@ -2570,8 +2613,8 @@ impl Viewer {
         match key.code {
             ESCAPE => self.renaming = None,
             RETURN | ENTER => {
-                if let Some(Renaming { id, text, selected: false }) = self.renaming.take() {
-                    let _ = self.requests.send((Request::Rename { id, name: text }, None));
+                if let Some((id, name)) = self.renaming.take().and_then(Renaming::name) {
+                    let _ = self.requests.send((Request::Rename { id, name }, None));
                 }
             }
             DELETE => renaming.delete(key.modifiers & modifiers::OPTION != 0, key.modifiers & modifiers::COMMAND != 0),
