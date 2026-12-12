@@ -30,7 +30,8 @@ const RESERVE: usize = 16 << 10;
 const STREAMS: usize = 256;
 const MAX_REQUEST: usize = 16 << 20;
 const MAX_PENDING: usize = 32 << 20;
-const HEARTBEAT: Duration = Duration::from_secs(5);
+const IDLE: Duration = Duration::from_secs(5);
+const ACTIVE: Duration = Duration::from_secs(1);
 const EXPIRED: Duration = Duration::from_secs(12);
 const EMPTY: sys::Kevent = sys::Kevent {
     ident: 0,
@@ -161,6 +162,68 @@ pub(super) enum Side<'a> {
     Client(&'a Local<'a>),
     Host(super::worker::Keeper, &'a std::os::unix::net::UnixDatagram),
 }
+// An idle route costs one small exchange per five seconds. With a
+// live viewer we must also recognize a connection that stops moving
+// without closing the pipe. A slow transfer is still making progress.
+struct Heartbeat {
+    sent: Instant,
+    waiting: bool,
+    progress: Instant,
+    reported: Option<Instant>,
+    tolerance: Duration,
+    serial: u32,
+}
+impl Heartbeat {
+    fn new(now: Instant) -> Self {
+        Self {
+            sent: now - IDLE,
+            waiting: false,
+            progress: now,
+            reported: None,
+            tolerance: EXPIRED,
+            serial: 0,
+        }
+    }
+
+    fn poll(&mut self, now: Instant, active: bool) -> io::Result<(Option<u32>, Duration)> {
+        let interval = if active { ACTIVE } else { IDLE };
+        if !self.waiting {
+            if now < self.sent + interval {
+                return Ok((None, self.sent + interval - now));
+            }
+            self.sent = now;
+            self.progress = now;
+            self.waiting = true;
+            self.serial = self.serial.wrapping_add(1);
+            return Ok((Some(self.serial), if active { self.tolerance } else { EXPIRED }));
+        }
+        let mut until = self.sent + EXPIRED;
+        if active {
+            until = until.min(self.progress + self.tolerance);
+        }
+        if now >= until {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "bridge heartbeat expired"));
+        }
+        Ok((None, until - now))
+    }
+
+    fn reply(&mut self, now: Instant) -> Option<Duration> {
+        if !self.waiting {
+            return None;
+        }
+        self.waiting = false;
+        let elapsed = now - self.sent;
+        // Eight round trips give a high-latency path time to recover
+        // from loss. A single slow reply extends the next deadline.
+        self.tolerance = (elapsed * 8).clamp(Duration::from_secs(2), EXPIRED);
+        if self.reported.is_some_and(|at| now - at < IDLE) {
+            return None;
+        }
+        self.reported = Some(now);
+        Some(elapsed)
+    }
+}
+
 struct Link<'a> {
     stop: RawFd,
     stopped: bool,
@@ -177,9 +240,7 @@ struct Link<'a> {
     flight: Flight,
     pending: usize,
     local: Option<&'a Local<'a>>,
-    heartbeat: Option<Instant>,
-    tick: Instant,
-    serial: u32,
+    heartbeat: Heartbeat,
 }
 
 fn listen(q: &sys::Kqueue, fd: RawFd, read: bool) -> io::Result<()> {
@@ -231,9 +292,7 @@ pub(super) fn run(reader: File, writer: File, side: Side<'_>) -> io::Result<bool
         flight: Flight::new(),
         pending: 0,
         local,
-        heartbeat: None,
-        tick: Instant::now() - HEARTBEAT,
-        serial: 0,
+        heartbeat: Heartbeat::new(Instant::now()),
     }
     .serve()
 }
@@ -389,9 +448,9 @@ impl Link<'_> {
                 }
             }
             PING if self.local.is_none() && bytes.is_empty() => self.packet(PONG, id, &[]),
-            PONG if self.local.is_some() && bytes.is_empty() && self.serial == id => {
-                if let Some(sent) = self.heartbeat.take() {
-                    self.local.unwrap().measured(sent.elapsed());
+            PONG if self.local.is_some() && bytes.is_empty() && self.heartbeat.serial == id => {
+                if let Some(delay) = self.heartbeat.reply(Instant::now()) {
+                    self.local.unwrap().measured(delay);
                 }
             }
             OPEN if self.local.is_none() && bytes.is_empty() => match cli::connect_running()? {
@@ -470,6 +529,9 @@ impl Link<'_> {
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => return Ok(()),
             Err(e) => return Err(e),
         };
+        if self.heartbeat.waiting {
+            self.heartbeat.progress = Instant::now();
+        }
         self.input.push(&buffer[..n]);
         // Keep the input allocation across rounds. The packet body
         // borrows it until receive returns.
@@ -513,20 +575,11 @@ impl Link<'_> {
         let mut buf = vec![0; 2 * CHUNK];
         loop {
             let timeout = if self.local.is_some() {
-                if let Some(sent) = self.heartbeat {
-                    if sent.elapsed() >= EXPIRED {
-                        return Err(io::Error::new(io::ErrorKind::TimedOut, "bridge heartbeat expired"));
-                    }
-                    Some(EXPIRED.saturating_sub(sent.elapsed()))
-                } else {
-                    if self.tick.elapsed() >= HEARTBEAT {
-                        self.serial = self.serial.wrapping_add(1);
-                        self.tick = Instant::now();
-                        self.heartbeat = Some(self.tick);
-                        self.packet(PING, self.serial, &[]);
-                    }
-                    Some(HEARTBEAT.saturating_sub(self.tick.elapsed()))
+                let (ping, after) = self.heartbeat.poll(Instant::now(), !self.channels.is_empty())?;
+                if let Some(serial) = ping {
+                    self.packet(PING, serial, &[]);
                 }
+                Some(after)
             } else {
                 None
             };
@@ -637,6 +690,25 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_silent_route_expires_sooner_for_a_viewer_but_a_slow_route_can_keep_moving() {
+        let t = Instant::now();
+        let s = Duration::from_secs;
+        let mut pulse = Heartbeat::new(t);
+        assert_eq!(pulse.poll(t, false).unwrap(), (Some(1), s(12)));
+        let latency = Duration::from_millis(10);
+        assert_eq!(pulse.reply(t + latency), Some(latency));
+        assert_eq!(pulse.poll(t + s(1), false).unwrap(), (None, s(4)));
+        assert_eq!(pulse.poll(t + s(1), true).unwrap(), (Some(2), s(2)));
+        pulse.progress = t + s(2);
+        assert_eq!(pulse.poll(t + s(3), true).unwrap(), (None, s(1)));
+        assert!(pulse.poll(t + s(4), true).is_err());
+        assert_eq!(pulse.reply(t + s(4)), None);
+        assert_eq!(pulse.poll(t + s(4), true).unwrap(), (Some(3), s(12)));
+        pulse.progress = t + s(15);
+        assert!(pulse.poll(t + s(16), true).is_err());
+    }
+
     #[test]
     fn a_long_fast_path_can_fill_its_pipe_without_filling_a_slow_path_with_old_output() {
         let mut link = Flight::new();

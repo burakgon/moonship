@@ -46,6 +46,8 @@ def exercise(a, base, remote, ssh):
     client = str(Path(a.client).resolve())
     host = remote + "/host"
     route = [a.address, "--bin", host]
+    if a.identity:
+        route += ["--identity", a.identity]
     if a.host_key_alias:
         route += ["--host-key-alias", a.host_key_alias]
 
@@ -104,8 +106,10 @@ def exercise(a, base, remote, ssh):
         if host not in name or "bridge serve" not in name:
             raise RuntimeError("the probe SSH process changed")
         start = time.monotonic()
-        os.kill(transport, signal.SIGKILL)
-        until(lambda: not live())
+        # A stopped SSH process holds both pipes open. A successful write
+        # to its stdin cannot stand in for a reply from the other computer.
+        os.kill(transport, signal.SIGSTOP if a.stall else signal.SIGKILL)
+        until(lambda: not live(), seconds=22)
         ask("commit discarded")
         until(live)
         print(f"Automatic recovery to fresh pane {(time.monotonic()-start)*1000:.2f} ms", flush=True)
@@ -116,7 +120,7 @@ def exercise(a, base, remote, ssh):
         until(live)
         until(lambda: "after-cut" in screen())
         if a.also:
-            bridge("set", a.also, "--bin", host)
+            bridge("set", a.also, "--bin", host, *(["--identity", a.identity] if a.identity else []))
             timed("Alternate route", lambda: bridge("connect"))
             until(live)
             ask("commit alternate")
@@ -166,14 +170,18 @@ def main():
     parser.add_argument("address")
     parser.add_argument("remote_bin", help="absolute executable path on the host")
     parser.add_argument("--host-key-alias")
+    parser.add_argument("--identity", help="absolute path to an OpenSSH identity on this client")
     parser.add_argument("--also", help="second SSH alias for the same host")
     parser.add_argument("--samples", type=int, default=100)
+    parser.add_argument("--stall", action="store_true", help="freeze SSH to exercise heartbeat detection")
     parser.add_argument("--compare", nargs=argparse.REMAINDER)
     a = parser.parse_args()
     if not re.fullmatch("/[A-Za-z0-9_./+-]+", a.remote_bin):
         parser.error("use a simple absolute path")
     ssh = ["/usr/bin/ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
            "-oControlPath=none", "-oConnectTimeout=8", "-oForwardAgent=no", "-oClearAllForwardings=yes"]
+    if a.identity:
+        ssh += ["-oIdentitiesOnly=yes", "-i", a.identity]
     if a.host_key_alias:
         ssh += ["-o", "HostKeyAlias=" + a.host_key_alias]
     ssh += ["--", a.address]

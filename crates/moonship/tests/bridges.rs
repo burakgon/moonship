@@ -214,6 +214,35 @@ fn a_lost_transport_and_a_core_handoff_preserve_the_program_and_do_not_repeat_in
 }
 
 #[test]
+fn an_open_transport_that_stops_answering_does_not_freeze_a_live_window() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let id = id.trim();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.ask("describe").contains(&format!("pane {id} ")));
+    app.ask("commit received");
+    until(|| pair.there.ok(&["read", id]).contains("received"));
+    let journal = pair.here.0.join("connections");
+    let pid: u32 = std::fs::read_to_string(&journal).unwrap().trim().parse().unwrap();
+    // An open pipe can still accept writes after a laptop loses its route.
+    // Stop our stand-in for SSH, keeping both descriptors open.
+    assert!(
+        Command::new("kill")
+            .args(["-STOP", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    pair.there.ok(&["write", id, " changed"]);
+    until(|| {
+        std::fs::read_to_string(&journal).unwrap().lines().count() == 2
+            && app.ask("describe").contains("bridge studio 0 0 0 0 online")
+    });
+    app.ask("commit restored");
+    until(|| pair.there.ok(&["read", id]).contains("received changedrestored"));
+}
+
+#[test]
 fn changing_routes_keeps_the_original_computers_identity() {
     let pair = Pair::new();
     pair.run(&["bridge", "set", "studio", "user@192.0.2.5", "--port", "22"]);
