@@ -28,11 +28,11 @@ impl Bar {
             return Some(Cow::Borrowed("Drag to resize · Double-click to balance"));
         }
         Some(Cow::Borrowed(match self.button_at(x, y)? {
-            Button::Browser(id) if self.browsers.visible(id) => "Hide Browser Pane (⇧⌘B)",
-            Button::Browser(_) => "Show Browser Pane (⇧⌘B)",
-            Button::NewHelper(_) => "New Helper (⌥⌘T) · Right-click to ask or start an agent",
+            Button::Browser(id) if self.browsers.visible(id) => if cfg!(target_os="linux") {"Hide Browser Pane (Ctrl+Shift+B)"} else {"Hide Browser Pane (⇧⌘B)"},
+            Button::Browser(_) => if cfg!(target_os="linux") {"Show Browser Pane (Ctrl+Shift+B)"} else {"Show Browser Pane (⇧⌘B)"},
+            Button::NewHelper(_) => if cfg!(target_os="linux") {"New Helper (Ctrl+Alt+Shift+T) · Right-click to ask or start an agent"} else {"New Helper (⌥⌘T) · Right-click to ask or start an agent"},
             Button::Mode(_) => "Switch between a question and a task with edits (Tab)",
-            Button::Hide(_) => "Hide Helper (⌘W)",
+            Button::Hide(_) => if cfg!(target_os="linux") {"Hide Helper (Ctrl+Shift+W)"} else {"Hide Helper (⌘W)"},
             Button::Detach(_) => "Move to Tab",
             Button::Fold(id) if self.folded.contains(&id) => "Show Helpers",
             Button::Fold(_) => "Collapse Helpers",
@@ -40,10 +40,11 @@ impl Bar {
             Button::More(..) => "Go to a Helper",
             Button::RowClose(id) if self.browsers.anchor(id).is_some() => "Close Browser Pane",
             Button::RowClose(_) | Button::Close(_) => "Close Terminal",
-            Button::Right(_) => "New Pane to the Right (⌘D)",
-            Button::Below(_) => "New Pane Below (⇧⌘D)",
-            Button::New => "New Terminal (⌘T)",
-            Button::Commands => "Search Commands (⇧⌘P)",
+            Button::Right(_) => if cfg!(target_os="linux") {"New Pane to the Right (Ctrl+Shift+D)"} else {"New Pane to the Right (⌘D)"},
+            Button::Below(_) => if cfg!(target_os="linux") {"New Pane Below (Super+Shift+D)"} else {"New Pane Below (⇧⌘D)"},
+            Button::New => if cfg!(target_os="linux") {"New Terminal (Ctrl+Shift+T)"} else {"New Terminal (⌘T)"},
+            Button::Computers => "Computers",
+            Button::Commands => if cfg!(target_os="linux") {"Search Commands (Ctrl+Shift+P)"} else {"Search Commands (⇧⌘P)"},
             Button::Update => return None,
         }))
     }

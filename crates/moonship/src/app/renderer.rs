@@ -6,14 +6,17 @@
 use std::collections::HashMap;
 use std::sync::mpsc;
 
-use macos::metal::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
+use desktop::graphics::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
 use vt::{Attrs, CursorShape, Underline};
 
 use super::glyphs::{Atlas, Glyph, Glyphs, Style};
 use super::icons::Icon;
 use super::theme::{Rgb, Rgba, Theme};
 
+#[cfg(target_os = "macos")]
 const SHADERS: &str = include_str!("shaders.metal");
+#[cfg(target_os = "linux")]
+const SHADERS: &str = "";
 
 /// How many frames may be drawn at once: the CPU fills one while the GPU
 /// draws another and the display shows a third.
@@ -241,7 +244,7 @@ impl Renderer {
         let (answer, read) = mpsc::channel();
         std::thread::spawn(move || {
             for (key, png) in asked {
-                if answer.send((key, macos::png::render(&png, vt::IMAGE_BYTES / 4))).is_err() {
+                if answer.send((key, desktop::png::render(&png, vt::IMAGE_BYTES / 4))).is_err() {
                     return;
                 }
                 wake();
@@ -338,6 +341,7 @@ impl Renderer {
         let index = self.next;
         self.next = (self.next + 1) % IN_FLIGHT;
         let slot = &mut self.slots[index];
+        #[cfg(target_os = "macos")]
         if let Some(frame) = slot.frame.take() {
             frame.wait();
         }
@@ -375,7 +379,7 @@ impl Renderer {
             }
             (w > 0 && h > 0).then_some((x, y, w, h))
         };
-        let draw_layer = |e: &mut macos::metal::Encoder, layer: usize, range: std::ops::Range<usize>| {
+        let draw_layer = |e: &mut desktop::graphics::Encoder, layer: usize, range: std::ops::Range<usize>| {
             if pictures.is_empty() {
                 return;
             }
@@ -394,7 +398,7 @@ impl Renderer {
             }
             e.scissor(0, 0, size.0, size.1);
         };
-        let draw_ink = |e: &mut macos::metal::Encoder, quads: std::ops::Range<usize>| {
+        let draw_ink = |e: &mut desktop::graphics::Encoder, quads: std::ops::Range<usize>| {
             if quads.is_empty() {
                 return;
             }
@@ -405,7 +409,7 @@ impl Renderer {
             e.fragment_texture(1, color);
             e.strips(4, quads.len());
         };
-        let draw_views = |e: &mut macos::metal::Encoder, range: std::ops::Range<usize>, text, clip| {
+        let draw_views = |e: &mut desktop::graphics::Encoder, range: std::ops::Range<usize>, text, clip| {
             e.pipeline(backgrounds);
             for i in range.clone() {
                 let (offset, grid) = grids[i];
@@ -531,7 +535,7 @@ fn pixels(image: &vt::Image) -> Pixels {
     match image.format {
         vt::ImageFormat::Rgb => Ok((width, height, image.data.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect())),
         vt::ImageFormat::Rgba => Ok((width, height, image.data.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [premultiplied(r, a), premultiplied(g, a), premultiplied(b, a), a]).collect())),
-        vt::ImageFormat::Png => macos::png::render(&image.data, vt::IMAGE_BYTES / 4),
+        vt::ImageFormat::Png => desktop::png::render(&image.data, vt::IMAGE_BYTES / 4),
     }
 }
 

@@ -5,6 +5,7 @@
 mod agents;
 mod app;
 mod attach;
+mod bridge;
 mod browser;
 mod claude;
 mod cli;
@@ -24,6 +25,10 @@ mod resume;
 mod runtime;
 mod settings;
 mod sys;
+#[cfg(target_os="macos")]
+mod update;
+#[cfg(target_os="linux")]
+#[path = "update/linux.rs"]
 mod update;
 mod wire;
 
@@ -36,7 +41,21 @@ static MEMORY: sys::Memory = sys::Memory;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let role = match args.as_slice() {
+    #[cfg(target_os="linux")]
+    if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
+        sys::prepare_desktop();
+    }
+    let args=match args.as_slice() {
+        ["--on",name,rest @ ..]=>{
+            if let Err(error)=bridge::select(name,rest.first().copied().unwrap_or_default()) {
+                eprintln!("moonship: {error}");
+                return ExitCode::FAILURE;
+            }
+            rest
+        }
+        other=>other,
+    };
+    let role = match args {
         ["app", ..] => "app",
         [] if bundled() => "app",
         ["core", ..] => "core",
@@ -45,7 +64,7 @@ fn main() -> ExitCode {
     };
     crash::report_panics(role);
     crash::if_asked(role);
-    let result = match args.as_slice() {
+    let result = match args {
         ["open", "--parent", id, "--", command @ ..] if !command.is_empty() => terminal_id(id).and_then(|id| open(command, Some(id), false)),
         ["open", "--tab", "--", command @ ..] if !command.is_empty() => open(command, None, true),
         ["open", "--parent" | "--tab", ..] => Err("use open --parent <id> -- <command> or open --tab -- <command>".into()),
@@ -85,6 +104,11 @@ fn main() -> ExitCode {
         ["balance", id] => balance(id),
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
+        ["version" | "--version"] => {
+            println!("Moonship {}",env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        ["bridge", args @ ..] => bridge::run(args),
         ["browser", args @ ..] => browser::run(args),
         ["settings"] => match settings::run() {
             Ok(fine) => return if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE },
@@ -136,9 +160,13 @@ fn main() -> ExitCode {
         }
         ["help"] | ["--help"] | ["-h"] => {
             println!("{}", USAGE.trim());
+            #[cfg(target_os = "linux")]
+            println!("       moonship install                   install an extracted Linux package for this user");
             Ok(())
         }
         ["handoff"] => handoff(),
+        #[cfg(target_os = "linux")]
+        ["install"] => update::install_package(),
         ["update"] => update::run_command(false),
         ["update", "--check"] => update::run_command(true),
         ["relaunch", pid, bundle] => update::relaunch(pid, bundle),
@@ -160,9 +188,13 @@ fn main() -> ExitCode {
 
 /// Whether this binary is the one in Moonship.app, in
 /// `Moonship.app/Contents/MacOS`.
+#[cfg(target_os="macos")]
 fn bundled() -> bool {
     std::env::current_exe().is_ok_and(|path| path.parent().is_some_and(|dir| dir.ends_with("Contents/MacOS") && dir.parent().and_then(|contents| contents.parent()).is_some_and(|app| app.extension().is_some_and(|ext| ext == "app"))))
 }
+
+#[cfg(target_os="linux")]
+fn bundled()->bool{update::running_bundle().is_some()}
 
 const USAGE: &str = "
 usage: moonship open [--] <command>...   open a Terminal running a command; prints its id
@@ -263,7 +295,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          resume the session, and, where Moonship's
                                          skill is set up, claude where it runs
        moonship skill setup [--agent <name>]... [--dry-run] [--force]
-                                         teach the coding agents on this Mac to use
+                                         teach the agents on this computer to use
                                          Moonship, as each is found by its folder
                                          or its program, or as named: claude, codex,
                                          opencode, pi; Moonship's skill where each
@@ -276,6 +308,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          take them away from every agent, or from
                                          those named; whatever else is in the files
                                          stays as it was
+       moonship --version                 show the installed version
+       moonship --on <name> <command>     use a remote computer for app or a Terminal command
+       moonship bridge help              manage connections to other computers
        moonship browser help             open and control Chromium pages in the App
        moonship browser open <url>       open an HTTP(S) link and print its page id
        moonship browser status           check the running App for Chromium
@@ -291,7 +326,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
        moonship update [--check]         install the newest Moonship in place of the
-                                         Moonship.app this binary is in, signed by
+                                         installation of Moonship, signed by
                                          BGN Research, and move every Terminal to
                                          it; with --check, only tell whether it is
                                          newer
@@ -300,10 +335,11 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
 ";
 
 fn open(command: &[&str], parent: Option<u32>, tab: bool) -> Result<(), String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let remote=bridge::selected().is_some();
+    let cwd=if remote { std::path::PathBuf::new() } else { std::env::current_dir().map_err(|e| e.to_string())? };
     let argv = command.iter().map(|s| s.to_string()).collect();
     // The program starts where this command runs, with what it has.
-    let env = std::env::vars_os().filter(|(k, _)| !tab || k != "MOONSHIP_TERMINAL")
+    let env = std::env::vars_os().filter(|_| !remote).filter(|(k, _)| !tab || k != "MOONSHIP_TERMINAL")
         .filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?))).collect();
     let cwd = cwd.display().to_string();
     let request = match parent {

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use macos::font::{Bitmap, Font};
+use desktop::font::{Bitmap, Font};
 
 use super::icons::{self, Icon};
 use super::sprites::sprite;
@@ -550,7 +550,8 @@ mod tests {
     fn printable_ascii_a_face_lacks_is_drawn_as_any_other_character() {
         // A font of emoji has no equals sign, a symbol: drawn by another
         // font, it may take the room of a blank after it.
-        let font = Font::named("Apple Color Emoji", 13.0).unwrap().expect("Apple Color Emoji");
+        let family = if cfg!(target_os = "macos") { "Apple Color Emoji" } else { "Noto Color Emoji" };
+        let font = Font::named(family, 13.0).unwrap().expect("a color emoji font");
         assert_eq!(font.glyph('='), None);
         let mut glyphs = Glyphs::new(font, 2.0);
         let wide = glyphs.text("=", 1, 2, false, false);

@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 //! Unit tests for the Objective-C block ABI (`macos::block`), exercised
 //! against Foundation (`NSArray`, `NSMethodSignature`) and libdispatch without
 //! touching `UNUserNotificationCenter`.

@@ -165,8 +165,8 @@ enum Told {
 }
 
 /// What Option does, as the settings screen tells it.
-fn option_label(option: macos::appkit::OptionKey) -> &'static str {
-    use macos::appkit::OptionKey;
+fn option_label(option: desktop::window::OptionKey) -> &'static str {
+    use desktop::window::OptionKey;
     match option {
         OptionKey::AltOnUsLayouts => "Automatic",
         OptionKey::Types => "Characters",
@@ -262,7 +262,7 @@ impl SettingsScreen {
             ("Size", Row::Value(Control::SizeDown, format!("{} pt", settings.font_size), Control::SizeUp)),
             ("Sounds", Row::Segments(vec![(Control::Sounds(true), "On", settings.sounds), (Control::Sounds(false), "Off", !settings.sounds)])),
             ("Updates", Row::Segments([(Mode::Download, "Automatic"), (Mode::Check, "Ask"), (Mode::Off, "Off")].into_iter().map(|(mode, text)| (Control::Updates(mode), text, settings.updates == mode)).collect())),
-            ("Option key", Row::Value(Control::OptionPrevious, option_label(settings.option).to_owned(), Control::OptionNext)),
+            (if cfg!(target_os="linux") {"Alt key"}else{"Option key"}, Row::Value(Control::OptionPrevious, option_label(settings.option).to_owned(), Control::OptionNext)),
             ("Command", Row::Field(Control::Command, settings.command.clone(), "Login shell")),
             ("Folder", Row::Field(Control::Folder, settings.folder.clone(), "~")),
         ];
@@ -547,7 +547,7 @@ impl SettingsScreen {
             }
             Control::FontPrevious | Control::FontNext => {
                 let fonts = self.fonts.get_or_insert_with(|| {
-                    let mut fonts = macos::font::monospaced_families().unwrap_or_default();
+                    let mut fonts = desktop::font::monospaced_families().unwrap_or_default();
                     fonts.retain(|font| !font.eq_ignore_ascii_case(settings::SYSTEM_FONT));
                     fonts.insert(0, settings::SYSTEM_FONT.to_owned());
                     fonts
@@ -690,7 +690,7 @@ impl SettingsScreen {
 mod tests {
     use super::*;
     use crate::app::theme::{DARK, LIGHT};
-    use macos::appkit::modifiers::{COMMAND, OPTION};
+    use desktop::window::modifiers::{COMMAND, OPTION};
 
     /// A screen laid out over a window `size` pixels, two to a point,
     /// showing `settings` and a file with `problems` problems.
@@ -744,7 +744,7 @@ mod tests {
         let settings = Settings { command: "tmux new -A".into(), ..Settings::default() };
         let screen = screen((2200, 1400), &settings, 0);
         let rows: Vec<&str> = screen.rows.iter().map(|(label, _, _)| *label).collect();
-        assert_eq!(rows, ["Appearance", "Light theme", "Dark theme", "Font", "Size", "Sounds", "Updates", "Option key", "Command", "Folder"]);
+        assert_eq!(rows, ["Appearance", "Light theme", "Dark theme", "Font", "Size", "Sounds", "Updates", if cfg!(target_os="linux") {"Alt key"}else{"Option key"}, "Command", "Folder"]);
         // A field is one control, all its row's place, and none is open
         // until asked for.
         let (command, folder) = (place(&screen, "command"), place(&screen, "folder"));
@@ -911,13 +911,13 @@ mod tests {
         assert_eq!(screen.keep(&settings), Kept::Refused);
         assert_eq!(typing(&screen), (Control::Command, "/nowhere/at/all -l", false));
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen), [(Told::Refused, "Not kept: /nowhere/at/all is not executable on this Mac"), (Told::Line(1), "Line 1: not a setting"), (Told::Line(2), "Line 2: not a setting")]);
+        assert_eq!(told(&screen), [(Told::Refused, "Not kept: /nowhere/at/all is not executable on this computer"), (Told::Line(1), "Line 1: not a setting"), (Told::Line(2), "Line 2: not a setting")]);
         // The card is a line taller for it, downwards: the rows stay where
         // they are as it comes, and as it goes.
         assert_eq!((screen.card.height - card.height, screen.card.y), (36, card.y));
         assert_eq!(place(&screen, "command"), command);
         let described = screen.describe();
-        assert!(described.lines().any(|line| line.starts_with("problem refused ") && line.ends_with(" Not kept: /nowhere/at/all is not executable on this Mac")), "{described}");
+        assert!(described.lines().any(|line| line.starts_with("problem refused ") && line.ends_with(" Not kept: /nowhere/at/all is not executable on this computer")), "{described}");
         assert!(described.contains("\nfield command "), "{described}");
         // Still not taken, it is told again, as it is now.
         assert!(screen.type_in("x"));
@@ -925,7 +925,7 @@ mod tests {
         assert_eq!(told(&screen).len(), 2, "what is typed takes back what was told");
         assert_eq!(screen.keep(&settings), Kept::Refused);
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen)[0], (Told::Refused, "Not kept: /nowhere/at/all is not executable on this Mac"));
+        assert_eq!(told(&screen)[0], (Told::Refused, "Not kept: /nowhere/at/all is not executable on this computer"));
         // A delete takes it back too, and so does leaving the field.
         screen.delete(0);
         screen.lay_out(size, 2.0, &settings, &file_problems(2));

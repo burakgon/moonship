@@ -1,0 +1,859 @@
+//! One GTK window. Only the main thread touches its state. A worker can
+//! queue a wake, including after the window closed, without holding any
+//! GTK object or a pointer to the window.
+use super::graphics::{Buffer, Device, Frame, PixelFormat, Texture};
+use super::*;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+#[path = "../../events.rs"]
+mod events;
+pub use events::*;
+mod input;
+
+type Source = extern "C" fn(Ptr) -> i32;
+library!(c"libgtk-4.so.1",
+    gtk_init_check() -> i32;
+    gtk_window_new() -> Ptr;
+    gtk_window_destroy(win:Ptr);
+    gtk_window_set_title(win:Ptr,title:*const c_char);
+    gtk_window_set_default_size(win:Ptr,w:i32,h:i32);
+    gtk_window_set_child(win:Ptr,child:Ptr);
+    gtk_window_present(win:Ptr);
+    gtk_window_is_active(win:Ptr) -> i32;
+    gtk_window_is_fullscreen(win:Ptr) -> i32;
+    gtk_window_fullscreen(win:Ptr);
+    gtk_window_unfullscreen(win:Ptr);
+    gtk_window_minimize(win:Ptr);
+    gtk_window_maximize(win:Ptr);
+    gtk_window_unmaximize(win:Ptr);
+    gtk_window_is_maximized(win:Ptr) -> i32;
+    gtk_window_set_titlebar(win:Ptr,titlebar:Ptr);
+    gtk_header_bar_new() -> Ptr;
+    gtk_header_bar_pack_start(bar:Ptr,child:Ptr);
+    gtk_menu_button_new() -> Ptr;
+    gtk_menu_button_set_icon_name(button:Ptr,icon:*const c_char);
+    gtk_menu_button_set_primary(button:Ptr,primary:i32);
+    gtk_menu_button_set_popover(button:Ptr,popover:Ptr);
+    gtk_menu_button_popup(button:Ptr);
+    gtk_menu_button_popdown(button:Ptr);
+    gtk_widget_set_cursor_from_name(widget:Ptr,name:*const c_char);
+    gtk_widget_set_tooltip_text(widget:Ptr,text:*const c_char);
+    gtk_widget_set_focusable(widget:Ptr,enabled:i32);
+    gtk_widget_set_focus_on_click(widget:Ptr,focus_on_click:i32);
+    gtk_widget_set_halign(widget:Ptr,align:i32);
+    gtk_widget_grab_focus(widget:Ptr) -> i32;
+    gtk_widget_get_scale_factor(widget:Ptr) -> i32;
+    gtk_widget_get_mapped(widget:Ptr) -> i32;
+    gtk_widget_get_visible(widget:Ptr) -> i32;
+    gtk_widget_get_display(widget:Ptr) -> Ptr;
+    gtk_widget_insert_action_group(widget:Ptr,name:*const c_char,group:Ptr);
+    gtk_widget_add_tick_callback(widget:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr)->i32,data:Ptr,free:Ptr) -> u32;
+    gtk_widget_get_clipboard(widget:Ptr) -> Ptr;
+    gdk_clipboard_set_text(clipboard:Ptr,s:*const c_char);
+    gdk_clipboard_read_text_async(clipboard:Ptr,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
+    gdk_clipboard_read_text_finish(clipboard:Ptr,result:Ptr,error:Ptr) -> *mut c_char;
+    gtk_gl_area_new() -> Ptr;
+    gtk_gl_area_set_auto_render(area:Ptr,enabled:i32);
+    gtk_gl_area_set_allowed_apis(area:Ptr,apis:u32);
+    gtk_gl_area_set_required_version(area:Ptr,major:i32,minor:i32);
+    gtk_gl_area_queue_render(area:Ptr);
+    gtk_overlay_new() -> Ptr;
+    gtk_overlay_set_child(overlay:Ptr,child:Ptr);
+    gtk_settings_get_default() -> Ptr;
+    gtk_popover_popup(popover:Ptr);
+    gtk_popover_popdown(popover:Ptr);
+    gtk_popover_set_has_arrow(popover:Ptr,has_arrow:i32);
+    gtk_popover_set_pointing_to(popover:Ptr,rect:*const [i32;4]);
+    gtk_popover_menu_new_from_model_full(model:Ptr,flags:u32) -> Ptr;
+    gtk_popover_menu_set_menu_model(popover:Ptr,model:Ptr);
+    gtk_widget_set_parent(widget:Ptr,parent:Ptr);
+    gtk_widget_unparent(widget:Ptr);
+    g_menu_new() -> Ptr;
+    g_menu_append_item(menu:Ptr,item:Ptr);
+    g_menu_append_section(menu:Ptr,label:*const c_char,section:Ptr);
+    g_menu_append_submenu(menu:Ptr,label:*const c_char,submenu:Ptr);
+    g_menu_item_new(label:*const c_char,detailed_action:*const c_char) -> Ptr;
+    g_menu_item_set_attribute_value(item:Ptr,attribute:*const c_char,value:Ptr);
+    g_simple_action_group_new() -> Ptr;
+    g_simple_action_new(name:*const c_char,parameter_type:Ptr) -> Ptr;
+    g_simple_action_new_stateful(name:*const c_char,parameter_type:Ptr,state:Ptr) -> Ptr;
+    g_action_map_add_action(map:Ptr,action:Ptr);
+    g_action_map_lookup_action(map:Ptr,name:*const c_char) -> Ptr;
+    g_variant_new_string(s:*const c_char) -> Ptr;
+    g_variant_new_boolean(b:i32) -> Ptr;
+    g_object_unref(o:Ptr);
+    g_signal_connect_data(object:Ptr,signal:*const c_char,fnptr:*const (),data:Ptr,notify:Ptr,flags:u32) -> u64;
+    g_main_loop_new(context:Ptr,running:i32) -> Ptr;
+    g_main_loop_run(main:Ptr);
+    g_main_loop_quit(main:Ptr);
+    g_main_loop_unref(main:Ptr);
+    g_idle_add_full(priority:i32,callback:Source,data:Ptr,destroy:Ptr) -> u32;
+    g_timeout_add(ms:u32,callback:Source,data:Ptr) -> u32;
+    g_free(p:Ptr);
+    g_set_prgname(name:*const c_char);
+    g_set_application_name(name:*const c_char);
+);
+
+pub trait Handler {
+    fn event(&mut self, view: View, event: Event);
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct App(Ptr);
+#[derive(Debug)]
+pub struct Window;
+#[derive(Debug, Clone, Copy)]
+pub struct View(std::marker::PhantomData<Rc<()>>);
+const VIEW: View = View(std::marker::PhantomData);
+
+#[derive(Debug, Clone, Default)]
+pub struct Waker(Arc<AtomicBool>);
+
+thread_local! {
+    static ACTIVE: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
+    static DARK: Cell<Option<bool>> = const { Cell::new(None) };
+    static HIDDEN: Cell<bool> = const { Cell::new(false) };
+}
+
+struct State {
+    native: Ptr,
+    area: Ptr,
+    overlay: Ptr,
+    menu_button: Ptr,
+    main_popover: Cell<Ptr>,
+    fallback_popover: Cell<Ptr>,
+    menu_model: Cell<Ptr>,
+    action_group: Cell<Ptr>,
+    menu_dirty: Cell<bool>,
+    im: Cell<Ptr>,
+    popover: Cell<Ptr>,
+    handler: RefCell<Box<dyn Handler>>,
+    queue: RefCell<VecDeque<Event>>,
+    wake: Waker,
+    size: Cell<(usize, usize, f64)>,
+    device: Device,
+    texture: RefCell<Option<Rc<Texture>>>,
+    frame: Cell<bool>,
+    title: RefCell<String>,
+    badge: RefCell<String>,
+    option: Cell<OptionKey>,
+    layout: RefCell<Option<String>>,
+    cursor: Cell<[usize; 4]>,
+    arrows: Cell<bool>,
+    marked: RefCell<String>,
+    typed: RefCell<Option<String>>,
+    composed: Cell<bool>,
+    im_sequence: Cell<bool>,
+    sides: Cell<usize>,
+    fullscreen: Cell<bool>,
+    clipboard: RefCell<Option<String>>,
+    pasting: Cell<bool>,
+    after_paste: RefCell<VecDeque<Event>>,
+    menus: RefCell<Vec<(&'static str, &'static [MenuItem])>>,
+    dock: Cell<&'static [MenuItem]>,
+    checked: RefCell<HashSet<isize>>,
+    titles: RefCell<HashMap<isize, String>>,
+    pointer: Cell<(f64, f64)>,
+    pressed: Cell<Option<usize>>,
+    down: RefCell<HashSet<u16>>,
+    saved_frame: Cell<bool>,
+    visible: Cell<bool>,
+    dragging: Cell<Ptr>,
+    drag_clicks: Cell<usize>,
+}
+
+fn current() -> Option<Rc<State>> {
+    ACTIVE.with(|active| active.borrow().clone())
+}
+fn state() -> Rc<State> {
+    current().expect("Moonship window is open")
+}
+
+fn emit(event: Event) {
+    let Some(s) = current() else { return };
+    if s.pasting.get()
+        && matches!(
+            event,
+            Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Command(_)
+        )
+    {
+        s.after_paste.borrow_mut().push_back(event);
+        return;
+    }
+    s.queue.borrow_mut().push_back(event);
+    let Ok(mut handler) = s.handler.try_borrow_mut() else {
+        return;
+    };
+    // Native calls made inside an event can deliver another synchronously.
+    loop {
+        let Some(event) = s.queue.borrow_mut().pop_front() else {
+            break;
+        };
+        handler.event(VIEW, event);
+    }
+}
+
+extern "C" fn wake(_: Ptr) -> i32 {
+    if let Some(s) = current() {
+        s.wake.0.store(false, Ordering::Release);
+        emit(Event::Wake);
+    }
+    0
+}
+
+impl Waker {
+    pub fn wake(&self) {
+        if !self.0.swap(true, Ordering::AcqRel) {
+            unsafe {
+                g_idle_add_full(0, wake, ptr::null_mut(), ptr::null_mut());
+            }
+        }
+    }
+    pub fn wake_after(&self, delay: Duration) {
+        unsafe {
+            g_timeout_add(
+                delay.as_millis().clamp(1, u32::MAX as u128) as u32,
+                wake,
+                ptr::null_mut(),
+            );
+        }
+    }
+}
+
+unsafe fn connect(object: Ptr, signal: &CStr, callback: *const ()) {
+    // SAFETY: each callback below matches its signal's C declaration.
+    unsafe {
+        g_signal_connect_data(object, signal.as_ptr(), callback, ptr::null_mut(), ptr::null_mut(), 0);
+    }
+}
+
+extern "C" fn close(_: Ptr, _: Ptr) -> i32 {
+    emit(Event::Close);
+    1
+}
+extern "C" fn active(win: Ptr, _: Ptr, _: Ptr) {
+    let focused = unsafe { gtk_window_is_active(win) } != 0;
+    input::focus(focused);
+    emit(Event::Focus(focused));
+}
+extern "C" fn fullscreen(win: Ptr, _: Ptr, _: Ptr) {
+    let full = unsafe { gtk_window_is_fullscreen(win) } != 0;
+    if let Some(s) = current() {
+        s.fullscreen.set(full);
+        menus::sync_fullscreen();
+    }
+    emit(Event::FullScreen(full));
+}
+extern "C" fn mapped(area: Ptr, _: Ptr) {
+    if let Some(s) = current() {
+        let shown = unsafe { gtk_widget_get_mapped(area) } != 0;
+        s.visible.set(shown);
+        s.frame.set(false);
+        emit(Event::Visible(shown));
+        if shown {
+            VIEW.request_frame();
+        }
+    }
+}
+extern "C" fn resize(area: Ptr, width: i32, height: i32, _: Ptr) {
+    let scale = unsafe { gtk_widget_get_scale_factor(area) }.max(1) as f64;
+    // GTK's resize signal supplies framebuffer pixels.
+    VIEW.resize(width.max(1) as usize, height.max(1) as usize, scale);
+}
+extern "C" fn frame(_: Ptr) -> i32 {
+    if let Some(s) = current()
+        && s.frame.replace(false)
+    {
+        emit(Event::Frame);
+    }
+    0
+}
+extern "C" fn tick(_: Ptr, _: Ptr, _: Ptr) -> i32 {
+    frame(ptr::null_mut())
+}
+extern "C" fn render(_: Ptr, _: Ptr, _: Ptr) -> i32 {
+    if let Some(s) = current()
+        && let Some(t) = s.texture.borrow().as_ref()
+    {
+        t.present();
+    }
+    1
+}
+pub(super) extern "C" fn browser_event(_: Ptr, id: u32, action: u32) {
+    emit(Event::Browser { id, action });
+}
+
+impl App {
+    pub fn new(policy: Policy) -> Result<Self, String> {
+        if handle(c"libgtk-4.so.1") == 0 {
+            return Err("install GTK 4.12 or later".into());
+        }
+        // SAFETY: App startup happens once, on the main thread.
+        unsafe {
+            g_set_prgname(c"moonship".as_ptr());
+            g_set_application_name(c"Moonship".as_ptr());
+            if gtk_init_check() == 0 {
+                return Err("cannot open Wayland or X11 display".into());
+            }
+            HIDDEN.set(policy == Policy::Prohibited);
+            Ok(App(g_main_loop_new(ptr::null_mut(), 0)))
+        }
+    }
+    pub fn run(&self) {
+        let (width, height, scale) = VIEW.size();
+        emit(Event::Resized { width, height, scale });
+        unsafe {
+            g_main_loop_run(self.0);
+            g_main_loop_unref(self.0);
+        }
+    }
+    pub fn terminate(&self) {
+        unsafe {
+            g_main_loop_quit(self.0);
+        }
+    }
+    pub fn dark(&self) -> Result<bool, String> {
+        Ok(DARK.get().unwrap_or_else(|| {
+            std::env::var("GTK_THEME").is_ok_and(|s| s.to_lowercase().contains("dark")) || input::dark()
+        }))
+    }
+    pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
+        DARK.set(dark);
+        if current().is_some() {
+            emit(Event::Appearance);
+        }
+        Ok(())
+    }
+    pub fn set_badge(&self, label: Option<&str>) -> Result<(), String> {
+        state().badge.replace(label.unwrap_or_default().into());
+        update_title();
+        Ok(())
+    }
+}
+
+impl Window {
+    pub fn new(
+        title: &str,
+        size: (f64, f64),
+        device: &Device,
+        control: bool,
+        _: bool,
+        handler: Box<dyn Handler>,
+    ) -> Result<Self, String> {
+        if current().is_some() {
+            return Err("another window is already open".into());
+        }
+        let null = ptr::null_mut();
+        // SAFETY: GTK owns each child through its parent. Window::drop
+        // destroys the parent after the main loop returns.
+        unsafe {
+            let native = gtk_window_new();
+            let header = gtk_header_bar_new();
+            let menu_button = gtk_menu_button_new();
+            gtk_menu_button_set_icon_name(menu_button, c"open-menu-symbolic".as_ptr());
+            gtk_menu_button_set_primary(menu_button, 1);
+            gtk_widget_set_tooltip_text(menu_button, c"Menu (F10)".as_ptr());
+            gtk_widget_set_focus_on_click(menu_button, 0);
+            gtk_header_bar_pack_start(header, menu_button);
+            gtk_window_set_titlebar(native, header);
+            let area = gtk_gl_area_new();
+            let overlay = gtk_overlay_new();
+            gtk_gl_area_set_allowed_apis(area, 1);
+            gtk_gl_area_set_required_version(area, 3, 3);
+            gtk_gl_area_set_auto_render(area, 0);
+            gtk_widget_set_focusable(area, 1);
+            gtk_overlay_set_child(overlay, area);
+            gtk_window_set_child(native, overlay);
+            gtk_window_set_default_size(native, size.0 as i32, size.1 as i32);
+            gtk_window_set_title(native, name(title).as_ptr());
+            let scale = if control {
+                2.
+            } else {
+                gtk_widget_get_scale_factor(area).max(1) as f64
+            };
+            let s = Rc::new(State {
+                native,
+                area,
+                overlay,
+                menu_button,
+                main_popover: Cell::new(null),
+                fallback_popover: Cell::new(null),
+                menu_model: Cell::new(null),
+                action_group: Cell::new(null),
+                menu_dirty: Cell::new(false),
+                im: Cell::new(null),
+                popover: Cell::new(null),
+                size: Cell::new(((size.0 * scale) as usize, (size.1 * scale) as usize, scale)),
+                handler: RefCell::new(handler),
+                device: device.clone(),
+                title: RefCell::new(title.into()),
+                queue: RefCell::default(),
+                wake: Waker::default(),
+                texture: RefCell::default(),
+                frame: Cell::new(false),
+                option: Cell::default(),
+                layout: RefCell::new(None),
+                cursor: Cell::default(),
+                arrows: Cell::default(),
+                marked: RefCell::default(),
+                typed: RefCell::default(),
+                composed: Cell::new(false),
+                im_sequence: Cell::new(false),
+                sides: Cell::new(0),
+                fullscreen: Cell::new(false),
+                clipboard: RefCell::default(),
+                pasting: Cell::default(),
+                after_paste: RefCell::default(),
+                menus: RefCell::default(),
+                dock: Cell::new(&[]),
+                checked: RefCell::default(),
+                titles: RefCell::default(),
+                pointer: Cell::default(),
+                pressed: Cell::default(),
+                down: RefCell::default(),
+                badge: RefCell::default(),
+                saved_frame: Cell::default(),
+                visible: Cell::default(),
+                dragging: Cell::new(null),
+                drag_clicks: Cell::new(0),
+            });
+            ACTIVE.with(|active| active.replace(Some(s.clone())));
+            connect(native, c"close-request", close as *const ());
+            connect(native, c"notify::is-active", active as *const ());
+            connect(native, c"notify::fullscreened", fullscreen as *const ());
+            connect(area, c"map", mapped as *const ());
+            connect(area, c"unmap", mapped as *const ());
+            connect(area, c"resize", resize as *const ());
+            connect(area, c"render", render as *const ());
+            input::install(&s);
+        }
+        Ok(Self)
+    }
+    pub fn view(&self) -> View {
+        VIEW
+    }
+    pub fn show(&self) {
+        unsafe {
+            gtk_window_present(state().native);
+            gtk_widget_grab_focus(state().area);
+        }
+    }
+    pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
+        VIEW.set_window_appearance(dark)
+    }
+    pub fn remember_frame(&self, _: &str) -> Result<(), String> {
+        if let (Some(w), Some(h)) = (remembered_number("Width"), remembered_number("Height")) {
+            VIEW.set_size(w.clamp(320., 16384.), h.clamp(200., 16384.));
+        }
+        state().saved_frame.set(true);
+        Ok(())
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        let Some(s) = current() else { return };
+        if s.saved_frame.get() && unsafe { gtk_window_is_fullscreen(s.native) } == 0 {
+            let (w, h, scale) = s.size.get();
+            remember_number("Width", Some(w as f64 / scale));
+            remember_number("Height", Some(h as f64 / scale));
+        }
+        unsafe {
+            input::uninstall(&s);
+            menus::uninstall(&s);
+            gtk_window_destroy(s.native);
+        }
+        ACTIVE.with(|active| active.take());
+    }
+}
+
+#[derive(Debug)]
+pub struct Drawable(Rc<Texture>);
+impl Drawable {
+    pub fn texture(&self) -> &Texture {
+        &self.0
+    }
+    pub fn copy(&self, _: &Frame) -> Result<(Buffer, usize, usize), String> {
+        Ok((self.0.copy(), self.0.width, self.0.height))
+    }
+    pub fn present(&self, _: &Frame) {
+        let s = state();
+        if s.visible.get() {
+            unsafe {
+                gtk_gl_area_queue_render(s.area);
+            }
+        }
+    }
+}
+
+fn update_title() {
+    let s = state();
+    let badge = s.badge.borrow();
+    let title = s.title.borrow();
+    let shown = if badge.is_empty() {
+        title.clone()
+    } else {
+        format!("({badge}) {title}")
+    };
+    unsafe {
+        gtk_window_set_title(s.native, name(&shown).as_ptr());
+    }
+}
+
+impl View {
+    pub fn browser(self, action: &str) -> Result<String, String> {
+        super::browser::call(state().overlay, action)
+    }
+    pub fn request_frame(self) {
+        let s = state();
+        if s.frame.replace(true) {
+            return;
+        }
+        unsafe {
+            if s.visible.get() {
+                gtk_widget_add_tick_callback(s.area, tick, ptr::null_mut(), ptr::null_mut());
+            } else if HIDDEN.get() {
+                g_idle_add_full(100, frame, ptr::null_mut(), ptr::null_mut());
+            } else {
+                s.frame.set(false);
+            }
+        }
+    }
+    pub fn next_drawable(self) -> Option<Drawable> {
+        let s = state();
+        let (w, h, _) = s.size.get();
+        let mut texture = s.texture.borrow_mut();
+        if texture.as_ref().is_none_or(|t| (t.width, t.height) != (w, h)) {
+            *texture = Some(Rc::new(s.device.texture(PixelFormat::Bgra8, w, h, true).ok()?));
+        }
+        texture.clone().map(Drawable)
+    }
+    pub fn waker(self) -> Waker {
+        state().wake.clone()
+    }
+    pub fn size(self) -> (usize, usize, f64) {
+        state().size.get()
+    }
+    fn resize(self, width: usize, height: usize, scale: f64) {
+        let next = (width, height, scale);
+        if state().size.replace(next) != next {
+            emit(Event::Resized { width, height, scale });
+        }
+    }
+    pub fn set_size(self, w: f64, h: f64) {
+        unsafe {
+            gtk_window_set_default_size(state().native, w as i32, h as i32);
+        }
+        let scale = self.size().2;
+        self.resize((w * scale) as usize, (h * scale) as usize, scale);
+    }
+    pub fn set_text_cursor(self, x: usize, y: usize, w: usize, h: usize) {
+        let rect = [x, y, w, h];
+        if state().cursor.replace(rect) != rect {
+            input::cursor(rect);
+        }
+    }
+    pub fn text_cursor(self) -> [usize; 4] {
+        state().cursor.get()
+    }
+    pub fn set_window_title(self, title: &str) {
+        state().title.replace(title.into());
+        update_title();
+    }
+    pub fn window_title(self) -> String {
+        state().title.borrow().clone()
+    }
+    pub fn tool_tip(self, tip: Option<&str>) {
+        let tip = tip.map(name);
+        unsafe {
+            gtk_widget_set_tooltip_text(state().area, tip.as_ref().map_or(ptr::null(), |t| t.as_ptr()));
+        }
+    }
+    pub fn on_screen(self) -> bool {
+        state().visible.get()
+    }
+    pub fn set_window_appearance(self, dark: Option<bool>) -> Result<(), String> {
+        input::appearance(dark);
+        Ok(())
+    }
+    pub fn bring_forward(self) {
+        unsafe {
+            gtk_window_present(state().native);
+        }
+    }
+    pub fn move_window(self) -> bool {
+        input::begin_move()
+    }
+    pub fn set_option(self, o: OptionKey) {
+        state().option.set(o);
+    }
+    pub fn option(self) -> OptionKey {
+        state().option.get()
+    }
+    pub fn take_selection_arrows(self, v: bool) {
+        state().arrows.set(v);
+    }
+    pub fn surfaces(self) -> usize {
+        2
+    }
+    pub fn restorable(self) -> bool {
+        false
+    }
+    pub fn tabbing_mode(self) -> isize {
+        2
+    }
+    pub fn collection_behavior(self) -> usize {
+        0
+    }
+    pub fn press_moves_window(self) -> bool {
+        false
+    }
+    pub fn enter_full_screen(self) {
+        if HIDDEN.get() {
+            state().fullscreen.set(true);
+            menus::sync_fullscreen();
+            emit(Event::FullScreen(true));
+        } else {
+            unsafe {
+                gtk_window_fullscreen(state().native);
+            }
+        }
+    }
+    pub fn exit_full_screen(self) {
+        if HIDDEN.get() {
+            state().fullscreen.set(false);
+            menus::sync_fullscreen();
+            emit(Event::FullScreen(false));
+        } else {
+            unsafe {
+                gtk_window_unfullscreen(state().native);
+            }
+        }
+    }
+    pub fn fail_full_screen(self) {
+        state().fullscreen.set(false);
+        menus::sync_fullscreen();
+        emit(Event::FullScreen(false));
+    }
+    pub fn compose(self, s: &str, selected: usize) -> Result<(), String> {
+        state().marked.borrow_mut().clone_from(&s.to_owned());
+        emit(Event::Marked {
+            text: s.into(),
+            selected,
+        });
+        Ok(())
+    }
+    pub fn commit(self, s: &str) -> Result<(), String> {
+        let active = state();
+        if !active.marked.borrow().is_empty() {
+            active.marked.borrow_mut().clear();
+            emit(Event::Marked {
+                text: String::new(),
+                selected: 0,
+            });
+        }
+        emit(Event::Text(s.into()));
+        Ok(())
+    }
+    pub fn paste(self, s: &str) -> Result<(), String> {
+        if state().clipboard.borrow().is_none() {
+            return Err("no pasteboard of its own".into());
+        }
+        self.set_pasteboard_text(s)?;
+        emit(Event::Paste(s.into()));
+        Ok(())
+    }
+    pub fn copy(self) {
+        emit(Event::Copy);
+    }
+    pub fn pretend_drop(self, items: Vec<Dropped>, x: f64, y: f64) {
+        emit(Event::Drop { items, x, y });
+    }
+    pub fn focus(self, on: bool) {
+        emit(Event::Focus(on));
+    }
+    pub fn visible(self, on: bool) {
+        emit(Event::Visible(on));
+    }
+    pub fn leave(self) {
+        emit(Event::Left);
+    }
+    pub fn pretend_layout(self, layout: &str) {
+        *state().layout.borrow_mut() = Some(layout.into());
+    }
+    pub fn key(self, key: &Key) -> Result<(), String> {
+        input::send(key.clone());
+        Ok(())
+    }
+    pub fn key_equivalent(self, key: &Key) -> Result<bool, String> {
+        Ok(input::equivalent(key))
+    }
+    pub fn mouse(
+        self,
+        kind: MouseKind,
+        button: usize,
+        x: f64,
+        y: f64,
+        modifiers: usize,
+        clicks: usize,
+    ) -> Result<(), String> {
+        emit(Event::Mouse(Mouse {
+            kind,
+            button,
+            x,
+            y,
+            modifiers,
+            clicks,
+        }));
+        Ok(())
+    }
+    pub fn scroll(self, dx: i32, dy: i32, precise: bool, x: f64, y: f64) -> Result<(), String> {
+        emit(Event::Scroll(Scroll {
+            dx: dx as f64,
+            dy: dy as f64,
+            precise,
+            x,
+            y,
+            modifiers: 0,
+        }));
+        Ok(())
+    }
+    pub fn use_private_pasteboard(self, _: &str) -> Result<(), String> {
+        state().clipboard.replace(Some(String::new()));
+        Ok(())
+    }
+    pub fn release_private_pasteboard(self) {
+        state().clipboard.take();
+    }
+    pub fn pasteboard_text(self) -> Option<String> {
+        state().clipboard.borrow().clone()
+    }
+    pub fn set_pasteboard_text(self, s: &str) -> Result<(), String> {
+        let active = state();
+        if let Some(private) = active.clipboard.borrow_mut().as_mut() {
+            *private = s.into();
+        } else {
+            unsafe {
+                gdk_clipboard_set_text(gtk_widget_get_clipboard(active.area), name(s).as_ptr());
+            }
+        }
+        Ok(())
+    }
+    fn read_paste(self) {
+        if let Some(content) = self.pasteboard_text() {
+            emit(Event::Paste(content));
+            return;
+        }
+        let s = state();
+        if !s.pasting.replace(true) {
+            unsafe {
+                gdk_clipboard_read_text_async(
+                    gtk_widget_get_clipboard(s.area),
+                    ptr::null_mut(),
+                    pasted,
+                    ptr::null_mut(),
+                );
+            }
+        }
+    }
+}
+
+extern "C" fn pasted(clipboard: Ptr, result: Ptr, _: Ptr) {
+    let value = unsafe { gdk_clipboard_read_text_finish(clipboard, result, ptr::null_mut()) };
+    if let Some(s) = current() {
+        s.pasting.set(false);
+        if !value.is_null() {
+            emit(Event::Paste(unsafe { text(value) }));
+        }
+        for event in s.after_paste.take() {
+            emit(event);
+        }
+    }
+    unsafe {
+        g_free(value.cast());
+    }
+}
+
+pub fn set_pointer(pointer: Pointer) {
+    let cursor = match pointer {
+        Pointer::Arrow => c"default",
+        Pointer::Text => c"text",
+        Pointer::ResizeAcross => c"col-resize",
+        Pointer::ResizeDown => c"row-resize",
+        Pointer::Link => c"pointer",
+    };
+    unsafe {
+        gtk_widget_set_cursor_from_name(state().area, cursor.as_ptr());
+    }
+}
+
+pub fn open_url(uri: &str) -> Result<(), String> {
+    let mut child = std::process::Command::new("xdg-open")
+        .arg(uri)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+fn preference(key: &str) -> Option<std::path::PathBuf> {
+    if !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let root = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".local/state")))?;
+    Some(root.join("moonship/window").join(key))
+}
+pub fn remembered_number(key: &str) -> Option<f64> {
+    std::fs::read_to_string(preference(key)?)
+        .ok()?
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+}
+pub fn remember_number(key: &str, n: Option<f64>) {
+    let Some(path) = preference(key) else { return };
+    if let Some(n) = n {
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        let _ = std::fs::write(path, n.to_string());
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+pub fn remembered(key: &str) -> bool {
+    remembered_number(key) == Some(1.)
+}
+pub fn remember(key: &str, on: bool) {
+    remember_number(key, Some(f64::from(u8::from(on))));
+}
+pub fn secure_keyboard(on: bool) -> Result<(), String> {
+    if on {
+        Err("secure keyboard entry is a macOS feature".into())
+    } else {
+        Ok(())
+    }
+}
+pub fn bundle() -> Option<String> {
+    std::env::current_exe().ok().map(|p| p.display().to_string())
+}
+pub fn open_with_app(paths: &[&str]) -> Result<(), String> {
+    for path in paths {
+        emit(Event::Open((*path).into()));
+    }
+    Ok(())
+}
+pub fn serve_through(_: &str, _: &str, uri: &str) -> Result<(), String> {
+    open_with_app(&[uri.strip_prefix("file://").ok_or("expected a local folder")?])
+}
+
+mod menus;
+pub use menus::{choose_in_dock, dock_titles, shortcut_label};

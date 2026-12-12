@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use macos::appkit::Waker;
+use desktop::window::Waker;
 
 use super::glyphs::{Glyphs, Style};
 use super::alerts::Heard;
@@ -37,6 +37,7 @@ pub enum Button {
     /// Opens a Terminal, as ⌘T does.
     New,
     Commands,
+    Computers,
     /// Opens a shell beside Terminal `id`: to its right, as ⌘D does, or
     /// below it, as ⇧⌘D does.
     Right(u32),
@@ -61,6 +62,7 @@ pub enum Button {
 impl Button {
     fn icon(self) -> Icon {
         match self {
+            Button::Computers => Icon::Computers,
             Button::Commands => Icon::Search,
             Button::New | Button::Update => Icon::Plus,
             Button::NewHelper(_) => Icon::NewHelper,
@@ -77,6 +79,7 @@ impl Button {
     /// What `describe` calls it: a card's, after its Terminal.
     fn name(self) -> String {
         match self {
+            Button::Computers => "computers".into(),
             Button::Commands => "commands".into(),
             Button::New => "new".into(),
             Button::NewHelper(id) => format!("{id}.new-helper"),
@@ -97,7 +100,7 @@ impl Button {
 }
 
 /// The head's buttons, from its end.
-const BUTTONS: [Button; 2] = [Button::New, Button::Commands];
+const BUTTONS: [Button; 3] = [Button::New, Button::Commands, Button::Computers];
 
 /// How many requests to look at a Terminal the Bar keeps waiting for: the
 /// oldest goes first.
@@ -330,13 +333,20 @@ fn lock(told: &Shared) -> MutexGuard<'_, Told> {
 /// time something is told; from the next Core too, when this one crashes
 /// or hands off, which tells it all again.
 pub fn follow(told: &Shared, waker: &Waker) {
-    let mut next = cli::connect().ok();
+    crate::bridge::follow(false);
+    let mut next = cli::connect().ok().or_else(cli::reconnect);
+    // Order Restore and Sidebar on one connection. GPU setup and opening
+    // the initial window do not have to wait for a preliminary round trip.
+    if crate::bridge::selected().is_some() && let Some(s)=&mut next {
+        let _=wire::send(s,&Request::Restore{argv:vec![],cwd:String::new(),env:vec![]}.encode());
+    }
     while let Some(mut stream) = next.take() {
         if wire::send(&mut stream, &Request::Sidebar.encode()).is_ok() {
             while let Ok(message) = wire::receive(&mut stream, wire::MAX_FRAME) {
                 let mut told = lock(told);
                 match Reply::decode(&message) {
                     Some(Reply::Sidebar(sidebar)) => {
+                        crate::bridge::follow(true);
                         // What a Terminal that is gone was, goes with it.
                         told.facts.retain(|&id, _| sidebar.contains(id));
                         told.sidebar = sidebar;
@@ -351,6 +361,10 @@ pub fn follow(told: &Shared, waker: &Waker) {
                 drop(told);
                 waker.wake();
             }
+        }
+        if crate::bridge::selected().is_some() {
+            crate::bridge::follow(false);
+            waker.wake();
         }
         next = cli::reconnect();
     }
@@ -678,7 +692,7 @@ impl Bar {
     /// Where a button of the head is: at its end, on the line of the
     /// window's own buttons.
     fn head_buttons(&self) -> impl Iterator<Item = Button> {
-        BUTTONS.into_iter().filter(|b| !self.hidden && (*b != Button::Commands || self.update.is_none()))
+        BUTTONS.into_iter().filter(|b| !self.hidden && (*b == Button::New || self.update.is_none()) && (*b!=Button::Computers || self.width>=174.0))
     }
 
     fn button(&self, button: Button) -> Rect {
@@ -891,7 +905,7 @@ impl Bar {
         };
         let reserve = if self.children(id).is_empty() { 0 } else { px(42.0) };
         for &button in actions {
-            if matches!(button, Button::Browser(_)) && !macos::browser::available() {
+            if matches!(button, Button::Browser(_)) && !desktop::browser::available() {
                 continue;
             }
             let least = match button {
@@ -1252,7 +1266,7 @@ impl Bar {
         names
     }
 
-    pub fn sync_browser_agents(&mut self, view: macos::appkit::View) {
+    pub fn sync_browser_agents(&mut self, view: desktop::window::View) {
         if self.browsers.is_empty() {
             self.browser_agents.clear();
             return;
@@ -1979,6 +1993,19 @@ impl Bar {
             let [r, g, b] = chrome.window;
             marks.push(rect(Rect { x: 0, y: 0, width: self.side(), height: px(size::HEAD) }, 0.0, [r, g, b, 255]));
         }
+        if !self.hidden && let Some(host)=crate::bridge::selected() {
+            let btn=self.button(Button::Computers);
+            let end=btn.x-px(5.);
+            let x=if cfg!(target_os="macos") && !self.full_screen {px(81.)}else{px(14.)};
+            let width=(end-x-px(12.)).max(0);
+            let c=if crate::bridge::stale(){chrome.status[4]}else{chrome.status[3]};
+            if width>px(14.) {
+                let mid=btn.y+btn.height/2;
+                let [r,g,b]=c;
+                marks.push(rect(Rect{x,y:mid-px(3.),width:px(6.),height:px(6.)},3.,[r,g,b,255]));
+                marks.push(Mark::Label{text:Cow::Borrowed(&host.name),style:Style::Caption,x:x+px(11.),y:mid+px(4.),width:width as u16,align:Align::Start,color:c});
+            }
+        }
         for button in self.head_buttons() {
             self.button_mark(button, self.button(button), theme, &mut marks);
         }
@@ -2262,7 +2289,7 @@ fn status_dot(dot: Rect, [r, g, b]: Rgb, guessed: bool, scale: f64, marks: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use macos::font::Font;
+    use desktop::font::Font;
 
     fn glyphs(scale: f64) -> Glyphs {
         Glyphs::new(Font::monospaced(13.0).expect("monospaced font"), scale)

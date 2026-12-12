@@ -10,8 +10,8 @@ mod delta;
 use crate::cli;
 use crate::sys;
 use crate::wire::{Reply, Request};
-use std::fmt;
 use std::fs;
+#[cfg(target_os = "macos")]
 use std::os::macos::fs::MetadataExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -30,34 +30,8 @@ pub const TRUST: &str = concat!(
     " and certificate leaf[subject.OU] = QCB78CL77T",
 );
 
-/// A version, as three numbers.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub struct Version([u32; 3]);
-
-impl Version {
-    /// `1.2.3`, or `v1.2.3` as a tag names it.
-    pub fn parse(text: &str) -> Option<Version> {
-        let mut parts = text.strip_prefix('v').unwrap_or(text).split('.');
-        let mut numbers = [0; 3];
-        for number in &mut numbers {
-            let part = parts.next().filter(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))?;
-            *number = part.parse().ok()?;
-        }
-        parts.next().is_none().then_some(Version(numbers))
-    }
-
-    /// This binary's.
-    pub fn current() -> Version {
-        Version::parse(env!("CARGO_PKG_VERSION")).expect("the crate's version is three numbers")
-    }
-}
-
-impl fmt::Display for Version {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let [major, minor, patch] = self.0;
-        write!(f, "{major}.{minor}.{patch}")
-    }
-}
+mod shared;
+pub use shared::{Version,Lock};
 
 /// Compact archives and deltas have a size and digest for early
 /// rejection. Only the signed app inside establishes trust.
@@ -257,21 +231,6 @@ pub fn cache() -> PathBuf {
     home.join("Library/Caches/com.bgnresearch.moonship/updates")
 }
 
-/// Holds the updates' cache for one update at a time.
-pub struct Lock(#[allow(dead_code)] std::fs::File);
-
-impl Lock {
-    pub fn take(cache: &Path) -> Result<Lock, String> {
-        std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-        let file = std::fs::File::options().create(true).truncate(false).write(true).open(cache.join("lock")).map_err(|e| e.to_string())?;
-        match sys::try_lock(&file) {
-            Ok(true) => Ok(Lock(file)),
-            Ok(false) => Err("another update is under way".into()),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-}
-
 /// Older feeds have only a ZIP. Newer ones also advertise an xz archive
 /// and, when small enough, deltas from specific installed versions.
 #[derive(Clone, Copy)]
@@ -330,6 +289,7 @@ fn unpack(source: &Source, bundle: &Path, dir: &Path, package: Package<'_>) -> R
 /// Native filesystem compression keeps all locales readable in place.
 /// ZIP and tar can lose it. Do this once in the private cache on the
 /// download thread, skipping already compressed copies and older apps.
+#[cfg(target_os = "macos")]
 fn compress_resources(source: &Source, app: &Path, dir: &Path) -> Result<(), String> {
     const UF_COMPRESSED: u32 = 0x20; // sys/stat.h
     let resources = app.join("Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources");
@@ -373,6 +333,7 @@ pub fn fetch(source: &Source, release: &Release, cache: &Path, bundle: &Path) ->
         fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let result = unpack(source, bundle, &dir, package).and_then(|app| {
             verify(source, &app, release.version)?;
+            #[cfg(target_os = "macos")]
             compress_resources(source, &app, &dir)?;
             Ok(app)
         });

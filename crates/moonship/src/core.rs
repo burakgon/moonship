@@ -940,6 +940,8 @@ impl Core {
     /// Starts telling a client what the Sidebar shows: everything, once it
     /// is owed nothing else, then what changes.
     fn follow(&mut self, client: RawFd) -> Option<Reply> {
+        #[cfg(target_os="linux")]
+        sys::follower_buffer(client);
         let due = self.terminals.keys().copied().collect();
         self.followers.insert(client, Follower { sidebar_due: true, due, ..Follower::default() });
         None

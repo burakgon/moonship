@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 //! Sounds made from the bytes of a sound file in memory. Nothing here plays
 //! one: that is for a person to hear.
 

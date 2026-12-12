@@ -347,7 +347,7 @@ pub(crate) fn import_into(themes_dir: &Path, ghostty_dirs: &[PathBuf], source: &
         ));
     }
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let palette = if macos::plist::parse(&bytes).is_ok() {
+    let palette = if desktop::plist::parse(&bytes).is_ok() {
         Palette::from_iterm(&bytes).map_err(|reason| format!("{}: {reason}", path.display()))?
     } else {
         let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not valid UTF-8", path.display()))?;

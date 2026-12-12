@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use macos::appkit::{self, MouseKind, View, Waker, modifiers};
+use desktop::window::{self, MouseKind, View, Waker, modifiers};
 
 mod copy_mode;
 
@@ -70,6 +70,10 @@ pub struct Live {
 }
 
 impl Live {
+    // Input belongs only to the subscription that supplied the screen.
+    pub fn accepting(&self) -> Option<u64> {
+        (self.stream.is_some() && self.owed==0 && !self.detached && !self.done).then_some(self.connections)
+    }
     /// The number of the screen's first row now.
     fn top(&self) -> u64 {
         self.first + self.screen.history_total()
@@ -205,6 +209,8 @@ pub type Ask = (Request, Option<Asker>);
 
 /// Who waits on a request's reply.
 pub enum Asker {
+    /// Remote input and its original screen subscription.
+    Input(Shared,u64),
     /// A Pane, told what the Core answered.
     Pane(Shared),
     /// The window, which shows the Terminal a request opened.
@@ -356,8 +362,22 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
+    Ok(subscribed(stream,cols,rows,owed))
+}
+
+/// A remote split starts all its subscriptions in the same round trip.
+/// The reader installs the initial Attached frame, just as on reconnect.
+pub fn subscribe(id:u32)->Result<(UnixStream,Shared),String>{
+    if crate::bridge::selected().is_none(){return attach(id)}
+    let mut stream=cli::connect().map_err(|e|e.to_string())?;
+    cli::for_output(&stream);
+    wire::send(&mut stream,&Request::Attach{id}.encode()).map_err(|e|e.to_string())?;
+    Ok(subscribed(stream,80,24,u64::MAX))
+}
+
+fn subscribed(stream:UnixStream,cols:u16,rows:u16,owed:u64)->(UnixStream,Shared){
     let live = Live { screen: screen(cols, rows), owed, changed: true, done: false, ended: false, clipboard: None, connections: 1, detached: false, stream: stream.try_clone().ok(), first: 0, viewport: None, found: None, resized: 0, version: 0 };
-    Ok((stream, Arc::new(Mutex::new(live))))
+    (stream, Arc::new(Mutex::new(live)))
 }
 
 /// Takes in the screen's changes until the Terminal is gone. When the Core
@@ -370,11 +390,15 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
         let n = match stream.read(&mut buf) {
             Ok(n @ 1..) => n,
             _ => {
-                if lock(live).detached {
-                    return;
+                {
+                    let mut shared=lock(live);
+                    if shared.detached { return; }
+                    shared.stream=None;
                 }
+                crate::bridge::screen_ready(false);
+                waker.wake();
                 inbox.clear();
-                let attached = cli::reconnect().inspect(cli::for_output).and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
+                let attached = cli::reconnect_while(||!lock(live).detached).inspect(cli::for_output).and_then(|mut next| wire::send(&mut next, &Request::Attach { id }.encode()).ok().map(|()| next));
                 match attached {
                     Some(next) => {
                         let mut shared = lock(live);
@@ -383,6 +407,7 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                         }
                         shared.stream = next.try_clone().ok();
                         shared.connections += 1;
+                        if crate::bridge::selected().is_some() {shared.owed=u64::MAX;}
                         drop(shared);
                         stream = next;
                         continue;
@@ -427,7 +452,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
             // Answers to the program's queries come from the Core,
             // never from here; the clipboard it sets, from here.
             for event in live.screen.take_events() {
-                if let vt::Event::Clipboard(text) = event {
+                if let vt::Event::Clipboard(text) = event && crate::bridge::selected().is_none() {
                     live.clipboard = Some(text);
                 }
             }
@@ -455,6 +480,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     // comes while a frame waits for the display is drawn with that frame.
     // Woken too when the Terminal ends, or the Core sends the screen anew.
     let done = live.done;
+    if !was_ready && live.owed==0 { crate::bridge::screen_ready(true); }
     let wake_now = (!was_ready && live.owed == 0) || done || anew;
     drop(live);
     if wake_now {
@@ -905,7 +931,7 @@ impl Pane {
 
     /// Gives the mouse to the program, if it tracks it and Shift is not
     /// held; else it selects.
-    pub fn mouse(&mut self, view: View, mouse: appkit::Mouse) {
+    pub fn mouse(&mut self, view: View, mouse: window::Mouse) {
         if self.scroll_bar(view, &mouse) {
             return;
         }
@@ -946,7 +972,7 @@ impl Pane {
     /// words or lines it touches for a double or triple click; a drag moves
     /// its end, and so does a single press with Shift, as in Terminal.app,
     /// iTerm2 and Ghostty.
-    fn select(&mut self, view: View, mouse: appkit::Mouse) {
+    fn select(&mut self, view: View, mouse: window::Mouse) {
         if mouse.button != 0 {
             return;
         }
@@ -977,7 +1003,7 @@ impl Pane {
 
     /// Steps of the wheel for the program, a line each: a trackpad's points
     /// are counted in lines of the cells' height.
-    pub fn scroll(&mut self, view: View, scroll: appkit::Scroll) {
+    pub fn scroll(&mut self, view: View, scroll: window::Scroll) {
         let modes = lock(&self.live).screen.modes();
         let lines = |delta: f64| if scroll.precise { delta * self.scale / self.cell.1 as f64 } else { delta };
         self.scrolled = (self.scrolled.0 + lines(scroll.dy), self.scrolled.1 + lines(scroll.dx));
@@ -1068,7 +1094,7 @@ impl Pane {
     /// on its thumb holds it, and the history follows it as it is dragged,
     /// and a press on its track above or below the thumb shows a screen
     /// more back or on. Whether it took the mouse from the Terminal.
-    fn scroll_bar(&mut self, view: View, mouse: &appkit::Mouse) -> bool {
+    fn scroll_bar(&mut self, view: View, mouse: &window::Mouse) -> bool {
         if let Some(grip) = self.gripped {
             match mouse.kind {
                 MouseKind::Dragged => self.drag_thumb(view, mouse.y - grip),
@@ -1197,6 +1223,7 @@ impl Pane {
     /// A newline pasted before bracketed paste is known could run a
     /// command. Wait for the same complete screen that will be drawn.
     pub fn paste(&mut self, text: String) {
+        if crate::bridge::selected().is_some() && lock(&self.live).accepting().is_none() { return; }
         self.pending.push(Input::Paste(text));
         self.flush_input();
     }
@@ -1221,7 +1248,11 @@ impl Pane {
     /// may point at a program as it ends.
     fn report(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
-            let _ = self.requests.send((Request::Write { id: self.id, bytes }, None));
+            let origin=if crate::bridge::selected().is_some() {
+                let Some(connection)=lock(&self.live).accepting() else { return };
+                Some(Asker::Input(self.live.clone(),connection))
+            } else {None};
+            let _ = self.requests.send((Request::Write { id: self.id, bytes }, origin));
         }
     }
 }

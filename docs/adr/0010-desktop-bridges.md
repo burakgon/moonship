@@ -1,0 +1,70 @@
+# Keep one authenticated connection to each computer
+
+A Bridge has a stable name, a changeable SSH route and an expected
+Moonship device ID. Both the App and the CLI connect to a private socket
+in the user's runtime directory. One background process owns the route.
+A disconnected Bridge has no permanent server or registered service on
+the client. The computer at the far end owns the programs, their folders,
+settings, history, exit codes and Agent status. Its Keeper and Core remain
+usable locally and survive loss of the client (ADR-0005).
+
+## Choice of transport
+
+[Rex](https://www.superlogical.com/rex/docs/linux/remote-access) supports
+SSH as well as other routes. [Herdr](https://github.com/herdrdev/herdr-core/blob/2df14d7dde7cbe1160e536e544d3c96f52bd3225/docs/machines.md)
+attaches to a host over SSH. [T3 Code](https://github.com/pingdotgg/t3code/blob/d264d9ce06483b987afa1005b9eab70da4dbf824/docs/user/remote-access.md)
+distinguishes an environment from its network routes. Their published
+designs do not establish how fast any of them is on a given network.
+
+Use the system SSH client in batch mode with strict host key checks.
+This keeps existing authentication, jump hosts and arbitrary reachable
+networks usable with no extra library or account. A forwarding socket
+per command would require more SSH channel setup and would expose Core
+administration. One fixed remote command carries framed streams over
+stdin and stdout. The helper never listens on a TCP port. Moonship
+requests no agent, X11 or port forwarding. See
+[OpenSSH configuration](https://man.openbsd.org/ssh_config.5).
+
+An SSH account is powerful enough to run arbitrary commands. Only bridge
+machines and accounts you trust. SSH authenticates the peer. The first
+successful greeting also pins a random ID kept beside the remote settings.
+It catches a route that now reaches a different installation. It is
+neither secret nor a replacement for checking the SSH host key. The
+host derives the shell and environment locally. Local update, shutdown,
+agent hook and browser control paths cannot target a Bridge. A remote
+program cannot set the local clipboard through terminal output.
+
+## Hot path and failure behavior
+
+- The greeting carries a protocol version, device ID and the Keeper's PID
+  and start time. The latter pair survives Handoff. When a Keeper exits
+  the stream closes, and each new Core socket is checked before use.
+  An existing window can never silently follow a replacement Keeper.
+- Each packet has a one-byte kind and little-endian 32-bit stream number
+  and size. Cap payloads at 32 KiB. Use bounded credit per viewer, plus
+  two adaptive batches across all streams. Receipt markers measure
+  transport progress. Per-stream credit advances only on local delivery.
+  A blocked viewer can exhaust its own credit without blocking keyboard
+  input in a different pane. SSH shares a TCP loss-recovery path across
+  streams, so a lost packet can still delay all of them.
+- Restore and the initial Sidebar subscription go out together. Visible
+  panes subscribe concurrently. The input path pipelines up to 64 writes.
+  A lost acknowledgement is ambiguous. Do not repeat a completed write.
+  Retain the last picture while offline, discard disconnected input and
+  use a fresh screen's paste modes before accepting more.
+- Heartbeats measure the open route. Retry transport loss with jitter and
+  bounded backoff. Stop on explicit disconnect, an identity mismatch or
+  an SSH authentication error. No local fallback. A fresh invocation
+  with an explicit destination may dial a disconnected Bridge.
+
+## A future mobile client
+
+Keep the framed protocol independent of SSH. A future authenticated
+QUIC transport could use independent streams and path migration. It
+would still need key management, NAT traversal, fallback and battery
+measurements. On a phone, showing cached state immediately and proving
+that a live peer will accept input are distinct events. Separate time to
+a useful image from time to a confirmed live screen. Mutations such as
+opening a shell or sending keys must never ride replayable early data.
+See [RFC 9001 on replay attacks](https://www.rfc-editor.org/rfc/rfc9001.html#section-9.2).
+Mobile clients and a public relay are outside this release.

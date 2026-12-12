@@ -2,7 +2,7 @@
 //! Dragging changes only where the pane is displayed.
 use super::sidebar::Rect;
 use crate::layout::Side;
-use macos::appkit::View;
+use desktop::window::View;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

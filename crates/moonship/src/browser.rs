@@ -193,5 +193,5 @@ fn request(stream: &mut UnixStream) -> Result<(), String> {
         }
         _ => return Err("browser access requires a process in the requesting Terminal".into()),
     };
-    macos::browser::submit(id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
+    desktop::browser::submit(id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
 }

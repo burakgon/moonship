@@ -1,7 +1,7 @@
-//! The few libSystem calls that Rust's standard library does not offer,
+//! The Unix calls that Rust's standard library does not offer,
 //! declared by hand instead of through the `libc` crate (see
-//! docs/dependencies.md). Every layout and constant below was checked against
-//! the macOS SDK headers. This is the only module allowed to use `unsafe`.
+//! docs/dependencies.md). Platform layouts and constants live beside the
+//! kernel event adapters for Darwin and Linux.
 #![allow(unsafe_code)]
 
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_uint, c_ulong, c_void};
@@ -13,6 +13,15 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::ptr;
 use std::time::Duration;
+
+#[cfg(target_os = "macos")]
+#[path = "sys/darwin.rs"]
+mod os;
+#[cfg(target_os = "linux")]
+#[path = "sys/linux.rs"]
+mod os;
+pub use os::*;
+use os::{MAP_ANON, NSIG, O_NOCTTY, O_NONBLOCK, SIG_SETMASK, TIOCGWINSZ, TIOCSCTTY, TIOCSWINSZ, Termios};
 
 pub type Pid = i32;
 
@@ -39,12 +48,6 @@ pub struct Kevent {
     pub udata: usize,
 }
 
-#[repr(C)]
-struct Timespec {
-    tv_sec: i64,
-    tv_nsec: i64,
-}
-
 pub const EVFILT_READ: i16 = -1;
 pub const EVFILT_WRITE: i16 = -2;
 pub const EVFILT_PROC: i16 = -5;
@@ -62,34 +65,24 @@ pub const NOTE_ATTRIB: u32 = 0x8;
 pub const NOTE_LINK: u32 = 0x10;
 pub const NOTE_RENAME: u32 = 0x20;
 pub const NOTE_REVOKE: u32 = 0x40;
-/// `open`'s flag for a descriptor only watched for events.
-pub const O_EVTONLY: i32 = 0x8000;
 pub const NOTE_EXIT: u32 = 0x8000_0000;
 pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 
 pub const ESRCH: c_int = 3;
 pub const SIGHUP: c_int = 1;
 pub const SIGKILL: c_int = 9;
-pub const SIGCONT: c_int = 19;
 pub const SIGWINCH: c_int = 28;
 
 const O_RDWR: c_int = 0x2;
-const O_NONBLOCK: c_int = 0x4;
-const O_NOCTTY: c_int = 0x2_0000;
 const F_GETFD: c_int = 1;
 const F_SETFD: c_int = 2;
 const F_GETFL: c_int = 3;
 const F_SETFL: c_int = 4;
 const FD_CLOEXEC: c_int = 1;
-const TIOCSWINSZ: c_ulong = 0x8008_7467;
-const TIOCGWINSZ: c_ulong = 0x4008_7468;
 const TCSADRAIN: c_int = 1;
-const TIOCSCTTY: c_ulong = 0x2000_7461;
 const SIG_DFL: usize = 0;
-const SIG_SETMASK: c_int = 3;
 const LOCK_EX: c_int = 2;
 const LOCK_NB: c_int = 4;
-const NSIG: c_int = 32;
 
 unsafe extern "C" {
     fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut c_void, len: *mut c_uint) -> c_int;
@@ -112,74 +105,19 @@ unsafe extern "C" {
     fn _exit(status: c_int) -> !;
     fn signal(sig: c_int, handler: usize) -> usize;
     fn sigprocmask(how: c_int, set: *const u32, old: *mut u32) -> c_int;
-    fn kqueue() -> c_int;
-    fn kevent(
-        kq: c_int,
-        changes: *const Kevent,
-        nchanges: c_int,
-        events: *mut Kevent,
-        nevents: c_int,
-        timeout: *const Timespec,
-    ) -> c_int;
     fn waitpid(pid: Pid, status: *mut c_int, options: c_int) -> Pid;
     fn kill(pid: Pid, sig: c_int) -> c_int;
     fn flock(fd: c_int, operation: c_int) -> c_int;
     fn tcgetattr(fd: c_int, termios: *mut Termios) -> c_int;
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
-    fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
     fn getuid() -> u32;
     fn access(path: *const c_char, mode: c_int) -> c_int;
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
-    /// CommonCrypto's, in libSystem.
-    fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
+
 }
-
-/// `PROC_PIDTBSDINFO`: a process's `struct proc_bsdinfo`.
-const PROC_PIDTBSDINFO: c_int = 3;
-
-/// `PROC_PIDVNODEPATHINFO`: a process's `struct proc_vnodepathinfo`, its
-/// working folder and its root, each a `struct vnode_info_path`.
-const PROC_PIDVNODEPATHINFO: c_int = 9;
-
-/// The size of a `struct proc_vnodepathinfo`, and where in it the working
-/// folder's path begins: after the folder's `struct vnode_info`. The path
-/// takes `MAXPATHLEN` bytes, ended by a NUL.
-const VNODE_PATH_INFO: usize = 2352;
-const WORKING_FOLDER: usize = 152;
-const MAXPATHLEN: usize = 1024;
-
-/// `struct proc_bsdinfo`, from `<sys/proc_info.h>`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-struct ProcBsdInfo {
-    flags: u32,
-    status: u32,
-    xstatus: u32,
-    pid: u32,
-    ppid: u32,
-    uid: u32,
-    gid: u32,
-    ruid: u32,
-    rgid: u32,
-    svuid: u32,
-    svgid: u32,
-    rfu_1: u32,
-    comm: [u8; 16],
-    name: [u8; 32],
-    nfiles: u32,
-    pgid: u32,
-    pjobc: u32,
-    tdev: u32,
-    tpgid: u32,
-    nice: i32,
-    start_tvsec: u64,
-    start_tvusec: u64,
-}
-
-const _: () = assert!(std::mem::size_of::<ProcBsdInfo>() == 136);
 
 /// What the kernel tells of a process: its name, its parent, the process
 /// group in the foreground of its controlling terminal (0 if it has none),
@@ -193,38 +131,10 @@ pub struct Process {
     pub started: u64,
 }
 
-/// What the kernel tells of process `pid`, if it is still running: of one
-/// that has exited, still to be collected by its parent, it tells nothing.
-pub fn process(pid: Pid) -> Option<Process> {
-    let mut info = std::mem::MaybeUninit::<ProcBsdInfo>::zeroed();
-    let size = std::mem::size_of::<ProcBsdInfo>() as c_int;
-    // SAFETY: the buffer holds one `struct proc_bsdinfo`, as `size` says.
-    let told = unsafe { proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) };
-    if told != size {
-        return None;
-    }
-    // SAFETY: the kernel filled all of it, and zeroed bytes were valid.
-    let info = unsafe { info.assume_init() };
-    let text = |bytes: &[u8]| String::from_utf8_lossy(&bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]).into_owned();
-    // The longer name, when the process has one; else the command's.
-    let name = Some(text(&info.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&info.comm));
-    let started = info.start_tvsec.saturating_mul(1_000_000).saturating_add(info.start_tvusec);
-    Some(Process { name, parent: info.ppid as Pid, foreground: info.tpgid as Pid, started })
-}
-
 /// Fills `bytes` from the kernel's random source, at most 256 of them.
 pub fn random(bytes: &mut [u8]) -> io::Result<()> {
     // SAFETY: the buffer holds as many bytes as it is said to.
     check(unsafe { getentropy(bytes.as_mut_ptr().cast(), bytes.len()) }).map(drop)
-}
-
-/// The SHA-256 digest of `data`.
-pub fn sha256(data: &[u8]) -> [u8; 32] {
-    let mut digest = [0u8; 32];
-    let len = u32::try_from(data.len()).expect("less than 4 GiB to digest");
-    // SAFETY: `data` holds `len` bytes, and the digest takes its 32.
-    unsafe { CC_SHA256(data.as_ptr().cast(), len, digest.as_mut_ptr()) };
-    digest
 }
 
 /// The process's memory: a block of at least [`BIG`] bytes comes straight
@@ -245,7 +155,6 @@ const PAGE: usize = 4096;
 const PROT_READ: c_int = 0x01;
 const PROT_WRITE: c_int = 0x02;
 const MAP_PRIVATE: c_int = 0x0002;
-const MAP_ANON: c_int = 0x1000;
 
 fn big(layout: std::alloc::Layout) -> bool {
     layout.size() >= BIG && layout.align() <= PAGE
@@ -317,13 +226,16 @@ pub const SOCKET_BUFFER: c_int = 1 << 20;
 
 /// Lets socket `fd` hold [`SOCKET_BUFFER`] bytes each way.
 pub fn socket_buffers(fd: RawFd) -> io::Result<()> {
-    const SOL_SOCKET: c_int = 0xffff;
-    const SO_SNDBUF: c_int = 0x1001;
-    const SO_RCVBUF: c_int = 0x1002;
-    for option in [SO_SNDBUF, SO_RCVBUF] {
-        let size = SOCKET_BUFFER;
+    #[cfg(target_os = "macos")]
+    let (level, send, receive) = (0xffff, 0x1001, 0x1002);
+    #[cfg(target_os = "linux")]
+    let (level, send, receive) = (1, 7, 8);
+    for option in [send, receive] {
+        // Linux doubles SO_SNDBUF and SO_RCVBUF internally. Keep the
+        // actual buffering budget (and the lag before resync) the same.
+        let size = if cfg!(target_os = "linux") { SOCKET_BUFFER / 2 } else { SOCKET_BUFFER };
         // SAFETY: an int, by its address and size, which setsockopt reads.
-        let set = unsafe { setsockopt(fd, SOL_SOCKET, option, (&raw const size).cast(), size_of::<c_int>() as c_uint) };
+        let set = unsafe { setsockopt(fd, level, option, (&raw const size).cast(), size_of::<c_int>() as c_uint) };
         if set != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -331,39 +243,11 @@ pub fn socket_buffers(fd: RawFd) -> io::Result<()> {
     Ok(())
 }
 
-/// The working folder of process `pid`, if it still runs and its path is
-/// text.
-pub fn folder(pid: Pid) -> Option<String> {
-    let mut info = [0u8; VNODE_PATH_INFO];
-    // SAFETY: the buffer holds one `struct proc_vnodepathinfo`, as its size
-    // says.
-    let told = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, info.as_mut_ptr().cast(), VNODE_PATH_INFO as c_int) };
-    if told != VNODE_PATH_INFO as c_int {
-        return None;
-    }
-    let path = &info[WORKING_FOLDER..WORKING_FOLDER + MAXPATHLEN];
-    let path = &path[..path.iter().position(|&b| b == 0)?];
-    String::from_utf8(path.to_vec()).ok().filter(|path| path.starts_with('/'))
-}
-
-/// Can this user execute the file? X_OK is 1 on macOS.
+/// Can this user execute the file? X_OK is 1 on both systems.
 pub fn executable(path: &Path) -> bool {
     let Ok(name) = CString::new(path.as_os_str().as_bytes()) else { return false };
     // SAFETY: name is NUL-terminated and lives through the call.
     path.is_file() && unsafe { access(name.as_ptr(), 1) == 0 }
-}
-
-/// `struct termios`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-struct Termios {
-    c_iflag: c_ulong,
-    c_oflag: c_ulong,
-    c_cflag: c_ulong,
-    c_lflag: c_ulong,
-    c_cc: [u8; 20],
-    c_ispeed: c_ulong,
-    c_ospeed: c_ulong,
 }
 
 /// A terminal in raw mode: every byte typed reaches the program at once,
@@ -385,15 +269,14 @@ impl RawMode {
     }
 
     fn set(fd: RawFd, editor: bool) -> io::Result<Self> {
-        let mut saved = Termios { c_iflag: 0, c_oflag: 0, c_cflag: 0, c_lflag: 0, c_cc: [0; 20], c_ispeed: 0, c_ospeed: 0 };
+        let mut saved = Termios::default();
         // SAFETY: tcgetattr fills the `struct termios` it is given.
         check(unsafe { tcgetattr(fd, &mut saved) })?;
         let mut raw = saved;
         // SAFETY: cfmakeraw only changes the flags of the struct it is given.
         unsafe { cfmakeraw(&mut raw) };
         if editor {
-            raw.c_oflag = saved.c_oflag;
-            raw.c_lflag |= 0x80; // ISIG
+            raw.keep_editor_flags(&saved);
         }
         // SAFETY: tcsetattr reads one `struct termios`.
         check(unsafe { tcsetattr(fd, TCSADRAIN, &raw) })?;
@@ -521,9 +404,20 @@ pub fn exec(path: &CStr, argv: &[CString], envp: &[CString]) -> io::Error {
 
 /// Starts a new session, so the process is no longer tied to the terminal of
 /// whoever started it. Meant for `CommandExt::pre_exec`.
-pub fn detach() -> io::Result<()> {
+fn detach() -> io::Result<()> {
     // SAFETY: setsid takes no arguments and is async-signal-safe.
     check(unsafe { setsid() }).map(drop)
+}
+
+/// Give a background process its own session, even when launched in a
+/// multithreaded App. Keep only async-signal-safe work in pre_exec.
+pub fn detached(command:&mut std::process::Command) -> io::Result<std::process::Child>{
+    use std::os::unix::process::CommandExt;
+    #[cfg(target_os="linux")]
+    restore_desktop_env(command);
+    // SAFETY: detach only calls setsid, which is async-signal-safe.
+    unsafe { command.pre_exec(detach); }
+    command.spawn()
 }
 
 /// Goes on in a new process, which launchd collects once this one exits,
@@ -536,49 +430,6 @@ pub fn fork_apart() -> io::Result<bool> {
         -1 => Err(io::Error::last_os_error()),
         0 => Ok(true),
         _ => Ok(false),
-    }
-}
-
-/// A kernel event queue.
-#[derive(Debug)]
-pub struct Kqueue(OwnedFd);
-
-impl Kqueue {
-    pub fn new() -> io::Result<Self> {
-        // SAFETY: kqueue takes no arguments; the fd it returns is ours alone.
-        let fd = unsafe { OwnedFd::from_raw_fd(check(kqueue())?) };
-        set_cloexec(fd.as_raw_fd(), true)?;
-        Ok(Self(fd))
-    }
-
-    /// Applies one change to the set of watched events.
-    pub fn change(&self, ident: usize, filter: i16, flags: u16, fflags: u32) -> io::Result<()> {
-        let change = Kevent { ident, filter, flags, fflags, data: 0, udata: 0 };
-        // SAFETY: one valid change in, no events out.
-        check(unsafe { kevent(self.0.as_raw_fd(), &change, 1, ptr::null_mut(), 0, ptr::null()) })
-            .map(drop)
-    }
-
-    /// Delivers one EVFILT_TIMER event for `ident` after `delay`.
-    pub fn after(&self, ident: usize, delay: Duration) -> io::Result<()> {
-        let ms = isize::try_from(delay.as_millis()).unwrap_or(isize::MAX);
-        let change = Kevent { ident, filter: EVFILT_TIMER, flags: EV_ADD | EV_ONESHOT, fflags: 0, data: ms, udata: 0 };
-        // SAFETY: one valid change in, no events out.
-        check(unsafe { kevent(self.0.as_raw_fd(), &change, 1, ptr::null_mut(), 0, ptr::null()) })
-            .map(drop)
-    }
-
-    /// Waits for events; an interrupted wait returns none.
-    pub fn wait(&self, events: &mut [Kevent], timeout: Option<Duration>) -> io::Result<usize> {
-        let ts = timeout.map(|t| Timespec { tv_sec: t.as_secs() as i64, tv_nsec: t.subsec_nanos() as i64 });
-        let ts_ptr = ts.as_ref().map_or(ptr::null(), |t| t as *const Timespec);
-        let len = c_int::try_from(events.len()).unwrap_or(c_int::MAX);
-        // SAFETY: `events` has room for `len` entries; `ts_ptr` is null or valid.
-        match check(unsafe { kevent(self.0.as_raw_fd(), ptr::null(), 0, events.as_mut_ptr(), len, ts_ptr) }) {
-            Ok(n) => Ok(n as usize),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
-            Err(e) => Err(e),
-        }
     }
 }
 
@@ -607,7 +458,10 @@ pub fn spawn_in_pty(
     check(unsafe { unlockpt(m) })?;
     let mut name = [0 as c_char; 128];
     // SAFETY: `name` has room for `name.len()` bytes, NUL included.
-    check(unsafe { ptsname_r(m, name.as_mut_ptr(), name.len()) })?;
+    let result = unsafe { ptsname_r(m, name.as_mut_ptr(), name.len()) };
+    if check(result)? != 0 {
+        return Err(io::Error::from_raw_os_error(result));
+    }
     // SAFETY: on success ptsname_r wrote a NUL-terminated string into `name`.
     let path = unsafe { CStr::from_ptr(name.as_ptr()) };
     let slave = OpenOptions::new()
@@ -657,8 +511,8 @@ unsafe fn run_child(
         for sig in 1..NSIG {
             signal(sig, SIG_DFL);
         }
-        let none: u32 = 0;
-        sigprocmask(SIG_SETMASK, &none, ptr::null_mut());
+        let none = [0_u32; 32];
+        sigprocmask(SIG_SETMASK, none.as_ptr(), ptr::null_mut());
         if !cwd.is_null() {
             chdir(cwd);
         }
@@ -673,13 +527,4 @@ unsafe fn run_child(
 pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
     // SAFETY: TIOCSWINSZ reads one `struct winsize`.
     check(unsafe { ioctl(fd, TIOCSWINSZ, size as *const Winsize) }).map(drop)
-}
-
-/// PID of the process that connected this local stream (sys/un.h).
-pub fn peer_pid(fd: RawFd) -> Option<u32> {
-    let mut pid: Pid = 0;
-    let mut size = size_of::<Pid>() as c_uint;
-    // SAFETY: SOL_LOCAL, LOCAL_PEERPID and writable storage for one pid_t.
-    let ok = unsafe { getsockopt(fd, 0, 2, (&raw mut pid).cast(), &mut size) };
-    (ok == 0 && size as usize == size_of::<Pid>() && pid > 1).then_some(pid as u32)
 }

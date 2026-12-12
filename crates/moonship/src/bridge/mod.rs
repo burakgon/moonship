@@ -1,0 +1,293 @@
+//! A Bridge is a saved route to another computer's Moonship Core. Only
+//! an explicit selection changes the destination of a process's requests.
+mod incoming;
+mod measure;
+mod mux;
+mod profile;
+mod worker;
+use crate::wire::{self, Reply, Request};
+use profile::Host;
+use std::io;
+use std::sync::OnceLock;
+use std::time::Instant;
+use worker::{Destination, Paths};
+
+const USAGE: &str =
+    "moonship bridge add|set <name> [user@]host [--port N] [--host-key-alias name] [--bin /absolute/path]
+         moonship bridge list | map
+         moonship bridge connect | disconnect | reconnect | remove | status <name>
+         moonship bridge ping <name> [count]
+         moonship bridge bench <name> [count]   measure echo and 16 MiB of output in two temporary Terminals
+         moonship --on <name> app | layout | status | open -- <command>... | attach <id> | ...
+The destination is a verified SSH host. Set up key-based login with ssh first.
+Use an SSH config alias for jump hosts, custom routes or identity files.
+An @ID is an incoming SSH connection. Use bridge disconnect @ID to end it.
+Disconnecting leaves every program on the host running.";
+
+static SELECTED: OnceLock<Destination> = OnceLock::new();
+use std::sync::atomic::{AtomicBool, Ordering};
+// A window following a remote Sidebar lives through both connection
+// failures and an explicit disconnect. It can show its last screen but
+// cannot send keys again until a fresh Sidebar has arrived.
+static SINGLE: AtomicBool = AtomicBool::new(false);
+pub fn watch_single() {
+    if selected().is_some() {
+        SINGLE.store(true, Ordering::Release);
+        follow(false);
+    }
+}
+pub fn screen_ready(ready: bool) {
+    if SINGLE.load(Ordering::Acquire) {
+        follow(ready)
+    }
+}
+static FOLLOWING: AtomicBool = AtomicBool::new(false);
+static SYNCED: AtomicBool = AtomicBool::new(false);
+static STALE: AtomicBool = AtomicBool::new(false);
+pub fn follow(online: bool) {
+    if selected().is_some() {
+        FOLLOWING.store(true, Ordering::Release);
+        STALE.store(!online, Ordering::Release);
+        if online {
+            SYNCED.store(true, Ordering::Release);
+        }
+    }
+}
+pub fn following() -> bool {
+    FOLLOWING.load(Ordering::Acquire)
+}
+pub fn disconnected() -> bool {
+    stale() && SYNCED.load(Ordering::Acquire)
+}
+pub fn stale() -> bool {
+    STALE.load(Ordering::Acquire)
+}
+
+pub fn selected() -> Option<&'static Destination> {
+    SELECTED.get()
+}
+
+pub fn select(name: &str, cmd: &str) -> Result<(), String> {
+    if !matches!(
+        cmd,
+        "open"
+            | "read"
+            | "write"
+            | "clear"
+            | "find"
+            | "watch"
+            | "wait"
+            | "resize"
+            | "status"
+            | "layout"
+            | "sidebar"
+            | "join"
+            | "divide"
+            | "tab"
+            | "move"
+            | "close"
+            | "focus"
+            | "rename"
+            | "balance"
+            | "pin"
+            | "unpin"
+            | "render"
+            | "app"
+            | "attach"
+            | "restore"
+    ) {
+        return Err("use --on <name> with app or a Terminal command. See moonship bridge help".into());
+    }
+    let host = Host::load(name)?;
+    let dest = Destination::connect(&host).map_err(|e| e.to_string())?;
+    SELECTED
+        .set(dest)
+        .map_err(|_| "a destination was already selected".into())
+}
+
+fn ping(host: &Host, count: usize) -> io::Result<()> {
+    let target = Destination::connect(host)?;
+    let mut stream = target.stream()?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    let frame = Request::Layout.encode();
+    let mut samples = Vec::with_capacity(count);
+    for _ in 0..count {
+        let start = Instant::now();
+        wire::send(&mut stream, &frame)?;
+        let message = wire::receive(&mut stream, wire::MAX_FRAME)?;
+        if !matches!(Reply::decode(&message), Some(Reply::Sidebar(_))) {
+            return Err(io::Error::other("unexpected reply to bridge ping"));
+        }
+        samples.push(start.elapsed().as_micros());
+    }
+    samples.sort_unstable();
+    let p = |n: usize| samples[(count * n).div_ceil(100) - 1] as f64 / 1000.;
+    println!(
+        "{}  {} round trips  p50 {:.3} ms  p95 {:.3} ms  p99 {:.3} ms",
+        target.name,
+        count,
+        p(50),
+        p(95),
+        p(99)
+    );
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct Computer {
+    pub name: String,
+    pub address: String,
+    pub route: String,
+    pub state: String,
+    pub detail: String,
+}
+
+fn describe(host: &Host) -> Result<Computer, String> {
+    let text = Paths::for_host(host).map_err(|e| e.to_string())?.status();
+    let state = text.name().to_owned();
+    let detail = text.detail();
+    Ok(Computer {
+        name: host.name.clone(),
+        address: host.address.clone(),
+        route: host.route(),
+        state,
+        detail,
+    })
+}
+pub fn computers() -> Result<Vec<Computer>, String> {
+    let mut computers = profile::all()?.iter().map(describe).collect::<Result<Vec<_>, _>>()?;
+    computers.extend(incoming::list().map_err(|e| e.to_string())?);
+    Ok(computers)
+}
+
+/// Both entry points use the same route validation, worker lifetime and
+/// peer check. Starting a window is an explicit user action.
+pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {
+    if name.starts_with('@') && op == "disconnect" {
+        return incoming::disconnect(name).map_err(|e| e.to_string());
+    }
+    if matches!(op, "add" | "set") {
+        let fields: Vec<_> = route.split_ascii_whitespace().collect();
+        let (address, options) = fields.split_first().ok_or("Enter the SSH address")?;
+        return save(op, name, address, options);
+    }
+    let host = Host::load(name)?;
+    let paths = Paths::for_host(&host).map_err(|e| e.to_string())?;
+    if op == "remove" {
+        paths.forget().map_err(|e| e.to_string())?;
+        return host.remove();
+    }
+    if matches!(op, "reconnect" | "disconnect") {
+        paths.stop().map_err(|e| e.to_string())?;
+    }
+    if op != "disconnect" {
+        Destination::connect(&host).map_err(|e| e.to_string())?;
+    }
+    if op == "open" {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+            .args(["--on", name, "app"])
+            .env_remove("MOONSHIP_TERMINAL")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    Ok(())
+}
+
+fn save(op: &str, name: &str, address: &str, options: &[&str]) -> Result<(), String> {
+    let replacement = Host::parse(name, address, options)?;
+    if op == "set" {
+        let old = Host::load(name)?;
+        Paths::for_host(&old)
+            .and_then(|p| p.stop())
+            .map_err(|e| e.to_string())?;
+    }
+    replacement.save(op == "set")
+}
+
+pub fn run(args: &[&str]) -> Result<(), String> {
+    match args {
+        [op @ ("add" | "set"), name, address, rest @ ..] => save(op, name, address, rest),
+        ["list"] | [] | ["map"] => {
+            let hosts = computers()?;
+            if args == ["map"] {
+                println!("● This computer");
+            }
+            for (i, h) in hosts.iter().enumerate() {
+                if args == ["map"] {
+                    let fork = if i + 1 == hosts.len() { "╰" } else { "├" };
+                    let dot = match h.state.as_str() {
+                        "online" => "●",
+                        "incoming" => "◀",
+                        _ => "○",
+                    };
+                    println!(
+                        "  {fork}── SSH ──{dot}  {}  {}  {}  {}",
+                        h.name, h.address, h.state, h.detail
+                    );
+                } else {
+                    println!("{}\t{}\t{}\t{}", h.name, h.route, h.state, h.detail);
+                }
+            }
+            Ok(())
+        }
+        ["status", name] => {
+            let h = if name.starts_with('@') {
+                incoming::list()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|h| h.name == *name)
+                    .ok_or("incoming Bridge not found")?
+            } else {
+                describe(&Host::load(name)?)?
+            };
+            println!("{}\t{}\t{}\t{}", h.name, h.route, h.state, h.detail);
+            Ok(())
+        }
+        ["serve"] => worker::serve().map_err(|e| e.to_string()),
+        ["supervise", name] => worker::supervise(&Host::load(name)?).map_err(|e| e.to_string()),
+        [op @ ("bench" | "ping"), name, tail @ ..] => {
+            let count = match tail {
+                [] => {
+                    if *op == "bench" {
+                        200
+                    } else {
+                        1
+                    }
+                }
+                [n] => n
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=10000).contains(n))
+                    .ok_or("count must be 1 to 10000")?,
+                _ => return Err(USAGE.into()),
+            };
+            let host = Host::load(name)?;
+            if *op == "bench" {
+                Destination::connect(&host)
+                    .and_then(|dest| measure::bench(&dest, count))
+                    .map_err(|e| e.to_string())
+            } else {
+                ping(&host, count).map_err(|e| e.to_string())
+            }
+        }
+        [op @ ("connect" | "disconnect" | "reconnect" | "remove"), name] => {
+            change(op, name, "")?;
+            if *op == "remove" || name.starts_with('@') {
+                return Ok(());
+            }
+            run(&["status", name])
+        }
+        ["help" | "--help"] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    }
+}
