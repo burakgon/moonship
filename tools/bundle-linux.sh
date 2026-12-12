@@ -19,7 +19,14 @@ root=$scratch/moonship
 mkdir -p "$root/bin" "$root/share"
 install -m 755 target/release/moonship "$root/bin/moonship"
 printf '%s\n' "$version" > "$root/VERSION"
-cp LICENSE LICENSE-UNICODE README.md "$root/"
+cp LICENSE LICENSE-UNICODE "$root/"
+mkdir -p "$root/docs/adr" "$root/tools"
+cp docs/linux.md docs/bridges.md docs/agent-communication.md "$root/docs/"
+cp docs/adr/0009-linux-desktop.md "$root/docs/adr/"
+cp tools/linux-release.pem "$root/tools/"
+printf '%s\n' '# Moonship' '' 'Run bin/moonship install from this directory.' '' \
+    'See [Linux setup](docs/linux.md) and [Connect computers](docs/bridges.md).' \
+    'For the full manual, see [Moonship](https://github.com/burakgon/moonship).' > "$root/README.md"
 if [ "${1:-}" = signed ]; then
     openssl pkeyutl -verify -rawin -pubin -inkey tools/linux-release.pem -in "$out/client.txt" -sigfile "$out/client.txt.sig"
     read -r purpose v bytes sha < "$out/client.txt"

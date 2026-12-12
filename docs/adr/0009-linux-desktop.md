@@ -29,6 +29,22 @@ The private runtime is under XDG_RUNTIME_DIR or the per-user run
 directory, with a private temporary directory as a last resort. Check
 ownership and permissions before opening sockets.
 
+## Chromium
+
+The Linux App loads a small native C++ adapter from its installation.
+The first browser tab starts the same pinned Chromium release as macOS.
+On Wayland and X11 the browser draws into a GTK overlay. Its off-screen
+API requires [CEF's Alloy style](https://cef-builds.spotifycdn.com/docs/146.0/cef__types__runtime_8h.html).
+The Chrome UI needed for extension management uses separate Chrome-style
+windows with their own CEF client. They share the profile and have no
+entries in the pane or agent registries. Agent commands reach web pages
+through the existing private socket and process ownership checks.
+
+The helper starts without elevated permissions. Chromium uses Linux
+user namespaces and seccomp. There is no setuid helper or debugging
+port. The installation includes the CEF license and Chromium credits.
+Video recording starts the user's FFmpeg only on request.
+
 ## Installation and updates
 
 One package builds on x86-64 Linux. A user installs it under their own

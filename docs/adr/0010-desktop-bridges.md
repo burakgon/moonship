@@ -61,8 +61,13 @@ Helper's answer or subscribe as if it were that Helper.
   A lost acknowledgement is ambiguous. Do not repeat a completed write.
   Retain the last picture while offline, discard disconnected input and
   use a fresh screen's paste modes before accepting more.
-- Heartbeats measure the open route. Retry transport loss with jitter and
-  bounded backoff. Stop on explicit disconnect, an identity mismatch or
+- A heartbeat crosses an idle route every five seconds and a route
+  with open streams every second. A missing reply expires after eight
+  times the last round trip, with a two-second floor on active streams.
+  Forward progress can extend this deadline up to twelve seconds. An
+  idle connection uses the full twelve seconds. Publish the displayed
+  latency at most once per five seconds. Retry transport loss with jitter
+  and bounded backoff. Stop on explicit disconnect, an identity mismatch or
   an SSH authentication error. No local fallback. A fresh invocation
   with an explicit destination may dial a disconnected Bridge.
 

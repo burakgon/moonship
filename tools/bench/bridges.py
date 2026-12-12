@@ -55,6 +55,10 @@ def main():
         exe, bridge, target = a.moonship
         ms = [exe, "--on", bridge]
         terminal("Moonship", ms + ["layout"], ms + ["write", target], ms + ["read", target])
+        def ping():
+            if b"1 round trips" not in run(exe, "bridge", "ping", bridge, "1"):
+                raise RuntimeError("Expected a reply from the remote Core")
+        probes["Moonship environment reachability (Core request)"] = ping
     if a.herdr:
         exe, pane = a.herdr
         if not os.environ.get("HERDR_SOCKET_PATH"):

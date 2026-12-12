@@ -1,11 +1,20 @@
 # Moonship on Linux
 
-Use the x86-64 package on a recent glibc system. The desktop needs a
-Wayland or X11 session, GTK 4.14 or later, Pango, Cairo, libpng 1.6,
+Use the x86-64 package on a recent Linux system with glibc 2.39 or later.
+The desktop needs a Wayland or X11 session, GTK 4.14 or later, Pango, Cairo, libpng 1.6,
 OpenGL 3.3 and EGL. Use a UTF-8 locale and a monospaced font. Install
 libnotify for desktop alerts, PulseAudio or its PipeWire compatibility
 service for sound, and libplist for iTerm theme import. The CLI and host
 side of a Bridge run without a display. SSH hosts need key-based login.
+
+The browser needs Chromium's system libraries (including NSS, ALSA,
+ATK, libdrm, GBM and the X11 libraries) and permission to create
+unprivileged user namespaces. The browser checks this before startup.
+Use the system FFmpeg with libx264 or libopenh264 to record MP4 clips
+and GTK's media backend for preview. The extension manager opens a
+separate Chromium window in the same profile. Only web tabs in a
+Moonship pane can receive agent input. Ctrl+L focuses the address bar,
+Ctrl+T opens a browser tab and Ctrl+Alt+B returns to the terminal.
 
 The release was tested on CachyOS x86-64. Other distributions may have
 different library versions or Chromium sandbox policies. Leave sandbox
@@ -77,10 +86,18 @@ without the browser. A package you build yourself updates by hand.
 cargo build --release --locked -p moonship
 sh tools/bundle-linux.sh
 xvfb-run -a cargo test --workspace -- --test-threads=4
-xvfb-run -a python3 -I tools/test-linux-window.py target/release/moonship
-python3 -I tools/test-linux-install.py target/linux-0.2.0/Moonship-0.2.0-linux-x86_64.tar.xz
+archive=target/linux-0.2.0/Moonship-0.2.0-linux-x86_64.tar.xz
+python3 -I tools/test-linux-install.py "$archive"
+test_dir=$(mktemp -d)
+tar -xf "$archive" -C "$test_dir"
+client=$test_dir/moonship/bin/moonship
+python3 -I tools/test-linux-window.py "$client"
+python3 -I tools/test-linux-web-input.py "$client"
+MOONSHIP_TEST_BROWSER_WINDOWS=1 xvfb-run -a dbus-run-session -- python3 -I tools/test-chromium.py "$client"
 ```
 
-The window test needs xdotool. The installation test uses a fresh HOME
-and desktop-file-validate. [ADR-0009](adr/0009-linux-desktop.md) describes
+The native input tests start Xvfb and use xdotool. Use a disposable
+display for the extension windows. The web input test checks the renderers'
+seccomp filters, PID namespaces and the App's listening sockets. The
+installation test uses a fresh HOME and desktop-file-validate. [ADR-0009](adr/0009-linux-desktop.md) describes
 the release signatures and the platform boundary.
