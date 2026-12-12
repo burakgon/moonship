@@ -2733,6 +2733,36 @@ at `50930a4`; the protocol is
   Ghostty held 53 MB with one terminal, drawing nothing, and 245 to 249
   with twenty, most likely behind another app's window; and Moonship,
   in a round that told its window was not in front, held 73 with twenty.
+- **The README shows the engine beside Ghostty's own, and Moonship at
+  rest** (12 December, as you asked: the comparison's log is plain
+  ASCII, which 0.1.5 did not speed up, so its cards had barely moved).
+  The engine as 0.1.5 ships it and libghostty-vt 1.1.0, the library
+  Ghostty's engine is released as, built here with its fastest
+  settings, were given the same bytes in memory, twelve rounds in turn.
+  Moonship is 1.3 to 2.5 times as fast on each of nine kinds of output
+  and led in every round: plain text at 7,188 MB/s against 2,894, a log
+  of color, box drawing, Turkish, CJK and emoji at 1,245 against 733
+  ([the table](benchmarks/vt.md)).
+  Moonship makes a row's cells when they are first asked for, and
+  libghostty-vt as it writes, so writes alone would spare Moonship
+  work. The README's figures therefore include a reader that asks for
+  every visible row 120 times a second, as a display does, which costs
+  under 2%; asked after each 256 KiB, thousands of times a second,
+  Moonship is 1.2 to 2.3 times as fast. It does not lead with a reader
+  that asks after every 4 KiB write: 446 MB/s, where the reference's
+  writes alone go at 736. The benchmark's example has both ways of
+  asking now (`--read-120hz`, `--read-256k`).
+  The picture has a bar for each kind, as long as Moonship is times as
+  fast, libghostty-vt's own reach a rule through them at 1×, and what
+  each measured beside it.
+  The card at rest is of the comparison's own readings, with twenty
+  terminals: 0.002% of a core, where Ghostty took 0.31% and Terminal.app
+  0.003%. Ghostty's is its blinking cursor while its window is in front,
+  and the card says so; behind another window, on 11 December, it took
+  0.0013%. With seven cards, the one of updates has the whole width.
+  Not on a card: the launch to a window, where the days disagree.
+  Moonship's came in 237 ms on 10 December and Ghostty's in 255; on 12
+  December in 298 and 250, Moonship's copy signed again just before.
 
 ## Waiting for you
 

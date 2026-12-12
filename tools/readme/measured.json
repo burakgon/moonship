@@ -95,6 +95,29 @@
    ]
   },
   {
+   "eyebrow": "At rest, twenty terminals",
+   "headline": "Idle on 0.002% of a core",
+   "claim": "over 100× less than Ghostty, which blinks its cursor",
+   "kind": "bars",
+   "rows": [
+    {
+     "name": "Moonship",
+     "value": 0.0024,
+     "label": "0.002%"
+    },
+    {
+     "name": "Ghostty",
+     "value": 0.3105,
+     "label": "0.31%"
+    },
+    {
+     "name": "Terminal.app",
+     "value": 0.0031,
+     "label": "0.003%"
+    }
+   ]
+  },
+  {
    "eyebrow": "Size",
    "headline": "The whole app in 3.5 MB",
    "claim": "19× smaller than Ghostty",
@@ -141,7 +164,8 @@
      "of": 21,
      "label": "0 of 21"
     }
-   ]
+   ],
+   "wide": true
   }
  ]
 }

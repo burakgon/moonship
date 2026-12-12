@@ -1,0 +1,83 @@
+{
+ "width": 880,
+ "columns": 2,
+ "cards": [
+  {
+   "eyebrow": "Engine",
+   "headline": "1.3× to 2.5× as fast as Ghostty's",
+   "claim": "at turning each kind of output into a screen, against libghostty-vt 1.1.0",
+   "kind": "times",
+   "wide": true,
+   "mark": "libghostty-vt, 1×",
+   "columns": [
+    "Moonship, MB/s",
+    "libghostty-vt, MB/s"
+   ],
+   "rows": [
+    {
+     "name": "Plain text",
+     "times": 2.484,
+     "label": "2.5×",
+     "mine": "7,188",
+     "theirs": "2,894"
+    },
+    {
+     "name": "Chinese and Japanese",
+     "times": 2.371,
+     "label": "2.4×",
+     "mine": "3,384",
+     "theirs": "1,427"
+    },
+    {
+     "name": "Emoji, flags and accents",
+     "times": 2.289,
+     "label": "2.3×",
+     "mine": "495",
+     "theirs": "216"
+    },
+    {
+     "name": "Box drawing",
+     "times": 2.155,
+     "label": "2.2×",
+     "mine": "3,940",
+     "theirs": "1,828"
+    },
+    {
+     "name": "A log mixing them all",
+     "times": 1.699,
+     "label": "1.7×",
+     "mine": "1,245",
+     "theirs": "733"
+    },
+    {
+     "name": "A row redrawn in place",
+     "times": 1.552,
+     "label": "1.6×",
+     "mine": "2,296",
+     "theirs": "1,480"
+    },
+    {
+     "name": "Turkish",
+     "times": 1.468,
+     "label": "1.5×",
+     "mine": "1,372",
+     "theirs": "934"
+    },
+    {
+     "name": "Color and bold",
+     "times": 1.298,
+     "label": "1.3×",
+     "mine": "690",
+     "theirs": "532"
+    },
+    {
+     "name": "The mixed log, 4 KiB a write",
+     "times": 1.268,
+     "label": "1.3×",
+     "mine": "933",
+     "theirs": "736"
+    }
+   ]
+  }
+ ]
+}

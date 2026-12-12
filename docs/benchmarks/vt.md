@@ -26,7 +26,7 @@ is one to five times: box drawing, CJK and the redraw end within one
 frame and are read once, at the end. In the second it is asked for after
 each 256 KiB (`--read-256k`), which at these rates is 1,800 to 25,000
 times a second. The reference is timed on its writes alone in every
-column.
+column. The README's figures are those of the first.
 
 | Workload | libghostty-vt 1.1.0 | Writes alone | Read 120 times a second | Times as fast | Read each 256 KiB | Times as fast |
 |---|---:|---:|---:|---:|---:|---:|

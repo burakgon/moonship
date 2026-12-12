@@ -169,7 +169,17 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   Taken again with 0.1.5 on 2026-12-12, opened as a first launch, each
   app's window in front: output at 346 MB/s where Ghostty went at 260;
   0.40 s of the processor, Ghostty 1.12; 56 MB and 58, Ghostty 264 and
-  441. These, with Terminal.app's of 2026-12-10, are the README's figures.
+  441; at rest with twenty terminals 0.002% of a core, where Ghostty,
+  blinking its cursor, took 0.31. These, with Terminal.app's of
+  2026-12-10, are the README's figures.
+- **The engine beside Ghostty's own** (2026-12-12): the engine as 0.1.5
+  ships it and libghostty-vt 1.1.0, the library Ghostty's engine is
+  released as, given the same bytes in memory, twelve rounds in turn.
+  Moonship is 1.3 to 2.5 times as fast on each of nine kinds of output,
+  a reader that asks for every visible row 120 times a second included;
+  1.2 to 2.3 times with the rows asked for after each 256 KiB. Every
+  reading in `docs/benchmarks/vt.md`; the README's picture of the engine
+  is of these.
 - **At rest, nothing of Moonship's own wakes** (2026-12-10): AppKit keeps
   no state of the window and offers no tabs of its own, and the settings
   file wakes the App only when it changes; what wakes it is the Metal

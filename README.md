@@ -38,8 +38,10 @@ Measured against Ghostty and Terminal.app on the same Mac:<sup>[1](#measured)</s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.png">
-  <img src="docs/images/measured-light.png" alt="Output: a 99 MB log in 0.29 s, where Ghostty takes 0.38 and Terminal.app 2.25. Processor for it: 0.40 s, Ghostty 1.12, Terminal.app 2.63. Memory with one terminal: 56 MB, Ghostty 264, Terminal.app 59. With twenty: 58 MB, Ghostty 441, Terminal.app 345. Size: 3.5 MB, Ghostty 67, Terminal.app 7.6. Updates: 21 of 21 programs still running after Moonship's, none after Ghostty's or Terminal.app's.">
+  <img src="docs/images/measured-light.png" alt="Output: a 99 MB log in 0.29 s, where Ghostty takes 0.38 and Terminal.app 2.25. Processor for it: 0.40 s, Ghostty 1.12, Terminal.app 2.63. Memory with one terminal: 56 MB, Ghostty 264, Terminal.app 59. With twenty: 58 MB, Ghostty 441, Terminal.app 345. At rest with twenty terminals: 0.002% of a core, Ghostty 0.31%, Terminal.app 0.003%. Size: 3.5 MB, Ghostty 67, Terminal.app 7.6. Updates: 21 of 21 programs still running after Moonship's, none after Ghostty's or Terminal.app's.">
 </picture>
+
+And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own, [kind by kind below](#its-own-terminal-engine).
 
 ## Made for agents
 
@@ -85,7 +87,12 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 
 ## Its own terminal engine
 
-`vt` turns bytes into a screen: some 9,300 lines of Rust, written for Moonship, that forbid `unsafe` code.
+`vt` turns bytes into a screen: some 9,300 lines of Rust, written for Moonship, that forbid `unsafe` code. Given the same bytes as libghostty-vt, which is Ghostty's own engine released as a library, it is the faster on each of the nine kinds of output measured:<sup>[2](#engine)</sup>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/engine-dark.png">
+  <img src="docs/images/engine-light.png" alt="Moonship's engine against libghostty-vt 1.1.0, in MB/s. Plain text: 7,188 against 2,894, 2.5× as fast. Chinese and Japanese: 3,384 against 1,427, 2.4×. Emoji, flags and accents: 495 against 216, 2.3×. Box drawing: 3,940 against 1,828, 2.2×. A log mixing them all: 1,245 against 733, 1.7×. A row redrawn in place: 2,296 against 1,480, 1.6×. Turkish: 1,372 against 934, 1.5×. Color and bold: 690 against 532, 1.3×. The mixed log, 4 KiB a write: 933 against 736, 1.3×.">
+</picture>
 
 - **Fast on what agents print.** A log of color, box drawing, Turkish, CJK and emoji goes through a terminal at 332 MB/s, where plain ASCII goes at 353. While eight terminals print it, a key typed in a ninth echoes within 2.3 ms, 95 times in 100. Measured [through a real pseudo-terminal](docs/benchmarks/pty.md), without the window.
 - **Unicode 18**, its tables generated from Unicode's own data. It passes all 853 of Unicode's grapheme tests, and its widths agree with those Claude Code's Ink and Codex's ratatui measure, so agents' interfaces line up to the cell.
@@ -136,7 +143,9 @@ sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
 
 How Moonship works, and why, is in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr); what is built and measured, in [docs/roadmap.md](docs/roadmap.md).
 
-<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27: Moonship 0.1.5, opened as a first launch, and Ghostty 1.4.0 in turn, three rounds each, each with its window in front, on 12 December 2026; Terminal.app 2.15 on 10 December, against a Moonship that measured the same to within 3%. The figures are the medians; every reading is in [docs/benchmarks](docs/benchmarks), with the harness that took them. Output is a `cat` of a 98.75 MB file in each app's own window, with twenty terminals open, timed by the shell. Processor time and memory, the physical footprint Activity Monitor shows, are summed over all of each app's processes, memory at rest. Ghostty blinks its cursor by default, so while its window is in front it keeps drawing, and the memory the graphics driver holds for that is counted as its own; Moonship's cursor does not blink, and at rest it draws nothing. Size is the bytes of each app's bundle, Moonship's as 0.1.5 ships it. A key's echo is timed inside Moonship, by `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
+<a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27: Moonship 0.1.5, opened as a first launch, and Ghostty 1.4.0 in turn, three rounds each, each with its window in front, on 12 December 2026; Terminal.app 2.15 on 10 December, against a Moonship that measured the same to within 3%. The figures are the medians; every reading is in [docs/benchmarks](docs/benchmarks), with the harness that took them. Output is a `cat` of a 98.75 MB file in each app's own window, with twenty terminals open, timed by the shell. Processor time and memory, the physical footprint Activity Monitor shows, are summed over all of each app's processes, memory at rest; processor at rest is read over ten seconds. Ghostty blinks its cursor by default, so while its window is in front it keeps drawing: that is its processor time at rest, and the memory the graphics driver holds for it is counted as its own; Moonship's cursor does not blink, and at rest it draws nothing. Size is the bytes of each app's bundle, Moonship's as 0.1.5 ships it. A key's echo is timed inside Moonship, by `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
+
+<a id="engine"></a><sup>2</sup> On the same Mac on 12 December 2026: the engine of Moonship 0.1.5 and libghostty-vt 1.1.0, built with `-Doptimize=ReleaseFast -Dcpu=native`, each given the same bytes in memory, 16 MiB of each kind and 96 MiB of plain text, on a screen of 99 by 41 with 10,000 lines of history; twelve rounds in turn, the figures their medians. No window, pseudo-terminal or drawing is in it. Moonship makes a row's cells when they are first asked for, so its time includes a reader that asks for every visible row 120 times a second, as a display does; libghostty-vt's is of its writes alone. Asked after each 256 KiB instead, thousands of times a second, Moonship is 1.2× to 2.3× as fast. Every reading, and how to take them, is in [docs/benchmarks/vt.md](docs/benchmarks/vt.md).
 
 ## License
 

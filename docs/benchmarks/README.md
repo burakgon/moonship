@@ -5,7 +5,8 @@ over a PTY](pty.md). It includes the response time of a separate
 interactive terminal while up to eight other terminals write.
 
 For the two terminal engines processing identical input in memory, see
-[Moonship and libghostty-vt](vt.md).
+[Moonship and libghostty-vt](vt.md). Its first table, of 0.1.5 beside
+libghostty-vt 1.1.0, is what the README's picture of the engine rests on.
 
 What the README's comparison rests on: every reading of every round, as the
 harness printed it, one JSON line each.
@@ -70,7 +71,17 @@ readings the app's window was the frontmost.
   apart; with one terminal and with twenty. Ghostty's command line opens no
   window in a Ghostty already running, so its terminals after the first are
   tabs its AppleScript opens.
-- **Launch**: from `open` to the app's window on screen.
+- **At rest**: the processor all of the app's processes took in ten
+  seconds, with one terminal and with twenty. The README's card is of
+  twenty: Moonship 0.0024% of a core and Ghostty 0.31% on 12 December,
+  Terminal.app 0.0031% on 10 December. Ghostty's is its blinking cursor
+  while its window is in front: in its round of 11 December behind
+  another window it took 0.0013%.
+- **Launch**: from `open` to the app's window on screen. No card of the
+  README is of it, as the days disagree: Moonship's window came in 237
+  ms on 10 December and Ghostty's in 255, in 270 and 238 on 11 December,
+  and in 298 and 250 on 12 December, when Moonship's copy was signed
+  again just before each launch.
 - **Update**: Moonship's own (a new binary at its path, then its Handoff),
   or quitting the app for the others, as their updates quit them; then how
   many of the programs that ran before still run.
