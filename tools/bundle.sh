@@ -3,6 +3,8 @@
 #
 #   tools/bundle.sh target/release/moonship target
 #
+# Every bundle includes Chromium. A release supplies the signing identity
+# for nested code as the third argument.
 # Signed ad hoc, by no one's identity: macOS runs it on the Mac that made
 # it. A release for others is signed with a Developer ID and notarized.
 #
@@ -115,6 +117,7 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+sh "$(dirname "$0")/chromium.sh" "$made/Moonship.app" "${3:--}"
 codesign --force --sign - "$made/Moonship.app"
 if [ -e "$app" ]; then
 	mkdir -p "$gone"

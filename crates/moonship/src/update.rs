@@ -254,6 +254,14 @@ pub fn install(source: &Source, app: &Path, bundle: &Path) -> Result<Version, St
     })();
     let _ = std::fs::remove_dir_all(&stage);
     let version = placed?;
+    // The replacement knows its own skill revision. Run it even when no
+    // App will be opened (CLI updates). A skill failure must not stop Handoff.
+    let refreshed = Command::new(bundle.join("Contents/MacOS/moonship"))
+        .args(["skill", "refresh"])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if !refreshed.is_ok_and(|status| status.success()) {
+        eprintln!("moonship: could not refresh skills, will retry on next launch");
+    }
     match cli::ask_running(&Request::Handoff) {
         Ok(None | Some(Reply::Done)) => Ok(version),
         Ok(Some(Reply::Failed { reason })) => Err(format!("Moonship {version} is installed, but the Terminals stay on this version until Moonship starts again: {reason}")),

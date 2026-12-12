@@ -9,11 +9,13 @@
 
 <p align="center">
   <b>A native home for your coding agents and the terminals they run in.</b><br>
-  Its own terminal engine, in Rust, drawn with Metal. Not one dependency: Rust and macOS, nothing else.
+  A Rust terminal drawn with Metal and a built-in Chromium browser you can share with your agents.
 </p>
 
 <p align="center">
   <a href="https://github.com/burakgon/moonship/releases/latest/download/Moonship.dmg"><b>Download for macOS</b></a>
+  &nbsp;·&nbsp;
+  <a href="#chromium-in-moonship">Browser controls</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/burakgon/moonship/releases">Releases</a>
   &nbsp;·&nbsp;
@@ -25,16 +27,11 @@
   <img src="docs/images/hero-light.png" alt="Moonship: Agents in the Sidebar, and an Agent at work beside a dev server and an Agent asking to run a command">
 </picture>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/numbers-dark.png">
-  <img src="docs/images/numbers-light.png" alt="0 dependencies: not one third-party crate. 2.0 MB: the whole program, linked to the system alone. 0 bytes lost of your programs' output when Moonship updates itself. 0.4 ms from a key to the frame that shows it.">
-</picture>
-
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
 
-## Faster than the terminals you know
+## Terminal benchmarks
 
-Measured against Ghostty and Terminal.app on the same Mac:<sup>[1](#measured)</sup>
+These measurements compare Moonship 0.1.5, before Chromium was included, with Ghostty and Terminal.app on the same Mac.<sup>[1](#measured)</sup>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.png">
@@ -63,6 +60,8 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 **Scriptable from inside.** Every terminal has `moonship` on its path, so agents and scripts can open terminals, read and type into them, wait for them to finish and follow every agent's status.
 
 **Agents that know where they are.** Set Up Agents… in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill that teaches them all of that, and tells Claude Code and Codex at the start of each conversation that it runs in a Moonship terminal. Your agent learns to open another agent, a dev server or a test run as a Helper, read its output and send it input without taking your focus.
+
+Moonship refreshes its installed skill on app updates and at launch. It preserves edits and leaves removed skills alone. Agents that cache skills may need a new conversation. Use `moonship skill version` for the bundled revision, `moonship skill status` for each agent and `moonship skill refresh` to repeat the check.
 
 ## The window
 
@@ -109,13 +108,13 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 - **The kitty keyboard protocol**, tested against assertions taken from kitty's and Ghostty's own sources, and **kitty graphics**: images that survive scrolling, reflow, crashes and updates.
 - **What programs ask of a modern terminal**: synchronized output, truecolor, OSC 8 hyperlinks, bracketed paste, focus events and the mouse in every encoding.
 - **Lines that meet.** Box drawing and block elements are drawn by Moonship, not taken from the font, so they join without a gap.
-- **Quiet at rest.** Nothing of Moonship's own wakes when nothing changes: twenty idle terminals take 0.002% of a core.
+- **Quiet at rest.** The terminal draws frames only when something changes. Chromium starts when you first use the browser.
 
-## Nothing else
+## What ships in Moonship
 
-**Not one dependency.** No third-party crate: the AppKit, Metal and CoreText bindings, the JSON parser, zlib's inflate, the Unicode tables and even the sounds are written for Moonship. The binary links libSystem and libobjc alone and opens the frameworks only when a window needs them.
+**One app.** The terminal uses Rust and macOS without third-party crates. Moonship.app also contains the Chromium Embedded Framework, a native browser adapter and sandboxed browser helpers. The full Apple Silicon bundle measures about 334 MiB.
 
-**Nothing phones home.** No account, no telemetry, no activation. The one request Moonship makes is its update check, to GitHub, which `updates = off` turns off. An update installs only if BGN Research signed it, and crash reports never leave your Mac.
+**No Moonship account, telemetry or activation.** Set `updates = off` to turn off the automatic update check to GitHub. An update installs only if BGN Research signed it, and crash reports stay on your Mac. Chromium makes network requests when you browse.
 
 **Yours to set.** Light, dark and true-black OLED themes that follow macOS, or any Ghostty or iTerm2 theme you import, the App tinted to match; your font, sounds, and what a new Terminal runs: one plain text file, applied as you save it.
 
@@ -148,6 +147,28 @@ moonship read "$id"
 
 `open` prints the new terminal’s ID. If a tool drops `MOONSHIP_TERMINAL`, use `moonship open --parent <id> -- <command>` with the opener’s ID. `moonship help` tells the rest.
 
+## Chromium in Moonship
+
+Chromium comes with Moonship.app and updates with it. The terminal, browser and agent controls share one installation.
+
+⌘-click a web link to open it beside the terminal. ⇧⌘-click sends it to the system browser. ⇧⌘B shows or hides the panel. On narrow windows the panel takes the full width. With the browser focused, ⌘L selects the address, ⌘T opens a page, ⌃Tab switches pages and ⌘W closes one. The panel also offers Developer Tools.
+
+An agent in a Moonship terminal can work on the very page you see. For a server on port 3000, try these commands in that terminal.
+
+```sh
+page=$(moonship browser open http://localhost:3000/)
+moonship browser wait "$page"
+moonship browser snapshot "$page"
+moonship browser screenshot "$page" ./page.png
+moonship browser release "$page"
+```
+
+The snapshot gives accessible names, roles and node IDs for `click`. Use `moonship browser list` to find pages opened by links. `moonship browser help` covers input, JavaScript, console messages, network responses, viewport sizes and page-level DevTools commands. The CLI also works as `"$MOONSHIP_EXE" browser …` inside Moonship.
+
+Each terminal has its own temporary browsing profile shared by its programs. Pages you open yourself use a separate profile. **Take control** stops new agent commands for the whole terminal profile and cancels pending replies. Scripts already running in a page may continue. Only you can **Return control**. Keep personal sessions on your own pages. Browser tabs close when the App quits or relaunches for an update.
+
+Chromium starts on the first page. Closing the last page frees its renderer. The framework and some helper processes stay resident until the App quits. See [the browser design](docs/adr/0008-chromium-in-the-app.md) for costs and isolation.
+
 ## Build it yourself
 
 With Rust and Xcode, whose `actool` makes the icon:
@@ -155,6 +176,12 @@ With Rust and Xcode, whose `actool` makes the icon:
 ```sh
 cargo build --release
 sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
+```
+
+The first build downloads the pinned Chromium Embedded Framework archive and verifies its SHA-256. Set `CEF_ARCHIVE` to use a local copy. The integration test starts a private app, two terminals and a local web server.
+
+```sh
+python3 -I tools/test-chromium.py target/Moonship.app
 ```
 
 How Moonship works, and why, is in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr); what is built and measured, in [docs/roadmap.md](docs/roadmap.md).

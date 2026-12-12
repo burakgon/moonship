@@ -703,6 +703,7 @@ impl Window {
                     composed: Cell::new(false),
                     cursor: Cell::new(CGRect::default()),
                     size: Cell::new((0, 0, 1.0)),
+                    browser_width: Cell::new(0.0),
                     wake: Arc::new(Wake { view: view.id() as usize, pending: AtomicBool::new(false) }),
                     pasteboard_name: RefCell::new(None),
                     pasteboard: RefCell::new(None),
@@ -795,6 +796,11 @@ impl Space {
 pub struct View(Id);
 
 impl View {
+    /// Run a browser action on this window's main thread.
+    pub fn browser(self, action: &str) -> Result<String, String> {
+        crate::browser::call(self.0, action)
+    }
+
     /// Asks for an [`Event::Frame`] when the display next refreshes; at
     /// once if the window is not on the screen, where no display paces it.
     pub fn request_frame(self) {
@@ -1613,6 +1619,7 @@ struct State {
     /// The text cursor, in points from the view's top left.
     cursor: Cell<CGRect>,
     size: Cell<(usize, usize, f64)>,
+    browser_width: Cell<f64>,
     wake: Arc<Wake>,
     /// A pasteboard of the view's own, for tests: Copy and Paste use the
     /// user's otherwise. Its name, and the pasteboard once it is made.
@@ -1999,7 +2006,23 @@ fn fit(view: Id) {
         set_contents_scale(state.layer.id(), scale);
         set_drawable_size(state.layer.id(), CGSize { width: size.0.max(1) as f64, height: size.1.max(1) as f64 });
     }
-    deliver(view, Event::Resized { width: size.0, height: size.1, scale });
+    layout(view);
+}
+
+// The native panel rides above the Metal layer. Keep the drawable at its
+// actual size and tell the terminal how much space is left beside the panel.
+pub(crate) extern "C" fn reserve_browser(view: Id, points: f64) {
+    if state_of(view).browser_width.replace(points) != points {
+        layout(view);
+    }
+}
+
+fn layout(view: Id) {
+    let state = state_of(view);
+    let (width, height, scale) = state.size.get();
+    let reserved = (state.browser_width.get() * scale).round() as usize;
+    let width = if reserved < width { width - reserved } else { width };
+    deliver(view, Event::Resized { width, height, scale });
 }
 
 /// The text of an `NSString` or an `NSAttributedString`.

@@ -1,0 +1,59 @@
+//! Moonship.app ships a native browser adapter alongside CEF.
+//! Only the App loads it. The adapter starts CEF on first use.
+use crate::objc::Id;
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::os::fd::IntoRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
+use std::sync::OnceLock;
+
+type Action = unsafe extern "C" fn(Id, *const c_char, extern "C" fn(Id, f64)) -> *const c_char;
+type Submit = unsafe extern "C" fn(u32, *const u8, usize, i32);
+static ADAPTER: OnceLock<(Action, Submit)> = OnceLock::new();
+
+/// Before AppKit creates NSApp, so that it can conform to CefAppProtocol.
+pub fn prepare() -> Result<(), String> {
+    let exe = std::env::current_exe().and_then(|path| path.canonicalize()).map_err(|e| e.to_string())?;
+    let Some(macos) = exe.parent().filter(|path| path.ends_with("Contents/MacOS")) else { return Ok(()) };
+    let path = macos.join("../Frameworks/MoonshipBrowser.dylib");
+    if !path.is_file() {
+        return Ok(());
+    }
+    let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let lib = crate::dl::open(&path)?;
+    let action = crate::dl::symbol(lib, "moonship_browser_action_v1")?;
+    let submit = crate::dl::symbol(lib, "moonship_browser_submit_v1")?;
+    // SAFETY: the adapter ships inside our app. Its two versioned entry
+    // points have these signatures and its handle lives for the process.
+    let api = unsafe { (std::mem::transmute::<*mut c_void, Action>(action), std::mem::transmute::<*mut c_void, Submit>(submit)) };
+    // SAFETY: the installation step takes no view and runs on the App's main thread.
+    if unsafe { api.0(std::ptr::null_mut(), c"install".as_ptr(), crate::appkit::reserve_browser) }.is_null() {
+        return Err("could not install the Chromium application delegate".into());
+    }
+    ADAPTER.set(api).map_err(|_| "browser already registered".into())
+}
+
+pub fn available() -> bool {
+    ADAPTER.get().is_some()
+}
+
+pub(crate) fn call(view: Id, command: &str) -> Result<String, String> {
+    let (action, _) = ADAPTER.get().ok_or("open Moonship.app to use Chromium")?;
+    let command = CString::new(command).map_err(|e| e.to_string())?;
+    // SAFETY: a live AppKit view on the main thread.
+    // The return value stays alive through the next statement.
+    let answer = unsafe { action(view, command.as_ptr(), crate::appkit::reserve_browser) };
+    if answer.is_null() {
+        return Err("browser unavailable".into());
+    }
+    // SAFETY: the adapter returns a NUL-terminated UTF-8 string.
+    Ok(unsafe { CStr::from_ptr(answer) }.to_string_lossy().into_owned())
+}
+
+pub fn submit(owner: u32, command: &[u8], reply: UnixStream) -> Result<(), String> {
+    let (_, submit) = ADAPTER.get().ok_or("browser unavailable")?;
+    // SAFETY: the adapter copies the command before returning and takes
+    // ownership of the reply socket, closing it even on cancellation.
+    unsafe { submit(owner, command.as_ptr(), command.len(), reply.into_raw_fd()) };
+    Ok(())
+}

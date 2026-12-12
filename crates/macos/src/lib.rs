@@ -9,6 +9,7 @@
 
 pub mod appkit;
 pub mod block;
+pub mod browser;
 pub mod cf;
 pub mod color;
 mod dispatch;

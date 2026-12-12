@@ -227,6 +227,10 @@ fn read_settings(now: &Settings) -> Option<(Settings, Vec<settings::Problem>)> {
 
 /// The App: the Sidebar and the Main area, until the window is closed.
 pub fn run_app(control: bool) -> Result<(), String> {
+    // Finder installs and manual replacements do not run the updater.
+    if !control && let Err(reason) = agents::refresh() {
+        eprintln!("moonship: cannot refresh agent skills: {reason}");
+    }
     // Opening the App starts Moonship, if it is not running, and brings back
     // the Terminals of before a reboot, if they wait to be.
     let writer = cli::connect().map_err(|e| e.to_string())?;
@@ -242,10 +246,19 @@ pub fn run_app(control: bool) -> Result<(), String> {
             bar.set_width(width);
         }
     }
+    if let Err(reason) = macos::browser::prepare() {
+        eprintln!("moonship: browser initialization failed: {reason}");
+    }
     let (window, app, waker, controls) = open(control, APP_SIZE, true, writer, Some(bar), |_, _, _| Vec::new())?;
     // The Dock's menu, and folders given to the App from outside it; the
     // App comes forward for them, unless a test drives it.
     window.view().serve(&menus::DOCK, !control)?;
+    if macos::browser::available() {
+        window.view().browser(if control { "bind-test" } else { "bind" })?;
+        if let Err(reason) = crate::browser::listen() {
+            eprintln!("moonship: browser control unavailable: {reason}");
+        }
+    }
     let follower = waker.clone();
     std::thread::spawn(move || sidebar::follow(&told, &follower));
     if control {
@@ -1032,6 +1045,11 @@ impl Viewer {
                         Command::PaneUp => self.focus_pane(view, Side::Up),
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
+                        Command::Browser => {
+                            if let Err(reason) = view.browser("toggle") {
+                                eprintln!("moonship: {reason}");
+                            }
+                        }
                         Command::Help => self.open(HELP),
                         Command::SetUpAgents => self.ask_about_agents(view),
                         Command::SecureKeyboardEntry => self.toggle_secure_keyboard(view),
@@ -1238,7 +1256,17 @@ impl Viewer {
                     && let Some(Pressed::Pane(i)) = self.target(mouse.x, mouse.y)
                     && let Some((_, uri)) = self.panes.get(i).and_then(|pane| pane.link_at(mouse.x, mouse.y))
                 {
-                    self.open(&uri);
+                    if mouse.modifiers & modifiers::SHIFT == 0 && macos::browser::available()
+                        && uri.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+                    {
+                        // Never send a failed in-app navigation to the
+                        // user's personal browser without their request.
+                        if let Err(reason) = view.browser(&format!("open {uri}")) {
+                            eprintln!("moonship: {reason}");
+                        }
+                    } else {
+                        self.open(&uri);
+                    }
                     return;
                 }
                 if matches!(mouse.kind, MouseKind::Moved | MouseKind::Dragged) {
@@ -3208,6 +3236,12 @@ impl Viewer {
                 }
                 _ => reply(Err(format!("not a size: {width} {height}"))),
             },
+            ["browser", action @ ("state" | "take" | "return" | "close" | "toggle" | "next")] => {
+                match view.browser(action) {
+                    Ok(value) => reply_text(&value),
+                    Err(reason) => reply(Err(reason)),
+                }
+            }
             ["quit"] => self.quit(view),
             ["click", x, y, rest @ ..] => reply(click(view, x, y, rest)),
             ["mouse", kind, button, x, y, rest @ ..] => reply(mouse_control(view, kind, button, x, y, rest)),
@@ -3505,13 +3539,14 @@ fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
     word.parse().map_err(|_| format!("not a number: {word}"))
 }
 
-/// The key held, by its name: none, `shift` or `command`.
+/// The modifiers held during this mouse event.
 fn held(name: Option<&str>) -> Result<usize, String> {
     match name {
         None => Ok(0),
         Some("shift") => Ok(modifiers::SHIFT),
         Some("control") => Ok(modifiers::CONTROL),
         Some("command") => Ok(modifiers::COMMAND),
+        Some("command+shift") => Ok(modifiers::COMMAND | modifiers::SHIFT),
         Some(other) => Err(format!("not a key to hold: {other}")),
     }
 }

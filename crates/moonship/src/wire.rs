@@ -14,6 +14,9 @@ pub const MAX_FRAME: usize = 512 << 20;
 
 #[derive(Debug, PartialEq)]
 pub enum Request {
+    /// The App checks the kernel-reported peer of its browser socket
+    /// against the live program that owns this Terminal.
+    Owner { pid: u32 },
     /// Open a Terminal running `argv` in `cwd`.
     /// `env` is the opening command's environment, as `KEY=value`.
     Open { argv: Vec<String>, cwd: String, env: Vec<String> },
@@ -125,6 +128,8 @@ pub enum Request {
 #[derive(Debug, PartialEq)]
 pub enum Reply {
     Opened { id: u32 },
+    /// The live Terminal whose program is the process or an ancestor.
+    Owner { id: u32 },
     Screen { rows: Vec<String> },
     Done,
     Failed { reason: String },
@@ -267,6 +272,7 @@ impl Request {
             Request::Shutdown => w.tag(3),
             Request::Write { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
             Request::Handoff => w.tag(5),
+            Request::Owner { pid } => w.tag(36).u32(*pid),
             Request::Watch { id } => w.tag(6).u32(*id),
             Request::Wait { id } => w.tag(7).u32(*id),
             Request::Resize { id, cols, rows, cell, colors } => {
@@ -395,6 +401,7 @@ impl Request {
             33 => Request::CopyFind { id: r.u32()?, from: (r.u64()?, r.u32()?), text: r.str()?, backwards: r.u32()? != 0 },
             34 => Request::Helper { parent: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()?, focus: r.u32()? != 0 },
             35 => Request::CloseWith { id: r.u32()?, helpers: (0..r.0.len() / 4).map(|_| r.u32()).collect::<Option<_>>()? },
+            36 => Request::Owner { pid: r.u32()? },
             _ => return None,
         };
         r.end(request)
@@ -406,6 +413,7 @@ impl Reply {
         let mut w = Writer::default();
         match self {
             Reply::Opened { id } => w.tag(1).u32(*id),
+            Reply::Owner { id } => w.tag(20).u32(*id),
             Reply::Screen { rows } => w.tag(2).strs(rows),
             Reply::Done => w.tag(3),
             Reply::Failed { reason } => w.tag(4).str(reason),
@@ -469,6 +477,7 @@ impl Reply {
         let mut r = Reader(message);
         let reply = match r.u8()? {
             1 => Reply::Opened { id: r.u32()? },
+            20 => Reply::Owner { id: r.u32()? },
             2 => Reply::Screen { rows: r.strs()? },
             3 => Reply::Done,
             4 => Reply::Failed { reason: r.str()? },

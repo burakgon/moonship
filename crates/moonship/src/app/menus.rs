@@ -92,10 +92,11 @@ pub enum Command {
     /// Go through the focused Terminal and select text from the keyboard.
     CopyMode,
     NewHelper,
+    Browser,
 }
 
 impl Command {
-    const ALL: [Command; 54] = [
+    const ALL: [Command; 55] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -150,6 +151,7 @@ impl Command {
         Command::SetUpAgents,
         Command::CopyMode,
         Command::NewHelper,
+        Command::Browser,
     ];
 
     /// The command a menu item gives by its number.
@@ -227,7 +229,11 @@ const VIEW: Menu = view!();
 
 /// The App's View menu, which puts the Sidebar away with Rex's key, its
 /// title saying what it does next, as Finder's and Mail's.
-const APP_VIEW: Menu = view!(Do("Hide Sidebar", Command::ToggleSidebar as isize, "/", COMMAND), Separator,);
+const APP_VIEW: Menu = view!(
+    Do("Hide Sidebar", Command::ToggleSidebar as isize, "/", COMMAND),
+    Do("Toggle Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
+    Separator,
+);
 
 /// The App's menus: the Sidebar's Terminals are opened and gone through
 /// from them.

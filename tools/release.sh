@@ -29,11 +29,14 @@ rm -rf "$out"
 mkdir -p "$out"
 
 cargo build --release -p moonship
-sh tools/bundle.sh target/release/moonship "$out"
+sh tools/bundle.sh target/release/moonship "$out" "$identity"
 app=$out/Moonship.app
 # The hardened runtime and a secure timestamp, as notarization requires.
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
 codesign --verify --deep --strict -R="$trust" "$app"
+
+# Exercise Chromium, its sandbox and V8 under the release signatures.
+python3 -I tools/test-chromium.py "$app"
 
 ditto -c -k --keepParent "$app" "$out/notarize.zip"
 xcrun notarytool submit "$out/notarize.zip" --keychain-profile "$profile" --wait

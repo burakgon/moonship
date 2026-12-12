@@ -1,0 +1,170 @@
+//! A private link from a Terminal to the running App. The Core only
+//! confirms ancestry. Browser data never enters the PTY or Handoff.
+use crate::{
+    cli,
+    runtime::Runtime,
+    sys,
+    wire::{Reply, Request},
+};
+use std::io::{self, Read, Write};
+use std::net::Shutdown;
+use std::os::fd::AsRawFd;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::time::Duration;
+
+const HELP: &str = r#"Open a web page in Moonship from a Moonship Terminal.
+
+moonship browser status
+moonship browser open <http(s)://url>     print a new page id
+moonship browser list                      pages owned by this Terminal
+moonship browser show <page>               bring the page back into view
+moonship browser close <page>
+moonship browser navigate <page> <url>
+moonship browser back|forward|reload|stop <page>
+moonship browser wait <page> [selector]    wait for load or a CSS match
+moonship browser snapshot <page>           accessible names, roles and node ids
+moonship browser click <page> <selector>   CSS selector or @node-id
+moonship browser type <page> <text>        insert at the focused field
+moonship browser key <page> <key>          e.g. Enter, Tab, Escape, ArrowDown
+moonship browser scroll <page> <dx> <dy>
+moonship browser eval <page> <expression>  JavaScript, JSON result
+moonship browser screenshot <page> <path>  save a new PNG, or - for stdout
+moonship browser console|network <page>    recent messages or responses
+moonship browser viewport <page> <width> <height>
+moonship browser viewport <page> reset
+moonship browser cdp <page> <method> [params-json]
+moonship browser devtools <page>
+moonship browser release <page>            give control to the user
+
+Pages open in an isolated Chromium profile for your Terminal. Re-read the
+snapshot after navigation. Stop when the user takes over. Only the user
+can return control. Open Moonship.app before using browser commands."#;
+
+const LIMIT: u64 = 256 * 1024;
+const RESPONSE: u64 = 32 * 1024 * 1024;
+const UNAVAILABLE: &str = "Chromium is unavailable. Open Moonship.app and try again";
+
+fn socket() -> std::path::PathBuf {
+    Runtime::locate().dir.join("browser.sock")
+}
+
+pub fn run(args: &[&str]) -> Result<(), String> {
+    if matches!(args, [] | ["help" | "--help" | "-h"]) {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|id| id.parse::<u32>().ok()).unwrap_or_default();
+    // The path belongs to the CLI, never to a web page or the App.
+    let (args, png) = match args {
+        ["screenshot", _, path] => (&args[..2], Some(*path)),
+        ["screenshot", ..] => return Err("usage: moonship browser screenshot <page> <path>".into()),
+        _ => (args, None),
+    };
+    let command = format!("{terminal}\0{}", args.join("\0"));
+    if command.len() as u64 > LIMIT {
+        return Err("browser command too long".into());
+    }
+    let exchange = || -> io::Result<(u8, Vec<u8>)> {
+        let mut s = UnixStream::connect(socket()).map_err(|_| io::Error::other(UNAVAILABLE))?;
+        s.set_read_timeout(Some(Duration::from_secs(40)))?;
+        s.set_write_timeout(Some(Duration::from_secs(3)))?;
+        s.write_all(command.as_bytes())?;
+        s.shutdown(Shutdown::Write)?;
+        // A short write must not create a plausible but truncated PNG.
+        let mut header = [0; 5];
+        s.read_exact(&mut header)?;
+        let len = u32::from_be_bytes(header[1..].try_into().unwrap());
+        if u64::from(len) > RESPONSE {
+            return Err(io::Error::other("browser reply too large"));
+        }
+        let mut data = vec![0; len as usize];
+        s.read_exact(&mut data)?;
+        Ok((header[0], data))
+    };
+    let (code, reply) = exchange().map_err(|e| e.to_string())?;
+    let data = reply.as_slice();
+    if code != 0 {
+        // Exception messages may contain text supplied by the site.
+        return Err(String::from_utf8_lossy(data).replace(char::is_control, " "));
+    }
+    if let Some(path) = png {
+        if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("invalid screenshot".into());
+        }
+        if path != "-" {
+            use std::os::unix::fs::OpenOptionsExt;
+            return std::fs::File::options()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+                .and_then(|mut f| f.write_all(data))
+                .map_err(|e| format!("{path}: {e}"));
+        }
+    }
+    io::stdout().lock().write_all(data).map_err(|e| e.to_string())
+}
+
+/// The App alone accepts commands. A private directory and an exclusive
+/// lock keep concurrent App launches from stealing a live listener.
+pub fn listen() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = socket();
+    let lock = std::fs::File::options().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;
+    if !sys::try_lock(&lock)? {
+        return Err(io::Error::other("another browser is running"));
+    }
+    if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    let listener = UnixListener::bind(&path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    // Bound the number of concurrent readers. Waiting on CDP uses no
+    // worker. The native adapter replies asynchronously on its own queue.
+    for _ in 0..3 {
+        let socket = listener.try_clone()?;
+        let held = lock.try_clone()?;
+        std::thread::spawn(move || {
+            let _held = held;
+            while let Ok((mut stream, _)) = socket.accept() {
+                if let Err(error) = request(&mut stream) {
+                    let _ = respond(&mut stream, 1, error.as_bytes());
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
+// The native adapter uses the same status byte and big-endian body size.
+fn respond(stream: &mut UnixStream, code: u8, data: &[u8]) -> io::Result<()> {
+    stream.write_all(&[code])?;
+    stream.write_all(&(data.len() as u32).to_be_bytes())?;
+    stream.write_all(data)
+}
+
+fn request(stream: &mut UnixStream) -> Result<(), String> {
+    let pid = sys::peer_pid(stream.as_raw_fd()).ok_or("cannot identify the browser client")?;
+    stream.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+    let mut command = String::new();
+    stream.take(LIMIT + 1).read_to_string(&mut command).map_err(|e| e.to_string())?;
+    if command.len() as u64 > LIMIT {
+        return Err("browser command too long".into());
+    }
+    let (owner, args) = command.split_once('\0').ok_or("missing browser command")?;
+    if args == "status" {
+        return respond(stream, 0, b"available\n").map_err(|e| e.to_string());
+    }
+    let claimed = owner.parse::<u32>().map_err(|_| "invalid Terminal id")?;
+    let id = match cli::ask_running(&Request::Owner { pid }) {
+        Ok(Some(Reply::Owner { id })) if id != 0 && (claimed == 0 || claimed == id) => id,
+        Ok(Some(Reply::Failed { reason })) if reason == "malformed request" => {
+            return Err("the running Core predates Chromium. Install this app at the same path and run moonship handoff".into());
+        }
+        _ => return Err("browser access requires a process in the requesting Terminal".into()),
+    };
+    macos::browser::submit(id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
+}

@@ -713,6 +713,22 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Find { .. } | Request::CopyFind { .. } => unreachable!("handled before respond"),
+            Request::Owner { pid } => {
+                // Some agent shells strip MOONSHIP_TERMINAL. Walk the
+                // kernel's process tree once, independent of the environment.
+                let mut at = pid as Pid;
+                for _ in 0..64 {
+                    if at <= 1 {
+                        break;
+                    }
+                    if let Some((&id, _)) = self.terminals.iter().find(|(_, t)| !t.ended && t.pid == at) {
+                        return Reply::Owner { id };
+                    }
+                    let Some(process) = sys::process(at) else { break };
+                    at = process.parent;
+                }
+                Reply::Failed { reason: "no live Terminal owns that process".into() }
+            }
             Request::Layout => Reply::Sidebar(self.layout.sidebar()),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");

@@ -5,6 +5,7 @@
 mod agents;
 mod app;
 mod attach;
+mod browser;
 mod claude;
 mod cli;
 mod core;
@@ -75,6 +76,7 @@ fn main() -> ExitCode {
         ["balance", id] => balance(id),
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
+        ["browser", args @ ..] => browser::run(args),
         ["settings"] => match settings::run() {
             Ok(fine) => return if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE },
             Err(message) => Err(message),
@@ -112,6 +114,11 @@ fn main() -> ExitCode {
         }
         ["skill", "setup", options @ ..] => agents::run(options, true),
         ["skill", "remove", options @ ..] => agents::run(options, false),
+        ["skill", "version"] => {
+            println!("{}", agents::SKILL_VERSION);
+            Ok(())
+        }
+        ["skill", "refresh"] => agents::refresh(),
         ["skill", "status"] => agents::status(),
         ["skill", "show"] => {
             print!("{}", agents::GUIDE);
@@ -247,6 +254,11 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          take them away from every agent, or from
                                          those named; whatever else is in the files
                                          stays as it was
+       moonship browser help             open and control Chromium pages in the App
+       moonship browser open <url>       open an HTTP(S) link and print its page id
+       moonship browser status           check the running App for Chromium
+       moonship skill version            installed binary's skill revision
+       moonship skill refresh            refresh unmodified older Moonship skills
        moonship skill status             for each agent: found or not, then its skill
                                          and its hook: current, outdated, missing,
                                          foreign, unreadable or unsupported, and

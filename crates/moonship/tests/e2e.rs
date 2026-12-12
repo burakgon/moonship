@@ -3124,7 +3124,7 @@ fn benchmark() {
     let bundle = ms.dir.join("Moonship.app");
     let files = |dir: &std::path::Path| -> u64 {
         fn walk(dir: &std::path::Path) -> u64 {
-            std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).map(|path| if path.is_dir() { walk(&path) } else { std::fs::metadata(&path).unwrap().len() }).sum()
+            std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).filter(|path| !path.is_symlink()).map(|path| if path.is_dir() { walk(&path) } else { std::fs::metadata(&path).unwrap().len() }).sum()
         }
         walk(dir)
     };
@@ -10762,6 +10762,9 @@ fn told(id: &str, call: &str) -> String {
          Run `moonship open -- <command>...` to open it under yours without\n\
          taking focus. Use an interactive agent such as codex or claude with a\n\
          specific prompt. Keep its id for `moonship read` and `moonship write`.\n\n\
+         For web links and local web apps, use `moonship browser open <url>`\n\
+         to open Chromium inside Moonship. See `moonship browser help` for how\n\
+         to inspect and control your page.\n\n\
          The moonship skill ({call}) and `moonship skill show` give\n\
          the same guide.\n"
     )
@@ -10868,7 +10871,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     let mut named: Vec<&str> = guide.match_indices("moonship ").filter_map(|(at, _)| guide[at + 9..].split(|c: char| !c.is_ascii_lowercase()).next()).filter(|word| !word.is_empty()).collect();
     named.sort_unstable();
     named.dedup();
-    assert_eq!(named, ["app", "close", "find", "focus", "help", "join", "layout", "open", "read", "rename", "shutdown", "status", "wait", "write"]);
+    assert_eq!(named, ["app", "browser", "close", "find", "focus", "help", "join", "layout", "open", "read", "rename", "shutdown", "status", "wait", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }
@@ -11963,8 +11966,18 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     for made in ["Assets.car", "Moonship.icns", "blocked.wav", "done.wav", "error.wav"] {
         assert!(std::fs::metadata(bundle.join("Contents/Resources").join(made)).is_ok_and(|m| m.len() > 0), "no {made}");
     }
+    // The ordinary bundle and update path always include the browser.
+    for path in [
+        "Frameworks/MoonshipBrowser.dylib",
+        "Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework",
+        "Frameworks/Moonship Helper.app/Contents/MacOS/Moonship Helper",
+        "Resources/CEF-LICENSE.txt",
+        "Resources/Chromium-CREDITS.html",
+    ] {
+        assert!(bundle.join("Contents").join(path).is_file(), "no {path}");
+    }
     // Signed, though by no one: ad hoc.
-    let verified = Command::new("codesign").args(["--verify", "--strict", bundle.to_str().unwrap()]).output().unwrap();
+    let verified = Command::new("codesign").args(["--verify", "--deep", "--strict", bundle.to_str().unwrap()]).output().unwrap();
     assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
     // The App in it, run in control mode, is the bundle's: what macOS
     // shows of an app, and what it lets one do, are its bundle's.
@@ -11973,6 +11986,7 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     let replies = std::io::BufReader::new(child.stdout.take().unwrap());
     let mut app = AppWindow { child, replies };
     assert_eq!(app.ask("bundle"), "ok com.bgnresearch.moonship");
+    assert!(app.ask("browser state").contains(r#""started":false"#));
     // Run anywhere else, it is no bundle's.
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("bundle"), "ok");
@@ -13752,6 +13766,10 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
         ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
     };
 
+    let skill = ms.dir.join("home/.agents/skills/moonship/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, include_str!("../skills/moonship-v2.md")).unwrap();
+
     // Nothing newer: nothing is fetched.
     publish(current, current, BUNDLE_ID);
     let (ok, said) = update(&["update", "--check"]);
@@ -13794,11 +13812,13 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     publish("99.0.0", "99.0.0", BUNDLE_ID);
     let (ok, said) = update(&["update", "--check"]);
     assert!(ok && said.contains("99.0.0"), "{said}");
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v2.md"));
     let before = std::fs::metadata(&binary).unwrap().ino().to_string();
     assert!(running_files(&keeper).contains(&before));
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v3.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15106,4 +15126,44 @@ fn theme_import_finds_a_ghostty_theme_by_name_in_xdg_config_home() {
             "Renamed Copy\tdark\timported",
         ]
     );
+}
+
+#[test]
+fn skill_refresh_migrates_unmodified_revisions_only() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    let claude = home.join(".claude/skills/moonship/SKILL.md");
+    let shared = home.join(".agents/skills/moonship/SKILL.md");
+    let first = include_str!("../skills/moonship-v1.md");
+    let second = include_str!("../skills/moonship-v2.md");
+    let latest = include_str!("../skills/moonship-v3.md");
+    let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "3");
+    refresh();
+    assert!(!shared.exists() && !claude.exists());
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    let target = home.join("skill");
+    symlink(&target, &claude).unwrap();
+    std::fs::write(&target, first).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::write(&shared, second).unwrap();
+    refresh();
+    assert!(claude.is_symlink());
+    assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o640);
+    for path in [&shared, &claude] {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), latest);
+    }
+    let file = std::fs::File::open(&shared).unwrap();
+    refresh();
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
+    for text in [format!("{first}my additions"), latest.replace("version 3", "version 4"), "another skill".into()] {
+        std::fs::write(&target, &text).unwrap();
+        refresh();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
+    }
+    std::fs::remove_file(&shared).unwrap();
+    refresh();
+    assert!(!shared.exists() && !home.join(".codex/hooks.json").exists() && !home.join(".claude/settings.json").exists());
 }

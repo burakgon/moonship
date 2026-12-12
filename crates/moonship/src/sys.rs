@@ -92,6 +92,7 @@ const LOCK_NB: c_int = 4;
 const NSIG: c_int = 32;
 
 unsafe extern "C" {
+    fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut c_void, len: *mut c_uint) -> c_int;
     fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, len: c_uint) -> c_int;
     fn posix_openpt(oflag: c_int) -> c_int;
     fn grantpt(fd: c_int) -> c_int;
@@ -651,4 +652,13 @@ unsafe fn run_child(
 pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
     // SAFETY: TIOCSWINSZ reads one `struct winsize`.
     check(unsafe { ioctl(fd, TIOCSWINSZ, size as *const Winsize) }).map(drop)
+}
+
+/// PID of the process that connected this local stream (sys/un.h).
+pub fn peer_pid(fd: RawFd) -> Option<u32> {
+    let mut pid: Pid = 0;
+    let mut size = size_of::<Pid>() as c_uint;
+    // SAFETY: SOL_LOCAL, LOCAL_PEERPID and writable storage for one pid_t.
+    let ok = unsafe { getsockopt(fd, 0, 2, (&raw mut pid).cast(), &mut size) };
+    (ok == 0 && size as usize == size_of::<Pid>() && pid > 1).then_some(pid as u32)
 }
