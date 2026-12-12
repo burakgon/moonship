@@ -53,6 +53,11 @@ pub(super) fn call(view: Ptr, action: &str) -> Result<String, String> {
     }
     Ok(unsafe { text(result) })
 }
+/// Close Chromium before GTK destroys its parent window.
+pub(super) fn quit(view: Ptr) {
+    let _ = call(view, "quit");
+}
+
 pub fn submit(owner: u32, command: &[u8], reply: UnixStream) -> Result<(), String> {
     let api = API.get().ok_or("Chromium host unavailable")?;
     unsafe {

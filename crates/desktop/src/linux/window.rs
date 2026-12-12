@@ -311,6 +311,9 @@ impl App {
         emit(Event::Resized { width, height, scale });
         unsafe {
             g_main_loop_run(self.0);
+            if let Some(s) = current() {
+                super::browser::quit(s.overlay);
+            }
             g_main_loop_unref(self.0);
         }
     }

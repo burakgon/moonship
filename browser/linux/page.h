@@ -1,0 +1,312 @@
+// The native browser adapter is loaded only by Moonship's graphical App.
+// Every Page, widget and CEF call lives on the GTK main thread.
+#pragma once
+#include <gtk/gtk.h>
+
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "include/capi/cef_app_capi.h"
+#include "include/capi/cef_browser_capi.h"
+#include "include/capi/cef_client_capi.h"
+
+// A JSON value. Chromium's own parser needs the framework, which stays
+// unloaded until the first page.
+struct Json {
+  enum Type { Null, Bool, Number, String, Array, Object };
+  Type type = Null;
+  bool b = false;
+  double n = 0;
+  std::string s;
+  std::vector<Json> a;
+  std::vector<std::pair<std::string, Json>> o;
+
+  Json() {}
+  Json(bool v) : type(Bool), b(v) {}
+  Json(int v) : type(Number), n(v) {}
+  Json(unsigned v) : type(Number), n(v) {}
+  Json(long v) : type(Number), n((double)v) {}
+  Json(unsigned long v) : type(Number), n((double)v) {}
+  Json(double v) : type(Number), n(v) {}
+  Json(const char *v) : type(String), s(v ? v : "") {}
+  Json(const std::string &v) : type(String), s(v) {}
+  static Json array() {
+    Json j;
+    j.type = Array;
+    return j;
+  }
+  static Json object() {
+    Json j;
+    j.type = Object;
+    return j;
+  }
+  static const Json null;
+
+  const Json &operator[](const char *key) const;
+  bool has(const char *key) const;
+  Json &set(const std::string &key, Json value);
+  Json &push(Json value);
+  void erase(const char *key);
+  bool isString() const { return type == String; }
+  bool isNumber() const { return type == Number; }
+  bool isObject() const { return type == Object; }
+  bool isArray() const { return type == Array; }
+  bool isNull() const { return type == Null; }
+  bool isTrue() const { return type == Bool && b; }
+  const std::string &str() const { return s; }
+  double num() const { return type == Number ? n : 0; }
+  std::string dump() const;
+  void dump(std::string &out) const;
+  static bool parse(const char *data, size_t length, Json &out);
+};
+
+// An empty error is success. The data may be a PNG or a movie.
+typedef std::function<void(const std::string &data, const std::string &error)> Response;
+typedef std::function<void(const Json &result, const std::string &error)> Completion;
+
+// Kept in sync with app/browser_pane.rs. The App decides the final
+// rectangle in points. Chromium never resizes a Terminal.
+enum PaneAction {
+  PaneShow = 1,
+  PaneHide,
+  PaneClosed,
+  PaneZoom,
+  PaneLeft,
+  PaneRight,
+  PaneAbove,
+  PaneBelow,
+  PaneReset,
+  PaneFocus,
+  PaneRegister,
+  PaneTitle,
+  PaneReturn,
+  PaneTab,
+  FocusLeft,
+  FocusRight,
+  FocusAbove,
+  FocusBelow,
+  PaneReveal,
+  PaneAgent,
+  PaneActivity,
+  PaneReconcile
+};
+
+// The address row replaces the toolbar Chrome draws in its own windows.
+enum { kToolbar = 38, kDefaultWidth = 1024, kDefaultHeight = 720, kMaxPages = 100 };
+
+struct Capture;
+struct Page : std::enable_shared_from_this<Page> {
+  cef_browser_t *browser = nullptr;
+  cef_browser_host_t *host = nullptr;
+  cef_registration_t *observer = nullptr;
+  int number = 0, identifier = -1;
+  std::string title, address, status;
+  unsigned anchor = 0, operatorID = 0, lastAgent = 0, side = 1;
+  bool focusWhenShown = false, zoomed = false, forgotten = false, markWhenShown = false;
+  bool standalone = false, loading = false, back = false, forward = false;
+  // Only the selected tab of a visible pane is attached. The others sleep
+  // and keep no pixels.
+  bool attached = false, awake = false, tools = false, internal = false, closing = false;
+  int stripHeight = 36;
+  int width = kDefaultWidth, height = kDefaultHeight - 36 - kToolbar;
+  double scale = 1, zoomLevel = 0;
+  GdkTexture *texture = nullptr, *popup = nullptr;
+  GBytes *pixels = nullptr;
+  int pixelWidth = 0, pixelHeight = 0;
+  cef_rect_t popupRect = {0, 0, 0, 0};
+  bool popupShown = false;
+  unsigned long painted = 0;
+  std::string selection, cursor, tooltip;
+  cef_rect_t caret = {0, 0, 0, 0};
+  int commands = 0;
+  unsigned long rest = 0;
+
+  std::string objectGroup;
+  int picked = 0;
+  bool picking = false;
+  std::deque<Json> console, network;
+  Completion pending;
+  int serial = 0;
+  Response response;
+  unsigned long generation = 0;
+  std::unique_ptr<Capture> capture;
+  int found = 0, foundAt = 0;
+
+  Page();
+  ~Page();
+  void ensureObserver();
+  void perform(const std::string &action);
+  void newTab();
+  void activate(bool focus);
+  void reveal();
+  void visitAgent(unsigned agent);
+  void requestClose();
+  void inspect();
+  bool focusLocation();
+  void navigate(const std::string &typed);
+  void zoom(int direction);
+  void find(const std::string &text, bool forward, bool next);
+  void stopFinding();
+  void wake();
+  void settle();
+
+  // Control
+  void inspection(const char *method, const Json &params);
+  void pickElement();
+  void stopPicking();
+  void previewWidth(int width, int height);
+  void startObserving();
+  void cancel(const std::string &reason);
+  void received(const Json &result, const std::string &error);
+  void observe(const std::string &event, const Json &info);
+  void run(const std::vector<std::string> &arguments, Response reply);
+  void finish(const std::string &data, const std::string &error);
+  void result(const Json &value);
+  bool send(const char *method, const Json &params);
+  void call(const char *method, const Json &params, Completion done);
+  void simple(const char *method, const Json &params);
+  void evaluate(const std::string &expression, std::function<void(const Json &)> done);
+  void waitFor(const std::string &selector, bool any, bool text);
+  void point(const Json &point, bool hover);
+  void element(const std::string &selector, const std::string &action, const std::string &value);
+  void key(const std::string &key);
+  void snapshot();
+  void capturePNG(const Json &params);
+  void describeSelection(int node, Json item);
+};
+typedef std::shared_ptr<Page> P;
+
+struct BrowserActivity {
+  unsigned terminal;
+  std::string name, detail;
+};
+
+// browser.cc
+extern bool browserQuitting;
+const std::vector<P> &allPages();
+std::vector<P> group(unsigned anchor);
+P currentPage(unsigned anchor);
+P selectedPage();
+void selectPage(const P &page);
+void pane(unsigned anchor, PaneAction action);
+void refreshTabs(unsigned anchor);
+void updateBrowserActivity(unsigned anchor);
+void assistPump();
+void assistCapture();
+bool browserTesting();
+bool browserIsolated();
+bool browserStarted();
+bool browserBridged();
+P openTab(unsigned anchor, const std::string &address);
+void browserNotice(const P &page, const std::string &message);
+std::vector<BrowserActivity> agentActivity(unsigned anchor, int page);
+std::string lastAgent(const P &page);
+bool webURL(const std::string &url);
+bool webDocument(const std::string &url);
+void hidePane(const P &page);
+void focusTerminal();
+void switchPage(int delta);
+void after(unsigned milliseconds, std::function<void()> work);
+void soon(std::function<void()> work);
+// Runs the work off the main thread, then the result on it.
+void offMain(std::function<std::function<void()>()> work);
+std::string text(const cef_string_t *s);
+std::u16string wide(const std::string &utf8);
+struct Wide {
+  std::u16string value;
+  cef_string_t s;
+  explicit Wide(const std::string &utf8) : value(wide(utf8)) {
+    s.str = value.empty() ? nullptr : &value[0];
+    s.length = value.size();
+    s.dtor = nullptr;
+  }
+  operator const cef_string_t *() const { return &s; }
+};
+void retainCEF(void *p);
+void releaseCEF(void *p);
+std::string userFree(cef_string_userfree_t s);
+std::string dataFolder();
+std::string hostName(const std::string &url);
+std::string tabName(const P &page);
+double monotonic();
+GtkWidget *browserOverlay();
+std::string uuid();
+void exportSelection(const P &page);
+void pasteClipboard(const P &page);
+cef_string_list_t stringList(const std::vector<std::string> &values);
+void freeStringList(cef_string_list_t list);
+
+// view.cc
+void installOverlay(GtkWidget *overlay);
+void showPane(const P &page, const GdkRectangle &frame);
+void leavePane(const P &page);
+void removePane(unsigned anchor);
+void drawTabs(unsigned anchor);
+bool paneAttached(const P &page);
+bool paneHasFocus(unsigned anchor);
+void focusPane(const P &page, bool location);
+bool focusAddress(const P &page);
+void redrawPage(const P &page);
+void syncToolbar(const P &page);
+void setPageCursor(const P &page);
+void setPageTooltip(const P &page);
+void setPaneColor(double r, double g, double b);
+void paneColor(double &r, double &g, double &b);
+void setPanesDragging(bool dragging);
+bool panesDragging();
+int stripBarHeight(unsigned anchor);
+bool stripAttached(unsigned anchor);
+bool testClick(const P &page, const std::string &identifier);
+double paneScale();
+int paneRefresh();
+bool terminalFocused();
+void confirmSheet(const std::string &message, const std::string &detail, const std::string &accept,
+                  std::function<void(bool)> done);
+void noticeSheet(const std::string &message, const std::string &detail);
+GtkWindow *browserWindow();
+void showContextMenu(const P &page, struct _cef_context_menu_params_t *params,
+                     struct _cef_menu_model_t *model,
+                     struct _cef_run_context_menu_callback_t *callback);
+void showScriptDialog(const P &page, int kind, const std::string &message, const std::string &value,
+                      struct _cef_jsdialog_callback_t *callback);
+void closeScriptDialog(const P &page);
+void showFileDialog(const P &page, int mode, const std::string &title, const std::string &path,
+                    struct _cef_file_dialog_callback_t *callback);
+void imeRange(const P &page);
+std::string locationText(const P &page);
+struct MenuItem {
+  std::string label, action;
+  std::function<void()> run;
+  bool separator = false, checked = false, disabled = false;
+};
+// The closed callback tells whether an item ran.
+void popupMenu(GtkWidget *widget, double x, double y, const std::vector<MenuItem> &items,
+               std::function<void(bool)> closed = nullptr);
+std::vector<MenuItem> browserMenu(const P &page);
+void drawIcon(cairo_t *cr, const std::string &name, double x, double y, double size);
+
+// capture.cc
+bool captureBusy(const P &page);
+bool captureRecording(const P &page);
+bool captureDraft(const P &page);
+bool captureShared(const P &page);
+long captureSeconds(const P &page);
+unsigned captureRecorder(const P &page);
+std::string captureFailure(const P &page);
+void capturePerform(const P &page, const std::string &op);
+void captureAgent(const P &page, const std::vector<std::string> &args, unsigned caller,
+                  Response reply);
+void captureHide(const P &page);
+void captureRevoke(const P &page);
+void capturePainted(const P &page);
+bool captureTest(const P &page, const std::string &action);
+bool flattenPNG(const std::string &png, std::string &out);
+bool hasClosedTab(unsigned anchor);
+void rememberTab(const P &page);
+void forgetTabs(unsigned anchor);
+void manageTabs(unsigned anchor, const P &page, const std::string &action,
+                const std::vector<P> &tabs);

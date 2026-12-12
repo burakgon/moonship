@@ -4328,7 +4328,9 @@ fn this_app_tells_a_core_of_before_the_colors_the_size_of_its_cells_previous_ver
     let winsize = r#"perl -e 'do { select(undef, undef, undef, 0.02); ioctl(STDIN, 0x40087468, $s = "\0" x 8); @w = unpack("S4", $s) } until $w[2]; printf "winsize %d %d %d %d\r\n", @w'; exec sleep 60"#;
     #[cfg(target_os = "linux")]
     let winsize = winsize.replace("0x40087468", "0x5413");
-    let opened = ms.command_from(&old, &["open", "--", "sh", "-c", &winsize]).output().unwrap();
+    #[cfg(target_os = "linux")]
+    let winsize = winsize.as_str();
+    let opened = ms.command_from(&old, &["open", "--", "sh", "-c", winsize]).output().unwrap();
     let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("pane", &id).is_some());
