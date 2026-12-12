@@ -29,8 +29,9 @@ const HANDOFF_VAR: &str = "MOONSHIP_KEEPER_HANDOFF";
 /// PTY, so programs wait instead of the Keeper's memory growing.
 const PAUSE_ABOVE: usize = 4 << 20;
 const RESUME_BELOW: usize = 1 << 20;
-/// The most output read from one Terminal before the others get a turn.
+/// Space for a lone writer or a pair of writers to share.
 const ROUND: usize = 256 << 10;
+const OUTPUT_BUFFER: usize = ROUND + 2 * link::OUTPUT_HEAD;
 /// A round that has read this much found the terminal's queue full: its
 /// program writes faster than it is read. On macOS a terminal gives at most
 /// 1 KiB a read, and less once carriage returns are added to its lines: a
@@ -184,15 +185,51 @@ struct Keeper {
     /// The process groups hung up, each with when to kill what is left
     /// of it.
     hung_up: Vec<(Pid, Instant)>,
-    /// What a Terminal's output is read into, made once: just after the
-    /// head of the message that takes it to the Core, so that it goes there
-    /// as it was read.
+    /// Two PTY reads, each with space for the header that carries its
+    /// bytes to the Core without a second copy.
     buffer: Box<[u8]>,
 }
 
 /// The most one read of a Terminal asks for: more than a terminal gives,
 /// which on macOS is at most 1 KiB a read.
 const READ: usize = 16 << 10;
+
+/// One nonblocking reader's progress through the current round.
+#[derive(Clone, Copy, Default)]
+struct Burst {
+    len: usize,
+    spins: usize,
+    ended: bool,
+    done: bool,
+}
+
+impl Burst {
+    /// Whether one attempt found bytes. After a full queue give the
+    /// program a few chances to refill it without rearming per KiB.
+    #[inline]
+    fn read(&mut self, mut master: &File, buf: &mut [u8]) -> bool {
+        let end = (self.len + READ).min(buf.len());
+        match master.read(&mut buf[self.len..end]) {
+            Ok(n) if n > 0 => {
+                self.len += n;
+                self.spins = 0;
+                self.done = self.len == buf.len();
+                return true;
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                self.done = self.len < SATURATED || self.spins == SPINS;
+                self.spins += 1;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            // EOF or EIO: all processes closed the other end.
+            _ => {
+                self.ended = true;
+                self.done = true;
+            }
+        }
+        false
+    }
+}
 
 impl Keeper {
     fn start(runtime: Runtime) -> io::Result<Option<Self>> {
@@ -228,7 +265,7 @@ impl Keeper {
             stopping: false,
             layout: Vec::new(),
             hung_up: Vec::new(),
-            buffer: vec![0; link::OUTPUT_HEAD + ROUND + READ].into_boxed_slice(),
+            buffer: vec![0; OUTPUT_BUFFER].into_boxed_slice(),
         };
         keeper.start_core();
         Ok(Some(keeper))
@@ -238,12 +275,50 @@ impl Keeper {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         while !self.stopping {
             let n = self.kq.wait(&mut events, None)?;
+            // A lone writer can fill the buffer. With other work
+            // pending, share it between two writers. For larger batches
+            // aim for at most two buffers in all, down to a read each.
+            let share = match n {
+                0 => continue,
+                1 => ROUND,
+                2 => ROUND / 2,
+                _ => (2 * ROUND / n).clamp(READ, ROUND / 4),
+            };
+            // Drain adjacent PTY events together. Finish their output
+            // before handling a command that may pause, resize or hand
+            // off a terminal, or a notification of its program's exit.
+            let mut pending = None;
             for ev in &events[..n] {
-                self.handle(ev);
+                if let Some(id) = self.ready_terminal(ev) {
+                    if let Some(first) = pending.take() {
+                        self.read_terminals([first, id], share);
+                    } else {
+                        pending = Some(id);
+                    }
+                } else {
+                    if let Some(id) = pending.take() {
+                        self.read_terminals([id], share);
+                    }
+                    self.handle(ev);
+                }
+            }
+            if let Some(id) = pending {
+                self.read_terminals([id], share);
             }
         }
         self.stop();
         Ok(())
+    }
+
+    fn ready_terminal(&mut self, ev: &Kevent) -> Option<u32> {
+        if ev.filter != sys::EVFILT_READ {
+            return None;
+        }
+        let &Source::Terminal(id) = self.sources.get(&(ev.ident as RawFd))? else { return None };
+        // EV_ONESHOT removed the watch. An earlier event in this
+        // batch might already have paused the terminal.
+        self.terminals.get_mut(&id)?.reading = false;
+        self.should_read(id).then_some(id)
     }
 
     fn handle(&mut self, ev: &Kevent) {
@@ -258,17 +333,7 @@ impl Keeper {
             }
             sys::EVFILT_TIMER if ev.ident == RESTART => self.start_core(),
             sys::EVFILT_TIMER if ev.ident == KILL => self.kill_left(),
-            sys::EVFILT_READ => match self.sources.get(&fd).copied() {
-                Some(Source::Core) => self.read_core(),
-                Some(Source::Terminal(id)) => {
-                    // The kqueue watches it no more until it is asked again.
-                    if let Some(t) = self.terminals.get_mut(&id) {
-                        t.reading = false;
-                    }
-                    self.read_terminal(id);
-                }
-                None => {}
-            },
+            sys::EVFILT_READ if matches!(self.sources.get(&fd), Some(Source::Core)) => self.read_core(),
             sys::EVFILT_WRITE => match self.sources.get(&fd).copied() {
                 Some(Source::Core) => self.flush_core(),
                 Some(Source::Terminal(id)) => self.flush_input(id),
@@ -416,12 +481,11 @@ impl Keeper {
         }
     }
 
-    /// Sends the Core the first `len` bytes of the buffer, a message: into
-    /// its socket at once when nothing waits to go before it, and to the
-    /// outbox only what the socket does not take.
-    fn send_buffer(&mut self, len: usize) {
+    /// Write straight from the shared buffer when the outbox is empty.
+    /// Queue only what the socket did not take.
+    fn send_buffer(&mut self, start: usize, len: usize) {
         let Some(core) = self.core.as_mut() else { return };
-        let message = &self.buffer[..len];
+        let message = &self.buffer[start..start + len];
         let sent = if core.outbox.is_empty() { core.stream.write(message).unwrap_or(0) } else { 0 };
         core.outbox.push(&message[sent..]);
         self.flush_core();
@@ -474,11 +538,15 @@ impl Keeper {
     fn obey_inbox(&mut self) {
         loop {
             let Some(core) = self.core.as_mut() else { return };
-            match core.inbox.take_frame(link::MAX_FRAME) {
-                Ok(Some(message)) => match ToKeeper::decode(&message) {
-                    Some(message) => self.obey(message),
-                    None => eprintln!("moonship keeper: ignored a malformed message from the Core"),
-                },
+            match core.inbox.peek_frame(link::MAX_FRAME) {
+                Ok(Some(message)) => {
+                    let decoded = ToKeeper::decode(message);
+                    core.inbox.consume_frame(message.len());
+                    match decoded {
+                        Some(message) => self.obey(message),
+                        None => eprintln!("moonship keeper: ignored a malformed message from the Core"),
+                    }
+                }
                 Ok(None) => return,
                 Err(()) => {
                     // Nothing it sends is that large: the link is broken, and
@@ -633,7 +701,7 @@ impl Keeper {
             stopping: false,
             layout: state.layout,
             hung_up: state.hung_up.iter().map(|&(group, left)| (group, Instant::now() + left)).collect(),
-            buffer: vec![0; link::OUTPUT_HEAD + ROUND + READ].into_boxed_slice(),
+            buffer: vec![0; OUTPUT_BUFFER].into_boxed_slice(),
         };
         keeper.by_pid.extend(state.closed);
         for t in state.terminals {
@@ -771,57 +839,44 @@ impl Keeper {
         }
     }
 
-    /// Reads what Terminal `id`'s program wrote, up to a round: until a read
-    /// finds nothing. A terminal gives at most 1 KiB a read on macOS, and a
-    /// program writing on refills it within microseconds of its being read:
-    /// once a round finds the queue full, a few reads more bridge each such
-    /// gap, as Ghostty's do, rather than send the Core a message and ask the
-    /// kqueue again for each KiB while the program waits on both. Output that
-    /// fits a read goes at once.
-    fn read_terminal(&mut self, id: u32) {
-        // An event before this one, of the same batch, may have paused or
-        // ended it, or watched its PTY again: then this read is not owed.
-        if !self.should_read(id) {
-            return;
-        }
-        let Some(t) = self.terminals.get_mut(&id) else { return };
-        let (mut read, mut ended, mut spins) = (0, false, 0);
-        while read < ROUND {
-            let at = link::OUTPUT_HEAD + read;
-            match t.master.read(&mut self.buffer[at..at + READ]) {
-                Ok(0) => {
-                    ended = true;
-                    break;
-                }
-                Ok(n) => {
-                    read += n;
-                    spins = 0;
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock && read >= SATURATED && spins < SPINS => {
-                    spins += 1;
-                    (0..SPIN_PAUSE).for_each(|_| std::hint::spin_loop());
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                // EIO: every process has closed its side of the terminal.
-                Err(_) => {
-                    ended = true;
-                    break;
-                }
+    /// While one program refills its PTY, read the other. Finish both
+    /// as soon as either runs dry so a key's echo never has to wait
+    /// for the other program to write a full round.
+    fn read_terminals<const N: usize>(&mut self, ids: [u32; N], share: usize) {
+        let size = share + link::OUTPUT_HEAD;
+        debug_assert!(N * size <= self.buffer.len());
+        let files = ids.map(|id| &self.terminals[&id].master);
+        let mut bursts = [Burst::default(); N];
+        loop {
+            let mut progress = false;
+            for (i, burst) in bursts.iter_mut().enumerate() {
+                let start = i * size + link::OUTPUT_HEAD;
+                progress |= burst.read(files[i], &mut self.buffer[start..(i + 1) * size]);
+            }
+            if bursts.iter().any(|b| b.done) {
+                break;
+            }
+            if !progress {
+                (0..SPIN_PAUSE).for_each(|_| std::hint::spin_loop());
             }
         }
-        if read > 0 {
-            t.since.extend_from_slice(&self.buffer[link::OUTPUT_HEAD..link::OUTPUT_HEAD + read]);
-            self.buffer[..link::OUTPUT_HEAD].copy_from_slice(&link::output_head(id, read));
-            self.send_buffer(link::OUTPUT_HEAD + read);
-        }
-        if ended {
-            if let Some(t) = self.terminals.get_mut(&id) {
-                t.ended = true;
+        // Account for every byte even if sending the first message
+        // fills the Core's outbox and suspends further reads.
+        for (i, (&id, burst)) in ids.iter().zip(bursts).enumerate() {
+            let start = i * size;
+            let at = start + link::OUTPUT_HEAD;
+            let Some(t) = self.terminals.get_mut(&id) else { continue };
+            t.ended = burst.ended;
+            if burst.len > 0 {
+                t.since.extend_from_slice(&self.buffer[at..at + burst.len]);
+                self.buffer[start..at].copy_from_slice(&link::output_head(id, burst.len));
+                self.send_buffer(start, link::OUTPUT_HEAD + burst.len);
             }
-            self.send_core(&ToCore::Ended { id });
+            if burst.ended {
+                self.send_core(&ToCore::Ended { id });
+            }
+            self.refresh(id);
         }
-        self.refresh(id);
     }
 
     /// Gives the program as much of its pending input as it takes now.

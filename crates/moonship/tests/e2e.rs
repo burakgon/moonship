@@ -527,6 +527,143 @@ fn a_watcher_that_falls_behind_large_output_now_and_then_misses_no_byte_of_it() 
 }
 
 #[test]
+fn a_stalled_watcher_holds_up_only_its_own_pty_and_each_stream_arrives_intact() {
+    let ms = Moonship::new();
+    let mut ids = Vec::new();
+    let mut watchers = Vec::new();
+    for i in 0..4 {
+        let file = ms.dir.join(format!("input-{i}"));
+        let mut bytes = (0..90_000).map(|n| format!("{i} {n:060}\r\n")).collect::<String>();
+        bytes.push_str("finished\r\n");
+        std::fs::write(&file, bytes).unwrap();
+        // Disable echo and newline translation so the watcher must see
+        // exactly the file, down to its last byte at EOF.
+        let id = ms.open(&["sh", "-c", "stty -echo -opost && echo ready && read go && exec cat \"$1\"", "writer", file.to_str().unwrap()]);
+        ms.wait_for_screen(&id, |rows| rows.first() == Some(&"ready"));
+        let watcher = if i == 0 {
+            ms.watch(&id)
+        } else {
+            ms.watch_to(&id, std::fs::File::create(ms.dir.join(format!("output-{i}"))).unwrap())
+        };
+        ids.push(id);
+        watchers.push(watcher);
+    }
+    for id in &ids {
+        ms.ok(&["write", id, "\r"]);
+    }
+    let mut stalled = watchers.remove(0);
+    let check = |i, output: &[u8]| {
+        let input = std::fs::read(ms.dir.join(format!("input-{i}"))).unwrap();
+        assert_eq!(output.len(), input.len(), "stream {i}");
+        assert!(input == output, "bytes changed or out of order on stream {i}");
+    };
+    for (i, watcher) in (1..).zip(watchers) {
+        assert!(finish(watcher, Duration::from_secs(20)).success());
+        check(i, &std::fs::read(ms.dir.join(format!("output-{i}"))).unwrap());
+    }
+    // Only now make room for the first program to finish.
+    assert!(stalled.try_wait().unwrap().is_none());
+    assert!(!ms.ok(&["read", &ids[0]]).lines().any(|row| row == "finished"), "the Core kept reading a stalled PTY");
+    let mut pipe = stalled.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    assert!(finish(stalled, Duration::from_secs(20)).success());
+    check(0, &reader.join().unwrap());
+    assert!(ms.ok(&["read", &ids[0]]).lines().any(|row| row == "finished"));
+}
+
+#[test]
+fn a_handoff_with_two_ready_ptys_keeps_both_streams_and_their_history() {
+    hand_off_two_writers(&Moonship::new());
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn a_handoff_with_two_ready_ptys_from_the_previous_version() {
+    let ms = Moonship::new();
+    ms.install(&std::fs::read(version_at("v0.1.4")).unwrap());
+    hand_off_two_writers(&ms);
+}
+
+fn hand_off_two_writers(ms: &Moonship) {
+    // Split 日 across the Handoff. While the Keeper checks its state,
+    // both programs finish the character and start a burst. Neither PTY
+    // can be drained until the new Keeper has adopted both.
+    let script = r#"
+        set -e
+        cd "$1"
+        stty -echo -opost
+        printf 'ready\r\n'
+        read go
+        printf 'before %s\r\n\346' "$2"
+        while [ ! -e switching ]; do sleep 0.01; done
+        printf '\227\245 %s\r\n' "$2"
+        : > "writing-$2"
+        cat "lines-$2"
+        read key
+        printf 'after %s %s\r\n' "$2" "$key"
+        exit "$2"
+    "#;
+    let mut writers = Vec::new();
+    for i in 1..=2 {
+        let lines = (0..7000).map(|n| format!("\x1b[32m{i}\x1b[0m {n:060}\r\n")).collect::<String>();
+        std::fs::write(ms.dir.join(format!("lines-{i}")), &lines).unwrap();
+        let id = ms.open(&["sh", "-c", script, "writer", ms.dir.to_str().unwrap(), &i.to_string()]);
+        ms.wait_for_screen(&id, |rows| rows.first() == Some(&"ready"));
+        let file = ms.dir.join(format!("watched-{i}"));
+        let watcher = ms.watch_to(&id, std::fs::File::create(&file).unwrap());
+        ms.ok(&["write", &id, "go\r"]);
+        ms.wait_for_screen(&id, |rows| rows.contains(&format!("before {i}").as_str()));
+        writers.push((i, id, watcher, file, lines));
+    }
+
+    // A barrier in the new version's check removes the race between
+    // the Handoff and the two writers. The normal check still runs.
+    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), ms.dir.join("moonship.real")).unwrap();
+    ms.install(br#"#!/bin/sh
+if [ "$1 $2" = "keeper --check-handoff" ]; then
+    cd "$(dirname "$0")" || exit 1
+    : > switching
+    tries=0
+    while [ ! -e writing-1 ] || [ ! -e writing-2 ]; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 1000 ] || exit 1
+        sleep 0.01
+    done
+fi
+exec "$0.real" "$@"
+"#);
+    let keeper = || std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let (parent, core) = (keeper(), ms.core_pid());
+    assert!(finish(ms.command(&["handoff"]).spawn().unwrap(), Duration::from_secs(20)).success());
+    assert_eq!(keeper(), parent);
+    assert_eq!(ms.core_pid(), core);
+    let mut screens = Vec::new();
+    for (i, id, watcher, file, lines) in writers {
+        ms.ok(&["write", &id, "key\r"]);
+        assert!(finish(watcher, Duration::from_secs(20)).success());
+        assert_eq!(ms.exit_code(&id), Some(i));
+        let bytes = format!("before {i}\r\n日 {i}\r\n{lines}after {i} key\r\n");
+        assert!(std::fs::read(file).unwrap() == bytes.as_bytes(), "watcher {i} lost or repeated output");
+        let text = format!("ready\n{}\n", bytes.replace("\r\n", "\n").replace("\x1b[32m", "").replace("\x1b[0m", ""));
+        assert!(ms.ok(&["read", &id, "--all"]) == text, "screen {i} changed across the Handoff");
+        screens.push((id, text));
+    }
+    // Sending a burst to the Core is only half the job. Its replacement
+    // has to recover the same bytes from the Keeper alone.
+    let command = Command::new("ps").args(["-o", "command=", "-p", core.trim()]).output().unwrap();
+    assert!(String::from_utf8_lossy(&command.stdout).contains(&*ms.dir.to_string_lossy()));
+    assert_eq!(ms.core_pid(), core);
+    ms.crash_core();
+    for (id, text) in screens {
+        assert!(ms.ok(&["read", &id, "--all"]) == text, "screen {id} changed after a crash");
+    }
+}
+
+#[test]
 fn a_handoff_the_new_version_refuses_leaves_the_running_core_serving() {
     let ms = Moonship::new();
     let id = ms.open(&["cat"]);
@@ -8773,7 +8910,10 @@ fn what_a_gone_agent_finished_stays_until_a_new_request_for_attention_supersedes
     ms.ok(&["write", &shell, "printf '\\033]7501;state=done:app=test-agent\\033\\\\'; echo reported\r"]);
     ms.wait_for_screen(&shell, |rows| rows.contains(&"reported"));
     ms.crash_core();
-    ms.ok(&["write", &shell, "sleep 2.5; printf '\\a'; echo rang\r"]);
+    // Keep the shell in front for this last bell. With job control the
+    // Core can see sleep in front when the command echoes. Its exit then
+    // makes the bell a request from the next program, as in later-3.
+    ms.ok(&["write", &shell, "set +m; sleep 2.5; printf '\\a'; echo rang\r"]);
     ms.wait_for_screen(&shell, |rows| rows.contains(&"rang"));
     assert_eq!(ms.ok(&["status"]), done);
 }

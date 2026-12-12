@@ -163,6 +163,26 @@ say the word and it changes.
   The tests caught twelve deliberately broken builds across these two
   changes. Two got through at first, a wrap lost on the first read of
   a visible row and one byte too few allowed when rewrapping history.
+- **The Keeper reads two ready PTYs in turn.** When their events come
+  together, one program can refill its queue while the Keeper reads
+  the other's. The Keeper sends what it has from both as soon as either
+  runs dry or fills its share. One event gets up to 256 KiB, two get
+  128 KiB each, and more get 16 to 64 KiB each. It records both streams for
+  replay and passes them on before acting on a pause, a resize, an
+  exit or a Handoff. It reads a command in place and takes it out of
+  the queue before acting on it, so the next Keeper cannot see the
+  request to hand off a second time.
+  With the same engine and [eight Terminals printing](benchmarks/pty.md),
+  the 95th percentile time to echo a byte in a ninth fell from 7.10 to
+  2.31 ms, and the gap between first and last exit from 26.31 to 5.87 ms.
+  A test holds one watcher back until three others finish and checks all
+  four streams to the byte. Another splits a character in each of two
+  PTYs across a Handoff and has output waiting in both when the new
+  Keeper takes over. It checks both watchers, the programs' replies and
+  exits, and both histories through a Core crash. The same test passed
+  coming from v0.1.4. The tests caught four deliberately broken builds
+  that changed a byte of the second stream, left it out of the replay,
+  lost what was waiting for a checkpoint at Handoff, or ignored a pause.
 - **The Core passes output on without copying it, and judges a Terminal
   only when output changed what it is judged by.** It copied each message
   from the Keeper out of its inbox, decoded the output into a second copy
@@ -1443,6 +1463,12 @@ say the word and it changes.
   no mark of when the program went, until the next report drops them;
   one between the two writes holds the new report for the gone program,
   which the next bell replaces with a guess.
+  The test of the shell's own report now keeps the shell in front for
+  the delay before its bell. With job control, the Core could see
+  `sleep` take the foreground as the command echoed and then see the
+  shell return. The bell would then count as a new request. This
+  happened with both versions of the Keeper. The test caught a broken
+  build that let the shell's own bell replace its report.
 - **What the Core saw run in front, and whose records a gone program
   left, are kept with the layout**, so that the Core after a crash or a
   Handoff knows them: one that finds the shell in front again where the

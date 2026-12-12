@@ -1,5 +1,9 @@
 # Benchmarks
 
+For output through real pseudo-terminals, see [Moonship and Ghostty
+over a PTY](pty.md). It includes the response time of a separate
+interactive terminal while up to eight other terminals write.
+
 For the two terminal engines processing identical input in memory, see
 [Moonship and libghostty-vt](vt.md).
 
