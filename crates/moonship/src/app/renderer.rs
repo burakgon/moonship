@@ -272,18 +272,23 @@ impl Renderer {
         &self.device
     }
 
+    /// The last view, when a Helper, floats over the others. Its card
+    /// covers their text and images, then its grid covers its card. Clip
+    /// it to its room even while the Core answers a resize.
     /// Records a frame that draws `marks`, then `views`, then `over` them,
     /// into `target`, `size` pixels, cleared to `clear`. Commit it to draw
     /// it. Marks never cover a view's cells: the cells' backgrounds are
     /// drawn over them.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), clear: Rgb, theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>], over: &[Mark<'_>]) -> Result<&Frame, String> {
+    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), clear: Rgb, theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>], popup: Option<(&[Mark<'_>], (usize, usize))>, over: &[Mark<'_>]) -> Result<&Frame, String> {
         let mut colors: Vec<u32> = Vec::new();
         let mut grids = Vec::new();
         let mut quads: Vec<Quad> = Vec::new();
         // How many quads are drawn before the views' text, and before the
         // marks over the views.
         let (mut under_views, mut under_over) = (0, 0);
+        let ordinary = views.len() - usize::from(popup.is_some());
+        let mut card = 0..0;
         glyphs.begin_frame();
         let emptied = glyphs.emptied;
         for pass in 0..2 {
@@ -299,7 +304,14 @@ impl Renderer {
                 draw_mark(mark, glyphs, &mut quads);
             }
             under_views = quads.len();
-            for view in views {
+            for (i, view) in views.iter().enumerate() {
+                if i == ordinary && let Some((marks, _)) = popup {
+                    let start = quads.len();
+                    for mark in marks {
+                        draw_mark(mark, glyphs, &mut quads);
+                    }
+                    card = start..quads.len();
+                }
                 grids.push((colors.len(), view_grid(view, glyphs)));
                 layout(view, theme, glyphs, &mut colors, &mut quads);
             }
@@ -354,11 +366,24 @@ impl Renderer {
         let (slot_colors, slot_quads, slot_pictures) = (&slot.colors, &slot.quads, &slot.pictures);
         let viewport = [(size.0 as f32).to_bits(), (size.1 as f32).to_bits()];
         // A layer of each view's images, each kept to its view.
-        let draw_layer = |e: &mut macos::metal::Encoder, layer: usize| {
+        let bounds = |i: usize| {
+            let (_, grid) = grids[i];
+            let (x, y, mut w, mut h) = within(grid, size)?;
+            if i == ordinary && let Some((_, (width, height))) = popup {
+                w = w.min(width);
+                h = h.min(height);
+            }
+            (w > 0 && h > 0).then_some((x, y, w, h))
+        };
+        let draw_layer = |e: &mut macos::metal::Encoder, layer: usize, range: std::ops::Range<usize>| {
+            if pictures.is_empty() {
+                return;
+            }
             e.pipeline(images);
             e.vertex_bytes(0, bytes_of(&viewport));
-            for (runs, &(_, grid)) in layers.iter().zip(&grids) {
-                let Some((x, y, width, height)) = within(grid, size) else { continue };
+            for i in range {
+                let runs = &layers[i];
+                let Some((x, y, width, height)) = bounds(i) else { continue };
                 e.scissor(x, y, width, height);
                 for run in &runs[layer] {
                     let Some(texture) = kept.get(&run.image).and_then(|kept| kept.texture.as_ref()) else { continue };
@@ -380,20 +405,37 @@ impl Renderer {
             e.fragment_texture(1, color);
             e.strips(4, quads.len());
         };
-        let frame = self.device.frame(target, [clear[0], clear[1], clear[2], 1.0], |e| {
-            draw_ink(e, 0..under_views);
+        let draw_views = |e: &mut macos::metal::Encoder, range: std::ops::Range<usize>, text, clip| {
             e.pipeline(backgrounds);
-            for &(offset, grid) in &grids {
-                let Some((x, y, width, height)) = within(grid, size) else { continue };
+            for i in range.clone() {
+                let (offset, grid) = grids[i];
+                let Some((x, y, width, height)) = bounds(i) else { continue };
                 e.scissor(x, y, width, height);
                 e.fragment_bytes(0, bytes_of(&grid.words()));
                 e.fragment_buffer(1, slot_colors, offset * 4);
                 e.triangles(3, 1);
             }
             e.scissor(0, 0, size.0, size.1);
-            draw_layer(e, 0);
-            draw_ink(e, under_views..under_over);
-            draw_layer(e, 1);
+            draw_layer(e, 0, range.clone());
+            if let Some((x, y, width, height)) = clip {
+                e.scissor(x, y, width, height);
+            }
+            draw_ink(e, text);
+            if clip.is_some() {
+                e.scissor(0, 0, size.0, size.1);
+            }
+            draw_layer(e, 1, range);
+        };
+        let frame = self.device.frame(target, [clear[0], clear[1], clear[2], 1.0], |e| {
+            draw_ink(e, 0..under_views);
+            let end = if popup.is_some() { card.start } else { under_over };
+            draw_views(e, 0..ordinary, under_views..end, None);
+            if popup.is_some() {
+                draw_ink(e, card.clone());
+                if let Some(clip) = bounds(ordinary) {
+                    draw_views(e, ordinary..views.len(), card.end..under_over, Some(clip));
+                }
+            }
             draw_ink(e, under_over..quads.len());
         })?;
         Ok(slot.frame.insert(frame))

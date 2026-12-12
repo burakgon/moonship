@@ -33,7 +33,7 @@ const MARK: &str = r#"<!-- Installed by "moonship skill setup". Remove it with "
 /// commands of that version without the skill set up again.
 const SKILL: &str = r#"---
 name: moonship
-description: Use the moonship command to open Terminals beside you, run programs in them, read their screens and wait for them, when you run in a Moonship Terminal or the user asks for Moonship, a terminal, a pane, a split or a tab.
+description: Use Moonship inside a Moonship Terminal to ask another coding agent for help, open an interactive Helper, run a server or tests, read output and send follow-ups. Also use for Moonship terminals, panes, splits and tabs.
 ---
 <!-- Installed by "moonship skill setup". Remove it with "moonship skill remove". -->
 
@@ -80,13 +80,17 @@ The user uses them too.
 - Agent: a program whose Status Moonship shows as the program reports it:
   idle, working, blocked on the user, done or error. A coding agent such
   as you is one from its first report.
-- Helper: a Terminal an Agent opened. It joins the Agent's Split as a
-  Pane, without taking the user's focus, and stays linked to the Agent.
+- Helper: a Terminal under yours in the Sidebar. The user can open it
+  from your header to watch and type, then put it away while it runs.
 
 ## Commands
 
     moonship open -- <command>...    open a Terminal running a command, in
                                      the folder you are in; prints its id
+    moonship open --parent <id> -- <command>...
+                                     explicitly name the opener
+    moonship open --tab -- <command>...
+                                     open an independent Tab
     moonship read <id> [--all]       its screen; with --all, its history first
     moonship write <id> <text>       type text into it
     moonship wait <id>               wait for its program to end, and end the
@@ -102,17 +106,19 @@ The user uses them too.
 
 ## Doing what the user asks
 
-A Terminal you open from yours is your Helper: a Pane beside you, in your
-Split. Moonship knows you as an Agent from the Status you report as you
-work; before your first report, a Terminal you open is a Tab at the end of
-the Sidebar instead. Neither takes the user's focus. `moonship layout`
-tells which it is: `helper <id> <agent>` names each Helper and its Agent.
+When asked to get another agent's help or when you need a separate
+terminal, prefer a Helper. Run `moonship open -- <command>...` in your
+Terminal. It opens under yours immediately, even before a Status report.
+It keeps the user's focus and the size of every Pane. A Helper may open
+Helpers of its own. In `moonship layout`, `helper <id> <parent>` gives
+the two Terminal ids. Use `--parent` with your own known id if a tool
+does not inherit it. Use `--tab` for an independent Tab when requested.
 
 A Terminal stays when its program ends, so that its screen can be read.
 Keep the ids of the Terminals you open, and close them once they hold
 nothing the user needs.
 
-Run the tests beside you, then read how they ended:
+Run the tests in a Helper, then read how they ended:
 
     id=$(moonship open -- npm test)
     moonship wait "$id"; echo "ended with $?"
@@ -135,7 +141,7 @@ Type a command into a shell in a Terminal, and press Return:
 
     moonship write "$id" "$(printf 'make check\r')"
 
-Put a Terminal beside yours:
+When the user asks for a Split, move a Helper into it beside you:
 
     moonship join "$id" "$MOONSHIP_TERMINAL" right
 
@@ -146,6 +152,18 @@ Name a Terminal for what it runs:
 Close a Terminal you opened:
 
     moonship close "$id"
+
+Ask Codex for a review, or use `claude` for Claude Code. Give it a
+specific task and leave the interactive Terminal open for follow-ups.
+
+    id=$(moonship open -- codex "Review the current diff for regressions. Do not edit files.")
+    moonship rename "$id" "Codex review"
+
+Check `moonship status` and `moonship read "$id"`. Report any permission
+or login request to the user. Never approve it on their behalf. Once
+the agent is ready for another prompt, send text and Return as above.
+Use `moonship wait` for a program that exits when done. Interactive
+agents usually keep running after a reply.
 
 ## Rules
 
@@ -170,6 +188,15 @@ impl Agent {
             Agent::Codex => "codex",
             Agent::OpenCode => "opencode",
             Agent::Pi => "pi",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+            Agent::OpenCode => "OpenCode",
+            Agent::Pi => "Pi",
         }
     }
 
@@ -220,7 +247,7 @@ impl Agent {
 
     /// Whether the agent is on this Mac: its folder, or its program in a
     /// folder the PATH names.
-    fn found(self) -> bool {
+    pub fn found(self) -> bool {
         self.home().is_some_and(|home| home.is_dir()) || on_path(self.name())
     }
 
@@ -294,11 +321,13 @@ pub fn tell_context(agent: Agent) {
     let text = format!(
         "You're running in a Moonship Terminal, number {terminal}.
 
-Moonship gives your shell MOONSHIP_TERMINAL={terminal}. Use the `moonship`
-command to open Terminals, run programs in them, read their screens and
-wait for them: none of that takes the user's focus.
+Your shell has MOONSHIP_TERMINAL={terminal}. When asked to get another
+agent's help or when you need a separate terminal, prefer a Helper.
+Run `moonship open -- <command>...` to open it under yours without
+taking focus. Use an interactive agent such as codex or claude with a
+specific prompt. Keep its id for `moonship read` and `moonship write`.
 
-The moonship skill ({invoked}) tells how; `moonship skill show` prints
+The moonship skill ({invoked}) and `moonship skill show` give
 the same guide.
 "
     );

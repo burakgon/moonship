@@ -39,10 +39,15 @@ const NONE: &str = "No Terminal matches";
 #[derive(Debug, Default)]
 pub struct Switcher {
     pub text: String,
+    pub parent: Option<u32>,
     chosen: usize,
 }
 
 impl Switcher {
+    pub fn helpers(parent: u32) -> Self {
+        Self { parent: Some(parent), ..Self::default() }
+    }
+
     /// What is typed is now `text`: the first match is chosen.
     pub fn set_text(&mut self, text: String) {
         self.text = text;
@@ -124,6 +129,7 @@ pub struct Card {
     rows: Vec<(u32, Rect)>,
     first: usize,
     scale: f64,
+    pub helpers: bool,
 }
 
 impl Card {
@@ -140,7 +146,7 @@ impl Card {
         let row = |i: usize| Rect { x: left, y: top + i as i32 * (px(size::ROW) + px(size::ROW_GAP)), width: width - 2 * px(size::LIST_PAD), height: px(size::ROW) };
         let rows: Vec<(u32, Rect)> = matches.iter().skip(first).take(shown).enumerate().map(|(i, &id)| (id, row(i))).collect();
         let height = px(size::FIELD) + 2 * px(size::LIST_PAD) + shown as i32 * px(size::ROW) + (shown as i32 - 1) * px(size::ROW_GAP);
-        Card { card: Rect { x, y, width, height }, field, rows, first, scale }
+        Card { card: Rect { x, y, width, height }, field, rows, first, scale, helpers: false }
     }
 
     fn px(&self, points: f64) -> i32 {
@@ -192,7 +198,7 @@ impl Card {
         let base = self.field.y + self.px(size::FIELD_BASE);
         let label = |text, color| Mark::Label { text, style: Style::Heading, x, y: base, width: room.max(0) as u16, align: Align::Start, color };
         match text.is_empty() {
-            true => marks.push(label(Cow::Borrowed(PROMPT), chrome.secondary)),
+            true => marks.push(label(Cow::Borrowed(if self.helpers { "Go to a Helper" } else { PROMPT }), chrome.secondary)),
             false => marks.push(label(text, chrome.label)),
         }
         let [r, g, b] = theme.cursor;

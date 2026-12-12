@@ -91,10 +91,11 @@ pub enum Command {
     SetUpAgents,
     /// Go through the focused Terminal and select text from the keyboard.
     CopyMode,
+    NewHelper,
 }
 
 impl Command {
-    const ALL: [Command; 53] = [
+    const ALL: [Command; 54] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -148,6 +149,7 @@ impl Command {
         Command::BalanceSplit,
         Command::SetUpAgents,
         Command::CopyMode,
+        Command::NewHelper,
     ];
 
     /// The command a menu item gives by its number.
@@ -235,6 +237,7 @@ pub const APP: [Menu; 6] = [
         title: "File",
         items: &[
             Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND),
+            Do("New Helper", Command::NewHelper as isize, "t", COMMAND | OPTION),
             Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,

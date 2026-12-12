@@ -501,7 +501,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
         let refused = |reply: &[u8]| matches!(Reply::decode(reply), Some(Reply::Failed { reason }) if reason == "malformed request");
         let reply = match request {
             // A Core of before Panes opened beside opens a Terminal of its own.
-            Request::Beside { argv, cwd, env, .. } if refused(&reply) => {
+            Request::Beside { argv, cwd, env, .. } | Request::Helper { argv, cwd, env, .. } if refused(&reply) => {
                 waiting.push_front((Request::Open { argv, cwd, env }, Some(Asker::Show)));
                 reply
             }
@@ -530,6 +530,11 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
             Some(Asker::Show) => {
                 if let Some(Reply::Opened { id }) = Reply::decode(&reply) {
                     waiting.push_front((Request::Focus { id }, None));
+                }
+            }
+            Some(Asker::Name(title)) => {
+                if let Some(Reply::Opened { id }) = Reply::decode(&reply) {
+                    waiting.push_front((Request::Rename { id, name: title.into() }, None));
                 }
             }
             Some(Asker::Found(live, asked)) => {
@@ -645,6 +650,8 @@ enum Pressed {
     /// was pressed; a drag once the pointer has gone far enough from there.
     Row { id: Option<u32>, at: (f64, f64), dragged: bool, by_row: bool },
     Pane(usize),
+    /// The dimmed area behind a Helper. Consume the whole click.
+    Dismiss(u32),
     /// The find bar, which a press leaves open.
     Find,
     /// A divider between Panes, dragged to divide its row or column anew.
@@ -680,6 +687,9 @@ const ROW_RIGHT: isize = 2;
 const ROW_BELOW: isize = 3;
 const ROW_CLOSE: isize = 4;
 const ROW_RENAME: isize = 5;
+const ROW_HELPER: isize = 6;
+const ROW_DETACH: isize = 7;
+const ROW_AGENT: isize = 8;
 
 fn row_tag(id: u32, action: isize) -> isize {
     ROW_TAG + ((id as isize) << 4) + action
@@ -856,7 +866,14 @@ struct Stats {
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
         let looked_at = self.panes.get(self.focused).map(|pane| pane.id);
+        let helper = self.bar.as_ref().and_then(Bar::popup).is_some();
         self.handle(view, event);
+        if self.bar.as_ref().and_then(Bar::popup).is_some() != helper {
+            let title = if helper { "Close Terminal" } else { "Hide Helper" };
+            if let Err(reason) = view.retitle(Command::CloseTerminal as isize, title) {
+                eprintln!("moonship: {reason}");
+            }
+        }
         // The find bar is the Pane's keys go to: it closes as they go to
         // another.
         if self.panes.get(self.focused).map(|pane| pane.id) != looked_at {
@@ -880,6 +897,7 @@ impl Viewer {
                 if let Some(bar) = &mut self.bar
                     && bar.point_at(None)
                 {
+                    view.tool_tip(None);
                     view.request_frame();
                 }
                 if self.link.take().is_some() {
@@ -946,7 +964,9 @@ impl Viewer {
                         // behind it: with a card there, that was the card.
                         Command::CloseTerminal if in_front => {}
                         Command::CloseTerminal => {
-                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                            if let Some(popup) = self.bar.as_ref().and_then(Bar::popup) {
+                                self.dismiss(view, popup.id);
+                            } else if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.ask_to_close(id);
                             }
                         }
@@ -956,6 +976,10 @@ impl Viewer {
                         },
                         Command::Quit => self.quit(view),
                         Command::NewTerminal => self.new_terminal(),
+                        Command::NewHelper => match self.bar.as_ref().and_then(Bar::focus) {
+                            Some(id) => self.new_helper(id, None),
+                            None => self.new_terminal(),
+                        },
                         Command::RenameTerminal => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.start_rename(view, id);
@@ -1291,6 +1315,26 @@ impl Viewer {
                             self.forget_pointer(view);
                             match button {
                                 Button::New => self.new_terminal(),
+                                Button::NewHelper(id) => self.new_helper(id, None),
+                                Button::Hide(id) => self.dismiss(view, id),
+                                Button::Detach(id) => self.detach_helper(id),
+                                Button::Peek(id) => {
+                                    if self.bar.as_ref().and_then(Bar::focus) == Some(id) {
+                                        self.dismiss(view, id);
+                                    } else {
+                                        self.look_at(view, id);
+                                    }
+                                }
+                                Button::More(id, _) => {
+                                    self.switching = Some(Switcher::helpers(id));
+                                    view.request_frame();
+                                }
+                                Button::Fold(id) => {
+                                    if self.bar.as_mut().is_some_and(|bar| bar.fold(id)) {
+                                        self.look_at(view, id);
+                                    }
+                                    view.request_frame();
+                                }
                                 Button::Right(id) => self.open_beside(id, 1),
                                 Button::Below(id) => self.open_beside(id, 3),
                                 Button::Close(id) | Button::RowClose(id) => self.ask_to_close(id),
@@ -1317,6 +1361,13 @@ impl Viewer {
                             if let Some(control) = used {
                                 self.use_setting(view, control);
                             }
+                        }
+                    }
+                    Some(Pressed::Dismiss(id)) => {
+                        if mouse.kind == MouseKind::Up && mouse.button == 0
+                            && matches!(self.target(mouse.x, mouse.y), Some(Pressed::Dismiss(now)) if now == id)
+                        {
+                            self.dismiss(view, id);
                         }
                     }
                     Some(Pressed::Backdrop) => {
@@ -1412,7 +1463,17 @@ impl Viewer {
                     None => {}
                 }
             }
+            Event::Scroll(_) if self.switching.is_some() || self.renaming.is_some() => {}
             Event::Scroll(scroll) => {
+                if self.screen.is_none() && self.hooking.is_none() && self.closing.is_none()
+                    && let Some(bar) = &mut self.bar && bar.owns(scroll.x)
+                {
+                    if bar.scroll_list(scroll.dy, scroll.precise) {
+                        self.forget_pointer(view);
+                        view.request_frame();
+                    }
+                    return;
+                }
                 if let Some(Pressed::Pane(i)) = self.target(scroll.x, scroll.y)
                     && let Some(pane) = self.panes.get_mut(i)
                 {
@@ -1444,12 +1505,14 @@ impl Viewer {
                 }
             }
             // Nothing dropped goes past the settings screen or a card either.
-            Event::Drop { .. } if self.screen.is_some() || self.closing.is_some() || self.hooking.is_some() => {}
+            Event::Drop { .. } if self.screen.is_some() || self.closing.is_some() || self.hooking.is_some()
+                || self.switching.is_some() || self.renaming.is_some() => {}
             // What is dropped is pasted into the Pane it was dropped on, as
             // Ghostty pastes it: a file by its path, escaped for a shell.
             Event::Drop { items, x, y } => {
                 let target = match self.target(x, y) {
                     Some(Pressed::Pane(i)) => i,
+                    _ if self.bar.as_ref().and_then(Bar::popup).is_some() => return,
                     _ => self.focused,
                 };
                 let text: Vec<String> = items
@@ -1460,15 +1523,17 @@ impl Viewer {
                     })
                     .collect();
                 if let Some(pane) = self.panes.get_mut(target) {
-                    let bytes = lock(&pane.live).screen.modes().paste(&text.join(" "));
                     pane.leave_history(view);
-                    pane.send(bytes);
+                    pane.paste(text.join(" "));
                 }
             }
             Event::Paste(text) => {
-                let Some(pane) = self.panes.get(self.focused) else { return };
-                let bytes = lock(&pane.live).screen.modes().paste(&text);
-                self.type_in(view, bytes);
+                let Some(pane) = self.panes.get_mut(self.focused) else { return };
+                pane.leave_history(view);
+                pane.paste(text);
+                if self.control {
+                    self.stats.typed = Some(Instant::now());
+                }
             }
             // While a card is typed in, Copy is the card's too: it copies
             // what the card says while all of it is selected, as in any
@@ -1533,14 +1598,14 @@ impl Viewer {
     /// Helpers behind; then the user is asked first.
     fn close_or_ask(&mut self, view: View, id: u32, answer: Option<(String, bool)>) {
         let Some(bar) = self.bar.as_ref().filter(|bar| bar.ids().contains(&id)) else { return };
-        let helpers = bar.helpers_of(id).len();
+        let helpers = bar.helpers_of(id);
         let running = match answer {
             Some((_, false)) => None,
             Some((name, true)) if !name.is_empty() => Some(name),
             // Not knowing what runs, the App says so.
             _ => Some("A program".to_owned()),
         };
-        if running.is_none() && helpers == 0 {
+        if running.is_none() && helpers.is_empty() {
             let _ = self.requests.send((Request::Close { id, helpers: false }, None));
             return;
         }
@@ -1554,7 +1619,12 @@ impl Viewer {
     /// user left them to close too.
     fn close_asked(&mut self, view: View) {
         if let Some(card) = self.closing.take() {
-            let _ = self.requests.send((Request::Close { id: card.id, helpers: card.with_helpers }, None));
+            let request = if card.with_helpers {
+                Request::CloseWith { id: card.id, helpers: card.helpers }
+            } else {
+                Request::Close { id: card.id, helpers: false }
+            };
+            let _ = self.requests.send((request, None));
             view.request_frame();
         }
     }
@@ -2011,8 +2081,8 @@ impl Viewer {
     fn hear(&mut self, view: View) {
         let front = self.in_front(view);
         let Some(bar) = &self.bar else { return };
-        let shown: Vec<u32> = bar.panes().iter().map(|pane| pane.id).collect();
-        if self.alerts.hear(&bar.ids(), bar.heard(), |id| front && shown.contains(&id), Instant::now()) {
+        let shown = bar.popup().map_or_else(|| bar.panes(), std::slice::from_ref);
+        if self.alerts.hear(&bar.ids(), bar.heard(), |id| front && shown.iter().any(|pane| pane.id == id), Instant::now()) {
             view.waker().wake_after(alerts::MERGE);
         }
     }
@@ -2048,6 +2118,17 @@ impl Viewer {
             Some(bar) if bar.edge_at(x, y) => Some(Pressed::Edge { at: x, width: bar.width() }),
             Some(bar) if bar.moves_window(x, y) => Some(Pressed::Chrome),
             Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false, by_row: true }),
+            Some(bar) if let Some(shown) = bar.popup() => {
+                if shown.room.contains(x, y) {
+                    self.panes.iter().position(|pane| pane.id == shown.id).map(Pressed::Pane)
+                } else if shown.header.contains(x, y) {
+                    Some(Pressed::Row { id: Some(shown.id), at: (x, y), dragged: false, by_row: false })
+                } else if shown.part.contains(x, y) {
+                    None
+                } else {
+                    Some(Pressed::Dismiss(shown.id))
+                }
+            }
             Some(bar) if let Some(divider) = bar.divider_at(x, y) => Some(Pressed::Divider(divider)),
             Some(bar) if let Some(id) = bar.header_at(x, y) => Some(Pressed::Row { id: Some(id), at: (x, y), dragged: false, by_row: false }),
             Some(_) => self
@@ -2076,6 +2157,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar
             && bar.point_at(at)
         {
+            view.tool_tip(bar.tip().as_deref());
             view.request_frame();
         }
     }
@@ -2086,6 +2168,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar
             && bar.point_at(None)
         {
+            view.tool_tip(None);
             view.request_frame();
         }
     }
@@ -2172,6 +2255,7 @@ impl Viewer {
         }
         let command = match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
             (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
+            (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
             (CONTROL, TAB) => Command::NextTerminal,
             (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
             (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
@@ -2276,6 +2360,23 @@ impl Viewer {
         let _ = self.requests.send((Request::Open { argv, cwd, env }, Some(Asker::Show)));
     }
 
+    fn new_helper(&self, parent: u32, agent: Option<agents::Agent>) {
+        let settings = agent.map(|agent| Settings { command: agent.name().into(), ..self.settings.clone() });
+        let (argv, cwd, env) = cli::new_shell(settings.as_ref().unwrap_or(&self.settings));
+        let name = agent.map(|agent| Asker::Name(agent.title()));
+        let _ = self.requests.send((Request::Helper { parent, argv, cwd, env, focus: true }, name));
+    }
+
+    fn dismiss(&mut self, view: View, id: u32) {
+        if let Some(parent) = self.bar.as_ref().and_then(|bar| bar.parent(id)) {
+            self.look_at(view, parent);
+        }
+    }
+
+    fn detach_helper(&self, id: u32) {
+        let _ = self.requests.send((Request::Tab { id, at: 0 }, None));
+    }
+
     /// Opens a shell beside the Terminal keys go to, on a side as `Join`
     /// numbers them; a new Terminal with none.
     fn new_pane(&self, side: u32) {
@@ -2368,6 +2469,10 @@ impl Viewer {
     fn show(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
         let wanted: Vec<u32> = bar.panes().iter().map(|pane| pane.id).collect();
+        let pressed = match self.pressed {
+            Some(Pressed::Pane(i)) => self.panes.get(i).map(|pane| pane.id),
+            _ => None,
+        };
         self.panes.retain(|pane| wanted.contains(&pane.id));
         for &id in &wanted {
             if self.panes.iter().any(|pane| pane.id == id) {
@@ -2384,7 +2489,12 @@ impl Viewer {
             }
         }
         self.panes.sort_by_key(|pane| wanted.iter().position(|&id| id == pane.id));
-        self.focused = bar.focus().and_then(|id| self.panes.iter().position(|pane| pane.id == id)).unwrap_or(0);
+        if let Some(id) = pressed {
+            self.pressed = self.panes.iter().position(|pane| pane.id == id).map(Pressed::Pane);
+        }
+        // Never deliver the Helper's keys to its opener if it disappeared
+        // while attaching. No Pane takes input until the next layout.
+        self.focused = bar.focus().and_then(|id| self.panes.iter().position(|pane| pane.id == id)).unwrap_or(self.panes.len());
         // Wherever keys went from, a step on the trail.
         self.trail.keep(&bar.ids());
         if let Some(id) = bar.focus() {
@@ -2488,9 +2598,14 @@ impl Viewer {
     /// shows.
     fn switcher(&self) -> Option<(Card, Vec<u32>)> {
         let (switcher, bar) = (self.switching.as_ref()?, self.bar.as_ref()?);
-        let matches = bar.matching(&switcher.text);
+        let mut matches = bar.matching(&switcher.text);
+        if let Some(parent) = switcher.parent {
+            matches.retain(|&id| bar.parent(id) == Some(parent));
+        }
         let chosen = switcher.chosen(&matches).and_then(|id| matches.iter().position(|&m| m == id)).unwrap_or(0);
-        Some((Card::new(bar.main_area(), self.glyphs.scale, &matches, chosen), matches))
+        let mut card = Card::new(bar.main_area(), self.glyphs.scale, &matches, chosen);
+        card.helpers = switcher.parent.is_some();
+        Some((card, matches))
     }
 
     /// The menu a right click at a pixel shows, if any: on a Pane whose
@@ -2501,6 +2616,17 @@ impl Viewer {
     fn context_menu(&mut self, view: View, x: f64, y: f64, held: usize) -> Option<Vec<MenuItem>> {
         use MenuItem::{Action, Command as Do, Separator};
         match self.target(x, y)? {
+            Pressed::Button(Button::NewHelper(id)) => {
+                // Look for agents only on demand, never as a header draws.
+                let mut items = vec![Do("New Helper", row_tag(id, ROW_HELPER), "", 0)];
+                for (i, agent) in agents::AGENTS.into_iter().enumerate().filter(|(_, agent)| agent.found()) {
+                    if items.len() == 1 {
+                        items.push(Separator);
+                    }
+                    items.push(Do(agent.title(), row_tag(id, ROW_AGENT + i as isize), "", 0));
+                }
+                Some(items)
+            }
             Pressed::Pane(i) => {
                 let pane = self.panes.get(i)?;
                 let modes = lock(&pane.live).screen.modes();
@@ -2519,26 +2645,32 @@ impl Viewer {
                     Action("Paste", c"paste:", "", 0),
                     Do("Select All", Command::SelectAll as isize, "", 0),
                     Separator,
+                    Do("New Helper", Command::NewHelper as isize, "", 0),
                     Do("New Pane to the Right", Command::NewPaneRight as isize, "", 0),
                     Do("New Pane Below", Command::NewPaneBelow as isize, "", 0),
                     Separator,
                     Do("Clear Scrollback", Command::ClearScrollback as isize, "", 0),
                     Separator,
-                    Do("Close Terminal", Command::CloseTerminal as isize, "", 0),
+                    Do("Close Terminal", row_tag(id, ROW_CLOSE), "", 0),
                 ]);
                 Some(items)
             }
             Pressed::Row { id: Some(id), .. } => {
                 let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
-                Some(vec![
+                let mut items = vec![
                     Do(if pinned { "Unpin" } else { "Pin" }, row_tag(id, ROW_PIN), "", 0),
                     Do("Rename…", row_tag(id, ROW_RENAME), "", 0),
                     Separator,
+                    Do("New Helper", row_tag(id, ROW_HELPER), "", 0),
                     Do("New Pane to the Right", row_tag(id, ROW_RIGHT), "", 0),
                     Do("New Pane Below", row_tag(id, ROW_BELOW), "", 0),
                     Separator,
                     Do("Close Terminal", row_tag(id, ROW_CLOSE), "", 0),
-                ])
+                ];
+                if self.bar.as_ref().and_then(|bar| bar.parent(id)).is_some() {
+                    items.insert(2, Do("Move to Tab", row_tag(id, ROW_DETACH), "", 0));
+                }
+                Some(items)
             }
             _ => None,
         }
@@ -2550,6 +2682,11 @@ impl Viewer {
             ROW_PIN => {
                 let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
                 let _ = self.requests.send((Request::Pin { id, pinned: !pinned }, None));
+            }
+            ROW_HELPER => self.new_helper(id, None),
+            ROW_DETACH => self.detach_helper(id),
+            ROW_AGENT.. if let Some(agent) = agents::AGENTS.get((action - ROW_AGENT) as usize) => {
+                self.new_helper(id, Some(*agent));
             }
             ROW_RIGHT => self.open_beside(id, 1),
             ROW_BELOW => self.open_beside(id, 3),
@@ -2751,7 +2888,7 @@ impl Viewer {
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
         let marked = (self.marked.0.as_str(), self.marked.1);
-        let views: Vec<_> = self
+        let mut views: Vec<_> = self
             .panes
             .iter()
             .zip(&lives)
@@ -2772,6 +2909,19 @@ impl Viewer {
             bar.measure(&mut self.glyphs);
         }
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
+        let popup = self.bar.as_ref().and_then(|bar| {
+            let pane = self.panes.last()?;
+            if pane.id != bar.popup()?.id {
+                return None;
+            }
+            Some((bar.popup_marks(&self.theme)?, pane.room))
+        });
+        if popup.is_some() && let Some((_, behind)) = views.split_last_mut() {
+            for pane in behind {
+                pane.cursor = false;
+                pane.copy_cursor = None;
+            }
+        }
         let mut over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
         if let Some(hint) = self.hint() {
             let baseline = (14.0 * self.glyphs.scale).round() as i32;
@@ -2782,6 +2932,9 @@ impl Viewer {
         // as macOS's overlay ones: drawn on while they fade.
         let mut fading = false;
         for (pane, live) in self.panes.iter().zip(&lives) {
+            if popup.is_some() && self.panes.last().is_some_and(|last| last.id != pane.id) {
+                continue;
+            }
             if let Some(thumb) = pane.thumb(live, started) {
                 let [r, g, b] = self.theme.foreground;
                 let alpha = (f64::from(SCROLLER_ALPHA) * thumb.opacity).round() as u8;
@@ -2847,7 +3000,8 @@ impl Viewer {
         // With the Sidebar, the window is its color under the cards; alone,
         // a Terminal fills it.
         let clear = if self.bar.is_some() { self.theme.chrome.window } else { self.theme.background };
-        let drawn = self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), clear, &self.theme, &mut self.glyphs, &marks, &views, &over);
+        let popup = popup.as_ref().map(|(marks, room)| (marks.as_slice(), *room));
+        let drawn = self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), clear, &self.theme, &mut self.glyphs, &marks, &views, popup, &over);
         drop((views, marks, over));
         // Drawn or not, the changes are taken: the next output read wakes
         // the window again, and a frame that could not be drawn is tried
@@ -3195,6 +3349,7 @@ impl Viewer {
             ["menu-checked", "secure-keyboard-entry"] => reply_text(&view.checked(Command::SecureKeyboardEntry as isize).to_string()),
             ["option-key"] => reply_text(settings::option_name(view.option())),
             ["secure-keyboard"] => reply_text(&format!("asked {} held {}", self.secure, self.secured)),
+            ["menu-title", "close"] => reply_text(&view.menu_title(Command::CloseTerminal as isize).unwrap_or_default()),
             ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
             [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {

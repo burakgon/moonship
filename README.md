@@ -51,15 +51,22 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 **Conversations that come back.** After a restart your layout returns and Claude Code picks up its conversation where it was; Codex and Pi can do the same through the same resume protocol. Only their own exact resume command ever runs, signed by the terminal it came from.
 
-**Helpers stay beside their agent.** The dev server or test watcher an agent starts opens next to it, in its split, without taking your focus.
+**Ask another agent for help.** Ask Claude Code to have Codex review a change. Codex opens as a Helper under Claude Code in the Sidebar and appears in its header. Click its name to read the review or type a follow-up. Click outside or press ⌘W to return. The review keeps running and your panes keep their size.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/helpers-dark.png">
+  <img src="docs/images/helpers-light.png" alt="Example of a Codex review open over Claude Code, with a test run nested under the review in the Sidebar">
+</picture>
+
+**Open your own Helper.** Click the branch button in a terminal’s header or press ⌥⌘T. Right-click the button to choose an installed agent. A Helper can have Helpers of its own. Fold a branch with its chevron, click the count in the header to search a long list, or choose Move to Tab to keep a Helper in view on its own.
 
 **Scriptable from inside.** Every terminal has `moonship` on its path, so agents and scripts can open terminals, read and type into them, wait for them to finish and follow every agent's status.
 
-**Agents that know where they are.** Set Up Agents… in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill that teaches them all of that, and tells Claude Code and Codex at the start of each conversation that it runs in a Moonship terminal. Your agent then starts its dev server beside itself, reads it and waits for its tests, and never takes your focus to do it.
+**Agents that know where they are.** Set Up Agents… in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill that teaches them all of that, and tells Claude Code and Codex at the start of each conversation that it runs in a Moonship terminal. Your agent learns to open another agent, a dev server or a test run as a Helper, read its output and send it input without taking your focus.
 
 ## The window
 
-**Tabs and panes are the same thing.** One flat list on the left. Drag a row beside another and they become a split; drag it out and it is a row again. Pin the ones you keep at the top.
+**Tabs and panes are the same thing.** Drag a row beside another to make a split. Drag it out to make it a tab again. Its Helpers follow it. Pin the ones you keep at the top.
 
 **Find that counts.** ⌘F shows "3 of 14" as you type, matching case only when you type a capital.
 
@@ -122,7 +129,8 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 ## From the command line
 
 ```sh
-moonship open -- claude    # a new terminal running claude; prints its id
+moonship open -- claude    # inside Moonship, a Helper under this terminal
+moonship open --tab -- sh  # a separate tab, even from inside Moonship
 moonship status            # every agent, and what it is doing
 moonship read <id>         # what a terminal shows
 moonship wait <id>         # until its program ends, with its exit code
@@ -130,7 +138,15 @@ moonship sidebar           # the Sidebar, then every change to it
 moonship skill setup       # teach your agents to use Moonship
 ```
 
-`moonship help` tells the rest.
+For example, run this in a Moonship terminal with Codex installed.
+
+```sh
+id=$(moonship open -- codex "Review the current diff for regressions. Do not edit files.")
+moonship rename "$id" "Codex review"
+moonship read "$id"
+```
+
+`open` prints the new terminal’s ID. If a tool drops `MOONSHIP_TERMINAL`, use `moonship open --parent <id> -- <command>` with the opener’s ID. `moonship help` tells the rest.
 
 ## Build it yourself
 

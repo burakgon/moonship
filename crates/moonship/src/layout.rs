@@ -84,14 +84,147 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// A Helper shares its opener's place in the Main area. Keep both directions
+/// so that walking a branch never has to scan the other Terminals.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Helpers {
+    parents: BTreeMap<u32, u32>,
+    children: BTreeMap<u32, Vec<u32>>,
+}
+
+impl Helpers {
+    fn add(&mut self, id: u32, parent: u32) {
+        self.parents.insert(id, parent);
+        self.children.entry(parent).or_default().push(id);
+    }
+
+    fn detach(&mut self, id: u32) -> bool {
+        let Some(parent) = self.parents.remove(&id) else { return false };
+        if let Some(children) = self.children.get_mut(&parent) {
+            children.retain(|&child| child != id);
+            if children.is_empty() {
+                self.children.remove(&parent);
+            }
+        }
+        true
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.parents.is_empty()
+    }
+
+    pub fn parent(&self, id: u32) -> Option<u32> {
+        self.parents.get(&id).copied()
+    }
+
+    pub fn root(&self, mut id: u32) -> u32 {
+        while let Some(parent) = self.parent(id) {
+            id = parent;
+        }
+        id
+    }
+
+    pub fn children(&self, id: u32) -> &[u32] {
+        self.children.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// In Sidebar order, with the depth below `id`. A chain of programs
+    /// opening one another never recurses on the process stack.
+    pub fn descendants(&self, id: u32) -> impl Iterator<Item = (u32, usize)> {
+        self.branch(id, |_| true)
+    }
+
+    /// Skip whole branches that are folded or being dragged.
+    pub fn branch(&self, id: u32, expanded: impl Fn(u32) -> bool) -> impl Iterator<Item = (u32, usize)> {
+        let mut next = Vec::new();
+        let extend = move |next: &mut Vec<_>, id, depth| {
+            if expanded(id) {
+                next.extend(self.children(id).iter().rev().map(|&child| (child, depth)));
+            }
+        };
+        extend(&mut next, id, 1);
+        std::iter::from_fn(move || {
+            let (child, depth) = next.pop()?;
+            extend(&mut next, child, depth + 1);
+            Some((child, depth))
+        })
+    }
+
+    pub fn in_order(&self, roots: Vec<u32>) -> Vec<u32> {
+        if self.parents.is_empty() {
+            return roots;
+        }
+        let mut all = Vec::with_capacity(roots.len() + self.parents.len());
+        for root in roots {
+            all.push(root);
+            all.extend(self.descendants(root).map(|(id, _)| id));
+        }
+        all
+    }
+
+    /// Older readers expect one place per Terminal. Give each Helper a
+    /// Tab of its own on the wire and in the Keeper's copy of the layout.
+    fn write_rows(&self, rows: &[Node], w: &mut Writer) {
+        w.u32((rows.len() + self.parents.len()) as u32);
+        for row in rows {
+            row.encode(w);
+        }
+        for &id in self.parents.keys() {
+            Node::Terminal(id).encode(w);
+        }
+    }
+
+    fn write(&self, w: &mut Writer) {
+        w.u32(self.parents.len() as u32);
+        for (&id, &parent) in &self.parents {
+            w.u32(id).u32(parent);
+        }
+    }
+
+    fn read(r: &mut Reader, rows: &mut Vec<Node>) -> Option<Self> {
+        let mut helpers = Self::default();
+        let n = r.u32()?;
+        if n == 0 {
+            return Some(helpers);
+        }
+        let mut ids = Vec::new();
+        rows.iter().for_each(|row| row.terminals(&mut ids));
+        let count = ids.len();
+        let ids: BTreeSet<_> = ids.into_iter().collect();
+        if ids.len() != count {
+            return None;
+        }
+        for _ in 0..n {
+            let (id, parent) = (r.u32()?, r.u32()?);
+            // The opener always came first, including on Restore. This
+            // rules out cycles even in a file written by someone else.
+            if id <= parent || !ids.contains(&parent) || !ids.contains(&id) || helpers.parent(id).is_some() {
+                return None;
+            }
+            helpers.add(id, parent);
+        }
+        let before = rows.len();
+        rows.retain(|row| !matches!(row, Node::Terminal(id) if helpers.parent(*id).is_some()));
+        if before - rows.len() == n as usize {
+            return Some(helpers);
+        }
+        // Older versions also put Helpers inside Splits. Remove them in
+        // one walk, preserving the relative shares of the other Panes.
+        *rows = std::mem::take(rows)
+            .into_iter()
+            .filter_map(|row| row.without_where(&|id| helpers.parent(id).is_some()))
+            .collect();
+        Some(helpers)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
     /// The Sidebar's rows in the order the user gave them: a Terminal alone
     /// is a Tab, a row or a column a Split. Pinned rows are shown first.
     rows: Vec<Node>,
     pinned: BTreeSet<u32>,
-    /// Each Helper, with the Agent that opened it.
-    helpers: BTreeMap<u32, u32>,
+    helpers: Helpers,
     /// Agents Blocked, Done or in error that the user has not looked at.
     unseen: BTreeSet<u32>,
     /// The Status each Agent was last judged in, so that a Status seen
@@ -142,32 +275,21 @@ impl Layout {
         self.rows.push(Node::Terminal(id));
     }
 
-    /// A new Terminal that `agent` opened: a Pane of the Agent's Split,
-    /// beside the Agent for its first Helper and beside its latest one
-    /// after that, below it unless it is wide enough to halve across.
-    /// `size` gives a Terminal's columns and rows.
-    pub fn add_helper(&mut self, id: u32, agent: u32, size: impl Fn(u32) -> Option<(u16, u16)>) {
-        let Some(split) = self.rows.iter().find(|row| row.contains(agent)) else {
-            return self.add(id);
-        };
-        let latest = self.helpers.iter().filter(|&(&h, &a)| a == agent && split.contains(h)).map(|(&h, _)| h).max();
-        let beside = latest.unwrap_or(agent);
-        // A cell is about twice as tall as it is wide: halved across, a
-        // Terminal this wide keeps both halves about as wide as tall.
-        let side = match size(beside) {
-            Some((cols, rows)) if u32::from(cols) * 5 < u32::from(rows) * 16 => Side::Down,
-            _ => Side::Right,
-        };
-        self.insert(id, beside, side);
-        self.helpers.insert(id, agent);
+    /// Opening a Helper changes neither the focus nor any Pane's size.
+    pub fn add_helper(&mut self, id: u32, parent: u32) {
+        self.helpers.add(id, parent);
     }
 
     pub fn contains(&self, id: u32) -> bool {
-        self.rows.iter().any(|row| row.contains(id))
+        self.helpers.parent(id).is_some() || self.rows.iter().any(|row| row.contains(id))
     }
 
     /// Every Terminal, in the order the Sidebar shows them.
     pub fn terminals(&self) -> Vec<u32> {
+        self.helpers.in_order(self.roots())
+    }
+
+    fn roots(&self) -> Vec<u32> {
         let mut all = Vec::new();
         for row in self.shown() {
             row.terminals(&mut all);
@@ -175,9 +297,11 @@ impl Layout {
         all
     }
 
-    /// The Helpers of an Agent.
-    pub fn helpers_of(&self, agent: u32) -> Vec<u32> {
-        self.helpers.iter().filter(|&(_, &a)| a == agent).map(|(&h, _)| h).collect()
+    /// The whole branch, in the order to close it, leaves first.
+    pub fn helpers_of(&self, id: u32) -> Vec<u32> {
+        let mut ids: Vec<_> = self.helpers.descendants(id).map(|(id, _)| id).collect();
+        ids.reverse();
+        ids
     }
 
     /// Makes `id` a Pane on `side` of `target`, in `target`'s Split or a new
@@ -189,6 +313,11 @@ impl Layout {
         for t in [id, target] {
             self.check(t)?;
         }
+        // An explicit Split takes both participants out of their
+        // openers' branches. Their own Helpers follow them.
+        if self.helpers.parent(target).is_some() {
+            self.tab(target, None)?;
+        }
         self.detach(id);
         self.insert(id, target, side);
         Ok(())
@@ -198,8 +327,11 @@ impl Layout {
     /// right after the Split it leaves.
     pub fn tab(&mut self, id: u32, at: Option<usize>) -> Result<(), String> {
         self.check(id)?;
-        let mut from = self.row_of(id);
-        if self.rows[from] != Node::Terminal(id) {
+        let mut from = self.row_of(self.helpers.root(id));
+        if self.helpers.detach(id) {
+            from += 1;
+            self.rows.insert(from, Node::Terminal(id));
+        } else if self.rows[from] != Node::Terminal(id) {
             let rest = self.rows.remove(from).without(id).expect("a Split has two Panes or more");
             self.rows.insert(from, rest);
             from += 1;
@@ -215,6 +347,9 @@ impl Layout {
     /// counted from 1.
     pub fn move_to(&mut self, id: u32, at: usize) -> Result<(), String> {
         self.check(id)?;
+        if self.helpers.parent(id).is_some() {
+            return self.tab(id, Some(at));
+        }
         self.move_row(self.row_of(id), at);
         Ok(())
     }
@@ -225,6 +360,9 @@ impl Layout {
     /// is ever left without space.
     pub fn divide(&mut self, id: u32, side: Side, at: u32) -> Result<(), String> {
         self.check(id)?;
+        if self.helpers.parent(id).is_some() {
+            return Err(format!("terminal {id} is a Helper and has no divider"));
+        }
         let row = self.row_of(id);
         if self.rows[row] == Node::Terminal(id) {
             return Err(format!("terminal {id} is a Tab: it shares its space with nothing"));
@@ -256,6 +394,9 @@ impl Layout {
     /// column a column, that is one each.
     pub fn balance(&mut self, id: u32) -> Result<(), String> {
         self.check(id)?;
+        if self.helpers.parent(id).is_some() {
+            return Err(format!("terminal {id} is a Helper and has no divider"));
+        }
         let row = self.row_of(id);
         if self.rows[row] == Node::Terminal(id) {
             return Err(format!("terminal {id} is a Tab: it shares its space with nothing"));
@@ -273,7 +414,8 @@ impl Layout {
     /// their places in the user's order, which pinning never changes.
     fn move_row(&mut self, from: usize, at: usize) {
         let row = self.rows.remove(from);
-        let pinned = |row: &Node| self.pinned.iter().any(|&id| row.contains(id));
+        let roots = self.pinned_roots();
+        let pinned = |row: &Node| roots.iter().any(|&id| row.contains(id));
         let group = pinned(&row);
         let same: Vec<usize> = (0..self.rows.len()).filter(|&i| pinned(&self.rows[i]) == group).collect();
         let Some(&last) = same.last() else {
@@ -306,12 +448,20 @@ impl Layout {
         Ok(())
     }
 
-    /// A Terminal is gone. The user then looks at its neighbor in its Split,
-    /// or else in the Sidebar, if they looked at it; its Helpers stay where
-    /// they are, Helpers of nothing.
+    /// Return to a Helper's opener. Surviving branches become Tabs,
+    /// still with their own Helpers, in the place their opener leaves.
     pub fn remove(&mut self, id: u32) {
         if self.focus == Some(id) {
-            self.focus = self.neighbor(id);
+            self.focus = self.helpers.parent(id).or_else(|| self.neighbor(id));
+        }
+        if let Some(children) = self.helpers.children.remove(&id) {
+            let root = self.helpers.root(id);
+            let row = self.row_of(root);
+            let after = row + usize::from(self.rows[row] != Node::Terminal(id));
+            for child in &children {
+                self.helpers.parents.remove(child);
+            }
+            self.rows.splice(after..after, children.into_iter().map(Node::Terminal));
         }
         self.detach(id);
         self.pinned.remove(&id);
@@ -326,8 +476,6 @@ impl Layout {
         self.tokens.remove(&id);
         self.resumes.remove(&id);
         self.names.remove(&id);
-        self.helpers.remove(&id);
-        self.helpers.retain(|_, agent| *agent != id);
     }
 
     /// Judges a Terminal's Status, `None` for a program that is no Agent: a
@@ -359,7 +507,7 @@ impl Layout {
         named.extend(self.programs.keys().chain(self.inferred.keys()).chain(self.focus.as_ref()));
         named.extend(self.fronts.keys().chain(&self.gone).chain(self.folders.keys()));
         named.extend(self.tokens.keys().chain(self.resumes.keys()));
-        named.extend(self.helpers.iter().flat_map(|(&h, &a)| [h, a]));
+        named.extend(self.names.keys());
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
         }
@@ -465,14 +613,19 @@ impl Layout {
             rows: self.shown().into_iter().cloned().collect(),
             pinned: self.pinned.iter().copied().collect(),
             unseen: self.unseen.iter().copied().collect(),
-            helpers: self.helpers.iter().map(|(&h, &a)| (h, a)).collect(),
+            helpers: self.helpers.clone(),
             focus: self.focus,
         }
     }
 
+    fn pinned_roots(&self) -> Vec<u32> {
+        self.pinned.iter().map(|&id| self.helpers.root(id)).collect()
+    }
+
     /// The Sidebar's rows as it shows them: pinned ones first.
     pub fn shown(&self) -> Vec<&Node> {
-        let pinned = |row: &&Node| self.pinned.iter().any(|&id| row.contains(id));
+        let roots = self.pinned_roots();
+        let pinned = |row: &&Node| roots.iter().any(|&id| row.contains(id));
         self.rows.iter().filter(pinned).chain(self.rows.iter().filter(|row| !pinned(row))).collect()
     }
 
@@ -481,6 +634,9 @@ impl Layout {
     }
 
     fn detach(&mut self, id: u32) {
+        if self.helpers.detach(id) {
+            return;
+        }
         self.rows = std::mem::take(&mut self.rows).into_iter().filter_map(|row| row.without(id)).collect();
     }
 
@@ -504,7 +660,8 @@ impl Layout {
                 split.terminals(&mut panes);
                 near(panes)
             })
-            .or_else(|| near(self.terminals()))
+            .or_else(|| self.helpers.children(id).first().copied())
+            .or_else(|| near(self.roots()))
     }
 
     /// Remembers what runs in front of a Terminal's shell, `None` for the
@@ -552,7 +709,7 @@ impl Layout {
             .map(|(&id, by)| (id, by.iter().filter(|(_, r)| !r.argv.is_empty()).map(|(&pid, r)| (pid, r.clone())).collect::<BTreeMap<_, _>>()))
             .filter(|(_, by)| !by.is_empty())
             .collect();
-        Layout { rows, pinned, focus, folders, resumes, names, ..Layout::default() }
+        Layout { rows, pinned, focus, folders, resumes, names, helpers: self.helpers.clone(), ..Layout::default() }
     }
 
     pub fn set_token(&mut self, id: u32, token: String) {
@@ -622,6 +779,9 @@ impl Layout {
             self.detach(id);
         }
         self.rows.extend(saved.rows.into_iter().map(|row| row.renumbered(opened)));
+        for (child, parent) in saved.helpers.parents {
+            self.helpers.add(opened[&child], opened[&parent]);
+        }
         self.pinned.extend(saved.pinned.iter().filter_map(|id| opened.get(id)));
         self.names.extend(saved.names.into_iter().filter_map(|(id, name)| Some((*opened.get(&id)?, name))));
         if let Some(&focus) = saved.focus.and_then(|id| opened.get(&id)) {
@@ -632,10 +792,8 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(VERSION).u32(self.rows.len() as u32);
-        for row in &self.rows {
-            row.encode(&mut w);
-        }
+        w.tag(VERSION);
+        self.helpers.write_rows(&self.rows, &mut w);
         let ids = |w: &mut Writer, ids: &BTreeSet<u32>| {
             w.u32(ids.len() as u32);
             for &id in ids {
@@ -644,10 +802,7 @@ impl Layout {
         };
         ids(&mut w, &self.pinned);
         ids(&mut w, &self.unseen);
-        w.u32(self.helpers.len() as u32);
-        for (&helper, &agent) in &self.helpers {
-            w.u32(helper).u32(agent);
-        }
+        self.helpers.write(&mut w);
         w.u32(self.judged.len() as u32);
         for (&id, &status) in &self.judged {
             w.u32(id).u32(status as u32);
@@ -718,9 +873,7 @@ impl Layout {
         };
         layout.pinned = ids(&mut r)?;
         layout.unseen = ids(&mut r)?;
-        for _ in 0..r.u32()? {
-            layout.helpers.insert(r.u32()?, r.u32()?);
-        }
+        layout.helpers = Helpers::read(&mut r, &mut layout.rows)?;
         for _ in 0..r.u32()? {
             let (id, status) = (r.u32()?, r.u32()?);
             layout.judged.insert(id, status_from(status)?);
@@ -847,16 +1000,29 @@ impl Node {
     /// This node with `id` gone, if anything is left: the parts beside it
     /// share its space as they shared theirs.
     fn without(self, id: u32) -> Option<Node> {
-        match self {
-            Node::Terminal(t) => (t != id).then_some(self),
-            Node::Row(parts) => Some(Node::Row(Self::parts_without(parts, id)?).normalized()),
-            Node::Column(parts) => Some(Node::Column(Self::parts_without(parts, id)?).normalized()),
-        }
+        self.without_where(&|t| t == id)
     }
 
-    fn parts_without(parts: Vec<(Node, u64)>, id: u32) -> Option<Vec<(Node, u64)>> {
-        let parts: Vec<(Node, u64)> = parts.into_iter().filter_map(|(part, weight)| Some((part.without(id)?, weight))).collect();
-        (!parts.is_empty()).then_some(parts)
+    fn without_where(self, omit: &impl Fn(u32) -> bool) -> Option<Node> {
+        let (row, parts) = match self {
+            Node::Terminal(t) => return (!omit(t)).then_some(self),
+            Node::Row(parts) => (true, parts),
+            Node::Column(parts) => (false, parts),
+        };
+        let n = parts.len();
+        let mut changed = false;
+        let parts: Vec<_> = parts.into_iter().filter_map(|(part, weight)| {
+            let kind = std::mem::discriminant(&part);
+            let kept = part.without_where(omit)?;
+            changed |= kind != std::mem::discriminant(&kept);
+            Some((kept, weight))
+        }).collect();
+        if parts.is_empty() {
+            return None;
+        }
+        changed |= parts.len() != n;
+        let node = if row { Node::Row(parts) } else { Node::Column(parts) };
+        Some(if changed { node.normalized() } else { node })
     }
 
     /// This node with `id` on `side` of `target`, taking half its space.
@@ -989,26 +1155,24 @@ pub struct Sidebar {
     pub rows: Vec<Node>,
     pub pinned: Vec<u32>,
     pub unseen: Vec<u32>,
-    pub helpers: Vec<(u32, u32)>,
+    pub helpers: Helpers,
     pub focus: Option<u32>,
 }
 
 impl Sidebar {
+    pub fn contains(&self, id: u32) -> bool {
+        self.helpers.parent(id).is_some() || self.rows.iter().any(|row| row.contains(id))
+    }
+
     pub fn write(&self, w: &mut Writer) {
-        w.u32(self.rows.len() as u32);
-        for row in &self.rows {
-            row.encode(w);
-        }
+        self.helpers.write_rows(&self.rows, w);
         for ids in [&self.pinned, &self.unseen] {
             w.u32(ids.len() as u32);
             for &id in ids {
                 w.u32(id);
             }
         }
-        w.u32(self.helpers.len() as u32);
-        for &(helper, agent) in &self.helpers {
-            w.u32(helper).u32(agent);
-        }
+        self.helpers.write(w);
         w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
     }
 
@@ -1016,7 +1180,7 @@ impl Sidebar {
     pub fn read(r: &mut Reader) -> Option<Sidebar> {
         let mut budget = r.0.len();
         let n = r.u32()?;
-        let rows = (0..n).map(|_| Node::decode(r, 0, &mut budget)).collect::<Option<_>>()?;
+        let mut rows = (0..n).map(|_| Node::decode(r, 0, &mut budget)).collect::<Option<_>>()?;
         let mut ids = || -> Option<Vec<u32>> {
             let n = r.u32()? as usize;
             if n > r.0.len() / 4 {
@@ -1025,18 +1189,14 @@ impl Sidebar {
             (0..n).map(|_| r.u32()).collect()
         };
         let (pinned, unseen) = (ids()?, ids()?);
-        let n = r.u32()? as usize;
-        if n > r.0.len() / 8 {
-            return None;
-        }
-        let helpers = (0..n).map(|_| Some((r.u32()?, r.u32()?))).collect::<Option<_>>()?;
+        let helpers = Helpers::read(r, &mut rows)?;
         Some(Sidebar { rows, pinned, unseen, helpers, focus: r.u32()?.checked_sub(1) })
     }
 }
 
 /// As `moonship layout` prints it: a line for each row, in the order the
 /// Sidebar shows them, `tab <id>` or `split <parts>`; then the Pins, the
-/// Terminals the user has not looked at, each Helper with its Agent, and the
+/// Terminals the user has not looked at, each Helper with its opener, and the
 /// Terminal the Main area shows.
 impl fmt::Display for Sidebar {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -1053,7 +1213,7 @@ impl fmt::Display for Sidebar {
         if !self.unseen.is_empty() {
             writeln!(f, "unseen {}", list(&self.unseen))?;
         }
-        for (helper, agent) in &self.helpers {
+        for (helper, agent) in &self.helpers.parents {
             writeln!(f, "helper {helper} {agent}")?;
         }
         if let Some(id) = self.focus {
@@ -1121,4 +1281,35 @@ pub fn side_code(side: Side) -> u32 {
 
 pub fn side_from_code(code: u32) -> Option<Side> {
     Side::from_code(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_branch_is_read_and_walked_without_recursing() {
+        let mut layout = Layout::default();
+        layout.add(1);
+        for id in 2..=4096 {
+            layout.add_helper(id, id - 1);
+        }
+        let read = Layout::decode(&layout.encode()).unwrap();
+        assert_eq!(read.terminals(), (1..=4096).collect::<Vec<_>>());
+        assert_eq!(read.helpers_of(1), (2..=4096).rev().collect::<Vec<_>>());
+        assert_eq!(read.helpers.root(4096), 1);
+    }
+
+    #[test]
+    fn malformed_helper_links_never_become_a_branch() {
+        for pairs in [&[(2, 2)][..], &[(2, 1), (1, 2)], &[(2, 1), (2, 1)], &[(3, 1)], &[(2, 0)]] {
+            let mut w = Writer::default();
+            w.tag(VERSION).u32(pairs.len() as u32);
+            for &(id, parent) in pairs {
+                w.u32(id).u32(parent);
+            }
+            let mut rows = vec![Node::Terminal(1), Node::Terminal(2)];
+            assert!(Helpers::read(&mut Reader(&w.finish()[5..]), &mut rows).is_none(), "{pairs:?}");
+        }
+    }
 }

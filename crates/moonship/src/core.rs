@@ -431,7 +431,7 @@ impl Core {
                 .min_by(|a, b| a.0.cmp(&b.0))
                 .map(|(_, program, place)| (program, place));
             let (program, folder) = resumed.unwrap_or_else(|| (argv.to_vec(), folder));
-            if let Ok(id) = self.open(&program, &folder, &env) {
+            if let Ok(id) = self.open(&program, &folder, &env, None) {
                 opened.insert(old, id);
                 ids.push(id);
             }
@@ -611,13 +611,20 @@ impl Core {
 
     fn respond(&mut self, client: RawFd, request: Request) -> Reply {
         match request {
-            Request::Open { argv, cwd, env } => match self.open(&argv, &cwd, &env) {
-                Ok(id) => {
-                    self.keep_layout_now();
-                    Reply::Opened { id }
-                }
-                Err(e) => Reply::Failed { reason: e.to_string() },
-            },
+            Request::Open { argv, cwd, env } => {
+                // A shell or a newly launched Agent can open Helpers even
+                // before a first Status. A stale inherited id opens a Tab.
+                let parent = env.iter().find_map(|pair| pair.strip_prefix("MOONSHIP_TERMINAL="))
+                    .and_then(|id| id.parse().ok()).filter(|id| self.terminals.contains_key(id));
+                self.open_at(&argv, &cwd, &env, parent, false)
+            }
+            Request::Helper { parent, argv, cwd, env, focus } => {
+                let Some(t) = self.terminals.get(&parent) else {
+                    return Reply::Failed { reason: format!("no terminal {parent}") };
+                };
+                let folder = (focus && !t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd);
+                self.open_at(&argv, &folder, &env, Some(parent), focus)
+            }
             Request::Read { id, history } => match self.terminals.get(&id) {
                 Some(t) if history => Reply::Screen { rows: [t.screen.history(), t.screen.rows()].concat() },
                 Some(t) => Reply::Screen { rows: t.screen.rows() },
@@ -668,7 +675,7 @@ impl Core {
                 // Where its shell works now, as the kernel tells it: not once
                 // it has exited, when its number may be another's.
                 let folder = (!t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd);
-                match self.open(&argv, &folder, &env) {
+                match self.open(&argv, &folder, &env, None) {
                     Ok(new) => {
                         let placed = self.layout.join(new, id, side).and_then(|()| self.layout.focus(new));
                         self.keep_layout_now();
@@ -737,13 +744,22 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
-            Request::Close { id, .. } if !self.terminals.contains_key(&id) => Reply::Failed { reason: format!("no terminal {id}") },
-            Request::Close { .. } if !self.keeper_current => Reply::Failed {
+            Request::Close { id, .. } | Request::CloseWith { id, .. } if !self.terminals.contains_key(&id) => Reply::Failed { reason: format!("no terminal {id}") },
+            Request::Close { .. } | Request::CloseWith { .. } if !self.keeper_current => Reply::Failed {
                 reason: "the Keeper is an older version, which cannot close a Terminal: run moonship handoff first".into(),
             },
-            Request::Close { id, helpers } => {
-                let helpers = if helpers { self.layout.helpers_of(id) } else { Vec::new() };
-                for id in std::iter::once(id).chain(helpers) {
+            Request::Close { id, .. } | Request::CloseWith { id, .. } => {
+                // A Helper can open another or move to its own Tab while
+                // the card asks. Keep both kinds out of the confirmation.
+                let helpers = match request {
+                    Request::CloseWith { helpers, .. } => {
+                        let confirmed: BTreeSet<_> = helpers.into_iter().collect();
+                        self.layout.helpers_of(id).into_iter().filter(|id| confirmed.contains(id)).collect()
+                    }
+                    Request::Close { helpers: true, .. } => self.layout.helpers_of(id),
+                    _ => Vec::new(),
+                };
+                for id in helpers.into_iter().chain([id]) {
                     self.close(id);
                 }
                 self.keep_layout_now();
@@ -1414,11 +1430,21 @@ impl Core {
         }
     }
 
-    fn open(&mut self, argv: &[String], cwd: &str, env: &[String]) -> io::Result<u32> {
+    fn open_at(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, focus: bool) -> Reply {
+        match self.open(argv, cwd, env, parent) {
+            Ok(id) => {
+                if focus {
+                    let _ = self.layout.focus(id);
+                }
+                self.keep_layout_now();
+                Reply::Opened { id }
+            }
+            Err(e) => Reply::Failed { reason: e.to_string() },
+        }
+    }
+
+    fn open(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>) -> io::Result<u32> {
         let id = self.next_id;
-        // Run in a Terminal, the command that asks names it: an Agent there
-        // opens its Helpers.
-        let opener = env.iter().find_map(|pair| pair.strip_prefix("MOONSHIP_TERMINAL=")).and_then(|id| id.parse().ok());
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
@@ -1466,8 +1492,8 @@ impl Core {
         if let Some(token) = token {
             self.layout.set_token(id, token);
         }
-        match opener.filter(|&opener| self.terminals.get(&opener).is_some_and(|t| agent(opener, t, &self.layout).is_some())) {
-            Some(agent) => self.layout.add_helper(id, agent, |t| self.terminals.get(&t).map(|t| (t.cols, t.rows))),
+        match parent {
+            Some(parent) => self.layout.add_helper(id, parent),
             None => self.layout.add(id),
         }
         Ok(id)

@@ -17,6 +17,9 @@ pub enum Request {
     /// Open a Terminal running `argv` in `cwd`.
     /// `env` is the opening command's environment, as `KEY=value`.
     Open { argv: Vec<String>, cwd: String, env: Vec<String> },
+    /// Open under a specific Terminal. The App asks to see it at once,
+    /// in its opener's folder. A command keeps its folder and the focus.
+    Helper { parent: u32, argv: Vec<String>, cwd: String, env: Vec<String>, focus: bool },
     /// The visible rows of a Terminal's screen, after every row that has
     /// scrolled off its top if `history` is set.
     Read { id: u32, history: bool },
@@ -58,6 +61,8 @@ pub enum Request {
     /// Close Terminal `id`, hanging its program up, and with `helpers`
     /// the Terminals it opened too.
     Close { id: u32, helpers: bool },
+    /// Close only Helpers the user agreed to close, still under this Terminal.
+    CloseWith { id: u32, helpers: Vec<u32> },
     /// The Main area shows Terminal `id`, and the user looks at it.
     Focus { id: u32 },
     /// Put the divider on a side of Terminal `id`'s Pane (0 left, 1 right,
@@ -256,6 +261,7 @@ impl Request {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         match self {
+            Request::Helper { parent, argv, cwd, env, focus } => w.tag(34).u32(*parent).strs(argv).str(cwd).strs(env).u32(u32::from(*focus)),
             Request::Open { argv, cwd, env } => w.tag(1).strs(argv).str(cwd).strs(env),
             Request::Read { id, history } => w.tag(2).u32(*id).u32(u32::from(*history)),
             Request::Shutdown => w.tag(3),
@@ -287,6 +293,13 @@ impl Request {
             Request::Move { id, at } => w.tag(15).u32(*id).u32(*at),
             Request::Pin { id, pinned } => w.tag(16).u32(*id).u32(u32::from(*pinned)),
             Request::Close { id, helpers } => w.tag(17).u32(*id).u32(u32::from(*helpers)),
+            Request::CloseWith { id, helpers } => {
+                w.tag(35).u32(*id);
+                for &helper in helpers {
+                    w.u32(helper);
+                }
+                &mut w
+            }
             Request::Focus { id } => w.tag(18).u32(*id),
             Request::Sidebar => w.tag(19),
             Request::Divide { id, side, at } => w.tag(20).u32(*id).u32(*side).u32(*at),
@@ -380,6 +393,8 @@ impl Request {
                 id: r.u32()?, a: (r.u64()?, r.u32()?), b: (r.u64()?, r.u32()?), shape: *SHAPES.get(r.u32()? as usize)?,
             },
             33 => Request::CopyFind { id: r.u32()?, from: (r.u64()?, r.u32()?), text: r.str()?, backwards: r.u32()? != 0 },
+            34 => Request::Helper { parent: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()?, focus: r.u32()? != 0 },
+            35 => Request::CloseWith { id: r.u32()?, helpers: (0..r.0.len() / 4).map(|_| r.u32()).collect::<Option<_>>()? },
             _ => return None,
         };
         r.end(request)

@@ -155,6 +155,11 @@ pub fn lock(live: &Shared) -> std::sync::MutexGuard<'_, Live> {
     live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+enum Input {
+    Paste(String),
+    Keys(Vec<u8>),
+}
+
 /// Rows from `top` on, as bytes that draw them, and the oldest row the
 /// history keeps.
 pub struct Viewport {
@@ -204,6 +209,8 @@ pub enum Asker {
     Pane(Shared),
     /// The window, which shows the Terminal a request opened.
     Show,
+    /// The agent picked in the header, opened through a login shell.
+    Name(&'static str),
     /// The window, which would close Terminal `id` once it hears what runs
     /// in it.
     Closing(u32, Foregrounds),
@@ -322,6 +329,9 @@ pub struct Pane {
     /// When the user last typed to its program, or pasted or dropped what
     /// it was sent.
     typed: Option<Instant>,
+    /// A paste received before the attached screen told its input modes,
+    /// together with any keys that follow it. Belongs only to this Pane.
+    pending: Vec<Input>,
     /// The Core told that its Terminal's output ended.
     over: bool,
     /// The history's oldest row as the Core last told it, and the count of
@@ -494,6 +504,7 @@ impl Pane {
             colors: None,
             asked: None,
             typed: None,
+            pending: Vec::new(),
             over: false,
             oldest: None,
             scroller: None,
@@ -520,6 +531,9 @@ impl Pane {
             let version = if live.owed == 0 { live.version } else { self.seen };
             (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.resized, version)
         };
+        if !self.pending.is_empty() {
+            self.flush_input();
+        }
         let found = self.take_found(view, found, resized);
         // A Core started anew knows the size of no cells, and no colors.
         if self.told.is_some_and(|(told, ..)| told != connections)
@@ -1170,10 +1184,37 @@ impl Pane {
     /// Sends the program what the user typed, pasted or dropped: were it
     /// to end a moment after, the user ended it.
     pub fn send(&mut self, bytes: Vec<u8>) {
+        if !self.pending.is_empty() {
+            self.pending.push(Input::Keys(bytes));
+            return;
+        }
         if !bytes.is_empty() {
             self.typed = Some(Instant::now());
         }
         self.report(bytes);
+    }
+
+    /// A newline pasted before bracketed paste is known could run a
+    /// command. Wait for the same complete screen that will be drawn.
+    pub fn paste(&mut self, text: String) {
+        self.pending.push(Input::Paste(text));
+        self.flush_input();
+    }
+
+    fn flush_input(&mut self) {
+        let modes = {
+            let live = lock(&self.live);
+            if live.owed > 0 {
+                return;
+            }
+            live.screen.modes()
+        };
+        for input in std::mem::take(&mut self.pending) {
+            self.send(match input {
+                Input::Paste(text) => modes.paste(&text),
+                Input::Keys(bytes) => bytes,
+            });
+        }
     }
 
     /// Tells the program what the mouse did, which ends nothing: the user
@@ -1229,6 +1270,23 @@ mod tests {
             resized: 0,
             version: 0,
         }))
+    }
+
+    #[test]
+    fn paste_waits_for_the_complete_screen_and_keys_stay_behind_it() {
+        let live = test_live(8, true);
+        let (send, requests) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), send, (8, 16), 1.0);
+        pane.paste("first\nsecond".into());
+        pane.send(b"\r".to_vec());
+        assert!(requests.try_recv().is_err());
+        let mut inbox = Queue::default();
+        inbox.push(&Reply::Output { bytes: b"\x1b[?2004h".to_vec() }.encode());
+        take(&mut inbox, &live, || {});
+        pane.flush_input();
+        for bytes in [&b"\x1b[200~first\nsecond\x1b[201~"[..], b"\r"] {
+            assert_eq!(requests.try_recv().unwrap().0, Request::Write { id: 7, bytes: bytes.to_vec() });
+        }
     }
 
     #[test]

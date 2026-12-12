@@ -293,6 +293,7 @@ methods! {
     fn convert_rect_to_screen(rect: CGRect) -> CGRect = Instance c"NSWindow" c"convertRectToScreen:";
     fn can_move_window() -> bool = Instance c"NSView" c"mouseDownCanMoveWindow";
     fn init_view(frame: CGRect) -> Id = Instance c"NSView" c"initWithFrame:";
+    fn set_tool_tip(text: Id) = Instance c"NSView" c"setToolTip:";
     fn set_wants_layer(wants: bool) = Instance c"NSView" c"setWantsLayer:";
     fn set_layer(layer: Id) = Instance c"NSView" c"setLayer:";
     fn bounds() -> CGRect = Instance c"NSView" c"bounds";
@@ -1113,6 +1114,13 @@ impl View {
         let Ok(title) = cf::string(title) else { return };
         // SAFETY: a live view's live window, which copies the title.
         unsafe { set_title(view_window(self.0), title.as_id()) }
+    }
+
+    /// The native help tag for the control the pointer is over.
+    pub fn tool_tip(self, text: Option<&str>) {
+        let tip = text.and_then(|text| cf::string(text).ok());
+        // SAFETY: the live view copies the string. nil removes its tip.
+        unsafe { set_tool_tip(self.0, tip.as_ref().map_or(std::ptr::null_mut(), |tip| tip.as_id())) };
     }
 
     /// What the view's window is called.

@@ -204,7 +204,7 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   builds; and seen with Claude Code 2.1.341, which came back in its
   conversation after a stand-in reboot.
 - **Layout in the Core**: the Sidebar's order, Splits with integer shares,
-  Pins, Helpers that open in their Agent's Split, closing, focus and the
+  Pins, Helpers linked to their openers, closing, focus and the
   Attention strip, all behind CLI commands (`moonship layout`, `join`,
   `tab`, `move`, `pin`, `close`, `focus`). The layout outlives crashes of
   the Core and every Handoff; the Keeper keeps it, and a Core takes what
@@ -227,7 +227,13 @@ and [docs/adr](adr); choices made while the owner was away are listed in
 - **The previous version, tested both ways**: one running hands off to
   this one, and this one starts under its Keeper and brings it up to date
   (`cargo test --test e2e -- --ignored previous_version`, which builds the
-  version named by `PREVIOUS` once). `PREVIOUS` moves to each release.
+  versions it needs once). The Handoff tests include the last release.
+- **Interactive Helpers** (2026-12-12). Any Terminal can open another under
+  itself, including an Agent asking another Agent for help. The Sidebar
+  shows a folding tree and the header opens a Helper for reading and
+  typing. Only the selected Helper needs a viewer. Tests cover nested
+  input and focus, pixel output, unchanged Split geometry, closing while
+  a branch changes, recovery, Restore and Handoff from 0.1.5.
 
 ## Now: what Rex and Herdr have that Moonship lacked
 

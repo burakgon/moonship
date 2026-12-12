@@ -1,0 +1,288 @@
+//! A Helper is a real Terminal. Only the one the user is looking at
+//! joins the visible Panes, on top of them, in a place of its own.
+
+use super::{Bar, Button, Line, Rect, Shown, size, status_dot};
+use crate::app::card::filled;
+use crate::app::glyphs::Style;
+use crate::app::icons::Icon;
+use crate::app::renderer::{Align, Mark};
+use crate::app::theme::Theme;
+use std::borrow::Cow;
+
+impl Bar {
+    pub fn parent(&self, id: u32) -> Option<u32> {
+        self.sidebar.helpers.parent(id)
+    }
+
+    pub fn children(&self, id: u32) -> &[u32] {
+        self.sidebar.helpers.children(id)
+    }
+
+    pub fn popup(&self) -> Option<&Shown> {
+        self.shown.last().filter(|shown| self.parent(shown.id).is_some())
+    }
+
+    pub fn tip(&self) -> Option<Cow<'_, str>> {
+        let (x, y) = self.pointer?;
+        Some(Cow::Borrowed(match self.button_at(x, y)? {
+            Button::NewHelper(_) => "New Helper (⌥⌘T) · Right-click to choose an agent",
+            Button::Hide(_) => "Hide Helper (⌘W)",
+            Button::Detach(_) => "Move to Tab",
+            Button::Fold(id) if self.folded.contains(&id) => "Show Helpers",
+            Button::Fold(_) => "Collapse Helpers",
+            Button::Peek(id) => return Some(self.name(id)),
+            Button::More(..) => "Go to a Helper",
+            Button::RowClose(_) | Button::Close(_) => "Close Terminal",
+            Button::Right(_) => "New Pane to the Right (⌘D)",
+            Button::Below(_) => "New Pane Below (⇧⌘D)",
+            Button::New => "New Terminal (⌘T)",
+            Button::Update => return None,
+        }))
+    }
+
+    /// Stay near the opener in a Split, but borrow space across a divider
+    /// when the opener is small. Leave its header reachable where possible.
+    pub(super) fn popup_rect(&self, owner: Rect) -> Rect {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let main = self.main_area();
+        let axis = |start: i32, span: i32, center: i32, wanted: i32, margin: i32| {
+            let margin = margin.min(span / 8);
+            let length = wanted.min(span - 2 * margin).max(1);
+            let origin = (center - length / 2).clamp(start + margin, start + span - margin - length);
+            (origin, length)
+        };
+        let (x, width) = axis(main.x, main.width, owner.x + owner.width / 2, (owner.width * 7 / 8).clamp(px(660.0), px(1120.0)), px(12.0));
+        let (y, height) = axis(main.y, main.height, owner.y + owner.height / 2, (owner.height * 4 / 5).clamp(px(400.0), px(780.0)), px(42.0));
+        Rect { x, y, width, height }
+    }
+
+    /// The same controls are used for pointing, drawing and describing a
+    /// header. Fold overflow into a chooser scoped to just this Terminal.
+    pub(super) fn chips(&self, shown: &Shown, actions: &[(Button, Rect)]) -> Vec<(Button, Rect)> {
+        let children = self.children(shown.id);
+        if children.is_empty() {
+            return Vec::new();
+        }
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let header = shown.header;
+        let height = px(22.0);
+        let gap = px(4.0);
+        let mut end = actions.last().map_or(header.x + header.width - px(size::CARD_BUTTON_END), |(_, rect)| rect.x) - gap;
+        let space = end - self.header_text_x(header) - px(size::TITLE_LEAST + size::FOLDER_GAP);
+        let more = px(36.0);
+        if space < more || header.height < height {
+            return Vec::new();
+        }
+        let min = px(76.0) + gap;
+        let count = if children.len() <= 3 && children.len() as i32 * min <= space {
+            children.len()
+        } else {
+            ((space - more - gap) / min).min(3) as usize
+        };
+        let mut buttons = Vec::with_capacity(count + 1);
+        let mut push = |button, width| {
+            let rect = Rect { x: end - width, y: header.y + (header.height - height) / 2, width, height };
+            buttons.push((button, rect));
+            end = rect.x - gap;
+        };
+        let mut room = space;
+        if count < children.len() {
+            push(Button::More(shown.id, children.len() - count), more);
+            room -= more + gap;
+        }
+        if count > 0 {
+            let name = self.names.get(&shown.id).map_or(0, |&(_, _, width)| width);
+            let extra = (name - px(size::TITLE_LEAST)).clamp(0, room - count as i32 * min);
+            let width = ((room - extra) / count as i32 - gap).min(px(124.0));
+            for &id in children[..count].iter().rev() {
+                push(Button::Peek(id), width);
+            }
+        }
+        buttons
+    }
+
+    pub(super) fn visible_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
+        let mut actions = self.card_buttons(shown);
+        let chips = self.chips(shown, &actions);
+        if self.focus() != Some(shown.id) && self.pointed_card() != Some(shown.id) {
+            return chips;
+        }
+        actions.extend(chips);
+        actions
+    }
+
+    /// The open Helper or one on the way to it, even several levels in.
+    fn on_path(&self, id: u32) -> bool {
+        let Some(shown) = self.popup() else { return false };
+        let mut at = shown.id;
+        loop {
+            if id == at {
+                return true;
+            }
+            let Some(parent) = self.parent(at) else { return false };
+            at = parent;
+        }
+    }
+
+    pub(super) fn draw_chip<'a>(&'a self, button: Button, rect: Rect, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let chrome = &theme.chrome;
+        let over = self.pointer.is_some_and(|(x, y)| rect.contains(x, y));
+        let selected = matches!(button, Button::Peek(id) if self.on_path(id));
+        let [r, g, b] = if selected { chrome.status[1] } else { chrome.label };
+        marks.push(filled(rect, 7.0, self.scale, [r, g, b, if selected { 0x38 } else if over { 0x24 } else { 0x10 }]));
+        let base = rect.y + rect.height / 2 + px(4.0);
+        let (text, x, width, align) = match button {
+            Button::More(_, count) => (Cow::Owned(format!("+{count}")), rect.x, rect.width, Align::Center),
+            Button::Peek(id) => {
+                let mid = rect.y + rect.height / 2;
+                let side = px(7.0);
+                let dot = Rect { x: rect.x + px(8.0), y: mid - side / 2, width: side, height: side };
+                if let Some(status) = self.status(id) {
+                    status_dot(dot, chrome.status[status], self.guessed(id), self.scale, marks);
+                } else {
+                    let [r, g, b] = chrome.secondary;
+                    marks.push(Mark::Icon { icon: Icon::Prompt, x: rect.x + px(5.0), y: mid - px(7.0), color: [r, g, b, 255] });
+                }
+                (self.name(id), rect.x + px(21.0), rect.width - px(28.0), Align::Start)
+            }
+            _ => return,
+        };
+        marks.push(Mark::Label { text, style: Style::Note, x, y: base, width: width.max(0) as u16, align, color: chrome.label });
+    }
+
+    /// Keyboard navigation, attention and external focus requests reveal
+    /// their destination, even inside a folded branch.
+    pub(super) fn reveal(&mut self, mut id: u32) {
+        self.reveal = Some(id);
+        while let Some(parent) = self.parent(id) {
+            self.folded.remove(&parent);
+            id = parent;
+        }
+    }
+
+    /// When folding away the selected Helper, return to the visible parent.
+    pub fn fold(&mut self, id: u32) -> bool {
+        let closing = self.folded.insert(id);
+        if !closing {
+            self.folded.remove(&id);
+        }
+        self.lay_out(self.size, self.scale);
+        closing && self.focus().is_some_and(|focus| self.sidebar.helpers.descendants(id).any(|(child, _)| child == focus))
+    }
+
+    pub(super) fn fold_rect(&self, line: &Line) -> Option<Rect> {
+        if self.children(line.id).is_empty() {
+            return None;
+        }
+        let side = (18.0 * self.scale).round() as i32;
+        let rect = line.rect;
+        Some(Rect { x: rect.x - side, y: rect.y + (rect.height - side) / 2, width: side, height: side })
+    }
+
+    pub(super) fn in_head(&self, y: f64) -> bool {
+        y < (size::HEAD * self.scale).round()
+    }
+
+    pub fn scroll_list(&mut self, dy: f64, precise: bool) -> bool {
+        let old = self.scroll;
+        let points = if precise { dy } else { dy * (size::ROW + size::ROW_GAP) };
+        self.scroll = (old - points * self.scale).clamp(0.0, self.scroll_max);
+        if old.round() == self.scroll.round() {
+            return false;
+        }
+        self.drawn.clear();
+        self.lay_out(self.size, self.scale);
+        true
+    }
+
+    /// Scroll the strip and tree together under the fixed window controls.
+    /// The hit boxes and the room a drag leaves move with the rows.
+    pub(super) fn position_list(&mut self, bottom: i32) {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let height = self.size.1 as i32;
+        self.scroll_max = f64::from((bottom + px(size::PAD) - height).max(0));
+        let old = self.scroll;
+        if height > px(size::HEAD) && let Some(id) = self.reveal.take()
+            && let Some(line) = self.lines.iter().find(|line| line.id == id)
+        {
+            let top = line.rect.y - px(size::HEAD);
+            let bottom = line.rect.y + line.rect.height + px(size::PAD) - height;
+            self.scroll = self.scroll.max(f64::from(bottom)).min(f64::from(top));
+        }
+        self.scroll = self.scroll.clamp(0.0, self.scroll_max);
+        if old != self.scroll {
+            self.drawn.clear();
+        }
+        let offset = self.scroll.round() as i32;
+        if offset == 0 {
+            return;
+        }
+        for rect in self.lines.iter_mut().map(|line| &mut line.rect)
+            .chain(self.entries.iter_mut().map(|(_, rect)| rect))
+            .chain(&mut self.strip).chain(&mut self.rule).chain(&mut self.room)
+        {
+            rect.y -= offset;
+        }
+        for slot in &mut self.slots {
+            slot.0 -= f64::from(offset);
+        }
+    }
+
+    pub(super) fn tree_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let chrome = &theme.chrome;
+        if self.sidebar.helpers.is_empty() {
+            return;
+        }
+        let mut rail = [0; 6];
+        let stroke = px(1.0).max(1);
+        let (head, bottom) = (px(size::HEAD), self.size.1 as i32);
+        for line in &self.lines {
+            let rect = self.drawn(line);
+            let depth = line.depth.min(5);
+            let mid = rect.y + rect.height / 2;
+            rail[depth] = mid + px(9.0);
+            if depth > 0 {
+                let top = rail[depth - 1].max(head);
+                rail[depth - 1] = mid;
+                let x = rect.x - px(25.0);
+                let end = rect.x - px(if self.children(line.id).is_empty() { 2.0 } else { 17.0 });
+                if mid >= top && top < bottom {
+                    let vertical = Rect { x, y: top, width: stroke, height: mid.min(bottom) - top + stroke };
+                    marks.push(filled(vertical, 0.0, self.scale, chrome.rule));
+                    if mid < bottom {
+                        let horizontal = Rect { x, y: mid, width: end - x, height: stroke };
+                        marks.push(filled(horizontal, 0.0, self.scale, chrome.rule));
+                    }
+                }
+            }
+            if rect.y >= bottom || rect.y + rect.height <= head {
+                continue;
+            }
+            if let Some(at) = self.fold_rect(&Line { rect, ..*line }) {
+                let icon = if self.folded.contains(&line.id) { Icon::Right } else { Icon::Down };
+                let over = self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+                let [r, g, b] = if over { chrome.label } else { chrome.secondary };
+                let (x, y) = (at.x + at.width / 2 - px(7.0), mid - px(7.0));
+                marks.push(Mark::Icon { icon, x, y, color: [r, g, b, 255] });
+            }
+        }
+    }
+
+    /// Draw between the ordinary Panes and the Helper's grid.
+    pub fn popup_marks(&self, theme: &Theme) -> Option<Vec<Mark<'_>>> {
+        let shown = self.popup()?;
+        let rect = shown.part;
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let mut marks = self.above_panes(theme);
+        marks.push(Mark::Shadow {
+            x: rect.x, y: rect.y + px(7.0), width: rect.width as u16, height: rect.height as u16,
+            radius: px(size::CARD_RADIUS) as u16, soft: px(24.0) as u16, color: [0, 0, 0, 0x68],
+        });
+        self.card(shown, theme, &mut marks);
+        let rule = Rect { y: rect.y + shown.header.height - px(1.0), height: px(0.5).max(1), ..shown.header };
+        marks.push(filled(rule, 0.0, self.scale, theme.chrome.rule));
+        Some(marks)
+    }
+}

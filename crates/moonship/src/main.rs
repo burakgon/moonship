@@ -43,7 +43,10 @@ fn main() -> ExitCode {
     crash::report_panics(role);
     crash::if_asked(role);
     let result = match args.as_slice() {
-        ["open", "--", command @ ..] | ["open", command @ ..] if !command.is_empty() => open(command),
+        ["open", "--parent", id, "--", command @ ..] if !command.is_empty() => terminal_id(id).and_then(|id| open(command, Some(id), false)),
+        ["open", "--tab", "--", command @ ..] if !command.is_empty() => open(command, None, true),
+        ["open", "--parent" | "--tab", ..] => Err("use open --parent <id> -- <command> or open --tab -- <command>".into()),
+        ["open", "--", command @ ..] | ["open", command @ ..] if !command.is_empty() => open(command, None, false),
         ["read", id] => read(id, false),
         ["read", id, "--all"] => read(id, true),
         ["write", id, text] => write(id, text),
@@ -146,6 +149,11 @@ fn bundled() -> bool {
 
 const USAGE: &str = "
 usage: moonship open [--] <command>...   open a Terminal running a command; prints its id
+                                         inside Moonship it is a Helper of this Terminal
+       moonship open --parent <id> -- <command>...
+                                         open a Helper of the given Terminal
+       moonship open --tab -- <command>...
+                                         open an independent Tab
        moonship read <id> [--all]        print the Terminal's screen; with --all,
                                          everything that scrolled off it first
        moonship write <id> <text>        type text into the Terminal
@@ -257,12 +265,18 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship help                     tell of every command, as here
 ";
 
-fn open(command: &[&str]) -> Result<(), String> {
+fn open(command: &[&str], parent: Option<u32>, tab: bool) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let argv = command.iter().map(|s| s.to_string()).collect();
     // The program starts where this command runs, with what it has.
-    let env = std::env::vars_os().filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?)));
-    match cli::ask(&Request::Open { argv, cwd: cwd.display().to_string(), env: env.collect() }) {
+    let env = std::env::vars_os().filter(|(k, _)| !tab || k != "MOONSHIP_TERMINAL")
+        .filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?))).collect();
+    let cwd = cwd.display().to_string();
+    let request = match parent {
+        Some(parent) => Request::Helper { parent, argv, cwd, env, focus: false },
+        None => Request::Open { argv, cwd, env },
+    };
+    match cli::ask(&request) {
         Ok(Reply::Opened { id }) => {
             println!("{id}");
             Ok(())

@@ -1,6 +1,6 @@
 """The README's pictures of the App, in a home of its own: Agents in every
 Status, a Split of an Agent at work, a dev server and an Agent asking
-leave; in dark, light and OLED; the settings screen; the update's pill.
+leave, the settings screen, the update’s pill and nested Helpers.
 Each is put in a window's frame by frame.swift.
 
 python3 -I tools/readme/shots.py target/release/moonship docs/images
@@ -62,12 +62,13 @@ def b64(text):
     return base64.b64encode(text.encode()).decode().rstrip("=")
 
 
-def agent(title, state, app, msg, body, folder="moonship"):
+def agent(title, state, app, msg, body, folder="moonship", parent=None):
     """A stand-in Agent: names itself, reports a Status, draws a screen, waits."""
     report = f"state={state}:app={app}" + (f":msg={b64(msg)}" if msg else "")
     script = (f"printf '\\033]0;{title}\\007'; printf '\\033]7501;{report}\\033\\\\'; "
               f"printf '%b' '{body}'; read x")
-    return ms("open", "--", "sh", "-c", script, cwd=f"{DIR}/home/Developer/{folder}")
+    under = ["--parent", parent] if parent else []
+    return ms("open", *under, "--", "sh", "-c", script, cwd=f"{DIR}/home/Developer/{folder}")
 
 
 B, D, R, G, Y, C, M, X = "\\033[1m", "\\033[2m", "\\033[31m", "\\033[32m", "\\033[33m", "\\033[36m", "\\033[35m", "\\033[0m"
@@ -130,9 +131,9 @@ def shot(name):
 
 def described():
     found = {}
-    for line in ask("describe").split("\\n"):
+    for line in ask("describe").removeprefix("ok ").split("\\n"):
         parts = line.split()
-        if len(parts) >= 6:
+        if len(parts) >= 6 and all(n.lstrip("-").isdigit() for n in parts[2:6]):
             found[(parts[0], parts[1])] = tuple(int(n) for n in parts[2:6])
     return found
 
@@ -165,8 +166,7 @@ try:
         assert ask(f"theme {theme}") == "ok"
         time.sleep(0.6)
         shot(f"{theme}-update")
-    # The settings screen, over the dark theme, last: it stays. Updates
-    # as they are by default.
+    # The settings screen, over the dark theme, with updates as they are by default.
     with open(f"{DIR}/config/settings", "w") as f:
         f.write("updates = download\n")
     time.sleep(0.8)
@@ -176,16 +176,51 @@ try:
     time.sleep(0.8)
     shot("dark-settings")
     print("describe:", ask("describe").replace("\\n", "\n"))
-finally:
+
+    # A second opinion, with a test run of its own. A fresh window leaves
+    # the update demonstration behind.
     app.stdin.close()
-    app.terminate()
     app.wait(timeout=10)
+    with open(f"{DIR}/config/settings", "w") as f:
+        f.write("updates = off\n")
+    for terminal in (server, codex, done, error, shell, claude):
+        ms("close", terminal)
+    opener = agent("Claude Code", "working", "claude", "Checking the renderer",
+                   f"{B}✳ Claude Code{X}    {D}~/Developer/moonship{X}{N}{N}"
+                   f"› Ask Codex to check the change to the renderer.{N}{N}"
+                   f"{M}✻{X} Waiting for the review…{N}")
+    review = agent("Codex review", "idle", "codex", "",
+                   f"{B}Codex{X}   {D}~/Developer/moonship{X}{N}{N}"
+                   f"› Review the change to the renderer. Check for stale frames.{N}{N}"
+                   f"{C}●{X} I found one case the test missed.{N}{N}"
+                   f"  {B}renderer.rs{X}  {D}line 214{X}{N}"
+                   f"  When the window changes size, the row count can change{N}"
+                   f"  even if no program has printed anything.{N}{N}"
+                   f"  {G}✓{X} Checked scrolling and typing{N}"
+                   f"  {Y}●{X} Running the resize test{N}{N}"
+                   f"{B}›{X} ", parent=opener)
+    ms("open", "--parent", review, "--", "sh", "-c", r"printf '\033]0;cargo test\007'; read x")
+    ms("open", "--parent", opener, "--", "sh", "-c", r"printf '\033]0;Dev server\007'; read x")
+    ms("focus", review)
+    app = subprocess.Popen([EXE, "app", "--control"], env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert ask("resize 1030 530") == "ok"
+    for theme in ("dark", "light"):
+        assert ask(f"theme {theme}") == "ok"
+        time.sleep(0.8)
+        assert ("popup", review) in described()
+        shot(f"{theme}-helpers")
+finally:
+    if app.poll() is None:
+        app.stdin.close()
+        app.terminate()
+        app.wait(timeout=10)
     subprocess.run([EXE, "shutdown"], env=ENV, capture_output=True, timeout=30)
 
 # Each in a window's frame: the whole window, and the Sidebar's head with
 # the update's pill.
 subprocess.run(["swiftc", "-O", FRAME, "-o", f"{DIR}/frame"], check=True)
 for raw, image, look, size in [("dark-hero", "hero-dark", "dark", []), ("light-hero", "hero-light", "light", []),
+                               ("dark-helpers", "helpers-dark", "dark", []), ("light-helpers", "helpers-light", "light", []),
                                ("oled-hero", "oled", "dark", []), ("dark-settings", "settings", "dark", []),
                                ("dark-update", "update-dark", "dark", ["0", "0", "258", "162"]),
                                ("light-update", "update-light", "light", ["0", "0", "258", "162"])]:

@@ -605,7 +605,7 @@ fn a_handoff_with_two_ready_ptys_keeps_both_streams_and_their_history() {
 #[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
 fn a_handoff_with_two_ready_ptys_from_the_previous_version() {
     let ms = Moonship::new();
-    ms.install(&std::fs::read(version_at("v0.1.4")).unwrap());
+    ms.install(&std::fs::read(version_at("v0.1.5")).unwrap());
     hand_off_two_writers(&ms);
 }
 
@@ -3347,27 +3347,253 @@ fn open_helper(ms: &Moonship, agent: &str) -> String {
 }
 
 #[test]
-fn a_terminal_an_agent_opens_is_a_pane_of_its_split() {
+fn helpers_open_under_their_terminal_without_dividing_it() {
     let ms = Moonship::new();
     let other = ms.open(&["sleep", "60"]);
     let agent = open_agent(&ms);
-    // The first beside the Agent, on its right in a Terminal this wide.
+    // The opener keeps its whole Tab, whatever size its Helpers are.
     let first = open_helper(&ms, &agent);
-    assert_eq!(ms.ok(&["layout"]), format!("tab {other}\nsplit row({agent}:1,{first}:1)\nhelper {first} {agent}\n"));
-    // The next beside the latest, below it in a Terminal this narrow.
+    assert_eq!(ms.ok(&["layout"]), format!("tab {other}\ntab {agent}\nhelper {first} {agent}\n"));
     ms.ok(&["resize", &first, "40", "40"]);
     let second = open_helper(&ms, &agent);
     assert_eq!(
         ms.ok(&["layout"]),
-        format!("tab {other}\nsplit row({agent}:1,column({first}:1,{second}:1):1)\nhelper {first} {agent}\nhelper {second} {agent}\n")
+        format!("tab {other}\ntab {agent}\nhelper {first} {agent}\nhelper {second} {agent}\n")
     );
-    // A program that is no Agent opens Tabs, and so does one that names a
-    // Terminal there is not.
+    // A stale or malformed inherited number still opens an ordinary Tab.
     let helpers = format!("helper {first} {agent}\nhelper {second} {agent}\n");
-    for opener in [other.as_str(), "99", "not a number"] {
+    for opener in ["99", "not a number"] {
         let out = ms.command(&["open", "--", "sleep", "60"]).env("MOONSHIP_TERMINAL", opener).output().unwrap();
         let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
         assert!(ms.ok(&["layout"]).replace(&helpers, "").ends_with(&format!("tab {id}\n")), "opened from {opener}");
+    }
+}
+
+/// An explicit opener, as for an agent whose shell lost MOONSHIP_TERMINAL.
+fn helper(ms: &Moonship, parent: &str, command: &[&str]) -> String {
+    ms.ok(&[&["open", "--parent", parent, "--"][..], command].concat()).trim().to_owned()
+}
+
+#[test]
+fn helpers_nest_before_a_status_and_follow_their_branch_until_taken_out() {
+    let ms = Moonship::new();
+    let root = ms.open(&["cat"]);
+    let other = ms.open(&["cat"]);
+    ms.ok(&["join", &other, &root, "right"]);
+    ms.ok(&["focus", &other]);
+    let base = ms.ok(&["layout"]);
+    let child = helper(&ms, &root, &["sh", "-c", "moonship open -- cat; exec cat"]);
+    ms.wait_for_screen(&child, |rows| rows[0].trim().parse::<u32>().is_ok());
+    let leaf = ms.ok(&["read", &child]).lines().next().unwrap().trim().to_owned();
+    let branch = format!("helper {child} {root}\nhelper {leaf} {child}\n");
+    let layout = base.replace("focus", &format!("{branch}focus"));
+    assert_eq!(ms.ok(&["layout"]), layout);
+    for args in [&["divide", &child, "right", "50"][..], &["balance", &leaf], &["open", "--parent", "88888", "--", "cat"]] {
+        assert!(!ms.run(args).status.success());
+        assert_eq!(ms.ok(&["layout"]), layout);
+    }
+    // An intentional Tab remains independent when a whole branch closes.
+    let tab = ms.command(&["open", "--tab", "--", "cat"]).env("MOONSHIP_TERMINAL", &child).output().unwrap();
+    assert!(tab.status.success());
+    let tab = String::from_utf8(tab.stdout).unwrap().trim().to_owned();
+    ms.ok(&["focus", &leaf]);
+    ms.ok(&["tab", &child]);
+    ms.ok(&["close", &root, "--helpers"]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {other}\ntab {child}\ntab {tab}\nhelper {leaf} {child}\nfocus {leaf}\n"));
+    ms.ok(&["write", &leaf, "after\r"]);
+    ms.wait_for_screen(&leaf, |rows| rows.starts_with(&["after", "after"]));
+    let deep = helper(&ms, &leaf, &["cat"]);
+    ms.ok(&["close", &child, "--helpers"]);
+    assert!(!ms.run(&["read", &deep]).status.success());
+    assert!(!ms.run(&["read", &leaf]).status.success());
+    assert_eq!(ms.ok(&["layout"]), format!("tab {other}\ntab {tab}\nfocus {tab}\n"));
+}
+
+#[test]
+fn nested_helpers_restore_in_sidebar_order_with_new_numbers_and_their_focus() {
+    let ms = Moonship::new();
+    ms.ok(&["restore"]);
+    let unused = ms.open(&["cat"]);
+    let root = ms.open(&["cat"]);
+    let child = helper(&ms, &root, &["cat"]);
+    let sibling = helper(&ms, &root, &["cat"]);
+    let leaf = helper(&ms, &child, &["cat"]);
+    ms.ok(&["close", &unused]);
+    ms.ok(&["rename", &leaf, "review"]);
+    ms.ok(&["focus", &leaf]);
+    let layout = ms.ok(&["layout"]);
+    assert!(layout.contains(&format!("helper {sibling} {root}\n")));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), layout);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["layout"]), layout);
+    ms.reboot();
+    let ids = ms.ok(&["restore"]);
+    let [r, c, l, s]: [&str; 4] = ids.lines().collect::<Vec<_>>().try_into().unwrap();
+    assert_eq!(ms.ok(&["layout"]), format!("tab {r}\nhelper {c} {r}\nhelper {l} {c}\nhelper {s} {r}\nfocus {l}\n"));
+    assert!(facts_line(&ms, l).starts_with(&format!("terminal {l}\treview\t")));
+    ms.ok(&["close", l]);
+    assert!(ms.ok(&["layout"]).ends_with(&format!("focus {c}\n")));
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn the_previous_versions_split_helpers_become_branches_and_its_app_can_still_find_them() {
+    let ms = Moonship::new();
+    let old = version_at("v0.1.5");
+    ms.install(&std::fs::read(&old).unwrap());
+    let agent = open_agent(&ms);
+    let a = open_helper(&ms, &agent);
+    let b = open_helper(&ms, &agent);
+    ms.ok(&["focus", &b]);
+    assert!(ms.ok(&["layout"]).starts_with("split "));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    let tail = format!("helper {a} {agent}\nhelper {b} {agent}\nfocus {b}\n");
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\n{tail}"));
+    let older = ms.command_from(&old, &["layout"]).output().unwrap();
+    assert_eq!(String::from_utf8(older.stdout).unwrap(), format!("tab {agent}\ntab {a}\ntab {b}\n{tail}"));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\n{tail}"));
+    assert!(ms.run(&["read", &b]).status.success());
+}
+
+#[test]
+fn the_helper_popup_owns_its_pixels_and_input_without_resizing_the_split() {
+    let ms = Moonship::new();
+    let root = ms.open(&["sh", "-c", r"printf '\033[?1003h\033[?1006h'; exec cat"]);
+    let other = ms.open(&["cat"]);
+    ms.ok(&["join", &other, &root, "right"]);
+    ms.ok(&["focus", &root]);
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 1280 720"), "ok");
+    let before = app.describe_until(|d| d.find("pane", &root).is_some() && d.find("pane", &other).is_some());
+    let child = helper(&ms, &root, &["sh", "-c", r"printf '\033[?25l\033[38;2;240;180;80mreview ready\r\n'; exec cat"]);
+    ms.wait_for_screen(&child, |rows| rows[0] == "review ready");
+    let cell = Picture::render(&ms, &child, 80, 24).cell;
+    let leaf = helper(&ms, &child, &["cat"]);
+    let chip = format!("{child}.peek");
+    let tree = app.describe_until(|d| d.find("row", &leaf).is_some() && d.find("button", &chip).is_some());
+    assert_eq!(rows(&tree), [root.clone(), child.clone(), leaf.clone(), other.clone()]);
+    let left = |id| tree.find("row", id).unwrap()[0];
+    assert!(left(&root) < left(&child) && left(&child) < left(&leaf));
+    assert!(tree.find("pane", &child).is_none() && tree.find("pane", &leaf).is_none());
+    app.click_at(tree.center("button", &chip));
+    let shown = app.describe_until(|d| d.find("popup", &child).is_some());
+    for id in [&root, &other] {
+        assert_eq!(shown.find("pane", id), before.find("pane", id));
+    }
+    assert_eq!(before.find("divider", &format!("{root}.right")), shown.find("divider", &format!("{root}.right")));
+    app.shows_as_rendered(&ms, &child, shown.find("pane", &child).unwrap(), cell);
+    app.click_at(shown.center("pane", &child));
+    assert_eq!(app.ask("paste response"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    ms.wait_for_screen(&child, |rows| rows.contains(&"response"));
+    assert!(!ms.ok(&["read", &root]).contains("response"));
+    app.click_at(shown.center("button", &format!("{leaf}.peek")));
+    let nested = app.describe_until(|d| d.find("popup", &leaf).is_some());
+    assert!(nested.find("pane", &child).is_none());
+    key(&mut app, "down", 0x0d, COMMAND, ["w"; 3]);
+    let back = app.describe_until(|d| d.find("popup", &child).is_some());
+    assert_eq!(app.ask("menu-title close"), "ok Hide Helper");
+    assert!(ms.run(&["read", &leaf]).status.success());
+    let [x, y, ..] = back.find("pane", &root).unwrap();
+    let original = ms.ok(&["read", &root]);
+    app.click_at((x + 1, y + 1));
+    app.describe_until(|d| d.find("popup", &child).is_none());
+    wait_for_layout(&ms, |l| l.ends_with(&format!("focus {root}\n")));
+    assert_eq!(ms.ok(&["read", &root]), original, "the outside click reached the program");
+    assert_eq!(app.ask("menu-title close"), "ok Close Terminal");
+    app.click_at(back.center("button", &format!("{root}.fold")));
+    app.describe_until(|d| rows(d) == [root.clone(), other.clone()]);
+    // External focus and the switcher can reveal a folded branch.
+    ms.ok(&["focus", &leaf]);
+    let revealed = app.describe_until(|d| d.find("popup", &leaf).is_some() && d.find("row", &leaf).is_some());
+    app.click_at(revealed.center("button", &format!("{leaf}.detach")));
+    app.describe_until(|d| d.find("popup", &leaf).is_none() && d.find("pane", &leaf).is_some());
+    assert!(!ms.ok(&["layout"]).contains(&format!("helper {leaf} ")));
+}
+
+#[test]
+fn a_helper_from_the_header_opens_in_place_and_overflow_lists_only_its_siblings() {
+    let ms = Moonship::new();
+    let parent = ms.open(&["cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let new = format!("{parent}.new-helper");
+    let initial = app.describe_until(|d| d.find("button", &new).is_some());
+    app.click_at(initial.center("button", &new));
+    let shown = app.describe_until(|d| rows(d).len() == 2 && d.0.iter().any(|(kind, _, _)| kind == "popup"));
+    let shell = rows(&shown)[1].clone();
+    ms.wait_for_screen(&shell, at_prompt);
+    assert_eq!(app.ask("paste echo from-popup"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"from-popup"));
+    app.click_at(shown.center("button", &format!("{shell}.hide")));
+    app.describe_until(|d| d.find("pane", &shell).is_none());
+    let mut children = vec![shell];
+    for _ in 0..4 {
+        children.push(helper(&ms, &parent, &["cat"]));
+    }
+    let more = format!("{parent}.more");
+    let shown = app.describe_until(|d| rows(d).len() == 6 && d.find("button", &more).is_some());
+    app.click_at(shown.center("button", &more));
+    assert_eq!(switcher_shown(&mut app).unwrap().1, children);
+    let pick = app.describe().center("choice", &children[4]);
+    assert_eq!(app.ask(&format!("drop {} {}\ttext:not-for-the-parent", pick.0, pick.1)), "ok");
+    app.click_at(pick);
+    app.describe_until(|d| d.find("popup", &children[4]).is_some());
+    assert!(!ms.ok(&["read", &parent]).contains("not-for-the-parent"));
+    ms.ok(&["close", &children[4]]);
+    app.describe_until(|d| d.find("pane", &parent).is_some() && !d.0.iter().any(|(kind, _, _)| kind == "popup"));
+    app.settles();
+    let quiet = app.counts();
+    ms.ok(&["write", &children[2], "background\r"]);
+    ms.wait_for_screen(&children[2], |rows| rows.contains(&"background"));
+    app.settles();
+    assert_eq!(app.counts().2, quiet.2, "hidden output should have no viewer");
+}
+
+#[test]
+fn an_agent_chosen_in_the_header_opens_as_an_interactive_helper() {
+    let ms = Moonship::with_agents();
+    let parent = ms.open(&["claude"]);
+    let mut app = AppWindow::open_app(&ms);
+    let button = format!("{parent}.new-helper");
+    let shown = app.describe_until(|d| d.find("button", &button).is_some());
+    right_click(&mut app, shown.center("button", &button), "");
+    assert_eq!(context_shown(&mut app), ["New Helper", "Claude Code", "Codex", "OpenCode", "Pi"]);
+    assert_eq!(app.ask("context-choose Codex"), "ok");
+    let shown = app.describe_until(|d| rows(d).len() == 2);
+    let child = rows(&shown)[1].clone();
+    assert!(shown.find("popup", &child).is_some());
+    ms.wait_for_screen(&child, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    assert!(facts_line(&ms, &child).starts_with(&format!("terminal {child}\tCodex\t")));
+    assert_eq!(app.ask("paste review"), "ok");
+    ms.wait_for_screen(&child, |rows| rows.contains(&"review"));
+    assert!(!ms.ok(&["read", &parent]).contains("review"));
+}
+
+#[test]
+fn confirmation_closes_only_the_helpers_still_in_the_branch_that_the_user_saw() {
+    let ms = Moonship::new();
+    let root = ms.open(&["cat"]);
+    let child = helper(&ms, &root, &["cat"]);
+    let moved = helper(&ms, &child, &["cat"]);
+    ms.ok(&["focus", &root]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| rows(d).len() == 3);
+    key(&mut app, "down", 0x0d, COMMAND, ["w"; 3]);
+    app.describe_until(|d| d.find("close", "helpers-on").is_some());
+    ms.ok(&["tab", &moved]);
+    let new = helper(&ms, &child, &["cat"]);
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| rows(d).len() == 2 && d.find("close", "card").is_none());
+    for id in [&root, &child] {
+        assert!(!ms.run(&["read", id]).status.success());
+    }
+    for id in [&new, &moved] {
+        assert!(ms.run(&["read", id]).status.success());
     }
 }
 
@@ -3474,14 +3700,14 @@ fn closing_an_agent_closes_its_helpers_only_when_asked() {
     let ms = Moonship::new();
     let agent = open_agent(&ms);
     let [first, second] = [open_helper(&ms, &agent), open_helper(&ms, &agent)];
-    // Kept, the Helpers stay where they are, Helpers of nothing.
+    // Kept, the Helpers become independent Tabs.
     ms.ok(&["close", &agent]);
-    assert_eq!(ms.ok(&["layout"]), format!("split row({first}:1,{second}:1)\n"));
+    assert_eq!(ms.ok(&["layout"]), format!("tab {first}\ntab {second}\n"));
     let agent = open_agent(&ms);
     let third = open_helper(&ms, &agent);
     assert_eq!(ms.ok(&["layout"]).lines().last().unwrap(), format!("helper {third} {agent}"));
     ms.ok(&["close", &agent, "--helpers"]);
-    assert_eq!(ms.ok(&["layout"]), format!("split row({first}:1,{second}:1)\n"));
+    assert_eq!(ms.ok(&["layout"]), format!("tab {first}\ntab {second}\n"));
     assert!(!ms.run(&["read", &third]).status.success());
 }
 
@@ -3698,7 +3924,7 @@ fn the_layout_outlives_crashes_of_the_core_and_every_handoff() {
     assert_eq!(
         layout,
         format!(
-            "split column({a}:1,row({b}:1,{c}:1):1)\ntab {not_yet}\ntab {looked_at}\nsplit row({agent}:1,{helper}:1)\n\
+            "split column({a}:1,row({b}:1,{c}:1):1)\ntab {not_yet}\ntab {looked_at}\ntab {agent}\n\
              pinned {c}\nunseen {not_yet}\nhelper {helper} {agent}\nfocus {looked_at}\n"
         )
     );
@@ -3719,7 +3945,7 @@ fn the_layout_outlives_crashes_of_the_core_and_every_handoff() {
     assert_eq!(
         layout,
         format!(
-            "tab {c}\ntab {b}\ntab {not_yet}\ntab {looked_at}\nsplit row({agent}:1,{helper}:1)\ntab {d}\n\
+            "tab {c}\ntab {b}\ntab {not_yet}\ntab {looked_at}\ntab {agent}\ntab {d}\n\
              pinned {c}\nunseen {not_yet}\nhelper {helper} {agent}\nfocus {looked_at}\n"
         )
     );
@@ -3728,7 +3954,7 @@ fn the_layout_outlives_crashes_of_the_core_and_every_handoff() {
     // A Helper opened just before a crash comes back a Helper.
     let late = open_helper(&ms, &agent);
     ms.crash_core();
-    assert!(ms.ok(&["layout"]).contains(&format!("split row({agent}:2,{helper}:1,{late}:1)\n")));
+    assert!(ms.ok(&["layout"]).contains(&format!("helper {helper} {agent}\n")));
     assert!(ms.ok(&["layout"]).contains(&format!("helper {late} {agent}\n")));
 }
 
@@ -6039,7 +6265,7 @@ fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
     // On a Pane: what Ghostty and Terminal.app offer; Copy only with
     // something selected.
     right_click(&mut app, (x, y), "");
-    let pane_menu = ["Paste", "Select All", "New Pane to the Right", "New Pane Below", "Clear Scrollback", "Close Terminal"];
+    let pane_menu = ["Paste", "Select All", "New Helper", "New Pane to the Right", "New Pane Below", "Clear Scrollback", "Close Terminal"];
     assert_eq!(context_shown(&mut app), pane_menu);
     assert_eq!(app.ask("select-all"), "ok");
     right_click(&mut app, (x, y), "");
@@ -6079,7 +6305,7 @@ fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
     // keys are.
     let row = described.center("row", &shell);
     right_click(&mut app, row, "");
-    assert_eq!(context_shown(&mut app), ["Pin", "Rename…", "New Pane to the Right", "New Pane Below", "Close Terminal"]);
+    assert_eq!(context_shown(&mut app), ["Pin", "Rename…", "New Helper", "New Pane to the Right", "New Pane Below", "Close Terminal"]);
     assert_eq!(app.ask("context-choose Pin"), "ok");
     wait_for_layout(&ms, |layout| layout.lines().any(|line| line == format!("pinned {shell}")));
     assert!(ms.ok(&["layout"]).contains(&format!("focus {mouse}\n")), "keys stay where they were");
@@ -8508,14 +8734,14 @@ fn a_reported_status_outweighs_any_guess_and_a_guess_ends_with_its_program() {
 }
 
 #[test]
-fn a_terminal_an_agent_guessed_to_be_one_opens_is_a_pane_of_its_split() {
+fn an_agent_guessed_to_be_one_can_open_helpers() {
     let ms = Moonship::new();
     let bin = env!("CARGO_BIN_EXE_moonship");
     let script = format!(r"printf '\033]9;Ready\033\\'; while read x; do '{bin}' open -- sleep 60; done");
     let agent = ms.open(&["sh", "-c", &script]);
     wait_until_status_is(&ms, &format!("{agent}\tblocked\t-\t-\tReady\tinferred\n"));
     let helper = open_helper(&ms, &agent);
-    assert_eq!(ms.ok(&["layout"]), format!("split row({agent}:1,{helper}:1)\nhelper {helper} {agent}\n"));
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\nhelper {helper} {agent}\n"));
 }
 
 #[test]
@@ -10297,7 +10523,7 @@ fn moonships_skill_and_hooks_go_to_the_agents_found_and_are_taken_away_leaving_n
     let text = read(&claudes);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!((lines[0], lines[1], lines[3], lines[4]), ("---", "name: moonship", "---", SKILL_MARK), "{text}");
-    assert!(lines[2].starts_with("description: Use the moonship command to open Terminals beside you") && text.contains("Run `moonship skill show`") && text.contains(r#""$MOONSHIP_EXE" skill show"#), "{text}");
+    assert!(lines[2].starts_with("description: Use Moonship inside a Moonship Terminal to ask another coding agent") && text.contains("Run `moonship skill show`") && text.contains(r#""$MOONSHIP_EXE" skill show"#), "{text}");
     assert_eq!(read(&shared), text);
     // A skill is the user's to read as their files are; the files that
     // hold hooks are theirs alone, as the agents keep them.
@@ -10531,10 +10757,12 @@ fn codexs_hook_goes_after_the_users_to_the_byte_and_taking_it_away_tells_which_o
 fn told(id: &str, call: &str) -> String {
     format!(
         "You're running in a Moonship Terminal, number {id}.\n\n\
-         Moonship gives your shell MOONSHIP_TERMINAL={id}. Use the `moonship`\n\
-         command to open Terminals, run programs in them, read their screens and\n\
-         wait for them: none of that takes the user's focus.\n\n\
-         The moonship skill ({call}) tells how; `moonship skill show` prints\n\
+         Your shell has MOONSHIP_TERMINAL={id}. When asked to get another\n\
+         agent's help or when you need a separate terminal, prefer a Helper.\n\
+         Run `moonship open -- <command>...` to open it under yours without\n\
+         taking focus. Use an interactive agent such as codex or claude with a\n\
+         specific prompt. Keep its id for `moonship read` and `moonship write`.\n\n\
+         The moonship skill ({call}) and `moonship skill show` give\n\
          the same guide.\n"
     )
 }
@@ -10662,7 +10890,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
         }
         open = line.starts_with("    ");
     }
-    assert_eq!(examples.len(), 7, "{examples:?}");
+    assert_eq!(examples.len(), 8, "{examples:?}");
     // The programs the examples run: tests that fail, a server that is
     // ready after a moment, a build, and a server that tells what it reads.
     // And a `sleep` that, once a file named `hurry` is in the project,
@@ -10714,17 +10942,15 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     // The Terminals the layout tells of, by their ids.
     let sits = |id: &str| layout().split(|c: char| !c.is_ascii_digit()).any(|word| word == id);
 
-    // Before Moonship has a Status of the shell's, what it opens is a Tab
-    // at the end of the Sidebar; the user's focus stays.
+    // Even before a first Status its Helper opens in the background.
     let (said, tests) = run(1);
     assert!(said.starts_with("ended with 3\n2 passed, 1 failed\n"), "{said}");
-    assert_eq!(layout(), format!("tab {other}\ntab {me}\ntab {tests}\nfocus {other}\n"));
+    assert_eq!(layout(), format!("tab {other}\ntab {me}\nhelper {tests} {me}\nfocus {other}\n"));
     // It stays when its program ends, until it is closed.
     assert_eq!(ms.ok(&["read", &tests]).lines().next(), Some("2 passed, 1 failed"));
     ms.ok(&["close", &tests]);
 
-    // Once it reports a Status it is an Agent, and what it opens is its
-    // Helper: a Pane beside it. The user's focus stays.
+    // Reporting a Status changes neither the placement nor the focus.
     ms.ok(&["write", &me, "printf '\\033]7501;state=working:app=test-agent\\033\\\\'\r"]);
     let deadline = Instant::now() + Duration::from_secs(5);
     while !ms.ok(&["status"]).starts_with(&format!("{me}\tworking")) {
@@ -10733,7 +10959,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     }
     let (said, tests) = run(1);
     assert!(said.starts_with("ended with 3\n2 passed, 1 failed\n"), "{said}");
-    assert_eq!(layout(), format!("tab {other}\nsplit row({me}:1,{tests}:1)\nhelper {tests} {me}\nfocus {other}\n"));
+    assert_eq!(layout(), format!("tab {other}\ntab {me}\nhelper {tests} {me}\nfocus {other}\n"));
 
     // A server, waited for until it says it is ready, however long before
     // the minute is over that takes; then its screen.
@@ -10774,6 +11000,12 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     assert_eq!(run(7), (String::new(), shell.clone()));
     assert!(sits(&server) && !sits(&shell) && !ms.run(&["read", &shell]).status.success(), "{}", layout());
     assert!(layout().ends_with(&format!("focus {other}\n")), "{}", layout());
+    // An interactive agent can be asked for help, read and answered.
+    let (_, review) = run(8);
+    ms.wait_for_screen(&review, |rows| rows.iter().any(|line| line.starts_with("reported ")));
+    assert!(layout().contains(&format!("helper {review} {me}\nfocus {other}\n")));
+    ms.ok(&["write", &review, "Thank you\r"]);
+    assert_eq!(ms.exit_code(&review), Some(0));
 }
 
 #[test]

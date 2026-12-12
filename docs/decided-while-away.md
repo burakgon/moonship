@@ -3,6 +3,23 @@
 Choices made without asking, so that work could go on. Each is reversible;
 say the word and it changes.
 
+## Helpers in 0.1.6
+
+- Any Terminal can open a Helper, including a shell and an Agent that
+  has yet to report a Status. This replaces the earlier placement in
+  an Agent’s Split. A command opens one in the background. A click on
+  New Helper opens one ready to type in.
+- One Helper shows at a time. ⌘W goes back one level. Escape goes to
+  the program, so the user can still interrupt an Agent or leave a mode
+  in an editor. Close Terminal on the row’s menu ends the program.
+- Moving a Helper to a Tab or a Split takes its own branch with it.
+  Keeping Helpers when closing their opener makes each direct Helper a
+  Tab. A confirmation covers only Helpers already counted on the card
+  and still under the same opener when the Core receives the answer.
+- The Keeper and older Apps can still read the layout. On the wire a
+  Helper has a Tab and its original link. A reader that knows branches
+  takes those Terminals out of the Tab list or out of an older Split.
+
 ## Terminal engine
 
 - **Text is always UTF-8.** Bytes above ASCII are never read as C1

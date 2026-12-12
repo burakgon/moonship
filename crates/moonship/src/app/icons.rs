@@ -21,6 +21,11 @@ pub enum Icon {
     /// divided across or down.
     PaneRight,
     PaneBelow,
+    /// Branch with a plus, arrow out of a card, and disclosure chevrons.
+    NewHelper,
+    Detach,
+    Right,
+    Down,
     /// Closes a Terminal: a cross.
     Close,
 }
@@ -107,7 +112,8 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 /// An icon's box, in points.
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
-        Icon::Plus | Icon::Prompt | Icon::Agent | Icon::Spinner(_) | Icon::PaneRight | Icon::PaneBelow | Icon::Close => (14.0, 14.0),
+        Icon::Plus | Icon::Prompt | Icon::Agent | Icon::Spinner(_) | Icon::PaneRight | Icon::PaneBelow | Icon::Close
+        | Icon::NewHelper | Icon::Detach | Icon::Right | Icon::Down => (14.0, 14.0),
     }
 }
 
@@ -161,6 +167,21 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
             });
             frame
         }
+        Icon::NewHelper => vec![
+            line((2.0, 2.0), (2.0, 8.0), 1.4),
+            line((2.0, 8.0), (3.2, 9.2), 1.4),
+            line((3.2, 9.2), (5.0, 9.2), 1.4),
+            line((6.4, 9.2), (12.4, 9.2), 1.4),
+            line((9.4, 6.2), (9.4, 12.2), 1.4),
+            line((2.0, 2.0), (5.2, 2.0), 1.4),
+        ],
+        Icon::Detach => vec![
+            line((2.0, 5.0), (2.0, 12.0), 1.3), line((2.0, 12.0), (9.0, 12.0), 1.3),
+            line((5.0, 9.0), (11.8, 2.2), 1.4), line((6.5, 2.2), (11.8, 2.2), 1.4),
+            line((11.8, 2.2), (11.8, 7.5), 1.4),
+        ],
+        Icon::Down => vec![line((3.0, 5.2), (7.0, 9.2), 1.5), line((7.0, 9.2), (11.0, 5.2), 1.5)],
+        Icon::Right => vec![line((5.2, 3.0), (9.2, 7.0), 1.5), line((9.2, 7.0), (5.2, 11.0), 1.5)],
         Icon::Close => vec![line((3.2, 3.2), (10.8, 10.8), 1.3), line((10.8, 3.2), (3.2, 10.8), 1.3)],
     };
     (size(icon), parts)

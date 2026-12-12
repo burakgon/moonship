@@ -1,21 +1,21 @@
 # Moonship
 
-A home for terminals and the coding agents that run in them: every terminal sits in one flat list, any of them can be shown alone or side by side, and none of them dies when the software around it updates or crashes.
+A home for terminals and the coding agents that run in them. Every terminal has a place in the Sidebar and survives updates and crashes of the software around it.
 
 ## Language
 
 ### What the user sees
 
 **Terminal**:
-A running program, a shell or an agent, together with its screen and scrollback. It is the only thing a user opens, moves and closes; nothing sits above it.
+A running program, a shell or an agent, together with its screen and scrollback. It is the only thing a user opens, moves and closes.
 _Avoid_: session, block, space, workspace, process
 
 **Sidebar**:
-The single flat vertical list on the left that shows every Terminal.
+The list on the left that shows each Terminal with its Helpers in a branch below it. The user can fold each branch.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
-The part of the window beside the Sidebar. It shows exactly one Tab or one Split at a time.
+The part of the window beside the Sidebar. It shows one Tab or one Split at a time, with room for a Helper over it.
 _Avoid_: canvas, viewport, stage
 
 **Tab**:
@@ -27,11 +27,11 @@ A Terminal that belongs to a Split. Dragging a Pane out to the Sidebar makes it 
 _Avoid_: block, split (for a single Terminal)
 
 **Split**:
-A group of Terminals shown side by side. Several Splits can exist at once; selecting any of their Terminals shows the whole Split in the Main area. A Split appears in the Sidebar as one joined group, and it is the only grouping there is.
+A group of Terminals shown side by side. Several Splits can exist at once; selecting any of their Terminals shows the whole Split in the Main area. A Split appears in the Sidebar as one joined group.
 _Avoid_: layout, window, workspace, folder
 
 **Pin**:
-A mark that keeps a Terminal at the top of the Sidebar.
+A mark that keeps a Terminal and its group at the top of the Sidebar. Pinning a Helper keeps it with its opener.
 _Avoid_: favorite, star
 
 **Name**:
@@ -81,7 +81,7 @@ A Status guessed for a program that sends attention signals, such as a bell or a
 _Avoid_: detected status, heuristic status
 
 **Helper**:
-A Terminal that an Agent opened, for example to run a dev server. It joins its Agent's Split as a Pane without taking focus, and stays linked to it.
+A Terminal linked to the Terminal that opened it. It appears under its opener in the Sidebar and in the opener’s header. Selecting it shows a card over the Main area where the user can read and type. A Helper can open its own Helpers.
 _Avoid_: child, subprocess, background job
 
 **Alert**:

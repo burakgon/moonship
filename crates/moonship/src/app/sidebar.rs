@@ -1,9 +1,11 @@
-//! The Sidebar: every Terminal in one flat list, as the Core tells it,
+//! The Sidebar: every Terminal with its Helpers, as the Core tells it,
 //! drawn down the left of the App's window; and which of them the Main
 //! area beside it shows.
 
+mod helpers;
+
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -42,6 +44,12 @@ pub enum Button {
     /// program's work. From its card, or from its row.
     Close(u32),
     RowClose(u32),
+    NewHelper(u32),
+    Peek(u32),
+    More(u32, usize),
+    Fold(u32),
+    Hide(u32),
+    Detach(u32),
     /// Installs an update, or fetches and installs it, or looks again for
     /// one: the pill left of +.
     Update,
@@ -51,6 +59,10 @@ impl Button {
     fn icon(self) -> Icon {
         match self {
             Button::New | Button::Update => Icon::Plus,
+            Button::NewHelper(_) => Icon::NewHelper,
+            Button::Hide(_) => Icon::Down,
+            Button::Detach(_) => Icon::Detach,
+            Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
             Button::Right(_) => Icon::PaneRight,
             Button::Below(_) => Icon::PaneBelow,
             Button::Close(_) | Button::RowClose(_) => Icon::Close,
@@ -61,6 +73,12 @@ impl Button {
     fn name(self) -> String {
         match self {
             Button::New => "new".into(),
+            Button::NewHelper(id) => format!("{id}.new-helper"),
+            Button::Peek(id) => format!("{id}.peek"),
+            Button::More(id, _) => format!("{id}.more"),
+            Button::Fold(id) => format!("{id}.fold"),
+            Button::Hide(id) => format!("{id}.hide"),
+            Button::Detach(id) => format!("{id}.detach"),
             Button::Right(id) => format!("{id}.right"),
             Button::Below(id) => format!("{id}.below"),
             Button::Close(id) => format!("{id}.close"),
@@ -312,7 +330,7 @@ pub fn follow(told: &Shared, waker: &Waker) {
                 match Reply::decode(&message) {
                     Some(Reply::Sidebar(sidebar)) => {
                         // What a Terminal that is gone was, goes with it.
-                        told.facts.retain(|&id, _| sidebar.rows.iter().any(|row| row.contains(id)));
+                        told.facts.retain(|&id, _| sidebar.contains(id));
                         told.sidebar = sidebar;
                     }
                     Some(Reply::Facts(facts)) => {
@@ -359,7 +377,7 @@ pub struct Shown {
     pub header: Rect,
     pub room: Rect,
     /// All of its part of the Main area: its card.
-    part: Rect,
+    pub(super) part: Rect,
 }
 
 /// A Terminal's row, where it is laid out.
@@ -369,6 +387,7 @@ struct Line {
     rect: Rect,
     /// It is one of a Split's rows: the Split's place among the Sidebar's.
     split: Option<usize>,
+    depth: usize,
 }
 
 /// The Sidebar as the window has it: what the Core last told, where each
@@ -405,6 +424,10 @@ pub struct Bar {
     strip: Option<Rect>,
     entries: Vec<(u32, Rect)>,
     lines: Vec<Line>,
+    folded: HashSet<u32>,
+    scroll: f64,
+    scroll_max: f64,
+    reveal: Option<u32>,
     /// What the Main area shows, and the dividers between them.
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
@@ -439,6 +462,8 @@ pub struct Bar {
     /// For each Terminal with a row, its name, and how wide that is in its
     /// row and in its card's header, in pixels.
     names: HashMap<u32, (String, i32, i32)>,
+    /// Names and folders need measuring only when Facts or scale change.
+    measured: bool,
     /// How wide each Status's name is written, in pixels: idle, working,
     /// blocked, done, error.
     words: [i32; 5],
@@ -464,6 +489,10 @@ impl Bar {
             strip: None,
             entries: Vec::new(),
             lines: Vec::new(),
+            folded: HashSet::new(),
+            scroll: 0.0,
+            scroll_max: 0.0,
+            reveal: None,
             shown: Vec::new(),
             dividers: Vec::new(),
             zoomed: None,
@@ -483,6 +512,7 @@ impl Bar {
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             folders: HashMap::new(),
             names: HashMap::new(),
+            measured: false,
             words: [0; 5],
             update: None,
         }
@@ -513,10 +543,17 @@ impl Bar {
     /// Measures each Terminal's name and what its row calls its folder, as
     /// they change, and the Statuses' names, once.
     pub fn measure(&mut self, glyphs: &mut Glyphs) {
-        let lines = &self.lines;
-        self.names.retain(|id, _| lines.iter().any(|line| line.id == *id));
-        for i in 0..self.lines.len() {
-            let id = self.lines[i].id;
+        if let Some((_, text, _, width)) = &mut self.update
+            && *width == 0
+        {
+            *width = (glyphs.width(text, Style::Note) * self.scale).ceil() as i32;
+        }
+        if self.measured {
+            return;
+        }
+        self.measured = true;
+        self.names.retain(|id, _| self.facts.contains_key(id));
+        for &id in self.facts.keys() {
             if self.names.get(&id).is_some_and(|(known, ..)| *known == self.name(id)) {
                 continue;
             }
@@ -524,11 +561,6 @@ impl Bar {
             let mut width = |style| (glyphs.width(&name, style) * self.scale).ceil() as i32;
             let (row, header) = (width(Style::Title), width(Style::Heading));
             self.names.insert(id, (name, row, header));
-        }
-        if let Some((_, text, _, width)) = &mut self.update
-            && *width == 0
-        {
-            *width = (glyphs.width(text, Style::Note) * self.scale).ceil() as i32;
         }
         if self.words[0] == 0 {
             for (word, name) in self.words.iter_mut().zip(STATUSES) {
@@ -605,7 +637,8 @@ impl Bar {
     /// row, or in the header of its card.
     pub fn spinning(&self) -> bool {
         let height = self.size.1 as i32;
-        self.lines.iter().any(|line| line.rect.y < height && self.working(line.id)) || self.shown.iter().any(|shown| self.working(shown.id))
+        self.lines.iter().any(|line| line.rect.y < height && line.rect.y + line.rect.height > 0 && self.working(line.id))
+            || self.shown.iter().any(|shown| self.working(shown.id))
     }
 
     /// Whether an Agent reported it is working: shown by an arc that
@@ -714,7 +747,21 @@ impl Bar {
         let head = BUTTONS.into_iter().filter(|_| !self.hidden).map(|button| (button, self.button(button)));
         let row = self.pointed_row().map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
         let update = self.update_pill().filter(|_| self.update.as_ref().is_some_and(|(_, _, active, _)| *active)).map(|pill| (Button::Update, pill));
-        head.chain(update).chain(self.card_buttons_shown()).chain(row).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
+        if self.owns(x) {
+            if self.in_head(y) {
+                return head.chain(update).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button);
+            }
+            if let Some((button, _)) = row.filter(|(_, rect)| rect.contains(x, y)) {
+                return Some(button);
+            }
+            let line = self.lines.iter().find(|line| y >= f64::from(line.rect.y) && y < f64::from(line.rect.y + line.rect.height))?;
+            return self.fold_rect(line).filter(|rect| rect.contains(x, y)).map(|_| Button::Fold(line.id));
+        }
+        let shown = self.shown.iter().rev().find(|shown| shown.part.contains(x, y))?;
+        if !shown.header.contains(x, y) {
+            return None;
+        }
+        self.visible_buttons(shown).into_iter().find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
     }
 
     /// The pointer is at a pixel of the window, or where the Sidebar minds
@@ -736,7 +783,7 @@ impl Bar {
     /// anew under a pointer that did not move shows no buttons until it
     /// does, as one that slid there may be about to be clicked for another.
     fn pointed_card(&self) -> Option<u32> {
-        self.card_under().filter(|&id| self.came_to.0 == Some(id))
+        self.card_under().filter(|&id| self.came_to.0 == Some(id) && self.popup().is_none_or(|popup| popup.id == id))
     }
 
     /// The row under the pointer, if the pointer came to it.
@@ -746,11 +793,14 @@ impl Bar {
 
     fn card_under(&self) -> Option<u32> {
         let (x, y) = self.pointer?;
-        self.shown.iter().find(|shown| shown.part.contains(x, y)).map(|shown| shown.id)
+        self.shown.iter().rev().find(|shown| shown.part.contains(x, y)).map(|shown| shown.id)
     }
 
     fn row_under(&self) -> Option<Line> {
         let (x, y) = self.pointer?;
+        if !self.owns(x) || self.in_head(y) {
+            return None;
+        }
         self.lines.iter().find(|line| line.rect.contains(x, y)).copied()
     }
 
@@ -800,10 +850,17 @@ impl Bar {
         let text_x = self.header_text_x(header);
         let mut end = header.x + header.width - px(size::CARD_BUTTON_END);
         let mut buttons = Vec::new();
-        for button in [Button::Close(shown.id), Button::Below(shown.id), Button::Right(shown.id)] {
+        let id = shown.id;
+        let actions: &[Button] = if self.parent(id).is_some() {
+            &[Button::Hide(id), Button::Detach(id), Button::NewHelper(id)]
+        } else {
+            &[Button::Close(id), Button::Below(id), Button::Right(id), Button::NewHelper(id)]
+        };
+        let reserve = if self.children(id).is_empty() { 0 } else { px(42.0) };
+        for &button in actions {
             let least = match button {
-                Button::Close(_) => text_x,
-                _ => text_x + px(size::TITLE_LEAST) + px(size::FOLDER_GAP),
+                Button::Close(_) | Button::Hide(_) => text_x,
+                _ => text_x + px(size::TITLE_LEAST) + px(size::FOLDER_GAP) + reserve,
             };
             if end - side < least {
                 break;
@@ -817,9 +874,7 @@ impl Bar {
     /// The buttons the cards show: those of the card keys go to, and of the
     /// one under the pointer.
     fn card_buttons_shown(&self) -> Vec<(Button, Rect)> {
-        let (focus, pointed) = (self.focus(), self.pointed_card());
-        let showing = |shown: &&Shown| focus == Some(shown.id) || pointed == Some(shown.id);
-        self.shown.iter().filter(showing).flat_map(|shown| self.card_buttons(shown)).collect()
+        self.shown.iter().flat_map(|shown| self.visible_buttons(shown)).collect()
     }
 
     /// Whether a press at a pixel of the window, on none of the head's
@@ -867,7 +922,7 @@ impl Bar {
             (f64::from(line.rect.width) / 2.0, f64::from(line.rect.height) / 2.0)
         };
         let home = self.sidebar.rows.iter().position(|row| *row == Node::Terminal(id));
-        let pinned = self.sidebar.pinned.contains(&id);
+        let pinned = self.sidebar.pinned.iter().any(|&pin| self.sidebar.helpers.root(pin) == id);
         self.drag = Some(Drag { id, grab, size: (line.rect.width, line.rect.height), at, drop: None, home, pinned });
         // Its row leaves its place: where the others lie without it.
         self.lay_out(self.size, self.scale);
@@ -906,7 +961,7 @@ impl Bar {
     /// Where a Terminal goes, let go of over a Pane: beside it, on the side
     /// whose edge the pointer is nearest, its half shown inset a little.
     fn drop_on_pane(&self, id: u32, (x, y): (f64, f64)) -> Option<Drop> {
-        let shown = self.shown.iter().find(|shown| shown.part.contains(x, y) && shown.id != id)?;
+        let shown = self.shown.iter().find(|shown| shown.part.contains(x, y) && shown.id != id && self.parent(shown.id).is_none())?;
         let part = shown.part;
         let (dx, dy) = ((x - f64::from(part.x)) / f64::from(part.width) - 0.5, (y - f64::from(part.y)) / f64::from(part.height) - 0.5);
         let side = match (dx.abs() > dy.abs(), dx > 0.0, dy > 0.0) {
@@ -953,9 +1008,17 @@ impl Bar {
         if !std::mem::take(&mut told.changed) {
             return false;
         }
+        let before = self.focus();
         self.sidebar.clone_from(&told.sidebar);
         self.facts.clone_from(&told.facts);
+        self.measured = false;
         drop(told);
+        // The Core may coalesce a focus and a close into one report.
+        // A vanished choice must not swallow the return to its opener.
+        if self.focus.is_some_and(|id| !self.sidebar.contains(id)) {
+            self.asked.retain(|&id| self.sidebar.contains(id));
+            self.focus = self.sidebar.focus;
+        }
         if self.sidebar.focus != self.told_focus {
             self.told_focus = self.sidebar.focus;
             if let Some(id) = self.told_focus {
@@ -970,17 +1033,25 @@ impl Bar {
                 }
             }
         }
+        self.folded.retain(|id| !self.sidebar.helpers.children(*id).is_empty());
+        if self.focus() != before && let Some(id) = self.focus() {
+            self.reveal(id);
+        }
         self.lay_out(self.size, self.scale);
         true
     }
 
     /// The Terminal keys go to: the one last looked at, else the first.
     pub fn focus(&self) -> Option<u32> {
-        let mut first = Vec::new();
-        if let Some(row) = self.sidebar.rows.first() {
-            row.terminals(&mut first);
-        }
-        self.focus.filter(|&id| self.sidebar.rows.iter().any(|row| row.contains(id))).or(first.first().copied())
+        self.focus.filter(|&id| self.sidebar.contains(id)).or_else(|| {
+            let mut row = self.sidebar.rows.first()?;
+            loop {
+                match row {
+                    Node::Terminal(id) => return Some(*id),
+                    Node::Row(parts) | Node::Column(parts) => row = &parts.first()?.0,
+                }
+            }
+        })
     }
 
     /// The Main area: beside the Sidebar, a margin in from the window's
@@ -998,8 +1069,7 @@ impl Bar {
 
     /// The Helpers Terminal `id` opened, that are still open.
     pub fn helpers_of(&self, id: u32) -> Vec<u32> {
-        let ids = self.ids();
-        self.sidebar.helpers.iter().filter(|&&(helper, agent)| agent == id && ids.contains(&helper)).map(|&(helper, _)| helper).collect()
+        self.sidebar.helpers.descendants(id).map(|(child, _)| child).collect()
     }
 
     /// The folder Terminal `id`'s program works in, as the Core last told
@@ -1014,7 +1084,7 @@ impl Bar {
         for row in &self.sidebar.rows {
             row.terminals(&mut ids);
         }
-        ids
+        self.sidebar.helpers.in_order(ids)
     }
 
     /// What the Core told of each Terminal's Agent.
@@ -1078,6 +1148,9 @@ impl Bar {
 
     /// The Agent whose entry in the Attention strip is at a pixel.
     pub fn entry_at(&self, x: f64, y: f64) -> Option<u32> {
+        if self.in_head(y) {
+            return None;
+        }
         self.entries.iter().find(|(_, rect)| rect.contains(x, y)).map(|&(id, _)| id)
     }
 
@@ -1085,6 +1158,7 @@ impl Bar {
     /// Core is to be asked to look at it too.
     pub fn look_at(&mut self, id: u32) {
         self.focus = Some(id);
+        self.reveal(id);
         // The Core tells nothing back of a Terminal it looked at already:
         // what is asked so stays, until something asked after it comes back.
         if self.asked.len() == ASKED {
@@ -1112,6 +1186,9 @@ impl Bar {
     /// Zooms the focused Pane of a Split to fill the Main area, or puts it
     /// back. Whether the zoom state changed.
     pub fn toggle_zoom(&mut self) -> bool {
+        if self.popup().is_some() {
+            return false;
+        }
         if self.zoomed.take().is_some() {
             self.lay_out_main();
             return true;
@@ -1187,7 +1264,8 @@ impl Bar {
         let px = |points: f64| (points * self.scale).round() as i32;
         let area = self.main_area();
         let (mut parts, mut dividers) = (Vec::new(), Vec::new());
-        let focus = self.focus();
+        let selected = self.focus();
+        let focus = selected.map(|id| self.sidebar.helpers.root(id));
         let row = self.sidebar.rows.iter().find(|row| focus.is_some_and(|id| row.contains(id)));
         if let Some((id, members)) = &self.zoomed {
             let mut now = Vec::new();
@@ -1202,6 +1280,10 @@ impl Bar {
             parts.push((id, area));
         } else if let Some(row) = row {
             divide(row, area, px(size::GUTTER).max(1), px(size::LEAST), &mut parts, &mut dividers);
+        }
+        if let Some(id) = selected.filter(|id| Some(*id) != focus) {
+            let owner = parts.iter().find(|(pane, _)| Some(*pane) == focus).map_or(area, |(_, rect)| *rect);
+            parts.push((id, self.popup_rect(owner)));
         }
         self.shown = parts
             .into_iter()
@@ -1222,6 +1304,7 @@ impl Bar {
         if scale != self.scale {
             self.folders.clear();
             self.names.clear();
+            self.measured = false;
             self.words = [0; 5];
         }
         (self.size, self.scale) = (size, scale);
@@ -1252,7 +1335,8 @@ impl Bar {
             y += px(size::STRIP_GAP);
         }
         (self.strip, self.entries) = (strip, entries);
-        let pinned = |row: &Node| self.sidebar.pinned.iter().any(|&id| row.contains(id));
+        let roots: Vec<_> = self.sidebar.pinned.iter().map(|&pin| self.sidebar.helpers.root(pin)).collect();
+        let pinned = |row: &Node| roots.iter().any(|&id| row.contains(id));
         // A Terminal dragged leaves its row, and room is left where it would
         // go: none over a Pane, which it would join.
         let dragged = self.drag.map(|drag| drag.id);
@@ -1306,9 +1390,15 @@ impl Bar {
             let top = y;
             let (x, w) = if split { (left + px(size::GROUP), width - 2 * px(size::GROUP)) } else { (left, width) };
             for &id in ids {
-                let height = px(if self.message(id).is_empty() { size::ROW } else { size::ROW_TALL });
-                lines.push(Line { id, rect: Rect { x, y, width: w, height }, split: split.then_some(*i) });
-                y += height + gap;
+                let expanded = |id| !self.folded.contains(&id) && Some(id) != dragged;
+                let branch = self.sidebar.helpers.branch(id, expanded).filter(|&(child, _)| Some(child) != dragged);
+                for (id, depth) in std::iter::once((id, 0)).chain(branch) {
+                    let height = px(if self.message(id).is_empty() { size::ROW } else { size::ROW_TALL });
+                    let inset = if depth == 0 && self.children(id).is_empty() { 0 } else { px(18.0 + 16.0 * depth.min(5) as f64) };
+                    let rect = Rect { x: x + inset, y, width: w - inset, height };
+                    lines.push(Line { id, rect, split: split.then_some(*i), depth });
+                    y += height + gap;
+                }
             }
             slots.push((f64::from(top + y - gap) / 2.0 - f64::from(shift), *row_pinned));
             if split {
@@ -1317,6 +1407,7 @@ impl Bar {
             last_pinned = Some(*row_pinned);
         }
         (self.lines, self.slots, self.rule, self.room) = (lines, slots, rule, room);
+        self.position_list(y);
         self.lay_out_main();
     }
 
@@ -1325,8 +1416,10 @@ impl Bar {
     pub fn glide(&mut self, now: Instant) -> bool {
         let step = self.glided.map_or(1.0 / 120.0, |then| now.saturating_duration_since(then).as_secs_f64()).min(1.0 / 30.0);
         let pull = 1.0 - (-step / GLIDE).exp();
-        let lines = &self.lines;
-        self.drawn.retain(|id, _| lines.iter().any(|line| line.id == *id));
+        if self.drawn.len() > self.lines.len() {
+            let ids: HashSet<_> = self.lines.iter().map(|line| line.id).collect();
+            self.drawn.retain(|id, _| ids.contains(id));
+        }
         let mut moving = false;
         for line in &self.lines {
             let to = (f64::from(line.rect.x), f64::from(line.rect.y));
@@ -1500,10 +1593,14 @@ impl Bar {
         marks.push(Mark::Icon { icon, x, y: header.y + (header.height - px(height)) / 2, color: [r, g, b, 255] });
         let text_x = self.header_text_x(header);
         let buttons = self.card_buttons(shown);
-        let end = match buttons.last() {
+        let mut end = match buttons.last() {
             Some((_, first)) => first.x - px(size::FOLDER_GAP),
             None => header.x + header.width - px(size::HEADER_X),
         };
+        for (button, rect) in self.chips(shown, &buttons) {
+            self.draw_chip(button, rect, theme, marks);
+            end = rect.x - px(size::FOLDER_GAP);
+        }
         // Another card's, under the pointer, are drawn over its fading.
         if self.focus() == Some(shown.id) {
             for (button, at) in buttons {
@@ -1524,6 +1621,9 @@ impl Bar {
 
     /// The Terminal whose row is at a pixel of the window.
     pub fn hit(&self, x: f64, y: f64) -> Option<u32> {
+        if self.in_head(y) {
+            return None;
+        }
         self.lines.iter().find(|line| line.rect.contains(x, y)).map(|line| line.id)
     }
 
@@ -1585,21 +1685,6 @@ impl Bar {
         let chrome = &theme.chrome;
         let mut marks = Vec::new();
         let rect = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
-        for button in BUTTONS.into_iter().filter(|_| !self.hidden) {
-            self.button_mark(button, self.button(button), theme, &mut marks);
-        }
-        // An update's pill, in the working Status's color, as Status pills
-        // are drawn: deeper under the pointer, when a click does something.
-        if let (Some(pill), Some((_, text, active, _))) = (self.update_pill(), &self.update) {
-            let [r, g, b] = chrome.status[1];
-            let over = *active && self.pointer.is_some_and(|(x, y)| pill.contains(x, y));
-            marks.push(rect(pill, size::UPDATE / 2.0, [r, g, b, if over { 0x55 } else { 0x2e }]));
-            let color = if *active { [r, g, b] } else { chrome.secondary };
-            // Its words in the room inside its padding, and the pixel each
-            // side antialiasing draws beyond.
-            let pad = px(size::PILL_X + 3.0) - 1;
-            marks.push(Mark::Label { text: Cow::Borrowed(text), style: Style::Note, x: pill.x + pad, y: pill.y + px(size::UPDATE / 2.0 + 4.0), width: (pill.width - 2 * pad).max(0) as u16, align: Align::Center, color });
-        }
         if let Some(rule) = self.rule {
             marks.push(rect(rule, 0.0, chrome.rule));
         }
@@ -1615,15 +1700,40 @@ impl Bar {
             i += rows.len();
             let (first, last) = (rows[0], rows[rows.len() - 1]);
             let reach = px(size::GROUP);
-            let group = Rect { x: first.x - reach, y: first.y - reach, width: first.width + 2 * reach, height: last.y + last.height - first.y + 2 * reach };
+            let group = Rect { x: px(size::PAD), y: first.y - reach, width: self.side() - 2 * px(size::PAD), height: last.y + last.height - first.y + 2 * reach };
             marks.push(rect(group, size::GROUP_RADIUS, chrome.group));
         }
         let grouped = blend(chrome.window, chrome.group);
+        self.tree_marks(theme, &mut marks);
         for line in &self.lines {
-            self.row(line.id, self.drawn(line), if line.split.is_some() { grouped } else { chrome.window }, theme, &mut marks);
+            let at = self.drawn(line);
+            if at.y < self.size.1 as i32 && at.y + at.height > px(size::HEAD) {
+                self.row(line.id, at, if line.split.is_some() { grouped } else { chrome.window }, theme, &mut marks);
+            }
+        }
+        if !self.hidden && self.scroll > 0.0 {
+            let [r, g, b] = chrome.window;
+            marks.push(rect(Rect { x: 0, y: 0, width: self.side(), height: px(size::HEAD) }, 0.0, [r, g, b, 255]));
+        }
+        for button in BUTTONS.into_iter().filter(|_| !self.hidden) {
+            self.button_mark(button, self.button(button), theme, &mut marks);
+        }
+        // An update's pill, in the working Status's color, as Status pills
+        // are drawn: deeper under the pointer, when a click does something.
+        if let (Some(pill), Some((_, text, active, _))) = (self.update_pill(), &self.update) {
+            let [r, g, b] = chrome.status[1];
+            let over = *active && self.pointer.is_some_and(|(x, y)| pill.contains(x, y));
+            marks.push(rect(pill, size::UPDATE / 2.0, [r, g, b, if over { 0x55 } else { 0x2e }]));
+            let color = if *active { [r, g, b] } else { chrome.secondary };
+            // Its words in the room inside its padding, and the pixel each
+            // side antialiasing draws beyond.
+            let pad = px(size::PILL_X + 3.0) - 1;
+            marks.push(Mark::Label { text: Cow::Borrowed(text), style: Style::Note, x: pill.x + pad, y: pill.y + px(size::UPDATE / 2.0 + 4.0), width: (pill.width - 2 * pad).max(0) as u16, align: Align::Center, color });
         }
         for shown in &self.shown {
-            self.card(shown, theme, &mut marks);
+            if self.parent(shown.id).is_none() {
+                self.card(shown, theme, &mut marks);
+            }
         }
         // With no Terminal to show, the Main area is an empty card.
         if self.shown.is_empty() {
@@ -1635,7 +1745,7 @@ impl Bar {
     /// What is drawn over the Terminals: the Panes keys do not go to,
     /// faded toward the window; and a Terminal being dragged, where it would
     /// go and its row under the pointer.
-    pub fn over(&self, theme: &Theme) -> Vec<Mark<'_>> {
+    fn above_panes(&self, theme: &Theme) -> Vec<Mark<'_>> {
         let px = |points: f64| (points * self.scale).round() as i32;
         let focus = self.focus();
         let [r, g, b] = theme.chrome.window;
@@ -1655,6 +1765,12 @@ impl Bar {
                 self.button_mark(button, at, theme, &mut marks);
             }
         }
+        marks
+    }
+
+    pub fn over(&self, theme: &Theme) -> Vec<Mark<'_>> {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let mut marks = if self.popup().is_some() { Vec::new() } else { self.above_panes(theme) };
         if let Some(drag) = self.drag {
             if let Some(Drop::Pane { zone, .. }) = drag.drop {
                 let [r, g, b] = theme.cursor;
@@ -1691,6 +1807,14 @@ impl Bar {
             text += &format!("edge sidebar {edge}\n");
         }
         text.extend(self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)));
+        for line in &self.lines {
+            if let Some(rect) = self.fold_rect(line) {
+                text += &format!("button {} {rect}\n", Button::Fold(line.id).name());
+            }
+        }
+        if let Some(shown) = self.popup() {
+            text += &format!("popup {} {}\n", shown.id, shown.part);
+        }
         // `folder <id> ... <name>`: what a row calls its Terminal's folder,
         // unless the pointer is over it.
         let pointed = self.pointed_row().map(|line| line.id);
@@ -1888,6 +2012,65 @@ mod tests {
     }
 
     #[test]
+    fn a_helper_gone_before_the_core_echoes_its_focus_returns_keys_to_its_opener() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add(2);
+        layout.add_helper(3, 2);
+        layout.focus(2).unwrap();
+        let tell = |layout: &crate::layout::Layout| {
+            let mut told = lock(&told);
+            told.sidebar = layout.sidebar();
+            told.changed = true;
+        };
+        tell(&layout);
+        bar.take();
+        bar.look_at(3);
+        layout.focus(3).unwrap();
+        layout.remove(3);
+        tell(&layout);
+        bar.take();
+        assert_eq!(bar.focus(), Some(2));
+        assert!(bar.asked.is_empty());
+        layout.add_helper(4, 1);
+        layout.remove(2);
+        assert_eq!(layout.sidebar().focus, Some(1));
+    }
+
+    #[test]
+    fn a_long_branch_scrolls_into_view_and_a_small_header_never_overlaps_its_controls() {
+        let mut bar = Bar::new(Shared::default());
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        for id in 2..=101 {
+            layout.add_helper(id, 1);
+        }
+        bar.sidebar = layout.sidebar();
+        bar.lay_out((900, 450), 1.0);
+        bar.look_at(101);
+        bar.lay_out(bar.size, bar.scale);
+        let last = bar.lines.last().unwrap().rect;
+        assert!(last.y + last.height <= 450 && last.y > 0 && bar.scroll > 0.0);
+        assert_eq!(bar.popup().unwrap().id, 101);
+        assert!(bar.scroll_list(10.0, true));
+        assert!(bar.fold(1));
+        assert_eq!(bar.lines.len(), 1);
+        assert_eq!(bar.scroll, 0.0);
+        bar.look_at(1);
+        for width in 1..800 {
+            let mut shown = bar.shown[0];
+            shown.header.width = width;
+            let mut end = shown.header.x + width;
+            for (_, rect) in bar.visible_buttons(&shown) {
+                assert!(rect.x >= shown.header.x && rect.x + rect.width <= end);
+                end = rect.x;
+            }
+        }
+    }
+
+    #[test]
     fn what_is_measured_in_pixels_is_measured_again_at_another_scale() {
         let mut bar = Bar::new(Shared::default());
         bar.facts.insert(1, Facts { id: 1, folder: "/somewhere/moonship".into(), ..Facts::default() });
@@ -1924,7 +2107,7 @@ mod tests {
         bar.lay_out((260 + 1200 + 8, 700), 1.0);
         bar.measure(&mut glyphs(1.0));
         bar.look_at(1);
-        assert_eq!(buttons(&bar), ["1.close", "1.below", "1.right"]);
+        assert_eq!(buttons(&bar), ["1.close", "1.below", "1.right", "1.new-helper"]);
         let at_one = folders(&bar);
         assert_eq!(at_one.len(), 2, "{at_one:?}");
         // Each folder ends before where its card's buttons go, shown or not.
@@ -1936,7 +2119,7 @@ mod tests {
         // go to alone.
         let drawn = |bar: &Bar| -> Vec<(Icon, i32, i32)> {
             let icons = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
-                Mark::Icon { icon: icon @ (Icon::PaneRight | Icon::PaneBelow | Icon::Close), x, y, .. } => Some((icon, x, y)),
+                Mark::Icon { icon: icon @ (Icon::PaneRight | Icon::PaneBelow | Icon::Close | Icon::NewHelper), x, y, .. } => Some((icon, x, y)),
                 _ => None,
             });
             icons.collect()
@@ -1945,6 +2128,7 @@ mod tests {
             let icon = |button| match button {
                 Button::Right(_) => Icon::PaneRight,
                 Button::Below(_) => Icon::PaneBelow,
+                Button::NewHelper(_) => Icon::NewHelper,
                 _ => Icon::Close,
             };
             let side = (14.0 * bar.scale).round() as i32;
@@ -1953,7 +2137,7 @@ mod tests {
         assert_eq!(drawn(&bar), centered(&bar));
         // Keys going to the other, its card shows them, and nothing moves.
         bar.look_at(2);
-        assert_eq!(buttons(&bar), ["2.close", "2.below", "2.right"]);
+        assert_eq!(buttons(&bar), ["2.close", "2.below", "2.right", "2.new-helper"]);
         assert_eq!(folders(&bar), at_one);
         assert_eq!(drawn(&bar), centered(&bar));
         // Alone in a narrow Main area, a card's header keeps its icon, and
@@ -1963,7 +2147,7 @@ mod tests {
         // a point.
         bar.sidebar.rows = vec![Node::Terminal(1)];
         let wanted: [(usize, &[&str]); 8] = [
-            (400, &["1.close", "1.below", "1.right"]),
+            (400, &["1.close", "1.below", "1.right", "1.new-helper"]),
             (149, &["1.close", "1.below", "1.right"]),
             (148, &["1.close", "1.below"]),
             (125, &["1.close", "1.below"]),
@@ -1995,7 +2179,7 @@ mod tests {
             }
         }
         // A card too low for them has none.
-        for (high, shown) in [(24, 3), (23, 0)] {
+        for (high, shown) in [(24, 4), (23, 0)] {
             bar.lay_out((260 + 400 + 8, 8 + high + 8), 1.0);
             bar.look_at(1);
             assert_eq!(buttons(&bar).len(), shown, "{high} high");
