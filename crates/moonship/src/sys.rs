@@ -130,6 +130,7 @@ unsafe extern "C" {
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
     fn getuid() -> u32;
+    fn access(path: *const c_char, mode: c_int) -> c_int;
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
     /// CommonCrypto's, in libSystem.
@@ -345,6 +346,13 @@ pub fn folder(pid: Pid) -> Option<String> {
     String::from_utf8(path.to_vec()).ok().filter(|path| path.starts_with('/'))
 }
 
+/// Can this user execute the file? X_OK is 1 on macOS.
+pub fn executable(path: &Path) -> bool {
+    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: name is NUL-terminated and lives through the call.
+    path.is_file() && unsafe { access(name.as_ptr(), 1) == 0 }
+}
+
 /// `struct termios`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -368,12 +376,25 @@ pub struct RawMode {
 
 impl RawMode {
     pub fn enter(fd: RawFd) -> io::Result<Self> {
+        Self::set(fd, false)
+    }
+
+    /// A Helper edits its own draft but keeps normal output and Ctrl-C.
+    pub fn editor(fd: RawFd) -> io::Result<Self> {
+        Self::set(fd, true)
+    }
+
+    fn set(fd: RawFd, editor: bool) -> io::Result<Self> {
         let mut saved = Termios { c_iflag: 0, c_oflag: 0, c_cflag: 0, c_lflag: 0, c_cc: [0; 20], c_ispeed: 0, c_ospeed: 0 };
         // SAFETY: tcgetattr fills the `struct termios` it is given.
         check(unsafe { tcgetattr(fd, &mut saved) })?;
         let mut raw = saved;
         // SAFETY: cfmakeraw only changes the flags of the struct it is given.
         unsafe { cfmakeraw(&mut raw) };
+        if editor {
+            raw.c_oflag = saved.c_oflag;
+            raw.c_lflag |= 0x80; // ISIG
+        }
         // SAFETY: tcsetattr reads one `struct termios`.
         check(unsafe { tcsetattr(fd, TCSADRAIN, &raw) })?;
         Ok(Self { fd, saved })

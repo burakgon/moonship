@@ -8,6 +8,8 @@ mod attach;
 mod browser;
 mod claude;
 mod cli;
+mod consult;
+mod directory;
 mod core;
 mod crash;
 mod handoff;
@@ -61,6 +63,13 @@ fn main() -> ExitCode {
             Err(message) => Err(message),
         },
         ["resize", id, cols, rows] => resize(id, cols, rows),
+        [cmd @ ("ask" | "assign" | "answer" | "history"), args @ ..] => match consult::run(cmd, args) {
+            Ok(code) => return ExitCode::from(code),
+            Err(message) => Err(message),
+        },
+        ["consult-helper"] => consult::helper(),
+        ["agents"] => directory::show(false),
+        ["agents", "--json"] => directory::show(true),
         ["status"] => status(),
         ["layout"] => layout(),
         ["sidebar"] => sidebar(),
@@ -180,6 +189,18 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship wait <id>                wait for the Terminal's program to exit, and
                                          exit the same way
        moonship resize <id> <cols> <rows> give the Terminal a new size
+       moonship agents [--json]          programs available to ask, and live Agents
+       moonship ask [options] <agent|@id> <question|->
+                                         ask in a new Helper or continue in one
+       moonship assign [options] <agent|@id> <task|->
+                                         give it a task with edits in this folder
+                                         options before the target: --async, --key <key>,
+                                         --model <name>, --parent <id>, --timeout <seconds>,
+                                         --json. Use - to read a message from stdin
+       moonship answer <receipt> [--timeout <seconds>] [--json]
+                                         wait for that turn, leaving the Helper open
+       moonship history <receipt> [--json]
+                                         the conversation, in order
        moonship status                   the Status of every Agent, one per line:
                                          id, status, what it waits for, app, message
        moonship layout                   where every Terminal sits: a line for each

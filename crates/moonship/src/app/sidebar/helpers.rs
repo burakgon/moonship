@@ -30,7 +30,8 @@ impl Bar {
         Some(Cow::Borrowed(match self.button_at(x, y)? {
             Button::Browser(id) if self.browsers.visible(id) => "Hide Browser Pane (⇧⌘B)",
             Button::Browser(_) => "Show Browser Pane (⇧⌘B)",
-            Button::NewHelper(_) => "New Helper (⌥⌘T) · Right-click to choose an agent",
+            Button::NewHelper(_) => "New Helper (⌥⌘T) · Right-click to ask or start an agent",
+            Button::Mode(_) => "Switch between a question and a task with edits (Tab)",
             Button::Hide(_) => "Hide Helper (⌘W)",
             Button::Detach(_) => "Move to Tab",
             Button::Fold(id) if self.folded.contains(&id) => "Show Helpers",

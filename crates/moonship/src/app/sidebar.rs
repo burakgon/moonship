@@ -47,6 +47,7 @@ pub enum Button {
     Close(u32),
     RowClose(u32),
     NewHelper(u32),
+    Mode(u32),
     Peek(u32),
     More(u32, usize),
     Fold(u32),
@@ -66,7 +67,7 @@ impl Button {
             Button::Browser(_) => Icon::Browser,
             Button::Hide(_) => Icon::Down,
             Button::Detach(_) => Icon::Detach,
-            Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
+            Button::Mode(_) | Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
             Button::Right(_) => Icon::PaneRight,
             Button::Below(_) => Icon::PaneBelow,
             Button::Close(_) | Button::RowClose(_) => Icon::Close,
@@ -79,6 +80,7 @@ impl Button {
             Button::Commands => "commands".into(),
             Button::New => "new".into(),
             Button::NewHelper(id) => format!("{id}.new-helper"),
+            Button::Mode(id) => format!("{id}.mode"),
             Button::Peek(id) => format!("{id}.peek"),
             Button::More(id, _) => format!("{id}.more"),
             Button::Fold(id) => format!("{id}.fold"),
@@ -846,6 +848,16 @@ impl Bar {
             _ if over => chrome.label,
             _ => chrome.secondary,
         };
+        if matches!(button, Button::Mode(_)) {
+            let h = px(21.0);
+            let rect = Rect { y: at.y + (at.height - h) / 2, height: h, ..at };
+            marks.push(super::card::filled(rect, 6.0, self.scale, [r, g, b, 0x18]));
+            marks.push(Mark::Label {
+                text: Cow::Borrowed("Ask / Task   ⇥"), style: Style::Note, x: at.x, y: at.y + at.height / 2 + px(4.0),
+                width: at.width as u16, align: Align::Center, color: chrome.label,
+            });
+            return;
+        }
         let (icon, (w, h)) = (button.icon(), icons::size(button.icon()));
         marks.push(Mark::Icon { icon, x: at.x + (at.width - px(w)) / 2, y: at.y + (at.height - px(h)) / 2, color: [r, g, b, 255] });
     }
@@ -891,6 +903,10 @@ impl Bar {
             }
             buttons.push((button, Rect { x: end - side, y: header.y + (header.height - side) / 2, width: side, height: side }));
             end -= side;
+        }
+        let width = px(98.0);
+        if self.facts.get(&id).is_some_and(|f| f.conversation) && end - width >= text_x + px(90.0) + reserve {
+            buttons.push((Button::Mode(id), Rect { x: end - width - px(4.0), y: header.y + (header.height - side) / 2, width, height: side }));
         }
         buttons
     }

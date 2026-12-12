@@ -48,18 +48,18 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 **Conversations that come back.** After a restart your layout returns and Claude Code picks up its conversation where it was; Codex and Pi can do the same through the same resume protocol. Only their own exact resume command ever runs, signed by the terminal it came from.
 
-**Ask another agent for help.** Ask Claude Code to have Codex review a change. Codex opens as a Helper under Claude Code in the Sidebar and appears in its header. Click its name to read the review or type a follow-up. Click outside or press ⌘W to return. The review keeps running and your panes keep their size.
+**Ask another agent for help.** Ask Claude Code to have Codex review a change, then give Codex a test to write. The conversation stays in a Helper under Claude Code. Click its name to follow along or type your own reply. Tab switches between **Ask** for advice and **Task** to allow edits for one turn. Return sends. Click outside or press ⌘W to return while the work continues.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/helpers-dark.png">
-  <img src="docs/images/helpers-light.png" alt="Example of a Codex review open over Claude Code, with a test run nested under the review in the Sidebar">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-conversation-dark.png">
+  <img src="docs/images/agent-conversation-light.png" alt="Claude Code asks Codex about duplicate orders and assigns a test. The user follows up in the same Helper.">
 </picture>
 
-**Open your own Helper.** Click the branch button in a terminal’s header or press ⌥⌘T. Right-click the button to choose an installed agent. A Helper can have Helpers of its own. Fold a branch with its chevron, click the count in the header to search a long list, or choose Move to Tab to keep a Helper in view on its own.
+**Open your own Helper.** Click the branch button in a terminal’s header or press ⌥⌘T. Right-click the button and choose **Ask Codex…** to start a conversation or **Codex** to open its own interactive interface. [A Helper can have Helpers of its own](docs/images/helpers-light.png). Fold a branch with its chevron, click the count in the header to search a long list, or choose Move to Tab to keep a Helper in view on its own.
 
 **Scriptable from inside.** Every terminal has `moonship` on its path, so agents and scripts can open terminals, read and type into them, wait for them to finish and follow every agent's status.
 
-**Agents that know where they are.** Set Up Agents… in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill that teaches them all of that, and tells Claude Code and Codex at the start of each conversation that it runs in a Moonship terminal. Your agent learns to open another agent, a dev server or a test run as a Helper, read its output and send it input without taking your focus.
+**Agents that know where they are.** Set Up Agents… in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill that teaches them all of that, and tells Claude Code and Codex at the start of each conversation that it runs in a Moonship terminal. Your agent can discover installed programs, see which Helpers accept follow-ups and ask for help without taking your focus. It can also run a dev server or tests in a separate Helper.
 
 Moonship refreshes its installed skill on app updates and at launch. It preserves edits and leaves removed skills alone. Agents that cache skills may need a new conversation. Use `moonship skill version` for the bundled revision, `moonship skill status` for each agent and `moonship skill refresh` to repeat the check.
 
@@ -132,6 +132,7 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 ```sh
 moonship open -- claude    # inside Moonship, a Helper under this terminal
 moonship open --tab -- sh  # a separate tab, even from inside Moonship
+moonship agents            # available programs and live agents
 moonship status            # every agent, and what it is doing
 moonship read <id>         # what a terminal shows
 moonship wait <id>         # until its program ends, with its exit code
@@ -139,13 +140,20 @@ moonship sidebar           # the Sidebar, then every change to it
 moonship skill setup       # teach your agents to use Moonship
 ```
 
-For example, run this in a Moonship terminal with Codex installed.
+Inside a Moonship terminal, ask an installed agent to review your change.
+Use the returned terminal number in place of 7 to keep talking in that Helper.
 
 ```sh
-id=$(moonship open -- codex "Review the current diff for regressions. Do not edit files.")
-moonship rename "$id" "Codex review"
-moonship read "$id"
+moonship ask --json codex "Which edge case did I miss?"
+moonship ask @7 "How would you reproduce it?"
+moonship assign @7 "Add that one test in tests/orders.rs"
 ```
+
+To work in parallel, add `--async` before the name. Save the receipt and
+use `moonship answer <receipt>` for that reply or `moonship history <receipt>`
+for recent turns. A timeout leaves the work running. Recent turns survive a Core crash and an update while the Keeper is running. A full shutdown ends the chat. Each agent uses its
+own account and may incur charges. Send only the context it needs.
+[How conversations work and what survives a restart](docs/agent-communication.md).
 
 `open` prints the new terminal’s ID. If a tool drops `MOONSHIP_TERMINAL`, use `moonship open --parent <id> -- <command>` with the opener’s ID. `moonship help` tells the rest.
 

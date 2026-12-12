@@ -235,6 +235,11 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   input and focus, pixel output, unchanged Split geometry, closing while
   a branch changes, recovery, Restore and Handoff from 0.1.5.
 
+- **Agent conversations** (2026-12-12). Agents can discover available
+  programs, ask for advice, assign work and keep talking in one Helper.
+  Each reply has a receipt. The user can join from the same card. See the
+  [design, comparison and test plan](agent-communication.md).
+
 ## Now: what Rex and Herdr have that Moonship lacked
 
 Compared on 2026-12-11 with Rex's documented actions and settings and

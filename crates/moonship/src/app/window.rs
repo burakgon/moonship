@@ -28,7 +28,7 @@ use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
 use super::find_bar::{FindBar, Labels};
 use super::switcher::{Card, Switcher};
-use super::rename_card::{self, Renaming};
+use super::rename_card::{self, Prompt};
 use super::trail::Trail;
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
@@ -519,7 +519,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 }
             }
         };
-        if let Some(Asker::Copy(answer)) = asker {
+        if let Some(Asker::Reply(answer)) = asker {
             if let Some(reply) = Reply::decode(&reply) {
                 let _ = answer.send((request, reply));
             }
@@ -573,7 +573,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 pane::found(&live, asked, &reply);
                 waker.wake();
             }
-            Some(Asker::Copy(_)) => unreachable!("answered with its request"),
+            Some(Asker::Reply(_)) => unreachable!("answered with its request"),
             Some(Asker::Copied(copied)) => {
                 let text = match Reply::decode(&reply) {
                     Some(Reply::Text { text }) => Some(text),
@@ -724,6 +724,7 @@ const ROW_RENAME: isize = 5;
 const ROW_HELPER: isize = 6;
 const ROW_DETACH: isize = 7;
 const ROW_AGENT: isize = 8;
+const ROW_ASK: isize = 12;
 
 fn row_tag(id: u32, action: isize) -> isize {
     ROW_TAG + ((id as isize) << 4) + action
@@ -838,7 +839,7 @@ struct Viewer {
     /// typing.
     switching: Option<Switcher>,
     /// The Terminal being named, while the card that names it shows.
-    renaming: Option<Renaming>,
+    renaming: Option<Prompt>,
     /// The Terminals keys went to, for Navigate Back and Forward.
     trail: Trail,
     /// The menu a right click showed last, in control mode, which shows
@@ -1500,6 +1501,9 @@ impl Viewer {
                                     let _ = view.browser(&format!("toggle {id}"));
                                 }
                                 Button::NewHelper(id) => self.new_helper(id, None),
+                                Button::Mode(id) => {
+                                    let _ = self.requests.send((Request::Write { id, bytes: vec![b'\t'] }, None));
+                                }
                                 Button::Hide(id) => self.dismiss(view, id),
                                 Button::Detach(id) => self.detach_helper(id),
                                 Button::Peek(id) => {
@@ -2102,6 +2106,7 @@ impl Viewer {
             self.reload_settings(view);
         }
         self.follow_update(view);
+        self.message_sent(view);
         // A working Agent's arc is due its next step: a millisecond early,
         // the wake for it is not missed.
         if self.next_step.is_some_and(|due| Instant::now() + Duration::from_millis(1) >= due) {
@@ -2859,11 +2864,16 @@ impl Viewer {
             Pressed::Button(Button::NewHelper(id)) => {
                 // Look for agents only on demand, never as a header draws.
                 let mut items = vec![Do("New Helper", row_tag(id, ROW_HELPER), "", 0)];
-                for (i, agent) in agents::AGENTS.into_iter().enumerate().filter(|(_, agent)| agent.found()) {
-                    if items.len() == 1 {
-                        items.push(Separator);
+                let found: Vec<_> = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| a.program().is_some()).collect();
+                if !found.is_empty() {
+                    items.push(Separator);
+                    for &(i, agent) in &found {
+                        items.push(Do(agent.ask_title(), row_tag(id, ROW_ASK + i as isize), "", 0));
                     }
-                    items.push(Do(agent.title(), row_tag(id, ROW_AGENT + i as isize), "", 0));
+                    items.push(Separator);
+                    for (i, agent) in found {
+                        items.push(Do(agent.title(), row_tag(id, ROW_AGENT + i as isize), "", 0));
+                    }
                 }
                 Some(items)
             }
@@ -2960,6 +2970,9 @@ impl Viewer {
             }
             ROW_HELPER => self.new_helper(id, None),
             ROW_DETACH => self.detach_helper(id),
+            ROW_ASK.. if let Some(agent) = agents::AGENTS.get((action - ROW_ASK) as usize) => {
+                self.renaming = Some(Prompt::ask(id, *agent));
+            }
             ROW_AGENT.. if let Some(agent) = agents::AGENTS.get((action - ROW_AGENT) as usize) => {
                 self.new_helper(id, Some(*agent));
             }
@@ -2980,7 +2993,7 @@ impl Viewer {
             return;
         }
         self.switching = None;
-        self.renaming = Some(Renaming::new(id, bar.name(id).into_owned()));
+        self.renaming = Some(Prompt::new(id, bar.name(id).into_owned()));
         view.request_frame();
     }
 
@@ -3002,7 +3015,24 @@ impl Viewer {
     /// it shows and its Terminal is still there.
     fn rename_card(&self) -> Option<rename_card::Card> {
         let (renaming, bar) = (self.renaming.as_ref()?, self.bar.as_ref()?);
-        bar.ids().contains(&renaming.id).then(|| rename_card::Card::new(bar.main_area(), self.glyphs.scale))
+        bar.ids().contains(&renaming.id).then(|| rename_card::Card::new(bar.main_area(), self.glyphs.scale).for_input(renaming))
+    }
+
+    fn message_sent(&mut self, view: View) {
+        let Some(message) = self.renaming.as_mut().and_then(|field| field.message.as_mut()) else { return };
+        let Some(waiting) = &message.waiting else { return };
+        let result = waiting.try_recv();
+        if matches!(result, Err(mpsc::TryRecvError::Empty)) { return; }
+        message.waiting = None;
+        match result {
+            Ok((_, Reply::Opened { id })) => {
+                self.renaming = None;
+                let _ = self.requests.send((Request::Focus { id }, None));
+            }
+            Ok((_, Reply::Failed { reason })) => message.error = reason,
+            _ => message.error = "Lost the Moonship connection".into(),
+        }
+        view.request_frame();
     }
 
     /// A key pressed while the card that names a Terminal shows: return
@@ -3016,6 +3046,7 @@ impl Viewer {
             return;
         }
         let Some(renaming) = &mut self.renaming else { return };
+        if renaming.message.as_ref().is_some_and(|m| m.waiting.is_some()) { return; }
         let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
         if key.composing {
             renaming.type_in(&typed);
@@ -3024,8 +3055,27 @@ impl Viewer {
         }
         match key.code {
             ESCAPE => self.renaming = None,
+            0x30 if let Some(message) = &mut renaming.message => message.task = !message.task,
+            RETURN | ENTER if let Some(message) = &mut renaming.message => {
+                let (_, cwd, env) = cli::new_shell(&self.settings);
+                let question = crate::consult::Question {
+                    parent: renaming.id, agent: message.agent.name().into(), task: message.task, text: renaming.text.trim().into(),
+                    cwd, key: crate::consult::receipt().unwrap_or_default(), ..Default::default()
+                };
+                if let Err(reason) = question.check() {
+                    message.error = reason;
+                } else {
+                    let request = Request::Consult(crate::consult::Call::Start { question, env });
+                    let (send, receive) = mpsc::channel();
+                    if self.requests.send((request, Some(Asker::Reply(send)))).is_ok() {
+                        message.waiting = Some(receive);
+                    } else {
+                        message.error = "Lost the Moonship connection".into();
+                    }
+                }
+            }
             RETURN | ENTER => {
-                if let Some((id, name)) = self.renaming.take().and_then(Renaming::name) {
+                if let Some((id, name)) = self.renaming.take().and_then(|field| field.name()) {
                     let _ = self.requests.send((Request::Rename { id, name }, None));
                 }
             }
@@ -3256,10 +3306,14 @@ impl Viewer {
         if let (Some(card), Some(renaming), Some(bar)) = (self.rename_card(), &self.renaming, &self.bar) {
             let text = renaming.text.clone() + &self.marked.0;
             let (_, room) = card.text_room();
-            let width = self.glyphs.label(&text, Style::Heading, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
+            let (text, width) = self.glyphs.tail(&text.replace('\n', "↵").replace('\t', " "), Style::Heading, room.max(0) as usize);
             let caret = card.caret(width);
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
-            let title = bar.untitled(renaming.id);
+            let title = match &renaming.message {
+                Some(m) if m.task => std::borrow::Cow::Borrowed("Describe the change and the files to edit…"),
+                Some(_) => std::borrow::Cow::Borrowed("What would you like to know?"),
+                None => bar.untitled(renaming.id),
+            };
             card.marks(&self.theme, std::borrow::Cow::Owned(text), width, renaming.selected && self.marked.0.is_empty(), title, &mut over);
         }
         if let Some(screen) = &self.screen {

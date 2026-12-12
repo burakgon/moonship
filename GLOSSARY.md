@@ -84,6 +84,10 @@ _Avoid_: detected status, heuristic status
 A Terminal linked to the Terminal that opened it. It appears under its opener in the Sidebar and in the opener’s header. Selecting it shows a card over the Main area where the user can read and type. A Helper can open its own Helpers.
 _Avoid_: child, subprocess, background job
 
+**Consultation**:
+A conversation with an **Agent** in a **Helper**. Its opener and the user can take as many turns as they need. Each turn has a receipt for its answer. Ask requests advice. Task allows edits for that turn.
+_Avoid_: keystroke, broadcast, job
+
 **Alert**:
 A short sound the App plays when an Agent's Status changes in a way the user should hear. Alerts never speak.
 _Avoid_: notification, ping, beep

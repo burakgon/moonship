@@ -45,6 +45,9 @@ pub enum Request {
     /// The Terminal's screen as it is, then every byte its program writes
     /// and every resize, in order, until it is done writing.
     Attach { id: u32 },
+    /// Live Agents only, without the text of any Terminal.
+    Directory,
+    Consult(crate::consult::Call),
     /// The Status of every Agent.
     Status,
     /// The rows of a Terminal from row `top` on, as many as its screen
@@ -142,6 +145,8 @@ pub enum Reply {
     /// An Attach starts, or starts over: a new screen of this size, brought
     /// to the Terminal's by the `len` bytes of the `Output` that follow.
     Attached { cols: u16, rows: u16, len: u64 },
+    Directory(Vec<crate::directory::Live>),
+    Turns(Vec<crate::consult::Turn>),
     /// Every Agent, by Terminal id.
     Agents { agents: Vec<Agent> },
     /// Rows from `top` on (`top` kept between the oldest row the history
@@ -201,6 +206,7 @@ pub struct Facts {
     /// The name the user gave the Terminal, shown in place of its title;
     /// empty if none.
     pub name: String,
+    pub conversation: bool,
 }
 
 impl Facts {
@@ -211,6 +217,7 @@ impl Facts {
         w.u32(u32::from(self.inferred));
         w.str(&self.folder);
         w.str(&self.name);
+        if self.conversation { w.u32(1); }
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -232,6 +239,7 @@ impl Facts {
             inferred: r.u32().is_some_and(|inferred| inferred != 0),
             folder: r.str().unwrap_or_default(),
             name: r.str().unwrap_or_default(),
+            conversation: r.u32() == Some(1),
         })
     }
 }
@@ -291,6 +299,8 @@ impl Request {
                 &mut w
             }
             Request::Attach { id } => w.tag(9).u32(*id),
+            Request::Directory => w.tag(37),
+            Request::Consult(call) => { call.write(w.tag(38)); &mut w }
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
             Request::Layout => w.tag(12),
@@ -402,6 +412,8 @@ impl Request {
             34 => Request::Helper { parent: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()?, focus: r.u32()? != 0 },
             35 => Request::CloseWith { id: r.u32()?, helpers: (0..r.0.len() / 4).map(|_| r.u32()).collect::<Option<_>>()? },
             36 => Request::Owner { pid: r.u32()? },
+            37 => Request::Directory,
+            38 => Request::Consult(crate::consult::Call::read(&mut r)?),
             _ => return None,
         };
         r.end(request)
@@ -414,6 +426,14 @@ impl Reply {
         match self {
             Reply::Opened { id } => w.tag(1).u32(*id),
             Reply::Owner { id } => w.tag(20).u32(*id),
+            Reply::Turns(turns) => { crate::consult::Turn::write_all(w.tag(22), turns); &mut w }
+            Reply::Directory(entries) => {
+                w.tag(21).u32(entries.len() as u32);
+                for e in entries {
+                    w.u32(e.terminal).str(&e.app).str(&e.status).u32(e.inferred.into()).u32(e.accepting.into()).u32(e.parent);
+                }
+                &mut w
+            }
             Reply::Screen { rows } => w.tag(2).strs(rows),
             Reply::Done => w.tag(3),
             Reply::Failed { reason } => w.tag(4).str(reason),
@@ -478,6 +498,16 @@ impl Reply {
         let reply = match r.u8()? {
             1 => Reply::Opened { id: r.u32()? },
             20 => Reply::Owner { id: r.u32()? },
+            22 => Reply::Turns(crate::consult::Turn::read_all(&mut r)?),
+            21 => {
+                let mut entries = Vec::new();
+                for _ in 0..r.u32()? {
+                    entries.push(crate::directory::Live {
+                        terminal: r.u32()?, app: r.str()?, status: r.str()?, inferred: r.u32()? != 0, accepting: r.u32()? != 0, parent: r.u32()?,
+                    });
+                }
+                Reply::Directory(entries)
+            }
             2 => Reply::Screen { rows: r.strs()? },
             3 => Reply::Done,
             4 => Reply::Failed { reason: r.str()? },
@@ -807,6 +837,7 @@ mod tests {
             inferred: false,
             folder: "/Users/someone/moonship".into(),
             name: "api server".into(),
+            conversation: false,
         };
         let encoded = Reply::Facts(facts.clone()).encode();
         assert_eq!(Reply::decode(&encoded[4..]), Some(Reply::Facts(facts.clone())));

@@ -242,20 +242,6 @@ fn session_start(at: &str, unit: &str, command: &str) -> String {
 /// write them.
 fn group(at: &str, unit: &str, command: &str) -> String {
     let [one, two, three] = [1, 2, 3].map(|n| format!("{at}{}", unit.repeat(n)));
-    let command = quoted(command);
+    let command = json::quoted(command);
     format!("{{\n{one}\"hooks\": [\n{two}{{\n{three}\"type\": \"command\",\n{three}\"command\": {command},\n{three}\"timeout\": 5\n{two}}}\n{one}]\n{at}}}")
-}
-
-/// `text` as a JSON string.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for char in text.chars() {
-        match char {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{0}'..='\u{1f}' => out.push_str(&format!("\\u{:04x}", u32::from(char))),
-            _ => out.push(char),
-        }
-    }
-    out + "\""
 }

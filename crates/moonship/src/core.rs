@@ -3,6 +3,7 @@
 //! can die, or hand off to its next version, without any program noticing
 //! (ADR-0005). One thread, one kernel event queue.
 
+mod conversations;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
 use crate::layout::{self, Layout, Resume};
@@ -202,6 +203,8 @@ struct Core {
     /// The version of the link the Keeper speaks (`link::VERSION`).
     keeper_link: u32,
     followers: HashMap<RawFd, Follower>,
+    /// Helpers asleep between turns, each on a dedicated client connection.
+    listening: HashMap<u32, RawFd>,
     /// What may have changed since the followers were last told: the
     /// layout, and the Facts of these Terminals.
     layout_changed: bool,
@@ -288,6 +291,11 @@ impl Core {
         self.layout = Layout::decode(bytes).unwrap_or_default();
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         self.layout.reconcile(&ids);
+        let interrupted: Vec<_> = self.layout.consultations.all().iter()
+            .filter(|t| t.pending() && !self.live(t.terminal)).map(|t| t.terminal).collect();
+        for id in interrupted {
+            self.layout.consultations.ended(id, false);
+        }
         for &id in &ids {
             self.watch_front(id);
         }
@@ -460,6 +468,7 @@ impl Core {
             keeper_current: true,
             keeper_link: link::VERSION,
             followers: HashMap::new(),
+            listening: HashMap::new(),
             layout_changed: false,
             changed: BTreeSet::new(),
             memory_changed: false,
@@ -594,6 +603,10 @@ impl Core {
                 Some(Request::Wait { id }) => self.wait(fd, id),
                 Some(Request::Attach { id }) => self.attach(fd, id),
                 Some(Request::Sidebar) => self.follow(fd),
+                Some(Request::Consult(call)) => match self.consult(fd, call) {
+                    Ok(reply) => reply,
+                    Err(reason) => Some(Reply::Failed { reason }),
+                },
                 Some(Request::Find { id, text, row, col, backwards, count }) => {
                     self.find(fd, id, count, |s| s.start_find(&text, (row, col as usize), backwards, count))
                 }
@@ -631,6 +644,10 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
+                if self.layout.consultations.latest(id).is_some()
+                    && sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid)).is_some() {
+                    return Reply::Failed { reason: "send a follow-up with moonship ask or assign".into() };
+                }
                 // However much is written, in messages the link carries.
                 for piece in bytes.chunks(link::PIECE) {
                     self.send_keeper(&ToKeeper::Input { id, bytes: piece.to_vec() });
@@ -716,18 +733,10 @@ impl Core {
             Request::Owner { pid } => {
                 // Some agent shells strip MOONSHIP_TERMINAL. Walk the
                 // kernel's process tree once, independent of the environment.
-                let mut at = pid as Pid;
-                for _ in 0..64 {
-                    if at <= 1 {
-                        break;
-                    }
-                    if let Some((&id, _)) = self.terminals.iter().find(|(_, t)| !t.ended && t.pid == at) {
-                        return Reply::Owner { id };
-                    }
-                    let Some(process) = sys::process(at) else { break };
-                    at = process.parent;
+                match self.owner_of(pid as Pid) {
+                    Some(id) => Reply::Owner { id },
+                    None => Reply::Failed { reason: "no live Terminal owns that process".into() },
                 }
-                Reply::Failed { reason: "no live Terminal owns that process".into() }
             }
             Request::Layout => Reply::Sidebar(self.layout.sidebar()),
             Request::Join { id, target, side } => {
@@ -797,6 +806,20 @@ impl Core {
                     Reply::Foreground { name, busy }
                 }
             },
+            Request::Directory => {
+                let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
+                let mut live: Vec<_> = self.terminals.iter().filter_map(|(&id, t)| {
+                    if t.ended || t.exit_status.is_some() || self.layout.gone(id) {
+                        return None;
+                    }
+                    let a = agent(id, t, &self.layout)?;
+                    let parent = self.layout.consultations.latest(id).map_or(0, |turn| turn.question.parent);
+                    let accepting = parent != 0 && owner.is_none_or(|o| o == parent) && self.live(parent);
+                    Some(crate::directory::Live { terminal: id, app: a.app, status: a.status, inferred: a.inferred, accepting, parent })
+                }).collect();
+                live.sort_unstable_by_key(|e| e.terminal);
+                Reply::Directory(live)
+            }
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
                 ids.sort_unstable();
@@ -845,7 +868,7 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
-            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar => {
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::Consult(_) => {
                 unreachable!("answered by serve_inbox")
             }
         }
@@ -900,6 +923,7 @@ impl Core {
         self.sources.remove(&fd);
         self.clients.remove(&fd);
         self.followers.remove(&fd);
+        self.listening.retain(|_, client| *client != fd);
         self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
@@ -1109,6 +1133,8 @@ impl Core {
             ToCore::Exited { id, status } => {
                 let Some(t) = self.terminals.get_mut(&id) else { return };
                 t.exit_status = Some(status);
+                self.layout.consultations.ended(id, false);
+                self.memory_changed = true;
                 t.screen.program_exited();
                 for fd in std::mem::take(&mut t.waiters) {
                     self.send(fd, &Reply::Exited { status });
@@ -1412,6 +1438,7 @@ impl Core {
     /// Closes a Terminal: it leaves at once, whoever watched it or waited
     /// for its program hears that it is over, and the Keeper hangs it up.
     fn close(&mut self, id: u32) {
+        self.layout.consultations.ended(id, true);
         self.output_ended(id);
         let Some(t) = self.terminals.remove(&id) else { return };
         for fd in t.waiters {
@@ -1427,6 +1454,8 @@ impl Core {
     fn output_ended(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
+        self.layout.consultations.ended(id, false);
+        self.memory_changed = true;
         // Output read after the exit may have reported work under way.
         if t.exit_status.is_some() {
             t.screen.program_exited();
@@ -1607,6 +1636,10 @@ impl Core {
     fn follow_keeper(&mut self) {
         let Some(requester) = self.handoff.take() else { return };
         self.finish_finds();
+        // Let idle Helpers reissue the long read on the next Core.
+        for (_, fd) in std::mem::take(&mut self.listening) {
+            self.send(fd, &Reply::Done);
+        }
         let state = self.state(requester).encode();
         let mut inherited = vec![self.listener.as_raw_fd(), self.keeper.stream.as_raw_fd()];
         inherited.extend(self.clients.keys());
@@ -1817,7 +1850,8 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
         agent.map(|a| (a.status, a.kind, a.app, a.message, a.inferred)).unwrap_or_default();
     let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
-    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name }
+    let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.latest(id).is_some();
+    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation }
 }
 
 fn status_word(status: vt::Status) -> &'static str {
@@ -1857,12 +1891,20 @@ fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
         }
         records.iter().find(|r| r.id.is_empty() && !record.id.is_empty()).and_then(|r| r.app.clone())
     });
+    let mut message = record.msg.clone().or_else(|| record.title.clone()).unwrap_or_default();
+    if layout.consultations.latest(id).is_some() && record.status == vt::Status::Working {
+        let queued = layout.consultations.all().iter().filter(|t| t.terminal == id && t.state == crate::consult::State::Queued).count();
+        if queued > 0 {
+            let activity = message.split(" · ").next().unwrap_or_default();
+            message = format!("{activity} · Working · {queued} queued");
+        }
+    }
     Some(wire::Agent {
         id,
         status: status.into(),
         kind: kind.into(),
         app: app.unwrap_or_default(),
-        message: record.msg.clone().or_else(|| record.title.clone()).unwrap_or_default(),
+        message,
         inferred: false,
     })
 }

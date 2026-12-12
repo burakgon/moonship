@@ -263,6 +263,8 @@ pub struct Layout {
     /// place of its title: it names the Terminal, not what runs in it, so
     /// it comes back after a reboot, as Rex brings back its panes' labels.
     names: BTreeMap<u32, String>,
+    /// The live Keeper holds these for the next Core. restorable() omits them.
+    pub consultations: crate::consult::Book,
 }
 
 /// The most characters a name of a Terminal has: far more than a row of the
@@ -792,7 +794,7 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(VERSION);
+        w.tag(if self.consultations.all().is_empty() { 8 } else { VERSION });
         self.helpers.write_rows(&self.rows, &mut w);
         let ids = |w: &mut Writer, ids: &BTreeSet<u32>| {
             w.u32(ids.len() as u32);
@@ -843,6 +845,9 @@ impl Layout {
         w.u32(self.names.len() as u32);
         for (&id, name) in &self.names {
             w.u32(id).str(name);
+        }
+        if !self.consultations.all().is_empty() {
+            self.consultations.write(&mut w);
         }
         w.finish()
     }
@@ -936,6 +941,9 @@ impl Layout {
                 layout.names.insert(id, name);
             }
         }
+        if version >= 9 {
+            layout.consultations = crate::consult::Book::read(&mut r)?;
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -949,8 +957,9 @@ impl Layout {
 /// Bumped whenever the encoding changes. A Core reads the layouts older
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
 /// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
-/// folders, 7 the secrets and how programs may be resumed, 8 the names.
-const VERSION: u8 = 8;
+/// folders, 7 the secrets and how programs may be resumed, 8 the names,
+/// 9 live consultations. A layout without them keeps the previous encoding.
+const VERSION: u8 = 9;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.

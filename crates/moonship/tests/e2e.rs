@@ -3562,7 +3562,7 @@ fn an_agent_chosen_in_the_header_opens_as_an_interactive_helper() {
     let button = format!("{parent}.new-helper");
     let shown = app.describe_until(|d| d.find("button", &button).is_some());
     right_click(&mut app, shown.center("button", &button), "");
-    assert_eq!(context_shown(&mut app), ["New Helper", "Claude Code", "Codex", "OpenCode", "Pi"]);
+    assert_eq!(context_shown(&mut app), ["New Helper", "Ask Claude Code…", "Ask Codex…", "Ask OpenCode…", "Ask Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
     assert_eq!(app.ask("context-choose Codex"), "ok");
     let shown = app.describe_until(|d| rows(d).len() == 2);
     let child = rows(&shown)[1].clone();
@@ -10754,13 +10754,17 @@ fn codexs_hook_goes_after_the_users_to_the_byte_and_taking_it_away_tells_which_o
 /// What a hook tells a conversation that starts in Terminal `id`, of an
 /// agent whose users call a skill by `call`.
 fn told(id: &str, call: &str) -> String {
+    told_with_agents(id, call, "none")
+}
+
+fn told_with_agents(id: &str, call: &str, names: &str) -> String {
     format!(
         "You're running in a Moonship Terminal, number {id}.\n\n\
-         Your shell has MOONSHIP_TERMINAL={id}. When asked to get another\n\
-         agent's help or when you need a separate terminal, prefer a Helper.\n\
-         Run `moonship open -- <command>...` to open it under yours without\n\
-         taking focus. Use an interactive agent such as codex or claude with a\n\
-         specific prompt. Keep its id for `moonship read` and `moonship write`.\n\n\
+         Your shell has MOONSHIP_TERMINAL={id}. Available agents here: {names}.\n\
+         Run `moonship agents --json` to refresh. Use `moonship ask --json NAME \"question\"`\n\
+         for advice, then `moonship ask @NUMBER \"follow-up\"` with the returned terminal.\n\
+         Use `moonship assign` for authorized edits. Each Helper stays visible without\n\
+         taking focus. For a separate program use `moonship open -- <command>...`.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
          to open Chromium inside Moonship. All agents can use all tabs. To work\n\
          on an existing page, use `moonship browser list` and its numeric page id.\n\
@@ -10779,6 +10783,7 @@ fn a_hook_tells_a_conversation_it_runs_in_moonship_only_where_the_skill_is_set_u
     // it never fails, and never complains.
     let said = |agent: &str, terminal: Option<&str>| {
         let mut command = ms.command(&["hook", agent]);
+        command.env("PATH", "/bin:/usr/bin");
         if let Some(terminal) = terminal {
             command.env("MOONSHIP_TERMINAL", terminal);
         }
@@ -10815,7 +10820,7 @@ fn a_hook_tells_a_conversation_it_runs_in_moonship_only_where_the_skill_is_set_u
     for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] {
         let run = |exe: Option<&str>| {
             let mut command = ms.command_from(shell.as_ref(), &["-c", CODEX_HOOK]);
-            command.env("MOONSHIP_TERMINAL", "7").env_remove("MOONSHIP_EXE");
+            command.env("PATH", "/bin:/usr/bin").env("MOONSHIP_TERMINAL", "7").env_remove("MOONSHIP_EXE");
             if let Some(exe) = exe {
                 command.env("MOONSHIP_EXE", exe);
             }
@@ -10844,7 +10849,7 @@ fn claude_code_is_told_it_runs_in_moonship_once_the_skill_is_set_up_and_still_co
     let log = || std::fs::read_to_string(ms.dir.join("home/claude-code.log")).unwrap();
     // What the hook printed is what Claude Code takes into the
     // conversation: where it runs, and no more.
-    let mut logged = format!("started startup {CONVERSATION} in {home}\nthe hook said: {}\n", told(&a, "/moonship"));
+    let mut logged = format!("started startup {CONVERSATION} in {home}\nthe hook said: {}\n", told_with_agents(&a, "/moonship", "claude, codex, opencode, pi"));
     assert_eq!(log(), logged);
     // The hook told Moonship how to resume it, as before: back after a
     // reboot, it is told the Terminal it now runs in.
@@ -10852,7 +10857,7 @@ fn claude_code_is_told_it_runs_in_moonship_once_the_skill_is_set_up_and_still_co
     ms.reboot();
     let resumed = ms.ok(&["restore"]).trim().to_owned();
     reported(&resumed);
-    logged += &format!("started resume {CONVERSATION} in {home}\nthe hook said: {}\n", told(&resumed, "/moonship"));
+    logged += &format!("started resume {CONVERSATION} in {home}\nthe hook said: {}\n", told_with_agents(&resumed, "/moonship", "claude, codex, opencode, pi"));
     assert_eq!(log(), logged);
 }
 
@@ -10871,7 +10876,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     let mut named: Vec<&str> = guide.match_indices("moonship ").filter_map(|(at, _)| guide[at + 9..].split(|c: char| !c.is_ascii_lowercase()).next()).filter(|word| !word.is_empty()).collect();
     named.sort_unstable();
     named.dedup();
-    assert_eq!(named, ["app", "browser", "close", "find", "focus", "help", "join", "layout", "open", "read", "rename", "shutdown", "status", "wait", "write"]);
+    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "browser", "close", "find", "focus", "help", "history", "join", "layout", "open", "read", "rename", "shutdown", "status", "wait", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }
@@ -11093,7 +11098,7 @@ fn each_agent_is_found_and_set_up_where_its_own_variable_says_and_an_empty_one_s
     // The hook speaks where the skill is, by the same variables.
     let said = |env: &[(&str, &str)]| {
         let mut command = ms.command(&["hook", "claude"]);
-        command.env("MOONSHIP_TERMINAL", "3").env("MOONSHIP_RUNTIME_DIR", ms.dir.join("never-started")).stdin(Stdio::null());
+        command.env("PATH", "/bin:/usr/bin").env("MOONSHIP_TERMINAL", "3").env("MOONSHIP_RUNTIME_DIR", ms.dir.join("never-started")).stdin(Stdio::null());
         for (name, value) in env {
             command.env(name, value);
         }
@@ -13823,7 +13828,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v6.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v7.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15244,9 +15249,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v6.md");
+    let latest = include_str!("../skills/moonship-v7.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "6");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "7");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -15271,10 +15276,13 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     std::fs::write(&shared, include_str!("../skills/moonship-v5.md")).unwrap();
     refresh();
     assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
+    std::fs::write(&shared, include_str!("../skills/moonship-v6.md")).unwrap();
+    refresh();
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 6", "version 7"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 7", "version 8"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
@@ -15306,3 +15314,5 @@ fn command_palette_runs_the_matching_menu_action_without_typing_into_the_termina
     app.describe_until(|d| cards(d).is_empty() && rows(d).len() == 2);
     assert!(!ms.ok(&["read", &id]).contains("rename term"));
 }
+
+mod consultations;

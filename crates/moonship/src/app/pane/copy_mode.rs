@@ -517,7 +517,7 @@ impl Pane {
             Action::Find(text, from) => return self.find_at(view, text, from),
             Action::Ask(request) => {
                 let (send, receive) = mpsc::channel();
-                if self.requests.send((request, Some(Asker::Copy(send)))).is_err() {
+                if self.requests.send((request, Some(Asker::Reply(send)))).is_err() {
                     return self.leave_copy(view);
                 }
                 copy.pending = Some(receive);

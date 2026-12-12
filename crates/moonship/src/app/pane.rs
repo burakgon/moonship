@@ -216,8 +216,8 @@ pub enum Asker {
     Closing(u32, Foregrounds),
     /// A Pane's find bar, told where its find, by its number, found the text.
     Found(Shared, u64),
-    /// One copy mode operation. Leaving or resizing drops the receiver.
-    Copy(mpsc::Sender<(Request, Reply)>),
+    /// A single request and reply. Dismissing the UI drops the receiver.
+    Reply(mpsc::Sender<(Request, Reply)>),
     /// The window, which puts on the pasteboard the text of a Terminal
     /// selected whole.
     Copied(Copied),
