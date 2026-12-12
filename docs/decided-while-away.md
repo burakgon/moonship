@@ -2711,6 +2711,28 @@ at `50930a4`; the protocol is
   run of four with 1, with the limit and without it: logged, the layer of
   a window never shown handed out three surfaces to draw in though its
   limit was two. Why, was not found.
+- **The README's comparison was taken again with 0.1.5, opened as a
+  first launch, each app's window in front** (12 December, three
+  rounds each in turn, while you kept your hands off the Mac; every
+  reading in [benchmarks](benchmarks/README.md)). Moonship: a 99 MB log
+  in 0.29 s for 0.40 s of the processor, 55.5 MB with one terminal and
+  57.6 with twenty. Ghostty 1.4.0: 0.38 s for 1.12 s, 264 MB and 441.
+  Terminal.app's figures stay those of 10 December: its version is the
+  same, and the harness ends it with twenty windows open, which it may
+  bring back the next time you open it.
+  The harness's copy of Moonship has an identifier of its own now, and
+  is removed after each round. Under Moonship's own identifier macOS
+  gave it what your Moonship remembers: it opened 1736 by 1030 points
+  wide, as you had left your window, where a first launch opens 1100 by
+  700, and its larger surfaces read as 91 MB with one terminal. And a
+  copy left in the temporary folder is an app like any other: the
+  Moonship kept in your Dock was that copy, of 0.1.2, and on 12 December
+  it updated itself to 0.1.5 there when it was opened.
+  Each reading of memory tells now in how many of its ten readings the
+  app's window was the frontmost. In rounds put aside before it told,
+  Ghostty held 53 MB with one terminal, drawing nothing, and 245 to 249
+  with twenty, most likely behind another app's window; and Moonship,
+  in a round that told its window was not in front, held 73 with twenty.
 
 ## Waiting for you
 
@@ -2738,14 +2760,15 @@ Things only you can do or decide:
 - The benchmarks' other columns (Ghostty, Herdr, Rex and the rest): the
   work never starts another's processes, so Moonship's own were measured
   alone (see Benchmarks).
-- The README's comparison with Ghostty and Terminal.app, taken with
-  0.1.2, and the comparison of the apps over a PTY, taken on the
-  engine's development branch: neither was taken again with 0.1.5. The
-  first (`tools/bench/contenders.py`) opens each app's windows on your
-  screen; the second (`tools/bench/pty_apps.py`) keeps its windows off
-  screen but starts Ghostty beside your work. Both want the Mac left
-  alone, so they wait for a moment you choose. What 0.1.5's engine was
-  measured at needed no window (see benchmarks/pty.md and vt.md).
+- The comparison of the apps over a PTY, taken on the engine's
+  development branch, was not taken again with 0.1.5:
+  `tools/bench/pty_apps.py` keeps its windows off screen but starts
+  Ghostty beside your work, and wants the Mac left alone, so it waits
+  for a moment you choose. What 0.1.5's engine was measured at needed no
+  window (see benchmarks/pty.md and vt.md).
+- The Moonship in your Dock opens the harness's old copy in the
+  temporary folder, which is gone now: take it out of the Dock and drag
+  /Applications/Moonship.app there in its place.
 - After your next restart with claude open in Moonship and the hook
   installed (`moonship hooks install`): claude should come back in its
   conversation. Seen with Claude Code itself, but with none of your

@@ -10,6 +10,21 @@ For the two terminal engines processing identical input in memory, see
 What the README's comparison rests on: every reading of every round, as the
 harness printed it, one JSON line each.
 
+- [2026-12-12.jsonl](2026-12-12.jsonl): Moonship 0.1.5 and Ghostty 1.4.0,
+  three rounds each, taken in turn with no hand on the Mac: each app's
+  window was the frontmost in all ten readings of its memory, with one
+  terminal and with twenty. These are the README's figures. Since this
+  day Moonship's copy has an identifier of its own. Under Moonship's own,
+  macOS gave it what the Moonship in use on this Mac remembered: in
+  three rounds earlier in the day, put aside, it opened 1736 by 1030
+  points wide, as that one's window had been left, where a first launch
+  opens 1100 by 700, and for the larger surfaces it held 91 MB with one
+  terminal, where it holds 55.5. The identifier itself changes nothing
+  that is read: given that frame, the copy held 95 MB, as one of those
+  rounds had. In two of Ghostty's rounds put aside with them it held 53
+  MB with one terminal, drawing nothing at rest, and 245 to 249 with
+  twenty: its window was most likely not in front, which those rounds
+  did not tell yet.
 - [2026-12-11.jsonl](2026-12-11.jsonl): Moonship 0.1.2 and Ghostty 1.4.0,
   three rounds each, taken in turn, Ghostty's twenty terminals as tabs of
   one process. In Moonship's first round something drew in its window
@@ -25,8 +40,8 @@ harness printed it, one JSON line each.
   1.4.0 and Terminal.app 2.15, three rounds each, taken in turn. Ghostty's
   were read with one terminal alone, its twenty-terminal readings empty,
   before the harness opened its tabs through its AppleScript. The README's
-  Terminal.app figures are these; Moonship measured the same to within 3%
-  on both days.
+  Terminal.app figures are these; Moonship's own of that day are within 3%
+  of those of 11 and of 12 December.
 
 All on one Apple M5 Max with macOS 27; "load before" and "load after" tell
 how quiet the Mac was.
@@ -41,6 +56,11 @@ python3 -I tools/bench/contenders.py terminal 1
 
 It reads each app from outside, by the kernel's account of its processes,
 and opens its windows on screen, as an app draws only what is shown.
+Moonship opens as a first launch: its copy has an identifier of its own,
+so that it remembers nothing of a Moonship in use on the Mac, and is
+removed at the end. Ghostty and Terminal.app open as they are installed.
+With each reading of memory the harness tells in how many of its ten
+readings the app's window was the frontmost.
 
 - **Output**: a `cat` of a 98.75 MB file of plain lines in the app's own
   window, timed by the shell, and the processor all of the app's processes

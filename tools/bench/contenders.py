@@ -5,9 +5,15 @@ contender, taken from outside, by the kernel's account of its processes.
 
 prints one JSON line. Moonship is measured on a copy of MOONSHIP_APP
 (/Applications/Moonship.app unless set), with runtime, restore and settings
-of its own; Ghostty and Terminal.app as installed, each launched anew.
+of its own, and an identifier of its own, signed again ad hoc: so it opens
+as a first launch does, with none of what the Moonship in use on this Mac
+remembers (its window's frame, its Sidebar's width), and the copy is
+removed at the end, so that nothing opens it in that Moonship's place.
+Ghostty and Terminal.app as installed, each launched anew.
 Windows open on screen, as each app draws only what is shown; nothing else
-should run meanwhile, and "load before" tells how quiet the Mac was.
+should run meanwhile, least of all in front of them: "load before" tells
+how quiet the Mac was, and "in front" in how many of the ten readings of
+its memory the app's window was the frontmost.
 
 Readings: launch to window; memory (the physical footprint Activity Monitor
 shows, summed over all the app's processes) with one terminal and with
@@ -21,6 +27,7 @@ app for the others, as their updates quit them, and how many programs live.
 import ctypes
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -121,6 +128,23 @@ def window_sizes(pids):
     return sizes
 
 
+def front_owner():
+    """The pid owning the frontmost normal window on screen, or None."""
+    windows = cg.CGWindowListCopyWindowInfo(1 | 16, 0)
+    owner = None
+    # Listed from the front to the back.
+    for i in range(cf.CFArrayGetCount(windows)):
+        window = cf.CFArrayGetValueAtIndex(windows, i)
+        pid, layer = ctypes.c_int64(), ctypes.c_int64()
+        cf.CFNumberGetValue(cf.CFDictionaryGetValue(window, KEY_PID), 4, ctypes.byref(pid))
+        cf.CFNumberGetValue(cf.CFDictionaryGetValue(window, KEY_LAYER), 4, ctypes.byref(layer))
+        if layer.value == 0:
+            owner = pid.value
+            break
+    cf.CFRelease(windows)
+    return owner
+
+
 def window_owners():
     """Pids owning a normal window on screen."""
     windows = cg.CGWindowListCopyWindowInfo(1 | 16, 0)
@@ -190,15 +214,17 @@ class App:
         return total, own
 
     def rest(self):
-        """Ten readings, a second apart, after the rest: median and most."""
+        """Ten readings, a second apart, after the rest: median and most,
+        and in how many of them the app's window was the frontmost."""
         time.sleep(REST)
-        readings, own = [], {}
+        readings, own, front = [], {}, 0
         for _ in range(10):
             total, own = self.footprint()
             readings.append(total / 1e6)
+            front += front_owner() in own
             time.sleep(1.0)
         readings.sort()
-        return round((readings[4] + readings[5]) / 2, 1), round(readings[-1], 1), own
+        return round((readings[4] + readings[5]) / 2, 1), round(readings[-1], 1), own, front
 
     def cpu(self, pids):
         return sum((usage(pid) or (0, 0))[1] for pid in pids)
@@ -222,11 +248,19 @@ class Moonship(App):
     name = "Moonship"
     bundle = f"{BENCH}/apps/Moonship.app"
     markers = ["/moonship-bench/apps/Moonship.app/"]
+    # Not the identifier of the Moonship in use here: macOS keeps what an app
+    # remembers under its identifier, and the copy would open with that
+    # Moonship's window frame and Sidebar width, and write its own over them.
+    identifier = "com.bgnresearch.moonship.bench"
 
     def __init__(self):
         shutil.rmtree(f"{BENCH}/apps", ignore_errors=True)
         os.makedirs(f"{BENCH}/apps")
         run(["/usr/bin/ditto", os.environ.get("MOONSHIP_APP", "/Applications/Moonship.app"), self.bundle])
+        run(["/usr/bin/plutil", "-replace", "CFBundleIdentifier", "-string", self.identifier, f"{self.bundle}/Contents/Info.plist"])
+        run(["/usr/bin/codesign", "--force", "--sign", "-", self.bundle])
+        # Nothing remembered from a round before either.
+        run(["/usr/bin/defaults", "delete", self.identifier], check=False)
         self.dir = f"{BENCH}/ms"
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir)
@@ -267,6 +301,14 @@ class Moonship(App):
     def stop(self):
         self.quit_app("/Contents/MacOS/moonship")
         self.cli("shutdown", check=False)
+        run(["/usr/bin/defaults", "delete", self.identifier], check=False)
+        # `defaults` leaves an empty file where the copy's preferences were.
+        try:
+            os.remove(os.path.expanduser(f"~/Library/Preferences/{self.identifier}.plist"))
+        except FileNotFoundError:
+            pass
+        # A copy left here is an app the Dock keeps among its recent ones.
+        shutil.rmtree(f"{BENCH}/apps", ignore_errors=True)
 
 
 # --- terminals that open a window for a command file ----------------------
@@ -334,12 +376,13 @@ def measure_terminal(app):
     result = {"app": app.name, "load before": round(load(), 2)}
     windows_before = window_owners()
     started = time.monotonic()
-    subprocess.run(app.open_argv(command_file("first", ""), True), check=True)
+    subprocess.run(app.open_argv(command_file("first", ""), True), check=True, stdout=subprocess.DEVNULL)
     wait_for(lambda: (window_owners() - windows_before) or None, 30, f"{app.name}'s window")
     result["launch to window (ms)"] = round((time.monotonic() - started) * 1000)
     wait_for(lambda: len(app.programs()) >= 1 or None, 30, "its shell")
-    median, most, own = app.rest()
+    median, most, own, front = app.rest()
     result["memory, 1 terminal (MB, median / most of 10)"] = [median, most]
+    result["in front, 1 terminal (readings of 10)"] = front
     result["processes"] = sorted(set(own.values()))
     result["windows (points)"] = window_sizes(set(own))
     before = app.cpu(list(own))
@@ -347,11 +390,12 @@ def measure_terminal(app):
     result["processor at rest, 1 terminal (% of a core)"] = round((app.cpu(list(own)) - before) / 10e9 * 100, 4)
     if app.many:
         for i in range(TERMINALS - 1):
-            subprocess.run(app.open_argv(command_file(f"t{i}", ""), False), check=True)
+            subprocess.run(app.open_argv(command_file(f"t{i}", ""), False), check=True, stdout=subprocess.DEVNULL)
             time.sleep(0.3)
         wait_for(lambda: len(app.programs()) >= TERMINALS or None, 60, "twenty shells")
-        median, most, own = app.rest()
+        median, most, own, front = app.rest()
         result["memory, 20 terminals (MB, median / most of 10)"] = [median, most]
+        result["in front, 20 terminals (readings of 10)"] = front
         pids = list(own)
         before = app.cpu(pids)
         time.sleep(10.0)
@@ -363,7 +407,7 @@ def measure_terminal(app):
     body = f"perl -MTime::HiRes=time -e '$s=time; system(\"cat\",\"{BIG}\"); open(F,\">\",\"{mark}\"); printf F \"%.6f\", time-$s; close F'"
     all_before = app.cpu(list(app.own()))
     gui_before = app.cpu([pid for pid, command in app.own().items() if command.split(" -")[0].endswith(app.main)])
-    subprocess.run(app.open_argv(command_file("out", body), False), check=True)
+    subprocess.run(app.open_argv(command_file("out", body), False), check=True, stdout=subprocess.DEVNULL)
     wait_for(lambda: os.path.exists(mark) and os.path.getsize(mark) > 0, 300, "the cat to end")
     seconds = float(open(mark).read())
     result["output (MB/s)"] = round(os.path.getsize(BIG) / 1e6 / seconds, 1)
@@ -395,8 +439,9 @@ def measure(app):
     owner = wait_for(lambda: (window_owners() - windows_before) or None, 30, f"{app.name}'s window")
     result["launch to window (ms)"] = round((time.monotonic() - started) * 1000)
     app.show(first)
-    median, most, own = app.rest()
+    median, most, own, front = app.rest()
     result["memory, 1 terminal (MB, median / most of 10)"] = [median, most]
+    result["in front, 1 terminal (readings of 10)"] = front
     result["processes"] = sorted(set(own.values()))
     result["windows (points)"] = window_sizes(set(own))
     before = app.cpu(list(own))
@@ -406,8 +451,9 @@ def measure(app):
     for _ in range(TERMINALS - 1):
         app.add_terminal()
     app.show(first)
-    median, most, own = app.rest()
+    median, most, own, front = app.rest()
     result["memory, 20 terminals (MB, median / most of 10)"] = [median, most]
+    result["in front, 20 terminals (readings of 10)"] = front
     pids = list(own)
     before = app.cpu(pids)
     time.sleep(10.0)
@@ -447,7 +493,10 @@ def main():
 def measure_one(which, number):
     app = {"moonship": Moonship, "terminal": Terminal, "ghostty": Ghostty}[which]()
     try:
+        with open(f"{app.bundle}/Contents/Info.plist", "rb") as f:
+            version = plistlib.load(f).get("CFBundleShortVersionString")
         result = measure_terminal(app) if isinstance(app, TerminalApp) else measure(app)
+        result["version"] = version
         result["run"] = int(number)
         print(json.dumps(result, ensure_ascii=False))
     finally:

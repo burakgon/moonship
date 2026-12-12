@@ -166,7 +166,10 @@ and [docs/adr](adr); choices made while the owner was away are listed in
   where Ghostty, drawing its blinking cursor, held 260 and 434; every one
   of 21 programs alive after an update, none after Ghostty's quit.
   Terminal.app 2.15, the day before: 44 MB/s, 2.63 s, 59 MB and 345 MB.
-  These are the README's figures.
+  Taken again with 0.1.5 on 2026-12-12, opened as a first launch, each
+  app's window in front: output at 346 MB/s where Ghostty went at 260;
+  0.40 s of the processor, Ghostty 1.12; 56 MB and 58, Ghostty 264 and
+  441. These, with Terminal.app's of 2026-12-10, are the README's figures.
 - **At rest, nothing of Moonship's own wakes** (2026-12-10): AppKit keeps
   no state of the window and offers no tabs of its own, and the settings
   file wakes the App only when it changes; what wakes it is the Metal
