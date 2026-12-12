@@ -2624,6 +2624,13 @@ fn a_styled_line_keeps_the_canonical_sgr_and_only_colored_trailing_spaces() {
     assert_eq!(s.history_len(), 1);
     s.set_history_bytes(encoded.len() - 3 + vt::HISTORY_ROW_BYTES);
     assert_eq!(s.history_len(), 0);
+    // A setting whose last parameter would be the seventeenth starts a new
+    // SGR too: a terminal that reads sixteen would lose the color's index.
+    let bytes = b"\x1b[1;2;3;5;7;8;9;53;4:3;38;5;100;48;5;203mA\x1b[m\r\n";
+    let encoded = b"\x1b[0;1;2;3;5;7;8;9;53;4:3;38;5;100m\x1b[48;5;203mA\x1b[0m\r\n";
+    let s = screen(10, 1, bytes);
+    assert!(s.snapshot().starts_with(encoded), "{}", s.snapshot().escape_ascii());
+    assert_eq!(screen(10, 1, &s.snapshot()).snapshot(), s.snapshot());
 }
 
 #[test]
@@ -2690,6 +2697,25 @@ fn utf8_lines_keep_their_cells_history_and_events_at_every_read_boundary() {
         for at in 0..=bytes.len() {
             assert_eq!(feed(Some(at)), bytewise, "{cols}x{rows}, split at {at}");
         }
+    }
+}
+
+#[test]
+fn a_mark_that_begins_a_read_joins_the_space_before_it_in_a_screens_only_column() {
+    // One column and no autowrap: after a space the cursor is still in
+    // that column, on a row that looks blank, and the space can yet be
+    // joined. What the next read begins with is no line of its own.
+    for mark in ['\u{93e}', '\u{903}', '\u{e33}'] {
+        let mut s = screen(1, 3, b"\x1b[?7l\x1b[3;1H");
+        s.feed(b" ");
+        s.feed(format!("{mark}\r\nx\r\ny\r\nz\r\n").as_bytes());
+        let mut bytewise = Screen::new(1, 3);
+        for &byte in format!("\x1b[?7l\x1b[3;1H {mark}\r\nx\r\ny\r\nz\r\n").as_bytes() {
+            bytewise.feed(&[byte]);
+        }
+        assert_eq!(observe(&s), observe(&bytewise), "U+{:04X}", mark as u32);
+        assert_eq!(s.snapshot(), bytewise.snapshot(), "U+{:04X}", mark as u32);
+        assert_eq!(s.all_text(), format!("\n\n {mark}\nx\ny\nz"), "U+{:04X}", mark as u32);
     }
 }
 

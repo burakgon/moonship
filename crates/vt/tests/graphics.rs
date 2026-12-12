@@ -864,6 +864,15 @@ fn a_place_in_the_history_keeps_its_cell_as_the_history_is_laid_out_anew() {
     assert_eq!((s.history(), from(&s, -1)), (vec!["abcdefghij".to_owned()], vec![(0, 2)]));
     s.resize(20, 5);
     assert_eq!((s.rows()[0].as_str(), rows_and_cols(&s)), ("abcdefghijklmno", vec![(0, 2)]));
+    // Two of its rows in the history, and the place on the second: back on
+    // the screen it is on that row's cell still, not on the first row's.
+    let mut s = screen_with_an_image();
+    s.feed(b"abcdefghijklmnopqrstuvwxy");
+    put(&mut s, 2, 4);
+    s.feed(b"\x1b[5;1H\n\n");
+    assert_eq!((s.history(), from(&s, -2)), (vec!["abcdefghij".to_owned(), "klmnopqrst".to_owned()], vec![(1, 3)]));
+    s.resize(30, 5);
+    assert_eq!((s.rows()[0].as_str(), rows_and_cols(&s)), ("abcdefghijklmnopqrstuvwxy", vec![(0, 13)]));
     // Laid out into rows that cost more than the history keeps, each row
     // costing its bytes and some, the oldest go, and a place keeps its cell
     // in what is left.

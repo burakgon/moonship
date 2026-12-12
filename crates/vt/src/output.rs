@@ -449,9 +449,8 @@ impl Grid {
         }
         self.scrolled += count as u64;
         self.images.scrolls += count as i64;
-        // A carriage return ends the cluster. For a wrap, the next
-        // character is known to be ASCII and starts its own cluster.
-        self.last = None;
+        // No character is remembered here: none was on the way in, and a
+        // line's carriage return or a wrap before ASCII ends in none.
         Some(taken)
     }
 }
