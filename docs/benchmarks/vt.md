@@ -2,8 +2,64 @@
 
 This measures the terminal engines alone. Both receive identical bytes in
 memory on a fresh 99 × 41 screen. The timed loop calls `Screen::feed` or
-`ghostty_terminal_vt_write`. It excludes setup, the shell, PTY, window and
-rendering. The [application measurements](README.md) include other costs.
+`ghostty_terminal_vt_write`, and `Screen::line` where a table says that
+rows are read. It excludes setup, the shell, PTY, window and rendering.
+The [application measurements](README.md) include other costs.
+
+## 0.1.5 beside libghostty-vt 1.1.0 on 12 December 2026
+
+The engine as 0.1.5 ships it (`931cded`) and libghostty-vt 1.1.0 ran in
+turn on an Apple M5 Max with macOS 27.2.1: a warmup, then twelve rounds,
+each starting with another of the runs. The reference was built for this
+Mac as [below](#reproduce), with `-Doptimize=ReleaseFast -Dcpu=native`
+and its SIMD paths. The table gives medians in decimal MB/s. [Every
+reading](2026-12-12-vt-0.1.5.jsonl) includes the rows kept and the load
+average of that moment.
+
+A Screen keeps the complete lines it is given as bytes until something
+asks for their cells, and libghostty-vt builds cells as it writes. Timed
+on writes alone, Moonship is spared work that a reader of its screen
+causes. Two columns put that work on the clock. In the first every
+visible row is asked for 120 times a second, as a display asks, and once
+after the last write (`--read-120hz`). A run lasts 4 to 34 ms, so that
+is one to five times: box drawing, CJK and the redraw end within one
+frame and are read once, at the end. In the second it is asked for after
+each 256 KiB (`--read-256k`), which at these rates is 1,800 to 25,000
+times a second. The reference is timed on its writes alone in every
+column.
+
+| Workload | libghostty-vt 1.1.0 | Writes alone | Read 120 times a second | Times as fast | Read each 256 KiB | Times as fast |
+|---|---:|---:|---:|---:|---:|---:|
+| ASCII | 2,893.8 | 7,237.1 | 7,188.1 | 2.48 | 6,663.6 | 2.30 |
+| Turkish | 934.3 | 1,390.2 | 1,371.9 | 1.47 | 1,351.1 | 1.45 |
+| Box drawing | 1,828.2 | 3,986.2 | 3,939.8 | 2.16 | 3,421.3 | 1.87 |
+| CJK | 1,426.8 | 3,372.2 | 3,383.7 | 2.37 | 3,194.1 | 2.24 |
+| Styled log | 531.9 | 694.0 | 690.5 | 1.30 | 681.8 | 1.28 |
+| Combining marks, emoji and flags | 216.2 | 492.7 | 495.1 | 2.29 | 472.2 | 2.18 |
+| Redraw | 1,479.5 | 2,294.8 | 2,296.4 | 1.55 | 2,281.9 | 1.54 |
+| Mixed log, 256 KiB | 733.2 | 1,249.3 | 1,245.3 | 1.70 | 1,215.8 | 1.66 |
+| Mixed log, 4 KiB | 735.6 | 936.1 | 932.5 | 1.27 | 913.8 | 1.24 |
+
+Moonship led in every kind of output in each of the twelve rounds, in
+all three columns. Where the two came closest, the mixed log in 4 KiB
+writes, its slowest round was 1.22 times the reference's fastest, read
+either way.
+
+It does not lead with a reader that asks for all 41 rows after every
+4 KiB write. By the sweep that `--read-screen` runs on the mixed log, it
+then goes at 446.3 MB/s, where the reference's writes alone go at 735.6.
+Asked every 16 KiB it goes at 723.9, every 64 KiB at 875.2, every
+256 KiB at 922.0, which the table's run read as 913.8, and once at the
+end at 941.5.
+
+Moonship kept 10,000 rows of history in every run and the reference
+9,676 to 9,988, as it evicts a page at a time. Neither keeps any in the
+redraw.
+
+Two runs of twelve rounds came before this one that day and are not in
+the record: one before `--read-120hz` existed, and one while the Mac was
+busier, at a load of 3.0 to 3.1 where this one had 1.9. The ratios of
+their medians were within 0.08 of these.
 
 ## With copy mode on 12 December 2026
 
@@ -49,7 +105,8 @@ warmup. To run the same case on `a47da2f`, copy the test
 
 The comparisons below record earlier stages on the development branch.
 Their commit IDs identify the measured builds and may be absent from a
-checkout of main. No reference engine was rerun for the table above.
+checkout of main. No reference engine was rerun for the tables of this
+section.
 
 ## Small reads on 11 December 2026
 
@@ -185,6 +242,8 @@ cc -O3 -DGHOSTTY_STATIC -I"$LIB/include" tools/bench/ghostty-vt.c \
   "$LIB/lib/libghostty-vt.a" -o target/ghostty-vt
 target/release/examples/throughput
 target/release/examples/throughput target/ghostty-vt
+target/release/examples/throughput --read-120hz
+target/release/examples/throughput --read-256k
 target/release/examples/throughput --read-screen
 ```
 

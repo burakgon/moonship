@@ -1,20 +1,52 @@
 //! Feed the same output to a Screen and, optionally, tools/bench/ghostty-vt.c.
-//! By default only the time to consume the bytes counts. See docs/benchmarks.
+//! By default only the time to consume the bytes counts. `--read-120hz` and
+//! `--read-256k` ask for the visible rows on the clock too. See docs/benchmarks.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use vt::Screen;
 
 const COLS: u16 = 99;
 const ROWS: u16 = 41;
 
-fn moonship(data: &[u8], chunk_size: usize) {
+/// A Screen keeps the complete lines it is given as bytes until something
+/// asks for their cells, so a reader's asking is work that writes alone
+/// leave out.
+#[derive(Clone, Copy, PartialEq)]
+enum Reads {
+    None,
+    /// Every visible row 120 times a second, as a display asks, and once
+    /// after the last write.
+    Frames,
+    /// Every visible row after each 256 KiB: thousands of times a second.
+    Each256k,
+}
+
+fn moonship(data: &[u8], chunk_size: usize, reads: Reads) {
     let mut screen = Screen::new(COLS, ROWS);
     screen.feed(b"\x1b[?2027h");
+    let rows = |screen: &Screen| {
+        for row in 0..usize::from(ROWS) {
+            std::hint::black_box(screen.line(row));
+        }
+    };
     let start = Instant::now();
-    for chunk in data.chunks(chunk_size) {
-        screen.feed(chunk);
+    let mut frame = start;
+    for shown in data.chunks(256 << 10) {
+        for chunk in shown.chunks(chunk_size) {
+            screen.feed(chunk);
+            if reads == Reads::Frames && frame.elapsed() >= Duration::from_nanos(1_000_000_000 / 120) {
+                rows(&screen);
+                frame = Instant::now();
+            }
+        }
+        if reads == Reads::Each256k {
+            rows(&screen);
+        }
+    }
+    if reads == Reads::Frames {
+        rows(&screen);
     }
     let elapsed = start.elapsed().as_secs_f64();
     std::hint::black_box(&screen);
@@ -61,6 +93,12 @@ fn main() {
         read_screen(mixed.repeat((16 << 20) / mixed.len()).as_bytes());
         return;
     }
+    let reads = match reference.as_deref().and_then(|a| a.to_str()) {
+        Some("--read-120hz") => Reads::Frames,
+        Some("--read-256k") => Reads::Each256k,
+        _ => Reads::None,
+    };
+    let reference = reference.filter(|_| reads == Reads::None);
     for (name, line) in [
         ("ascii", "The quick brown fox jumps over the lazy dog, 0123456789 ABCDEFGHIJKLMNOPQRSTUV\r\n".to_owned()),
         ("turkish", "İstanbul’da çalışıyor. Bağlantı kuruldu, değişiklikler kaydedildi.\r\n".to_owned()),
@@ -85,7 +123,7 @@ fn main() {
             child.stdin.take().unwrap().write_all(data.as_bytes()).unwrap();
             assert!(child.wait().unwrap().success());
         } else {
-            moonship(data.as_bytes(), chunk_size);
+            moonship(data.as_bytes(), chunk_size, reads);
         }
     }
 }
