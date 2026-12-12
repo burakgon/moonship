@@ -3710,6 +3710,9 @@ const BEFORE_FIND_COUNT: &str = "ed74f12";
 /// without a name.
 const BEFORE_NAMES: &str = "50fd16a";
 
+/// The last Core before copy mode.
+const BEFORE_COPY_MODE: &str = "b70c23b";
+
 /// The previous version's binary, built from the repository's history the
 /// first time it is asked for.
 fn previous_version() -> PathBuf {
@@ -3719,6 +3722,10 @@ fn previous_version() -> PathBuf {
 /// The binary of the version at `commit`, built from the repository's
 /// history the first time it is asked for.
 fn version_at(commit: &str) -> PathBuf {
+    // Two tests can unpack the same revision, and different revisions
+    // share one build target. Take the binary before the next build starts.
+    static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _building = BUILD.lock().unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let dir = root.join("target/previous");
     let binary = dir.join(format!("moonship-{commit}"));
@@ -10759,6 +10766,589 @@ fn text_is_found_in_a_terminals_history_and_screen() {
         assert!(!out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stderr), "moonship: not found\n");
     }
+}
+
+/// The Terminal has 40 rows, the last 12 on the screen. Its program
+/// prints anything a key sends it after "done".
+fn copy_terminal(ms: &Moonship) -> (String, AppWindow) {
+    let id = ms.open(&["sh", "-c", r"read x; stty raw -echo; printf '\033[2J\033[H  a_b..c d\r\nx:yy:z:v\r\n\r\none two three\r\nbay\r\n\r\napple pie\r\nApple\r\nAPPLE\r\nend\r\n'; i=10; while [ $i -lt 39 ]; do printf 'row %d\r\n' $i; i=$((i+1)); done; printf done; exec cat -v"]);
+    ms.ok(&["resize", &id, "80", "12"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[11] == "done");
+    let mut app = AppWindow::open(ms, &id);
+    app.frame(ms);
+    (id, app)
+}
+
+fn enter_copy(app: &mut AppWindow) {
+    key(app, "down", 0x08, COMMAND | SHIFT | LEFT_SHIFT, ["C", "c", "C"]);
+}
+
+/// The letter and punctuation keys in the U.S. layout, by virtual key code.
+fn copy_keys(app: &mut AppWindow, keys: &str) {
+    let plain = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm.";
+    let shifted = "ASDFHGZXCV_BQWERYT!@#$^%+(&_*)}OU{IP_LJ\"K:|<?NM>";
+    for ch in keys.chars() {
+        let (code, flags) = match plain.find(ch) {
+            Some(code) => (code, 0),
+            None => (shifted.find(ch).unwrap_or_else(|| panic!("no key for {ch}")), SHIFT | LEFT_SHIFT),
+        };
+        key(app, "down", code as u16, flags, [&ch.to_string(), &plain[code..code + 1], &shifted[code..code + 1]]);
+    }
+}
+
+fn copy_control(app: &mut AppWindow, c: char) {
+    let code = match c {
+        'u' => 0x20, 'd' => 0x02, 'b' => 0x0b, 'f' => 0x03, 'y' => 0x10, 'e' => 0x0e, 'v' => 0x09,
+        _ => panic!("no Control key for {c}"),
+    };
+    key(app, "down", code, CONTROL, [&((c as u8 & 31) as char).to_string(), &c.to_string(), &c.to_ascii_uppercase().to_string()]);
+}
+
+/// Where copy mode's cursor is, where the Pane starts, and what the bar says.
+fn copy_says(app: &mut AppWindow) -> Option<String> {
+    let reply = app.ask("describe");
+    let text = reply.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
+    let line = text.lines().find(|line| line.starts_with("copy bar "))?;
+    Some(line.splitn(7, ' ').nth(6).unwrap().to_owned())
+}
+
+fn copy_until(app: &mut AppWindow, wanted: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let says = copy_says(app);
+        if says.as_deref().unwrap_or_default() == wanted { return }
+        assert!(Instant::now() < deadline, "copy mode says {says:?}, wanted {wanted:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn copied_by_key(app: &mut AppWindow, want: &str) {
+    copy_until(app, "");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("pasteboard") != format!("ok {want}") {
+        assert!(Instant::now() < deadline, "clipboard holds {:?}, wanted {want:?}", app.ask("pasteboard"));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn copy_mode_takes_keys_until_escape_or_q_and_shares_its_bar_with_find() {
+    let ms = Moonship::new();
+    let (id, mut app) = copy_terminal(&ms);
+    let screen = ms.ok(&["read", &id]);
+    assert!(app.ask("menus").contains("item Copy Mode\tcommand:\tc\t120000\t"));
+    let edit = menu_command(&mut app, "Edit", "Copy Mode");
+    assert_eq!(app.ask(&format!("command {edit}")), "ok");
+    copy_until(&mut app, "39 4 28 Copy mode");
+    copy_keys(&mut app, "h");
+    enter_copy(&mut app);
+    copy_until(&mut app, "39 3 28 Copy mode");
+    copy_keys(&mut app, "x");
+    key(&mut app, "up", 0x07, 0, ["x"; 3]);
+    key(&mut app, "down", 0x08, CONTROL, ["\x03", "c", "C"]);
+    assert_eq!(app.ask("paste ignored"), "ok");
+    assert_eq!(app.ask("commit ignored"), "ok");
+    copy_until(&mut app, "39 3 28 Copy mode");
+    assert_eq!(app.ask("find"), "ok");
+    find_bar_until(&mut app, "text ");
+    assert!(copy_says(&mut app).is_none());
+    let rect = app.describe().find("find", "bar").unwrap();
+    enter_copy(&mut app);
+    copy_until(&mut app, "39 4 28 Copy mode");
+    assert_eq!(app.describe().find("copy", "bar"), Some(rect));
+    assert!(find_bar_says(&mut app).is_none());
+    copy_keys(&mut app, "g0v");
+    copy_until(&mut app, "0 0 0 Select");
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    copy_until(&mut app, "");
+    enter_copy(&mut app);
+    copy_until(&mut app, "39 4 28 Copy mode");
+    copy_keys(&mut app, "q");
+    copy_until(&mut app, "");
+    assert_eq!(ms.ok(&["read", &id]), screen);
+    assert_eq!(app.ask("commit ok"), "ok");
+    ms.wait_for_screen(&id, |rows| rows[11] == "doneok");
+}
+
+#[test]
+fn copy_mode_moves_by_characters_words_lines_and_paragraphs_with_counts() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    enter_copy(&mut app);
+    for (keys, want) in [
+        ("g", "0 4 0 Copy mode"), ("0", "0 0 0 Copy mode"), ("^", "0 2 0 Copy mode"),
+        ("l", "0 3 0 Copy mode"), ("h", "0 2 0 Copy mode"), ("j", "1 2 0 Copy mode"), ("k", "0 2 0 Copy mode"),
+        ("w", "0 5 0 Copy mode"), ("b", "0 2 0 Copy mode"), ("e", "0 4 0 Copy mode"),
+        ("W", "0 9 0 Copy mode"), ("B", "0 2 0 Copy mode"), ("E", "0 7 0 Copy mode"),
+        ("$", "0 9 0 Copy mode"), ("}", "2 9 0 Copy mode"), ("}", "5 9 0 Copy mode"),
+        ("{", "2 9 0 Copy mode"), ("g02w", "0 5 0 Copy mode"), ("10", "0 5 0 Copy mode 10"),
+        ("j", "10 5 0 Copy mode"), ("3k", "7 5 0 Copy mode"), ("G", "39 5 28 Copy mode"),
+        ("0123456789", "39 0 28 Copy mode 123456789"), ("9999", "39 0 28 Copy mode 4294967295"),
+        ("k", "0 0 0 Copy mode"),
+    ] {
+        copy_keys(&mut app, keys);
+        copy_until(&mut app, want);
+    }
+    for (code, ch, col, row) in [
+        (0x7c, '\u{f703}', 1, 0), (0x7d, '\u{f701}', 1, 1), (0x7b, '\u{f702}', 0, 1),
+        (0x7e, '\u{f700}', 0, 0), (0x77, '\u{f72b}', 9, 0), (0x73, '\u{f729}', 0, 0),
+    ] {
+        key(&mut app, "down", code, 0, [&ch.to_string(); 3]);
+        copy_until(&mut app, &format!("{row} {col} 0 Copy mode"));
+    }
+}
+
+/// Copy mode goes by what a key types, as a program in the Terminal is
+/// sent it: with Option where the keyboard wants it for the character,
+/// after a dead key, and with Control on a keyboard of other letters.
+#[test]
+fn copy_mode_goes_by_what_a_key_types_on_a_turkish_and_a_russian_keyboard() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    enter_copy(&mut app);
+    copy_keys(&mut app, "g");
+    copy_until(&mut app, "0 4 0 Copy mode");
+    // A Turkish keyboard types $ with Option and 4, } with Option and 0,
+    // { with Option and 7.
+    for (code, typed, want) in [
+        (0x15, ["$", "4", "+"], "0 9 0 Copy mode"), (0x1d, ["}", "0", "="], "2 9 0 Copy mode"),
+        (0x1d, ["}", "0", "="], "5 9 0 Copy mode"), (0x1a, ["{", "7", "/"], "2 9 0 Copy mode"),
+    ] {
+        key(&mut app, "down", code, OPTION, typed);
+        copy_until(&mut app, want);
+    }
+    // Its ^ is a dead key, then Space: the input method makes it of both.
+    copy_keys(&mut app, "g");
+    copy_until(&mut app, "0 9 0 Copy mode");
+    assert_eq!(app.ask("mark 1 ^"), "ok");
+    key(&mut app, "down", 0x31, 0, ["^", " ", " "]);
+    copy_until(&mut app, "0 2 0 Copy mode");
+    // Where the settings make Option Alt, a key held with it types
+    // nothing, here as in the Terminal.
+    write_settings(&ms, "option = alt\n");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("option-key") != "ok alt" {
+        assert!(Instant::now() < deadline, "Option is {}", app.ask("option-key"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    key(&mut app, "down", 0x15, OPTION, ["$", "4", "+"]);
+    copy_keys(&mut app, "l");
+    copy_until(&mut app, "0 3 0 Copy mode");
+    // Control and the key that types м on a Russian keyboard is ⌃V.
+    assert_eq!(app.ask("layout com.apple.keylayout.Russian"), "ok");
+    key(&mut app, "down", 0x09, CONTROL, ["\x16", "м", "М"]);
+    copy_until(&mut app, "0 3 0 Select block");
+}
+
+#[test]
+fn copy_mode_moves_on_the_screen_and_scrolls_by_pages_half_pages_and_rows() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    enter_copy(&mut app);
+    for (keys, want) in [("H", "28 0 28 Copy mode"), ("L", "39 0 28 Copy mode"), ("M", "33 0 28 Copy mode")] {
+        copy_keys(&mut app, keys);
+        copy_until(&mut app, want);
+    }
+    for (c, want) in [
+        ('u', "27 0 22 Copy mode"), ('d', "33 0 28 Copy mode"), ('b', "23 0 18 Copy mode"), ('f', "33 0 28 Copy mode"),
+        ('y', "33 0 27 Copy mode"), ('e', "33 0 28 Copy mode"),
+    ] {
+        copy_control(&mut app, c);
+        copy_until(&mut app, want);
+    }
+    key(&mut app, "down", 0x74, 0, ["\u{f72c}"; 3]);
+    copy_until(&mut app, "23 0 18 Copy mode");
+    key(&mut app, "down", 0x79, 0, ["\u{f72d}"; 3]);
+    copy_until(&mut app, "33 0 28 Copy mode");
+    copy_keys(&mut app, "L3");
+    copy_control(&mut app, 'y');
+    copy_until(&mut app, "36 0 25 Copy mode");
+    copy_keys(&mut app, "H2");
+    copy_control(&mut app, 'e');
+    copy_until(&mut app, "27 0 27 Copy mode");
+    copy_keys(&mut app, "2");
+    copy_control(&mut app, 'b');
+    copy_until(&mut app, "7 0 7 Copy mode");
+}
+
+#[test]
+fn copy_mode_keeps_the_cursor_in_sight_as_the_wheel_and_view_menu_scroll() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    enter_copy(&mut app);
+    copy_until(&mut app, "39 4 28 Copy mode");
+    for (command, want) in [
+        ("wheel 10 10 3", "36 4 25 Copy mode"), ("page-up", "24 4 13 Copy mode"),
+        ("scroll-to-top", "11 4 0 Copy mode"), ("scroll-to-bottom", "28 4 28 Copy mode"),
+    ] {
+        assert_eq!(app.ask(command), "ok");
+        copy_until(&mut app, want);
+    }
+    app.click_at((10, 10));
+    copy_until(&mut app, "");
+}
+
+#[test]
+fn copy_mode_shift_movements_start_and_extend_a_selection() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "g0");
+    for (code, ch, held, want) in [
+        (0x7c, '\u{f703}', 0, "0 1 0 Select"), (0x7b, '\u{f702}', 0, "0 0 0 Select"),
+        (0x7d, '\u{f701}', 0, "1 0 0 Select"), (0x7e, '\u{f700}', 0, "0 0 0 Select"),
+        (0x7c, '\u{f703}', OPTION, "0 2 0 Select"), (0x7c, '\u{f703}', OPTION, "0 5 0 Select"),
+        (0x7b, '\u{f702}', OPTION, "0 2 0 Select"), (0x7c, '\u{f703}', COMMAND, "0 9 0 Select"),
+        (0x7b, '\u{f702}', COMMAND, "0 0 0 Select"), (0x77, '\u{f72b}', 0, "0 9 0 Select"),
+        (0x73, '\u{f729}', 0, "0 0 0 Select"), (0x79, '\u{f72d}', 0, "10 0 10 Select"),
+        (0x74, '\u{f72c}', 0, "0 0 0 Select"), (0x7d, '\u{f701}', COMMAND, "39 0 28 Select"),
+        (0x7e, '\u{f700}', COMMAND, "0 0 0 Select"),
+    ] {
+        key(&mut app, "down", code, held | SHIFT | LEFT_SHIFT, [&ch.to_string(); 3]);
+        copy_until(&mut app, want);
+        copy_keys(&mut app, "v");
+    }
+    key(&mut app, "down", 0x79, SHIFT, ["\u{f72d}"; 3]);
+    copy_keys(&mut app, "o");
+    copy_until(&mut app, "0 0 0 Select");
+    copy_keys(&mut app, "v");
+    key(&mut app, "down", 0x7c, SHIFT, ["\u{f703}"; 3]);
+    key(&mut app, "down", 0x7c, SHIFT | COMMAND, ["\u{f703}"; 3]);
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, "  a_b..c d");
+}
+
+#[test]
+fn copy_mode_selects_cells_whole_rows_and_rectangles_and_swaps_the_ends() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "g^v2l");
+    copy_until(&mut app, "0 4 0 Select");
+    assert_eq!(app.ask("copy"), "ok a_b");
+    copy_keys(&mut app, "o");
+    copy_until(&mut app, "0 2 0 Select");
+    copy_keys(&mut app, "ly");
+    copied_by_key(&mut app, "_b");
+    enter_copy(&mut app);
+    copy_keys(&mut app, "gVV");
+    copy_until(&mut app, "0 4 0 Copy mode");
+    copy_keys(&mut app, "Vj");
+    copy_until(&mut app, "1 4 0 Select lines");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    copied_by_key(&mut app, "  a_b..c d\\nx:yy:z:v");
+    enter_copy(&mut app);
+    copy_keys(&mut app, "g^");
+    copy_control(&mut app, 'v');
+    copy_control(&mut app, 'v');
+    copy_until(&mut app, "0 2 0 Copy mode");
+    copy_control(&mut app, 'v');
+    copy_keys(&mut app, "3j2l");
+    copy_until(&mut app, "3 4 0 Select block");
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, "a_b\\nyy:\\n\\ne t");
+    enter_copy(&mut app);
+    copy_keys(&mut app, "g^D");
+    copied_by_key(&mut app, "a_b..c d");
+    enter_copy(&mut app);
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, "a_b..c d");
+}
+
+#[test]
+fn copy_mode_jumps_to_a_character_and_stops_short_in_either_direction() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    enter_copy(&mut app);
+    for (keys, want) in [
+        ("g0jf", "1 0 0 Copy mode f"), (":", "1 1 0 Copy mode"), (";", "1 4 0 Copy mode"),
+        (",", "1 1 0 Copy mode"), (";", "1 4 0 Copy mode"), ("$F", "1 7 0 Copy mode F"),
+        (":", "1 6 0 Copy mode"), ("0t", "1 0 0 Copy mode t"), (":", "1 3 0 Copy mode"),
+        (";", "1 5 0 Copy mode"), ("$T", "1 7 0 Copy mode T"), (":", "1 5 0 Copy mode"),
+        ("02f:", "1 4 0 Copy mode"), ("fz", "1 5 0 Copy mode"), ("f!", "1 5 0 Copy mode"),
+    ] {
+        copy_keys(&mut app, keys);
+        copy_until(&mut app, want);
+    }
+}
+
+#[test]
+fn copy_mode_jumps_to_a_composed_character_and_copies_through_a_wide_wrap() {
+    let ms = Moonship::new();
+    let text = format!("{}日e\u{301}", "x".repeat(79));
+    let id = ms.open(&["sh", "-c", &format!(r"read x; stty raw -echo; printf '\033[2J\033[H{text}\r\nfinish'; exec cat -v")]);
+    ms.ok(&["resize", &id, "80", "12"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[2] == "finish");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "g078lvf");
+    copy_until(&mut app, "0 78 0 Select f");
+    assert_eq!(app.ask("commit e\u{301}"), "ok");
+    copy_until(&mut app, "1 2 0 Select");
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, "x日e\u{301}");
+}
+
+#[test]
+fn copy_mode_searches_in_both_directions_and_yanks_after_a_queued_search() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "/app");
+    copy_until(&mut app, "39 4 28 /app");
+    assert_eq!(app.ask("commit le"), "ok");
+    copy_until(&mut app, "39 4 28 /apple");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    copy_until(&mut app, "6 0 6 Copy mode");
+    for (keys, want) in [("n", "7 0 6 Copy mode"), ("N", "6 0 6 Copy mode"), ("n", "7 0 6 Copy mode"), ("?", "7 0 6 ?")] {
+        copy_keys(&mut app, keys);
+        copy_until(&mut app, want);
+    }
+    assert_eq!(app.ask("paste Ap"), "ok");
+    copy_until(&mut app, "7 0 6 ?Ap");
+    copy_keys(&mut app, "ple");
+    copy_until(&mut app, "7 0 6 ?Apple");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    copy_until(&mut app, "7 0 6 Copy mode");
+    copy_keys(&mut app, "?apple");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    copy_until(&mut app, "6 0 6 Copy mode");
+    copy_keys(&mut app, "n");
+    copy_until(&mut app, "8 0 6 Copy mode");
+    copy_keys(&mut app, "N");
+    copy_until(&mut app, "6 0 6 Copy mode");
+    copy_keys(&mut app, "/xyz");
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    copy_until(&mut app, "6 0 6 Copy mode");
+    copy_keys(&mut app, "/xyz");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    copy_until(&mut app, "6 0 6 Copy mode Not found");
+    copy_keys(&mut app, "/appz");
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    assert_eq!(app.ask("mark 2 xy"), "ok");
+    key(&mut app, "down", 0x25, 0, ["l"; 3]);
+    copy_keys(&mut app, "e");
+    copy_until(&mut app, "6 0 6 /apple");
+    assert_eq!(app.ask("pasteboard"), "ok Ap");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, "Apple");
+}
+
+#[test]
+fn copy_mode_draws_one_cursor_and_the_selection_in_the_themes_colors() {
+    let ms = Moonship::new();
+    let (id, mut app) = copy_terminal(&ms);
+    let (cw, ch) = Picture::render(&ms, &id, 80, 12).cell;
+    let (width, _, before) = app.frame(&ms);
+    let corner = |pixels: &[u8], row: usize, col: usize| pixel_at(pixels, width, (col * cw, row * ch));
+    let cursor = corner(&before, 11, 4);
+    let bg = corner(&before, 11, 5);
+    assert_ne!(cursor, bg);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "02l");
+    copy_until(&mut app, "39 2 28 Copy mode");
+    let (_, _, moved) = app.frame_until(&ms, |pixels| corner(pixels, 11, 2) == cursor);
+    assert_eq!(corner(&moved, 11, 4), bg);
+    assert!((0..ch).any(|y| (0..cw).any(|x| pixel_at(&moved, width, (2 * cw + x, 11 * ch + y)) == bg)));
+    copy_keys(&mut app, "v2h");
+    copy_until(&mut app, "39 0 28 Select");
+    let (_, _, cells) = app.frame(&ms);
+    let selected = corner(&cells, 11, 1);
+    assert_eq!(&selected[..3], &[0x3f, 0x63, 0x8b]);
+    assert_eq!(corner(&cells, 11, 2), selected);
+    assert_eq!(corner(&cells, 11, 3), bg);
+    copy_keys(&mut app, "Vk");
+    copy_until(&mut app, "38 0 28 Select lines");
+    let (_, _, rows) = app.frame(&ms);
+    assert!((0..80).all(|col| corner(&rows, 11, col) == selected));
+    assert_eq!(corner(&rows, 10, 79), selected);
+    copy_control(&mut app, 'v');
+    copy_keys(&mut app, "4l");
+    copy_until(&mut app, "38 4 28 Select block");
+    let (_, _, block) = app.frame(&ms);
+    for row in [10, 11] {
+        assert_eq!(corner(&block, row, 1), bg);
+        assert_eq!(corner(&block, row, 2), selected);
+        assert_eq!(corner(&block, row, 3), selected);
+        assert_eq!(corner(&block, row, 5), bg);
+    }
+    assert_eq!(app.ask("appearance light"), "ok");
+    app.frame_until(&ms, |pixels| corner(pixels, 10, 4)[..3] == [0x00, 0x7a, 0xff] && corner(pixels, 11, 2)[..3] == [0xb4, 0xd7, 0xff]);
+}
+
+#[test]
+fn copy_mode_pins_the_rows_as_output_arrives_and_clamps_both_ends_when_the_history_drops_them() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", r"stty -echo; read a; printf '\033[?25l\033[2J\033[H'; seq 1 11; printf 12; read b; printf '\n'; seq 13 49; printf 50; read c; printf '\n'; seq 51 10049; printf 10050; read d"]);
+    ms.ok(&["resize", &id, "80", "12"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[11] == "12");
+    let mut app = AppWindow::open(&ms, &id);
+    let (cw, ch) = Picture::render(&ms, &id, 80, 12).cell;
+    let (width, _, before) = app.frame(&ms);
+    enter_copy(&mut app);
+    copy_until(&mut app, "11 0 0 Copy mode");
+    copy_keys(&mut app, "g2jVj");
+    copy_until(&mut app, "3 0 0 Select lines");
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[11] == "50");
+    let kept = |pixels: &[u8]| (5 * ch..11 * ch).all(|y| {
+        let first = y * width * 4;
+        pixels[first..first + 5 * cw * 4] == before[first..first + 5 * cw * 4]
+    });
+    app.frame_until(&ms, kept);
+    copy_until(&mut app, "3 0 0 Select lines");
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, "3\\n4");
+    enter_copy(&mut app);
+    copy_until(&mut app, "49 0 38 Copy mode");
+    copy_keys(&mut app, "gVj");
+    copy_until(&mut app, "1 0 0 Select lines");
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[11] == "10050");
+    let first = 10050 - 12 - vt::HISTORY_LINES;
+    copy_until(&mut app, &format!("{first} 0 {first} Select lines"));
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, &(first + 1).to_string());
+}
+
+/// Before any page of the history has come, the answer to a motion tells
+/// where the history begins: the wheel turned past it stops there at once,
+/// the cursor kept on the last row in sight as on any turn of the wheel.
+#[test]
+fn copy_mode_turned_past_a_history_that_dropped_rows_stops_at_its_oldest_at_once() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", r"stty -echo; read a; printf '\033[?25l\033[2J\033[H'; seq 1 10049; printf 10050; read b"]);
+    ms.ok(&["resize", &id, "80", "12"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[11] == "10050");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    let screen = 10050 - 12;
+    let first = screen - vt::HISTORY_LINES;
+    enter_copy(&mut app);
+    copy_until(&mut app, &format!("{} 0 {screen} Copy mode", screen + 11));
+    assert_eq!(app.ask("wheel 10 10 1000000"), "ok");
+    copy_until(&mut app, &format!("{} 0 {first} Copy mode", first + 11));
+}
+
+#[test]
+fn copy_mode_restores_a_scrolled_pane_and_forgets_a_selection_on_resize() {
+    let ms = Moonship::new();
+    let (id, mut app) = copy_terminal(&ms);
+    assert_eq!(app.ask("scroll-to-top"), "ok");
+    let (cw, ch) = Picture::render(&ms, &id, 80, 12).cell;
+    let (width, _, _) = app.frame(&ms);
+    let bg = |pixels: &[u8]| pixel_at(pixels, width, (19 * cw, 11 * ch));
+    let (_, _, top) = app.frame_until(&ms, |pixels| pixel_at(pixels, width, (4 * cw, 11 * ch)) == bg(pixels));
+    enter_copy(&mut app);
+    copy_until(&mut app, "11 0 0 Copy mode");
+    copy_keys(&mut app, "G");
+    copy_until(&mut app, "39 0 28 Copy mode");
+    copy_keys(&mut app, "q");
+    copy_until(&mut app, "");
+    app.frame_until(&ms, |pixels| pixels[..10 * cw * 4 * 2] == top[..10 * cw * 4 * 2] && pixels[4 * ch * width * 4..] == top[4 * ch * width * 4..]);
+    enter_copy(&mut app);
+    copy_until(&mut app, "11 0 0 Copy mode");
+    copy_keys(&mut app, "gvj");
+    copy_until(&mut app, "1 0 0 Select");
+    assert_eq!(app.ask("resize 600 360"), "ok");
+    copy_until(&mut app, "1 0 0 Copy mode");
+    copy_keys(&mut app, "g^D");
+    copied_by_key(&mut app, "a_b..c d");
+}
+
+#[test]
+fn copy_mode_stays_with_its_pane_while_shortcuts_give_keys_to_another() {
+    let ms = Moonship::new();
+    let a = ms.open(&["sh", "-c", "stty raw -echo; printf first; exec cat -v"]);
+    let b = ms.open(&["sh", "-c", "stty raw -echo; printf second; exec cat -v"]);
+    ms.ok(&["join", &b, &a, "right"]);
+    ms.ok(&["focus", &a]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &a).is_some() && d.find("pane", &b).is_some());
+    ms.wait_for_screen(&a, |rows| rows[0] == "first");
+    app.frame(&ms);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "0v2l");
+    copy_until(&mut app, "0 2 0 Select");
+    key(&mut app, "down", 0x1e, COMMAND, ["]", "]", "}"]);
+    copy_until(&mut app, "");
+    assert_eq!(app.ask("commit ok"), "ok");
+    ms.wait_for_screen(&b, |rows| rows[0] == "secondok");
+    key(&mut app, "down", 0x21, COMMAND, ["[", "[", "{"]);
+    copy_until(&mut app, "0 2 0 Select");
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, "fir");
+    assert_eq!(ms.ok(&["read", &a]).trim(), "first");
+}
+
+#[test]
+#[ignore = "builds the previous version the first time: cargo test --test e2e -- --ignored previous_version"]
+fn copy_mode_can_still_read_the_rows_shown_by_the_previous_versions_core() {
+    let ms = Moonship::new();
+    let old = version_at(BEFORE_COPY_MODE);
+    let opened = ms.command_from(&old, &["open", "--", "sh", "-c", "stty raw -echo; printf 'one two'; exec cat -v"]).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows[0] == "one two");
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "0wD");
+    copied_by_key(&mut app, "two");
+    enter_copy(&mut app);
+    copy_keys(&mut app, "0/one");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    copy_keys(&mut app, "y");
+    copied_by_key(&mut app, "one");
+    assert_eq!(app.ask("commit !"), "ok");
+    ms.wait_for_screen(&id, |rows| rows[0] == "one two!");
+}
+
+#[test]
+fn copy_mode_gives_the_find_bar_the_text_selected_in_history() {
+    let ms = Moonship::new();
+    let (_, mut app) = copy_terminal(&ms);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "g0v");
+    copy_until(&mut app, "0 0 0 Select");
+    // Only a blank. Stay in copy mode and take the next keys.
+    key(&mut app, "down", 0x0e, COMMAND, ["e", "e", "E"]);
+    copy_keys(&mut app, "v6jve");
+    copy_until(&mut app, "6 4 0 Select");
+    key(&mut app, "down", 0x0e, COMMAND, ["e", "e", "E"]);
+    find_bar_until(&mut app, "found 6 0 6 4 3 of 3 text apple");
+    assert!(copy_says(&mut app).is_none());
+}
+
+#[test]
+fn copy_mode_reads_only_the_alternate_screen_and_draws_over_a_hidden_cursor() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", r"stty -echo; read x; seq 1 30; printf '\033[?1049h\033[H\033[?25l\033[5qonly here'; read y"]);
+    ms.ok(&["resize", &id, "80", "12"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "only here");
+    let (cw, ch) = Picture::render(&ms, &id, 80, 12).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, before) = app.frame(&ms);
+    enter_copy(&mut app);
+    copy_keys(&mut app, "g0");
+    let corner = |pixels: &[u8]| pixel_at(pixels, width, (cw / 2, ch - 2));
+    app.frame_until(&ms, |pixels| corner(pixels) != corner(&before));
+    copy_keys(&mut app, "/25");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !copy_says(&mut app).is_some_and(|s| s.ends_with("Not found")) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    copy_keys(&mut app, "D");
+    copied_by_key(&mut app, "only here");
 }
 
 /// What the find bar says, after where it is: `found` and the first and

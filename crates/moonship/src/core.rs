@@ -594,7 +594,12 @@ impl Core {
                 Some(Request::Wait { id }) => self.wait(fd, id),
                 Some(Request::Attach { id }) => self.attach(fd, id),
                 Some(Request::Sidebar) => self.follow(fd),
-                Some(Request::Find { id, text, row, col, backwards, count }) => self.find(fd, id, &text, (row, col as usize), backwards, count),
+                Some(Request::Find { id, text, row, col, backwards, count }) => {
+                    self.find(fd, id, count, |s| s.start_find(&text, (row, col as usize), backwards, count))
+                }
+                Some(Request::CopyFind { id, from, text, backwards }) => {
+                    self.find(fd, id, false, |s| s.start_copy_find(&text, (from.0, from.1 as usize), backwards))
+                }
                 Some(request) => Some(self.respond(fd, request)),
                 None => Some(Reply::Failed { reason: "malformed request".into() }),
             };
@@ -639,6 +644,17 @@ impl Core {
                     let top = top.clamp(start, end);
                     Reply::Scrollback { top, start, end, bytes: t.screen.viewport(top) }
                 }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
+            Request::CopyMove { id, from, motion, count, text } => match self.terminals.get(&id) {
+                Some(t) => {
+                    let (row, col) = t.screen.copy_motion((from.0, from.1 as usize), motion, count, &text);
+                    Reply::Moved { at: (row, col as u32), start: t.screen.copy_rows().0 }
+                }
+                None => Reply::Failed { reason: format!("no terminal {id}") },
+            },
+            Request::CopyText { id, a, b, shape } => match self.terminals.get(&id) {
+                Some(t) => Reply::Text { text: t.screen.copy_text((a.0, a.1 as usize), (b.0, b.1 as usize), shape) },
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Text { id } => match self.terminals.get(&id) {
@@ -689,7 +705,7 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
-            Request::Find { .. } => unreachable!("handled before respond"),
+            Request::Find { .. } | Request::CopyFind { .. } => unreachable!("handled before respond"),
             Request::Layout => Reply::Sidebar(self.layout.sidebar()),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
@@ -1470,11 +1486,11 @@ impl Core {
 
     /// Queues a Find to be stepped in `step_finds` so one turn of the Core
     /// spends at most `FIND_SLICE` on finding, however many clients ask at once.
-    fn find(&mut self, client: RawFd, id: u32, text: &str, from: (u64, usize), backwards: bool, count: bool) -> Option<Reply> {
+    fn find(&mut self, client: RawFd, id: u32, count: bool, start: impl FnOnce(&vt::Screen) -> vt::Finder) -> Option<Reply> {
         let Some(t) = self.terminals.get(&id) else {
             return Some(Reply::Failed { reason: format!("no terminal {id}") });
         };
-        let finder = t.screen.start_find(text, from, backwards, count);
+        let finder = start(&t.screen);
         self.finds.push(PendingFind { client, id, count, finder });
         None
     }

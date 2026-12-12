@@ -2112,6 +2112,97 @@ say the word and it changes.
   selected, nothing, as Ghostty's. Proven on U.S. and Turkish-Q against 5
   deliberately broken builds.
 
+## Copy mode
+
+- **⇧⌘C goes through the history from the keyboard**, Copy Mode in the
+  Edit menu, with Rex's keys. Escape or `q` goes back to the page the Pane
+  showed, or the live screen if it showed that. The program keeps writing.
+  The rows under the cursor and the selection stay put as they pass into
+  history. Where rows have fallen out of it, the oldest left will do.
+  As in Herdr, start at the program's cursor where shown, otherwise at the
+  bottom left. Giving the keys to another Pane leaves this one as it was.
+  On the alternate screen there are only its own rows. A resize can make
+  new rows of the text, so it ends a selection and keeps the cursor in bounds.
+- **The Find bar's frame tells which keys the Pane takes.** It says
+  Copy mode, Select, Select lines or Select block, with a count or the key
+  waiting for a character at its end. Opening the Find bar closes copy
+  mode and the other way round. The App's shortcuts still work. Nothing
+  else typed reaches the program.
+- **A count repeats a motion.** Arrows or `h j k l` go a character or a
+  row, `0 ^ $` to the start, first text or last text of a row. Home and
+  End go to its start and last text too. As in Herdr, `w b e` go by words,
+  punctuation a word of its own except for the underscore, `W B E` by
+  blanks alone. A wrap within a word makes no break. `{ }` go to blank
+  rows, `g G` to either end of the history, all keeping the column. ⌃U
+  and ⌃D go half a page, ⌃B and ⌃F or Page Up and Page Down a page with
+  two rows in common. As in tmux, `H M L` go to the left of the top,
+  middle or bottom row, ⌃Y and ⌃E scroll a row, keeping the cursor in sight.
+- **Shift with an arrow, Home, End, Page Up or Page Down selects from
+  where the cursor was.** With Shift, ⌥← and ⌥→ go a word, ⌘← and ⌘→
+  to the ends of the row, ⌘↑ and ⌘↓ to the ends of the history. `v`, `V`
+  and ⌃V select cells, whole rows or a rectangle, drawn as with the mouse.
+  As in vim, another shape keeps the first end, the same key ends the
+  selection, `o` trades ends. `y` or Return copies and leaves, `D` copies
+  to the row's end and leaves. ⌘C copies and stays. ⌘E gives the first
+  line selected to the Find bar. A rectangle copies a line per row,
+  other selections join the rows autowrap made of a line.
+- **`/` and `?` find forward and back from the cursor.** Return looks,
+  Escape puts the question away. As in Herdr, either case unless there
+  is a capital, round again at either end, `n` the same way and `N` the
+  other. With nothing selected, `y` copies the place found. `f F` go to
+  a character, `t T` stop one short, `;` repeats and `,` goes the other
+  way. As in tmux, these go through wraps within a line, and a stop short
+  looks past the very next character so a repeat goes on.
+- **A key is what it types**, the text the Mac makes of the press, as a
+  program in the Terminal is sent it. A Turkish keyboard types `{`, `}`
+  and `$` with Option, and `^` with a dead key and then Space; a German
+  one types `{` and `}` with Option too. Where Option is Alt (see
+  Option, above), a key held with it types nothing, here as in the
+  Terminal. A key held with Control goes by the control character the
+  two type, which a Russian keyboard types as well. Read from macOS's
+  own layouts. At first a key held with Option was none of copy mode's,
+  and no test pressed one as another keyboard sends it: found in
+  review, before it reached you.
+- **The Core reads its history for the App**, a row at a time for a
+  motion or a copy, with the Find bar's Finder for a search. Keys typed
+  while it answers go in order. The answer to a motion tells where the
+  history begins, so a wheel turned past rows the history has dropped
+  stops there at once, before any page has come to tell it. With a Core
+  of before, the same keys work on the page shown. Codex's work. Proven
+  by tests of the engine, the wire and the App through its control
+  channel, including a Core of before, against 164 deliberately broken
+  builds of Codex's and 58 written apart from its list. Three of those
+  survived at first. One drew the program's cursor on the screen while
+  the page copy mode wanted was on its way. One had the Core tell no
+  oldest row, which only a wheel turned past it before any page came
+  shows. One took a key that types two characters for the first of
+  them. Each has its test now. Looked at in Light, Dark and OLED with
+  each selection and each state of the bar.
+- **Every page that comes is shown, and the one asked for last comes
+  last.** While its program writes, a Pane in copy mode, or one whose
+  history shows rows of the screen below it, asks for its page again at
+  each change. Only the last page asked for and not yet sent is sent, so
+  output that runs ahead of the Core's answers leaves no queue behind
+  it. Output that came between a turn of the wheel and its page used to
+  ask for the page shown again, which undid the turn: it asks for the
+  page wanted. A page that comes for an earlier turn is shown all the
+  same, as the Core answers in order: were only the last one shown, the
+  history would stand still under the wheel whenever the Core answered
+  slower than it turned.
+- **A motion takes one turn of the Core.** Holding `}` down used to cost
+  22 ms a press over 7,421 rows of colored text, 200 columns wide, with
+  no blank row between. Looking past the color to the first character
+  brought it under 0.2 ms in either direction. A space alone tells too
+  little, so where in doubt the Core still reads the row back into cells.
+  A test reads back all 4,096 rows it makes at random, with colors, links,
+  wide characters and blanks. It checks that no blank is passed over and
+  that every paragraph motion ends on the same cell either way of reading.
+  With the largest count, going by words through the history took up to
+  31 ms, or 38 ms through one line wrapped over 20,000 rows. A jump to
+  a character along that line took 39 ms. Left in one turn as each goes
+  through the cells only once, a jump stops at the line's end, and only
+  an unusually long line or a large count takes it that far.
+
 ## The text's size
 
 - **⌘+ and ⌘- make the Terminals' text a point bigger or smaller, ⌘0 as
@@ -2567,6 +2658,22 @@ these are checked only in pictures of them):
   neither banner nor sound. Turned off in System Settings ›
   Notifications › Moonship, the App should sound by itself again once
   its window has the keys.
+- What these nine add, on your screen: a Terminal named by a double
+  click on its row, or Rename Terminal…; ⌥⌘[ and ⌥⌘] back and forward
+  through the Terminals you looked at; ⌃⌘ with the arrows moving a
+  divider, and ⌃⌘= balancing a Split; an imported theme (`moonship
+  theme import`), and the App tinted with it. Copy mode (⇧⌘C): its bar
+  and selection in each theme, and its keys on your Turkish keyboard,
+  where `{ } $` are typed with Option and `^` with a dead key: the App
+  goes by what a key types, proven with keys made as that keyboard
+  sends them, never with your keyboard. Set Up Agents… in the Moonship
+  menu: its card in each theme.
+  Set Up writes your own agents' skills and settings, as `moonship skill
+  setup` does: nothing here ever ran it outside a home of its own.
+- With your agents, which no test may start: Codex asking, at its next
+  start, to trust the hook Set Up added; Claude Code, Codex, OpenCode
+  and Pi using the skill when asked to open a Terminal beside theirs;
+  and Codex or Pi coming back in its conversation after a restart.
 - The find bar (⌘F), in each theme: what is found in orange under dark
   ink, the bar's own look over the Pane's top right, and its keys on your
   keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.

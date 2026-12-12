@@ -61,6 +61,8 @@ Measured against Ghostty and Terminal.app on the same Mac:<sup>[1](#measured)</s
 
 **Find that counts.** ⌘F shows "3 of 14" as you type, matching case only when you type a capital.
 
+**Copy without the mouse.** ⇧⌘C puts a cursor in the history: move as in vim, select cells, lines or a block, search with `/`, and `y` copies. Your program keeps writing underneath.
+
 **Links and files.** ⌘-click opens a link, even one wrapped across lines; drop a file and its path is typed, escaped for the shell. Closing a terminal whose program is still at work asks first.
 
 **Any terminal, from anywhere.** `moonship attach <id>` shows a Moonship terminal inside any other terminal and lets you type into it; Ctrl-\ lets go.

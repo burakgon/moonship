@@ -25,7 +25,7 @@ use macos::notify::{self, Auth};
 
 use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
-use super::find_bar::FindBar;
+use super::find_bar::{FindBar, Labels};
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Renaming};
 use super::trail::Trail;
@@ -469,12 +469,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
         }
         waiting.extend(queue.try_iter());
         let Some((request, asker)) = waiting.pop_front() else { continue };
-        // A size or a divider asked for again since is not asked for: a
-        // drag asks for many, and only the last matters; nor is a find, as
-        // the find bar heeds only the last. Any other request someone waits
-        // on is always sent.
-        let heeded = asker.is_some() && !matches!(request, Request::Find { .. });
-        if !heeded && waiting.iter().any(|(later, _)| supersedes(later, &request)) {
+        if needless(&request, asker.is_some(), waiting.iter().map(|(later, _)| later)) {
             continue;
         }
         let frame = request.encode();
@@ -492,6 +487,14 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 }
             }
         };
+        if let Some(Asker::Copy(answer)) = asker {
+            if let Some(reply) = Reply::decode(&reply) {
+                let _ = answer.send((request, reply));
+            }
+            drop(answer);
+            waker.wake();
+            continue;
+        }
         // A Core of before the colors refuses a resize that tells them, and
         // one of before the size of cells a resize that tells it, as one
         // runs until it is handed off: each is told what it reads.
@@ -533,6 +536,7 @@ fn write(mut stream: UnixStream, queue: &mpsc::Receiver<Ask>, waker: &Waker) {
                 pane::found(&live, asked, &reply);
                 waker.wake();
             }
+            Some(Asker::Copy(_)) => unreachable!("answered with its request"),
             Some(Asker::Copied(copied)) => {
                 let text = match Reply::decode(&reply) {
                     Some(Reply::Text { text }) => Some(text),
@@ -569,15 +573,49 @@ fn shell_escaped(path: &str) -> String {
     escaped
 }
 
-/// Whether a request makes an earlier one needless: a Terminal's size, the
-/// same divider, or text to find in a Terminal, asked for again.
+/// Whether a request is not to be sent, one asked for since making it
+/// needless: a drag asks for many sizes or dividers, typing for many
+/// finds, and output for many refreshes of the same page, and only the
+/// last of each matters. One someone waits on is always sent, but a find,
+/// as the find bar heeds only the last, and a page of history, as a Pane
+/// shows the last that comes.
+fn needless<'a>(request: &Request, awaited: bool, mut later: impl Iterator<Item = &'a Request>) -> bool {
+    let heeded = awaited && !matches!(request, Request::Find { .. } | Request::Scrollback { .. });
+    !heeded && later.any(|later| supersedes(later, request))
+}
+
+/// Whether a request makes an earlier one needless.
 fn supersedes(later: &Request, earlier: &Request) -> bool {
     match (later, earlier) {
         (Request::Resize { id: a, .. }, Request::Resize { id: b, .. }) => a == b,
         (Request::Find { id: a, .. }, Request::Find { id: b, .. }) => a == b,
+        (Request::Scrollback { id: a, .. }, Request::Scrollback { id: b, .. }) => a == b,
         (Request::Divide { id: a, side: s, .. }, Request::Divide { id: b, side: t, .. }) => a == b && s == t,
         _ => false,
     }
+}
+
+#[test]
+fn copy_mode_needs_only_the_last_page_asked_for_while_output_runs_ahead() {
+    let pending = Request::Scrollback { id: 7, top: 20 };
+    assert!(supersedes(&Request::Scrollback { id: 7, top: 20 }, &pending));
+    assert!(supersedes(&Request::Scrollback { id: 7, top: 80 }, &pending));
+    assert!(!supersedes(&Request::Scrollback { id: 9, top: 20 }, &pending));
+    let motion = Request::CopyMove { id: 7, from: (20, 0), motion: vt::Motion::Down, count: 1, text: String::new() };
+    assert!(!supersedes(&motion, &pending));
+    assert!(!supersedes(&motion, &motion));
+    // The page a Pane waits for is not sent once it has asked for another,
+    // nor the text a find bar looks for once more is typed; a motion a
+    // Pane waits for always is, and so is a size someone waits on.
+    let find = |text: &str| Request::Find { id: 7, text: text.into(), row: 0, col: 0, backwards: true, count: true };
+    let size = |cols| Request::Resize { id: 7, cols, rows: 24, cell: None, colors: None };
+    assert!(needless(&pending, true, [Request::Scrollback { id: 7, top: 80 }].iter()));
+    assert!(!needless(&pending, true, [Request::Scrollback { id: 9, top: 80 }, find("a")].iter()));
+    assert!(needless(&find("a"), true, [find("ab")].iter()));
+    assert!(!needless(&motion, true, [Request::CopyMove { id: 7, from: (21, 0), motion: vt::Motion::Down, count: 1, text: String::new() }].iter()));
+    assert!(needless(&size(80), false, [size(81)].iter()));
+    assert!(!needless(&size(80), true, [size(81)].iter()));
+    assert!(!needless(&size(80), false, [].iter()));
 }
 
 /// Sends a request and receives its reply; on failure, whether the request
@@ -824,6 +862,7 @@ impl Handler for Viewer {
         if self.panes.get(self.focused).map(|pane| pane.id) != looked_at {
             self.panes.iter_mut().filter(|pane| Some(pane.id) == looked_at).for_each(|pane| pane.close_finding(view));
         }
+        view.take_selection_arrows(self.panes.get(self.focused).is_some_and(Pane::copying));
         self.count_waiting();
         self.clear_attended();
     }
@@ -944,6 +983,11 @@ impl Viewer {
                         Command::Help => self.open(HELP),
                         Command::SetUpAgents => self.ask_about_agents(view),
                         Command::SecureKeyboardEntry => self.toggle_secure_keyboard(view),
+                        Command::CopyMode => {
+                            if let Some(pane) = self.panes.get_mut(self.focused) {
+                                pane.enter_copy(view);
+                            }
+                        }
                         Command::Find => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.open_finding(view);
@@ -969,6 +1013,7 @@ impl Viewer {
                         }
                         Command::ClearScrollback => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
+                                pane.leave_copy(view);
                                 pane.leave_history(view);
                                 let _ = self.requests.send((Request::Clear { id: pane.id }, None));
                             }
@@ -1050,6 +1095,10 @@ impl Viewer {
                     self.rename_key(view, &key);
                     return;
                 }
+                if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.copying()) {
+                    pane.copy_key(view, key);
+                    return;
+                }
                 // The find bar takes every other key: none goes to the
                 // program.
                 if self.panes.get(self.focused).is_some_and(|pane| pane.finding().is_some()) {
@@ -1080,6 +1129,9 @@ impl Viewer {
             Event::Text(text) | Event::Paste(text) if let Some(renaming) = &mut self.renaming => {
                 renaming.type_in(&text);
                 view.request_frame();
+            }
+            Event::Text(text) | Event::Paste(text) if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.copying()) => {
+                pane.copy_typed(view, text);
             }
             // Nor past the find bar: it takes the first line.
             Event::Text(text) | Event::Paste(text) if let Some(pane) = self.panes.get_mut(self.focused) && let Some(finding) = pane.finding() => {
@@ -1297,6 +1349,9 @@ impl Viewer {
                         {
                             pane.close_finding(view);
                         }
+                        if mouse.kind == MouseKind::Down && let Some(pane) = self.panes.get_mut(i) {
+                            pane.leave_copy(view);
+                        }
                         // A press on a Pane looks at it, and goes to it too.
                         if mouse.kind == MouseKind::Down
                             && i != self.focused
@@ -1368,6 +1423,12 @@ impl Viewer {
                 let Some(pane) = self.panes.get(self.focused) else { return };
                 let bytes = lock(&pane.live).screen.modes().paste(&text);
                 self.type_in(view, bytes);
+            }
+            Event::Copy if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.copying()) => {
+                pane.copy_command(view);
+                if !pane.copy_pending() && std::mem::take(&mut self.copy_wanted) {
+                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                }
             }
             // The whole Terminal's text is the Core's: it goes on the
             // pasteboard once the Core tells it.
@@ -1662,7 +1723,11 @@ impl Viewer {
         }
         let mut gone = false;
         for pane in &mut self.panes {
+            let copying = pane.copy_pending();
             let (changed, done) = pane.woken(view);
+            if copying && !pane.copy_pending() && std::mem::take(&mut self.copy_wanted) {
+                reply_text(&view.pasteboard_text().unwrap_or_default());
+            }
             if changed {
                 view.request_frame();
             }
@@ -2232,7 +2297,10 @@ impl Viewer {
         let hint = self.hint().map(|hint| format!("hint new-terminal {hint}\n")).unwrap_or_default();
         let closing = self.closing.as_ref().map(CloseCard::describe).unwrap_or_default();
         let hooking = self.hooking.as_ref().map(HookCard::describe).unwrap_or_default();
-        let finding = self.panes.get(self.focused).and_then(|pane| Some(self.find_bar()?.describe(pane.finding()?))).unwrap_or_default();
+        let finding = self.panes.get(self.focused).and_then(|pane| {
+            let bar = self.find_bar()?;
+            pane.finding().map(|f| bar.describe(f)).or_else(|| Some(bar.describe_copy(&pane.describe_copy()?)))
+        }).unwrap_or_default();
         let switching = match (self.switcher(), &self.switching) {
             (Some((card, matches)), Some(switcher)) => card.describe(&switcher.text, switcher.chosen(&matches)),
             _ => String::new(),
@@ -2542,15 +2610,20 @@ impl Viewer {
         if fading {
             view.request_frame();
         }
-        if let (Some(bar), Some(finding)) = (self.find_bar(), self.panes.get(self.focused).and_then(Pane::finding)) {
-            let status = FindBar::status(finding);
-            let status_width = status.as_deref().and_then(|s| self.glyphs.label(s, Style::Entry, bar.status_max(), self.theme.chrome.secondary)).map_or(0, |glyph| i32::from(glyph.width));
-            let text = finding.text.clone() + &self.marked.0;
+        if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
+            && let Some(labels) = pane.copy_labels(&self.marked.0).or_else(|| {
+                let finding = pane.finding()?;
+                Some(Labels::entry((finding.text.clone() + &self.marked.0).into(), FindBar::status(finding)))
+            })
+        {
+            let status_width = labels.status.as_deref().and_then(|s| self.glyphs.label(s, Style::Entry, bar.status_max(), self.theme.chrome.secondary)).map_or(0, |glyph| i32::from(glyph.width));
             let (_, room) = bar.text_room(status_width);
-            let width = self.glyphs.label(&text, Style::Entry, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
-            let caret = bar.caret(width, status_width);
-            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
-            bar.marks(&self.theme, status, status_width, std::borrow::Cow::Owned(text), width, &mut over);
+            let width = self.glyphs.label(&labels.text, Style::Entry, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
+            if labels.editing {
+                let caret = bar.caret(width, status_width);
+                view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
+            }
+            bar.marks(&self.theme, labels, status_width, width, &mut over);
         }
         if let (Some((card, matches)), Some(switcher), Some(bar)) = (self.switcher(), &self.switching, &self.bar) {
             let text = switcher.text.clone() + &self.marked.0;
@@ -2725,7 +2798,7 @@ impl Viewer {
 
     /// The find bar of the Pane keys go to, laid out, if it is open.
     fn find_bar(&self) -> Option<FindBar> {
-        let pane = self.panes.get(self.focused).filter(|pane| pane.finding().is_some())?;
+        let pane = self.panes.get(self.focused).filter(|pane| pane.finding().is_some() || pane.copying())?;
         Some(FindBar::new(pane.at, pane.room, self.glyphs.scale))
     }
 
@@ -2753,14 +2826,7 @@ impl Viewer {
             RETURN | ENTER => pane.find_further(key.modifiers & modifiers::SHIFT == 0),
             DELETE => {
                 let mut text = text;
-                if key.modifiers & modifiers::COMMAND != 0 {
-                    text.clear();
-                } else if key.modifiers & modifiers::OPTION != 0 {
-                    let word = text.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric);
-                    text.truncate(word.len());
-                } else {
-                    text.pop();
-                }
+                pane::delete_text(&mut text, key.modifiers);
                 pane.find_text(view, text);
             }
             _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => pane.find_text(view, text + &typed),

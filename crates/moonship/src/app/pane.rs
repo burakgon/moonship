@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use macos::appkit::{self, MouseKind, View, Waker, modifiers};
 
+mod copy_mode;
+
 use super::keys;
 use super::renderer;
 use crate::cli;
@@ -207,6 +209,8 @@ pub enum Asker {
     Closing(u32, Foregrounds),
     /// A Pane's find bar, told where its find, by its number, found the text.
     Found(Shared, u64),
+    /// One copy mode operation. Leaving or resizing drops the receiver.
+    Copy(mpsc::Sender<(Request, Reply)>),
     /// The window, which puts on the pasteboard the text of a Terminal
     /// selected whole.
     Copied(Copied),
@@ -311,6 +315,8 @@ pub struct Pane {
     wanted: Option<u64>,
     /// The text its find bar looks for, while the bar is open.
     finding: Option<Finding>,
+    /// Where copy mode is reading and what it has selected, while on.
+    copy: Option<copy_mode::CopyMode>,
     /// The screen's version when the history shown was asked for.
     seen: u64,
     /// When the user last typed to its program, or pasted or dropped what
@@ -482,6 +488,7 @@ impl Pane {
             link: None,
             wanted: None,
             finding: None,
+            copy: None,
             seen: 0,
             told: None,
             colors: None,
@@ -520,42 +527,60 @@ impl Pane {
         {
             self.fit(self.room.0, self.room.1, self.cell, self.scale, colors);
         }
-        if let Some(viewport) = &viewport {
-            self.oldest = Some((viewport.start, resized));
-        }
         if let Some(viewport) = viewport
-            && self.wanted.is_some()
-            && viewport.top < top
+            && self.take_page(viewport, top, size, resized)
         {
-            let mut screen = screen(size.0, size.1);
-            screen.feed(&viewport.bytes);
-            // Asked for rows the history no longer keeps, it got its oldest.
-            if self.wanted.is_some_and(|wanted| wanted < viewport.start) {
-                self.wanted = Some(viewport.start);
-            }
-            self.back = Some(Back { top: viewport.top, start: viewport.start, screen });
             view.request_frame();
         }
-        // History shown with the screen's rows below it shows them as they
-        // are now: asked for again as the screen changes, whether or not a
-        // frame drew the change first.
-        if version != self.seen
-            && let Some(back) = &self.back
-            && back.top + u64::from(size.1) > top
-        {
-            self.want_at(back.top, version);
+        if self.copying() {
+            let shared = self.live.clone();
+            self.refresh_copy(&lock(&shared));
+            self.copy_answered(view);
+            return (changed || found, done);
         }
+        self.refresh_history(top, size.1, version);
         (changed || found, done)
+    }
+
+    /// Shows a page of history the Core sent, while one is wanted and it
+    /// is above the screen; whether it does. A page asked for before the
+    /// one wanted now is shown too: the Core answers in order, so the one
+    /// wanted comes after it, and meanwhile the history moves with the
+    /// wheel though the Core answers slower than it turns.
+    fn take_page(&mut self, viewport: Viewport, top: u64, size: (u16, u16), resized: u64) -> bool {
+        self.oldest = Some((viewport.start, resized));
+        if self.wanted.is_none() || viewport.top >= top {
+            return false;
+        }
+        let mut screen = screen(size.0, size.1);
+        screen.feed(&viewport.bytes);
+        // Asked for rows the history no longer keeps, it got its oldest.
+        if self.wanted.is_some_and(|wanted| wanted < viewport.start) {
+            self.wanted = Some(viewport.start);
+        }
+        self.back = Some(Back { top: viewport.top, start: viewport.start, screen });
+        true
     }
 
     /// History shown with the screen's rows below it shows them as they
     /// are now: asked for again if the screen changed while a frame waited.
     pub fn drawn(&mut self, live: &Live) {
-        if live.version != self.seen
+        if self.copying() {
+            self.refresh_copy(live);
+            return;
+        }
+        self.refresh_history(live.top(), live.screen.size().1, live.version);
+    }
+
+    /// Where the history shows rows of the live screen too, ask for it
+    /// again on a change. A scroll may already have asked for another
+    /// page. Refresh that one so a late answer cannot undo the scroll.
+    fn refresh_history(&mut self, top: u64, rows: u16, version: u64) {
+        if version != self.seen
             && let Some(back) = &self.back
-            && back.top + u64::from(live.screen.size().1) > live.top()
+            && back.top + u64::from(rows) > top
         {
-            self.want_at(back.top, live.version);
+            self.want_at(self.wanted.unwrap_or(back.top), version);
         }
     }
 
@@ -566,6 +591,7 @@ impl Pane {
 
     /// Opens its find bar, if it is not open.
     pub fn open_finding(&mut self, view: View) {
+        self.leave_copy(view);
         if self.finding.is_none() {
             self.finding = Some(Finding { resized: lock(&self.live).resized, ..Finding::default() });
             view.request_frame();
@@ -604,6 +630,9 @@ impl Pane {
     /// holds one line, found where it is selected, so that Find Next goes
     /// on from there. Nothing selected, or only blanks: nothing.
     pub fn find_selected(&mut self, view: View) {
+        if self.copying() {
+            return self.find_copy(view);
+        }
         if self.selects_all() {
             return;
         }
@@ -617,6 +646,10 @@ impl Pane {
             // Up from just past its first cell: it is found first.
             (line, (top + first.0 as u64, first.1 as u32 + 1))
         };
+        self.find_at(view, text, from);
+    }
+
+    fn find_at(&mut self, view: View, text: String, from: (u64, u32)) {
         if text.trim().is_empty() {
             return;
         }
@@ -743,22 +776,27 @@ impl Pane {
     /// back, else the screen, with what an input method composes.
     pub fn view<'a>(&'a self, live: &'a Live, composing: (&'a str, usize)) -> renderer::View<'a> {
         let shown = self.shown(live);
-        let selection = self.selection.and_then(|s| s.span(shown));
+        let top = self.back.as_ref().map_or(live.top(), |back| back.top);
+        let selection = self.copy_selection(top).or_else(|| {
+            let (a, b) = self.selection?.span(shown)?;
+            Some(renderer::Selection { top: 0, a: (a.0 as u64, a.1), b: (b.0 as u64, b.1), shape: vt::Shape::Cells })
+        });
+        let copy_cursor = self.copy_cursor(top, shown);
         let composing = if self.back.is_some() { ("", 0) } else { composing };
         // The images of the history shown are the screen's, which keeps
         // them above its top.
         let first = self.back.as_ref().map_or(0, |back| back.top as i64 - live.top() as i64);
         let pictures = (&live.screen, first);
         // What an input method composes goes to the find bar while it is open.
-        let composing = if self.finding.is_some() { ("", 0) } else { composing };
+        let composing = if self.finding.is_some() || self.copying() { ("", 0) } else { composing };
         let found = self.found_cells(live);
-        renderer::View { id: self.id, connection: live.connections, screen: shown, pictures, x: self.at.0, y: self.at.1, cursor: self.back.is_none(), composing, selection, link: self.link, found }
+        renderer::View { id: self.id, connection: live.connections, screen: shown, pictures, x: self.at.0, y: self.at.1, cursor: !self.copying() && self.back.is_none(), copy_cursor, composing, selection, link: self.link, found }
     }
 
     /// The first and last cells of the screen shown that the find bar found,
     /// as (row, column), if any are shown.
     fn found_cells(&self, live: &Live) -> Option<((usize, usize), (usize, usize))> {
-        let ((first, first_col), (last, last_col)) = self.finding.as_ref()?.place?;
+        let ((first, first_col), (last, last_col)) = self.finding.as_ref().and_then(|f| f.place).or_else(|| self.copy_found())?;
         let top = self.back.as_ref().map_or(live.top(), |back| back.top);
         let (cols, rows) = live.screen.size();
         let (rows, cols) = (u64::from(rows), usize::from(cols));
@@ -788,6 +826,7 @@ impl Pane {
 
     /// Selects the whole Terminal, its history too, which the Core keeps.
     pub fn select_all(&mut self, view: View) {
+        self.leave_copy(view);
         self.selection = Some(Selection { anchor: (0, 0), head: (0, 0), unit: Unit::All, at: 0 });
         view.request_frame();
     }
@@ -930,6 +969,12 @@ impl Pane {
         self.scrolled = (self.scrolled.0 + lines(scroll.dy), self.scrolled.1 + lines(scroll.dx));
         let (down, across) = (self.scrolled.0.trunc(), self.scrolled.1.trunc());
         self.scrolled = (self.scrolled.0 - down, self.scrolled.1 - across);
+        if self.copying() {
+            if down != 0.0 {
+                self.copy_scroll(view, -down as i64);
+            }
+            return;
+        }
         let (col, row) = self.cell_at(scroll.x, scroll.y);
         let (x, y) = ((scroll.x - self.at.0 as f64) as u32, (scroll.y - self.at.1 as f64) as u32);
         // Positive toward the top and the left of what is scrolled.
@@ -1072,7 +1117,9 @@ impl Pane {
             let live = lock(&self.live);
             (i64::from(live.screen.size().1), live.screen.modes().alt_screen)
         };
-        if !alternate {
+        if self.copying() {
+            self.copy_scroll(view, pages.saturating_mul(rows).saturating_neg());
+        } else if !alternate {
             self.scroll_back(view, pages.saturating_mul(rows).max(-i64::MAX));
         }
     }
@@ -1138,6 +1185,18 @@ impl Pane {
     }
 }
 
+/// Delete at the caret of either bar, by character, word or whole entry.
+pub fn delete_text(text: &mut String, held: usize) {
+    if held & modifiers::COMMAND != 0 {
+        text.clear();
+    } else if held & modifiers::OPTION != 0 {
+        let word = text.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric);
+        text.truncate(word.len());
+    } else {
+        text.pop();
+    }
+}
+
 impl Drop for Pane {
     /// Stops the thread that reads its changes: it is shown no more.
     fn drop(&mut self) {
@@ -1153,7 +1212,7 @@ impl Drop for Pane {
 mod tests {
     use super::*;
 
-    fn test_live(owed: u64, changed: bool) -> Shared {
+    pub(super) fn test_live(owed: u64, changed: bool) -> Shared {
         Arc::new(Mutex::new(Live {
             screen: screen(20, 5),
             owed,
@@ -1384,6 +1443,52 @@ mod tests {
         inbox.push(&((wire::MAX_FRAME as u32) + 1).to_le_bytes());
         assert!(take(&mut inbox, &live2, || wakes2 += 1));
         assert_eq!(wakes2, 1);
+    }
+
+    #[test]
+    fn a_page_asked_for_before_the_wheel_turned_on_is_shown_until_the_last_comes() {
+        let live = test_live(0, false);
+        let (tx, _rx) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), tx, (10, 20), 2.0);
+        let page = |top| Viewport { top, start: 2, bytes: Vec::new() };
+        let shown = |pane: &Pane| (pane.back.as_ref().map(|back| back.top), pane.wanted);
+        // With no page wanted, one that comes late is not shown.
+        assert!(!pane.take_page(page(8), 10, (20, 5), 0));
+        assert_eq!(shown(&pane), (None, None));
+        // The wheel went to row 8 and on to row 7 before the Core
+        // answered: each page is shown as it comes, the last one last.
+        pane.want(8);
+        pane.want(7);
+        assert!(pane.take_page(page(8), 10, (20, 5), 0));
+        assert_eq!(shown(&pane), (Some(8), Some(7)));
+        assert!(pane.take_page(page(7), 10, (20, 5), 0));
+        assert_eq!(shown(&pane), (Some(7), Some(7)));
+        // Rows the history no longer keeps: it got its oldest, which is
+        // what is wanted from then on.
+        pane.want(0);
+        assert!(pane.take_page(page(2), 10, (20, 5), 0));
+        assert_eq!(shown(&pane), (Some(2), Some(2)));
+        // The screen's own rows are no page of history.
+        assert!(!pane.take_page(page(10), 10, (20, 5), 0));
+        assert_eq!(shown(&pane), (Some(2), Some(2)));
+        assert_eq!(pane.oldest, Some((2, 0)));
+    }
+
+    #[test]
+    fn output_refreshes_the_page_asked_for_even_before_it_arrives() {
+        let live = test_live(0, true);
+        let (tx, rx) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), tx, (10, 20), 2.0);
+        lock(&live).first = 10;
+        // The wheel moved from row 8 to 9. Output changed the live
+        // screen before the Core sent the page starting at row 9.
+        pane.back = Some(Back { top: 8, start: 0, screen: screen(20, 5) });
+        pane.want(9);
+        let _ = rx.try_recv().unwrap();
+        lock(&live).version += 1;
+        pane.drawn(&lock(&live));
+        assert_eq!(rx.try_recv().unwrap().0, Request::Scrollback { id: 7, top: 9 });
+        assert_eq!(pane.wanted, Some(9));
     }
 
     #[test]

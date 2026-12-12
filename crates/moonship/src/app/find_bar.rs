@@ -29,6 +29,28 @@ mod size {
 const PROMPT: &str = "Find";
 const MISSING: &str = "Not found";
 
+/// The two ends of the bar. A search has a caret, a mode name does not.
+pub struct Labels {
+    /// What the bar says at its start.
+    pub text: Cow<'static, str>,
+    /// What it says at its end, if anything.
+    pub status: Option<Cow<'static, str>>,
+    /// Whether text is being entered, with a caret after it.
+    pub editing: bool,
+}
+
+impl Labels {
+    /// A Find or a search within copy mode.
+    pub fn entry(text: Cow<'static, str>, status: Option<Cow<'static, str>>) -> Self {
+        Self { text, status, editing: true }
+    }
+
+    /// The name of the mode, with a count, pending key or failed search.
+    pub fn mode(name: &'static str, status: Option<Cow<'static, str>>) -> Self {
+        Self { text: name.into(), status, editing: false }
+    }
+}
+
 /// The bar, laid out over a Pane.
 pub struct FindBar {
     rect: Rect,
@@ -98,10 +120,16 @@ impl FindBar {
         format!("find bar {}{found} text {}\n", self.rect, finding.text)
     }
 
+    /// Where the control channel can see copy mode and what it says.
+    pub fn describe_copy(&self, text: &str) -> String {
+        format!("copy bar {} {text}\n", self.rect)
+    }
+
     /// What the bar draws: `text`, what it looks for and what an input
     /// method composes after it, `width` pixels wide, the `status` at its
     /// end (`status_width` pixels wide), then the caret.
-    pub fn marks<'a>(&self, theme: &Theme, status: Option<Cow<'a, str>>, status_width: i32, text: Cow<'a, str>, width: i32, marks: &mut Vec<Mark<'a>>) {
+    pub fn marks(&self, theme: &Theme, labels: Labels, status_width: i32, width: i32, marks: &mut Vec<Mark<'_>>) {
+        let Labels { text, status, editing } = labels;
         let chrome = &theme.chrome;
         card::frame(self.rect, self.scale, theme, marks);
         let pad = self.px(size::PAD);
@@ -110,14 +138,17 @@ impl FindBar {
         let label = |text, x, width: i32, align, color| Mark::Label { text, style: Style::Entry, x, y: base, width: width.max(0) as u16, align, color };
         match text.is_empty() {
             true => marks.push(label(Cow::Borrowed(PROMPT), x, room, Align::Start, chrome.secondary)),
-            false => marks.push(label(text, x, room, Align::Start, chrome.label)),
+            false => marks.push(label(text, x, room, Align::Start, if editing { chrome.label } else { chrome.secondary })),
         }
         if let Some(status) = status {
             let status_room = self.status_max() as i32;
-            marks.push(label(status, self.rect.x + self.rect.width - pad - status_room, status_room, Align::End, chrome.secondary));
+            let color = if editing || status == MISSING { chrome.secondary } else { chrome.label };
+            marks.push(label(status, self.rect.x + self.rect.width - pad - status_room, status_room, Align::End, color));
         }
-        let [r, g, b] = theme.cursor;
-        marks.push(card::filled(self.caret(width, status_width), 0.0, self.scale, [r, g, b, 0xff]));
+        if editing {
+            let [r, g, b] = theme.cursor;
+            marks.push(card::filled(self.caret(width, status_width), 0.0, self.scale, [r, g, b, 0xff]));
+        }
     }
 }
 
@@ -126,6 +157,28 @@ mod tests {
     use super::*;
     use crate::app::pane::Count;
     use crate::app::theme;
+
+    #[test]
+    fn copy_mode_uses_the_find_bars_frame_and_only_a_search_has_a_caret() {
+        let bar = FindBar::new((4, 8), (800, 600), 2.0);
+        for theme in [theme::LIGHT, theme::DARK] {
+            let mut frame = Vec::new();
+            card::frame(bar.rect, bar.scale, &theme, &mut frame);
+            let mut marks = Vec::new();
+            let labels = Labels::mode("Select block", Some("12".into()));
+            bar.marks(&theme, labels, 40, 100, &mut marks);
+            assert_eq!(marks.len(), frame.len() + 2);
+            assert!(matches!(&marks[frame.len()], Mark::Label { text, color, align: Align::Start, .. } if text == "Select block" && *color == theme.chrome.secondary));
+            assert!(matches!(&marks[frame.len() + 1], Mark::Label { text, color, align: Align::End, .. } if text == "12" && *color == theme.chrome.label));
+            let mut marks = Vec::new();
+            bar.marks(&theme, Labels::entry("/tea".into(), None), 0, 100, &mut marks);
+            assert_eq!(marks.len(), frame.len() + 2);
+            assert!(matches!(&marks[frame.len()], Mark::Label { text, color, align: Align::Start, .. } if text == "/tea" && *color == theme.chrome.label));
+            let mut marks = Vec::new();
+            bar.marks(&theme, Labels::mode("Copy mode", Some("Not found".into())), 110, 100, &mut marks);
+            assert!(matches!(marks.last(), Some(Mark::Label { text, color, align: Align::End, .. }) if text == "Not found" && *color == theme.chrome.secondary));
+        }
+    }
 
     #[test]
     fn find_bar_formats_status_describe_and_secondary_label() {
@@ -145,7 +198,7 @@ mod tests {
         assert!(bar.describe(&finding).ends_with(" found 12 3 12 7 3 of 14 text apple\n"));
 
         let mut marks = Vec::new();
-        bar.marks(&theme, FindBar::status(&finding), 90, Cow::Borrowed("apple"), 60, &mut marks);
+        bar.marks(&theme, Labels::entry(Cow::Borrowed("apple"), FindBar::status(&finding)), 90, 60, &mut marks);
         let has_count = marks.iter().any(|mark| {
             matches!(mark, Mark::Label { text, align: Align::End, color, .. } if text == "3 of 14" && *color == theme.chrome.secondary)
         });
@@ -162,7 +215,7 @@ mod tests {
         assert_eq!(FindBar::status(&finding).as_deref(), Some("Not found"));
         assert!(bar.describe(&finding).ends_with(" missing text apple\n"));
         let mut marks = Vec::new();
-        bar.marks(&theme, FindBar::status(&finding), 120, Cow::Borrowed("apple"), 60, &mut marks);
+        bar.marks(&theme, Labels::entry(Cow::Borrowed("apple"), FindBar::status(&finding)), 120, 60, &mut marks);
         let has_missing = marks.iter().any(|mark| {
             matches!(mark, Mark::Label { text, align: Align::End, color, .. } if text == "Not found" && *color == theme.chrome.secondary)
         });

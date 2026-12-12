@@ -89,10 +89,12 @@ pub enum Command {
     /// Ask whether to set up the agents on this Mac to use Moonship, as
     /// `moonship skill setup` does.
     SetUpAgents,
+    /// Go through the focused Terminal and select text from the keyboard.
+    CopyMode,
 }
 
 impl Command {
-    const ALL: [Command; 52] = [
+    const ALL: [Command; 53] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -145,6 +147,7 @@ impl Command {
         Command::DividerDown,
         Command::BalanceSplit,
         Command::SetUpAgents,
+        Command::CopyMode,
     ];
 
     /// The command a menu item gives by its number.
@@ -182,6 +185,7 @@ const EDIT: Menu = Menu {
         Action("Copy", c"copy:", "c", COMMAND),
         Action("Paste", c"paste:", "v", COMMAND),
         Do("Select All", Command::SelectAll as isize, "a", COMMAND),
+        Do("Copy Mode", Command::CopyMode as isize, "c", COMMAND | SHIFT),
         Separator,
         Do("Find…", Command::Find as isize, "f", COMMAND),
         Do("Find Next", Command::FindNext as isize, "g", COMMAND),

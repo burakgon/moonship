@@ -19,6 +19,33 @@ const SHADERS: &str = include_str!("shaders.metal");
 /// draws another and the display shows a third.
 const IN_FLIGHT: usize = 3;
 
+/// The same selection for a drag and for copy mode. The ends can lie
+/// outside the rows shown. Only the intersection is drawn.
+#[derive(Debug, Clone, Copy)]
+pub struct Selection {
+    /// The number of the first row shown.
+    pub top: u64,
+    /// The end the selection started at, as (row, column).
+    pub a: (u64, usize),
+    /// The end it reaches now, included.
+    pub b: (u64, usize),
+    /// Which cells between the ends are selected.
+    pub shape: vt::Shape,
+}
+
+impl Selection {
+    fn columns(self, row: usize, cells: &[vt::Cell]) -> Option<std::ops::RangeInclusive<usize>> {
+        let row = self.top + row as u64;
+        if !(self.a.0.min(self.b.0)..=self.a.0.max(self.b.0)).contains(&row) {
+            return None;
+        }
+        let (start, end) = self.shape.columns(self.a, self.b, row, cells.len());
+        let start = start.saturating_sub(usize::from(cells.get(start).is_some_and(|c| c.width() == 0)));
+        let end = end + usize::from(cells.get(end).is_some_and(|c| c.width() == 2));
+        Some(start..=end)
+    }
+}
+
 /// A screen to draw, with its top-left corner at a pixel of the target.
 #[derive(Debug, Clone, Copy)]
 pub struct View<'a> {
@@ -36,11 +63,13 @@ pub struct View<'a> {
     pub y: usize,
     /// Whether to draw its cursor.
     pub cursor: bool,
+    /// The cell copy mode marks in place of the program's cursor, if shown.
+    pub copy_cursor: Option<vt::Cursor>,
     /// Text an input method is composing, drawn over the cells from the
     /// cursor on, underlined, and where its own cursor is, in chars.
     pub composing: (&'a str, usize),
     /// The first and last selected cells, as (row, column).
-    pub selection: Option<((usize, usize), (usize, usize))>,
+    pub selection: Option<Selection>,
     /// The link under the pointer with ⌘ held: its cells are underlined.
     pub link: Option<super::pane::Marked>,
     /// The first and last cells of what the find bar found, as (row,
@@ -487,10 +516,10 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
     let screen = view.screen;
     let (cols, rows) = screen.size();
     let modes = screen.modes();
-    let cursor = screen.cursor();
-    let shape = modes.cursor_shape.unwrap_or(CursorShape::Block);
+    let cursor = view.copy_cursor.unwrap_or_else(|| screen.cursor());
+    let shape = if view.copy_cursor.is_some() { CursorShape::Block } else { modes.cursor_shape.unwrap_or(CursorShape::Block) };
     let (composing, selected) = view.composing;
-    let show_cursor = view.cursor && modes.cursor_visible && composing.is_empty();
+    let show_cursor = view.copy_cursor.is_some() || view.cursor && modes.cursor_visible && composing.is_empty();
     let (cw, ch) = (glyphs.cell.0 as i32, glyphs.cell.1 as i32);
     // Text being composed covers the cells from the cursor on, up to the
     // end of its row; its own cursor is after `selected` chars of it.
@@ -509,6 +538,7 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
     let covered = |row: usize, col: usize| row == cursor.row && (cursor.col..end).contains(&col);
     for row in 0..usize::from(rows) {
         let line = screen.line(row);
+        let selected = view.selection.and_then(|selection| selection.columns(row, line));
         for col in 0..usize::from(cols) {
             if covered(row, col) {
                 colors.push(pack(theme.background));
@@ -524,7 +554,7 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             if style.attrs.contains(Attrs::DIM) {
                 fg = mix(fg, bg, 0.5);
             }
-            if view.selection.is_some_and(|(first, last)| (first..=last).contains(&(row, col))) {
+            if selected.as_ref().is_some_and(|cols| cols.contains(&col)) {
                 bg = theme.selection;
             }
             if view.found.is_some_and(|(first, last)| (first..=last).contains(&(row, col))) {

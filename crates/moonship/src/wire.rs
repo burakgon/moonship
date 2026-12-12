@@ -105,6 +105,16 @@ pub enum Request {
     /// Give every part of each row and column of Terminal `id`'s Split the
     /// same share, as Ghostty's Equalize Splits: answered `Done`.
     Balance { id: u32 },
+    /// Move the cursor from (row, column) as many times as `count` says.
+    /// Rows are numbered as Scrollback numbers them. Only a jump to a
+    /// character uses `text`. Answered `Moved`.
+    CopyMove { id: u32, from: (u64, u32), motion: vt::Motion, count: u32, text: String },
+    /// What lies between the ends of a selection in Terminal `id`, both
+    /// ends included, in the shape selected. Answered `Text`.
+    CopyText { id: u32, a: (u64, u32), b: (u64, u32), shape: vt::Shape },
+    /// Find `text` past the cursor on the active screen and in its history,
+    /// going round once from the other end. Answered `Found`.
+    CopyFind { id: u32, from: (u64, u32), text: String, backwards: bool },
 }
 
 #[derive(Debug, PartialEq)]
@@ -148,6 +158,8 @@ pub enum Reply {
     /// matches there are in all.
     Found { place: Option<((u64, u32), (u64, u32))>, count: Option<(u32, u32)> },
     Text { text: String },
+    /// Copy mode's cursor, and the oldest row still kept.
+    Moved { at: (u64, u32), start: u64 },
 }
 
 /// What the Sidebar shows of a Terminal: its title, the program it was
@@ -229,6 +241,17 @@ pub struct Agent {
     pub inferred: bool,
 }
 
+// Positions in these lists are wire tags. Add new ones only at the end.
+const MOTIONS: &[vt::Motion] = {
+    use vt::Motion::*;
+    &[
+        Stay, Left, Right, Up, Down, WordForward, WordBackward, WordEnd, BigWordForward, BigWordBackward, BigWordEnd,
+        LineStart, FirstNonBlank, LineEnd, HistoryTop, HistoryBottom, ParagraphBackward, ParagraphForward,
+        Char { forward: true, till: false }, Char { forward: false, till: false }, Char { forward: true, till: true }, Char { forward: false, till: true },
+    ]
+};
+const SHAPES: &[vt::Shape] = &[vt::Shape::Cells, vt::Shape::Rows, vt::Shape::Block];
+
 impl Request {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -286,6 +309,15 @@ impl Request {
             Request::Text { id } => w.tag(28).u32(*id),
             Request::Rename { id, name } => w.tag(29).u32(*id).str(name),
             Request::Balance { id } => w.tag(30).u32(*id),
+            Request::CopyMove { id, from, motion, count, text } => {
+                let tag = MOTIONS.iter().position(|m| m == motion).expect("motion has a wire tag") as u32;
+                w.tag(31).u32(*id).u64(from.0).u32(from.1).u32(tag).u32(*count).str(text)
+            }
+            Request::CopyText { id, a, b, shape } => {
+                let tag = SHAPES.iter().position(|s| s == shape).expect("shape has a wire tag") as u32;
+                w.tag(32).u32(*id).u64(a.0).u32(a.1).u64(b.0).u32(b.1).u32(tag)
+            }
+            Request::CopyFind { id, from, text, backwards } => w.tag(33).u32(*id).u64(from.0).u32(from.1).str(text).u32(u32::from(*backwards)),
         };
         w.finish()
     }
@@ -341,6 +373,13 @@ impl Request {
             28 => Request::Text { id: r.u32()? },
             29 => Request::Rename { id: r.u32()?, name: r.str()? },
             30 => Request::Balance { id: r.u32()? },
+            31 => Request::CopyMove {
+                id: r.u32()?, from: (r.u64()?, r.u32()?), motion: *MOTIONS.get(r.u32()? as usize)?, count: r.u32()?, text: r.str()?,
+            },
+            32 => Request::CopyText {
+                id: r.u32()?, a: (r.u64()?, r.u32()?), b: (r.u64()?, r.u32()?), shape: *SHAPES.get(r.u32()? as usize)?,
+            },
+            33 => Request::CopyFind { id: r.u32()?, from: (r.u64()?, r.u32()?), text: r.str()?, backwards: r.u32()? != 0 },
             _ => return None,
         };
         r.end(request)
@@ -406,6 +445,7 @@ impl Reply {
                 &mut w
             }
             Reply::Text { text } => w.tag(18).str(text),
+            Reply::Moved { at, start } => w.tag(19).u64(at.0).u32(at.1).u64(*start),
         };
         w.finish()
     }
@@ -471,6 +511,7 @@ impl Reply {
                 return Some(Reply::Found { place, count });
             }
             18 => Reply::Text { text: r.str()? },
+            19 => Reply::Moved { at: (r.u64()?, r.u32()?), start: r.u64()? },
             _ => return None,
         };
         r.end(reply)
@@ -784,6 +825,42 @@ mod tests {
         assert_eq!(queue.take_frame(100), Ok(Some(second[4..].to_vec())));
         assert!(queue.is_empty());
         assert_eq!(queue.take_frame(100), Ok(None));
+    }
+
+    #[test]
+    fn copy_mode_keeps_row_numbers_counts_and_characters_on_the_wire() {
+        use vt::Motion::*;
+        let from = (u64::from(u32::MAX) + 19, 23);
+        let check = |request: Request| {
+            let frame = request.encode();
+            let message = &frame[4..];
+            assert_eq!(Request::decode(message), Some(request));
+            for end in 0..message.len() {
+                assert_eq!(Request::decode(&message[..end]), None);
+            }
+            let mut future = message.to_vec();
+            future.push(1);
+            assert_eq!(Request::decode(&future), None);
+        };
+        for motion in [
+            Stay, Left, Right, Up, Down, WordForward, WordBackward, WordEnd, BigWordForward, BigWordBackward, BigWordEnd,
+            LineStart, FirstNonBlank, LineEnd, HistoryTop, HistoryBottom, ParagraphBackward, ParagraphForward,
+            Char { forward: true, till: true }, Char { forward: true, till: false }, Char { forward: false, till: true }, Char { forward: false, till: false },
+        ] {
+            check(Request::CopyMove { id: 3, from, motion, count: u32::MAX, text: "日".into() });
+        }
+        for shape in [vt::Shape::Cells, vt::Shape::Rows, vt::Shape::Block] {
+            check(Request::CopyText { id: 3, a: from, b: (42, 8), shape });
+        }
+        for backwards in [true, false] {
+            check(Request::CopyFind { id: 3, from, text: "word".into(), backwards });
+        }
+        let reply = Reply::Moved { at: from, start: from.0 - 8 };
+        assert_eq!(Reply::decode(&reply.encode()[4..]), Some(reply));
+        let invalid = Writer::default().tag(31).u32(3).u64(2).u32(5).u32(255).u32(1).str("").finish();
+        assert_eq!(Request::decode(&invalid[4..]), None);
+        let invalid = Writer::default().tag(32).u32(3).u64(2).u32(5).u64(3).u32(8).u32(255).finish();
+        assert_eq!(Request::decode(&invalid[4..]), None);
     }
 
     #[test]

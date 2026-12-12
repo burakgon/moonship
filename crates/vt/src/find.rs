@@ -22,6 +22,10 @@ pub struct Finder {
     from: (u64, usize),
     backwards: bool,
     count: bool,
+    /// Copy mode looks on the active screen, strictly beyond the cursor.
+    copy: bool,
+    /// Whether to look again from the other end if nothing is found.
+    wrap: bool,
     /// `history_epoch` of the screen when this search began: a resize or
     /// clear changes it, and the search starts over.
     epoch: u64,
@@ -113,6 +117,19 @@ impl Probe {
     }
 }
 
+impl Screen {
+    /// Search from copy mode's cursor. The next match must start past it,
+    /// the previous must end before it. At either end go round once.
+    pub fn start_copy_find(&self, text: &str, from: (u64, usize), backwards: bool) -> Finder {
+        let from = if backwards { from } else { (from.0, from.1.saturating_add(1)) };
+        let mut finder = self.start_find(text, from, backwards, false);
+        finder.copy = true;
+        finder.wrap = true;
+        finder.reset(self);
+        finder
+    }
+}
+
 impl Finder {
     pub(crate) fn new(screen: &Screen, text: &str, from: (u64, usize), backwards: bool, count: bool) -> Self {
         let needle: Vec<char> = text.chars().collect();
@@ -130,6 +147,8 @@ impl Finder {
             from,
             backwards,
             count,
+            copy: false,
+            wrap: false,
             epoch: screen.grid.history_epoch,
             next: None,
             seen: 0,
@@ -146,10 +165,19 @@ impl Finder {
         finder
     }
 
+    fn rows<'a>(&self, screen: &'a Screen) -> (u64, &'a [Vec<Cell>]) {
+        let g = &screen.grid;
+        if self.copy {
+            (screen.copy_rows().0, &g.cells)
+        } else {
+            (screen.history_start(), g.underneath.as_deref().map_or(&g.cells, |main| &main.cells))
+        }
+    }
+
     fn reset(&mut self, screen: &Screen) {
         let g = &screen.grid;
-        let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
-        let (start, end) = (screen.history_start(), g.history_total + main.len() as u64);
+        let (start, main) = self.rows(screen);
+        let end = g.history_total + main.len() as u64;
         self.epoch = g.history_epoch;
         self.seen = 0;
         self.found = None;
@@ -168,8 +196,8 @@ impl Finder {
         if g.history_epoch != self.epoch {
             self.reset(screen);
         }
-        let main = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
-        let (start, total) = (screen.history_start(), g.history_total);
+        let (start, main) = self.rows(screen);
+        let total = g.history_total;
         let end = total + main.len() as u64;
         let timed = budget != Duration::MAX;
         let started = timed.then(Instant::now);
@@ -229,6 +257,12 @@ impl Finder {
                 }
             }
         }
+        if self.wrap && self.found.is_none() {
+            self.wrap = false;
+            self.from = if self.backwards { (end, 0) } else { (start, 0) };
+            self.reset(screen);
+            return self.step(screen, started.map_or(budget, |t| budget.saturating_sub(t.elapsed())));
+        }
         Some(FindCount { found: self.found, index: self.found_index, total: self.seen })
     }
 
@@ -261,7 +295,7 @@ impl Finder {
                         true => self.found.is_none() && first <= self.from.0,
                         false => last >= self.from.0,
                     };
-                    let (line_count, hit) = match_ascii(line, needle, self.exact, self.from, self.backwards, want_hit, first, last, g.cols());
+                    let (line_count, hit) = match_ascii(line, needle, self.exact, self.from, self.backwards, self.copy, want_hit, first, last, g.cols());
                     if let Some((found, j)) = hit {
                         self.found = Some(found);
                         self.found_index = self.seen + (line_count - j);
@@ -324,6 +358,12 @@ impl Finder {
         let mut hit: Option<(usize, u32)> = None;
         for i in places(&self.chars, &self.needle, same) {
             let pos = (self.at[i].0, self.at[i].1);
+            if self.copy && self.backwards {
+                let (row, col, width) = self.at[i + self.needle.len() - 1];
+                if (row, col + width - 1) >= self.from {
+                    break;
+                }
+            }
             // Two matches starting inside the same grapheme-cluster cell can
             // only be visited once: count each start cell once, keeping the
             // same end cell `Screen::find` picks in each direction.
@@ -365,7 +405,7 @@ fn row_wrapped(g: &Grid, main: &[Vec<Cell>], start: u64, total: u64, n: u64) -> 
 /// Counts and picks the target match on a pure-ASCII history line whose rows
 /// each hold `cols` columns (except the last, trimmed of spaces).
 #[allow(clippy::too_many_arguments)]
-fn match_ascii(line: &[u8], needle: &[u8], exact: bool, from: (u64, usize), backwards: bool, want_hit: bool, first: u64, last: u64, cols: usize) -> (u32, Option<(Found, u32)>) {
+fn match_ascii(line: &[u8], needle: &[u8], exact: bool, from: (u64, usize), backwards: bool, copy: bool, want_hit: bool, first: u64, last: u64, cols: usize) -> (u32, Option<(Found, u32)>) {
     let m = needle.len();
     if line.len() < m {
         return (0, None);
@@ -391,6 +431,8 @@ fn match_ascii(line: &[u8], needle: &[u8], exact: bool, from: (u64, usize), back
         0
     };
 
+    // In copy mode a backwards match must end before the cursor.
+    let threshold = if copy && backwards { threshold.saturating_sub(m - 1) } else { threshold };
     let mut line_count = 0u32;
     let mut hit: Option<(usize, u32)> = None;
     let limit = line.len() - m + 1;

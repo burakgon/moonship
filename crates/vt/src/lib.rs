@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod cell;
+mod copy;
 mod find;
 mod graphics;
 mod inflate;
@@ -14,6 +15,7 @@ mod unicode;
 mod unicode_data;
 
 pub use cell::{Attrs, Cell, Color, ColorKind, Link, Style, Underline};
+pub use copy::{Motion, Shape};
 pub use find::Finder;
 pub use graphics::{IMAGE_BYTES, IMAGES_MAX, Image, ImageFormat, PLACES_MAX, Placed};
 pub use inflate::inflate;
