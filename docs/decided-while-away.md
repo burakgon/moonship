@@ -2717,6 +2717,14 @@ Things only you can do or decide:
 - The benchmarks' other columns (Ghostty, Herdr, Rex and the rest): the
   work never starts another's processes, so Moonship's own were measured
   alone (see Benchmarks).
+- The README's comparison with Ghostty and Terminal.app, taken with
+  0.1.2, and the comparison of the apps over a PTY, taken on the
+  engine's development branch: neither was taken again with 0.1.5. The
+  first (`tools/bench/contenders.py`) opens each app's windows on your
+  screen; the second (`tools/bench/pty_apps.py`) keeps its windows off
+  screen but starts Ghostty beside your work. Both want the Mac left
+  alone, so they wait for a moment you choose. What 0.1.5's engine was
+  measured at needed no window (see benchmarks/pty.md and vt.md).
 - After your next restart with claude open in Moonship and the hook
   installed (`moonship hooks install`): claude should come back in its
   conversation. Seen with Claude Code itself, but with none of your
@@ -2821,6 +2829,15 @@ these are checked only in pictures of them):
   start, to trust the hook Set Up added; Claude Code, Codex, OpenCode
   and Pi using the skill when asked to open a Terminal beside theirs;
   and Codex or Pi coming back in its conversation after a restart.
+- What 0.1.5 adds beyond those, on your screen: ⌘W with the settings
+  screen, ⌘P's card or the card that names a Terminal in front should
+  put the card away and leave the Terminal behind it, and pressed again
+  close the Terminal. And the engine's new way with output: a long build
+  with color, box drawing, Turkish and emoji scrolling by should look as
+  it did, also scrolled back, found with ⌘F, in copy mode and after the
+  Pane changes width; and typing in one Terminal should stay quick while
+  others print. The tests prove these in the engine and through the
+  Keeper and the Core, never in a window on your screen.
 - The find bar (⌘F), in each theme: what is found in orange under dark
   ink, the bar's own look over the Pane's top right, and its keys on your
   keyboard: ⌘F, ⌘G and ⇧⌘G sit where AppKit fits them to the layout.
@@ -2838,6 +2855,12 @@ To decide:
   before would name what no longer runs; an agent resumed sets its own.
   A name you give a Terminal does come back (see Names).
 
+- Whether ⌘W should put away a card in front and leave the Terminal
+  behind it (now, since 0.1.5), or close that Terminal too, as it did.
+- Whether a Terminal that narrows should keep more history than 8 MiB:
+  every row of a wrapped line counts against it, so 7,600 lines of 1,024
+  characters keep 7,039 of them at 50 columns, before 0.1.5 as now (see
+  "A resize moves the rows of a long line together").
 - Whether an Agent that only rings a bell or sends a notification should
   be heard as waiting for you (now), or as done; and whether two seconds
   after typing is the right quiet for a bell.
