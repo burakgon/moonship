@@ -35,7 +35,10 @@ EXE = f"{APP}/Contents/MacOS/moonship"
 with open(f"{DIR}/update.txt", "w") as f:
     f.write("version 0.2.0\nurl file:///nowhere/Moonship.zip\n")
 
-ENV = {k: v for k, v in os.environ.items() if k not in ("MOONSHIP_TERMINAL", "CLAUDE_CONFIG_DIR")}
+# Nothing of the agents set up on this Mac: the App looks for them where
+# these say.
+GONE = ("MOONSHIP_TERMINAL", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME")
+ENV = {k: v for k, v in os.environ.items() if k not in GONE}
 ENV.update({"MOONSHIP_RUNTIME_DIR": f"{DIR}/run", "MOONSHIP_SETTINGS": f"{DIR}/config/settings",
             "MOONSHIP_RESTORE": f"{DIR}/state/restore", "HOME": f"{DIR}/home", "SHELL": "/bin/sh",
             "MOONSHIP_UPDATE_FEED": f"file://{DIR}/update.txt",
