@@ -183,6 +183,27 @@ say the word and it changes.
   coming from v0.1.4. The tests caught four deliberately broken builds
   that changed a byte of the second stream, left it out of the replay,
   lost what was waiting for a checkpoint at Handoff, or ignored a pause.
+- **Seventy-one more broken builds were tried against these three
+  changes after 0.1.5 was out.** Sixty-four failed a test. Three got
+  through, and each has a test now: a complete line taken though the
+  character before it could still be joined (on a screen one column wide
+  without autowrap the cursor stays on the space it printed, and a mark
+  that begins the next read joins it); an image's place in a later row
+  of a line taken back from the history, which landed in the first row's
+  cell; and a setting whose last parameter would be the seventeenth of
+  its SGR, which stayed in that sequence. A fourth showed a statement
+  that changed nothing, and it was taken out. One makes a test loop for
+  ever, a line taken one column too wide. Two no reader can tell from
+  the build as it is: one only keeps the rest of a long run of ASCII
+  from going straight into the history, the other only changes the
+  order within one batch of the Keeper's events, which kqueue does not
+  promise.
+  Under six of the broken Keepers the tests of their paths waited
+  without end where they should have failed. A test's read of all its
+  watcher wrote gives up after thirty seconds now, and `run`, which most
+  of a test's commands go through, gives its command two minutes. All
+  six end in failing tests now. A command that a test starts and waits
+  for without `run` has no limit still.
 - **The Core passes output on without copying it, and judges a Terminal
   only when output changed what it is judged by.** It copied each message
   from the Keeper out of its inbox, decoded the output into a second copy
