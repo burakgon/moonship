@@ -49,7 +49,7 @@ moonship --on studio layout
 moonship --on studio app
 ```
 
-Use your LAN, a VPN or an SSH alias with a jump host. [The Bridge guide](docs/bridges.md) covers setup, the CLI, incoming connections, recovery and performance tests. The picture shows the [local test fixture](crates/moonship/tests/bridges.rs). Its time excludes the network.
+Use your LAN, a VPN or an SSH alias with a jump host. [The Bridge guide](docs/bridges.md) covers setup, the CLI, incoming connections, recovery and performance tests. The picture shows the [local test fixture](crates/moonship/tests/bridges.rs). Its time excludes the network. See [latency, recovery and CLI measurements](docs/benchmarks/bridges.md) for a real two-computer test.
 
 ## Terminal benchmarks
 
@@ -185,11 +185,11 @@ Press **⇧⌘P** or click the magnifying glass above the Sidebar. Type part of 
 
 ## Chromium in Moonship
 
-Chromium comes with Moonship.app and updates with it. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. The browser appears in the Sidebar with a globe and the selected tab’s title. Click the row to focus the page.
+Chromium comes with both desktop packages and updates with them. The shortcuts here are for macOS. See [Linux keyboard controls](docs/linux.md) for GTK. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. The browser appears in the Sidebar with a globe and the selected tab’s title. Click the row to focus the page.
 
 Drag the six dots, a tab title or the Sidebar row to an edge of a pane. The highlight shows where the browser will land. Drop it between groups in the Sidebar for a tab of its own. To put it back, select the terminal and drag the browser row onto the terminal. Esc cancels a drag. Right-click a browser row to move or close the pane.
 
-Moving a pane keeps its tabs and their page IDs. Closing the original terminal closes its browser tabs wherever they are displayed. **Extensions → Visit Chrome Web Store** and **Manage extensions** open in tabs inside the same pane.
+Moving a pane keeps its tabs and their page IDs. Closing the original terminal closes its browser tabs wherever they are displayed. On macOS, **Extensions → Visit Chrome Web Store** and **Manage extensions** open in tabs inside the same pane. On Linux, use the pane menu to open them in a separate Chromium window.
 
 | To | Use |
 | --- | --- |

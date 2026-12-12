@@ -56,7 +56,7 @@ def main():
         ms = [exe, "--on", bridge]
         terminal("Moonship", ms + ["layout"], ms + ["write", target], ms + ["read", target])
         def ping():
-            if b"1 round trips" not in run(exe, "bridge", "ping", bridge, "1"):
+            if b"p50 " not in run(a.moonship[0], "bridge", "ping", bridge, "1"):
                 raise RuntimeError("Expected a reply from the remote Core")
         probes["Moonship environment reachability (Core request)"] = ping
     if a.herdr:

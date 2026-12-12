@@ -119,27 +119,32 @@ def exercise(a, base, remote, ssh):
         there("handoff")
         until(live)
         until(lambda: "after-cut" in screen())
-        if a.also:
-            bridge("set", a.also, "--bin", host, *(["--identity", a.identity] if a.identity else []))
-            timed("Alternate route", lambda: bridge("connect"))
-            until(live)
-            ask("commit alternate")
-            until(lambda: "alternate" in screen())
-            bridge("set", *route)
+        # One byte per verification keeps markers independent of line wrapping.
+        # The initial screen contains only digits and lowercase characters.
+        for cycle in range(1, a.cycles + 1):
+            if a.also:
+                bridge("set", a.also, "--bin", host, *(["--identity", a.identity] if a.identity else []))
+                timed("Alternate route", lambda: bridge("connect"))
+                until(live)
+                ask("commit A")
+                until(lambda: screen().count("A") == cycle)
+                bridge("set", *route)
+                bridge("connect")
+                until(live)
+            incoming = there("bridge", "list").split()[0]
+            assert re.fullmatch("@[a-f0-9]{8}", incoming)
+            there("bridge", "disconnect", incoming)
+            until(lambda: "offline" in bridge("status"))
+            until(lambda: "offline" in ask("describe"))
+            ask("commit offline")
             bridge("connect")
             until(live)
-        incoming = there("bridge", "list").split()[0]
-        assert re.fullmatch("@[a-f0-9]{8}", incoming)
-        there("bridge", "disconnect", incoming)
-        until(lambda: "offline" in bridge("status"))
-        until(lambda: "offline" in ask("describe"))
-        ask("commit offline")
-        bridge("connect")
-        until(live)
-        ask("commit resumed")
-        until(lambda: "resumed" in screen())
+            ask("commit R")
+            until(lambda: screen().count("R") == cycle)
         result = screen()
         assert result.startswith(pid + " ready") and result.count("before-cut") == 1
+        assert result.count("R") == a.cycles
+        assert result.count("A") == (a.cycles if a.also else 0)
         assert "discarded" not in result and "offline" not in result
         app.terminate()
         app.wait(timeout=5)
@@ -173,9 +178,13 @@ def main():
     parser.add_argument("--identity", help="absolute path to an OpenSSH identity on this client")
     parser.add_argument("--also", help="second SSH alias for the same host")
     parser.add_argument("--samples", type=int, default=100)
+    parser.add_argument("--cycles", type=int, default=1,
+                        help="repeat route changes and host disconnects (1 to 50)")
     parser.add_argument("--stall", action="store_true", help="freeze SSH to exercise heartbeat detection")
     parser.add_argument("--compare", nargs=argparse.REMAINDER)
     a = parser.parse_args()
+    if not 1 <= a.cycles <= 50:
+        parser.error("choose between 1 and 50 recovery cycles")
     if not re.fullmatch("/[A-Za-z0-9_./+-]+", a.remote_bin):
         parser.error("use a simple absolute path")
     ssh = ["/usr/bin/ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
