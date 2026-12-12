@@ -5,6 +5,44 @@ use crate::json::quoted;
 use crate::wire::{Reply, Request};
 use std::path::PathBuf;
 
+pub const ANTIGRAVITY: &str = "agy";
+
+/// Presets are shortcuts, never evidence of account access.
+#[derive(Debug, Clone)]
+pub struct Provider {
+    pub agent: String,
+    pub model: String,
+}
+
+impl Provider {
+    pub fn custom(&self) -> bool {
+        self.agent != ANTIGRAVITY && Agent::named(&self.agent).is_none()
+    }
+
+    pub fn title(&self) -> String {
+        match (self.agent.as_str(), self.model.as_str()) {
+            ("claude", "claude-fable-5-2@max") => "Claude Fable 5.2 · Max".into(),
+            (ANTIGRAVITY, "gemini-4-neon-xhigh@xhigh") => "Gemini 4 Neon · XHigh".into(),
+            (name, "") => if name == ANTIGRAVITY { "Antigravity" } else { Agent::named(name).map_or(name, |a| a.title()) }.into(),
+            (name, model) => format!("{name} · {model}"),
+        }
+    }
+
+    pub fn choices() -> Vec<Self> {
+        let mut items = Vec::new();
+        for agent in available() {
+            items.push(Self { agent: agent.clone(), model: String::new() });
+            let model = match agent.as_str() {
+                "claude" => "claude-fable-5-2@max",
+                ANTIGRAVITY => "gemini-4-neon-xhigh@xhigh",
+                _ => continue,
+            };
+            items.push(Self { agent, model: model.into() });
+        }
+        items
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Live {
     pub terminal: u32,
@@ -32,6 +70,9 @@ fn custom() -> Option<PathBuf> {
 }
 
 pub fn program(name: &str) -> Option<PathBuf> {
+    if name == ANTIGRAVITY {
+        return agents::program_path(name);
+    }
     if let Some(agent) = Agent::named(name) {
         return agent.program();
     }
@@ -54,11 +95,14 @@ pub fn programs() -> Vec<(String, &'static str)> {
         };
         entries.push((agent.name().to_owned(), state));
     }
+    if program(ANTIGRAVITY).is_some() {
+        entries.push((ANTIGRAVITY.into(), "available"));
+    }
     if let Some(files) = custom().and_then(|p| p.read_dir().ok()) {
         let mut names: Vec<_> = files
             .flatten()
             .filter_map(|file| file.file_name().into_string().ok())
-            .filter(|name| Agent::named(name).is_none() && program(name).is_some())
+            .filter(|name| name != ANTIGRAVITY && Agent::named(name).is_none() && program(name).is_some())
             .collect();
         names.sort_unstable();
         entries.extend(names.into_iter().map(|name| (name, "available")));

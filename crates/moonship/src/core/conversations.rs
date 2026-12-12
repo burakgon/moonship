@@ -1,7 +1,7 @@
 //! Resolve the caller from the socket. Only the program we started in
 //! a Helper can collect its questions or publish its answers.
 use super::*;
-use crate::consult::{self, Call, Question, Turn};
+use crate::consult::{self, Call, Question, State, Turn};
 
 impl Core {
     pub(super) fn live(&self, id: u32) -> bool {
@@ -32,6 +32,26 @@ impl Core {
             let book = &self.layout.consultations;
             book.current(id).or_else(|| book.latest(id)).ok_or("no conversation for this Helper")
         };
+        let lookup = |id: &str| {
+            let turn = self.layout.consultations.all().iter().find(|t| t.id == id).ok_or("unknown or expired receipt")?;
+            if owner.is_some_and(|o| o != turn.question.parent && o != turn.terminal) {
+                return Err("this receipt belongs to another Terminal");
+            }
+            Ok(turn)
+        };
+        // A receipt locates a result. To change a conversation from outside
+        // its process tree, name its opener just as when sending an Ask.
+        let control = |id: &str, parent: u32| -> Result<_, String> {
+            let turn = lookup(id)?;
+            let user = owner == Some(turn.terminal) && helper()?.terminal == turn.terminal;
+            if !user && (owner.unwrap_or(parent) != turn.question.parent || (parent != 0 && parent != turn.question.parent)) {
+                return Err("run in the opening Terminal or specify its known --parent id".into());
+            }
+            if !user && !self.live(turn.question.parent) {
+                return Err("the opening Terminal is no longer running".into());
+            }
+            Ok((turn, user))
+        };
         let reply = match call {
             Call::Start { mut question, env } => {
                 // Explicit user action in the App. Open in the same folder
@@ -42,7 +62,7 @@ impl Core {
                 if let Some(folder) = sys::folder(self.terminals[&question.parent].pid) {
                     question.cwd = folder;
                 }
-                let Reply::Turns(turns) = self.begin_turn(question, env, true)? else { unreachable!() };
+                let Reply::Turns(turns) = self.begin_turn(question, env, true, None)? else { unreachable!() };
                 Reply::Opened { id: turns[0].terminal }
             }
             Call::Ask { mut question, env } => {
@@ -59,19 +79,79 @@ impl Core {
                 if !self.live(question.parent) {
                     return Err("the opening Terminal is no longer running".into());
                 }
-                self.begin_turn(question, env, false)?
+                self.begin_turn(question, env, false, None)?
             }
             Call::Get { id, history } => {
                 let book = &self.layout.consultations;
-                let turn = book.all().iter().find(|t| t.id == id).ok_or("unknown or expired receipt")?;
-                if owner.is_some_and(|o| o != turn.question.parent && o != turn.terminal) {
-                    return Err("this receipt belongs to another Terminal".into());
-                }
+                let turn = lookup(&id)?;
                 Reply::Turns(if history { book.history(turn.terminal) } else { vec![turn.clone()] })
             }
-            Call::Next => {
+            Call::Reply { parent, id, text, key } => {
+                let (turn, user) = control(&id, parent)?;
+                // A clarification stays within the interrupted Ask or Task.
+                // begin_turn rechecks the sender's current authority too.
+                let question = Question { agent: format!("@{}", turn.terminal), text, key, ..turn.question.clone() };
+                self.begin_turn(question, Vec::new(), user, Some(&id))?
+            }
+            Call::Inbox { parent } => {
+                if owner.is_some_and(|id| parent != 0 && parent != id) {
+                    return Err("you can only read your own inbox".into());
+                }
+                let parent = owner.unwrap_or(parent);
+                if !self.live(parent) {
+                    return Err("use the opening Terminal or specify its known --parent id".into());
+                }
+                Reply::Turns(self.layout.consultations.inbox(parent))
+            }
+            Call::Collected { id } => {
+                let turn = lookup(&id)?;
+                if owner.is_some_and(|o| o != turn.question.parent) {
+                    return Err("only the opener collects a result".into());
+                }
+                if turn.unread && !turn.open() {
+                    self.layout.consultations.collected(&id);
+                    self.keep_layout_now();
+                }
+                Reply::Turns(Vec::new())
+            }
+            Call::Pending => {
+                let terminal = helper()?.terminal;
+                Reply::Turns(self.layout.consultations.pending_for(terminal).cloned().collect())
+            }
+            Call::Cancel { parent, id, queued_only } => {
+                control(&id, parent)?;
+                let mut changed = Vec::new();
+                let stopped = self.layout.consultations.stop(&id, queued_only, &mut changed)?;
+                for terminal in changed {
+                    self.wake_helper(terminal);
+                }
+                Reply::Turns(vec![stopped])
+            }
+            Call::Resume { parent, id } => {
+                let (turn, user) = control(&id, parent)?;
+                let terminal = turn.terminal;
+                if !user {
+                    let book = &self.layout.consultations;
+                    for paused in book.paused(terminal) {
+                        book.authorize(turn.question.parent, paused.question.task, &paused.question.cwd)?;
+                    }
+                }
+                if !self.live(terminal) {
+                    return Err("the Helper is closed".into());
+                }
+                let turn = self.layout.consultations.resume(&id, terminal)?;
+                self.wake_helper(terminal);
+                Reply::Turns(vec![turn])
+            }
+            Call::Next | Call::Watch { .. } => {
                 let turn = helper()?;
-                if !turn.pending() {
+                if !matches!(turn.state, State::Running | State::Stopping) {
+                    if let Call::Watch { seen } = call {
+                        let open = self.layout.consultations.pending_for(turn.terminal);
+                        if open.clone().map(|t| &t.id).ne(&seen) {
+                            return Ok(Some(Reply::Turns(open.cloned().collect())));
+                        }
+                    }
                     if let Some(old) = self.listening.insert(turn.terminal, fd) {
                         self.send(old, &Reply::Done);
                     }
@@ -82,17 +162,16 @@ impl Core {
             Call::Say { task, text, key } => {
                 let turn = helper()?;
                 let question = Question { agent: format!("@{}", turn.terminal), task, text, key, ..turn.question.clone() };
-                self.begin_turn(question, Vec::new(), true)?
+                self.begin_turn(question, Vec::new(), true, None)?
             }
-            Call::Report { id, failed, answer } => {
+            Call::Report { id, state, answer, ran } => {
                 let turn = helper()?;
                 if turn.id != id
                     && !self.layout.consultations.all().iter().any(|t| t.terminal == turn.terminal && t.id == id && !t.pending())
                 {
                     return Err("the Helper has moved on to another turn".into());
                 }
-                let state = if failed { consult::State::Failed } else { consult::State::Answered };
-                let finished = self.layout.consultations.finish(&id, state, answer)?;
+                let finished = self.layout.consultations.finish(&id, state, answer, ran)?;
                 self.changed.insert(finished[0].terminal);
                 self.keep_layout_now();
                 Reply::Turns(finished)
@@ -101,7 +180,7 @@ impl Core {
         Ok(Some(reply))
     }
 
-    fn begin_turn(&mut self, mut question: Question, env: Vec<String>, user: bool) -> Result<Reply, String> {
+    fn begin_turn(&mut self, mut question: Question, env: Vec<String>, user: bool, reply_to: Option<&str>) -> Result<Reply, String> {
         question.check()?;
         let parent = question.parent;
         let book = &self.layout.consultations;
@@ -134,23 +213,29 @@ impl Core {
         if depth > consult::DEPTH {
             return Err("this branch has reached its limit of four nested consultations".into());
         }
-        if !user && book.latest(parent).is_some() {
-            let current = book.current(parent).ok_or("this Helper has no active turn")?;
-            if (question.task && !current.question.task) || current.question.cwd != question.cwd {
-                return Err("an Agent may only pass on work in its own assigned folder".into());
-            }
+        if !user {
+            book.authorize(parent, question.task, &question.cwd)?;
         }
         let expired = book.expired(terminal, |id| self.live(id))?;
-        if book.all().iter().filter(|t| t.pending()).count() >= consult::ACTIVE {
+        if reply_to.is_none() && book.all().iter().filter(|t| t.open()).count() >= consult::ACTIVE {
             return Err("too many concurrent tasks, wait for a reply".into());
         }
         let id = consult::receipt()?;
+        // A user answering on the card continues the opener's request. Carry
+        // its delivery address over to the new receipt, regardless of sender.
+        let unread = depth == 1 && (!user || (reply_to.is_some() && book.waiting(terminal).is_some_and(|t| t.unread)));
         let mut state = consult::State::Running;
         if follow.is_some() {
             if !self.live(terminal) {
                 return Err("the Helper is closed".into());
             }
-            if book.latest(terminal).is_some_and(Turn::pending) {
+            if let Some(id) = reply_to {
+                if book.waiting(terminal).is_none_or(|t| t.id != id) {
+                    return Err("that question is no longer waiting for input".into());
+                }
+            } else if book.waiting(terminal).is_some() || book.paused(terminal).next().is_some() {
+                state = State::Paused;
+            } else if book.current(terminal).is_some() {
                 state = consult::State::Queued;
             }
         } else {
@@ -160,13 +245,31 @@ impl Core {
             let argv = [self.exe.display().to_string(), "consult-helper".into()];
             self.open(&argv, &question.cwd, &env, Some(parent)).map_err(|e| e.to_string())?;
         }
-        let turn = Turn { id, terminal, number, depth, user, question, state, answer: String::new() };
+        let turn = Turn {
+            id,
+            terminal,
+            number,
+            depth,
+            user,
+            unread,
+            ran: false,
+            history_shortened: false,
+            question,
+            state,
+            answer: String::new(),
+        };
         self.layout.consultations.push(turn.clone(), expired);
+        self.wake_helper(terminal);
+        Ok(Reply::Turns(vec![turn]))
+    }
+
+    fn wake_helper(&mut self, terminal: u32) {
         self.changed.insert(terminal);
         self.keep_layout_now();
         if let Some(listener) = self.listening.remove(&terminal) {
-            self.send(listener, &Reply::Turns(self.layout.consultations.next(terminal)));
+            // The Helper reissues its own version of Next or Watch. This
+            // also refreshes a paused queue without starting a provider.
+            self.send(listener, &Reply::Done);
         }
-        Ok(Reply::Turns(vec![turn]))
     }
 }

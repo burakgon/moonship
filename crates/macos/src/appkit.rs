@@ -623,6 +623,8 @@ pub enum MenuItem {
     /// One of the application's commands, told to the view as
     /// `Event::Command` with its number.
     Command(&'static str, isize, &'static str, usize),
+    /// A label discovered while opening a contextual menu.
+    Choice(String, isize),
     /// Another key for a command, which the menu does not show.
     Hidden(isize, &'static str, usize),
     /// The Services submenu, which macOS fills.
@@ -1052,6 +1054,7 @@ impl View {
                             }
                             MenuItem::Action(title, action, key, mask) => (title, action, key, mask),
                             MenuItem::Command(title, _, key, mask) => (title, c"command:", key, mask),
+                            MenuItem::Choice(..) => continue,
                             MenuItem::Hidden(_, key, mask) => ("", c"command:", key, mask),
                         };
                         let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string(key)?.as_id());
@@ -1732,7 +1735,7 @@ extern "C" fn dock_menu(this: Id, _: Sel, _: Id) -> Id {
                             set_tag(added, command);
                             set_target(added, this);
                         }
-                        MenuItem::Action(..) | MenuItem::Hidden(..) | MenuItem::Services => {}
+                        MenuItem::Choice(..) | MenuItem::Action(..) | MenuItem::Hidden(..) | MenuItem::Services => {}
                     }
                 }
                 menu as usize
@@ -1976,6 +1979,7 @@ fn show_menu(view: Id, items: &[MenuItem]) -> Result<(), String> {
                     }
                     MenuItem::Action(title, action, ..) => (title, action, None),
                     MenuItem::Command(title, command, ..) => (title, c"command:", Some(command)),
+                    MenuItem::Choice(ref title, command) => (title.as_str(), c"command:", Some(command)),
                     MenuItem::Hidden(..) | MenuItem::Services => continue,
                 };
                 let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string("")?.as_id());

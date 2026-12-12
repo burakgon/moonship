@@ -379,7 +379,7 @@ impl RawMode {
         Self::set(fd, false)
     }
 
-    /// A Helper edits its own draft but keeps normal output and Ctrl-C.
+    /// A Helper edits its own draft and handles Ctrl-C, but keeps normal output.
     pub fn editor(fd: RawFd) -> io::Result<Self> {
         Self::set(fd, true)
     }
@@ -393,7 +393,6 @@ impl RawMode {
         unsafe { cfmakeraw(&mut raw) };
         if editor {
             raw.c_oflag = saved.c_oflag;
-            raw.c_lflag |= 0x80; // ISIG
         }
         // SAFETY: tcsetattr reads one `struct termios`.
         check(unsafe { tcsetattr(fd, TCSADRAIN, &raw) })?;
@@ -452,6 +451,29 @@ pub fn signal_process(pid: Pid, sig: c_int) -> io::Result<()> {
 pub fn signal_group(group: Pid, sig: c_int) -> io::Result<()> {
     // SAFETY: kill takes no pointer. A negative pid names a process group.
     check(unsafe { kill(-group, sig) }).map(drop)
+}
+
+// A consultation runs exactly one provider at a time in its own process
+// group so stopping it leaves the interactive Helper intact. A hangup
+// from the Keeper must still reach that group when the card is closed.
+static PROVIDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+pub fn helper_hangup() {
+    extern "C" fn hangup(_: c_int) {
+        let group = PROVIDER.load(std::sync::atomic::Ordering::SeqCst);
+        // SAFETY: kill and _exit are async-signal-safe. No locks, allocation
+        // or Rust destructors run in this signal handler.
+        unsafe {
+            if group > 1 { kill(-group, SIGKILL); }
+            _exit(1)
+        }
+    }
+    // SAFETY: hangup has the required C signal handler signature.
+    unsafe { signal(SIGHUP, hangup as *const () as usize); }
+}
+
+pub fn provider_group(group: Pid) {
+    PROVIDER.store(group, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Waits for a child that is exiting or has exited, and returns its wait

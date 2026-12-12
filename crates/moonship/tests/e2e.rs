@@ -3562,7 +3562,7 @@ fn an_agent_chosen_in_the_header_opens_as_an_interactive_helper() {
     let button = format!("{parent}.new-helper");
     let shown = app.describe_until(|d| d.find("button", &button).is_some());
     right_click(&mut app, shown.center("button", &button), "");
-    assert_eq!(context_shown(&mut app), ["New Helper", "Ask Claude Code…", "Ask Codex…", "Ask OpenCode…", "Ask Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
+    assert_eq!(context_shown(&mut app), ["New Helper", "Ask Claude Code…", "Ask Claude Fable 5.2 · Max…", "Ask Codex…", "Ask OpenCode…", "Ask Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
     assert_eq!(app.ask("context-choose Codex"), "ok");
     let shown = app.describe_until(|d| rows(d).len() == 2);
     let child = rows(&shown)[1].clone();
@@ -10873,10 +10873,13 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     for same in ["--help", "-h"] {
         assert_eq!(ms.ok(&[same]), help);
     }
-    let mut named: Vec<&str> = guide.match_indices("moonship ").filter_map(|(at, _)| guide[at + 9..].split(|c: char| !c.is_ascii_lowercase()).next()).filter(|word| !word.is_empty()).collect();
+    let mut named: Vec<&str> = guide.match_indices("moonship ")
+        .filter_map(|(at, _)| guide[at + 9..].split(|c: char| !c.is_ascii_lowercase() && c != '-').next())
+        .filter(|word| word.starts_with(|c: char| c.is_ascii_lowercase())).collect();
     named.sort_unstable();
     named.dedup();
-    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "browser", "close", "find", "focus", "help", "history", "join", "layout", "open", "read", "rename", "shutdown", "status", "wait", "write"]);
+    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "browser", "cancel", "close", "find", "focus", "help", "history",
+        "inbox", "join", "layout", "open", "read", "rename", "reply", "resume-queue", "shutdown", "status", "unqueue", "wait", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }

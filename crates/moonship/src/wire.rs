@@ -48,6 +48,7 @@ pub enum Request {
     /// Live Agents only, without the text of any Terminal.
     Directory,
     Consult(crate::consult::Call),
+    LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
     Status,
     /// The rows of a Terminal from row `top` on, as many as its screen
@@ -300,7 +301,8 @@ impl Request {
             }
             Request::Attach { id } => w.tag(9).u32(*id),
             Request::Directory => w.tag(37),
-            Request::Consult(call) => { call.write(w.tag(38)); &mut w }
+            Request::LegacyConsult(call) => { call.write(w.tag(38)); &mut w }
+            Request::Consult(call) => { call.write(w.tag(39)); &mut w }
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
             Request::Layout => w.tag(12),
@@ -413,7 +415,8 @@ impl Request {
             35 => Request::CloseWith { id: r.u32()?, helpers: (0..r.0.len() / 4).map(|_| r.u32()).collect::<Option<_>>()? },
             36 => Request::Owner { pid: r.u32()? },
             37 => Request::Directory,
-            38 => Request::Consult(crate::consult::Call::read(&mut r)?),
+            38 => Request::LegacyConsult(crate::consult::Call::read(&mut r)?),
+            39 => Request::Consult(crate::consult::Call::read(&mut r)?),
             _ => return None,
         };
         r.end(request)

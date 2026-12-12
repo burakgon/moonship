@@ -31,7 +31,7 @@ pub(super) fn one(call: Call) -> Result<Turn, String> {
     exchange(call)?.pop().ok_or_else(|| "the Core returned no receipt".to_owned())
 }
 
-fn get(id: &str) -> Result<Turn, String> {
+pub(super) fn get(id: &str) -> Result<Turn, String> {
     one(Call::Get { id: id.into(), history: false })
 }
 
@@ -46,8 +46,14 @@ fn message(text: &str) -> Result<String, String> {
 
 fn json(t: &Turn) -> String {
     let q = &t.question;
+    let next = if t.state == State::NeedsInput {
+        let command = format!("moonship reply --parent {} {} <text>", q.parent, t.id);
+        format!(r#","next":{}"#, quoted(&command))
+    } else {
+        String::new()
+    };
     format!(
-        r#"{{"id":{},"terminal":{},"parent":{},"agent":{},"model":{},"turn":{},"user":{},"task":{},"state":{},"message":{},"answer":{}}}"#,
+        r#"{{"id":{},"terminal":{},"parent":{},"agent":{},"model":{},"turn":{},"user":{},"task":{},"state":{},"message":{},"answer":{}{next}}}"#,
         quoted(&t.id),
         t.terminal,
         q.parent,
@@ -96,7 +102,7 @@ pub(super) fn wait(mut turn: Turn, seconds: u64) -> Result<Turn, String> {
 pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
     let (mut as_json, mut background, mut seconds) = (false, false, 120u64);
     let mut q = Question::default();
-    let send = matches!(cmd, "ask" | "assign");
+    let send = matches!(cmd, "ask" | "assign" | "reply");
     let usage = "see moonship help for agent commands";
     let mut words = Vec::new();
     while let Some((&arg, rest)) = args.split_first() {
@@ -114,7 +120,9 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
         match arg {
             "--json" => as_json = true,
             "--async" if send => background = true,
-            "--parent" if send => q.parent = crate::terminal_id(value()?)?,
+            "--parent" if send || matches!(cmd, "cancel" | "unqueue" | "resume-queue" | "inbox") => {
+                q.parent = crate::terminal_id(value()?)?
+            }
             "--model" if send => q.model = value()?.into(),
             "--key" if send => q.key = value()?.into(),
             "--timeout" if cmd != "history" => {
@@ -125,12 +133,16 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
         }
     }
     let mut turn = match (cmd, words.as_slice()) {
-        ("history", [id]) => {
-            let turns = exchange(Call::Get { id: (*id).into(), history: true })?;
+        ("history", [_]) | ("inbox", []) => {
+            let turns =
+                exchange(if cmd == "inbox" { Call::Inbox { parent: q.parent } } else { Call::Get { id: words[0].into(), history: true } })?;
             if as_json {
                 println!("[{}]", turns.iter().map(json).collect::<Vec<_>>().join(","));
             } else {
                 for t in turns {
+                    if cmd == "inbox" {
+                        println!("{} @{}  ·  {}", t.question.agent, t.terminal, t.id);
+                    }
                     let who = if t.user { "You".into() } else { format!("@{}", t.question.parent) };
                     println!(
                         "{who} → {}  ·  {}  ·  {}\n{}\n{}\n",
@@ -145,6 +157,23 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
             return Ok(0);
         }
         ("answer", [id]) => get(id)?,
+        ("cancel" | "unqueue", [id]) => one(Call::Cancel { parent: q.parent, id: (*id).into(), queued_only: cmd == "unqueue" })?,
+        ("reply", [id, text]) => {
+            if !q.model.is_empty() {
+                return Err(usage.into());
+            }
+            one(Call::Reply {
+                parent: q.parent,
+                id: (*id).into(),
+                text: message(text)?,
+                key: if q.key.is_empty() { receipt()? } else { q.key },
+            })?
+        }
+        ("resume-queue", [id]) => {
+            let resumed = one(Call::Resume { parent: q.parent, id: (*id).into() })?;
+            println!("{}", if as_json { json(&resumed) } else { resumed.id });
+            return Ok(0);
+        }
         ("ask" | "assign", [name, text]) => {
             q.agent = (*name).into();
             q.text = message(text)?;
@@ -167,16 +196,33 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
     turn = wait(turn, seconds)?;
     if as_json {
         println!("{}", json(&turn));
+    } else if matches!(cmd, "cancel" | "unqueue") && turn.state == State::Cancelled {
+        println!("{}", clean(&turn.answer));
     } else if turn.pending() {
         eprintln!("still working, continue with moonship answer {}", turn.id);
-    } else if turn.state == State::Answered {
+    } else if matches!(turn.state, State::Answered | State::NeedsInput | State::Clarified) {
         println!("{}", clean(&turn.answer));
+        if turn.state == State::NeedsInput {
+            if turn.question.task {
+                eprintln!("Reply continues this Task with edits allowed in {}", clean(&turn.question.cwd));
+            }
+            eprintln!("reply with moonship reply {} <text>", turn.id);
+        }
+    } else if turn.state == State::Paused {
+        eprintln!("queue paused, check moonship history {}", turn.id);
     } else {
         eprintln!("{} @{}  ·  {}", turn.question.agent, turn.terminal, clean(&turn.answer));
     }
+    // A history listing or status check never acknowledges other results.
+    // A lost acknowledgement can only cause a duplicate in the inbox.
+    if turn.unread && !turn.open() {
+        let _ = exchange(Call::Collected { id: turn.id });
+    }
     Ok(match turn.state {
         State::Answered => 0,
-        State::Running | State::Queued => 2,
+        State::Running | State::Queued | State::Stopping => 2,
+        State::NeedsInput | State::Paused | State::Clarified => 3,
+        State::Cancelled if matches!(cmd, "cancel" | "unqueue") => 0,
         State::Failed | State::Cancelled => 1,
     })
 }

@@ -31,6 +31,7 @@ impl Bar {
             Button::Browser(id) if self.browsers.visible(id) => "Hide Browser Pane (⇧⌘B)",
             Button::Browser(_) => "Show Browser Pane (⇧⌘B)",
             Button::NewHelper(_) => "New Helper (⌥⌘T) · Right-click to ask or start an agent",
+            Button::Agents(_) => "Ask an agent or assign a task",
             Button::Mode(_) => "Switch between a question and a task with edits (Tab)",
             Button::Hide(_) => "Hide Helper (⌘W)",
             Button::Detach(_) => "Move to Tab",

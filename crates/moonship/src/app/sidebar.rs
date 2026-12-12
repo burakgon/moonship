@@ -47,6 +47,7 @@ pub enum Button {
     Close(u32),
     RowClose(u32),
     NewHelper(u32),
+    Agents(u32),
     Mode(u32),
     Peek(u32),
     More(u32, usize),
@@ -67,7 +68,7 @@ impl Button {
             Button::Browser(_) => Icon::Browser,
             Button::Hide(_) => Icon::Down,
             Button::Detach(_) => Icon::Detach,
-            Button::Mode(_) | Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
+            Button::Agents(_) | Button::Mode(_) | Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
             Button::Right(_) => Icon::PaneRight,
             Button::Below(_) => Icon::PaneBelow,
             Button::Close(_) | Button::RowClose(_) => Icon::Close,
@@ -80,6 +81,7 @@ impl Button {
             Button::Commands => "commands".into(),
             Button::New => "new".into(),
             Button::NewHelper(id) => format!("{id}.new-helper"),
+            Button::Agents(id) => format!("{id}.agents"),
             Button::Mode(id) => format!("{id}.mode"),
             Button::Peek(id) => format!("{id}.peek"),
             Button::More(id, _) => format!("{id}.more"),
@@ -778,6 +780,16 @@ impl Bar {
             return None;
         }
         self.visible_buttons(shown).into_iter().find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
+            .filter(|button| !self.fixed_mode(*button))
+    }
+
+    fn fixed_mode(&self, button: Button) -> bool {
+        use crate::consult::Mode;
+        matches!(button, Button::Mode(id) if matches!(self.mode(id), Some(Mode::Reply | Mode::ReplyTask)))
+    }
+
+    fn mode(&self, id: u32) -> Option<crate::consult::Mode> {
+        crate::consult::Mode::split(&self.facts.get(&id)?.title).map(|(_, mode)| mode)
     }
 
     /// The pointer is at a pixel of the window, or where the Sidebar minds
@@ -837,7 +849,7 @@ impl Bar {
     fn button_mark(&self, button: Button, at: Rect, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
-        let over = self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+        let over = !self.fixed_mode(button) && self.pointer.is_some_and(|(x, y)| at.contains(x, y));
         if over {
             let (width, height, radius) = (at.width.max(0) as u16, at.height.max(0) as u16, px(size::BUTTON_RADIUS) as u16);
             marks.push(Mark::Rect { x: at.x, y: at.y, width, height, radius, color: chrome.tile });
@@ -848,12 +860,24 @@ impl Bar {
             _ if over => chrome.label,
             _ => chrome.secondary,
         };
-        if matches!(button, Button::Mode(_)) {
+        if matches!(button, Button::Mode(_) | Button::Agents(_)) {
+            let label = if let Button::Mode(id) = button {
+                use crate::consult::Mode;
+                match self.mode(id) {
+                    Some(Mode::Task) => "Task · Edits allowed ⇥",
+                    Some(Mode::Reply) => "Reply · Advice only",
+                    Some(Mode::ReplyTask) => "Reply · Edits allowed",
+                    Some(Mode::Ask) => "Ask   ⇥",
+                    _ => "Ask / Task   ⇥",
+                }
+            } else { "Agents ▾" };
             let h = px(21.0);
             let rect = Rect { y: at.y + (at.height - h) / 2, height: h, ..at };
-            marks.push(super::card::filled(rect, 6.0, self.scale, [r, g, b, 0x18]));
+            if matches!(button, Button::Mode(_)) && !self.fixed_mode(button) {
+                marks.push(super::card::filled(rect, 6.0, self.scale, [r, g, b, 0x18]));
+            }
             marks.push(Mark::Label {
-                text: Cow::Borrowed("Ask / Task   ⇥"), style: Style::Note, x: at.x, y: at.y + at.height / 2 + px(4.0),
+                text: Cow::Borrowed(label), style: Style::Note, x: at.x, y: at.y + at.height / 2 + px(4.0),
                 width: at.width as u16, align: Align::Center, color: chrome.label,
             });
             return;
@@ -904,9 +928,11 @@ impl Bar {
             buttons.push((button, Rect { x: end - side, y: header.y + (header.height - side) / 2, width: side, height: side }));
             end -= side;
         }
-        let width = px(98.0);
+        let width = px(142.0);
         if self.facts.get(&id).is_some_and(|f| f.conversation) && end - width >= text_x + px(90.0) + reserve {
             buttons.push((Button::Mode(id), Rect { x: end - width - px(4.0), y: header.y + (header.height - side) / 2, width, height: side }));
+        } else if end - px(78.0) >= text_x + px(150.0) + reserve {
+            buttons.push((Button::Agents(id), Rect { x: end - px(78.0), y: header.y + (header.height - side) / 2, width: px(74.0), height: side }));
         }
         buttons
     }
@@ -1893,6 +1919,10 @@ impl Bar {
         !self.hidden && x < f64::from(self.side())
     }
 
+    pub fn conversation(&self, id: u32) -> bool {
+        self.facts.get(&id).is_some_and(|f| f.conversation)
+    }
+
     /// What a Terminal is called: the name the user gave it, else the title
     /// its program set, else the program's name.
     pub fn name(&self, id: u32) -> Cow<'_, str> {
@@ -1909,6 +1939,7 @@ impl Bar {
     /// program set, else the program's name.
     pub fn untitled(&self, id: u32) -> Cow<'_, str> {
         match self.facts.get(&id) {
+            Some(facts) if facts.conversation && let Some((title, _)) = crate::consult::Mode::split(&facts.title) => Cow::Borrowed(title),
             Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
             Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),
             _ => Cow::Owned(format!("Terminal {id}")),
@@ -2512,7 +2543,7 @@ mod tests {
         bar.lay_out((260 + 1200 + 8, 700), 1.0);
         bar.measure(&mut glyphs(1.0));
         bar.look_at(1);
-        assert_eq!(buttons(&bar), ["1.close", "1.below", "1.right", "1.new-helper"]);
+        assert_eq!(buttons(&bar), ["1.close", "1.below", "1.right", "1.new-helper", "1.agents"]);
         let at_one = folders(&bar);
         assert_eq!(at_one.len(), 2, "{at_one:?}");
         // Each folder ends before where its card's buttons go, shown or not.
@@ -2537,12 +2568,13 @@ mod tests {
                 _ => Icon::Close,
             };
             let side = (14.0 * bar.scale).round() as i32;
-            bar.card_buttons_shown().into_iter().map(|(button, at)| (icon(button), at.x + (at.width - side) / 2, at.y + (at.height - side) / 2)).collect()
+            bar.card_buttons_shown().into_iter().filter(|(button, _)| !matches!(button, Button::Agents(_)))
+                .map(|(button, at)| (icon(button), at.x + (at.width - side) / 2, at.y + (at.height - side) / 2)).collect()
         };
         assert_eq!(drawn(&bar), centered(&bar));
         // Keys going to the other, its card shows them, and nothing moves.
         bar.look_at(2);
-        assert_eq!(buttons(&bar), ["2.close", "2.below", "2.right", "2.new-helper"]);
+        assert_eq!(buttons(&bar), ["2.close", "2.below", "2.right", "2.new-helper", "2.agents"]);
         assert_eq!(folders(&bar), at_one);
         assert_eq!(drawn(&bar), centered(&bar));
         // Alone in a narrow Main area, a card's header keeps its icon, and
@@ -2552,7 +2584,7 @@ mod tests {
         // a point.
         bar.sidebar.rows = vec![Node::Terminal(1)];
         let wanted: [(usize, &[&str]); 8] = [
-            (400, &["1.close", "1.below", "1.right", "1.new-helper"]),
+            (400, &["1.close", "1.below", "1.right", "1.new-helper", "1.agents"]),
             (155, &["1.close", "1.below", "1.right"]),
             (154, &["1.close", "1.below"]),
             (129, &["1.close", "1.below"]),
@@ -2572,7 +2604,7 @@ mod tests {
                 let header = bar.shown[0].header;
                 let end = bar.card_buttons_shown().last().map_or(header.x + header.width, |(_, first)| first.x);
                 let labels = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
-                    Mark::Label { x, y, width, style, .. } if header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width), matches!(style, Style::Title))),
+                    Mark::Label { x, y, width, style, text, .. } if text != "Agents ▾" && header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width), matches!(style, Style::Title))),
                     _ => None,
                 });
                 for (x, width, title) in labels.collect::<Vec<_>>() {
@@ -2584,7 +2616,7 @@ mod tests {
             }
         }
         // A card too low for them has none.
-        for (high, shown) in [(26, 4), (25, 0)] {
+        for (high, shown) in [(26, 5), (25, 0)] {
             bar.lay_out((260 + 400 + 8, 8 + high + 8), 1.0);
             bar.look_at(1);
             assert_eq!(buttons(&bar).len(), shown, "{high} high");

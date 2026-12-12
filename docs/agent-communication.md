@@ -1,6 +1,6 @@
 # Moonship’te ajanlar arası konuşma ve iş paylaşımı
 
-12 Aralık 2026 · Araştırma, ürün kararı ve uygulama planı
+13 Aralık 2026 · Araştırma, ürün kararı ve uygulama planı
 
 **Bir ajan adı yeni bir Helper açar.** `@numara` aynı konuşmaya döner. Kullanıcı ve açan ajan soru sorabilir, iş verebilir ve gelen cevabı tartışabilir. Aynı karta istenildiği kadar yeni mesaj gönderilebilir. Her tur için bir sonuç kaydı vardır. İş bitince panel açık kalır. Başka panelde çalışan kullanıcının odağı değişmez.
 
@@ -11,7 +11,7 @@ Bu sayfa uygulamanın kısa yolunu, kararlarını ve doğrulamayı içerir. [Kar
 1. Ajan `moonship agents --json` çağırır. Başlatılabilir programlar ile çalışan ajanlar ayrı listelenir. Bir programın hesabı, modeli, kotası ve ağ bağlantısı hakkında ispatlanmamış bir iddiada bulunulmaz.
 2. Örneğin Claude, Codex’e “Bu iki test hangi hatayı kaçırıyor?” diye sorar. Sadece soruyu ve gerekli bağlamı iletir. Codex, Claude’un altındaki gerçek bir Helper’da çalışır. Kullanıcı satırı seçerse soru ve sonucu kartta görür. Açılış odağı değiştirmez.
 3. Claude isterse aynı anda Pi’ye ikinci bir soru sorar. Her cevap kendi makbuzuna yazılır. İlk bitenin cevabı diğer soruya taşınamaz. Bekleme süresi aşılırsa Claude aynı makbuzla devam eder.
-4. Codex sınır durumu hakkında bir soru sorar. Claude, aynı `@7` adresine ayrıntı verir. Ardından test dosyasını değiştirmek üzere bir görev atar. Codex kendi Helper’ından bir başka ajana danışabilir. Her ilişki Sidebar’da açıldığı dalda görünür.
+4. Codex bir sınır durumunu netleştirmek için görüşmeyi duraklatırsa Claude, `moonship reply` ile o sorunun makbuzuna yanıt verir. Ardından aynı `@7` adresine test dosyasını değiştirmek üzere bir görev atar. Codex kendi Helper’ından bir başka ajana danışabilir. Her ilişki Sidebar’da açıldığı dalda görünür.
 5. Kullanıcı Codex kartını açıp “İki istek aynı anda gelirse?” diye yazabilir. İş sürüyorsa mesajı sıraya girer. Sonraki mesaj için yeniden Ask seçili gelir. Tamamlanan görevin düzenleme izni yeni soruya taşınmaz.
 6. Ana ajan sonucu kendi kontrolleriyle doğrular. Kullanıcının olağan terminaline, açık kabuğuna veya bir izin sorusuna otomatik metin basılmaz.
 
@@ -96,10 +96,12 @@ Her program için boş çıktı, başarısız çıkış, çok uzun yanıt ve kon
 | Kullanıcının yaptığı | Uygulamanın gösterdiği ve yaptığı |
 |---|---|
 | Ajan kendi başına başka görüş ister | Başlığa bir Helper kısayolu eklenir. Sidebar’da açan ajanın altına bir satır gelir. Aktif Pane ve imleç yerinde kalır. |
-| Kullanıcı kendisi başlatır | Terminal başlığındaki Helper düğmesine sağ tıklar. “Ask Codex…” ilk mesaj alanını açar. Tab ile görev moduna geçer, Return ile gönderir. Escape işlemi bırakır. “Codex” seçeneği tam etkileşimli CLI’ı açmaya devam eder. |
-| Karta bakar | Gönderen, hedef, tur, soru veya görev, yanıt ve süre ayrılır. İkinci bir Helper açılırsa o da ağaçta ve konuşmada görünür. |
-| Takip mesajı yazar | Ask danışır. Task o turda düzenlemeye izin verir. Tab veya kartın “Ask / Task” düğmesi seçimi değiştirir. Return gönderir. İş bitince gelen yanıt taslağı silmez. Yapıştırılan birden fazla satır kullanıcı gönderene kadar tek taslaktır. |
-| İş sürerken yazar | Gönderim ayrı bir makbuzla bekler. Satırdaki sayı bekleyen tur sayısıdır. Başarı gelirse en eski bekleyen mesaj başlar. Hata halinde bekleyen düzenlemeler iptal edilir. Bir sonraki istek iptal edilen görev metnini modele göndermez. |
+| Kullanıcı kendisi başlatır | **Agents ▾** menüsünden açık bir görüşmeye döner veya bir program seçer. Dar başlıkta Helper düğmesine sağ tıklar. “Ask Codex…” ilk mesaj alanını açar. Tab ile görev moduna geçer, Return ile gönderir. Escape vazgeçer. “Codex” etkileşimli CLI’ı açar. |
+| Karta bakar | Gönderen, hedef, tur, izin, yanıt ve süre ayrı görünür. Alt görüşme açıldığında bağlantılı `@numara` o kartı gösterir. “Done” görev çağrısının yanıt verdiğini belirtir. Dosya değişikliği ve test sonucu ayrıca kontrol edilir. |
+| Takip mesajı yazar | Ask danışır. Task o görev için düzenlemeye izin verir. Tab veya başlık düğmesi seçimi değiştirir. Return gönderir. İş bitince gelen yanıt taslağı silmez. Yapıştırılan birden fazla satır kullanıcı gönderene kadar tek taslaktır. |
+| İş sürerken yazar | Mesaj ayrı makbuzla bekler. Başarıda en eski bekleyen mesaj başlar. Ctrl-N ile sıradaki mesajı seçer. Ctrl-X ile kaldırır. Ctrl-E ile kuyruktan geri alır, değiştirir ve Return ile yeni bir makbuzla sona yollar. Ctrl-U ile önceki taslağına döner. |
+| Yardımcı açıklama ister | Kart “Blocked” gösterir. Reply alanı, Ask veya Task kapsamını ve yetkiyi gösterir. Yanıt aynı kapsamda devam eder. Açıklamayı başka biri verirse yarım yanıt Ask olarak korunur. Önceki taslak Ctrl-U ile geri gelir. |
+| İşi durdurur | Ctrl-C o turu ve ona bağlı etkin alt işleri durdurur. Önceden yapılan dosya değişiklikleri kalır. Hata, durdurma veya açıklama sorusu kuyruğu duraklatır. Bekleyenler incelendikten ve soru çözülünce Ctrl-R ilk mesajdan devam ettirir. |
 | Kartı saklar veya kapatır | Dışarı tıklamak veya ⌘W kartı gizler. “Close Terminal” ya da `moonship close 7` o Helper’ı sonlandırır. `--helpers` bütün alt dalı da kapatır. Tamamlanan sonuçlar makbuzla okunabilir. |
 
 ### Ajanların çalışma sözleşmesi
@@ -107,10 +109,12 @@ Her program için boş çıktı, başarısız çıkış, çok uzun yanıt ve kon
 - [Keşif](../crates/moonship/src/directory.rs) kurulu program ve canlı konuşma bilgilerini birleştirir. `available` o kullanıcının çalıştırabileceği dosyanın bulunduğunu, `config-only` yalnız ayar izi bulunduğunu, `missing` ikisinin de bulunamadığını anlatır. `accepting` çağıranın devam edebileceği Helper’ı belirtir. Dışarıdan çağrılarda listelenen `parent` kimliği ayrıca gerekir. Hiçbir tespit ücretli bir sağlayıcı yoklaması yapmaz.
 - Claude Code ve Codex için kurulu başlangıç kancaları ilk program listesini verir. [Skill 7](../crates/moonship/skills/moonship-v7.md) dört aracın da yeni listeyi okumasını ve açık konuşmaya geri dönmesini tarif eder. Kullanıcının düzenlediği veya daha yeni bir Skill otomatik değiştirilmez. Normal ajanlarda tam kurulum `moonship skill setup` veya “Set Up Agents…” üzerinden yapılır. Moonship’in açtığı danışma kartları gerekli bilgiyi doğrudan alır.
 - [Core](../crates/moonship/src/core/conversations.rs) soketin işlem kimliğinden gerçek Terminal’i bulur. Bir süreç `MOONSHIP_TERMINAL` değerini değiştirerek başkasının konuşmasını devralamaz. Ayrı süreç ağaçlarında, gerçekten bilinen açıcı numarası için `--parent` desteklenir. Sonucu bildirecek süreç, Helper’ın kendi ana programıdır. Aynı macOS kullanıcısının diğer yerel programlarına karşı bir güvenlik sınırı vaat edilmez.
-- [Komutlar](../crates/moonship/src/consult/command.rs) eşzamanlı veya makbuz döndürerek çalışır. Dönüş kodu 0 başarı, 1 hata veya iptal, 2 süresi dolan beklemedir. Bekleme varsayılanı 120 saniyedir. `--timeout 0` o anki sonucu verir. Ana ajan işini sürdürürken sonuç `answer` ile tekrar alınabilir. Her iki durumda da aynı tur yalnız bir defa çalıştırılır, kayıt saklandığı sürece aynı anahtar o turu döndürür.
-- [Sağlayıcı çalıştırıcısı](../crates/moonship/src/consult/provider.rs) son başarılı konuşma çiftlerini her yeni çağrıda bağlam olarak gönderir. Her tur ayrı CLI çalıştırır. Aktif modelin gizli düşünceleri, eski araç durumları ve sağlayıcının özel hafızası taşınmaz. Kullanıcının hedeflediği devamlılık görünür mesajlar, dosyalar, çalışma klasörü ve seçili model üzerinden kurulur.
-- Bir Helper başka bir ajana danışacağında, son yanıtın tamamının o çalıştırma için üretilen işarete sahip, tam üç alanlı bir istek olması gerekir. Kısmi akış, ekran metni, kod örneği veya alıntı çalıştırılmaz. İstek, o çağrının işaretini, `ask` veya `assign` alanında hedefi ve `message` alanında metni taşır. Hedef bir program adı veya ajanın kendi Helper adresi olabilir. İstek kabuk komutuna çevrilmez. Üst ajana alt ajanın adı, adresi ve yanıtı geri verilir. Ek görüşmeden sonra asıl cevap ilk makbuza döner.
-- Yetki devri sadece mevcut görevde ve aynı çalışma klasöründe olur. Bir soru üzerinden alt ajana değişiklik emri verilemez. Konuşma metninden yetki çıkarılmaz. Codex görevde `workspace-write` ile, Claude ve Pi düzenleme araçlarıyla, OpenCode sınırlı `build` moduyla çağrılır. Bunlar dört farklı sağlayıcının sunduğu araç sınırlarıdır. Ortak bir işletim sistemi yalıtımı sağlamazlar. Özel bağdaştırıcılar çalıştıran kullanıcı kadar yetkilidir.
+- [Komutlar](../crates/moonship/src/consult/command.rs) sonucu bekleyebilir veya `--async` ile hemen makbuz verebilir. Çıkış kodu 0 başarı, 1 hata veya iptal, 2 bekleme süresinin sonu, 3 açıklama veya sıra müdahalesi anlamına gelir. Varsayılan bekleme 120 saniye. `--timeout 0` anlık sonucu verir. Aynı anahtar ve aynı istek kayıt saklandığı sürece aynı turu döndürür.
+- [Sağlayıcı çalıştırıcısı](../crates/moonship/src/consult/provider.rs) son mesajları ve yanıtları her yeni çağrıda bağlam olarak gönderir. Başladıktan sonra durdurulan veya başarısız olan işler için kısmi değişiklik uyarısı ekler. Çalışmadan sıradan çıkarılan mesajları atlar. Her tur ayrı CLI çalıştırır. Görüşme görünür mesajlar, dosyalar, çalışma klasörü ve seçili model üzerinden devam eder.
+- [Gelen kutusu](../crates/moonship/src/core/conversations.rs) açan Terminal’e aittir. `moonship inbox --json` okunmamış sonuçları, duraklatılan mesajları ve bekleyen soruları listeler. `history` göz atar. `answer` alınan sonucu okundu işaretler. Açan Terminal’in dışında sıra işlemleri, yanıt ve gelen kutusu için `--parent` ile o numara gerekir. Bir Terminal başka birinin numarasını bildiremez. Otomatik tuş gönderilmez.
+- `reply MAKBUZ "lib.rs ile sınırla"` açıklama sorusunu yanıtlar. İlk makbuz `clarified` olur. Devamın yeni makbuzu vardır. İlgili görev, klasör ve üst ajanın güncel yetkisi kontrol edilir. Kartı kullanan insan yanıtladığında sonuç yine ilk ajanın gelen kutusuna döner. `cancel MAKBUZ` turu, `unqueue MAKBUZ` henüz başlamamış bir mesajı kaldırır. `resume-queue MAKBUZ` ilk bekleyenden başlayarak kuyruğu sürdürür.
+- Otomatik alt çağrı için sağlayıcının nihai yanıtı o çalıştırmanın rastgele işaretini ve tek bir eylemi taşımalıdır. `ask`, `assign` veya `reply` hedefle birlikte `message` alır. `clarify` yalnızca soruyu taşır. Kısmi akış, ekran, soru işareti ve alıntılar eylem başlatmaz. İş doğrudan Helper üzerinden yürür. Üst ajana alt ajanın adı, adresi ve sonucu geri verilir.
+- Yetki devri sadece mevcut görevde ve aynı çalışma klasöründe olur. Bir soru üzerinden alt ajana değişiklik emri verilemez. Konuşma metninden yetki çıkarılmaz. Codex görevde `workspace-write` ile, Claude ve Pi düzenleme araçlarıyla, OpenCode sınırlı `build` moduyla çağrılır. Antigravity CLI (`agy`) görevde düzenlemeleri kabul eder, danışmada plan moduyla çalışır. Komut, MCP ve URL araçları kapatılır. Bunlar sağlayıcıların kendi araç sınırlarıdır. Ortak bir işletim sistemi yalıtımı sağlamazlar. Özel bağdaştırıcılar çalıştıran kullanıcı kadar yetkilidir.
 - Ayrı ajanlar aynı klasörde çalışabilir. Ortak işi başlatan ajan dosya sorumluluklarını ayırmalı, bağlantılı işleri sıraya koymalı, değişiklikleri ve testleri kendisi doğrulamalıdır. Bir cevap alınması işin doğru yapıldığını tek başına kanıtlamaz.
 
 ### Bilinçli kapsam kararları
@@ -119,14 +123,31 @@ Her program için boş çıktı, başarısız çıkış, çok uzun yanıt ve kon
 |---|---|
 | Mevcut Helper kartı, mevcut Sidebar | Yeni çalışma alanı, görev panosu veya zorunlu ayar eklenmedi. Uzun süreli iş takibi için konuşmanın açık kalması gerekir. |
 | Yerel komut ve sağlayıcıya verilen küçük bir istek biçimi | Matt’in alternatif arayüz çalışmasında her sağlayıcı için ayrı MCP sunucusu ve Pi eklentisi, ayrıca her araca kabuk erişimi verme seçenekleri incelendi. Tek biçim için yeni süreç yöneticisi veya otomatik kabuk izni gerekmiyor. Model biçimi izlemeyebilir. Ajanın alt çağrıyı gerçekten yapıp yapmadığı Helper ağacında görünür. |
-| Yakın geçmiş ve sınırlı kaynak kullanımı | Mesaj başına 16 KiB, yanıt başına 64 KiB, sağlayıcıya iletilen önceki tam turlara 128 KiB ayrılır. Canlı Core bütün Helper’lar için toplam 64 tura kadar kayıt tutar. Devam eden işlemler ve açık her Helper’ın son kaydı korunur. Eski makbuzlar zamanla düşer. Panelin kaydırma geçmişi bundan ayrıdır. |
+| Yakın geçmiş ve sınırlı kaynak kullanımı | Mesaj başına 16 KiB, yanıt başına 64 KiB, önceki konuşma çiftleri için 128 KiB ayrılır. Canlı Core toplam 64 tur tutar. Açık işler, yaşayan açıcıların okunmamış sonuçları ve her açık Helper’ın adresi korunur. Önce kapalı görüşmeler ve uzun görüşmelerin eski ara turları elenir. Yer kalmazsa sonuçları almak veya bir Helper kapatmak gerekir. Bağlam kısaldığında model uyarılır. |
 | Eşzamanlılık, derinlik ve maliyet | Bekleyenler dahil en fazla 12 etkin tur ve dört seviye iç içe Helper. Bir mesajdaki otomatik alt çağrı sınırı ilk seviyede üç, ikincide iki, üçüncüde birdir. Yeni mesajla yeni bir tur açılır. Harici hesaplarda her çağrı ayrıca ücretlendirilebilir. |
 | Canlı Keeper | Kayıt Core çöktüğünde ve Handoff sırasında geri gelir. Normal Restore dosyasına konuşmalar yazılmaz. Tam kapanma veya yeniden başlatmadan sonra işler otomatik gönderilmez. |
-| Yerel programlar | Yerleşik dört sağlayıcının yanında kullanıcı `$XDG_CONFIG_HOME/moonship/agents/<ad>` veya `~/.config/moonship/agents/<ad>` içine çalıştırılabilir bir program koyabilir. Ad küçük Latin harfiyle başlar, küçük harf, rakam, alt çizgi ve tire içerir. Bağlam standart girdiye, `ask` veya `assign` seçimi `MOONSHIP_MODE` değişkenine, model `MOONSHIP_MODEL` değişkenine gelir. Başarıda son yanıtı standart çıktıya yazmalıdır. Özel programlar CLI üzerinden seçilir. |
+| Yerel programlar | Yerleşik beş sağlayıcının yanında kullanıcı `$XDG_CONFIG_HOME/moonship/agents/<ad>` veya `~/.config/moonship/agents/<ad>` içine çalıştırılabilir bir program koyabilir. Ad küçük Latin harfiyle başlar, küçük harf, rakam, alt çizgi ve tire içerir. Bağlam standart girdiye, `ask` veya `assign` seçimi `MOONSHIP_MODE` değişkenine, model `MOONSHIP_MODEL` değişkenine gelir. Başarıda son yanıtı standart çıktıya yazmalıdır. Özel programlar CLI ve Agents menüsünde seçilebilir. |
+
+### Model seçimi
+
+İlk mesajda `--model` kullanılabilir. Aynı `@numara` model ve klasörü korur. Örnekler kurulu ve erişim verilmiş hesap gerektirir. Menüdeki seçimler hesap erişimini sınamaz.
+
+```sh
+moonship ask --model claude-fable-5-2@max claude "Bu değişikliği incele"
+moonship ask --model gemini-4-neon-xhigh@xhigh agy "Bu test yeterli mi?"
+```
+
+Antigravity, [etkileşimsiz çalışma](https://antigravity.google/docs/cli/headless/) ve [izin ayarları](https://antigravity.google/docs/cli-permissions/) üzerinden kullanılır. Başarılı tek bir sonuç olayı ve boş olmayan yanıt gerekir. Bu bağdaştırıcı ek bir başlangıç kancası kurmaz.
 
 ## Doğrulama
 
 [Uçtan uca senaryolar](../crates/moonship/tests/consultations/mod.rs) ayrı bir HOME, Keeper, Core ve gerçek PTY kullanır. Pencere sınaması uygulamayı kontrol modunda çalıştırır. Üçüncü taraf araçlar tekrarlanabilir sınamalarda yerel komutlarla temsil edilir. Canlı denemeler ayrı tutulur.
+
+### 13 Aralık 2026 denemeleri
+
+Claude Fable 5.2 Max aynı görüşmedeki Gemini 4 Neon XHigh’a gece yarısını geçen bir yolculuğun süresini dosyaya yazma görevi verdi. Neon saatleri sordu. Fable’ın yanıtıyla görev aynı düzenleme izniyle devam etti. Test, klasörde yalnız `minutes.txt` oluştuğunu ve dosyada 23.58 ile 00.03 arasındaki süre olan `5` yazdığını doğruladı.
+
+Çalışma alanında 694 test geçti. Varsayılan koşuda atlanan 24 sınamadan eski sürüm uyumluluğunu ölçen 16’sı ayrıca geçti. Yedi performans ölçümü ile bir belge örneği çalıştırılmadı. Clippy uyarı vermedi. Testler tek sırada çalıştı. Testin kendi Moonship ikilisini bulabilmesi için kurulu sürüm test sürecinin `PATH` değerinden çıkarıldı.
 
 ### 12 Aralık 2026 denemeleri
 
@@ -149,6 +170,7 @@ Olağan testler gerçek model hesabına istek göndermez. Büyük macOS uygulama
 
 ```sh
 cargo test --workspace --no-fail-fast -- --test-threads=1
+cargo test -p moonship --test e2e previous_version -- --ignored --test-threads=1
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --release -p moonship
 ```

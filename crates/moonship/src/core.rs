@@ -292,7 +292,7 @@ impl Core {
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         self.layout.reconcile(&ids);
         let interrupted: Vec<_> = self.layout.consultations.all().iter()
-            .filter(|t| t.pending() && !self.live(t.terminal)).map(|t| t.terminal).collect();
+            .filter(|t| t.open() && !self.live(t.terminal)).map(|t| t.terminal).collect();
         for id in interrupted {
             self.layout.consultations.ended(id, false);
         }
@@ -607,6 +607,14 @@ impl Core {
                     Ok(reply) => reply,
                     Err(reason) => Some(Reply::Failed { reason }),
                 },
+                Some(Request::LegacyConsult(call)) => match self.consult(fd, call) {
+                    Ok(Some(Reply::Turns(mut turns))) => {
+                        for turn in &mut turns { turn.for_previous_version(); }
+                        Some(Reply::Turns(turns))
+                    }
+                    Ok(reply) => reply,
+                    Err(reason) => Some(Reply::Failed { reason }),
+                },
                 Some(Request::Find { id, text, row, col, backwards, count }) => {
                     self.find(fd, id, count, |s| s.start_find(&text, (row, col as usize), backwards, count))
                 }
@@ -868,7 +876,7 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
-            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::Consult(_) => {
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
         }
@@ -1892,9 +1900,13 @@ fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
         records.iter().find(|r| r.id.is_empty() && !record.id.is_empty()).and_then(|r| r.app.clone())
     });
     let mut message = record.msg.clone().or_else(|| record.title.clone()).unwrap_or_default();
-    if layout.consultations.latest(id).is_some() && record.status == vt::Status::Working {
-        let queued = layout.consultations.all().iter().filter(|t| t.terminal == id && t.state == crate::consult::State::Queued).count();
-        if queued > 0 {
+    if layout.consultations.latest(id).is_some() {
+        let paused = layout.consultations.paused(id).count();
+        let queued = layout.consultations.pending_for(id).filter(|t| t.state == crate::consult::State::Queued).count();
+        if paused > 0 {
+            let state = message.split(" · Turn ").next().unwrap_or_default();
+            message = format!("{state} · {paused} paused");
+        } else if queued > 0 && record.status == vt::Status::Working {
             let activity = message.split(" · ").next().unwrap_or_default();
             message = format!("{activity} · Working · {queued} queued");
         }

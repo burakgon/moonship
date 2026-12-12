@@ -63,7 +63,7 @@ fn main() -> ExitCode {
             Err(message) => Err(message),
         },
         ["resize", id, cols, rows] => resize(id, cols, rows),
-        [cmd @ ("ask" | "assign" | "answer" | "history"), args @ ..] => match consult::run(cmd, args) {
+        [cmd @ ("ask" | "assign" | "answer" | "history" | "inbox" | "reply" | "resume-queue" | "cancel" | "unqueue"), args @ ..] => match consult::run(cmd, args) {
             Ok(code) => return ExitCode::from(code),
             Err(message) => Err(message),
         },
@@ -201,6 +201,15 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          wait for that turn, leaving the Helper open
        moonship history <receipt> [--json]
                                          the conversation, in order
+       moonship inbox [--json]           unread results and questions for this Terminal
+       moonship reply [options] <receipt> <text|->
+                                         clarify the same Ask or Task with its permissions
+       moonship cancel <receipt>         stop that turn and leave the Helper open
+       moonship unqueue <receipt>        remove one message before it starts
+       moonship resume-queue <receipt>   restart at the first paused message
+                                         use --parent <id> outside the opening Terminal
+                                         exit 2 while pending, exit 3 when input or
+                                         attention is needed. Collect with answer
        moonship status                   the Status of every Agent, one per line:
                                          id, status, what it waits for, app, message
        moonship layout                   where every Terminal sits: a line for each

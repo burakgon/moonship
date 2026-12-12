@@ -105,6 +105,7 @@ fn delayed() -> (Moonship, String, String, String) {
         ms.dir.join("bin/pi"),
         r#"#!/bin/sh
 cat > "$HOME/request"
+echo $$ > "$HOME/provider-pid"
 while ! test -f "$HOME/go"; do test ! -f "$HOME/fail" || exit 38; /bin/sleep 0.05; done
 case "$(tail -1 "$HOME/request")" in
    second) answer="two" ;;
@@ -131,7 +132,7 @@ fn busy_messages_wait_in_order_and_keep_their_receipts_through_a_crash_and_an_up
     let second = ms.ok(&["ask", "--async", "--parent", &parent, &target, "second"]);
     let second = second.trim();
     let status = ms.ok(&["status"]);
-    assert!(status.contains("Chat · Working · 1 queued"), "{status}");
+    assert!(status.contains("Ask · Working · 1 queued"), "{status}");
     let waiting = ms.run(&["answer", second, "--json", "--timeout", "0"]);
     assert_eq!(waiting.status.code(), Some(2));
     assert!(String::from_utf8(waiting.stdout).unwrap().contains(r#""state":"queued""#));
@@ -285,12 +286,35 @@ fn a_reply_does_not_discard_a_draft_and_paste_never_auto_submits() {
     assert!(history.contains("two\\u000alines"), "{history}");
 }
 
+fn provider_pid(ms: &Moonship) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(pid) = std::fs::read_to_string(ms.dir.join("home/provider-pid"))
+            && pid.trim().parse::<u32>().is_ok()
+        {
+            return pid.trim().to_owned();
+        }
+        assert!(Instant::now() < deadline, "the provider never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn assert_provider_exited(pid: &str) {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success() {
+        assert!(Instant::now() < deadline, "the provider is still running");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
 #[test]
 fn closing_a_helper_releases_waiters_and_never_runs_a_queued_assignment() {
     let (ms, parent, id, helper) = delayed();
+    let pid = provider_pid(&ms);
     let target = format!("@{helper}");
     let task = ms.ok(&["assign", "--parent", &parent, "--async", &target, "edit file"]);
     ms.ok(&["close", &helper]);
+    assert_provider_exited(&pid);
     for key in [&id, task.trim()] {
         let result = ms.run(&["answer", key, "--json", "--timeout", "1"]);
         assert_eq!(result.status.code(), Some(1), "{result:?}");
@@ -308,16 +332,18 @@ fn when_a_provider_fails_the_queue_stops_and_the_user_can_recover() {
     let next = ms.ok(&["assign", "--parent", &parent, "--async", &target, "must not run"]);
     // Fail the program by exiting with no final reply, without closing its Helper.
     std::fs::write(ms.dir.join("home/fail"), "").unwrap();
-    for (key, state) in [(id.as_str(), "failed"), (next.trim(), "cancelled")] {
+    for (key, state, code) in [(id.as_str(), "failed", 1), (next.trim(), "paused", 3)] {
         let result = ms.run(&["answer", key, "--timeout", "5", "--json"]);
-        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
         assert!(String::from_utf8(result.stdout).unwrap().contains(&format!(r#""state":"{state}""#)));
     }
-    ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("1 queued message cancelled")));
+    ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Paused") && s.contains("must not run")));
+    ms.ok(&["unqueue", "--parent", &parent, next.trim()]);
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
     assert_eq!(ms.ok(&["ask", "--parent", &parent, &target, "third"]), "three\n");
     let prompt = std::fs::read_to_string(ms.dir.join("home/request")).unwrap();
     assert!(!prompt.contains("must not run"), "{prompt}");
+    assert!(prompt.contains("Sender: first") && prompt.contains("failed") && prompt.contains("partial changes"), "{prompt}");
 }
 
 #[test]
@@ -388,10 +414,7 @@ fn permission_errors_malformed_events_and_missing_results_never_count_as_success
     let parent = open_agent(&ms);
     for (name, output) in [
         ("claude", r#"{"type":"result","subtype":"success","is_error":false,"permission_denials":[{}],"result":"wrong"}"#),
-        (
-            "pi",
-            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"wrong"}]}}"#,
-        ),
+        ("pi", r#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"wrong"}]}}"#),
         ("opencode", r#"{"type":"error"}"#),
         ("opencode", "{not json}"),
         ("codex", ""),
@@ -502,14 +525,639 @@ fn an_open_helper_keeps_its_address_after_old_receipts_expire() {
     let layout = ms.ok(&["layout"]);
     let id = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
     let mut last = String::new();
+    let mut second = String::new();
     for n in 2..=66 {
         let message = format!("question {n}");
         last = ms.ok(&["ask", "--async", "--parent", &parent, &format!("@{id}"), &message]);
+        if n == 2 {
+            second.clone_from(&last);
+        }
         assert_eq!(ms.ok(&["answer", last.trim()]).trim(), message);
     }
-    assert!(!ms.run(&["answer", receipt.trim()]).status.success());
+    assert_eq!(ms.ok(&["answer", receipt.trim()]), "start\n");
+    assert!(!ms.run(&["answer", second.trim()]).status.success());
     let history = ms.ok(&["history", last.trim(), "--json"]);
     assert_eq!(history.matches("\"turn\":").count(), 64);
     assert!(history.contains("\"turn\":66"));
     assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 1);
+}
+
+#[test]
+fn clarification_blocks_edits_until_the_correct_question_is_answered() {
+    let ms = Moonship::with_agents();
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+data=$(cat)
+case "$data" in
+    *"edit now") echo "Edited.";;
+    *"Which file?"*"only lib.rs") echo "Understood.";;
+    *) while ! test -f "$HOME/go"; do sleep .05; done
+       token=$(printf '%s' "$data" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+       printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token";;
+esac
+"#,
+    )
+    .unwrap();
+    let parent = open_agent(&ms);
+    let first = ms.ok(&["ask", "--parent", &parent, "--async", "codex", "review"]);
+    let first = first.trim();
+    let layout = ms.ok(&["layout"]);
+    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
+    let task = ms.ok(&["assign", "--async", "--parent", &parent, &format!("@{helper}"), "edit now"]);
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    let question = ms.run(&["answer", first, "--json", "--timeout", "5"]);
+    assert_eq!(question.status.code(), Some(3), "{question:?}");
+    let text = String::from_utf8(question.stdout).unwrap();
+    assert!(text.contains(r#""state":"needs_input""#) && text.contains("Which file?"), "{text}");
+    assert!(text.contains(&format!("moonship reply --parent {parent} {first}")), "{text}");
+    ms.wait_for_screen(helper, |lines| lines.iter().any(|line| line.contains("Which file?")));
+    ms.crash_core();
+    let paused = ms.run(&["answer", task.trim(), "--json", "--timeout", "0"]);
+    assert!(String::from_utf8(paused.stdout).unwrap().contains(r#""state":"paused""#));
+    assert!(!ms.run(&["resume-queue", "--parent", &parent, task.trim()]).status.success());
+    assert_eq!(ms.ok(&["reply", "--parent", &parent, first, "only lib.rs"]), "Understood.\n");
+    assert!(!ms.run(&["reply", "--parent", &parent, first, "a different file"]).status.success());
+    ms.ok(&["resume-queue", "--parent", &parent, task.trim()]);
+    assert_eq!(ms.ok(&["answer", task.trim(), "--timeout", "5"]), "Edited.\n");
+}
+
+#[test]
+fn stopping_one_turn_preserves_the_helper_draft_and_pauses_later_work() {
+    let (ms, parent, id, helper) = delayed();
+    let pid = provider_pid(&ms);
+    let next = ms.ok(&["assign", "--async", "--parent", &parent, &format!("@{helper}"), "second"]);
+    ms.ok(&["write", &helper, "unfinished draft"]);
+    let stopped = ms.run(&["cancel", "--parent", &parent, &id, "--json", "--timeout", "3"]);
+    let json = String::from_utf8_lossy(&stopped.stdout);
+    assert!(stopped.status.success() && json.contains(r#""state":"cancelled""#), "{stopped:?}");
+    assert_provider_exited(&pid);
+    let paused = ms.run(&["answer", next.trim(), "--json", "--timeout", "0"]);
+    assert!(String::from_utf8(paused.stdout).unwrap().contains(r#""state":"paused""#));
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|line| line.contains("Stopped")));
+    assert!(ms.ok(&["read", &helper]).contains("unfinished draft"));
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    ms.ok(&["resume-queue", "--parent", &parent, next.trim()]);
+    assert_eq!(ms.ok(&["answer", next.trim(), "--timeout", "5"]), "two\n");
+    let prompt = std::fs::read_to_string(ms.dir.join("home/request")).unwrap();
+    assert!(prompt.contains("Sender: first") && prompt.contains("stopped") && prompt.contains("partial changes"), "{prompt}");
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, &format!("@{helper}"), "third"]), "three\n");
+}
+
+#[test]
+fn queued_edits_are_visible_and_can_be_removed_without_losing_a_question_or_draft() {
+    let (ms, parent, id, helper) = delayed();
+    let target = format!("@{helper}");
+    let task = ms.ok(&["assign", "--parent", &parent, "--async", &target, "edit lib.rs"]);
+    ms.ok(&["write", &helper, "third\rdraft to keep"]);
+    let shows = |line: &str| line.contains("Edits allowed") && line.contains("edit lib.rs");
+    let mut visible = String::new();
+    for _ in 0..40 {
+        visible = ms.ok(&["read", &helper]);
+        if visible.lines().any(shows) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert!(visible.lines().any(shows), "{visible}");
+    assert!(visible.lines().any(|s| s.contains("Ask") && s.contains("third")), "{visible}");
+    assert!(visible.lines().all(|s| !s.contains("Working") || !s.contains("draft to keep")));
+    ms.ok(&["write", &helper, "\x18"]); // Ctrl-X withdraws the selected pending message.
+    let cancelled = ms.run(&["answer", task.trim(), "--json", "--timeout", "2"]);
+    assert!(String::from_utf8(cancelled.stdout).unwrap().contains(r#""state":"cancelled""#));
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    assert_eq!(ms.ok(&["answer", &id]), "one\n");
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|line| line.contains("three")));
+    let transcript = ms.ok(&["read", &helper, "--all"]);
+    assert!(transcript.contains("draft to keep") && transcript.contains("Replied · Turn 3"), "{transcript}");
+    assert!(transcript.contains("Removed Turn 2"), "{transcript}");
+}
+
+#[test]
+fn a_busy_helper_does_not_evict_another_conversations_instructions() {
+    let ms = Moonship::with_agents();
+    let parent = open_agent(&ms);
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+data=$(cat)
+case "$data" in
+  *"anchor"*"check now") echo "remembered";;
+  *"check now") echo "forgot";;
+  *"history shortened"*"report gap") echo "shortened";;
+  *) echo "OK";;
+esac
+"#,
+    )
+    .unwrap();
+    let ask = |target: &str, text: &str| ms.ok(&["ask", "--parent", &parent, target, text]);
+    let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "anchor"]);
+    ms.ok(&["answer", first.trim()]);
+    let layout = ms.ok(&["layout"]);
+    let a = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
+    ask(&format!("@{a}"), "another");
+    ask("codex", "begin");
+    let layout = ms.ok(&["layout"]);
+    let b =
+        layout.lines().filter_map(|s| s.strip_prefix("helper ")).map(|s| s.split_whitespace().next().unwrap()).find(|&id| id != a).unwrap();
+    for _ in 0..64 {
+        ask(&format!("@{b}"), "noise");
+    }
+    assert_eq!(ask(&format!("@{a}"), "check now"), "remembered\n");
+    assert_eq!(ask(&format!("@{b}"), "report gap"), "shortened\n");
+}
+
+#[test]
+fn antigravity_is_discovered_and_reads_one_private_message_from_stdin() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::with_agents();
+    let agy = ms.dir.join("home/.local/bin/agy");
+    std::fs::create_dir_all(agy.parent().unwrap()).unwrap();
+    std::fs::write(
+        &agy,
+        r#"#!/bin/sh
+case "$*" in *PRIVATE*|*dangerously*) exit 30;; esac
+case "$*" in *"--input-format stream-json"*"--output-format stream-json"*) ;; *) exit 31;; esac
+case "$*" in *"--model gemini-4-neon-xhigh --effort xhigh"*) ;; *) exit 32;; esac
+case "$*" in *"--mode plan"*"write_file(*)"*) ;; *) exit 33;; esac
+IFS= read -r data || exit 34
+case "$data" in
+ *'"event":"user"'*'PRIVATE'*'fail'*) echo '{"event":"result","result":{"status":"ERROR","response":"do not return"}}';;
+ *'"event":"user"'*'PRIVATE'*) echo '{"event":"result","result":{"status":"SUCCESS","response":"received"}}';;
+ *) exit 35;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(ms.ok(&["agents"]).contains("program\tagy\tavailable"));
+    let parent = open_agent(&ms);
+    let ask = |body| ms.run(&["ask", "--parent", &parent, "--model", "gemini-4-neon-xhigh@xhigh", "agy", body]);
+    let success = ask("PRIVATE\nquestion");
+    assert!(success.status.success(), "{success:?}");
+    assert_eq!(success.stdout, b"received\n");
+    let layout = ms.ok(&["layout"]);
+    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
+    assert!(facts_line(&ms, helper).contains(&format!("Gemini 4 Neon · XHigh @{helper} · Ask")));
+    assert!(!ask("PRIVATE fail").status.success());
+}
+
+#[test]
+fn agents_button_opens_installed_and_custom_providers_without_a_right_click() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::with_agents();
+    let extra = ms.dir.join("home/.config/moonship/agents/local-review");
+    std::fs::create_dir_all(extra.parent().unwrap()).unwrap();
+    for p in [&extra, &ms.dir.join("bin/agy")] {
+        std::fs::write(p, "#!/bin/sh\ncat >/dev/null\necho 'Local reply'\n").unwrap();
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let parent = ms.open(&["cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let button = format!("{parent}.agents");
+    let shown = app.describe_until(|d| d.find("button", &format!("{parent}.new-helper")).is_some());
+    assert!(shown.find("button", &button).is_some(), "agent discovery requires a right click");
+    app.click_at(shown.center("button", &button));
+    let menu = context_shown(&mut app);
+    for label in ["Ask Codex…", "Ask local-review…", "Ask Gemini 4 Neon · XHigh…", "Ask Claude Fable 5.2 · Max…"] {
+        assert!(menu.contains(&label.to_owned()), "{menu:?}");
+    }
+    assert_eq!(app.ask("context-choose Ask local-review…"), "ok");
+    assert!(described_text(&mut app).contains("ask card"));
+    assert_eq!(app.ask("paste Try it"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    let shown = app.describe_until(|d| rows(d).len() == 2);
+    let helper = rows(&shown)[1].clone();
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|line| line.contains("Local reply")));
+    assert!(ms.ok(&["read", &helper]).contains("Runs with your account permissions"));
+    let hide = format!("{helper}.hide");
+    let visible = app.describe_until(|d| d.find("button", &hide).is_some());
+    app.click_at(visible.center("button", &hide));
+    let shown = app.describe_until(|d| d.find("button", &button).is_some() && d.find("popup", &helper).is_none());
+    app.click_at(shown.center("button", &button));
+    let resume = format!("Continue local-review @{helper}");
+    let items = context_shown(&mut app);
+    assert!(items.contains(&resume), "{items:?}");
+    assert_eq!(app.ask(&format!("context-choose {resume}")), "ok");
+    app.describe_until(|d| d.find("popup", &helper).is_some());
+    assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 1);
+}
+
+#[test]
+fn helper_reports_its_draft_mode_and_stops_with_ctrl_c_without_losing_the_conversation() {
+    let (ms, _, id, helper) = delayed();
+    ms.ok(&["write", &helper, "\tconsider edits"]);
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|s| s.contains("Task › consider edits")));
+    let task = facts_line(&ms, &helper);
+    assert!(task.contains(&format!("Pi @{helper} · Task")), "{task}");
+    ms.ok(&["write", &helper, "\x03"]);
+    let result = ms.run(&["answer", &id, "--json", "--timeout", "4"]);
+    assert!(String::from_utf8(result.stdout).unwrap().contains(r#""state":"cancelled""#));
+    assert!(ms.ok(&["read", &helper]).contains("Task › consider edits"));
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    ms.ok(&["write", &helper, "\r"]);
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|s| s.contains("Done · Turn 2")));
+    let after = facts_line(&ms, &helper);
+    assert!(after.contains(&format!("Pi @{helper} · Ask")), "{after}");
+    assert!(ms.ok(&["status"]).contains("Task · Done · Turn 2"));
+    assert!(ms.ok(&["read", &helper]).contains("Verify changes and tests"));
+}
+
+#[test]
+fn an_async_result_waits_in_the_openers_inbox_until_it_is_collected() {
+    let ms = Moonship::with_agents();
+    std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\ncat >/dev/null\necho 'Ready for review'\n").unwrap();
+    let parent = ms.open(&[
+        "sh",
+        "-c",
+        r#"
+id=$(moonship ask --async codex review) || exit 1
+for i in {1..30}; do
+  moonship inbox --json | grep -q 'Ready for review' && break
+  sleep .08
+done
+moonship history "$id" >/dev/null || exit 2
+moonship inbox --json | grep -q "$id" || exit 3
+echo 'inbox ready'
+while [ ! -f "$HOME/collect" ]; do sleep .05; done
+moonship answer "$id" || exit 4
+test "$(moonship inbox --json)" = '[]' || exit 5
+echo 'collected once'
+"#,
+    ]);
+    ms.wait_for_screen(&parent, |lines| lines.iter().any(|l| l.contains("inbox ready")));
+    ms.crash_core();
+    let other = ms.open(&["sh", "-c", "moonship inbox --json"]);
+    ms.wait_for_screen(&other, |lines| lines.contains(&"[]"));
+    std::fs::write(ms.dir.join("home/collect"), "").unwrap();
+    ms.wait_for_screen(&parent, |lines| lines.iter().any(|l| l.contains("collected once")));
+    assert_eq!(ms.exit_code(&parent), Some(0));
+}
+
+#[test]
+fn recalling_a_message_restores_the_draft_and_never_runs_the_old_edits() {
+    let (ms, parent, _, helper) = delayed();
+    let task = ms.ok(&[
+        "assign",
+        "--async",
+        "--parent",
+        &parent,
+        &format!("@{helper}"),
+        "revise this file after carefully checking every very long sentence in the current workspace",
+    ]);
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|l| l.contains("revise this")));
+    let shown = ms.ok(&["read", &helper]);
+    assert!(shown.contains("…") && shown.contains("Ctrl-E"), "{shown}");
+    ms.ok(&["write", &helper, "unsent draft\x05"]);
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|l| l.contains("workspace")));
+    ms.ok(&["write", &helper, "!\r"]);
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|l| l.contains("Ask › unsent draft")));
+    let result = ms.run(&["answer", task.trim(), "--json", "--timeout", "0"]);
+    assert!(String::from_utf8(result.stdout).unwrap().contains(r#""state":"cancelled""#));
+    let history = ms.ok(&["history", task.trim(), "--json"]);
+    assert!(history.contains(r#""task":true,"state":"queued","message":"revise"#) && history.contains("workspace!"), "{history}");
+}
+
+#[test]
+fn a_helper_can_ask_its_sender_for_clarification_without_reverse_delegation() {
+    let ms = Moonship::with_agents();
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+input=$(cat)
+token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+case "$input" in
+ *"Checked both files"*) echo "Review complete.";;
+ *"Which files?"*)
+   n=$(printf '%s' "$input" | sed -n 's/.*Question from claude @\([0-9]*\).*/\1/p' | head -1)
+   printf '{"moonship":"%s","reply":"@%s","message":"both files"}\n' "$token" "$n";;
+ *) printf '{"moonship":"%s","ask":"claude","message":"review the patch"}\n' "$token";;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        ms.dir.join("bin/claude"),
+        r#"#!/bin/sh
+input=$(cat)
+case "$input" in
+  *"Which files?"*"both files"*) echo '{"type":"result","subtype":"success","is_error":false,"result":"Checked both files"}';;
+  *) token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+     echo '{"type":"result","subtype":"success","is_error":false,"result":"{\"moonship\":\"'"$token"'\",\"clarify\":\"Which files?\"}"}';;
+esac
+"#,
+    )
+    .unwrap();
+    let parent = open_agent(&ms);
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "8", "codex", "please review both files"]), "Review complete.\n");
+    assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 2);
+}
+
+#[test]
+fn clicking_the_delegation_opens_the_specific_child_and_preserves_the_senders_draft() {
+    let ms = Moonship::with_agents();
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+input=$(cat)
+case "$input" in
+ *"Reply from claude"*) echo "Reviewed";;
+ *) token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+    printf '{"moonship":"%s","ask":"claude","message":"review a file"}\n' "$token";;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        ms.dir.join("bin/claude"),
+        r#"#!/bin/sh
+cat >/dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Review result"}'
+"#,
+    )
+    .unwrap();
+    let parent = open_agent(&ms);
+    ms.ok(&["ask", "--parent", &parent, "codex", "review"]);
+    let layout = ms.ok(&["layout"]);
+    let helpers: Vec<_> =
+        layout.lines().filter_map(|line| line.strip_prefix("helper ")).map(|s| s.split_whitespace().next().unwrap()).collect();
+    let (a, b) = (helpers[0], helpers[1]);
+    let (cw, ch) = Picture::render(&ms, a, 80, 24).cell;
+    ms.ok(&["focus", a]);
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("popup", a).is_some());
+    let [x, y, ..] = shown.find("pane", a).unwrap();
+    assert_eq!(app.ask("paste keep my draft"), "ok");
+    ms.wait_for_screen(a, |lines| lines.iter().any(|row| row.contains("keep my draft")));
+    let screen = ms.ok(&["read", a]);
+    let (row, line) = screen.lines().enumerate().find(|(_, l)| l.contains("Asked ")).unwrap();
+    let col = line.chars().position(|c| c == '@').unwrap();
+    app.click_at((x + col * cw + cw / 2, y + row * ch + ch / 2));
+    app.describe_until(|d| d.find("popup", b).is_some());
+    assert!(ms.ok(&["read", a]).contains("keep my draft"));
+    assert!(!ms.ok(&["read", b]).contains("keep my draft"));
+}
+
+#[test]
+fn while_waiting_the_card_keeps_up_with_external_queue_changes_and_the_previous_draft() {
+    let ms = Moonship::with_agents();
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+input=$(cat)
+while ! test -f "$HOME/ready"; do sleep .05; done
+token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+printf '{"moonship":"%s","clarify":"Which account?"}\n' "$token"
+"#,
+    )
+    .unwrap();
+    let parent = open_agent(&ms);
+    let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "review"]);
+    let layout = ms.ok(&["layout"]);
+    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
+    ms.wait_for_screen(helper, |rows| rows.iter().any(|s| s.contains("Working")));
+    ms.ok(&["write", helper, "later draft"]);
+    std::fs::write(ms.dir.join("home/ready"), "").unwrap();
+    ms.wait_for_screen(helper, |rows| rows.iter().any(|s| s.contains("Reply ›")));
+    let task = ms.ok(&["assign", "--async", "--parent", &parent, &format!("@{helper}"), "check scopes"]);
+    ms.wait_for_screen(helper, |rows| rows.iter().any(|s| s.contains("Paused") && s.contains("check scopes")));
+    ms.ok(&["unqueue", "--parent", &parent, task.trim()]);
+    ms.ok(&["cancel", "--parent", &parent, first.trim()]);
+    ms.wait_for_screen(helper, |rows| rows.iter().any(|s| s.contains("Ask › later draft")) && rows.iter().all(|s| !s.contains("Paused")));
+    assert!(!ms.ok(&["status"]).contains("blocked"));
+}
+
+#[test]
+fn resuming_checks_the_opener_and_every_paused_task_against_its_current_permission() {
+    let (ms, parent, id, helper) = delayed();
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    ms.ok(&["answer", &id]);
+    std::fs::remove_file(ms.dir.join("home/go")).unwrap();
+    let first = ms.ok(&["assign", "--async", "--parent", &parent, &format!("@{helper}"), "first"]);
+    let active = ms.ok(&["ask", "--async", "--parent", &helper, "pi", "first"]);
+    let layout = ms.ok(&["layout"]);
+    let child = layout.lines().filter_map(|s| s.strip_prefix("helper ")).next_back().unwrap().split_whitespace().next().unwrap();
+    let target = format!("@{child}");
+    let queued = ms.ok(&["ask", "--async", "--parent", &helper, &target, "second"]);
+    let task = ms.ok(&["assign", "--async", "--parent", &helper, &target, "third"]);
+    assert!(!ms.run(&["cancel", active.trim()]).status.success(), "a receipt alone cannot change the queue");
+    assert!(!ms.run(&["cancel", "--parent", &parent, active.trim()]).status.success());
+    ms.ok(&["cancel", "--parent", &helper, active.trim(), "--timeout", "5"]);
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    ms.ok(&["answer", first.trim(), "--timeout", "5"]);
+    std::fs::remove_file(ms.dir.join("home/go")).unwrap();
+    ms.ok(&["ask", "--async", "--parent", &parent, &format!("@{helper}"), "advice"]);
+    assert!(!ms.run(&["resume-queue", "--parent", &helper, queued.trim()]).status.success());
+    assert!(ms.ok(&["history", task.trim(), "--json"]).matches(r#""state":"paused""#).count() == 2);
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    ms.ok(&["write", child, "\x12"]);
+    assert_eq!(ms.ok(&["answer", task.trim(), "--timeout", "5"]), "three\n");
+}
+
+fn clarification() -> (Moonship, String, String, String) {
+    let ms = Moonship::with_agents();
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+input=$(cat)
+case "$input" in
+ *"Which file?"*) echo 'Reviewed lib.rs';;
+ *) while ! test -f "$HOME/ready"; do sleep .04; done
+    token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+    printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token";;
+esac
+"#,
+    )
+    .unwrap();
+    let parent = ms.open(&[
+        "sh",
+        "-c",
+        r#"
+while ! test -f "$HOME/check"; do sleep .05; done
+moonship inbox --json
+"#,
+    ]);
+    let id = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "review"]).trim().to_owned();
+    let layout = ms.ok(&["layout"]);
+    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap().to_owned();
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|l| l.contains("Working")));
+    ms.ok(&["write", &helper, "\tedit later"]);
+    std::fs::write(ms.dir.join("home/ready"), "").unwrap();
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|l| l.contains("Reply ›")));
+    (ms, parent, id, helper)
+}
+
+#[test]
+fn a_user_clarification_delivers_the_answer_to_the_original_opener() {
+    let (ms, parent, _, helper) = clarification();
+    ms.ok(&["write", &helper, "lib.rs\r"]);
+    ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Reviewed lib.rs")));
+    assert!(ms.ok(&["read", &helper]).contains("Task › edit later"));
+    std::fs::write(ms.dir.join("home/check"), "").unwrap();
+    assert_eq!(ms.exit_code(&parent), Some(0));
+    let inbox = ms.ok(&["read", &parent, "--all"]);
+    assert_eq!(inbox.matches("Reviewed lib.rs").count(), 1, "{inbox}");
+    assert!(!inbox.contains("Which file?"), "{inbox}");
+}
+
+#[test]
+fn a_reply_overtaken_by_an_agent_keeps_both_drafts_and_no_edit_permission() {
+    let (ms, parent, id, helper) = clarification();
+    ms.ok(&["write", &helper, "half reply"]);
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|l| l.contains("Reply › half reply")));
+    ms.ok(&["reply", "--parent", &parent, &id, "lib.rs"]);
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|l| l.contains("Reviewed lib.rs")));
+    assert!(ms.ok(&["read", &helper]).contains("Ask › half reply"));
+    ms.ok(&["write", &helper, "\x15"]);
+    ms.wait_for_screen(&helper, |lines| lines.iter().any(|l| l.contains("Task › edit later")));
+    let history = ms.ok(&["history", &id, "--json"]);
+    assert!(!history.contains("edit later") && !history.contains("half reply"), "{history}");
+}
+
+#[test]
+#[ignore = "builds 0.1.14 for a Handoff with a running Helper"]
+fn a_previous_version_helper_still_distinguishes_the_agent_from_the_user() {
+    let ms = Moonship::with_agents();
+    ms.install(&std::fs::read(version_at("v0.1.14")).unwrap());
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+cat >/dev/null
+while ! test -f "$HOME/ready"; do sleep .05; done
+echo "Reply from Codex"
+"#,
+    )
+    .unwrap();
+    let parent = open_agent(&ms);
+    let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "before update"]);
+    let layout = ms.ok(&["layout"]);
+    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
+    ms.wait_for_screen(helper, |rows| rows.iter().any(|l| l.contains("before update")));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    std::fs::write(ms.dir.join("home/ready"), "").unwrap();
+    assert_eq!(ms.ok(&["answer", first.trim(), "--timeout", "10"]), "Reply from Codex\n");
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "10", &format!("@{helper}"), "after update"]), "Reply from Codex\n");
+    let shown = ms.ok(&["read", helper, "--all"]);
+    assert!(shown.contains("after update") && !shown.contains("You "), "{shown}");
+}
+
+#[test]
+fn a_task_clarification_continues_only_the_original_scope_and_reports_paused_work() {
+    let ms = Moonship::with_agents();
+    let parent = open_agent(&ms);
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+input=$(cat)
+case "$*::$input" in
+ *"history shortened"*"only lib.rs") exit 82;;
+ *workspace-write*"only lib.rs") echo "Approved task continued";;
+ *"only lib.rs") exit 81;;
+ *"later") echo "Later answer";;
+ *"Approved task continued"*"Later answer"*"order") echo "Correct order";;
+ *"order") echo "Wrong order";;
+ *) token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+    printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token";;
+esac
+"#,
+    )
+    .unwrap();
+    let first = ms.ok(&["assign", "--async", "--parent", &parent, "codex", "edit one file"]);
+    let first = first.trim();
+    assert_eq!(ms.run(&["answer", first, "--timeout", "5"]).status.code(), Some(3));
+    let layout = ms.ok(&["layout"]);
+    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
+    let queued = ms.ok(&["ask", "--async", "--parent", &parent, &format!("@{helper}"), "later"]);
+    ms.wait_for_screen(helper, |rows| rows.iter().any(|s| s.contains("Reply ›")));
+    ms.ok(&["write", helper, "wrong\x15\t"]);
+    ms.wait_for_screen(helper, |rows| rows.iter().all(|s| !s.contains("wrong")));
+    let screen = ms.ok(&["read", helper]);
+    assert!(screen.contains("Reply") && screen.contains("Continue Task") && screen.contains("Edits allowed"), "{screen}");
+    assert!(ms.ok(&["status"]).contains("1 paused"));
+    let inbox = ms.ok(&["inbox", "--parent", &parent, "--json"]);
+    assert!(inbox.contains(first) && inbox.contains("Which file?"), "{inbox}");
+    assert_eq!(ms.ok(&["reply", "--parent", &parent, first, "only lib.rs"]), "Approved task continued\n");
+    assert!(ms.ok(&["status"]).contains("1 paused"));
+    let pending = ms.ok(&["inbox", "--parent", &parent, "--json"]);
+    assert!(
+        pending.contains(queued.trim())
+            && pending.contains("paused")
+            && !pending.contains(first)
+            && !pending.contains("Approved task continued"),
+        "{pending}"
+    );
+    ms.ok(&["resume-queue", "--parent", &parent, queued.trim()]);
+    assert_eq!(ms.ok(&["answer", queued.trim()]), "Later answer\n");
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, &format!("@{helper}"), "order"]), "Correct order\n");
+    assert!(ms.ok(&["history", first, "--json"]).contains(r#""turn":4"#));
+}
+
+#[test]
+fn cancelling_a_delegation_also_unblocks_the_card_waiting_for_its_answer() {
+    for blocked in [false, true] {
+        let ms = Moonship::with_agents();
+        std::fs::write(
+            ms.dir.join("bin/codex"),
+            r#"#!/bin/sh
+input=$(cat)
+token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+case "$input" in
+ *"Which file?"*"relay") printf '{"moonship":"%s","clarify":"Which file for this task?"}\n' "$token";;
+ *"Which file?"*) touch "$HOME/waiting"; sleep 45;;
+ *"nested") printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token";;
+ *) printf '{"moonship":"%s","ask":"codex","message":"nested"}\n' "$token";;
+esac
+"#,
+        )
+        .unwrap();
+        let parent = open_agent(&ms);
+        let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", if blocked { "relay" } else { "review" }]);
+        if blocked {
+            assert_eq!(ms.run(&["answer", first.trim(), "--timeout", "6"]).status.code(), Some(3));
+        } else {
+            for _ in 0..100 {
+                if ms.dir.join("home/waiting").exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
+        let layout = ms.ok(&["layout"]);
+        let child = layout.lines().filter_map(|s| s.strip_prefix("helper ")).next_back().unwrap().split_whitespace().next().unwrap();
+        ms.wait_for_screen(child, |lines| lines.iter().any(|l| l.contains("Reply ›")));
+        ms.ok(&["cancel", "--parent", &parent, first.trim(), "--timeout", "6"]);
+        ms.wait_for_screen(child, |lines| lines.iter().any(|l| l.contains("Question dismissed")));
+        assert!(!ms.ok(&["status"]).contains("blocked"));
+    }
+}
+
+#[test]
+fn the_cli_and_agent_guide_explain_how_to_continue_and_stop_a_turn() {
+    let ms = Moonship::with_agents();
+    for guide in [ms.ok(&["help"]), ms.ok(&["skill", "show"])] {
+        for term in ["inbox", "reply", "unqueue", "resume-queue", "cancel", "exit 3", "--parent"] {
+            assert!(guide.to_lowercase().contains(term), "missing {term}");
+        }
+    }
+}
+
+#[test]
+fn a_narrow_helper_wraps_prose_without_changing_the_collected_reply_or_code() {
+    let ms = Moonship::with_agents();
+    let parent = open_agent(&ms);
+    let reply = "Dosya 23.58 ile 00.03 arasındaki dakika farkını doğru hesaplıyor. Gecenin sonunda beklenen sonuç 5 dakika.";
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        format!("#!/bin/sh\ncat >/dev/null\nwhile ! test -f \"$HOME/go\"; do sleep .04; done\nprintf '%s\\n' '{reply}'\n"),
+    )
+    .unwrap();
+    let id = ms.ok(&["ask", "--parent", &parent, "--async", "codex", "check"]);
+    let layout = ms.ok(&["layout"]);
+    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
+    ms.ok(&["resize", helper, "44", "32"]);
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    assert_eq!(ms.ok(&["answer", id.trim(), "--timeout", "5"]).trim(), reply);
+    let screen = ms.ok(&["read", helper]);
+    assert!(reply.split_whitespace().all(|word| screen.lines().any(|row| row.contains(word))), "{screen}");
 }

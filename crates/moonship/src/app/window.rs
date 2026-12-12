@@ -409,6 +409,7 @@ fn open(
         renaming: None,
         trail: Trail::default(),
         context: None,
+        provider_choices: Vec::new(),
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
         // defaults alone.
@@ -713,7 +714,7 @@ enum Pressed {
 
 /// The escape key's code (`kVK_Escape`).
 /// The commands of a row's menu: told as a number from `ROW_TAG` on, its
-/// Terminal's number times 16 and what to do to it.
+/// Terminal's number and a 16-bit command or provider index.
 const ROW_TAG: isize = 1 << 24;
 const ROW_FOCUS: isize = 0;
 const ROW_PIN: isize = 1;
@@ -724,10 +725,10 @@ const ROW_RENAME: isize = 5;
 const ROW_HELPER: isize = 6;
 const ROW_DETACH: isize = 7;
 const ROW_AGENT: isize = 8;
-const ROW_ASK: isize = 12;
+const ROW_PROVIDER: isize = 16;
 
 fn row_tag(id: u32, action: isize) -> isize {
-    ROW_TAG + ((id as isize) << 4) + action
+    ROW_TAG + ((id as isize) << 16) + action
 }
 
 const ESCAPE: u16 = 0x35;
@@ -845,6 +846,9 @@ struct Viewer {
     /// The menu a right click showed last, in control mode, which shows
     /// none: for the tests to read and choose from.
     context: Option<Vec<MenuItem>>,
+    // Keep the exact choices shown, even if an agent is installed while
+    // this menu is open.
+    provider_choices: Vec<crate::directory::Provider>,
     /// What the window was last called: after the Terminal with keys.
     titled: String,
     /// Whether Secure Keyboard Entry was asked for, and whether the keys
@@ -1041,7 +1045,7 @@ impl Viewer {
                 }
             }
             Event::Command(number) if number >= ROW_TAG => {
-                let (id, action) = (((number - ROW_TAG) >> 4) as u32, (number - ROW_TAG) & 0xf);
+                let (id, action) = (((number - ROW_TAG) >> 16) as u32, (number - ROW_TAG) & 0xffff);
                 self.row_command(view, id, action);
             }
             Event::Command(number) => match Command::numbered(number) {
@@ -1380,6 +1384,20 @@ impl Viewer {
                 if mouse.kind == MouseKind::Down {
                     self.context = None;
                 }
+                // A Helper's delegation link can only select its own live child.
+                // Never give an arbitrary terminal link to the system.
+                if mouse.kind == MouseKind::Down && mouse.button == 0
+                    && let Some(Pressed::Pane(i)) = self.target(mouse.x, mouse.y)
+                    && let Some(pane) = self.panes.get(i)
+                    && let Some(bar) = &self.bar
+                    && bar.conversation(pane.id)
+                    && let Some((_, uri)) = pane.link_at(mouse.x, mouse.y)
+                    && let Some(child) = uri.strip_prefix("moonship-helper:").and_then(|s| s.parse::<u32>().ok())
+                    && bar.parent(child) == Some(pane.id) && bar.conversation(child)
+                {
+                    self.look_at(view, child);
+                    return;
+                }
                 // A ⌘-click on a link opens it, and goes nowhere else; nor does
                 // its release, as nothing was pressed.
                 if mouse.kind == MouseKind::Down
@@ -1501,6 +1519,10 @@ impl Viewer {
                                     let _ = view.browser(&format!("toggle {id}"));
                                 }
                                 Button::NewHelper(id) => self.new_helper(id, None),
+                                Button::Agents(id) => {
+                                    let items = self.agent_menu(id);
+                                    if self.control { self.context = Some(items); } else { view.pop_up_menu(items); }
+                                }
                                 Button::Mode(id) => {
                                     let _ = self.requests.send((Request::Write { id, bytes: vec![b'\t'] }, None));
                                 }
@@ -2833,6 +2855,7 @@ impl Viewer {
         };
         let context: String = self.context.iter().flatten().enumerate().filter_map(|(i, item)| match item {
             MenuItem::Action(title, ..) | MenuItem::Command(title, ..) => Some(format!("context {i} 0 0 0 0 {title}\n")),
+            MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
         rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
@@ -2853,6 +2876,29 @@ impl Viewer {
         Some((card, matches))
     }
 
+    fn provider_items(&mut self, id: u32) -> Vec<MenuItem> {
+        self.provider_choices = crate::directory::Provider::choices();
+        self.provider_choices.iter().take(65536 - ROW_PROVIDER as usize).enumerate()
+            .map(|(i, provider)| MenuItem::Choice(format!("Ask {}…", provider.title()), row_tag(id, ROW_PROVIDER + i as isize)))
+            .collect()
+    }
+
+    fn agent_menu(&mut self, id: u32) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        if let Some(bar) = &self.bar {
+            for child in bar.helpers_of(id) {
+                if bar.parent(child) == Some(id) && bar.conversation(child) {
+                    items.push(MenuItem::Choice(format!("Continue {}", bar.untitled(child)), row_tag(child, ROW_FOCUS)));
+                }
+            }
+        }
+        if !items.is_empty() { items.push(MenuItem::Separator); }
+        items.extend(self.provider_items(id));
+        if matches!(items.last(), Some(MenuItem::Choice(..))) { items.push(MenuItem::Separator); }
+        items.push(MenuItem::Command("New Helper", row_tag(id, ROW_HELPER), "", 0));
+        items
+    }
+
     /// The menu a right click at a pixel shows, if any: on a Pane whose
     /// program does not take the mouse, or does with Shift held, what can
     /// be done to it, keys given to it first, as in Ghostty and
@@ -2861,19 +2907,21 @@ impl Viewer {
     fn context_menu(&mut self, view: View, x: f64, y: f64, held: usize) -> Option<Vec<MenuItem>> {
         use MenuItem::{Action, Command as Do, Separator};
         match self.target(x, y)? {
+            Pressed::Button(Button::Agents(id)) => Some(self.agent_menu(id)),
             Pressed::Button(Button::NewHelper(id)) => {
                 // Look for agents only on demand, never as a header draws.
                 let mut items = vec![Do("New Helper", row_tag(id, ROW_HELPER), "", 0)];
-                let found: Vec<_> = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| a.program().is_some()).collect();
-                if !found.is_empty() {
+                let choices = self.provider_items(id);
+                if !choices.is_empty() {
                     items.push(Separator);
-                    for &(i, agent) in &found {
-                        items.push(Do(agent.ask_title(), row_tag(id, ROW_ASK + i as isize), "", 0));
-                    }
+                    items.extend(choices);
+                }
+                let interactive = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| a.program().is_some())
+                    .map(|(i, agent)| Do(agent.title(), row_tag(id, ROW_AGENT + i as isize), "", 0));
+                let mut interactive = interactive.peekable();
+                if interactive.peek().is_some() {
                     items.push(Separator);
-                    for (i, agent) in found {
-                        items.push(Do(agent.title(), row_tag(id, ROW_AGENT + i as isize), "", 0));
-                    }
+                    items.extend(interactive);
                 }
                 Some(items)
             }
@@ -2970,8 +3018,12 @@ impl Viewer {
             }
             ROW_HELPER => self.new_helper(id, None),
             ROW_DETACH => self.detach_helper(id),
-            ROW_ASK.. if let Some(agent) = agents::AGENTS.get((action - ROW_ASK) as usize) => {
-                self.renaming = Some(Prompt::ask(id, *agent));
+            ROW_FOCUS => self.look_at(view, id),
+            ROW_PROVIDER.. => {
+                if let Some(provider) = self.provider_choices.get((action - ROW_PROVIDER) as usize) {
+                    let folder = self.bar.as_ref().and_then(|bar| bar.works_in(id)).unwrap_or("Terminal folder");
+                    self.renaming = Some(Prompt::provider(id, provider.clone(), folder));
+                }
             }
             ROW_AGENT.. if let Some(agent) = agents::AGENTS.get((action - ROW_AGENT) as usize) => {
                 self.new_helper(id, Some(*agent));
@@ -3059,8 +3111,8 @@ impl Viewer {
             RETURN | ENTER if let Some(message) = &mut renaming.message => {
                 let (_, cwd, env) = cli::new_shell(&self.settings);
                 let question = crate::consult::Question {
-                    parent: renaming.id, agent: message.agent.name().into(), task: message.task, text: renaming.text.trim().into(),
-                    cwd, key: crate::consult::receipt().unwrap_or_default(), ..Default::default()
+                    parent: renaming.id, agent: message.provider.agent.clone(), model: message.provider.model.clone(), task: message.task, text: renaming.text.trim().into(),
+                    cwd, key: crate::consult::receipt().unwrap_or_default()
                 };
                 if let Err(reason) = question.check() {
                     message.error = reason;
@@ -3562,6 +3614,7 @@ impl Viewer {
                 let title = title.join(" ");
                 let chosen = self.context.take().into_iter().flatten().find_map(|item| match item {
                     MenuItem::Command(shown, command, ..) if shown == title => Some(command),
+                    MenuItem::Choice(shown, command) if shown == title => Some(command),
                     _ => None,
                 });
                 match chosen {

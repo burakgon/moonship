@@ -48,14 +48,16 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 **Conversations that come back.** After a restart your layout returns and Claude Code picks up its conversation where it was; Codex and Pi can do the same through the same resume protocol. Only their own exact resume command ever runs, signed by the terminal it came from.
 
-**Ask another agent for help.** Ask Claude Code to have Codex review a change, then give Codex a test to write. The conversation stays in a Helper under Claude Code. Click its name to follow along or type your own reply. Tab switches between **Ask** for advice and **Task** to allow edits for one turn. Return sends. Click outside or press ⌘W to return while the work continues.
+**Ask another agent for help.** Ask Claude Code to have Codex review a change, then give Codex a test to write. The conversation stays in a Helper under Claude Code. Click its name to follow along or type your own reply. Tab switches between **Ask** for advice and **Task** to allow edits. Return sends. A clarification continues the original permission. Click outside or press ⌘W to return while the work continues.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-conversation-dark.png">
   <img src="docs/images/agent-conversation-light.png" alt="Claude Code asks Codex about duplicate orders and assigns a test. The user follows up in the same Helper.">
 </picture>
 
-**Open your own Helper.** Click the branch button in a terminal’s header or press ⌥⌘T. Right-click the button and choose **Ask Codex…** to start a conversation or **Codex** to open its own interactive interface. [A Helper can have Helpers of its own](docs/images/helpers-light.png). Fold a branch with its chevron, click the count in the header to search a long list, or choose Move to Tab to keep a Helper in view on its own.
+**Open your own Helper.** Click **Agents ▾** to continue a conversation or ask an installed agent. On a narrow pane, right-click the branch button. Choose **Ask Codex…** to start a conversation or **Codex** to open its own interactive interface. The branch button and ⌥⌘T open a shell. [A Helper can have Helpers of its own](docs/images/helpers-light.png). Click the linked @number in a delegation to follow it.
+
+**Manage work in flight.** Press Control-C to stop the current turn. The Helper stays open. Control-N selects the next queued message, Control-X removes it, and Control-E recalls it for editing. Return sends the edited message at the end of the queue. Control-U returns to your saved draft. Review paused messages before you press Control-R to restart the queue. Stopping a task leaves any edits it already made in place.
 
 **Scriptable from inside.** Every terminal has `moonship` on its path, so agents and scripts can open terminals, read and type into them, wait for them to finish and follow every agent's status.
 
@@ -149,10 +151,15 @@ moonship ask @7 "How would you reproduce it?"
 moonship assign @7 "Add that one test in tests/orders.rs"
 ```
 
+Choose a model when opening a Helper. For example, with the corresponding CLI installed and signed in, use `moonship ask --model claude-fable-5-2@max claude "Review the patch"` or `moonship ask --model gemini-4-neon-xhigh@xhigh agy "Review the patch"`. Reusing the @number keeps the model and working folder.
+
 To work in parallel, add `--async` before the name. Save the receipt and
 use `moonship answer <receipt>` for that reply or `moonship history <receipt>`
 for recent turns. A timeout leaves the work running. Recent turns survive a Core crash and an update while the Keeper is running. A full shutdown ends the chat. Each agent uses its
 own account and may incur charges. Send only the context it needs.
+
+`moonship inbox --json` lists unread results and turns that need attention. Collect a result with `moonship answer <receipt>`. Use `moonship reply <receipt> "lib.rs only"` to answer a clarification. Use `moonship cancel <receipt>` to stop a turn, `moonship unqueue <receipt>` to remove a waiting message, and `moonship resume-queue <receipt>` on the first paused message to continue. A tool outside the opener’s process tree can use `--parent <id>` before the receipt. Custom agents run with your account permissions. Verify changes and tests yourself.
+
 [How conversations work and what survives a restart](docs/agent-communication.md).
 
 `open` prints the new terminal’s ID. If a tool drops `MOONSHIP_TERMINAL`, use `moonship open --parent <id> -- <command>` with the opener’s ID. `moonship help` tells the rest.

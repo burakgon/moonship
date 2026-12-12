@@ -14,6 +14,31 @@ const RETAIN: usize = 64;
 pub const ACTIVE: usize = 12;
 pub const DEPTH: u32 = 4;
 
+/// The composer can be in a different mode from the turn still running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Ask,
+    Task,
+    Reply,
+    ReplyTask,
+}
+
+impl Mode {
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::Ask => "Ask",
+            Self::Task => "Task",
+            Self::Reply => "Reply",
+            Self::ReplyTask => "Reply to Task",
+        }
+    }
+
+    pub fn split(title: &str) -> Option<(&str, Self)> {
+        let (title, tag) = title.rsplit_once(" · ")?;
+        [Self::Ask, Self::Task, Self::Reply, Self::ReplyTask].into_iter().find(|m| m.suffix() == tag).map(|m| (title, m))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Running,
@@ -21,6 +46,10 @@ pub enum State {
     Failed,
     Cancelled,
     Queued,
+    NeedsInput,
+    Paused,
+    Clarified,
+    Stopping,
 }
 
 impl State {
@@ -31,6 +60,10 @@ impl State {
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
             Self::Queued => "queued",
+            Self::NeedsInput => "needs_input",
+            Self::Paused => "paused",
+            Self::Clarified => "clarified",
+            Self::Stopping => "stopping",
         }
     }
 }
@@ -72,15 +105,7 @@ impl Question {
     }
 
     fn read(r: &mut Reader) -> Option<Self> {
-        Some(Self {
-            parent: r.u32()?,
-            agent: r.str()?,
-            model: r.str()?,
-            task: r.u32()? != 0,
-            text: r.str()?,
-            key: r.str()?,
-            cwd: r.str()?,
-        })
+        Some(Self { parent: r.u32()?, agent: r.str()?, model: r.str()?, task: r.u32()? != 0, text: r.str()?, key: r.str()?, cwd: r.str()? })
     }
 
     pub fn check(&self) -> Result<(), String> {
@@ -107,6 +132,14 @@ pub struct Turn {
     pub number: u32,
     pub depth: u32,
     pub user: bool,
+    /// The opening agent has not yet collected the result. Never inferred
+    /// from whether the user happened to open the card.
+    pub unread: bool,
+    /// A provider process was started. Withdrawing a queued task must
+    /// never put its instructions in the conversation sent to the model.
+    pub ran: bool,
+    /// Computed for the running turn when preparing its context.
+    pub history_shortened: bool,
     pub question: Question,
     pub state: State,
     pub answer: String,
@@ -119,10 +152,30 @@ impl std::fmt::Debug for Turn {
 }
 
 impl Turn {
+    /// A Helper from 0.1.14 can outlive a Handoff. It reads the full
+    /// flag word as a boolean and knows only the first five states.
+    pub fn for_previous_version(&mut self) {
+        self.unread = false;
+        self.ran = false;
+        self.history_shortened = false;
+        self.state = match self.state {
+            State::Stopping => State::Running,
+            State::Paused | State::NeedsInput => {
+                if self.answer.is_empty() {
+                    self.answer = "Queue paused. Open the Helper to continue.".into();
+                }
+                State::Failed
+            }
+            State::Clarified => State::Answered,
+            state => state,
+        };
+    }
+
     pub fn write_all(w: &mut Writer, turns: &[Self]) {
         w.u32(turns.len() as u32);
         for t in turns {
-            w.str(&t.id).u32(t.terminal).u32(t.number).u32(t.depth).u32(t.user.into());
+            let flags = t.user as u32 | (t.unread as u32) << 1 | (t.ran as u32) << 2 | (t.history_shortened as u32) << 3;
+            w.str(&t.id).u32(t.terminal).u32(t.number).u32(t.depth).u32(flags);
             t.question.write(w);
             w.u32(t.state as u32).str(&t.answer);
         }
@@ -135,7 +188,9 @@ impl Turn {
         }
         let mut turns = Vec::new();
         for _ in 0..n {
-            let (id, terminal, number, depth, user) = (r.str()?, r.u32()?, r.u32()?, r.u32()?, r.u32()? != 0);
+            let (id, terminal, number, depth, flags) = (r.str()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+            let (user, unread) = (flags & 1 != 0, flags & 2 != 0);
+            let (ran, history_shortened) = (flags & 4 != 0, flags & 8 != 0);
             let question = Question::read(r)?;
             let state = match r.u32()? {
                 0 => State::Running,
@@ -143,16 +198,24 @@ impl Turn {
                 2 => State::Failed,
                 3 => State::Cancelled,
                 4 => State::Queued,
+                5 => State::NeedsInput,
+                6 => State::Paused,
+                7 => State::Clarified,
+                8 => State::Stopping,
                 _ => return None,
             };
             let answer = r.str()?;
-            turns.push(Self { id, terminal, number, depth, user, question, state, answer });
+            turns.push(Self { id, terminal, number, depth, user, unread, ran, history_shortened, question, state, answer });
         }
         Some(turns)
     }
 
     pub fn pending(&self) -> bool {
-        matches!(self.state, State::Running | State::Queued)
+        matches!(self.state, State::Running | State::Queued | State::Stopping)
+    }
+
+    pub fn open(&self) -> bool {
+        self.pending() || matches!(self.state, State::Paused | State::NeedsInput)
     }
 }
 
@@ -172,20 +235,120 @@ impl Book {
         &self.0
     }
 
+    pub fn pending_for(&self, terminal: u32) -> impl Iterator<Item = &Turn> + Clone {
+        self.0.iter().filter(move |t| t.terminal == terminal && t.open())
+    }
+
+    pub fn paused(&self, terminal: u32) -> impl Iterator<Item = &Turn> {
+        self.pending_for(terminal).filter(|t| t.state == State::Paused)
+    }
+
+    pub fn inbox(&self, parent: u32) -> Vec<Turn> {
+        self.0
+            .iter()
+            .filter(|t| t.question.parent == parent && (t.unread && !t.pending() || !t.user && t.state == State::NeedsInput))
+            .cloned()
+            .collect()
+    }
+
+    pub fn authorize(&self, parent: u32, task: bool, cwd: &str) -> Result<(), String> {
+        if self.latest(parent).is_none() {
+            return Ok(());
+        }
+        let current = self.current(parent).ok_or("this Helper has no active turn")?;
+        if current.state == State::Stopping {
+            return Err("the current turn was stopped".into());
+        }
+        if (task && !current.question.task) || current.question.cwd != cwd {
+            return Err("an Agent may only pass on work in its own assigned folder".into());
+        }
+        Ok(())
+    }
+
     pub fn latest(&self, terminal: u32) -> Option<&Turn> {
-        self.0.iter().rev().find(|t| t.terminal == terminal)
+        self.0.iter().filter(|t| t.terminal == terminal).max_by_key(|t| t.number)
     }
 
     pub fn current(&self, terminal: u32) -> Option<&Turn> {
-        self.0.iter().find(|t| t.terminal == terminal && t.state == State::Running)
+        self.0.iter().find(|t| t.terminal == terminal && matches!(t.state, State::Running | State::Stopping))
     }
 
     pub fn next(&self, terminal: u32) -> Vec<Turn> {
-        self.0.iter().filter(|t| t.terminal == terminal && t.state != State::Queued).cloned().collect()
+        let turns = self.0.iter().filter(|t| t.terminal == terminal);
+        let mut history: Vec<_> = turns.clone().filter(|t| !t.open()).cloned().collect();
+        if let Some(mut current) = self.current(terminal).cloned() {
+            // A later clarification can run before a lower-numbered
+            // paused turn. Only an actual eviction counts as missing.
+            current.history_shortened = self.latest(terminal).is_some_and(|last| last.number as usize > turns.count());
+            history.push(current);
+        }
+        history
+    }
+
+    pub fn waiting(&self, terminal: u32) -> Option<&Turn> {
+        self.0.iter().find(|t| t.terminal == terminal && t.state == State::NeedsInput)
+    }
+
+    pub fn resume(&mut self, id: &str, terminal: u32) -> Result<Turn, String> {
+        if self.current(terminal).is_some() || self.waiting(terminal).is_some() {
+            return Err("answer the current question or finish the running turn first".into());
+        }
+        let mut paused = self.0.iter_mut().filter(|t| t.terminal == terminal && t.state == State::Paused);
+        let first = paused.next().filter(|t| t.id == id).ok_or("choose the first paused message")?;
+        first.state = State::Running;
+        for t in paused {
+            t.state = State::Queued;
+        }
+        Ok(first.clone())
     }
 
     pub fn history(&self, terminal: u32) -> Vec<Turn> {
-        self.0.iter().filter(|t| t.terminal == terminal).cloned().collect()
+        let mut turns: Vec<_> = self.0.iter().filter(|t| t.terminal == terminal).cloned().collect();
+        turns.sort_by_key(|t| t.number);
+        turns
+    }
+
+    pub fn collected(&mut self, id: &str) {
+        if let Some(t) = self.0.iter_mut().find(|t| t.id == id && !t.open()) {
+            t.unread = false;
+        }
+    }
+
+    pub fn stop(&mut self, id: &str, queued_only: bool, changed: &mut Vec<u32>) -> Result<Turn, String> {
+        let t = self.0.iter_mut().find(|t| t.id == id).ok_or("unknown receipt")?;
+        let delegated = matches!(t.state, State::Running | State::Stopping | State::NeedsInput);
+        match t.state {
+            State::Queued | State::Paused => {
+                t.state = State::Cancelled;
+                t.answer = "removed before starting".into();
+            }
+            State::Cancelled if !queued_only => (),
+            _ if queued_only => return Err("this message is no longer queued".into()),
+            State::NeedsInput => {
+                t.state = State::Cancelled;
+                t.answer = "question dismissed".into();
+            }
+            State::Running => t.state = State::Stopping,
+            State::Stopping => (),
+            _ => return Err("that turn has already ended".into()),
+        }
+        let result = t.clone();
+        changed.push(result.terminal);
+        if delegated {
+            // Interrupt only the work spawned by this turn, never an independent
+            // conversation which happens to share its parent.
+            let prefix = format!("{id}-");
+            let children: Vec<_> = self
+                .0
+                .iter()
+                .filter(|child| child.open() && child.question.parent == result.terminal && child.question.key.starts_with(&prefix))
+                .map(|child| child.id.clone())
+                .collect();
+            for child in children {
+                self.stop(&child, false, changed)?;
+            }
+        }
+        Ok(result)
     }
 
     /// Never forget the address of a live Helper, or evict an unfinished turn.
@@ -193,28 +356,48 @@ impl Book {
         if self.0.len() < RETAIN {
             return Ok(None);
         }
+        // Keep one fixed memory budget. Prefer closed conversations, then
+        // the oldest interior exchange in the largest live conversation.
+        let mut counts = std::collections::BTreeMap::new();
+        for t in &self.0 {
+            *counts.entry(t.terminal).or_insert(0usize) += 1;
+        }
         self.0
             .iter()
             .enumerate()
-            .position(|(i, t)| {
-                !t.pending()
-                    && (t.terminal == target || !live(t.terminal) || self.0[i + 1..].iter().any(|later| later.terminal == t.terminal))
+            .filter(|(_, t)| {
+                !t.open()
+                    && (!t.unread || !live(t.question.parent))
+                    && (t.terminal == target || !live(t.terminal) || self.latest(t.terminal).is_some_and(|last| last.id != t.id))
             })
-            .map(Some)
-            .ok_or_else(|| "close an unused Helper before opening another".into())
+            .min_by_key(|(index, t)| (live(t.terminal), t.number == 1, RETAIN - counts[&t.terminal], *index))
+            .map(|(i, _)| Some(i))
+            .ok_or_else(|| "collect results with moonship inbox and answer, or close an unused Helper".into())
     }
 
     pub fn push(&mut self, turn: Turn, expired: Option<usize>) {
         if let Some(i) = expired {
             self.0.remove(i);
         }
+        if turn.state == State::Running {
+            for prev in self.0.iter_mut().filter(|t| t.terminal == turn.terminal && t.state == State::NeedsInput) {
+                prev.state = State::Clarified;
+                prev.unread = false;
+            }
+            // The provider must see the clarification before any work it
+            // unblocks, even on later turns. Receipt numbers stay stable.
+            if let Some(i) = self.0.iter().position(|t| t.terminal == turn.terminal && t.state == State::Paused) {
+                self.0.insert(i, turn);
+                return;
+            }
+        }
         self.0.push(turn);
     }
 
-    pub fn finish(&mut self, id: &str, state: State, answer: String) -> Result<Vec<Turn>, String> {
+    pub fn finish(&mut self, id: &str, state: State, answer: String, ran: bool) -> Result<Vec<Turn>, String> {
         let turn = self.0.iter_mut().find(|t| t.id == id).ok_or("unknown receipt")?;
-        if !turn.pending() {
-            if turn.state == state && turn.answer == answer {
+        if !matches!(turn.state, State::Running | State::Stopping) {
+            if (turn.state == state && turn.answer == answer) || turn.state == State::Cancelled {
                 return Ok(vec![turn.clone()]);
             }
             return Err("that turn has already ended".into());
@@ -222,25 +405,25 @@ impl Book {
         if answer.len() > ANSWER || answer.trim().is_empty() {
             return Err(format!("send a non-empty answer up to {ANSWER} bytes"));
         }
+        let (state, answer) = if turn.state == State::Stopping { (State::Cancelled, "Stopped by request".into()) } else { (state, answer) };
         turn.state = state;
         turn.answer = answer;
+        turn.ran = ran;
         let terminal = turn.terminal;
-        let mut result = vec![turn.clone()];
+        let result = vec![turn.clone()];
         for next in self.0.iter_mut().filter(|t| t.terminal == terminal && t.state == State::Queued) {
             if state == State::Answered {
                 next.state = State::Running;
                 break;
             }
-            next.state = State::Cancelled;
-            next.answer = "not sent because the previous turn did not finish successfully".into();
-            result.push(next.clone());
+            next.state = State::Paused;
         }
         Ok(result)
     }
 
     pub fn ended(&mut self, terminal: u32, closed: bool) {
-        for turn in self.0.iter_mut().filter(|t| t.terminal == terminal && t.pending()) {
-            if closed || turn.state == State::Queued {
+        for turn in self.0.iter_mut().filter(|t| t.terminal == terminal && t.open()) {
+            if closed || turn.state != State::Running {
                 turn.state = State::Cancelled;
                 turn.answer = "the Helper closed before this turn finished".into();
             } else {
@@ -263,8 +446,15 @@ pub enum Call {
     Start { question: Question, env: Vec<String> },
     Get { id: String, history: bool },
     Next,
-    Report { id: String, failed: bool, answer: String },
+    Report { id: String, state: State, answer: String, ran: bool },
     Say { task: bool, text: String, key: String },
+    Reply { parent: u32, id: String, text: String, key: String },
+    Resume { parent: u32, id: String },
+    Cancel { parent: u32, id: String, queued_only: bool },
+    Pending,
+    Inbox { parent: u32 },
+    Collected { id: String },
+    Watch { seen: Vec<String> },
 }
 
 impl Call {
@@ -281,11 +471,40 @@ impl Call {
             Self::Next => {
                 w.u32(3);
             }
-            Self::Report { id, failed, answer } => {
-                w.u32(4).str(id).u32((*failed).into()).str(answer);
+            Self::Report { id, state, answer, ran } => {
+                w.u32(4)
+                    .str(id)
+                    .u32(match state {
+                        State::Answered => 0,
+                        State::NeedsInput => 2,
+                        _ => 1,
+                    })
+                    .str(answer)
+                    .u32((*ran).into());
             }
             Self::Say { task, text, key } => {
                 w.u32(5).u32((*task).into()).str(text).str(key);
+            }
+            Self::Reply { parent, id, text, key } => {
+                w.u32(7).u32(*parent).str(id).str(text).str(key);
+            }
+            Self::Resume { parent, id } => {
+                w.u32(8).u32(*parent).str(id);
+            }
+            Self::Cancel { parent, id, queued_only } => {
+                w.u32(9).u32(*parent).str(id).u32((*queued_only).into());
+            }
+            Self::Pending => {
+                w.u32(10);
+            }
+            Self::Inbox { parent } => {
+                w.u32(11).u32(*parent);
+            }
+            Self::Collected { id } => {
+                w.u32(12).str(id);
+            }
+            Self::Watch { seen } => {
+                w.u32(13).strs(seen);
             }
         }
     }
@@ -296,8 +515,26 @@ impl Call {
             6 => Self::Start { question: Question::read(r)?, env: r.strs()? },
             2 => Self::Get { id: r.str()?, history: r.u32()? != 0 },
             3 => Self::Next,
-            4 => Self::Report { id: r.str()?, failed: r.u32()? != 0, answer: r.str()? },
+            4 => Self::Report {
+                id: r.str()?,
+                state: match r.u32()? {
+                    0 => State::Answered,
+                    1 => State::Failed,
+                    2 => State::NeedsInput,
+                    _ => return None,
+                },
+                answer: r.str()?,
+                // Reports sent by a 0.1.14 Helper end with the answer.
+                ran: r.u32().is_some_and(|n| n != 0),
+            },
             5 => Self::Say { task: r.u32()? != 0, text: r.str()?, key: r.str()? },
+            7 => Self::Reply { parent: r.u32()?, id: r.str()?, text: r.str()?, key: r.str()? },
+            8 => Self::Resume { parent: r.u32()?, id: r.str()? },
+            9 => Self::Cancel { parent: r.u32()?, id: r.str()?, queued_only: r.u32()? != 0 },
+            10 => Self::Pending,
+            11 => Self::Inbox { parent: r.u32()? },
+            12 => Self::Collected { id: r.str()? },
+            13 => Self::Watch { seen: r.strs()? },
             _ => return None,
         })
     }

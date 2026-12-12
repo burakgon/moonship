@@ -36,7 +36,8 @@ const CAPTION: &str = "Rename Terminal";
 /// A first message remains editable after a rejected request.
 #[derive(Debug)]
 pub struct FirstMessage {
-    pub agent: crate::agents::Agent,
+    pub provider: crate::directory::Provider,
+    pub folder: String,
     pub task: bool,
     pub error: String,
     pub waiting: Option<std::sync::mpsc::Receiver<(crate::wire::Request, crate::wire::Reply)>>,
@@ -58,8 +59,8 @@ impl Prompt {
         Prompt { id, text: name, selected: true, edited: false, message: None }
     }
 
-    pub fn ask(id: u32, agent: crate::agents::Agent) -> Self {
-        let message = FirstMessage { agent, task: false, error: String::new(), waiting: None };
+    pub fn provider(id: u32, provider: crate::directory::Provider, folder: &str) -> Self {
+        let message = FirstMessage { provider, folder: folder.into(), task: false, error: String::new(), waiting: None };
         Self { message: Some(message), selected: false, ..Self::new(id, String::new()) }
     }
 
@@ -126,6 +127,7 @@ pub struct Card {
     field: Rect,
     scale: f64,
     caption: Cow<'static, str>,
+    scope: Option<String>,
 }
 
 impl Card {
@@ -135,14 +137,23 @@ impl Card {
         let width = px(size::WIDTH).min(main.width - 2 * px(size::MARGIN)).max(0);
         let (x, y) = (main.x + (main.width - width) / 2, main.y + px(size::TOP));
         let field = Rect { x, y: y + px(size::CAPTION), width, height: px(size::FIELD) };
-        Card { card: Rect { x, y, width, height: px(size::CAPTION) + px(size::FIELD) }, field, scale, caption: Cow::Borrowed(CAPTION) }
+        Card { card: Rect { x, y, width, height: px(size::CAPTION) + px(size::FIELD) }, field, scale, caption: Cow::Borrowed(CAPTION), scope: None }
     }
 
     pub fn for_input(mut self, input: &Prompt) -> Self {
         if let Some(message) = &input.message {
             let mode = if message.task { "Assign task · Edits allowed" } else { "Ask · Advice only" };
             let hint = if message.waiting.is_some() { "Sending…" } else if !message.error.is_empty() { &message.error } else { "⇥ Switch     ↵ Send" };
-            self.caption = Cow::Owned(format!("{}    /    {mode}      {hint}", message.agent.title()));
+            self.caption = Cow::Owned(format!("{}    /    {mode}      {hint}", message.provider.title()));
+            let scope = if message.provider.custom() {
+                format!("Custom agent · Runs with your account permissions · {}", message.folder)
+            } else {
+                format!("Working folder · {}", message.folder)
+            };
+            let extra = self.px(22.0);
+            self.field.y += extra;
+            self.card.height += extra;
+            self.scope = Some(scope);
         }
         self
     }
@@ -190,6 +201,10 @@ impl Card {
         let (x, room) = self.text_room();
         let caption_base = self.card.y + self.px(size::CAPTION_BASE);
         marks.push(Mark::Label { text: self.caption.clone(), style: Style::Note, x, y: caption_base, width: room.max(0) as u16, align: Align::Start, color: chrome.secondary });
+        if let Some(scope) = &self.scope {
+            marks.push(Mark::Label { text: Cow::Owned(scope.clone()), style: Style::Note, x, y: caption_base + self.px(20.0),
+                width: room.max(0) as u16, align: Align::Start, color: chrome.secondary });
+        }
         let rule = self.px(0.5).max(1);
         marks.push(card::filled(Rect { x: self.card.x, y: self.field.y, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
         let base = self.field.y + self.px(size::FIELD_BASE);
@@ -219,7 +234,7 @@ mod tests {
 
     #[test]
     fn an_agent_message_keeps_all_the_lines_of_a_paste() {
-        let mut field = Prompt::ask(1, crate::agents::Agent::Codex);
+        let mut field = Prompt::provider(1, crate::directory::Provider { agent: "codex".into(), model: String::new() }, "/project");
         field.type_in("Change these files\r\nLeave this one alone.");
         assert_eq!(field.text, "Change these files\nLeave this one alone.");
     }
