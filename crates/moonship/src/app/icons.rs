@@ -19,6 +19,8 @@ pub enum Icon {
     Agent,
     /// Opens a Pane beside another, to its right or below it: a window
     /// divided across or down.
+    Search,
+    Browser,
     PaneRight,
     PaneBelow,
     /// Branch with a plus, arrow out of a card, and disclosure chevrons.
@@ -112,7 +114,7 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 /// An icon's box, in points.
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
-        Icon::Plus | Icon::Prompt | Icon::Agent | Icon::Spinner(_) | Icon::PaneRight | Icon::PaneBelow | Icon::Close
+        Icon::Search | Icon::Browser | Icon::Plus | Icon::Prompt | Icon::Agent | Icon::Spinner(_) | Icon::PaneRight | Icon::PaneBelow | Icon::Close
         | Icon::NewHelper | Icon::Detach | Icon::Right | Icon::Down => (14.0, 14.0),
     }
 }
@@ -122,6 +124,20 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
     let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
     let parts = match icon {
         Icon::Plus => vec![line((7.0, 2.2), (7.0, 11.8), 1.6), line((2.2, 7.0), (11.8, 7.0), 1.6)],
+        Icon::Search => vec![
+            Part { form: Form::Arc { center: (5.9, 5.9), radius: 4.55, from: 0.0, to: TAU, width: 1.45 }, ink: 1.0 },
+            line((9.3, 9.3), (12.9, 12.9), 1.65),
+        ],
+        Icon::Browser => {
+            let ring = Part { form: Form::Arc { center: (7.0,7.0), radius: 5.8, from: 0.0, to: TAU, width: 1.15 }, ink: 1.0 };
+            let mut globe = vec![ring, line((1.5,7.0), (12.5,7.0), 1.05)];
+            let point = |n: usize| {
+                let a = TAU * n as f64 / 32.0;
+                (7.0 + 2.6 * a.cos(), 7.0 + 5.7 * a.sin())
+            };
+            globe.extend((0..32).map(|i| line(point(i), point(i+1), 1.0)));
+            globe
+        }
         Icon::Spinner(step) => {
             let (center, radius, width) = ((7.0, 7.0), 5.2, 1.8);
             let head = -TAU / 4.0 + TAU * f64::from(step % TURN) / f64::from(TURN);

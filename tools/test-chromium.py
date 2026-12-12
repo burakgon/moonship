@@ -15,6 +15,8 @@ import time
 DOC = """<!doctype html><html lang="tr"><meta charset=utf-8><title>Moonship Chromium Test</title>
 <label for=name>Mesaj</label><input id=name autocomplete=off> <button id=send>Gönder</button>
 <output></output><a id=popup href="/next" target="_blank">Open</a>
+<select id=language><option value=en>English</option><option value=tr>Türkçe</option></select>
+<button id=locked disabled>Locked</button>
 <script>
 document.querySelector('button').onclick=async e=>{
 const res=await fetch('/test',{method:'POST',body:document.querySelector('input').value});
@@ -159,9 +161,51 @@ def exercise(home, cli, httpd, listener):
         assert first["attached"] and first["chrome"] and first["toolbar"] and first["content"] and not first["owner"]
         retry(lambda: width() < original)
         retry(lambda: state()["loaded"] and state()["visible"])
-        assert not state("toggle")["attached"]
-        retry(lambda: width() == original)
-        assert state("toggle")["attached"]
+        def rect(kind, name=tid):
+            layout = ask("describe").replace("\\n", "\n")
+            row = re.search(r"^" + kind + " " + name + r" (\d+) (\d+) (\d+) (\d+)", layout, re.M)
+            assert row, layout
+            return tuple(map(int, row.groups()))
+
+        before = width()
+        dx, dy, dw, dh = rect("browser-divider")
+        x, y = dx + dw // 2, dy + dh // 2
+        ask(f"mouse down 0 {x} {y}")
+        ask(f"mouse drag 0 {x-82} {y}")
+        ask(f"mouse up 0 {x-82} {y}")
+        retry(lambda: width() < before)
+        dx, dy, dw, dh = rect("browser-divider")
+        x = dx + dw // 2
+        ask(f"mouse down 0 {x} {y} 2")
+        ask(f"mouse up 0 {x} {y}")
+        retry(lambda: width() == before)
+        ask("key down 23 120000 50 70 50")  # ⇧⌘P
+        retry(lambda: not state()["attached"])
+        ask("key down 35 0 1b 1b 1b")
+        retry(lambda: state()["attached"])
+        assert first["strip"] and first["anchor"] == int(tid)
+        state("click-new")
+        retry(lambda: state()["pages"] == 2)
+        assert state()["page"] != first["page"]
+        new_page = state()["page"]
+        state("click-tab-" + str(first["page"]))
+        retry(lambda: state()["page"] == first["page"])
+        state("click-tab-" + str(new_page))
+        retry(lambda: state()["page"] == new_page)
+        state("click-close")
+        retry(lambda: state()["pages"] == 1 and state()["page"] == first["page"])
+        state("click-axis")
+        retry(lambda: state()["side"] == 3 and width() == original)
+        state("click-zoom")
+        retry(lambda: state()["zoom"])
+        state("click-zoom")
+        retry(lambda: not state()["zoom"])
+        state("click-axis")
+        retry(lambda: state()["side"] == 1 and width() < original)
+        state("click-hide")
+        retry(lambda: not state()["attached"] and width() == original)
+        state("toggle")
+        retry(lambda: state()["attached"])
         retry(lambda: state()["visible"])
         assert run("list") == []
         run("eval", str(first["page"]), "1", deny=True)
@@ -183,6 +227,27 @@ def exercise(home, cli, httpd, listener):
         run("wait", tab, "#name", owner="unset")
         assert run("list")[0]["url"] == url
         assert state()["visible"] and state()["attached"]
+
+        def viewport():
+            return run("eval", tab, "[innerWidth,innerHeight]")
+
+        natural = viewport()
+        for preset, want in [("phone", [390, 844]), ("tablet", [768, 1024]), ("fit", natural)]:
+            state("click-menu-" + preset)
+            retry(lambda: viewport() == want)
+        for i, edge in enumerate(["left", "right", "above", "below"]):
+            state("click-menu-" + edge)
+            retry(lambda: state()["side"] == i)
+            bx, by, bw, bh = rect("browser-pane")
+            tx, ty, tw, th = rect("pane")
+            assert [bx+bw <= tx, tx+tw <= bx, by+bh <= ty, ty+th <= by][i]
+        state("click-menu-reset")
+        retry(lambda: state()["side"] == 1)
+        before = width()
+        ask("key down 7b 140000 ef9c82 ef9c82 ef9c82")  # ⌃⌘←
+        retry(lambda: width() < before)
+        ask("key down 18 140000 3d 3d 3d")  # ⌃⌘=
+        retry(lambda: width() == before)
         version = run("cdp", tab, "Browser.getVersion")
         print(version)
         assert "Chrome/" in version["product"]
@@ -190,6 +255,35 @@ def exercise(home, cli, httpd, listener):
         run("cdp", tab, "Page.navigate", '{"url":"file:///tmp"}', deny=True)
         tree = run("snapshot", tab)
         node = next(n for n in tree if n["name"] == "Mesaj" and n["role"] == "textbox")
+        assert "Gönder" in run("text", "current")
+        assert run("text", tab, "#send") == "Gönder"
+        run("wait-text", "current", "Gönder")
+        run("hover", tab, "#send")
+        assert run("eval", tab, "document.querySelector('#send').matches(':hover')")
+        run("fill", tab, node["id"], "Değiştir 🌙")
+        assert run("eval", tab, "document.querySelector('#name').value") == "Değiştir 🌙"
+        run("fill", tab, "#name", "")
+        run("fill", tab, "#send", "bad", deny=True)
+        run("select", tab, "#language", "tr")
+        assert run("eval", tab, "document.querySelector('#language').value") == "tr"
+        run("select", tab, "#language", "unknown", deny=True)
+        run("click", tab, "#locked", deny=True)
+        run("picked", tab, deny=True)
+        assert state("click-pick")["picking"]
+        pos = run("eval", tab, "(()=>{const r=document.querySelector('#send').getBoundingClientRect();return {x:r.x+9,y:r.y+9}})()")
+        for kind in ["mouseMoved", "mousePressed", "mouseReleased"]:
+            event = dict(pos, type=kind, button="left", clickCount=1)
+            run("cdp", tab, "Input.dispatchMouseEvent", json.dumps(event))
+        retry(lambda: not state()["picking"])
+        element = run("picked", tab)
+        assert element["html-id"] == "send" and element["id"].startswith("@"), element
+        assert not httpd.received
+        bg = str(run("open", "--background", url + "next"))
+        run("wait", bg, "#send")
+        assert run("eval", "current", "location.pathname") == "/"
+        assert not next(p for p in run("list") if str(p["page"]) == bg)["visible"]
+        run("close", bg)
+        retry(lambda: state()["pages"] == 1)
         run("click", tab, node["id"])
         run("type", tab, "Türkçe 🌙")
         run("key", tab, "Tab")
@@ -218,6 +312,21 @@ def exercise(home, cli, httpd, listener):
         run("navigate", tab, url + "next")
         run("wait", tab)
         assert run("eval", tab, "location.pathname") == "/next"
+        # Exercise the actual Chromium toolbar through the native event loop.
+        state("click-axis")
+        retry(lambda: state()["side"] == 3)
+        state("click-back")
+        retry(lambda: run("list")[0]["url"] == url)
+        run("wait", tab)
+        state("click-forward")
+        retry(lambda: run("list")[0]["url"] == url + "next")
+        run("wait", tab)
+        run("eval", tab, "window.beforeReload = true")
+        state("click-reload")
+        retry(lambda: run("eval", tab, "window.beforeReload") is None)
+        run("wait", tab)
+        state("click-axis")
+        retry(lambda: state()["side"] == 1)
         run("back", tab)
         run("wait", tab)
         assert run("eval", tab, "location.pathname") == "/"
@@ -238,26 +347,38 @@ def exercise(home, cli, httpd, listener):
         second = str(run("open", url))
         run("wait", second)
         assert run("eval", second, "localStorage.check") == "private"
-        _, other = terminal()
+        tid2, other = terminal()
+        ms("focus", tid2)
+        retry(lambda: not state()["attached"])
         assert other("list") == []
         other("snapshot", tab, deny=True)
         assert "requires a process" in other("list", owner=tid, deny=True)
         isolated = str(other("open", url))
         other("wait", isolated)
         assert other("eval", isolated, "localStorage.check") is None
-        other("close", isolated)
+        assert not any(t["visible"] for t in run("list"))
+        ms("join", tid2, tid, "right")
+        retry(lambda: sum(p["visible"] for p in run("list")) == 1)
+        assert sum(p["visible"] for p in other("list")) == 1
+        left, right = rect("browser-pane"), rect("browser-pane", tid2)
+        assert left[0]+left[2] <= right[0]
+        ms("close", tid2)
+        retry(lambda: state()["pages"] == 2)
+        ms("focus", tid)
+        retry(lambda: state()["anchor"] == int(tid))
         run("show", tab)
         assert not state("toggle")["attached"]
-        assert state("toggle")["page"] == int(tab)
+        state("toggle")
+        retry(lambda: state()["page"] == int(tab) and state()["attached"])
         run("release", tab)
         assert state()["paused"]
         run("snapshot", second, deny=True)
         run("open", url, deny=True)
         assert all(p["paused"] and not p["url"] and not p["title"] for p in run("list"))
-        assert not state("return")["paused"]
-        assert state("take")["paused"]
+        assert not state("click-take")["paused"]
+        assert state("click-take")["paused"]
         run("eval", tab, "document.title", deny=True)
-        assert not state("return")["paused"]
+        assert not state("click-take")["paused"]
         assert run("eval", tab, "document.title") == "Moonship Chromium Test"
         run("close", second)
         retry(lambda: state()["pages"] == 1)

@@ -147,11 +147,31 @@ moonship read "$id"
 
 `open` prints the new terminal’s ID. If a tool drops `MOONSHIP_TERMINAL`, use `moonship open --parent <id> -- <command>` with the opener’s ID. `moonship help` tells the rest.
 
+## Find a command
+
+Press **⇧⌘P** or click the magnifying glass above the Sidebar. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. Escape dismisses the palette. **⌘P** searches your terminals by title, folder or agent.
+
 ## Chromium in Moonship
 
-Chromium comes with Moonship.app and updates with it. The terminal, browser and agent controls share one installation.
+Chromium comes with Moonship.app and updates with it. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. Each terminal keeps its own browser pane. Two terminals in a split can each show a site.
 
-⌘-click a web link to open it beside the terminal. ⇧⌘-click sends it to the system browser. ⇧⌘B shows or hides the panel. On narrow windows the panel takes the full width. With the browser focused, ⌘L selects the address, ⌘T opens a page, ⌃Tab switches pages and ⌘W closes one. The panel also offers Developer Tools.
+| To | Use |
+| --- | --- |
+| Show or hide the browser pane | ⇧⌘B |
+| Switch between the browser and its terminal | ⌥⌘B |
+| Open a link in the default browser | ⇧⌘-click |
+| Resize the split | Drag the divider or use ⌃⌘ and an arrow key along the split |
+| Balance the split | Double-click the divider or press ⌃⌘= in the terminal |
+| Move the browser left, right, above or below | ••• → Move |
+| Preview a phone or tablet layout | ••• → Preview, then Use Pane Size to reset |
+| Zoom or restore a focused browser pane | ⇧⌘Return |
+| Select the address, open a personal tab or close the current tab | ⌘L, ⌘T or ⌘W with the browser focused |
+| Switch browser tabs | ⌃Tab, ⇧⌃Tab or ⌘1 through ⌘9 |
+| Open Developer Tools | ⌥⌘I with the browser focused |
+
+A narrow terminal stacks its browser below it. When neither split fits, the browser fills that terminal’s card. Hide the pane to return to the terminal. Switching terminals preserves the selected page and split ratio while the app stays open.
+
+### Work with an agent
 
 An agent in a Moonship terminal can work on the very page you see. For a server on port 3000, try these commands in that terminal.
 
@@ -163,9 +183,13 @@ moonship browser screenshot "$page" ./page.png
 moonship browser release "$page"
 ```
 
-The snapshot gives accessible names, roles and node IDs for `click`. Use `moonship browser list` to find pages opened by links. `moonship browser help` covers input, JavaScript, console messages, network responses, viewport sizes and page-level DevTools commands. The CLI also works as `"$MOONSHIP_EXE" browser …` inside Moonship.
+Use `moonship browser list` to see the selected tab, visible tabs and popups for this terminal. `current` refers to the selected agent tab. Keep the numeric ID when working with more than one tab. For a background check use `moonship browser open --background <url>` and `moonship browser show <id>` when ready.
 
-Each terminal has its own temporary browsing profile shared by its programs. Pages you open yourself use a separate profile. **Take control** stops new agent commands for the whole terminal profile and cancels pending replies. Scripts already running in a page may continue. Only you can **Return control**. Keep personal sessions on your own pages. Browser tabs close when the App quits or relaunches for an update.
+**Point to an element.** Click the target icon in an agent tab, then click a page element. Ask your agent to read `moonship browser picked current`. It gets the tag, a node ID and identifying attributes. The snapshot supplies roles, names and states. Use a CSS selector or a fresh node ID for `click`, `hover`, `fill`, `select` and `text`. For a changing page, wait for a visible selector or use `wait-text`. See `moonship browser help` for arguments, JavaScript, console messages, network responses, viewport sizes and DevTools commands. The CLI also works as `"$MOONSHIP_EXE" browser …` inside Moonship.
+
+**Share an address.** Personal tabs use Moonship’s persistent profile. Choose **Open URL in Isolated Agent Tab…** from ••• to open a copy in the terminal’s temporary profile. Check the full address for tokens or private information before sharing. The copy has its own cookies and storage. Programs in one terminal share its agent profile.
+
+**Take over** stops agent commands for the whole terminal profile and cancels pending replies. Scripts already running in a page may continue. Only you can **Return** control. Keep personal sessions on your own pages. Closing a terminal closes its browser tabs. All browser tabs close when the app quits or relaunches for an update.
 
 Chromium starts on the first page. Closing the last page frees its renderer. The framework and some helper processes stay resident until the App quits. See [the browser design](docs/adr/0008-chromium-in-the-app.md) for costs and isolation.
 

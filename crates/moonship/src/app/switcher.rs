@@ -40,10 +40,23 @@ const NONE: &str = "No Terminal matches";
 pub struct Switcher {
     pub text: String,
     pub parent: Option<u32>,
+    pub commands: bool,
+    scroll: f64,
     chosen: usize,
 }
 
 impl Switcher {
+    pub fn commands() -> Self {
+        Self { commands: true, ..Self::default() }
+    }
+
+    pub fn scroll(&mut self, dy: f64, precise: bool, count: usize) {
+        self.scroll -= if precise { dy / size::ROW } else { dy };
+        let step = self.scroll.trunc();
+        self.scroll -= step;
+        self.step(step as isize, count);
+    }
+
     pub fn helpers(parent: u32) -> Self {
         Self { parent: Some(parent), ..Self::default() }
     }
@@ -52,6 +65,7 @@ impl Switcher {
     pub fn set_text(&mut self, text: String) {
         self.text = text;
         self.chosen = 0;
+        self.scroll = 0.0;
     }
 
     /// Chooses the match `by` after the one chosen, or before it, among
@@ -130,6 +144,7 @@ pub struct Card {
     first: usize,
     scale: f64,
     pub helpers: bool,
+    pub commands: bool,
 }
 
 impl Card {
@@ -140,13 +155,15 @@ impl Card {
         let width = px(size::WIDTH).min(main.width - 2 * px(size::MARGIN)).max(0);
         let (x, y) = (main.x + (main.width - width) / 2, main.y + px(size::TOP));
         let field = Rect { x, y, width, height: px(size::FIELD) };
-        let shown = matches.len().clamp(1, size::ROWS);
-        let first = chosen.saturating_sub(size::ROWS - 1).min(matches.len().saturating_sub(shown));
+        let room = main.height - px(size::TOP + size::FIELD + size::LIST_PAD * 2.0 + 12.0);
+        let capacity = (room / px(size::ROW + size::ROW_GAP).max(1)).clamp(1, size::ROWS as i32) as usize;
+        let shown = matches.len().clamp(1, capacity);
+        let first = chosen.saturating_sub(capacity - 1).min(matches.len().saturating_sub(shown));
         let (left, top) = (x + px(size::LIST_PAD), y + px(size::FIELD) + px(size::LIST_PAD));
         let row = |i: usize| Rect { x: left, y: top + i as i32 * (px(size::ROW) + px(size::ROW_GAP)), width: width - 2 * px(size::LIST_PAD), height: px(size::ROW) };
         let rows: Vec<(u32, Rect)> = matches.iter().skip(first).take(shown).enumerate().map(|(i, &id)| (id, row(i))).collect();
         let height = px(size::FIELD) + 2 * px(size::LIST_PAD) + shown as i32 * px(size::ROW) + (shown as i32 - 1) * px(size::ROW_GAP);
-        Card { card: Rect { x, y, width, height }, field, rows, first, scale, helpers: false }
+        Card { card: Rect { x, y, width, height }, field, rows, first, scale, helpers: false, commands: false }
     }
 
     fn px(&self, points: f64) -> i32 {
@@ -198,7 +215,7 @@ impl Card {
         let base = self.field.y + self.px(size::FIELD_BASE);
         let label = |text, color| Mark::Label { text, style: Style::Heading, x, y: base, width: room.max(0) as u16, align: Align::Start, color };
         match text.is_empty() {
-            true => marks.push(label(Cow::Borrowed(if self.helpers { "Go to a Helper" } else { PROMPT }), chrome.secondary)),
+            true => marks.push(label(Cow::Borrowed(if self.commands { "Search commands" } else if self.helpers { "Go to a Helper" } else { PROMPT }), chrome.secondary)),
             false => marks.push(label(text, chrome.label)),
         }
         let [r, g, b] = theme.cursor;
@@ -207,18 +224,123 @@ impl Card {
         marks.push(card::filled(Rect { x: self.card.x, y: self.field.y + self.field.height - rule, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
         if self.rows.is_empty() {
             let at = Rect { x: self.card.x, y: self.field.y + self.field.height + self.px(size::LIST_PAD), width: self.card.width, height: self.px(size::ROW) };
-            marks.push(Mark::Label { text: Cow::Borrowed(NONE), style: Style::Title, x: at.x, y: at.y + self.px(size::ROW / 2.0 + 4.5), width: at.width.max(0) as u16, align: Align::Center, color: chrome.secondary });
+            marks.push(Mark::Label { text: Cow::Borrowed(if self.commands { "No matching command" } else { NONE }), style: Style::Title, x: at.x, y: at.y + self.px(size::ROW / 2.0 + 4.5), width: at.width.max(0) as u16, align: Align::Center, color: chrome.secondary });
             return;
         }
         for &(id, rect) in &self.rows {
-            bar.choice(id, rect, Some(id) == chosen, chrome.card, theme, marks);
+            if self.commands {
+                if let Some(action) = actions().find(|a| a.id == id) {
+                    self.action_row(action, rect, Some(id) == chosen, theme, marks);
+                }
+            } else {
+                bar.choice(id, rect, Some(id) == chosen, chrome.card, theme, marks);
+            }
         }
+    }
+}
+
+
+/// Commands come from the menus so the labels and keyboard equivalents
+/// stay in sync. A choice never forwards the search query to a Terminal.
+struct Action {
+    id: u32,
+    title: &'static str,
+    key: &'static str,
+    flags: usize,
+    menu: &'static str,
+}
+
+fn actions() -> impl Iterator<Item = Action> {
+    use super::menus::{APP, Command};
+    APP.into_iter().flat_map(|menu| menu.items.iter().filter_map(move |item| {
+        let &macos::appkit::MenuItem::Command(mut title, tag, key, flags) = item else { return None };
+        match Command::numbered(tag)? {
+            Command::Commands | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
+            Command::Browser | Command::FocusBrowser if !macos::browser::available() => return None,
+            Command::ToggleSidebar => title = "Toggle Sidebar",
+            _ => {}
+        }
+        Some(Action { id: tag as u32, title, menu: menu.title, key, flags })
+    }))
+}
+
+pub fn matching_actions(query: &str) -> Vec<u32> {
+    use super::menus::Command;
+    let mut matches = rank(query, actions().map(|a| (a.id, a.title, a.menu, a.key)));
+    if query.trim().is_empty() {
+        let first = [Command::GoToTerminal, Command::NewTerminal, Command::NewHelper, Command::Browser,
+                     Command::NewPaneRight, Command::NewPaneBelow, Command::ShowWaitingAgent, Command::Settings];
+        matches.sort_by_key(|&id| first.iter().position(|&cmd| cmd as u32 == id).unwrap_or(first.len()));
+    }
+    matches
+}
+
+impl Action {
+    fn shortcut(&self) -> String {
+        use macos::appkit::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+        if self.key.is_empty() { return String::new(); }
+        let mut text = String::new();
+        for (mask, name) in [(CONTROL,"⌃"),(OPTION,"⌥"),(SHIFT,"⇧"),(COMMAND,"⌘")] {
+            if self.flags & mask != 0 { text.push_str(name); }
+        }
+        text.push_str(match self.key {
+            "\t" | "\u{19}" => "⇥",
+            "\r" => "↩",
+            "\u{f702}" => "←",
+            "\u{f703}" => "→",
+            "\u{f700}" => "↑",
+            "\u{f701}" => "↓",
+            "\u{f729}" => "↖",
+            "\u{f72b}" => "↘",
+            "\u{f72c}" => "⇞",
+            "\u{f72d}" => "⇟",
+            key => key,
+        });
+        text.make_ascii_uppercase();
+        text
+    }
+}
+
+impl Card {
+    fn action_row(&self, action: Action, rect: Rect, chosen: bool, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let px = |n| self.px(n);
+        let chrome = &theme.chrome;
+        if chosen {
+            let [r,g,b] = chrome.status[1];
+            marks.push(card::filled(rect, 8.0, self.scale, [r,g,b,34]));
+        }
+        let shortcut = action.shortcut();
+        let end = rect.x + rect.width - px(12.0);
+        let label = |text, x, width: i32, style, align, color| Mark::Label {
+            text, x, y: rect.y + rect.height / 2 + px(4.5), width: width.max(0) as u16, style, align, color,
+        };
+        let mut left = rect.x + px(12.0);
+        if rect.width > px(400.0) {
+            marks.push(label(Cow::Borrowed(action.menu), left, px(76.0), Style::Note, Align::Start, chrome.secondary));
+            left += px(84.0);
+        }
+        let mut right = end;
+        if !shortcut.is_empty() && rect.width > px(206.0) {
+            right -= px(88.0);
+            marks.push(label(Cow::Owned(shortcut), right, px(88.0), Style::Note, Align::End, chrome.secondary));
+        }
+        marks.push(label(Cow::Borrowed(action.title), left, right-left, Style::Entry, Align::Start, chrome.label));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palette_search_uses_real_menu_tags_and_shortcuts() {
+        use super::super::menus::Command;
+        let results = matching_actions("pane below");
+        assert_eq!(results[0], Command::NewPaneBelow as u32);
+        assert_eq!(actions().find(|a| a.id == results[0]).unwrap().shortcut(), "⇧⌘D");
+        assert!(!matching_actions("").contains(&(Command::Quit as u32)));
+        assert_eq!(matching_actions("rename term")[0], Command::RenameTerminal as u32);
+    }
 
     const TERMINALS: [(u32, &str, &str, &str); 5] = [
         (1, "zsh", "moonship", ""),

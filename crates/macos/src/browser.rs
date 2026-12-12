@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::sync::OnceLock;
 
-type Action = unsafe extern "C" fn(Id, *const c_char, extern "C" fn(Id, f64)) -> *const c_char;
+type Action = unsafe extern "C" fn(Id, *const c_char, extern "C" fn(Id, u32, u32)) -> *const c_char;
 type Submit = unsafe extern "C" fn(u32, *const u8, usize, i32);
 static ADAPTER: OnceLock<(Action, Submit)> = OnceLock::new();
 
@@ -21,13 +21,13 @@ pub fn prepare() -> Result<(), String> {
     }
     let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let lib = crate::dl::open(&path)?;
-    let action = crate::dl::symbol(lib, "moonship_browser_action_v1")?;
+    let action = crate::dl::symbol(lib, "moonship_browser_action_v2")?;
     let submit = crate::dl::symbol(lib, "moonship_browser_submit_v1")?;
     // SAFETY: the adapter ships inside our app. Its two versioned entry
     // points have these signatures and its handle lives for the process.
     let api = unsafe { (std::mem::transmute::<*mut c_void, Action>(action), std::mem::transmute::<*mut c_void, Submit>(submit)) };
     // SAFETY: the installation step takes no view and runs on the App's main thread.
-    if unsafe { api.0(std::ptr::null_mut(), c"install".as_ptr(), crate::appkit::reserve_browser) }.is_null() {
+    if unsafe { api.0(std::ptr::null_mut(), c"install".as_ptr(), crate::appkit::browser_event) }.is_null() {
         return Err("could not install the Chromium application delegate".into());
     }
     ADAPTER.set(api).map_err(|_| "browser already registered".into())
@@ -42,7 +42,7 @@ pub(crate) fn call(view: Id, command: &str) -> Result<String, String> {
     let command = CString::new(command).map_err(|e| e.to_string())?;
     // SAFETY: a live AppKit view on the main thread.
     // The return value stays alive through the next statement.
-    let answer = unsafe { action(view, command.as_ptr(), crate::appkit::reserve_browser) };
+    let answer = unsafe { action(view, command.as_ptr(), crate::appkit::browser_event) };
     if answer.is_null() {
         return Err("browser unavailable".into());
     }

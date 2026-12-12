@@ -16,14 +16,28 @@ CEF needs for event dispatch. The first page loads the framework, starts
 the message pump and launches sandboxed helper processes. CEF runs on
 the AppKit main thread. The Core and Keeper never load it.
 
-CEF's Chrome style on macOS requires a CEF Views window. Each page has
-a frameless child window attached within the Moonship window, with a
-Chrome toolbar and a strip of Moonship controls. Some Chromium popups
-omit the toolbar. The page picker shows their address. Only the selected
-page is attached. Window resizing reserves room for the terminal beside
-the panel. Narrow windows and expanded pages use the full width.
+CEF's Chrome style on macOS requires a CEF Views window. Each tab
+has a frameless child window. Chrome owns its toolbar and content.
+Chromium's BridgedContentView intercepted mouse presses on AppKit
+controls placed above that toolbar in the same window. The native
+tab strip now belongs to Moonship’s view. The child starts below it.
+Some Chromium popups omit the toolbar. The tab then shows the address.
 
-A local Apple Silicon build occupied about 334 MiB. In one short run
+A browser pane belongs to a Terminal. Its layout and lifetime live in
+the App. During layout, the Sidebar divides a Terminal’s existing part
+between the Terminal, a divider and its browser. A narrow part stacks
+the two and a very small one can show either at full size. The Core
+keeps the Terminal tree. Browser panes have no PTY and no Handoff data.
+Native code receives rectangles only when they change. Tab switches
+reuse the rectangle without resizing the PTY.
+
+Only the selected tab of each visible pane is attached. Switching rows
+or opening an overlay detaches covered pages. Closing a Terminal retires
+its browser tabs, including background pages. The layout anchor and
+control authority are distinct. A personal tab can be beside a Terminal
+without granting its programs access.
+
+A local 0.1.7 Apple Silicon build occupied about 334 MiB. In one short run
 of the isolated test app on an M5 Max, the physical footprint of the
 App and its browser helpers was 52 MB before first use, 378 MB with one
 local page and 236 MB a few seconds after closing it. These fixture-specific
@@ -55,6 +69,12 @@ signed-in user. A terminal boundary helps prevent accidental cross-talk
 between agents running as the same macOS user. It cannot sandbox arbitrary
 programs running under that account.
 
+The user can open an isolated copy of a personal tab’s URL after
+reviewing the address. The copy uses the Terminal's own request context.
+Element selection uses the Chromium inspector overlay on an agent page.
+The CLI returns the backend node number and a small set of identifying
+attributes. Navigation or taking control clears the selection.
+
 Taking control or running `browser release` stops further requests for
 the entire terminal profile, cancels outstanding replies and clears the
 diagnostic buffers. Only the panel can return control. The page itself
@@ -74,7 +94,9 @@ release promptly for Chromium security fixes.
 and exercises the signed app before notarization. Run
 `python3 -I tools/test-chromium.py target/Moonship.app` for the
 local build. It uses a private runtime, home, test keychain and loopback
-fixture. The existing Moonship.dmg, update archive and update.txt feed
+fixture. It also sends mouse events through AppKit to the tab strip and
+Chrome navigation controls, checks the resulting page and verifies
+two browser panes can coexist in a split. The existing Moonship.dmg, update archive and update.txt feed
 carry the browser and terminal together. The first visit to a page
 requires no separate installation or browser download.
 

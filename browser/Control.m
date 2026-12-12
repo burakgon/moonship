@@ -116,7 +116,66 @@ static NSString *shortText(NSString *s) {
 }
 
 @implementation Page (Control)
+// Inspection belongs to the human. Its DevTools ids are separate from
+// the one in-flight CLI command so a hover cannot consume an agent reply.
+- (void)inspection:(NSString *)method params:(NSDictionary *)params {
+  NSData *message = jsonData(@{@"id" : @1000000000, @"method" : method, @"params" : params});
+  if (host && message)
+    host->send_dev_tools_message(host, message.bytes, message.length);
+}
+- (void)previewWidth:(int)width height:(int)height {
+  if (!width) {
+    [self inspection:@"Emulation.clearDeviceMetricsOverride" params:@{}];
+    return;
+  }
+  CGFloat available = NSHeight(self.nativeWindow.contentView.bounds) - toolbar.height;
+  CGFloat scale = MIN(1.0, MIN(NSWidth(self.nativeWindow.frame) / width, available / height));
+  [self inspection:@"Emulation.setDeviceMetricsOverride"
+            params:@{
+              @"width" : @(width),
+              @"height" : @(height),
+              @"deviceScaleFactor" : @1,
+              @"scale" : @(MAX(0.05, scale)),
+              @"mobile" : @NO
+            }];
+}
+- (void)stopPicking {
+  if (!self.picking)
+    return;
+  self.picking = NO;
+  [self inspection:@"Overlay.setInspectMode" params:@{@"mode" : @"none"}];
+  [self inspection:@"Overlay.disable" params:@{}];
+  refreshTabs(self.anchor);
+}
+- (void)pickElement {
+  if (self.picking) {
+    [self stopPicking];
+    return;
+  }
+  if (self.paused || !self.owner)
+    return;
+  self.picking = YES;
+  self.picked = nil;
+  [self inspection:@"DOM.enable" params:@{}];
+  [self inspection:@"Overlay.enable" params:@{}];
+  [self inspection:@"Overlay.setInspectMode"
+            params:@{
+              @"mode" : @"searchForNode",
+              @"highlightConfig" : @{
+                @"showInfo" : @YES,
+                @"showStyles" : @YES,
+                @"contentColor" : @{@"r" : @51, @"g" : @132, @"b" : @255, @"a" : @0.25},
+                @"borderColor" : @{@"r" : @51, @"g" : @132, @"b" : @255, @"a" : @0.9}
+              }
+            }];
+  refreshTabs(self.anchor);
+}
+
 - (void)finish:(NSData *)data error:(NSString *)reason {
+  if (self.objectGroup) {
+    [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : self.objectGroup}];
+    self.objectGroup = nil;
+  }
   Response done = self.response;
   self.response = nil;
   self.pending = nil;
@@ -161,7 +220,15 @@ static NSString *shortText(NSString *s) {
   });
 }
 - (void)observe:(NSString *)event info:(NSDictionary *)info {
-  if ([event isEqual:@"Runtime.consoleAPICalled"]) {
+  if ([event hasPrefix:@"Overlay."]) {
+    if (!self.picking)
+      return;
+    if ([event isEqual:@"Overlay.inspectNodeRequested"])
+      self.picked = info[@"backendNodeId"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self stopPicking];
+    });
+  } else if ([event isEqual:@"Runtime.consoleAPICalled"]) {
     NSMutableArray *args = [NSMutableArray array];
     for (NSDictionary *item in info[@"args"]) {
       id value = item[@"value"] ?: item[@"description"];
@@ -220,7 +287,7 @@ static NSString *shortText(NSString *s) {
           done(result[@"result"][@"value"] ?: result[@"result"][@"unserializableValue"] ?: NSNull.null);
         }];
 }
-- (void)waitFor:(NSString *)selector {
+- (void)waitFor:(NSString *)selector text:(BOOL)text {
   if (!self.response || !browser)
     return;
   NSUInteger generation = self.generation;
@@ -228,16 +295,23 @@ static NSString *shortText(NSString *s) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(),
                    ^{
                      if (self.generation == generation)
-                       [self waitFor:selector];
+                       [self waitFor:selector text:text];
                    });
   };
   if (browser->is_loading(browser)) {
     retry();
     return;
   }
-  NSString *js =
-      selector ? [NSString stringWithFormat:@"!!document.querySelector(%@)", literal(selector)]
-               : @"document.readyState === 'complete' && location.href !== 'about:blank'";
+  NSString *js = @"document.readyState === 'complete' && location.href !== 'about:blank'";
+  if (selector) {
+    js = text ? [NSString
+                    stringWithFormat:@"!!document.body?.innerText.includes(%@)", literal(selector)]
+              : [NSString
+                    stringWithFormat:@"Array.from(document.querySelectorAll(%@)).some(e=>e."
+                                     @"checkVisibility({opacityProperty:true,visibilityProperty:"
+                                     @"true})&&e.getClientRects().length>0)",
+                                     literal(selector)];
+  }
   [self evaluate:js
             done:^(id value) {
               if ([value isEqual:@YES])
@@ -246,14 +320,21 @@ static NSString *shortText(NSString *s) {
                 retry();
             }];
 }
-- (void)clickX:(NSNumber *)x y:(NSNumber *)y {
-  if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class]) {
-    [self cancel:@"Element is not visible"];
+- (void)point:(NSArray *)point hover:(BOOL)hover {
+  if (![point isKindOfClass:NSArray.class] || point.count != 2 ||
+      ![point[0] isKindOfClass:NSNumber.class] || ![point[1] isKindOfClass:NSNumber.class]) {
+    [self cancel:@"No visible target. Check the snapshot and any overlays."];
     return;
   }
   NSMutableDictionary *p =
-      [@{@"x" : x, @"y" : y, @"type" : @"mousePressed", @"button" : @"left", @"clickCount" : @1}
-          mutableCopy];
+      [@{@"x" : point[0], @"y" : point[1], @"type" : @"mouseMoved"} mutableCopy];
+  if (hover) {
+    [self simple:@"Input.dispatchMouseEvent" params:p];
+    return;
+  }
+  p[@"type"] = @"mousePressed";
+  p[@"button"] = @"left";
+  p[@"clickCount"] = @1;
   [self call:@"Input.dispatchMouseEvent"
       params:p
         done:^(NSDictionary *r, NSString *error) {
@@ -265,49 +346,87 @@ static NSString *shortText(NSString *s) {
           [self simple:@"Input.dispatchMouseEvent" params:p];
         }];
 }
-- (void)click:(NSString *)selector {
-  if ([selector hasPrefix:@"@"]) {
-    NSNumber *node = number([selector substringFromIndex:1], 1, INT_MAX);
-    if (!node) {
-      [self cancel:@"Expected @ followed by the snapshot node id"];
-      return;
-    }
-    NSDictionary *p = @{@"backendNodeId" : node};
-    [self call:@"DOM.scrollIntoViewIfNeeded"
-        params:p
-          done:^(NSDictionary *r, NSString *err) {
-            if (err) {
-              [self cancel:err];
-              return;
-            }
-            [self call:@"DOM.getBoxModel"
-                params:p
-                  done:^(NSDictionary *result, NSString *error) {
-                    NSArray *pts = result[@"model"][@"content"];
-                    if (error || pts.count != 8) {
-                      [self cancel:error ?: @"Element has no layout"];
-                      return;
-                    }
-                    [self clickX:@(([pts[0] doubleValue] + [pts[4] doubleValue]) / 2)
-                               y:@(([pts[1] doubleValue] + [pts[5] doubleValue]) / 2)];
-                  }];
-          }];
-  } else {
-    NSString *js = [NSString
-        stringWithFormat:@"(()=>{const e=document.querySelector(%@);if(!e)return null;"
-                          "e.scrollIntoView({block:'center',inline:'center',behavior:'instant'});"
-                          "const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;"
-                          "return e.contains(document.elementFromPoint(x,y))?[x,y]:null})()",
-                         literal(selector)];
-    [self evaluate:js
-              done:^(id value) {
-                if (![value isKindOfClass:NSArray.class] || [value count] != 2) {
-                  [self cancel:@"No visible match"];
+
+// Resolve once. Both CSS selectors and snapshot references pass the
+// same visibility and hit tests before dispatching native Chromium input.
+- (void)element:(NSString *)selector action:(NSString *)action value:(NSString *)value {
+  BOOL node = [selector hasPrefix:@"@"];
+  NSNumber *ref = node ? number([selector substringFromIndex:1], 1, INT_MAX) : nil;
+  if (node && !ref) {
+    [self cancel:@"Expected @ followed by the snapshot node id"];
+    return;
+  }
+  NSString *expression =
+      [NSString stringWithFormat:@"document.querySelector(%@)", literal(selector)];
+  NSString *group = [NSString stringWithFormat:@"moonship-%lu", (unsigned long)self.generation];
+  self.objectGroup = group;
+  NSDictionary *params = node ? @{@"backendNodeId" : ref, @"objectGroup" : group}
+                              : @{@"expression" : expression, @"objectGroup" : group};
+  [self call:node ? @"DOM.resolveNode" : @"Runtime.evaluate"
+      params:params
+        done:^(NSDictionary *r, NSString *error) {
+          NSString *obj = r[node ? @"object" : @"result"][@"objectId"];
+          if (error || !obj || r[@"exceptionDetails"]) {
+            [self cancel:error
+                             ?: (r[@"exceptionDetails"]
+                                     ? @"Invalid selector"
+                                     : @"No matching element. Take a fresh snapshot.")];
+            return;
+          }
+          NSString *fn =
+              @"function(op,v){"
+               "const e=this;if(!e.isConnected)throw Error('Element no longer on page');"
+               "if(op==='text')return (e.innerText??e.textContent?? '').slice(0,131072);"
+               "e.scrollIntoView({block:'center',inline:'center',behavior:'instant'});"
+               "if(!e.checkVisibility({opacityProperty:true,visibilityProperty:true}))throw "
+               "Error('Element is hidden');"
+               "if(op!=='hover' && "
+               "(e.matches(':disabled')||e.closest('[aria-disabled=true]')))throw Error('Element "
+               "is disabled');"
+               "const "
+               "r=e.getBoundingClientRect(),x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2,"
+               "y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;"
+               "if(!e.contains(e.getRootNode().elementFromPoint(x,y)))throw Error('Element is "
+               "covered');"
+               "if(op==='fill'){"
+               " if(e.readOnly||!e.matches('textarea,input:is([type=text],[type=email],[type=url],["
+               "type=tel],[type=search],[type=password],:not([type]))'))throw Error('Expected an "
+               "editable text field');"
+               " e.focus();if(!e.matches(':focus'))throw Error('Could not focus the field');"
+               " e.select();return true;}"
+               "if(op==='select'){"
+               " if(!(e instanceof HTMLSelectElement))throw Error('Expected a select menu');"
+               " const o=[...e.options].find(o=>o.value===v&&!o.matches(':disabled'));"
+               " if(!o)throw Error('No enabled option with that value');"
+               " e.value=v;for(const t of ['input','change'])e.dispatchEvent(new "
+               "Event(t,{bubbles:true}));return true;}"
+               "if(window!==top)throw Error('Use frame-specific coordinates for embedded frames');"
+               "return [x,y]}";
+          [self call:@"Runtime.callFunctionOn"
+              params:@{
+                @"objectId" : obj,
+                @"functionDeclaration" : fn,
+                @"arguments" : @[ @{@"value" : action}, @{@"value" : value ?: @""} ],
+                @"returnByValue" : @YES
+              }
+              done:^(NSDictionary *result, NSString *err) {
+                NSDictionary *exception = result[@"exceptionDetails"];
+                if (err || exception) {
+                  [self cancel:err ?: exception[@"exception"][@"description"] ?: @"Cannot use element"];
                   return;
                 }
-                [self clickX:value[0] y:value[1]];
+                id answer = result[@"result"][@"value"];
+                if ([action isEqual:@"fill"]) {
+                  if (value.length)
+                    [self simple:@"Input.insertText" params:@{@"text" : value}];
+                  else
+                    [self key:@"Backspace"];
+                } else if ([action isEqual:@"text"] || [action isEqual:@"select"])
+                  [self result:answer];
+                else
+                  [self point:answer hover:[action isEqual:@"hover"]];
               }];
-  }
+        }];
 }
 - (void)key:(NSString *)key {
   NSDictionary *codes = @{
@@ -368,11 +487,25 @@ static NSString *shortText(NSString *s) {
             NSString *role = n[@"role"][@"value"];
             if ([role isEqual:@"InlineTextBox"] || [role isEqual:@"generic"])
               continue;
-            [nodes addObject:@{
+            NSMutableDictionary *entry = [@{
               @"id" : [NSString stringWithFormat:@"@%@", n[@"backendDOMNodeId"]],
               @"role" : role ?: @"",
               @"name" : shortText(n[@"name"][@"value"])
-            }];
+            } mutableCopy];
+            for (NSDictionary *property in n[@"properties"]) {
+              NSString *key = property[@"name"];
+              if ([@[
+                    @"disabled", @"checked", @"expanded", @"selected", @"focused", @"required",
+                    @"pressed", @"readonly", @"invalid", @"level"
+                  ] containsObject:key]) {
+                id value = property[@"value"][@"value"];
+                if (value && ![value isEqual:@"false"] && ![value isEqual:@NO])
+                  entry[key] = value;
+                else if ([@[ @"checked", @"expanded", @"selected", @"pressed" ] containsObject:key])
+                  entry[key] = value;
+              }
+            }
+            [nodes addObject:entry];
             if (nodes.count >= 2000)
               break;
           }
@@ -396,6 +529,15 @@ static NSString *shortText(NSString *s) {
     reply(nil, nil);
     return;
   }
+  if (![self.activity isEqual:op] && [@[
+        @"open",     @"click", @"key",      @"type",     @"fill",       @"scroll", @"hover",
+        @"select",   @"eval",  @"navigate", @"snapshot", @"screenshot", @"wait",   @"wait-text",
+        @"viewport", @"cdp",   @"picked",   @"text",     @"network",    @"console"
+      ] containsObject:op]) {
+    self.activity = op;
+    if (self.strip.superview)
+      refreshTabs(self.anchor);
+  }
   self.response = reply;
   NSUInteger generation = ++self.generation;
   __weak Page *weak = self;
@@ -405,6 +547,42 @@ static NSString *shortText(NSString *s) {
       [p cancel:@"Browser command timed out. Check the page before retrying."];
   });
   if (count == 2) {
+    if ([op isEqual:@"text"]) {
+      [self evaluate:@"document.body?.innerText.slice(0,131072)?? ''"
+                done:^(id value) {
+                  [self result:value];
+                }];
+      return;
+    }
+    if ([op isEqual:@"picked"]) {
+      NSNumber *node = self.picked;
+      if (!node) {
+        [self cancel:self.picking
+                         ? @"Waiting for the user to select an element"
+                         : @"No element selected. Use the target button in the agent tab."];
+        return;
+      }
+      [self call:@"DOM.describeNode"
+          params:@{@"backendNodeId" : node, @"depth" : @0}
+            done:^(NSDictionary *result, NSString *error) {
+              NSDictionary *n = result[@"node"];
+              if (error || !n) {
+                [self cancel:@"Selection expired. Ask the user to select again."];
+                return;
+              }
+              NSArray *attrs = n[@"attributes"];
+              NSMutableDictionary *item = [@{
+                @"id" : [NSString stringWithFormat:@"@%@", node],
+                @"tag" : n[@"localName"] ?: @""
+              } mutableCopy];
+              for (NSUInteger i = 0; i + 1 < attrs.count; i += 2)
+                if ([@[ @"id", @"role", @"aria-label", @"class", @"name", @"data-testid" ]
+                        containsObject:attrs[i]])
+                  item[[@"html-" stringByAppendingString:attrs[i]]] = shortText(attrs[i + 1]);
+              [self result:item];
+            }];
+      return;
+    }
     if ([op isEqual:@"snapshot"]) {
       [self snapshot];
       return;
@@ -438,7 +616,7 @@ static NSString *shortText(NSString *s) {
       return;
     }
     if ([op isEqual:@"wait"]) {
-      [self waitFor:nil];
+      [self waitFor:nil text:NO];
       return;
     }
     if ([op isEqual:@"show"])
@@ -462,12 +640,12 @@ static NSString *shortText(NSString *s) {
   }
   if (count == 3) {
     NSString *arg = args[2];
-    if ([op isEqual:@"wait"]) {
-      [self waitFor:arg];
+    if ([op isEqual:@"wait"] || [op isEqual:@"wait-text"]) {
+      [self waitFor:arg text:[op isEqual:@"wait-text"]];
       return;
     }
-    if ([op isEqual:@"click"]) {
-      [self click:arg];
+    if ([op isEqual:@"click"] || [op isEqual:@"hover"] || [op isEqual:@"text"]) {
+      [self element:arg action:op value:nil];
       return;
     }
     if ([op isEqual:@"type"]) {
@@ -493,6 +671,10 @@ static NSString *shortText(NSString *s) {
       [self simple:@"Emulation.clearDeviceMetricsOverride" params:@{}];
       return;
     }
+  }
+  if (count == 4 && ([op isEqual:@"fill"] || [op isEqual:@"select"])) {
+    [self element:args[2] action:op value:args[3]];
+    return;
   }
   if (count == 4 && [op isEqual:@"viewport"]) {
     NSNumber *width = number(args[2], 1, 4096), *height = number(args[3], 1, 4096);

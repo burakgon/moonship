@@ -36,9 +36,11 @@ pub enum Drop {
 pub enum Button {
     /// Opens a Terminal, as ⌘T does.
     New,
+    Commands,
     /// Opens a shell beside Terminal `id`: to its right, as ⌘D does, or
     /// below it, as ⇧⌘D does.
     Right(u32),
+    Browser(u32),
     Below(u32),
     /// Closes Terminal `id`, as ⌘W does: asking first if that would end a
     /// program's work. From its card, or from its row.
@@ -58,8 +60,10 @@ pub enum Button {
 impl Button {
     fn icon(self) -> Icon {
         match self {
+            Button::Commands => Icon::Search,
             Button::New | Button::Update => Icon::Plus,
             Button::NewHelper(_) => Icon::NewHelper,
+            Button::Browser(_) => Icon::Browser,
             Button::Hide(_) => Icon::Down,
             Button::Detach(_) => Icon::Detach,
             Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
@@ -72,6 +76,7 @@ impl Button {
     /// What `describe` calls it: a card's, after its Terminal.
     fn name(self) -> String {
         match self {
+            Button::Commands => "commands".into(),
             Button::New => "new".into(),
             Button::NewHelper(id) => format!("{id}.new-helper"),
             Button::Peek(id) => format!("{id}.peek"),
@@ -79,6 +84,7 @@ impl Button {
             Button::Fold(id) => format!("{id}.fold"),
             Button::Hide(id) => format!("{id}.hide"),
             Button::Detach(id) => format!("{id}.detach"),
+            Button::Browser(id) => format!("{id}.browser"),
             Button::Right(id) => format!("{id}.right"),
             Button::Below(id) => format!("{id}.below"),
             Button::Close(id) => format!("{id}.close"),
@@ -89,7 +95,7 @@ impl Button {
 }
 
 /// The head's buttons, from its end.
-const BUTTONS: [Button; 1] = [Button::New];
+const BUTTONS: [Button; 2] = [Button::New, Button::Commands];
 
 /// How many requests to look at a Terminal the Bar keeps waiting for: the
 /// oldest goes first.
@@ -284,7 +290,7 @@ mod size {
     /// A button in a header, a square on its middle line, and the margin
     /// after the last: its icon is as far from the card's edge as the
     /// header's own is at its start.
-    pub const CARD_BUTTON: f64 = 24.0;
+    pub const CARD_BUTTON: f64 = 26.0;
     pub const CARD_BUTTON_END: f64 = 7.0;
     /// The button that closes a row's Terminal, a square on its title's
     /// line, and the margin after it; the corners of a button's fill under
@@ -429,6 +435,7 @@ pub struct Bar {
     scroll_max: f64,
     reveal: Option<u32>,
     /// What the Main area shows, and the dividers between them.
+    pub browsers: super::browser_pane::Browsers,
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
     /// The Pane zoomed to fill the Main area, and the Split's Terminals when
@@ -493,6 +500,7 @@ impl Bar {
             scroll: 0.0,
             scroll_max: 0.0,
             reveal: None,
+            browsers: Default::default(),
             shown: Vec::new(),
             dividers: Vec::new(),
             zoomed: None,
@@ -665,6 +673,10 @@ impl Bar {
 
     /// Where a button of the head is: at its end, on the line of the
     /// window's own buttons.
+    fn head_buttons(&self) -> impl Iterator<Item = Button> {
+        BUTTONS.into_iter().filter(|b| !self.hidden && (*b != Button::Commands || self.update.is_none()))
+    }
+
     fn button(&self, button: Button) -> Rect {
         let px = |points: f64| (points * self.scale).round() as i32;
         let (square, index) = (px(size::BUTTON), BUTTONS.iter().position(|&b| b == button).unwrap_or(0) as i32);
@@ -744,7 +756,7 @@ impl Bar {
     /// The button at a pixel of the window, of those shown: at the head,
     /// in a card's header, or in the row under the pointer.
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
-        let head = BUTTONS.into_iter().filter(|_| !self.hidden).map(|button| (button, self.button(button)));
+        let head = self.head_buttons().map(|button| (button, self.button(button)));
         let row = self.pointed_row().map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
         let update = self.update_pill().filter(|_| self.update.as_ref().is_some_and(|(_, _, active, _)| *active)).map(|pill| (Button::Update, pill));
         if self.owns(x) {
@@ -768,10 +780,12 @@ impl Bar {
     /// it nowhere: whether what that shows changes, the buttons of the card
     /// and the row under it, and the button it is over.
     pub fn point_at(&mut self, at: Option<(f64, f64)>) -> bool {
+        let grip = |point: Option<(f64,f64)>| point.and_then(|(x,y)| self.browsers.slots.iter().find(|s| s.divider.contains(x,y)).map(|s| s.id));
+        let moved = grip(self.pointer) != grip(at);
         let before = self.pointed();
         self.pointer = at;
         self.came_to = (self.card_under(), self.row_under().map(|line| line.id));
-        self.pointed() != before
+        moved || self.pointed() != before
     }
 
     fn pointed(&self) -> (Option<u32>, Option<u32>, Option<Button>) {
@@ -824,7 +838,12 @@ impl Bar {
             let (width, height, radius) = (at.width.max(0) as u16, at.height.max(0) as u16, px(size::BUTTON_RADIUS) as u16);
             marks.push(Mark::Rect { x: at.x, y: at.y, width, height, radius, color: chrome.tile });
         }
-        let [r, g, b] = if over { chrome.label } else { chrome.secondary };
+        let [r, g, b] = match button {
+            Button::Browser(id) if self.browsers.visible(id) => chrome.status[1],
+            Button::Close(_) | Button::RowClose(_) if over => chrome.status[4],
+            _ if over => chrome.label,
+            _ => chrome.secondary,
+        };
         let (icon, (w, h)) = (button.icon(), icons::size(button.icon()));
         marks.push(Mark::Icon { icon, x: at.x + (at.width - px(w)) / 2, y: at.y + (at.height - px(h)) / 2, color: [r, g, b, 255] });
     }
@@ -852,12 +871,15 @@ impl Bar {
         let mut buttons = Vec::new();
         let id = shown.id;
         let actions: &[Button] = if self.parent(id).is_some() {
-            &[Button::Hide(id), Button::Detach(id), Button::NewHelper(id)]
+            &[Button::Hide(id), Button::Browser(id), Button::Detach(id), Button::NewHelper(id)]
         } else {
-            &[Button::Close(id), Button::Below(id), Button::Right(id), Button::NewHelper(id)]
+            &[Button::Close(id), Button::Browser(id), Button::Below(id), Button::Right(id), Button::NewHelper(id)]
         };
         let reserve = if self.children(id).is_empty() { 0 } else { px(42.0) };
         for &button in actions {
+            if matches!(button, Button::Browser(_)) && !macos::browser::available() {
+                continue;
+            }
             let least = match button {
                 Button::Close(_) | Button::Hide(_) => text_x,
                 _ => text_x + px(size::TITLE_LEAST) + px(size::FOLDER_GAP) + reserve,
@@ -1010,6 +1032,7 @@ impl Bar {
         }
         let before = self.focus();
         self.sidebar.clone_from(&told.sidebar);
+        self.browsers.retain(|id| self.sidebar.contains(id));
         self.facts.clone_from(&told.facts);
         self.measured = false;
         drop(told);
@@ -1285,6 +1308,12 @@ impl Bar {
             let owner = parts.iter().find(|(pane, _)| Some(*pane) == focus).map_or(area, |(_, rect)| *rect);
             parts.push((id, self.popup_rect(owner)));
         }
+        self.browsers.slots.clear();
+        for (id, rect) in &mut parts {
+            if selected == focus || selected == Some(*id) {
+                self.browsers.split(*id, rect, self.scale, px(size::GUTTER).max(1));
+            }
+        }
         self.shown = parts
             .into_iter()
             .map(|(id, rect)| {
@@ -1466,6 +1495,10 @@ impl Bar {
                 marks.push(Mark::Shadow { x: rect.x, y: rect.y + px(1.0), width, height, radius: px(size::ROW_RADIUS) as u16, soft: px(3.0) as u16, color: chrome.focus_shadow });
             }
             under = self.fill_row(rect, chrome.focus, under, marks);
+            let [r, g, b] = chrome.status[1];
+            let height = px(16.0).min(rect.height);
+            marks.push(Mark::Rect { x: rect.x + px(2.0), y: rect.y + (rect.height - height)/2,
+                width: px(2.5) as u16, height: height as u16, radius: px(1.25) as u16, color: [r,g,b,224] });
         }
         self.face(id, rect, true, pointed, under, theme, marks);
     }
@@ -1715,7 +1748,7 @@ impl Bar {
             let [r, g, b] = chrome.window;
             marks.push(rect(Rect { x: 0, y: 0, width: self.side(), height: px(size::HEAD) }, 0.0, [r, g, b, 255]));
         }
-        for button in BUTTONS.into_iter().filter(|_| !self.hidden) {
+        for button in self.head_buttons() {
             self.button_mark(button, self.button(button), theme, &mut marks);
         }
         // An update's pill, in the working Status's color, as Status pills
@@ -1733,6 +1766,23 @@ impl Bar {
         for shown in &self.shown {
             if self.parent(shown.id).is_none() {
                 self.card(shown, theme, &mut marks);
+            }
+        }
+        for divider in &self.dividers {
+            let d = divider.rect;
+            let pointed = self.pointer.is_some_and(|(x,y)| d.contains(x,y));
+            let [r,g,b] = if pointed { chrome.status[1] } else { chrome.secondary };
+            let (bar, length) = (px(3.0), px(34.0));
+            let (width, height) = if divider.across() { (bar, length.min(d.height)) } else { (length.min(d.width), bar) };
+            let handle = Rect { x: d.x + (d.width-width)/2, y: d.y + (d.height-height)/2, width, height };
+            marks.push(rect(handle, 1.5, [r,g,b,if pointed { 255 } else { 105 }]));
+        }
+        for slot in &self.browsers.slots {
+            card_face(slot.frame, self.scale, theme, &mut marks);
+            if !slot.zoom {
+                let pointed = self.pointer.is_some_and(|(x,y)| slot.divider.contains(x,y));
+                let [r,g,b] = if pointed { chrome.status[1] } else { chrome.secondary };
+                marks.push(rect(slot.grip(self.scale), 1.5, [r,g,b,if pointed { 255 } else { 118 }]));
             }
         }
         // With no Terminal to show, the Main area is an empty card.
@@ -1794,7 +1844,7 @@ impl Bar {
         // Terminal <id>.
         let mut text: String = self.entries.iter().map(|(id, rect)| format!("strip {id} {rect}\n")).collect();
         // `button <name> ...`: a button at the head.
-        for button in BUTTONS.into_iter().filter(|_| !self.hidden) {
+        for button in self.head_buttons() {
             text += &format!("button {} {}\n", button.name(), self.button(button));
         }
         // `update <stage> ...`: the update's pill, by where the update stands.
@@ -1834,6 +1884,12 @@ impl Bar {
         }
         for shown in &self.shown {
             text += &format!("header {} {}\n", shown.id, shown.header);
+        }
+        for slot in &self.browsers.slots {
+            text += &format!("browser-pane {} {}\n", slot.id, slot.frame);
+            if !slot.zoom {
+                text += &format!("browser-divider {} {}\n", slot.id, slot.divider);
+            }
         }
         // `button <id>.<name> ...`: a button the header of Terminal <id>'s
         // card shows: right, below or close.
@@ -2148,12 +2204,12 @@ mod tests {
         bar.sidebar.rows = vec![Node::Terminal(1)];
         let wanted: [(usize, &[&str]); 8] = [
             (400, &["1.close", "1.below", "1.right", "1.new-helper"]),
-            (149, &["1.close", "1.below", "1.right"]),
-            (148, &["1.close", "1.below"]),
-            (125, &["1.close", "1.below"]),
-            (124, &["1.close"]),
-            (65, &["1.close"]),
-            (64, &[]),
+            (155, &["1.close", "1.below", "1.right"]),
+            (154, &["1.close", "1.below"]),
+            (129, &["1.close", "1.below"]),
+            (128, &["1.close"]),
+            (67, &["1.close"]),
+            (66, &[]),
             (30, &[]),
         ];
         for scale in [1.0, 2.0] {
@@ -2179,7 +2235,7 @@ mod tests {
             }
         }
         // A card too low for them has none.
-        for (high, shown) in [(24, 4), (23, 0)] {
+        for (high, shown) in [(26, 4), (25, 0)] {
             bar.lay_out((260 + 400 + 8, 8 + high + 8), 1.0);
             bar.look_at(1);
             assert_eq!(buttons(&bar).len(), shown, "{high} high");
@@ -2232,7 +2288,7 @@ mod tests {
         assert_eq!(closes(bar.marks(&theme)), [at(bar.row_close(3, row)), focused]);
         assert!(!folder(&bar));
         assert_eq!(bar.button_at(middle(bar.row_close(3, row)).0, middle(bar.row_close(3, row)).1), Some(Button::RowClose(3)));
-        // Under the pointer, a button is lit: in the label's color, on a
+        // Under the pointer, a close button uses the error color, on a
         // faint fill; the others stay in the secondary color.
         let cross = bar.row_close(3, row);
         assert!(bar.point_at(Some(middle(cross))));
@@ -2241,7 +2297,7 @@ mod tests {
             marks.iter().any(|mark| matches!(*mark, Mark::Icon { icon: Icon::Close, x, y, color } if (x, y) == at && color == [r, g, b, 255]))
         };
         let fill = marks.iter().any(|mark| matches!(*mark, Mark::Rect { x, y, color, .. } if (x, y) == (cross.x, cross.y) && color == theme.chrome.tile));
-        assert!(fill && colored(at(cross), theme.chrome.label) && colored(focused, theme.chrome.secondary));
+        assert!(fill && colored(at(cross), theme.chrome.status[4]) && colored(focused, theme.chrome.secondary));
         // The title ends a folder's gap before it.
         let title_end = marks.iter().find_map(|mark| match *mark {
             Mark::Label { style: Style::Title, x, y, width, .. } if row.contains(f64::from(x), f64::from(y) - 1.0) => Some(x + i32::from(width)),

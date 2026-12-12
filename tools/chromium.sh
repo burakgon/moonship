@@ -65,7 +65,7 @@ compile() {
     xcrun clang -I "$sdk" -mmacosx-version-min=26.0 -DCEF_API_VERSION=15600 -O2 -Wall -Werror -fblocks "$@"
 }
 compile "$root/browser/helper.c" -o "$helper/Contents/MacOS/Moonship Helper"
-compile -fobjc-arc -dynamiclib "$root/browser/Browser.m" "$root/browser/Control.m" -framework AppKit -framework CoreGraphics -framework ImageIO \
+compile -fobjc-arc -dynamiclib "$root/browser/Browser.m" "$root/browser/Control.m" "$root/browser/Strip.m" -framework AppKit -framework CoreGraphics -framework ImageIO \
     -install_name @rpath/MoonshipBrowser.dylib -o "$frameworks/MoonshipBrowser.dylib"
 sign_browser_code() {
     if [ "$identity" = - ]; then

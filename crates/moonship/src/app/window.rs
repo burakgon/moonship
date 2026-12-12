@@ -669,6 +669,7 @@ enum Pressed {
     Find,
     /// A divider between Panes, dragged to divide its row or column anew.
     Divider(Divider),
+    BrowserDivider(super::browser_pane::Slot),
     /// The Sidebar's edge, dragged to make it wider or narrower: where it
     /// was pressed, and how wide the Sidebar was then, in points.
     Edge { at: f64, width: f64 },
@@ -881,6 +882,10 @@ impl Handler for Viewer {
         let looked_at = self.panes.get(self.focused).map(|pane| pane.id);
         let helper = self.bar.as_ref().and_then(Bar::popup).is_some();
         self.handle(view, event);
+        if let Some(bar) = &mut self.bar {
+            let covered = self.screen.is_some() || self.switching.is_some() || self.renaming.is_some() || self.hooking.is_some() || self.closing.is_some();
+            bar.browsers.sync(view, covered, self.glyphs.scale);
+        }
         if self.bar.as_ref().and_then(Bar::popup).is_some() != helper {
             let title = if helper { "Close Terminal" } else { "Hide Helper" };
             if let Err(reason) = view.retitle(Command::CloseTerminal as isize, title) {
@@ -902,6 +907,18 @@ impl Viewer {
     fn handle(&mut self, view: View, event: Event) {
         match event {
             Event::Wake => self.woken(view),
+            Event::Browser { id, action: 10 } => {
+                if self.bar.as_ref().and_then(Bar::focus) != Some(id) {
+                    self.look_at(view, id);
+                }
+            }
+            Event::Browser { id, action } => {
+                if let Some(bar) = &mut self.bar {
+                    bar.browsers.action(id, action);
+                    self.place();
+                    view.request_frame();
+                }
+            }
             Event::Appearance => self.apply(view, self.settings.clone()),
             // Off the window, the pointer shows no card's or row's buttons,
             // and no link.
@@ -963,6 +980,7 @@ impl Viewer {
                     self.put_away_closing(view);
                     let asked = self.hooking.is_some();
                     self.put_away_hook(view);
+                    let palette = self.switching.as_ref().is_some_and(|s| s.commands);
                     let switching = self.switching.take().is_some();
                     let in_front = asked | switching | self.renaming.take().is_some() | self.screen.is_some();
                     if self.screen.is_some() {
@@ -999,8 +1017,12 @@ impl Viewer {
                             }
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
+                        Command::Commands => {
+                            self.switching = self.bar.as_ref().filter(|_| !palette).map(|_| Switcher::commands());
+                            view.request_frame();
+                        }
                         Command::GoToTerminal => {
-                            self.switching = match switching {
+                            self.switching = match switching && !palette {
                                 true => None,
                                 false => self.bar.as_ref().map(|_| Switcher::default()),
                             };
@@ -1024,12 +1046,18 @@ impl Viewer {
                         Command::Terminal7 => self.show_terminal(view, Some(6)),
                         Command::Terminal8 => self.show_terminal(view, Some(7)),
                         Command::LastTerminal => self.show_terminal(view, None),
-                        Command::DividerLeft => self.nudge(Side::Left),
-                        Command::DividerRight => self.nudge(Side::Right),
-                        Command::DividerUp => self.nudge(Side::Up),
-                        Command::DividerDown => self.nudge(Side::Down),
+                        Command::DividerLeft => self.nudge(view, Side::Left),
+                        Command::DividerRight => self.nudge(view, Side::Right),
+                        Command::DividerUp => self.nudge(view, Side::Up),
+                        Command::DividerDown => self.nudge(view, Side::Down),
                         Command::BalanceSplit => {
-                            if let Some(bar) = &self.bar
+                            if let Some(bar) = &mut self.bar && let Some(id) = bar.focus()
+                                && let Some(slot) = bar.browsers.slots.iter().find(|s| s.id == id && !s.zoom).copied()
+                            {
+                                bar.browsers.resize(slot, None);
+                                self.place();
+                                view.request_frame();
+                            } else if let Some(bar) = &self.bar
                                 && let Some(id) = bar.focus()
                                 && bar.split_ids().len() > 1
                             {
@@ -1045,9 +1073,10 @@ impl Viewer {
                         Command::PaneUp => self.focus_pane(view, Side::Up),
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
-                        Command::Browser => {
-                            if let Err(reason) = view.browser("toggle") {
-                                eprintln!("moonship: {reason}");
+                        Command::Browser | Command::FocusBrowser => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                                let action = if number == Command::Browser as isize { "toggle" } else { "focus" };
+                                let _ = view.browser(&format!("{action} {id}"));
                             }
                         }
                         Command::Help => self.open(HELP),
@@ -1261,7 +1290,7 @@ impl Viewer {
                     {
                         // Never send a failed in-app navigation to the
                         // user's personal browser without their request.
-                        if let Err(reason) = view.browser(&format!("open {uri}")) {
+                        if let Err(reason) = view.browser(&format!("open {} {uri}", self.panes[i].id)) {
                             eprintln!("moonship: {reason}");
                         }
                     } else {
@@ -1343,6 +1372,11 @@ impl Viewer {
                             self.forget_pointer(view);
                             match button {
                                 Button::New => self.new_terminal(),
+                                Button::Commands => self.handle(view, Event::Command(Command::Commands as isize)),
+                                Button::Browser(id) => {
+                                    self.look_at(view, id);
+                                    let _ = view.browser(&format!("toggle {id}"));
+                                }
                                 Button::NewHelper(id) => self.new_helper(id, None),
                                 Button::Hide(id) => self.dismiss(view, id),
                                 Button::Detach(id) => self.detach_helper(id),
@@ -1432,6 +1466,15 @@ impl Viewer {
                             }
                         }
                     }
+                    Some(Pressed::BrowserDivider(slot)) => {
+                        let reset = mouse.kind == MouseKind::Down && mouse.clicks > 1;
+                        if reset { self.pressed = None; }
+                        if (reset || matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up)) && let Some(bar) = &mut self.bar {
+                            bar.browsers.resize(slot, (!reset).then_some((mouse.x,mouse.y)));
+                            self.place();
+                            view.request_frame();
+                        }
+                    }
                     Some(Pressed::Divider(divider)) => {
                         if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) {
                             let _ = self.requests.send((divider.to((mouse.x, mouse.y)), None));
@@ -1491,7 +1534,15 @@ impl Viewer {
                     None => {}
                 }
             }
-            Event::Scroll(_) if self.switching.is_some() || self.renaming.is_some() => {}
+            Event::Scroll(scroll) if self.switching.is_some() => {
+                if let Some((card, matches)) = self.switcher() && card.inside(scroll.x, scroll.y)
+                    && let Some(switcher) = &mut self.switching
+                {
+                    switcher.scroll(scroll.dy,scroll.precise,matches.len());
+                    view.request_frame();
+                }
+            }
+            Event::Scroll(_) if self.renaming.is_some() => {}
             Event::Scroll(scroll) => {
                 if self.screen.is_none() && self.hooking.is_none() && self.closing.is_none()
                     && let Some(bar) = &mut self.bar && bar.owns(scroll.x)
@@ -2143,6 +2194,7 @@ impl Viewer {
             Some(bar) if let Some(id) = bar.entry_at(x, y) => Some(Pressed::Entry(id)),
             Some(bar) if let Some(button) = bar.button_at(x, y) => Some(Pressed::Button(button)),
             // Before the head, which moves the window, and the rows' margin.
+            Some(bar) if let Some(slot) = bar.browsers.slots.iter().find(|s| s.divider.contains(x,y)) => Some(Pressed::BrowserDivider(*slot)),
             Some(bar) if bar.edge_at(x, y) => Some(Pressed::Edge { at: x, width: bar.width() }),
             Some(bar) if bar.moves_window(x, y) => Some(Pressed::Chrome),
             Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false, by_row: true }),
@@ -2252,6 +2304,8 @@ impl Viewer {
     fn point(&mut self, x: f64, y: f64) {
         self.pointer = match self.pressed.or_else(|| self.target(x, y)) {
             Some(Pressed::Pane(_)) if self.link.is_some() => Pointer::Link,
+            Some(Pressed::BrowserDivider(slot)) if slot.across() => Pointer::ResizeAcross,
+            Some(Pressed::BrowserDivider(_)) => Pointer::ResizeDown,
             Some(Pressed::Divider(divider)) if divider.across() => Pointer::ResizeAcross,
             Some(Pressed::Divider(_)) => Pointer::ResizeDown,
             Some(Pressed::Edge { .. }) => Pointer::ResizeAcross,
@@ -2456,7 +2510,14 @@ impl Viewer {
 
     /// Moves a divider of the focused Pane a step toward `side`; the Core
     /// tells the Split as it is then.
-    fn nudge(&mut self, side: Side) {
+    fn nudge(&mut self, view: View, side: Side) {
+        if let Some(bar) = &mut self.bar && let Some(id) = bar.focus()
+            && bar.browsers.nudge(id, side)
+        {
+            self.place();
+            view.request_frame();
+            return;
+        }
         if let Some(request) = self.bar.as_ref().and_then(|bar| bar.nudge(side)) {
             let _ = self.requests.send((request, None));
         }
@@ -2472,6 +2533,12 @@ impl Viewer {
 
     /// Gives keys to the Pane bordering the focused one on `side`, if any.
     fn focus_pane(&mut self, view: View, side: Side) {
+        if let Some(bar) = &self.bar && let Some(id) = bar.focus()
+            && bar.browsers.slots.iter().any(|s| s.id == id && s.side == side)
+        {
+            let _ = view.browser(&format!("focus {id}"));
+            return;
+        }
         if let Some(id) = self.bar.as_ref().and_then(|bar| bar.pane_in(side)) {
             self.look_at(view, id);
         }
@@ -2626,13 +2693,14 @@ impl Viewer {
     /// shows.
     fn switcher(&self) -> Option<(Card, Vec<u32>)> {
         let (switcher, bar) = (self.switching.as_ref()?, self.bar.as_ref()?);
-        let mut matches = bar.matching(&switcher.text);
+        let mut matches = if switcher.commands { super::switcher::matching_actions(&switcher.text) } else { bar.matching(&switcher.text) };
         if let Some(parent) = switcher.parent {
             matches.retain(|&id| bar.parent(id) == Some(parent));
         }
         let chosen = switcher.chosen(&matches).and_then(|id| matches.iter().position(|&m| m == id)).unwrap_or(0);
         let mut card = Card::new(bar.main_area(), self.glyphs.scale, &matches, chosen);
         card.helpers = switcher.parent.is_some();
+        card.commands = switcher.commands;
         Some((card, matches))
     }
 
@@ -2681,6 +2749,10 @@ impl Viewer {
                     Separator,
                     Do("Close Terminal", row_tag(id, ROW_CLOSE), "", 0),
                 ]);
+                if macos::browser::available() {
+                    let title = if self.bar.as_ref().is_some_and(|bar| bar.browsers.visible(id)) { "Hide Browser Pane" } else { "Show Browser Pane" };
+                    items.insert(items.len() - 4, Do(title, Command::Browser as isize, "", 0));
+                }
                 Some(items)
             }
             Pressed::Row { id: Some(id), .. } => {
@@ -2792,8 +2864,12 @@ impl Viewer {
 
     /// Shows the Terminal the switcher chose, and puts it away.
     fn switch_to(&mut self, view: View, id: Option<u32>) {
-        self.switching = None;
+        let commands = self.switching.take().is_some_and(|s| s.commands);
         match id {
+            Some(id) if commands => {
+                view.request_frame();
+                self.handle(view, Event::Command(id as isize));
+            }
             Some(id) => self.look_at(view, id),
             None => view.request_frame(),
         }
@@ -3236,8 +3312,9 @@ impl Viewer {
                 }
                 _ => reply(Err(format!("not a size: {width} {height}"))),
             },
-            ["browser", action @ ("state" | "take" | "return" | "close" | "toggle" | "next")] => {
-                match view.browser(action) {
+            ["browser", action] if matches!(*action, "state" | "take" | "return" | "close" | "toggle" | "next") || action.starts_with("click-") => {
+                let id = self.bar.as_ref().and_then(Bar::focus).unwrap_or_default();
+                match view.browser(&format!("{action} {id}")) {
                     Ok(value) => reply_text(&value),
                     Err(reason) => reply(Err(reason)),
                 }

@@ -2,6 +2,7 @@
 
 mod alerts;
 mod boxes;
+mod browser_pane;
 pub mod glyphs;
 mod keys;
 mod pane;

@@ -16,14 +16,21 @@ const HELP: &str = r#"Open a web page in Moonship from a Moonship Terminal.
 
 moonship browser status
 moonship browser open <http(s)://url>     print a new page id
+moonship browser open --background <url>  keep the pane and focus as they are
 moonship browser list                      pages owned by this Terminal
 moonship browser show <page>               bring the page back into view
 moonship browser close <page>
 moonship browser navigate <page> <url>
 moonship browser back|forward|reload|stop <page>
-moonship browser wait <page> [selector]    wait for load or a CSS match
+moonship browser wait <page> [selector]    wait for load or a visible CSS match
+moonship browser wait-text <page> <text>   wait for visible page text
+moonship browser text <page> [selector]    read rendered text
+moonship browser picked <page>             read the user’s element selection
 moonship browser snapshot <page>           accessible names, roles and node ids
 moonship browser click <page> <selector>   CSS selector or @node-id
+moonship browser hover <page> <selector>   CSS selector or @node-id
+moonship browser fill <page> <selector> <text>
+moonship browser select <page> <selector> <value>
 moonship browser type <page> <text>        insert at the focused field
 moonship browser key <page> <key>          e.g. Enter, Tab, Escape, ArrowDown
 moonship browser scroll <page> <dx> <dy>
@@ -36,6 +43,9 @@ moonship browser cdp <page> <method> [params-json]
 moonship browser devtools <page>
 moonship browser release <page>            give control to the user
 
+Use a page id, or current for this Terminal’s selected agent tab. A personal
+tab is never an agent target. The list includes selection and visibility.
+Use a fresh snapshot after navigation and check the outcome of each action.
 Pages open in an isolated Chromium profile for your Terminal. Re-read the
 snapshot after navigation. Stop when the user takes over. Only the user
 can return control. Open Moonship.app before using browser commands."#;

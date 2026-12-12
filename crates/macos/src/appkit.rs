@@ -136,6 +136,8 @@ const US_LAYOUTS: [&str; 3] = ["com.apple.keylayout.US", "com.apple.keylayout.AB
 /// What the view tells its handler.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// A change requested by the native browser pane.
+    Browser { id: u32, action: u32 },
     Key(Key),
     /// Text an input method commits outside a key press, as when a
     /// candidate is clicked, or the emoji picker's.
@@ -703,7 +705,6 @@ impl Window {
                     composed: Cell::new(false),
                     cursor: Cell::new(CGRect::default()),
                     size: Cell::new((0, 0, 1.0)),
-                    browser_width: Cell::new(0.0),
                     wake: Arc::new(Wake { view: view.id() as usize, pending: AtomicBool::new(false) }),
                     pasteboard_name: RefCell::new(None),
                     pasteboard: RefCell::new(None),
@@ -1619,7 +1620,6 @@ struct State {
     /// The text cursor, in points from the view's top left.
     cursor: Cell<CGRect>,
     size: Cell<(usize, usize, f64)>,
-    browser_width: Cell<f64>,
     wake: Arc<Wake>,
     /// A pasteboard of the view's own, for tests: Copy and Paste use the
     /// user's otherwise. Its name, and the pasteboard once it is made.
@@ -2009,19 +2009,13 @@ fn fit(view: Id) {
     layout(view);
 }
 
-// The native panel rides above the Metal layer. Keep the drawable at its
-// actual size and tell the terminal how much space is left beside the panel.
-pub(crate) extern "C" fn reserve_browser(view: Id, points: f64) {
-    if state_of(view).browser_width.replace(points) != points {
-        layout(view);
-    }
+pub(crate) extern "C" fn browser_event(view: Id, id: u32, action: u32) {
+    deliver(view, Event::Browser { id, action });
 }
 
 fn layout(view: Id) {
     let state = state_of(view);
     let (width, height, scale) = state.size.get();
-    let reserved = (state.browser_width.get() * scale).round() as usize;
-    let width = if reserved < width { width - reserved } else { width };
     deliver(view, Event::Resized { width, height, scale });
 }
 

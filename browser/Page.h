@@ -10,6 +10,24 @@
 typedef void (^Response)(NSData *data, NSString *error);
 typedef void (^Completion)(NSDictionary *result, NSString *error);
 
+// Kept in sync with app/browser_pane.rs. The App decides the final
+// rectangle in backing pixels. Chromium never resizes a Terminal.
+typedef NS_ENUM(unsigned, PaneAction) {
+  PaneShow = 1,
+  PaneHide,
+  PaneClosed,
+  PaneZoom,
+  PaneLeft,
+  PaneRight,
+  PaneAbove,
+  PaneBelow,
+  PaneReset,
+  PaneFocus,
+  PaneRegister
+};
+@interface TabStrip : NSView
+@end
+
 @interface Page : NSObject {
 @public
   cef_browser_t *browser;
@@ -23,14 +41,20 @@ typedef void (^Completion)(NSDictionary *result, NSString *error);
 @property(nonatomic) int number;
 @property(nonatomic, copy) NSString *title, *address;
 @property(nonatomic, weak) NSWindow *nativeWindow;
-@property(nonatomic, strong) NSPopUpButton *tabs;
-@property(nonatomic, strong) NSButton *takeControl;
+@property(nonatomic) unsigned anchor;
+@property(nonatomic) BOOL focusWhenShown, zoomed, forgotten;
+@property(nonatomic) unsigned side;
+@property(nonatomic, strong) NSView *strip;
+@property(nonatomic, copy) NSString *activity, *objectGroup;
+@property(nonatomic, strong) NSNumber *picked;
+@property(nonatomic) BOOL picking;
 @property(nonatomic) BOOL paused;
 @property(nonatomic, strong) NSMutableArray *console, *network;
 @property(nonatomic, copy) Completion pending;
 @property(nonatomic) int serial;
 @property(nonatomic, copy) Response response;
 @property(nonatomic) NSUInteger generation;
+- (void)perform:(NSString *)action;
 - (void)newTab:(id)sender;
 - (void)activate:(BOOL)focus;
 - (void)requestClose;
@@ -38,7 +62,15 @@ typedef void (^Completion)(NSDictionary *result, NSString *error);
 - (void)toggleControl;
 @end
 
+@interface Page (Strip)
+- (void)drawTabs:(NSArray<Page *> *)tabs;
+- (BOOL)testClick:(NSString *)identifier;
+@end
+
 @interface Page (Control)
+- (void)pickElement;
+- (void)stopPicking;
+- (void)previewWidth:(int)width height:(int)height;
 - (void)startObserving;
 - (void)cancel:(NSString *)reason;
 - (void)received:(NSDictionary *)result error:(NSString *)error;
@@ -49,3 +81,5 @@ typedef void (^Completion)(NSDictionary *result, NSString *error);
 BOOL webURL(NSString *url);
 NSData *jsonData(id value);
 void agentRequest(unsigned owner, NSArray<NSString *> *args, Response reply);
+
+void refreshTabs(unsigned anchor);

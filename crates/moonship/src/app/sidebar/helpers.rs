@@ -24,7 +24,12 @@ impl Bar {
 
     pub fn tip(&self) -> Option<Cow<'_, str>> {
         let (x, y) = self.pointer?;
+        if self.browsers.slots.iter().any(|s| s.divider.contains(x, y)) {
+            return Some(Cow::Borrowed("Drag to resize · Double-click to balance"));
+        }
         Some(Cow::Borrowed(match self.button_at(x, y)? {
+            Button::Browser(id) if self.browsers.visible(id) => "Hide Browser Pane (⇧⌘B)",
+            Button::Browser(_) => "Show Browser Pane (⇧⌘B)",
             Button::NewHelper(_) => "New Helper (⌥⌘T) · Right-click to choose an agent",
             Button::Hide(_) => "Hide Helper (⌘W)",
             Button::Detach(_) => "Move to Tab",
@@ -36,6 +41,7 @@ impl Bar {
             Button::Right(_) => "New Pane to the Right (⌘D)",
             Button::Below(_) => "New Pane Below (⇧⌘D)",
             Button::New => "New Terminal (⌘T)",
+            Button::Commands => "Search Commands (⇧⌘P)",
             Button::Update => return None,
         }))
     }

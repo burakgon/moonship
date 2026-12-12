@@ -7942,9 +7942,8 @@ fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
     // with the pointer, and how many clicks each was.
     let moves = |app: &mut AppWindow| app.ask("moves");
     assert_eq!(moves(&mut app), "ok");
-    // The Sidebar's head, left of its button, which is the button's own: as
-    // soon as it is pressed, as a title bar is.
-    let [x, y, _, h] = described.find("button", "new").unwrap();
+    // Drag the unused part of the head, left of both buttons.
+    let [x, y, _, h] = described.find("button", "commands").unwrap();
     let head = (x - 40, y + h / 2);
     assert_eq!(app.ask(&format!("mouse down 0 {} {}", head.0, head.1)), "ok");
     assert_eq!(moves(&mut app), "ok 1");
@@ -13818,7 +13817,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v3.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v4.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15137,9 +15136,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v3.md");
+    let latest = include_str!("../skills/moonship-v4.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "3");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "4");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -15155,10 +15154,13 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     for path in [&shared, &claude] {
         assert_eq!(std::fs::read_to_string(path).unwrap(), latest);
     }
+    std::fs::write(&shared, include_str!("../skills/moonship-v3.md")).unwrap();
+    refresh();
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 3", "version 4"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 4", "version 5"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
@@ -15166,4 +15168,27 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     std::fs::remove_file(&shared).unwrap();
     refresh();
     assert!(!shared.exists() && !home.join(".codex/hooks.json").exists() && !home.join(".claude/settings.json").exists());
+}
+
+#[test]
+fn command_palette_runs_the_matching_menu_action_without_typing_into_the_terminal() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &id]);
+    let mut app = AppWindow::open_app(&ms);
+    let layout = app.describe_until(|d| d.find("pane", &id).is_some());
+    let [x, y, w, h] = layout.find("button", "commands").unwrap();
+    assert_eq!(app.ask(&format!("click {} {}", x+w/2, y+h/2)), "ok");
+    app.describe_until(|d| cards(d) == ["switcher"]);
+    assert_eq!(app.ask("commit rename term"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| cards(d) == ["rename"]);
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| cards(d).is_empty());
+    let palette = menu_command(&mut app, "View", "Command Palette…");
+    assert_eq!(app.ask(&format!("command {palette}")), "ok");
+    assert_eq!(app.ask("commit pane below"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| cards(d).is_empty() && rows(d).len() == 2);
+    assert!(!ms.ok(&["read", &id]).contains("rename term"));
 }
