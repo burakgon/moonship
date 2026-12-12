@@ -87,8 +87,21 @@ impl Moonship {
         command
     }
 
+    /// Runs a command to its end, within two minutes: under a Core or a
+    /// Keeper that never answers, it fails the test instead of hanging it.
     fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().unwrap()
+        let child = self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let pid = child.id().to_string();
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(child.wait_with_output()));
+        match done.recv_timeout(Duration::from_secs(120)) {
+            Ok(output) => output.unwrap(),
+            Err(_) => {
+                // Not yet waited for, so the number is still its own.
+                let _ = Command::new("kill").args(["-9", &pid]).status();
+                panic!("`moonship {}` did not end within two minutes", args.join(" "));
+            }
+        }
     }
 
     /// Starts `moonship watch <id>` and returns once it is watching. Its
@@ -478,8 +491,16 @@ fn no_output_is_lost_or_repeated_across_a_handoff() {
     let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).next_back().unwrap_or(0);
     assert!(shown < N, "the counter had already finished before the Handoff:\n{screen}");
 
-    let mut out = String::new();
-    watcher.stdout.as_mut().unwrap().read_to_string(&mut out).unwrap();
+    // Read apart from the test: a Keeper that passes nothing on keeps the
+    // watcher, and whoever reads all it writes, waiting for ever.
+    let mut stdout = watcher.stdout.take().unwrap();
+    let (send, all) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = stdout.read_to_string(&mut out);
+        let _ = send.send(out);
+    });
+    let out = all.recv_timeout(Duration::from_secs(30)).expect("the watcher never came to the end");
     assert!(finish(watcher, Duration::from_secs(20)).success(), "the watcher failed");
     // The tty itself sends "\r\r\n" now and then: when its queue fills between
     // the two bytes it makes of "\n", it sends the "\r" again (measured on a
