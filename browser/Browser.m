@@ -18,7 +18,7 @@ static __weak NSView *terminal;
 static void (*notifyPane)(void *, unsigned, unsigned);
 static NSMutableDictionary<NSNumber *, Page *> *current;
 static NSMutableDictionary<NSNumber *, NSValue *> *frames;
-static BOOL testing, started, quitting, dragging;
+static BOOL testing, isolatedProfile, started, quitting, dragging;
 static NSMutableArray<Page *> *pages;
 static Page *selected;
 static NSTimeInterval activated;
@@ -139,6 +139,7 @@ static NSArray<Page *> *group(unsigned anchor);
 static void fitBrowser(void);
 static void checkTermination(void);
 static void assistPump(void);
+static void finishBrowserInput(void);
 static Page *newPage(unsigned anchor, NSString *url, NSString **error);
 static Page *attachView(cef_browser_view_t *view, unsigned anchor, BOOL popup);
 static void switchPage(NSInteger delta);
@@ -199,21 +200,65 @@ static NSString *browserKey(NSEvent *event) {
   }
 }
 
+// A Chrome menu is a popup-level child of the browser. An outside press
+// dismisses it through a local event monitor. Remember the owner before
+// dispatch, while the menu is still present. Never intercept its items,
+// submenus, address suggestions or a sheet.
+static NSWindow *outsideMenuPress(NSEvent *event) {
+  NSWindow *owner = NSApp.keyWindow;
+  NSWindow *parent = terminal.window;
+  if (testing || !parent || owner.parentWindow != parent || !owner.childWindows.count ||
+      (event.window != parent && event.window != owner) || !browserFirstMouse(event.timestamp))
+    return nil;
+  for (NSWindow *child in owner.childWindows)
+    if (child.visible && child.level == NSPopUpMenuWindowLevel)
+      return owner;
+  return nil;
+}
+
+// A page's context menu is an AppKit NSMenu. Its tracking loop
+// consumes events before sendEvent: until the closing animation ends.
+static __weak NSMenu *contextMenu;
+
 @interface MoonshipApplication : NSApplication <CefAppProtocol>
 @property(getter=isHandlingSendEvent) BOOL handlingSendEvent;
 @end
 
 @implementation MoonshipApplication
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask
+                         untilDate:(NSDate *)date
+                            inMode:(NSRunLoopMode)mode
+                           dequeue:(BOOL)dequeue {
+  NSEvent *event = [super nextEventMatchingMask:mask untilDate:date inMode:mode dequeue:dequeue];
+  // Let AppKit consume the dismissal itself. End tracking immediately
+  // so the next click reaches its target. Leave submenus to AppKit.
+  if (dequeue && [mode isEqual:NSEventTrackingRunLoopMode] && contextMenu) {
+    BOOL outside = event.type == NSEventTypeLeftMouseDown && event.window &&
+                   (event.window == terminal.window || event.window == NSApp.keyWindow);
+    BOOL escape = event.type == NSEventTypeKeyDown && event.keyCode == kVK_Escape &&
+                  !contextMenu.highlightedItem.submenu &&
+                  !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                                           NSEventModifierFlagOption | NSEventModifierFlagShift));
+    if ((outside || escape) && browserFirstMouse(event.timestamp))
+      [contextMenu cancelTrackingWithoutAnimation];
+  }
+  return event;
+}
 - (void)sendEvent:(NSEvent *)event {
   // Only explicit --control gestures belong to a private test window.
   // Physical mouse motion may otherwise interrupt a scripted drag.
   if (testing && event.type == NSEventTypeMouseMoved && event.window == terminal.window)
     return;
+  BOOL press = event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+               event.type == NSEventTypeOtherMouseDown;
+  BOOL release = event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeRightMouseUp ||
+                 event.type == NSEventTypeOtherMouseUp;
+  BOOL input = started && (press || release || event.type == NSEventTypeKeyDown ||
+                           event.type == NSEventTypeKeyUp);
+  BOOL browserInput = input && (event.window != terminal.window || NSApp.keyWindow != terminal.window);
   BOOL old = self.handlingSendEvent;
   self.handlingSendEvent = YES;
   @try {
-    BOOL press = event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
-                 event.type == NSEventTypeOtherMouseDown;
     if (event.type == NSEventTypeKeyDown || press) {
       for (Page *p in current.allValues) {
         if (event.window && p.nativeWindow == event.window) {
@@ -352,7 +397,19 @@ static NSString *browserKey(NSEvent *event) {
         return;
       }
     }
+    NSWindow *owner = press && started ? outsideMenuPress(event) : nil;
     [super sendEvent:event];
+    // Chromium can keep mouse capture and an overlapping omnibox popup
+    // throughout the menu fade, swallowing the next click. Let Chrome
+    // consume the dismissal first. Resigning key ends capture immediately.
+    // Restore the browser only if it was the destination of this press.
+    NSWindow *parent = terminal.window;
+    if (owner && owner.keyWindow && owner.parentWindow == parent && NSApp.active &&
+        !parent.attachedSheet && !NSApp.modalWindow) {
+      [parent makeKeyWindow];
+      if (event.window == owner && parent.keyWindow && owner.parentWindow == parent)
+        [owner makeKeyWindow];
+    }
     // A cancelled drag, dismissed menu or control that did not select a
     // new pane can leave the parent key while Chromium is still selected.
     if (!testing && (press || event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeRightMouseUp) &&
@@ -365,6 +422,8 @@ static NSString *browserKey(NSEvent *event) {
     }
   } @finally {
     self.handlingSendEvent = old;
+    if (browserInput)
+      finishBrowserInput();
   }
 }
 - (void)terminate:(id)sender {
@@ -401,7 +460,7 @@ static void checkTermination(void) {
 // earlier work. There is no periodic timer on a terminal at rest.
 static uint64_t ticket;
 static dispatch_time_t deadline;
-static BOOL working;
+static BOOL working, runAgain;
 static void schedule(cef_browser_process_handler_t *p, int64_t delay) {
   dispatch_time_t due = dispatch_time(DISPATCH_TIME_NOW, MIN(MAX(delay, 0), 60000) * NSEC_PER_MSEC);
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -414,12 +473,19 @@ static void schedule(cef_browser_process_handler_t *p, int64_t delay) {
         return;
       deadline = 0;
       if (working) {
-        schedule(NULL, 1);
+        runAgain = YES;
         return;
       }
       working = YES;
-      fn_cef_do_message_loop_work();
-      working = NO;
+      @try {
+        fn_cef_do_message_loop_work();
+      } @finally {
+        working = NO;
+        if (runAgain) {
+          runAgain = NO;
+          schedule(NULL, 0);
+        }
+      }
     });
   });
 }
@@ -449,6 +515,18 @@ static void pumpStep(void) {
 static void assistPump(void) {
   remaining = 40;
   if (!assisting)
+    pumpStep();
+}
+// A menu can start closing without scheduling another CEF wakeup. Its
+// animation and capture release span several turns of the external pump.
+// Share the existing timer, coalesce bursts and let it stop at rest.
+static void finishBrowserInput(void) {
+  if (!started || quitting || !pages.count)
+    return;
+  remaining = MAX(remaining, 12);
+  if (assisting)
+    schedule(NULL, 0);
+  else
     pumpStep();
 }
 void assistCapture(void) {
@@ -811,14 +889,14 @@ static NSString *startChromium(void) {
                   "--use-mock-keychain",
                   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                   NULL};
-  // Only the private test window uses Chromium's test keychain.
-  cef_main_args_t argv = {testing ? 6 : 4, args};
+  // Both test modes use a private profile and Chromium's test keychain.
+  cef_main_args_t argv = {isolatedProfile ? 6 : 4, args};
   NSString *home = NSProcessInfo.processInfo.environment[@"HOME"];
   if (!home.isAbsolutePath)
     return @"Missing home directory";
   NSString *root = [home stringByAppendingPathComponent:
                              @"Library/Application Support/com.bgnresearch.moonship/Chromium"];
-  if (testing) {
+  if (isolatedProfile) {
     NSString *runtime = NSProcessInfo.processInfo.environment[@"MOONSHIP_RUNTIME_DIR"];
     if (!runtime.isAbsolutePath)
       return @"Tests require a private runtime directory";
@@ -868,6 +946,7 @@ static void detach(Page *page) {
     [terminal.window removeChildWindow:page.nativeWindow];
     if (page->window)
       page->window->hide(page->window);
+    finishBrowserInput();
   }
 }
 // Native child windows normally cover the Metal drag preview. Keep each
@@ -1525,6 +1604,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     frames = [NSMutableDictionary dictionary];
     current = [NSMutableDictionary dictionary];
     testing = !strcmp(action, "bind-test");
+    isolatedProfile = testing || !strcmp(action, "bind-window-test");
     pages = [NSMutableArray array];
     nextNumber = (int)arc4random_uniform(900000) + 100000;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -1532,6 +1612,27 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     [center addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil
                     usingBlock:^(NSNotification *note) {
                       activated = NSProcessInfo.processInfo.systemUptime;
+                      finishBrowserInput();
+                    }];
+    [center addObserverForName:NSApplicationDidResignActiveNotification object:NSApp queue:nil
+                    usingBlock:^(NSNotification *note) {
+                      finishBrowserInput();
+                    }];
+    [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) {
+                      // Tracking can start after mouse-up. Control-click
+                      // also opens a context menu with a left press.
+                      NSMenu *menu = note.object;
+                      NSWindow *key = NSApp.keyWindow;
+                      if (!testing && terminal.window && key.parentWindow == terminal.window &&
+                          NSApp.currentEvent.window == key && !menu.supermenu && menu != NSApp.mainMenu)
+                        contextMenu = menu;
+                    }];
+    [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) {
+                      if (contextMenu == note.object)
+                        contextMenu = nil;
+                      finishBrowserInput();
                     }];
     for (NSString *event in @[
            NSWindowDidResizeNotification, NSWindowDidChangeScreenNotification,

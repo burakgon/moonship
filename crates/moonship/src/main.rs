@@ -91,9 +91,10 @@ fn main() -> ExitCode {
         ["render", id, path, "--theme", theme] => render(id, path, Some(theme)),
         // Opened from the Finder or the Dock, the bundle's binary is told
         // nothing: it is the App.
-        [] if bundled() => app::window::run_app(false),
-        ["app"] => app::window::run_app(false),
-        ["app", "--control"] => app::window::run_app(true),
+        [] if bundled() => app::window::run_app(app::window::Mode::Normal),
+        ["app"] => app::window::run_app(app::window::Mode::Normal),
+        ["app", "--control"] => app::window::run_app(app::window::Mode::Control),
+        ["app", "--control", "--window-input"] => app::window::run_app(app::window::Mode::WindowInput),
         ["app", id] => app_window(id, false),
         ["app", id, "--control"] => app_window(id, true),
         ["attach", id] => match id.parse() {

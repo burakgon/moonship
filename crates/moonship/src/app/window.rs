@@ -6,7 +6,8 @@
 //!
 //! With `--control`, the App never shows its window and can never become
 //! active, so it never takes focus: it obeys lines on standard input
-//! instead, for tests, and answers each on standard output.
+//! instead, for tests, and answers each on standard output. The explicit
+//! --window-input variant gives the isolated test a real key window.
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -225,8 +226,17 @@ fn read_settings(now: &Settings) -> Option<(Settings, Vec<settings::Problem>)> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Control,
+    /// An isolated test profile with ordinary AppKit input and focus.
+    WindowInput,
+}
+
 /// The App: the Sidebar and the Main area, until the window is closed.
-pub fn run_app(control: bool) -> Result<(), String> {
+pub fn run_app(mode: Mode) -> Result<(), String> {
+    let control = mode != Mode::Normal;
     // Finder installs and manual replacements do not run the updater.
     if !control && let Err(reason) = agents::refresh() {
         eprintln!("moonship: cannot refresh agent skills: {reason}");
@@ -249,12 +259,16 @@ pub fn run_app(control: bool) -> Result<(), String> {
     if let Err(reason) = macos::browser::prepare() {
         eprintln!("moonship: browser initialization failed: {reason}");
     }
-    let (window, app, waker, controls) = open(control, APP_SIZE, true, writer, Some(bar), |_, _, _| Vec::new())?;
+    let (window, app, waker, controls) = open(mode, APP_SIZE, true, writer, Some(bar), |_, _, _| Vec::new())?;
     // The Dock's menu, and folders given to the App from outside it; the
     // App comes forward for them, unless a test drives it.
     window.view().serve(&menus::DOCK, !control)?;
     if macos::browser::available() {
-        window.view().browser(if control { "bind-test" } else { "bind" })?;
+        window.view().browser(match mode {
+            Mode::Normal => "bind",
+            Mode::Control => "bind-test",
+            Mode::WindowInput => "bind-window-test",
+        })?;
         if let Err(reason) = crate::browser::listen() {
             eprintln!("moonship: browser control unavailable: {reason}");
         }
@@ -262,6 +276,9 @@ pub fn run_app(control: bool) -> Result<(), String> {
     let follower = waker.clone();
     std::thread::spawn(move || sidebar::follow(&told, &follower));
     if control {
+        if mode == Mode::WindowInput {
+            window.show();
+        }
         std::thread::spawn(move || read_controls(&controls, &waker));
     } else {
         // Where it was left, as Ghostty's and Rex's open; never in a test,
@@ -285,7 +302,8 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let size = (f64::from(cols) * cell.0 as f64 / SCALE, f64::from(rows) * cell.1 as f64 / SCALE);
     let reading = live.clone();
     let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
-    let (window, app, waker, controls) = open(control, size, false, writer, None, panes)?;
+    let mode = if control { Mode::Control } else { Mode::Normal };
+    let (window, app, waker, controls) = open(mode, size, false, writer, None, panes)?;
     let reader = waker.clone();
     std::thread::spawn(move || pane::read(stream, id, &reading, &reader));
     if control {
@@ -301,14 +319,15 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
 /// Opens the window, `size` points, and starts the thread that asks the
 /// Core what it is asked to on `writer`; the window does not show yet.
 fn open(
-    control: bool,
+    mode: Mode,
     size: (f64, f64),
     seamless: bool,
     writer: UnixStream,
     bar: Option<Bar>,
     panes: impl FnOnce(mpsc::Sender<Ask>, (usize, usize), f64) -> Vec<Pane>,
 ) -> Result<(Window, App, Waker, Controls), String> {
-    let app = App::new(if control { Policy::Prohibited } else { Policy::Regular })?;
+    let control = mode != Mode::Normal;
+    let app = App::new(if mode == Mode::Control { Policy::Prohibited } else { Policy::Regular })?;
     let hidden = bar.as_ref().is_some_and(Bar::hidden);
     if control {
         // Tests must not hang on the user's appearance: the App's stands in

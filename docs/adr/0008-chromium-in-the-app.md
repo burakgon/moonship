@@ -63,8 +63,30 @@ its header or a Sidebar row without requiring a second click. The native
 integration test sends events into both windows through NSApplication
 and verifies input in the real terminal.
 
-The control harness runs without a key window. Also check the normal App
-with an isolated profile and a terminal that reports mouse presses.
+The Chrome menu can keep mouse capture and address suggestions during
+its closing animation. A click outside the popup goes through AppKit
+once. If Chromium still owns the key window after dispatch, Moonship
+hands focus back to the parent and restores the browser when the press
+was inside it. An AppKit page context menu uses its own tracking loop.
+An outside click or plain Escape can end that tracking without a fade.
+A bounded burst of CEF work lets popups finish closing even when no
+more input arrives. Nested calls defer work until the current call
+returns. Neither path replays the press onto the page underneath.
+
+The normal control harness runs without a key window. To test native
+input, use `python3 -I tools/test-chromium.py target/Moonship.app --window-input`.
+This opt-in test needs macOS Accessibility and permission to post input
+events. It brings a private test window to the foreground and moves the
+pointer. Leave the mouse and keyboard idle during the run. The driver
+checks the foreground process and click target before pressing. It
+opens both menus, types in the address bar, counts trusted clicks in
+two web inputs, checks for unintended button activation and verifies
+terminal echo. It issues no agent commands during those interactions.
+Set `MOONSHIP_INPUT_ROUNDS=100` for repeated runs with delays through
+400 ms and a one-second check for lingering windows.
+
+Also check the normal App with an isolated profile and a terminal
+that reports mouse presses.
 
 1. Focus a web input, click the terminal once and type. Verify the PTY
    receives the press, release and key. The web input should stay empty.

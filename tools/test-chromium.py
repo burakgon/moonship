@@ -1,4 +1,4 @@
-"""Exercise the browser in Moonship.app via two real PTYs and a local web page."""
+"""Exercise Chromium via PTYs and a local site. --window-input also needs the foreground."""
 import http.server
 import json
 import os
@@ -43,7 +43,25 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in ("/", "/next"):
+        if self.path == "/input":
+            self.reply(b"""<!doctype html><meta charset=utf-8><title>Mouse input</title>
+<style>input,button{position:absolute;height:28px;width:120px}</style>
+<input id=topField autocomplete=off style="left:145px;top:15px">
+<input id=target autocomplete=off style="left:20px;bottom:60px">
+<button id=dismiss style="left:5px;bottom:135px;width:55px">Test</button>
+<script>
+window.hits = [0,0,0];
+window.misclicks = 0;
+window.escapes = 0;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') escapes++ });
+for (const type of ['mousedown','click'])
+    document.getElementById('dismiss').addEventListener(type, () => misclicks++);
+['mousedown','mouseup','click'].forEach((type,i) => {
+    for (const input of document.querySelectorAll('input'))
+        input.addEventListener(type, e => {if (e.isTrusted) hits[i]++});
+});
+</script>""", "text/html")
+        elif self.path in ("/", "/next"):
             self.reply(DOC, "text/html")
         else:
             self.send_error(404)
@@ -85,7 +103,7 @@ def retry(fn):
     return value
 
 
-def exercise(home, cli, httpd, listener):
+def exercise(home, cli, httpd, listener, window_input=False):
     (home / "settings").write_text("updates = off\n")
     env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(home), SHELL="/bin/sh",
                LANG="en_US.UTF-8", MOONSHIP_RUNTIME_DIR=str(home / "run"),
@@ -143,6 +161,33 @@ def exercise(home, cli, httpd, listener):
     try:
         tid, run = terminal()
         retry(lambda: url in ms("read", tid))
+        if window_input:
+            # The hidden window has no key-window transitions. Test real
+            # input with the same isolated Core and Chromium test profile.
+            driver = home / "clicks"
+            subprocess.run(["xcrun", "swiftc", str(Path(__file__).with_name("browser-input.swift")),
+                            "-o", driver], check=True)
+            proc = subprocess.Popen([cli, "app", "--control", "--window-input"], env=env,
+                                    cwd=home, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            retry(lambda: "pane " + tid + " " in ask("describe"))
+            retry(lambda: (home / "run" / "browser.sock").is_socket())
+            page = str(run("open", url + "input"))
+            run("wait", page, "#target")
+            # An agent command keeps CEF awake for a second. Stay off the
+            # browser socket throughout the native interaction.
+            time.sleep(1.5)
+            rounds = int(os.environ.get("MOONSHIP_INPUT_ROUNDS", "8"))
+            assert 1 <= rounds <= 100
+            subprocess.run([driver, str(proc.pid), str(cli), str(rounds)], check=True,
+                           timeout=10 + rounds * 5)
+            retry(lambda: ms("read", tid).splitlines()[-1:] == ["z"])
+            proof = run("eval", page, "[...hits,misclicks,escapes,topField.value,target.value]")
+            assert proof == [2 * rounds] * 3 + [0, 0, "z" * rounds, "z" * rounds], proof
+            print("Native menu, address bar, web and terminal input passed", proof)
+            run("close", page)
+            proc.stdin.close()
+            assert proc.wait(timeout=10) == 0
+            return
         proc = subprocess.Popen([cli, "app", "--control"], env=env, cwd=home,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         m = retry(lambda: re.search(r"^pane " + tid + r" (\d+) (\d+)",
@@ -743,6 +788,6 @@ if __name__ == "__main__":
             httpd.received = []
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
             try:
-                exercise(Path(wd).resolve(), cli, httpd, listener)
+                exercise(Path(wd).resolve(), cli, httpd, listener, "--window-input" in sys.argv[2:])
             finally:
                 httpd.shutdown()
