@@ -806,6 +806,10 @@ impl Core {
                     Reply::Foreground { name, busy }
                 }
             },
+            Request::Programs => Reply::Text {
+                text: crate::directory::programs().into_iter().take(1024)
+                    .map(|(name, state)| format!("{name}\t{state}\n")).collect(),
+            },
             Request::Directory => {
                 let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
                 let mut live: Vec<_> = self.terminals.iter().filter_map(|(&id, t)| {

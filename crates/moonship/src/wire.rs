@@ -47,6 +47,7 @@ pub enum Request {
     Attach { id: u32 },
     /// Live Agents only, without the text of any Terminal.
     Directory,
+    Programs,
     Consult(crate::consult::Call),
     /// The Status of every Agent.
     Status,
@@ -300,6 +301,7 @@ impl Request {
             }
             Request::Attach { id } => w.tag(9).u32(*id),
             Request::Directory => w.tag(37),
+            Request::Programs => w.tag(39),
             Request::Consult(call) => { call.write(w.tag(38)); &mut w }
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
@@ -413,6 +415,7 @@ impl Request {
             35 => Request::CloseWith { id: r.u32()?, helpers: (0..r.0.len() / 4).map(|_| r.u32()).collect::<Option<_>>()? },
             36 => Request::Owner { pid: r.u32()? },
             37 => Request::Directory,
+            39 => Request::Programs,
             38 => Request::Consult(crate::consult::Call::read(&mut r)?),
             _ => return None,
         };

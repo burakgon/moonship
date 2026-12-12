@@ -82,9 +82,43 @@ pub fn live() -> Result<Vec<Live>, String> {
     })
 }
 
+/// Query the other installation once for the App's menu, off the UI
+/// thread. A CLI invocation always gets a fresh list. The local PATH is
+/// irrelevant to a program that will run on the other computer.
+fn remote_programs() -> Result<Vec<(String, &'static str)>, String> {
+    let Some(Reply::Text { text }) = crate::cli::ask_running(&Request::Programs).map_err(|e| e.to_string())? else {
+        return Err("could not list the other computer's agent programs".into());
+    };
+    text.lines().map(|line| match line.split_once('\t') {
+        Some((name, state)) if valid_name(name) => Ok((name.to_owned(), match state {
+            "available" => "available",
+            "config-only" => "config-only",
+            "missing" => "missing",
+            _ => return Err("invalid agent program state".into()),
+        })),
+        _ => Err("invalid agent program".into()),
+    }).collect()
+}
+
+static REMOTE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+pub fn load_remote_menu() {
+    std::thread::spawn(|| {
+        if let Ok(entries) = remote_programs() {
+            let _ = REMOTE.set(entries.into_iter().filter(|(_,state)| *state == "available").map(|(name,_)|name).collect());
+        }
+    });
+}
+pub fn in_menu(agent: Agent) -> bool {
+    if crate::bridge::selected().is_some() {
+        REMOTE.get().is_some_and(|entries| entries.iter().any(|name| name==agent.name()))
+    } else {
+        agent.program().is_some()
+    }
+}
+
 pub fn show(json: bool) -> Result<(), String> {
     let live = live()?;
-    let programs = programs();
+    let programs = if crate::bridge::selected().is_some() { remote_programs()? } else { programs() };
     if json {
         let programs = programs
             .iter()

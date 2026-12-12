@@ -239,7 +239,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     let control = mode != Mode::Normal;
     // Finder installs and manual replacements do not run the updater.
     let remote = crate::bridge::selected().is_some();
-    if remote {crate::bridge::follow(false);}
+    if remote {
+        crate::bridge::follow(false);
+        crate::directory::load_remote_menu();
+    }
     if !control && !remote && let Err(reason) = agents::refresh() {
         eprintln!("moonship: cannot refresh agent skills: {reason}");
     }
@@ -2950,7 +2953,7 @@ impl Viewer {
             Pressed::Button(Button::NewHelper(id)) => {
                 // Look for agents only on demand, never as a header draws.
                 let mut items = vec![Do("New Helper", row_tag(id, ROW_HELPER), "", 0)];
-                let found: Vec<_> = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| a.program().is_some()).collect();
+                let found: Vec<_> = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| crate::directory::in_menu(*a)).collect();
                 if !found.is_empty() {
                     items.push(Separator);
                     for &(i, agent) in &found {
@@ -3143,7 +3146,9 @@ impl Viewer {
             ESCAPE => self.renaming = None,
             0x30 if let Some(message) = &mut renaming.message => message.task = !message.task,
             RETURN | ENTER if let Some(message) = &mut renaming.message => {
-                let (_, cwd, env) = cli::new_shell(&self.settings);
+                let (_, mut cwd, env) = cli::new_shell(&self.settings);
+                // The host chooses the actual folder before starting a Helper.
+                if crate::bridge::selected().is_some() { cwd = "/".into(); }
                 let question = crate::consult::Question {
                     parent: renaming.id, agent: message.agent.name().into(), task: message.task, text: renaming.text.trim().into(),
                     cwd, key: crate::consult::receipt().unwrap_or_default(), ..Default::default()

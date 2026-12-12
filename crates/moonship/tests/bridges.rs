@@ -308,8 +308,17 @@ fn the_map_shows_each_live_route_and_can_disconnect_without_closing_a_terminal()
     let pair = Pair::new();
     let id = pair.there.ok(&["open", "--", "cat"]);
     pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    std::fs::create_dir(pair.here.0.join("moonship")).unwrap();
+    pair.here.ok(&[
+        "open",
+        "--",
+        "sh",
+        "-c",
+        r#"cd "$HOME/moonship" && "$MOONSHIP_EXE" --version; exec cat"#,
+    ]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
     until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 442");
     app.ask("computers");
     let scene = app.ask("describe").replace("\\n", "\n");
     assert!(
@@ -476,17 +485,87 @@ fn the_host_sees_and_can_end_an_incoming_bridge_without_losing_the_program() {
 }
 
 #[test]
-fn waiting_for_an_exit_code_resubscribes_after_transport_loss(){
-    let pair=Pair::new();
-    let id=pair.there.ok(&["open","--","sh","-c","read x; exit 23"]);
-    let mut wait=pair.here.command(&["--on","studio","wait",id.trim()]).spawn().unwrap();
+fn waiting_for_an_exit_code_resubscribes_after_transport_loss() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open", "--", "sh", "-c", "read x; exit 23"]);
+    let mut wait = pair
+        .here
+        .command(&["--on", "studio", "wait", id.trim()])
+        .spawn()
+        .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(120));
     assert!(wait.try_wait().unwrap().is_none());
-    let connections=pair.here.0.join("connections");
-    let pid=std::fs::read_to_string(&connections).unwrap();
-    assert!(Command::new("kill").args(["-KILL",pid.trim()]).status().unwrap().success());
-    until(||std::fs::read_to_string(&connections).unwrap().lines().count()==2 && pair.here.ok(&["bridge","status","studio"]).contains("online"));
-    pair.there.ok(&["write",id.trim(),"exit\r"]);
-    until(||wait.try_wait().unwrap().is_some());
-    assert_eq!(wait.wait().unwrap().code(),Some(23));
+    let connections = pair.here.0.join("connections");
+    let pid = std::fs::read_to_string(&connections).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", pid.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    until(|| {
+        std::fs::read_to_string(&connections).unwrap().lines().count() == 2
+            && pair.here.ok(&["bridge", "status", "studio"]).contains("online")
+    });
+    pair.there.ok(&["write", id.trim(), "exit\r"]);
+    until(|| wait.try_wait().unwrap().is_some());
+    assert_eq!(wait.wait().unwrap().code(), Some(23));
+}
+
+#[test]
+fn consultations_use_the_hosts_agents_folder_and_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let pair = Pair::new();
+    let folder = pair.there.0.join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let agent = pair.there.0.join(".local/bin/codex");
+    std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    std::fs::write(
+        &agent,
+        r#"#!/bin/sh
+grep -q "over the bridge" || exit 23
+echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let entries = pair.run(&["--on", "studio", "agents"]);
+    assert!(entries.contains("program\tcodex\tavailable\n"), "{entries}");
+    let parent = pair.run(&[
+        "--on",
+        "studio",
+        "open",
+        "--",
+        "sh",
+        "-c",
+        "cd project && echo ready && exec cat",
+    ]);
+    let id = parent.trim();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !pair.run(&["--on", "studio", "read", id]).contains("ready") {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let call = [
+        "--on",
+        "studio",
+        "ask",
+        "--parent",
+        id,
+        "--async",
+        "--key",
+        "check-4",
+        "codex",
+        "over the bridge",
+    ];
+    let receipt = pair.run(&call);
+    assert_eq!(pair.run(&call), receipt);
+    let result = pair.run(&["--on", "studio", "answer", "--timeout", "6", receipt.trim()]);
+    let path = folder.canonicalize().unwrap();
+    assert_eq!(result, format!("host:{}:absent\n", path.display()));
+    assert!(
+        pair.run(&["--on", "studio", "history", receipt.trim()])
+            .contains("over the bridge")
+    );
 }

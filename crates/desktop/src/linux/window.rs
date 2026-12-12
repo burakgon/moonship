@@ -17,6 +17,7 @@ mod input;
 
 type Source = extern "C" fn(Ptr) -> i32;
 library!(c"libgtk-4.so.1",
+    gtk_get_minor_version() -> u32;
     gtk_init_check() -> i32;
     gtk_window_new() -> Ptr;
     gtk_window_destroy(win:Ptr);
@@ -290,8 +291,9 @@ pub(super) extern "C" fn browser_event(_: Ptr, id: u32, action: u32) {
 
 impl App {
     pub fn new(policy: Policy) -> Result<Self, String> {
-        if handle(c"libgtk-4.so.1") == 0 {
-            return Err("install GTK 4.12 or later".into());
+        // SAFETY: the GTK 4 version query needs no display or initialized state.
+        if handle(c"libgtk-4.so.1") == 0 || unsafe { gtk_get_minor_version() } < 14 {
+            return Err("install GTK 4.14 or later".into());
         }
         // SAFETY: App startup happens once, on the main thread.
         unsafe {

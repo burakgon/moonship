@@ -1,6 +1,6 @@
 //! Keep GTK, Pango and the OpenGL driver out of the CLI's startup path.
 //! Resolve only the libraries an operation uses. Symbols have the C ABI
-//! of GTK 4.12, Pango 1.50, libpng 1.6 and OpenGL 3.3.
+//! of GTK 4.14, Pango 1.50, libpng 1.6 and OpenGL 3.3.
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr;
 

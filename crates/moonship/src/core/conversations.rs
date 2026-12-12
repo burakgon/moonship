@@ -59,6 +59,10 @@ impl Core {
                 if !self.live(question.parent) {
                     return Err("the opening Terminal is no longer running".into());
                 }
+                if question.cwd.is_empty() {
+                    question.cwd = sys::folder(self.terminals[&question.parent].pid)
+                        .ok_or("cannot determine the opening Terminal's folder")?;
+                }
                 self.begin_turn(question, env, false)?
             }
             Call::Get { id, history } => {

@@ -70,7 +70,12 @@ pub fn selected() -> Option<&'static Destination> {
 pub fn select(name: &str, cmd: &str) -> Result<(), String> {
     if !matches!(
         cmd,
-        "open"
+        "agents"
+            | "ask"
+            | "assign"
+            | "answer"
+            | "history"
+            | "open"
             | "read"
             | "write"
             | "clear"
@@ -96,7 +101,7 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "attach"
             | "restore"
     ) {
-        return Err("use --on <name> with app or a Terminal command. See moonship bridge help".into());
+        return Err("use --on <name> with app, a Terminal or an Agent command. See moonship bridge help".into());
     }
     let host = Host::load(name)?;
     let dest = Destination::connect(&host).map_err(|e| e.to_string())?;

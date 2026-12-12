@@ -59,6 +59,17 @@ moonship --on studio attach "$id"
 moonship --on studio close "$id"
 ```
 
+To [consult an Agent](agent-communication.md) on the other computer,
+use the same prefix with `agents`, `ask`, `assign`, `answer` and `history`.
+Specify `--parent ID` with an open Terminal there. The Helper starts in
+that Terminal's folder with the host's programs and environment.
+
+```sh
+moonship --on studio agents
+receipt=$(moonship --on studio ask --parent 1 --async codex 'Which tests cover this module?')
+moonship --on studio answer "$receipt"
+```
+
 `--on` also works with status, sidebar, find, wait, watch, render,
 resize, join, divide, balance, move, tab, focus, rename, pin, unpin,
 clear and restore. The host chooses the environment and initial folder.

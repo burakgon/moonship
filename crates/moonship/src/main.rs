@@ -309,7 +309,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          those named; whatever else is in the files
                                          stays as it was
        moonship --version                 show the installed version
-       moonship --on <name> <command>     use a remote computer for app or a Terminal command
+       moonship --on <name> <command>     use a remote computer for app, Terminal and Agent commands
        moonship bridge help              manage connections to other computers
        moonship browser help             open and control Chromium pages in the App
        moonship browser open <url>       open an HTTP(S) link and print its page id

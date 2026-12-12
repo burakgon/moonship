@@ -542,14 +542,28 @@ fn flush(q: &sys::Kqueue, stream: &mut (impl Write + AsRawFd), out: &mut Queue) 
 }
 
 fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
+    use crate::consult::Call;
+    let host_shell = || {
+        let (shell, folder, mut vars) = cli::new_shell(&settings::current());
+        vars.retain(|v| !v.starts_with("SSH_") && !v.starts_with("MOONSHIP_TERMINAL="));
+        (shell, folder, vars)
+    };
     let mut request = Request::decode(frame).ok_or_else(invalid)?;
+    if let Request::Helper { argv, .. } = &mut request
+        && let [name] = argv.as_mut_slice()
+        && crate::agents::Agent::named(name).is_some()
+        && let Some(path) = crate::directory::program(name)
+        && let Some(path) = path.to_str()
+    {
+        // A program in ~/.local/bin may be absent from sshd's PATH.
+        *name = path.to_owned();
+    }
     match &mut request {
         Request::Open { argv, cwd, env }
         | Request::Helper { argv, cwd, env, .. }
         | Request::Beside { argv, cwd, env, .. }
         | Request::Restore { argv, cwd, env } => {
-            let (shell, folder, mut vars) = cli::new_shell(&settings::current());
-            vars.retain(|v| !v.starts_with("SSH_") && !v.starts_with("MOONSHIP_TERMINAL="));
+            let (shell, folder, vars) = host_shell();
             if argv.is_empty() {
                 *argv = shell;
             }
@@ -558,6 +572,14 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
             }
             *env = vars;
         }
+        Request::Consult(Call::Ask { question, env } | Call::Start { question, env }) => {
+            // Only the Core on the host knows the opening Terminal's folder.
+            question.cwd.clear();
+            *env = host_shell().2;
+            env.retain(|v| v.split_once('=').is_some_and(|(k, _)| !crate::core::foreign(k)));
+        }
+        Request::Consult(Call::Get { .. }) => {}
+        Request::Consult(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
         Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } => return Err(invalid()),
         _ => {}
