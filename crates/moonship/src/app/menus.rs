@@ -95,10 +95,14 @@ pub enum Command {
     Browser,
     FocusBrowser,
     Commands,
+    BrowserTab,
+    RestoreBrowser,
+    ReopenBrowser,
+    MarkupBrowser,
 }
 
 impl Command {
-    const ALL: [Command; 57] = [
+    const ALL: [Command; 61] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -156,7 +160,23 @@ impl Command {
         Command::Browser,
         Command::FocusBrowser,
         Command::Commands,
+        Command::BrowserTab,
+        Command::RestoreBrowser,
+        Command::ReopenBrowser,
+        Command::MarkupBrowser,
     ];
+
+    pub fn browser_action(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Browser => "toggle",
+            Self::FocusBrowser => "focus",
+            Self::BrowserTab => "new",
+            Self::RestoreBrowser => "restore-tabs",
+            Self::ReopenBrowser => "reopen",
+            Self::MarkupBrowser => "annotate",
+            _ => return None,
+        })
+    }
 
     /// The command a menu item gives by its number.
     pub fn numbered(number: isize) -> Option<Command> {
@@ -238,6 +258,7 @@ const APP_VIEW: Menu = view!(
     Do("Hide Sidebar", Command::ToggleSidebar as isize, "/", COMMAND),
     Do("Toggle Browser Pane", Command::Browser as isize, "b", COMMAND | SHIFT),
     Do("Switch Between Browser and Terminal", Command::FocusBrowser as isize, "b", COMMAND | OPTION),
+    Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Separator,
 );
 
@@ -252,6 +273,10 @@ pub const APP: [Menu; 6] = [
             Do("New Helper", Command::NewHelper as isize, "t", COMMAND | OPTION),
             Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
+            Separator,
+            Do("New Browser Tab", Command::BrowserTab as isize, "", 0),
+            Do("Reopen Closed Browser Tab", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
+            Do("Restore Saved Browser Tabs", Command::RestoreBrowser as isize, "", 0),
             Separator,
             Do("Rename Terminal…", Command::RenameTerminal as isize, "", 0),
             Separator,

@@ -11968,6 +11968,7 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     // The ordinary bundle and update path always include the browser.
     for path in [
         "Frameworks/MoonshipBrowser.dylib",
+        "Frameworks/MoonshipVideo.dylib",
         "Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework",
         "Frameworks/Moonship Helper.app/Contents/MacOS/Moonship Helper",
         "Resources/CEF-LICENSE.txt",
@@ -13817,7 +13818,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v4.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v5.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15136,9 +15137,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v4.md");
+    let latest = include_str!("../skills/moonship-v5.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "4");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "5");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -15157,10 +15158,13 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     std::fs::write(&shared, include_str!("../skills/moonship-v3.md")).unwrap();
     refresh();
     assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
+    std::fs::write(&shared, include_str!("../skills/moonship-v4.md")).unwrap();
+    refresh();
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 4", "version 5"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 5", "version 6"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);

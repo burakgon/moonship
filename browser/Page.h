@@ -28,6 +28,7 @@ typedef NS_ENUM(unsigned, PaneAction) {
 @interface TabStrip : NSView
 @end
 
+@class Capture;
 @interface Page : NSObject {
 @public
   cef_browser_t *browser;
@@ -42,7 +43,7 @@ typedef NS_ENUM(unsigned, PaneAction) {
 @property(nonatomic, copy) NSString *title, *address;
 @property(nonatomic, weak) NSWindow *nativeWindow;
 @property(nonatomic) unsigned anchor;
-@property(nonatomic) BOOL focusWhenShown, zoomed, forgotten;
+@property(nonatomic) BOOL focusWhenShown, zoomed, forgotten, markWhenShown;
 @property(nonatomic) unsigned side;
 @property(nonatomic, strong) NSView *strip;
 @property(nonatomic, copy) NSString *activity, *objectGroup;
@@ -54,6 +55,8 @@ typedef NS_ENUM(unsigned, PaneAction) {
 @property(nonatomic) int serial;
 @property(nonatomic, copy) Response response;
 @property(nonatomic) NSUInteger generation;
+@property(nonatomic, strong) Capture *capture;
+- (void)ensureObserver;
 - (void)perform:(NSString *)action;
 - (void)newTab:(id)sender;
 - (void)activate:(BOOL)focus;
@@ -83,3 +86,13 @@ NSData *jsonData(id value);
 void agentRequest(unsigned owner, NSArray<NSString *> *args, Response reply);
 
 void refreshTabs(unsigned anchor);
+void assistCapture(void);
+
+BOOL browserTesting(void);
+NSData *opaqueScreenshot(NSString *encoded);
+BOOL hasClosedTab(unsigned anchor);
+void rememberTab(Page *page);
+void forgetTabs(unsigned anchor);
+void browserNotice(Page *page, NSString *message);
+void manageTabs(unsigned anchor, Page *page, NSString *action, NSArray<Page *> *tabs);
+Page *openPersonal(unsigned anchor, NSString *address);

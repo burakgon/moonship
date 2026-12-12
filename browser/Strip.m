@@ -1,6 +1,6 @@
 // The BrowserView window's BridgedContentView owns Chrome hit testing.
 // The tab strip belongs to the Moonship view above the child window.
-#import "Page.h"
+#import "Capture.h"
 
 @interface TabButton : NSButton
 @property(nonatomic) BOOL hot, chosen;
@@ -121,10 +121,28 @@ static NSString *name(Page *tab) {
            @"pick");
   }
   [m addItem:NSMenuItem.separatorItem];
+  if (!self.capture.busy && !self.capture.draft) {
+    item(@"Mark Up Screenshot   ⇧⌘M", @"pencil.tip.crop.circle", @"annotate");
+    item(@"Record Page  ·  60 s max", @"record.circle", @"record");
+  }
+  if (self.capture.draft)
+    item(@"Review Capture…", @"photo.on.rectangle", @"review");
+  if (self.capture.recording)
+    item(@"Stop Recording", @"stop.circle.fill", @"record");
+  if (self.capture.feedback)
+    item(@"Revoke Shared Capture", @"hand.raised", @"unshare");
+  [m addItem:NSMenuItem.separatorItem];
   item(@"Preview 390 × 844", @"iphone", @"phone");
   item(@"Preview 768 × 1024", @"ipad", @"tablet");
   item(@"Use Pane Size", @"rectangle", @"fit");
   item(@"Developer Tools   ⌥⌘I", @"chevron.left.forwardslash.chevron.right", @"tools");
+  [m addItem:NSMenuItem.separatorItem];
+  if (hasClosedTab(self.anchor))
+    item(@"Reopen Closed Personal Tab   ⇧⌘T", @"arrow.uturn.backward", @"reopen");
+  item(@"Save Personal Tabs…", @"square.and.arrow.down", @"save-tabs");
+  item(@"Restore Saved Tabs", @"rectangle.stack", @"restore-tabs");
+  item(@"Forget Saved Tabs", @"trash", @"forget-tabs");
+  [m addItem:NSMenuItem.separatorItem];
   item(@"New Tab   ⌘T", @"plus", @"new");
   item(@"Close Tab   ⌘W", @"xmark", @"close");
   return m;
@@ -141,7 +159,8 @@ static NSString *name(Page *tab) {
 - (void)drawTabs:(NSArray<Page *> *)tabs {
   NSView *strip = self.strip;
   CGFloat width = NSWidth(strip.bounds);
-  BOOL compact = width < 516, small = width < 380;
+  BOOL stacked = NSHeight(strip.bounds) > 40;
+  __block CGFloat y = stacked ? 35 : 4;
   // Retain controls across title changes and live resize. AppKit must
   // finish tracking the same button even if Chromium updates mid-click.
   NSMutableDictionary *unused = [NSMutableDictionary dictionary];
@@ -163,10 +182,11 @@ static NSString *name(Page *tab) {
           [strip addSubview:b];
         }
         [unused removeObjectForKey:key];
-        b.frame = NSMakeRect(x, 4, MAX(1, w), 28);
+        b.frame = NSMakeRect(x, y, MAX(1, w), 28);
         b.toolTip = label;
         b.accessibilityLabel = label;
         b.tint = nil;
+        b.enabled = YES;
         b.chosen = NO;
         b.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
         b.alignment = title.length ? NSTextAlignmentLeft : NSTextAlignmentCenter;
@@ -186,46 +206,96 @@ static NSString *name(Page *tab) {
     right(@"close", @"Close Tab (⌘W)", @"xmark");
   if (width >= 240)
     right(@"hide", @"Hide Browser Pane (⇧⌘B)", @"minus");
-  if (!small)
+  if (width >= 314)
     right(@"zoom", self.zoomed ? @"Restore Split" : @"Zoom Browser Pane (⇧⌘↩)",
           self.zoomed ? @"arrow.down.right.and.arrow.up.left"
                       : @"arrow.up.left.and.arrow.down.right");
   right(@"more", @"Browser Actions", @"ellipsis").action = @selector(menu:);
-  if (!small) {
+  if (width >= 350)
     right(@"axis", self.side < 2 ? @"Move Below" : @"Move Right",
           self.side < 2 ? @"rectangle.split.1x2" : @"rectangle.split.2x1");
-    if (!compact)
-      right(@"tools", @"Developer Tools (⌥⌘I)", @"chevron.left.forwardslash.chevron.right");
+  CGFloat tabsEnd = end;
+  if (stacked) {
+    y = 3;
+    end = width - 4;
   }
-  if (self.owner && width >= 180) {
-    end -= 3;
-    BOOL detail = width >= 665 && !self.paused && self.activity;
-    CGFloat badge = small ? 30 : detail ? 190 : 96;
+  if (self.owner && width >= 160) {
+    CGFloat badge = width < 287 ? 28 : self.paused ? 130 : 119;
     NSString *tip =
-        self.paused ? @"You have control · Return this Terminal’s tabs to the agent"
-                    : [NSString stringWithFormat:@"Terminal %u · %@ · Take control of all its tabs",
-                                                 self.owner, self.activity ?: @"Agent access on"];
-    NSString *title = detail        ? [NSString stringWithFormat:@"Take over · %@", self.activity]
-                      : self.paused ? @"Return"
-                                    : @"Take over";
-    TabButton *b = button(@"take", tip, self.paused ? @"hand.raised.fill" : @"sparkles",
-                          small ? nil : title, end -= badge, badge);
+        self.paused ? @"You have control. Return all tabs in this Terminal to the agent."
+                    : [NSString stringWithFormat:@"Pause agent access on every tab in Terminal %u",
+                                                 self.owner];
+    TabButton *b = button(@"take", tip, self.paused ? @"play.fill" : @"hand.raised",
+                          badge == 28   ? nil
+                          : self.paused ? @"Return to agent"
+                                        : @"Take control",
+                          end -= badge, badge);
     b.tint = self.paused ? NSColor.systemOrangeColor : NSColor.controlAccentColor;
     b.contentTintColor = b.tint;
-    if (!self.paused && !small) {
-      TabButton *pick = right(@"pick",
-                              self.picking ? @"Select an element or click to cancel"
-                                           : @"Select Element for Agent",
-                              self.picking  ? @"xmark.circle"
-                              : self.picked ? @"checkmark.circle"
-                                            : @"scope");
-      if (self.picking || self.picked)
-        pick.tint = pick.contentTintColor = NSColor.controlAccentColor;
-    }
-    end -= 3;
+    end -= 4;
+  } else if (!self.owner && width >= 254 && webURL(self.address)) {
+    CGFloat w = stacked && width >= 392 ? 115 : 28;
+    button(@"share", @"Open URL in Isolated Agent Tab…", @"person.badge.plus",
+           w > 28 ? @"Agent tab…" : nil, end -= w, w);
+    end -= 4;
   }
-  if (width >= 640 && !self.owner && webURL(self.address))
-    right(@"share", @"Open URL in Isolated Agent Tab…", @"person.badge.plus");
+  if (self.capture.recording) {
+    CGFloat w = end >= 154 ? 80 : 28;
+    NSString *time = self.capture.seconds >= 60
+                         ? @"1:00"
+                         : [NSString stringWithFormat:@"0:%02ld", self.capture.seconds];
+    TabButton *stop =
+        button(@"record", @"Stop Recording", @"stop.circle.fill", w > 28 ? time : nil, end -= w, w);
+    stop.tint = stop.contentTintColor = NSColor.systemRedColor;
+    [stop setAccessibilityValue:time];
+  } else if (self.capture.busy) {
+    right(@"processing", @"Preparing Capture…", @"hourglass").enabled = NO;
+  } else if (!self.capture.draft && end > 68) {
+    right(@"record", @"Record Page (silent, up to 60 seconds)", @"record.circle");
+    right(@"annotate", @"Mark Up Screenshot (⇧⌘M)", @"pencil.tip.crop.circle");
+  }
+  if (self.capture.draft && end > 34) {
+    CGFloat w = stacked && end >= 200 ? 87 : 28;
+    TabButton *review = button(@"review", @"Review Capture…", @"photo.on.rectangle",
+                               w > 28 ? @"Review" : nil, end -= w, w);
+    review.tint = review.contentTintColor = NSColor.controlAccentColor;
+  }
+  if (self.capture.feedback && end > 34) {
+    TabButton *shared = right(@"unshare", @"Capture shared. Click to revoke access.",
+                              @"person.crop.circle.badge.checkmark");
+    shared.tint = shared.contentTintColor = NSColor.systemGreenColor;
+  }
+  if (self.owner && !self.paused && end > 34) {
+    TabButton *pick = right(@"pick",
+                            self.picking  ? @"Select an element or click to cancel"
+                            : self.picked ? @"Element selected. Click to select another."
+                                          : @"Select Element for Agent",
+                            self.picking  ? @"xmark.circle"
+                            : self.picked ? @"checkmark.circle"
+                                          : @"scope");
+    if (self.picking || self.picked)
+      pick.tint = pick.contentTintColor = NSColor.controlAccentColor;
+  }
+  if (end > (stacked ? 135 : 210))
+    right(@"tools", @"Developer Tools (⌥⌘I)", @"chevron.left.forwardslash.chevron.right");
+  if (stacked) {
+    if (end > 74) {
+      NSString *label = self.paused              ? @"You control"
+                        : self.picking           ? @"Pick element"
+                        : self.capture.recording ? @"Recording"
+                        : self.owner             ? (self.picked ? @"Selected" : @"Agent ready")
+                                                 : @"Personal";
+      if (self.response && self.activity && self.owner && !self.paused && !self.picking &&
+          !self.capture.recording && end >= 134)
+        label = [NSString stringWithFormat:@"Agent · %@", self.activity];
+      TabButton *status =
+          button(@"terminal", @"Focus Terminal (⌥⌘B)", @"terminal", label, 5, end - 10);
+      status.contentTintColor = NSColor.secondaryLabelColor;
+      status.accessibilityLabel = [label stringByAppendingString:@". Focus Terminal."];
+    }
+    end = tabsEnd;
+    y = 35;
+  }
   if (width >= 140)
     right(@"new", @"New Personal Tab (⌘T)", @"plus");
   NSInteger capacity = MAX(1, (NSInteger)((end - 6) / 116));
@@ -270,10 +340,14 @@ static NSString *name(Page *tab) {
 // --control only. Send a real mouse press through AppKit hit testing,
 // including the nested run loop used by NSButton while it tracks the up.
 - (BOOL)testClick:(NSString *)identifier {
+  if ([identifier hasPrefix:@"review-"])
+    return [self.capture testReview:[identifier substringFromIndex:7]];
   if ([identifier hasPrefix:@"menu-"]) {
     NSString *action = [identifier substringFromIndex:5];
-    if (![@[ @"phone", @"tablet", @"fit", @"left", @"right", @"above", @"below", @"reset" ]
-            containsObject:action])
+    if (![@[
+          @"phone", @"tablet", @"fit", @"left", @"right", @"above", @"below", @"reset",
+          @"save-tabs", @"restore-tabs", @"forget-tabs", @"reopen", @"unshare"
+        ] containsObject:action])
       return NO;
     NSMenu *menu = [self browserMenu];
     for (NSMenuItem *item in menu.itemArray) {

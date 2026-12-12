@@ -131,6 +131,13 @@ def exercise(home, cli, httpd, listener):
     def state(action="state"):
         return json.loads(ask("browser " + action))
 
+    def palette(text):
+        ask("key down 23 120000 50 70 50")
+        retry(lambda: "switcher card" in ask("describe"))
+        ask("commit " + text)
+        ask("key down 24 0 0d 0d 0d")
+        retry(lambda: "switcher card" not in ask("describe"))
+
     try:
         tid, run = terminal()
         retry(lambda: url in ms("read", tid))
@@ -184,6 +191,19 @@ def exercise(home, cli, httpd, listener):
         ask("key down 35 0 1b 1b 1b")
         retry(lambda: state()["attached"])
         assert first["strip"] and first["anchor"] == int(tid)
+        assert first["barHeight"] == 66
+        state("click-menu-save-tabs")
+        saved = Path(env["MOONSHIP_RUNTIME_DIR"]) / "PersonalTabs.json"
+        assert json.loads(saved.read_text()) == {"tabs": [url], "active": 0} and (saved.stat().st_mode & 0o777) == 0o600
+        palette("annotate")
+        retry(lambda: state()["draft"])
+        state("click-review-box")
+        state("click-review-dismiss")
+        assert state("click-review")["draft"] and not state()["feedback"]
+        state("click-review-close")
+        assert state("click-review")["draft"] and state()["pages"] == 1
+        state("click-review-discard")
+        assert not state()["draft"]
         state("click-new")
         retry(lambda: state()["pages"] == 2)
         assert state()["page"] != first["page"]
@@ -196,6 +216,7 @@ def exercise(home, cli, httpd, listener):
         retry(lambda: state()["pages"] == 1 and state()["page"] == first["page"])
         state("click-axis")
         retry(lambda: state()["side"] == 3 and width() == original)
+        assert state()["barHeight"] == 36
         state("click-zoom")
         retry(lambda: state()["zoom"])
         state("click-zoom")
@@ -220,6 +241,24 @@ def exercise(home, cli, httpd, listener):
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         ask("describe")
         assert not state()["started"]
+        # Restore on demand after an App restart. Never expose saved tabs to the agent.
+        palette("restore saved browser")
+        retry(lambda: state()["pages"] == 1 and state()["loaded"] and state()["attached"])
+        assert not state()["owner"] and run("list") == []
+        restored = state()["page"]
+        state("click-menu-restore-tabs")
+        assert state()["page"] == restored and state()["pages"] == 1
+        state("click-close")
+        retry(lambda: state()["pages"] == 0)
+        palette("reopen closed")
+        retry(lambda: state()["pages"] == 1 and state()["loaded"])
+        palette("new browser tab")
+        retry(lambda: state()["pages"] == 2 and state()["attached"])
+        state("click-menu-forget-tabs")
+        assert not saved.exists()
+        for remaining in (1, 0):
+            state("click-close")
+            retry(lambda: state()["pages"] == remaining)
         run("open", "file:///tmp", deny=True)
         tab = str(run("open", url))
         print("Agent page", state())
@@ -277,11 +316,13 @@ def exercise(home, cli, httpd, listener):
         retry(lambda: not state()["picking"])
         element = run("picked", tab)
         assert element["html-id"] == "send" and element["id"].startswith("@"), element
+        assert element["rect"]["width"] > 0 and element["styles"]["fontSize"] and element["viewport"]["width"]
         assert not httpd.received
         bg = str(run("open", "--background", url + "next"))
         run("wait", bg, "#send")
         assert run("eval", "current", "location.pathname") == "/"
         assert not next(p for p in run("list") if str(p["page"]) == bg)["visible"]
+        run("record", bg, "start", deny=True)
         run("close", bg)
         retry(lambda: state()["pages"] == 1)
         run("click", tab, node["id"])
@@ -295,6 +336,80 @@ def exercise(home, cli, httpd, listener):
         logs = run("console", tab)
         assert any("fixture-received Türkçe 🌙 true" in item["text"] for item in logs), logs
         assert url + "test" in str(run("network", tab))
+        # User capture, actual pointer events, preview and revision-specific access.
+        assert run("feedback", tab) is None
+        state("click-annotate")
+        retry(lambda: state()["draft"])
+        for op in ("box", "arrow", "pen", "pin", "undo", "pin"):
+            state("click-review-" + op)
+        assert not run("list")[0]["feedback"]
+        state("click-review-share")
+        assert run("list")[0]["feedback"]
+        first_share = run("feedback", "current")
+        assert first_share["kind"] == "png" and first_share["note"].endswith("🌙"), first_share
+        regions = first_share["regions"]
+        assert [r["shape"] for r in regions] == ["box", "arrow", "pen", "pin"], first_share
+        assert abs(regions[0]["x"] / first_share["width"] - 0.1) < 0.005 and regions[3]["number"] == 1
+        marked = home / "marked.png"
+        run("attachment", tab, first_share["id"], str(marked))
+        assert marked.read_bytes().startswith(b"\x89PNG") and (marked.stat().st_mode & 0o777) == 0o600
+        run("attachment", tab, first_share["id"], str(marked), deny=True)
+        state("click-review-share")
+        run("attachment", tab, first_share["id"], str(home / "stale.png"), deny=True)
+        state("click-review-revoke")
+        assert run("feedback", tab) is None
+        state("click-review-discard")
+        assert not state()["draft"]
+
+        def check_video(path, minimum_frames=1):
+            movie = path.read_bytes()
+            assert movie[4:8] == b"ftyp" and b"avc1" in movie and b"moov" in movie
+            # This single-track AVAssetWriter movie stores its sample count in stsz.
+            samples = movie.rindex(b"stsz") + 12
+            assert int.from_bytes(movie[samples:samples + 4], "big") >= minimum_frames
+            assert (path.stat().st_mode & 0o777) == 0o600
+
+        # An agent may neither stop nor fetch a user recording before it is shared.
+        state("click-record")
+        assert state()["recording"] and run("list")[0]["recording"], state()
+        run("record", tab, "stop", str(home / "unshared.mp4"), deny=True)
+        run("eval", tab, "document.body.style.backgroundColor='#d8eef8'")
+        time.sleep(0.6)
+        state("click-record")
+        retry(lambda: state()["draft"])
+        assert run("feedback", tab) is None
+        state("click-review-share")
+        feedback = run("feedback", tab)
+        assert feedback["kind"] == "mp4"
+        clip = home / "review.mp4"
+        run("attachment", tab, feedback["id"], str(clip))
+        check_video(clip)
+        state("click-review-discard")
+        run("record", tab, "start")
+        assert state()["recording"]
+        run("record", tab, "start", deny=True)
+        run("eval", tab, "document.body.style.backgroundColor='white'")
+        # Capture must keep pumping Chromium without help from another CLI
+        # command, even after the initial window startup grace period.
+        time.sleep(10)
+        assert state()["recording"], state()
+        recorded = home / "test.mp4"
+        run("record", tab, "stop", str(recorded))
+        check_video(recorded, minimum_frames=20)
+        assert not state()["recording"]
+        run("record", tab, "start")
+        time.sleep(0.25)
+        state("click-hide")
+        retry(lambda: not state()["recording"] and not state()["attached"])
+        hidden = home / "hidden.mp4"
+        run("record", tab, "stop", str(hidden))
+        check_video(hidden)
+        state("toggle")
+        retry(lambda: state()["attached"])
+        run("record", tab, "start")
+        state("click-record")
+        run("record", tab, "stop", str(home / "canceled.mp4"), deny=True)
+        assert not state()["recording"]
         run("viewport", tab, "390", "740")
         retry(lambda: run("eval", tab, "innerWidth") == 390)
         out = home / "shot.png"
@@ -306,6 +421,13 @@ def exercise(home, cli, httpd, listener):
         assert shot[25] == 2  # RGB, including the canvas behind unstyled text
         run("screenshot", tab, str(out), deny=True)
         run("viewport", tab, "reset")
+        run("eval", tab, "document.body.style.height='2800px'")
+        full = home / "document.png"
+        run("fullpage", tab, str(full))
+        assert int.from_bytes(full.read_bytes()[20:24], "big") >= 2800
+        assert run("eval", tab, "scrollY") == 0
+        run("eval", tab, "document.body.style.height='99999px'")
+        run("fullpage", tab, str(home / "huge.png"), deny=True)
         run("eval", tab, "document.body.style.height='2800px'")
         run("scroll", tab, "0", "350")
         retry(lambda: run("eval", tab, "scrollY") > 0)
@@ -352,6 +474,7 @@ def exercise(home, cli, httpd, listener):
         retry(lambda: not state()["attached"])
         assert other("list") == []
         other("snapshot", tab, deny=True)
+        other("attachment", tab, feedback["id"], str(home / "other.mp4"), deny=True)
         assert "requires a process" in other("list", owner=tid, deny=True)
         isolated = str(other("open", url))
         other("wait", isolated)
@@ -370,12 +493,16 @@ def exercise(home, cli, httpd, listener):
         assert not state("toggle")["attached"]
         state("toggle")
         retry(lambda: state()["page"] == int(tab) and state()["attached"])
+        assert run("feedback", tab)["id"] == feedback["id"]
+        run("record", tab, "start")
         run("release", tab)
+        assert not state()["feedback"] and not state()["recording"]
         assert state()["paused"]
         run("snapshot", second, deny=True)
         run("open", url, deny=True)
         assert all(p["paused"] and not p["url"] and not p["title"] for p in run("list"))
         assert not state("click-take")["paused"]
+        run("attachment", tab, feedback["id"], str(home / "revoked.mp4"), deny=True)
         assert state("click-take")["paused"]
         run("eval", tab, "document.title", deny=True)
         assert not state("click-take")["paused"]

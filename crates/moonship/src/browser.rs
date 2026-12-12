@@ -36,6 +36,11 @@ moonship browser key <page> <key>          e.g. Enter, Tab, Escape, ArrowDown
 moonship browser scroll <page> <dx> <dy>
 moonship browser eval <page> <expression>  JavaScript, JSON result
 moonship browser screenshot <page> <path>  save a new PNG, or - for stdout
+moonship browser fullpage <page> <path>    save a full-page PNG without scrolling
+moonship browser feedback <page>           latest shared note and attachment id
+moonship browser attachment <page> <id> <path>  save the shared PNG or MP4
+moonship browser record <page> start       visible page only, silent, up to 60s
+moonship browser record <page> stop <path> save your recording as MP4
 moonship browser console|network <page>    recent messages or responses
 moonship browser viewport <page> <width> <height>
 moonship browser viewport <page> reset
@@ -65,9 +70,13 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     }
     let terminal = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|id| id.parse::<u32>().ok()).unwrap_or_default();
     // The path belongs to the CLI, never to a web page or the App.
-    let (args, png) = match args {
-        ["screenshot", _, path] => (&args[..2], Some(*path)),
-        ["screenshot", ..] => return Err("usage: moonship browser screenshot <page> <path>".into()),
+    let (args, output) = match args {
+        ["screenshot" | "fullpage", _, path] => (&args[..2], Some(*path)),
+        ["screenshot" | "fullpage", ..] => return Err(format!("usage: moonship browser {} <page> <path>", args[0])),
+        ["attachment", _, _, path] | ["record", _, "stop", path] => (&args[..3], Some(*path)),
+        ["attachment", ..] => return Err("usage: moonship browser attachment <page> <id> <path>".into()),
+        ["record", _, "start"] => (args, None),
+        ["record", ..] => return Err("usage: moonship browser record <page> start | stop <path>".into()),
         _ => (args, None),
     };
     let command = format!("{terminal}\0{}", args.join("\0"));
@@ -80,7 +89,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         s.set_write_timeout(Some(Duration::from_secs(3)))?;
         s.write_all(command.as_bytes())?;
         s.shutdown(Shutdown::Write)?;
-        // A short write must not create a plausible but truncated PNG.
+        // A short write must not create a plausible but truncated file.
         let mut header = [0; 5];
         s.read_exact(&mut header)?;
         let len = u32::from_be_bytes(header[1..].try_into().unwrap());
@@ -97,9 +106,15 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         // Exception messages may contain text supplied by the site.
         return Err(String::from_utf8_lossy(data).replace(char::is_control, " "));
     }
-    if let Some(path) = png {
-        if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return Err("invalid screenshot".into());
+    if let Some(path) = output {
+        let png = data.starts_with(b"\x89PNG\r\n\x1a\n");
+        let video = data.get(4..8) == Some(b"ftyp");
+        if !match args[0] {
+            "attachment" => png || video,
+            "record" => video,
+            _ => png,
+        } {
+            return Err("invalid browser capture".into());
         }
         if path != "-" {
             use std::os::unix::fs::OpenOptionsExt;

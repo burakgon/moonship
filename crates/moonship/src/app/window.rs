@@ -1073,9 +1073,9 @@ impl Viewer {
                         Command::PaneUp => self.focus_pane(view, Side::Up),
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
-                        Command::Browser | Command::FocusBrowser => {
-                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                let action = if number == Command::Browser as isize { "toggle" } else { "focus" };
+                        Command::Browser | Command::FocusBrowser | Command::BrowserTab | Command::MarkupBrowser
+                        | Command::ReopenBrowser | Command::RestoreBrowser => {
+                            if let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::focus), command.browser_action()) {
                                 let _ = view.browser(&format!("{action} {id}"));
                             }
                         }
@@ -2886,7 +2886,7 @@ impl Viewer {
         if key.kind != Some(KeyKind::Down) {
             return;
         }
-        let Some(matches) = self.switcher().map(|(_, matches)| matches) else { return };
+        let Some((card, matches)) = self.switcher() else { return };
         let Some(switcher) = &mut self.switching else { return };
         let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
         let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
@@ -2905,6 +2905,12 @@ impl Viewer {
                 }
                 return;
             }
+            0x30 if held == 0 => switcher.step(1, matches.len()), // Tab
+            0x30 if held == modifiers::SHIFT => switcher.step(-1, matches.len()),
+            0x73 if held == 0 => switcher.choose(0), // Home
+            0x77 if held == 0 => switcher.choose(matches.len().saturating_sub(1)), // End
+            0x74 if held == 0 => switcher.step(-card.page_size(), matches.len()), // Page Up
+            0x79 if held == 0 => switcher.step(card.page_size(), matches.len()), // Page Down
             UP if held == 0 => switcher.step(-1, matches.len()),
             DOWN if held == 0 => switcher.step(1, matches.len()),
             P if held == modifiers::CONTROL => switcher.step(-1, matches.len()),

@@ -73,12 +73,38 @@ The user can open an isolated copy of a personal tab’s URL after
 reviewing the address. The copy uses the Terminal's own request context.
 Element selection uses the Chromium inspector overlay on an agent page.
 The CLI returns the backend node number and a small set of identifying
-attributes. Navigation or taking control clears the selection.
+attributes, with viewport coordinates and computed styles when the selected node resolves. Navigation or taking control clears the selection.
 
 Taking control or running `browser release` stops further requests for
 the entire terminal profile, cancels outstanding replies and clears the
 diagnostic buffers. Only the panel can return control. The page itself
 keeps running, including any scripts or requests already started.
+
+## Capture and restore
+
+`Capture.m` uses a separate range of CDP request IDs for the strip. It
+requests one frame at a time. An active capture keeps the external CEF
+pump awake. A delayed frame cannot drive a later recording. PNG frames
+preserve transparency until they are composited for display. The first
+recording loads the signed video library, which uses AVFoundation to
+encode a silent MP4 on a serial queue. The longest side is capped at
+1920 pixels. The recording stops after 60 seconds or when the tab is
+hidden. The temporary movie lives in a private directory until released.
+The CLI creates owner-only files and refuses to replace existing ones.
+
+`Review.m` draws marks in source image pixels for both preview and export.
+An explicit share on an agent page publishes one immutable revision of
+the note and PNG or MP4. An attachment request needs both the authorized
+page and the exact current revision ID. Taking control drops access
+across that Terminal, cancels agent recordings and preserves local drafts.
+The clipboard request is opt-in. It contains no page-supplied text.
+
+`Tabs.m` keeps the ten most recent eligible closed personal addresses
+per Terminal in memory. An explicit save replaces one local snapshot of
+up to 24 HTTP(S) addresses and the active index. The file has mode 0600.
+It can contain URL query strings. Programs under the same macOS account
+can read it. The user decides when to restore it. Neither browser history
+nor agent pages are part of this snapshot. Launch stays independent of CEF.
 
 ## Shipping and updating
 

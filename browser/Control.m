@@ -6,7 +6,7 @@
 // Chrome can return a transparent surface for pages that rely on the
 // browser's white canvas. Composite only the PNG, never change the DOM or
 // override the site's colors. Leave raw CDP captures untouched.
-static NSData *screenshot(NSString *encoded) {
+NSData *opaqueScreenshot(NSString *encoded) {
   NSData *data = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
   if (!data.length)
     return nil;
@@ -180,6 +180,11 @@ static NSString *shortText(NSString *s) {
   self.response = nil;
   self.pending = nil;
   self.generation++;
+  if (self.activity) {
+    self.activity = nil;
+    if (self.strip.superview)
+      refreshTabs(self.anchor);
+  }
   if (done)
     done(data, reason);
 }
@@ -191,7 +196,7 @@ static NSString *shortText(NSString *s) {
   [self finish:data error:(data ? nil : @"Cannot serialize Chromium response")];
 }
 - (BOOL)send:(NSString *)method params:(NSDictionary *)params {
-  self.serial++;
+  self.serial = self.serial % 500000000 + 1;
   NSData *request = jsonData(@{@"id" : @(self.serial), @"method" : method, @"params" : params});
   BOOL sent = host && request && host->send_dev_tools_message(host, request.bytes, request.length);
   if (!sent)
@@ -512,6 +517,62 @@ static NSString *shortText(NSString *s) {
           [self result:nodes];
         }];
 }
+- (void)capturePNG:(NSDictionary *)params {
+  NSUInteger generation = self.generation;
+  [self call:@"Page.captureScreenshot"
+      params:params
+        done:^(NSDictionary *r, NSString *err) {
+          if (err) {
+            [self cancel:err];
+            return;
+          }
+          dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool {
+              NSData *png = opaqueScreenshot(r[@"data"] ?: @"");
+              dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.generation == generation && !self.paused)
+                  [self finish:png error:(png ? nil : @"Screenshot unavailable")];
+              });
+            }
+          });
+        }];
+}
+- (void)describeSelection:(NSNumber *)node item:(NSMutableDictionary *)item {
+  self.objectGroup = NSUUID.UUID.UUIDString;
+  [self call:@"DOM.resolveNode"
+      params:@{@"backendNodeId" : node, @"objectGroup" : self.objectGroup}
+        done:^(NSDictionary *result, NSString *error) {
+          NSString *object = result[@"object"][@"objectId"];
+          if (!object || error) {
+            [self result:item];
+            return;
+          }
+          NSString *function =
+              @"function(){const r=this.getBoundingClientRect(),s=getComputedStyle(this);"
+               "const styles={}; for(const k of "
+               "['display','color','backgroundColor','fontFamily','fontSize',"
+               "'fontWeight','lineHeight','padding','margin','gap','borderRadius','alignItems','"
+               "justifyContent'])"
+               "styles[k]=s[k].slice(0,256);"
+               "return {rect:{x:r.x,y:r.y,width:r.width,height:r.height},styles,"
+               "viewport:{width:innerWidth,height:innerHeight}}}";
+          [self call:@"Runtime.callFunctionOn"
+              params:@{
+                @"objectId" : object,
+                @"functionDeclaration" : function,
+                @"returnByValue" : @YES,
+                @"objectGroup" : self.objectGroup
+              }
+              done:^(NSDictionary *details, NSString *failure) {
+                NSDictionary *value = details[@"result"][@"value"];
+                if (!failure && [value isKindOfClass:NSDictionary.class])
+                  for (NSString *key in @[ @"rect", @"styles", @"viewport" ])
+                    if ([value[key] isKindOfClass:NSDictionary.class])
+                      item[key] = value[key];
+                [self result:item];
+              }];
+        }];
+}
 - (void)run:(NSArray<NSString *> *)args reply:(Response)reply {
   if (self.response) {
     reply(nil, @"Page is busy");
@@ -529,18 +590,22 @@ static NSString *shortText(NSString *s) {
     reply(nil, nil);
     return;
   }
-  if (![self.activity isEqual:op] && [@[
-        @"open",     @"click", @"key",      @"type",     @"fill",       @"scroll", @"hover",
-        @"select",   @"eval",  @"navigate", @"snapshot", @"screenshot", @"wait",   @"wait-text",
-        @"viewport", @"cdp",   @"picked",   @"text",     @"network",    @"console"
-      ] containsObject:op]) {
-    self.activity = op;
-    if (self.strip.superview)
-      refreshTabs(self.anchor);
-  }
   self.response = reply;
   NSUInteger generation = ++self.generation;
   __weak Page *weak = self;
+  // Fast commands finish before the status label would be readable.
+  if ([@[
+        @"click", @"fill", @"navigate", @"snapshot", @"screenshot", @"wait", @"wait-text",
+        @"fullpage", @"text", @"eval"
+      ] containsObject:op])
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 240 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                   ^{
+                     Page *p = weak;
+                     if (p && p.generation == generation && p.response) {
+                       p.activity = op;
+                       refreshTabs(p.anchor);
+                     }
+                   });
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
     Page *p = weak;
     if (p && p.generation == generation)
@@ -579,7 +644,7 @@ static NSString *shortText(NSString *s) {
                 if ([@[ @"id", @"role", @"aria-label", @"class", @"name", @"data-testid" ]
                         containsObject:attrs[i]])
                   item[[@"html-" stringByAppendingString:attrs[i]]] = shortText(attrs[i + 1]);
-              [self result:item];
+              [self describeSelection:node item:item];
             }];
       return;
     }
@@ -596,22 +661,25 @@ static NSString *shortText(NSString *s) {
       return;
     }
     if ([op isEqual:@"screenshot"]) {
-      [self call:@"Page.captureScreenshot"
-          params:@{@"format" : @"png", @"captureBeyondViewport" : @NO}
-            done:^(NSDictionary *r, NSString *err) {
-              if (err) {
-                [self cancel:err];
+      [self capturePNG:@{@"format" : @"png", @"captureBeyondViewport" : @NO}];
+      return;
+    }
+    if ([op isEqual:@"fullpage"]) {
+      [self call:@"Page.getLayoutMetrics"
+          params:@{}
+            done:^(NSDictionary *metrics, NSString *error) {
+              NSDictionary *size = metrics[@"cssContentSize"];
+              double w = ceil([size[@"width"] doubleValue]),
+                     h = ceil([size[@"height"] doubleValue]);
+              if (error || w < 1 || h < 1 || w > 16384 || h > 16384 || w * h > 32000000) {
+                [self cancel:error ?: @"Page too large. Use screenshot for the viewport."];
                 return;
               }
-              dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                @autoreleasepool {
-                  NSData *png = screenshot(r[@"data"] ?: @"");
-                  dispatch_async(dispatch_get_main_queue(), ^{
-                    if (self.generation == generation && !self.paused)
-                      [self finish:png error:(png ? nil : @"Screenshot unavailable")];
-                  });
-                }
-              });
+              [self capturePNG:@{
+                @"format" : @"png",
+                @"captureBeyondViewport" : @YES,
+                @"clip" : @{@"x" : @0, @"y" : @0, @"width" : @(w), @"height" : @(h), @"scale" : @1}
+              }];
             }];
       return;
     }

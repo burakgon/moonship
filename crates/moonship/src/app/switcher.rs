@@ -28,6 +28,7 @@ mod size {
     pub const ROW_GAP: f64 = 2.0;
     /// The most rows shown at once: more scroll with the one chosen.
     pub const ROWS: usize = 8;
+    pub const FOOTER: f64 = 32.0;
 }
 
 /// What the field says with nothing typed, and the list with nothing found.
@@ -142,6 +143,8 @@ pub struct Card {
     /// The matches shown, each with its row, and the index of the first.
     rows: Vec<(u32, Rect)>,
     first: usize,
+    total: usize,
+    footer: i32,
     scale: f64,
     pub helpers: bool,
     pub commands: bool,
@@ -156,14 +159,19 @@ impl Card {
         let (x, y) = (main.x + (main.width - width) / 2, main.y + px(size::TOP));
         let field = Rect { x, y, width, height: px(size::FIELD) };
         let room = main.height - px(size::TOP + size::FIELD + size::LIST_PAD * 2.0 + 12.0);
-        let capacity = (room / px(size::ROW + size::ROW_GAP).max(1)).clamp(1, size::ROWS as i32) as usize;
+        let footer = if room >= px(size::FOOTER + size::ROW * 2.0) && width >= px(250.0) { px(size::FOOTER) } else { 0 };
+        let capacity = ((room - footer) / px(size::ROW + size::ROW_GAP).max(1)).clamp(1, size::ROWS as i32) as usize;
         let shown = matches.len().clamp(1, capacity);
         let first = chosen.saturating_sub(capacity - 1).min(matches.len().saturating_sub(shown));
         let (left, top) = (x + px(size::LIST_PAD), y + px(size::FIELD) + px(size::LIST_PAD));
         let row = |i: usize| Rect { x: left, y: top + i as i32 * (px(size::ROW) + px(size::ROW_GAP)), width: width - 2 * px(size::LIST_PAD), height: px(size::ROW) };
         let rows: Vec<(u32, Rect)> = matches.iter().skip(first).take(shown).enumerate().map(|(i, &id)| (id, row(i))).collect();
         let height = px(size::FIELD) + 2 * px(size::LIST_PAD) + shown as i32 * px(size::ROW) + (shown as i32 - 1) * px(size::ROW_GAP);
-        Card { card: Rect { x, y, width, height }, field, rows, first, scale, helpers: false, commands: false }
+        Card { card: Rect { x, y, width, height: height + footer }, field, rows, first, total: matches.len(), footer, scale, helpers: false, commands: false }
+    }
+
+    pub fn page_size(&self) -> isize {
+        self.rows.len() as isize
     }
 
     fn px(&self, points: f64) -> i32 {
@@ -222,6 +230,19 @@ impl Card {
         marks.push(card::filled(self.caret(width), 0.0, self.scale, [r, g, b, 0xff]));
         let rule = self.px(0.5).max(1);
         marks.push(card::filled(Rect { x: self.card.x, y: self.field.y + self.field.height - rule, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
+        if self.footer > 0 {
+            let top = self.card.y + self.card.height - self.footer;
+            marks.push(card::filled(Rect { x: self.card.x, y: top, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
+            let y = top + self.footer / 2 + self.px(4.0);
+            let position = self.rows.iter().position(|&(id, _)| chosen == Some(id)).map_or(0, |index| self.first + index + 1);
+            let hint = if self.rows.is_empty() { "Esc  Close" }
+                else if room < self.px(344.0) { "↑↓    ↩    Esc" }
+                else if self.commands { "↑↓  Select      ↩  Run      Esc  Close" }
+                else { "↑↓  Select      ↩  Open      Esc  Close" };
+            let count = self.px(78.0);
+            marks.push(Mark::Label { text: Cow::Borrowed(hint), style: Style::Note, x, y, width: (room-count).max(0) as u16, align: Align::Start, color: chrome.secondary });
+            marks.push(Mark::Label { text: Cow::Owned(format!("{position} / {}", self.total)), style: Style::Note, x: x+room-count, y, width: count as u16, align: Align::End, color: chrome.secondary });
+        }
         if self.rows.is_empty() {
             let at = Rect { x: self.card.x, y: self.field.y + self.field.height + self.px(size::LIST_PAD), width: self.card.width, height: self.px(size::ROW) };
             marks.push(Mark::Label { text: Cow::Borrowed(if self.commands { "No matching command" } else { NONE }), style: Style::Title, x: at.x, y: at.y + self.px(size::ROW / 2.0 + 4.5), width: at.width.max(0) as u16, align: Align::Center, color: chrome.secondary });
@@ -256,7 +277,7 @@ fn actions() -> impl Iterator<Item = Action> {
         let &macos::appkit::MenuItem::Command(mut title, tag, key, flags) = item else { return None };
         match Command::numbered(tag)? {
             Command::Commands | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
-            Command::Browser | Command::FocusBrowser if !macos::browser::available() => return None,
+            command if command.browser_action().is_some() && !macos::browser::available() => return None,
             Command::ToggleSidebar => title = "Toggle Sidebar",
             _ => {}
         }
@@ -266,7 +287,22 @@ fn actions() -> impl Iterator<Item = Action> {
 
 pub fn matching_actions(query: &str) -> Vec<u32> {
     use super::menus::Command;
-    let mut matches = rank(query, actions().map(|a| (a.id, a.title, a.menu, a.key)));
+    let rows: Vec<_> = actions().map(|a| {
+        let aliases = match Command::numbered(a.id as isize) {
+            Some(Command::Browser) => "chromium chrome web split panel",
+            Some(Command::BrowserTab) => "chromium web open link url",
+            Some(Command::MarkupBrowser) => "annotate feedback capture draw",
+            Some(Command::RestoreBrowser) => "recover session group",
+            Some(Command::NewPaneBelow) => "split bottom horizontal",
+            Some(Command::NewPaneRight) => "split side vertical",
+            Some(Command::SetUpAgents) => "skill install codex claude",
+            Some(Command::GoToTerminal) => "switch search",
+            Some(Command::Settings) => "preferences theme font",
+            _ => "",
+        };
+        (a.id, a.title, a.menu, format!("{} {aliases}", a.key))
+    }).collect();
+    let mut matches = rank(query, rows.iter().map(|&(id, title, menu, ref keys)| (id, title, menu, keys.as_str())));
     if query.trim().is_empty() {
         let first = [Command::GoToTerminal, Command::NewTerminal, Command::NewHelper, Command::Browser,
                      Command::NewPaneRight, Command::NewPaneBelow, Command::ShowWaitingAgent, Command::Settings];
@@ -309,6 +345,7 @@ impl Card {
             let [r,g,b] = chrome.status[1];
             marks.push(card::filled(rect, 8.0, self.scale, [r,g,b,34]));
         }
+        let detail = if chosen { chrome.label } else { chrome.secondary };
         let shortcut = action.shortcut();
         let end = rect.x + rect.width - px(12.0);
         let label = |text, x, width: i32, style, align, color| Mark::Label {
@@ -316,13 +353,13 @@ impl Card {
         };
         let mut left = rect.x + px(12.0);
         if rect.width > px(400.0) {
-            marks.push(label(Cow::Borrowed(action.menu), left, px(76.0), Style::Note, Align::Start, chrome.secondary));
+            marks.push(label(Cow::Borrowed(action.menu), left, px(76.0), Style::Note, Align::Start, detail));
             left += px(84.0);
         }
         let mut right = end;
         if !shortcut.is_empty() && rect.width > px(206.0) {
             right -= px(88.0);
-            marks.push(label(Cow::Owned(shortcut), right, px(88.0), Style::Note, Align::End, chrome.secondary));
+            marks.push(label(Cow::Owned(shortcut), right, px(88.0), Style::Note, Align::End, detail));
         }
         marks.push(label(Cow::Borrowed(action.title), left, right-left, Style::Entry, Align::Start, chrome.label));
     }
@@ -340,6 +377,9 @@ mod tests {
         assert_eq!(actions().find(|a| a.id == results[0]).unwrap().shortcut(), "⇧⌘D");
         assert!(!matching_actions("").contains(&(Command::Quit as u32)));
         assert_eq!(matching_actions("rename term")[0], Command::RenameTerminal as u32);
+        assert_eq!(matching_actions("split right")[0], Command::NewPaneRight as u32);
+        assert_eq!(matching_actions("skill")[0], Command::SetUpAgents as u32);
+        assert_eq!(matching_actions("preferences")[0], Command::Settings as u32);
     }
 
     const TERMINALS: [(u32, &str, &str, &str); 5] = [

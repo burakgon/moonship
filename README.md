@@ -168,8 +168,14 @@ Chromium comes with Moonship.app and updates with it. Click the globe in a termi
 | Select the address, open a personal tab or close the current tab | ⌘L, ⌘T or ⌘W with the browser focused |
 | Switch browser tabs | ⌃Tab, ⇧⌃Tab or ⌘1 through ⌘9 |
 | Open Developer Tools | ⌥⌘I with the browser focused |
+| Reopen a closed personal tab | ⇧⌘T |
+| Save or restore a group of personal web tabs | ••• → Save Personal Tabs… or File → Restore Saved Browser Tabs |
+| Mark up the current page | ⇧⌘M |
+| Record a page or stop a recording | Record or the red timer in the browser strip |
 
-A narrow terminal stacks its browser below it. When neither split fits, the browser fills that terminal’s card. Hide the pane to return to the terminal. Switching terminals preserves the selected page and split ratio while the app stays open.
+A narrow terminal stacks its browser below it. When neither split fits, the browser fills that terminal’s card. Hide the pane to return to the terminal. Switching terminals preserves the selected page and split ratio while the app stays open. In a narrow pane, the tab titles get their own row above the page tools.
+
+Press ⇧⌘P to find commands such as “new browser tab”, “restore saved”, “annotate” and “split right”. Use Tab and ⇧Tab or the arrow keys to select a result. Page Up and Page Down jump through the list. Return runs the choice and Esc closes it.
 
 ### Work with an agent
 
@@ -185,11 +191,15 @@ moonship browser release "$page"
 
 Use `moonship browser list` to see the selected tab, visible tabs and popups for this terminal. `current` refers to the selected agent tab. Keep the numeric ID when working with more than one tab. For a background check use `moonship browser open --background <url>` and `moonship browser show <id>` when ready.
 
-**Point to an element.** Click the target icon in an agent tab, then click a page element. Ask your agent to read `moonship browser picked current`. It gets the tag, a node ID and identifying attributes. The snapshot supplies roles, names and states. Use a CSS selector or a fresh node ID for `click`, `hover`, `fill`, `select` and `text`. For a changing page, wait for a visible selector or use `wait-text`. See `moonship browser help` for arguments, JavaScript, console messages, network responses, viewport sizes and DevTools commands. The CLI also works as `"$MOONSHIP_EXE" browser …` inside Moonship.
+**Point to an element.** Click the target icon in an agent tab, then click a page element. Ask your agent to read `moonship browser picked current`. It gets the tag, a node ID, identifying attributes and, when available, the bounding box, viewport and computed styles. The snapshot supplies roles, names and states. Use a CSS selector or a fresh node ID for `click`, `hover`, `fill`, `select` and `text`. For a changing page, wait for a visible selector or use `wait-text`. See `moonship browser help` for arguments, JavaScript, console messages, network responses, viewport sizes and DevTools commands. The CLI also works as `"$MOONSHIP_EXE" browser …` inside Moonship.
 
 **Share an address.** Personal tabs use Moonship’s persistent profile. Choose **Open URL in Isolated Agent Tab…** from ••• to open a copy in the terminal’s temporary profile. Check the full address for tokens or private information before sharing. The copy has its own cookies and storage. Programs in one terminal share its agent profile.
 
-**Take over** stops agent commands for the whole terminal profile and cancels pending replies. Scripts already running in a page may continue. Only you can **Return** control. Keep personal sessions on your own pages. Closing a terminal closes its browser tabs. All browser tabs close when the app quits or relaunches for an update.
+**Show what needs changing.** In an agent tab, press ⇧⌘M. Drag a box, an arrow or a pen stroke, or click to place a numbered pin. Add a note and choose **Share with Agent**. **Copy Request** puts a request on the clipboard for you to paste into the agent conversation. The agent can use `moonship browser feedback current` for the note, image dimensions and coordinates in pixels from the top left. `moonship browser attachment current <id> <path>` saves that revision. A new share replaces the old one. **Revoke** blocks future reads. Files already saved by the agent stay on disk. Captures on personal tabs stay local.
+
+**Record a repro.** Record captures the visible page for up to 60 seconds as a silent H.264 MP4. It excludes the desktop, browser controls and terminal. Stop with the red timer, preview the clip and save or share it. Closing the preview with Esc keeps the draft on its tab. An agent can record its own visible tab with `moonship browser record "$page" start` and `moonship browser record "$page" stop ./repro.mp4`. Switching away ends recording. Pressing Stop yourself on an agent recording cancels its export. For a long document, agents can use `moonship browser fullpage "$page" ./document.png`.
+
+**Take control** stops agent commands for the whole terminal profile and cancels pending replies. Scripts already running in a page may continue. It also revokes shared captures and cancels agent recordings. Only you can **Return to agent**. Keep personal sessions on your own pages. Closing a terminal closes its browser tabs. Before quitting or updating, choose **Save Personal Tabs…** to remember up to 24 personal web addresses on this Mac. This replaces the previous group. Full addresses can contain private tokens. **Restore Saved Browser Tabs** opens the group on demand. **Forget Saved Tabs** removes that file. Agent tabs, form entries, unsaved captures and live page state end with the app.
 
 Chromium starts on the first page. Closing the last page frees its renderer. The framework and some helper processes stay resident until the App quits. See [the browser design](docs/adr/0008-chromium-in-the-app.md) for costs and isolation.
 
