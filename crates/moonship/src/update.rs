@@ -31,7 +31,7 @@ pub const TRUST: &str = concat!(
 );
 
 mod shared;
-pub use shared::{Version,Lock};
+pub use shared::{Version, Lock};
 
 /// Compact archives and deltas have a size and digest for early
 /// rejection. Only the signed app inside establishes trust.

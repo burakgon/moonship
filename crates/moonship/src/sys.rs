@@ -411,12 +411,14 @@ fn detach() -> io::Result<()> {
 
 /// Give a background process its own session, even when launched in a
 /// multithreaded App. Keep only async-signal-safe work in pre_exec.
-pub fn detached(command:&mut std::process::Command) -> io::Result<std::process::Child>{
+pub fn detached(command: &mut std::process::Command) -> io::Result<std::process::Child> {
     use std::os::unix::process::CommandExt;
-    #[cfg(target_os="linux")]
+    #[cfg(target_os = "linux")]
     restore_desktop_env(command);
     // SAFETY: detach only calls setsid, which is async-signal-safe.
-    unsafe { command.pre_exec(detach); }
+    unsafe {
+        command.pre_exec(detach);
+    }
     command.spawn()
 }
 

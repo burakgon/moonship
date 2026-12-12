@@ -151,7 +151,9 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
             q.text = message(text)?;
             q.task = cmd == "assign";
             q.cwd = if crate::bridge::selected().is_some() {
-                if q.parent == 0 { return Err("specify --parent with a Terminal on the other computer".into()); }
+                if q.parent == 0 {
+                    return Err("specify --parent with a Terminal on the other computer".into());
+                }
                 "/".into()
             } else {
                 std::env::current_dir().map_err(|e| e.to_string())?.display().to_string()

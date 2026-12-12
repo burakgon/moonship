@@ -25,9 +25,9 @@ mod resume;
 mod runtime;
 mod settings;
 mod sys;
-#[cfg(target_os="macos")]
+#[cfg(target_os = "macos")]
 mod update;
-#[cfg(target_os="linux")]
+#[cfg(target_os = "linux")]
 #[path = "update/linux.rs"]
 mod update;
 mod wire;
@@ -41,19 +41,19 @@ static MEMORY: sys::Memory = sys::Memory;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    #[cfg(target_os="linux")]
+    #[cfg(target_os = "linux")]
     if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
         sys::prepare_desktop();
     }
-    let args=match args.as_slice() {
-        ["--on",name,rest @ ..]=>{
-            if let Err(error)=bridge::select(name,rest.first().copied().unwrap_or_default()) {
+    let args = match args.as_slice() {
+        ["--on", name, rest @ ..] => {
+            if let Err(error) = bridge::select(name, rest.first().copied().unwrap_or_default()) {
                 eprintln!("moonship: {error}");
                 return ExitCode::FAILURE;
             }
             rest
         }
-        other=>other,
+        other => other,
     };
     let role = match args {
         ["app", ..] => "app",
@@ -105,7 +105,7 @@ fn main() -> ExitCode {
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
         ["version" | "--version"] => {
-            println!("Moonship {}",env!("CARGO_PKG_VERSION"));
+            println!("Moonship {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         ["bridge", args @ ..] => bridge::run(args),
@@ -188,7 +188,7 @@ fn main() -> ExitCode {
 
 /// Whether this binary is the one in Moonship.app, in
 /// `Moonship.app/Contents/MacOS`.
-#[cfg(target_os="macos")]
+#[cfg(target_os = "macos")]
 fn bundled() -> bool {
     std::env::current_exe().is_ok_and(|path| path.parent().is_some_and(|dir| dir.ends_with("Contents/MacOS") && dir.parent().and_then(|contents| contents.parent()).is_some_and(|app| app.extension().is_some_and(|ext| ext == "app"))))
 }
@@ -335,12 +335,15 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
 ";
 
 fn open(command: &[&str], parent: Option<u32>, tab: bool) -> Result<(), String> {
-    let remote=bridge::selected().is_some();
-    let cwd=if remote { std::path::PathBuf::new() } else { std::env::current_dir().map_err(|e| e.to_string())? };
+    let remote = bridge::selected().is_some();
+    let cwd = if remote { std::path::PathBuf::new() } else { std::env::current_dir().map_err(|e| e.to_string())? };
     let argv = command.iter().map(|s| s.to_string()).collect();
     // The program starts where this command runs, with what it has.
-    let env = std::env::vars_os().filter(|_| !remote).filter(|(k, _)| !tab || k != "MOONSHIP_TERMINAL")
-        .filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?))).collect();
+    let env = std::env::vars_os()
+        .filter(|_| !remote)
+        .filter(|(k, _)| !tab || k != "MOONSHIP_TERMINAL")
+        .filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
     let cwd = cwd.display().to_string();
     let request = match parent {
         Some(parent) => Request::Helper { parent, argv, cwd, env, focus: false },

@@ -24,9 +24,7 @@ const FRAME: Duration = Duration::from_millis(8);
 const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 
 pub fn run(id: u32) -> Result<(), String> {
-    let mut stream = cli::connect_running()
-        .map_err(|e| e.to_string())?
-        .ok_or("no Core is running")?;
+    let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
     cli::for_output(&stream);
     wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
     let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
@@ -36,9 +34,7 @@ pub fn run(id: u32) -> Result<(), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    let writer = cli::connect_running()
-        .map_err(|e| e.to_string())?
-        .ok_or("no Core is running")?;
+    let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
     let raw = sys::RawMode::enter(0).map_err(|e| format!("this is not a terminal: {e}"))?;
     let mut session = Session {
         id,
@@ -103,19 +99,11 @@ impl Session {
     fn resume(&mut self) -> io::Result<bool> {
         let host = crate::bridge::selected().unwrap();
         self.out.write_all(&self.painter.release())?;
-        self.out
-            .write_all(b"\x1b[H\x1b[2K\x1b[7m Offline  |  Ctrl-\\ detaches \x1b[0m")?;
+        self.out.write_all(b"\x1b[H\x1b[2K\x1b[7m Offline  |  Ctrl-\\ detaches \x1b[0m")?;
         self.out.flush()?;
         let q = Kqueue::new()?;
         q.change(0, EVFILT_READ, EV_ADD, 0)?;
-        let mut events = [Kevent {
-            ident: 0,
-            filter: 0,
-            flags: 0,
-            fflags: 0,
-            data: 0,
-            udata: 0,
-        }; 2];
+        let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 2];
         let mut pause = Duration::from_millis(20);
         loop {
             if q.wait(&mut events, Some(pause))? > 0 {
@@ -157,14 +145,7 @@ impl Session {
             kq.change(self.writer.as_raw_fd() as usize, EVFILT_READ, EV_ADD, 0)?;
         }
         self.fit()?;
-        let mut events = [Kevent {
-            ident: 0,
-            filter: 0,
-            flags: 0,
-            fflags: 0,
-            data: 0,
-            udata: 0,
-        }; 8];
+        let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 8];
         loop {
             self.paint_if_due()?;
             let timeout = (self.dirty && self.owed == 0).then(|| self.wait_for_paint());
@@ -223,20 +204,9 @@ impl Session {
             return Ok(false);
         }
         let typed = &buf[..n];
-        let detach = typed
-            .iter()
-            .position(|&b| b == DETACH)
-            .into_iter()
-            .chain(find(typed, DETACH_KITTY))
-            .min();
+        let detach = typed.iter().position(|&b| b == DETACH).into_iter().chain(find(typed, DETACH_KITTY)).min();
         let send = &typed[..detach.unwrap_or(n)];
-        if online
-            && !send.is_empty()
-            && !self.ask(&Request::Write {
-                id: self.id,
-                bytes: send.to_vec(),
-            })?
-        {
+        if online && !send.is_empty() && !self.ask(&Request::Write { id: self.id, bytes: send.to_vec() })? {
             return Ok(false);
         }
         Ok(detach.is_none())
@@ -259,10 +229,8 @@ impl Session {
             }
         }
         loop {
-            let frame = self
-                .inbox
-                .take_frame(wire::MAX_FRAME)
-                .map_err(|()| io::Error::new(io::ErrorKind::InvalidData, "frame too large"))?;
+            let frame =
+                self.inbox.take_frame(wire::MAX_FRAME).map_err(|()| io::Error::new(io::ErrorKind::InvalidData, "frame too large"))?;
             let Some(frame) = frame else {
                 if closed && crate::bridge::selected().is_some() {
                     return Err(io::ErrorKind::UnexpectedEof.into());
@@ -297,15 +265,8 @@ impl Session {
         let size = sys::window_size(1)?;
         if size.ws_col > 0 && size.ws_row > 0 && (size.ws_col, size.ws_row) != self.screen.size() {
             // The size of a cell in pixels, if this terminal tells its own.
-            let cell = (size.ws_xpixel > 0 && size.ws_ypixel > 0)
-                .then(|| (size.ws_xpixel / size.ws_col, size.ws_ypixel / size.ws_row));
-            self.ask(&Request::Resize {
-                id: self.id,
-                cols: size.ws_col,
-                rows: size.ws_row,
-                cell,
-                colors: None,
-            })?;
+            let cell = (size.ws_xpixel > 0 && size.ws_ypixel > 0).then(|| (size.ws_xpixel / size.ws_col, size.ws_ypixel / size.ws_row));
+            self.ask(&Request::Resize { id: self.id, cols: size.ws_col, rows: size.ws_row, cell, colors: None })?;
         }
         Ok(())
     }
@@ -331,10 +292,7 @@ impl Session {
 
 fn interrupted(e: &io::Error) -> bool {
     use io::ErrorKind::*;
-    matches!(
-        e.kind(),
-        UnexpectedEof | BrokenPipe | ConnectionReset | ConnectionAborted | NotConnected | TimedOut
-    )
+    matches!(e.kind(), UnexpectedEof | BrokenPipe | ConnectionReset | ConnectionAborted | NotConnected | TimedOut)
 }
 
 /// Where `needle` first occurs in `haystack`.

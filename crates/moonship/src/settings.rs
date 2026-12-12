@@ -34,9 +34,9 @@ pub fn option_name(option: OptionKey) -> &'static str {
 }
 
 /// The font by default, which is the system's: macOS keeps it to itself.
-#[cfg(target_os="macos")]
+#[cfg(target_os = "macos")]
 pub const SYSTEM_FONT: &str = "SF Mono";
-#[cfg(target_os="linux")]
+#[cfg(target_os = "linux")]
 pub const SYSTEM_FONT: &str = "monospace";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,7 +113,10 @@ impl Settings {
                 let (light, dark) = value.split_once('/').unwrap_or((value, value));
                 self.theme = Theme::named_in(themes, light.trim()).zip(Theme::named_in(themes, dark.trim())).ok_or_else(|| {
                     let names = theme::available_names_in(themes);
-                    format!("theme is {}, or two for the system's light and dark appearances, such as light/oled; not {value:?}", names.join(", "))
+                    format!(
+                        "theme is {}, or two for the system's light and dark appearances, such as light/oled; not {value:?}",
+                        names.join(", ")
+                    )
                 })?;
             }
             "font" => {
@@ -160,7 +163,9 @@ impl Settings {
                     // A program named by its path is one this Mac can run,
                     // as Rex checks; one named alone is looked for as the
                     // Terminal would.
-                    Some(program) if program.contains('/') && !runnable(Path::new(program)) => return Err(format!("{program} is not executable on this computer")),
+                    Some(program) if program.contains('/') && !runnable(Path::new(program)) => {
+                        return Err(format!("{program} is not executable on this computer"));
+                    }
                     _ => {}
                 }
                 self.command = value.into();

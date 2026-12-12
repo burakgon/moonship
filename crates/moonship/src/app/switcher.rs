@@ -313,10 +313,12 @@ pub fn matching_actions(query: &str) -> Vec<u32> {
 }
 
 impl Action {
-    #[cfg(target_os="linux")]
-    fn shortcut(&self)->String{desktop::window::shortcut_label(self.key,self.flags)}
+    #[cfg(target_os = "linux")]
+    fn shortcut(&self) -> String {
+        desktop::window::shortcut_label(self.key, self.flags)
+    }
 
-    #[cfg(target_os="macos")]
+    #[cfg(target_os = "macos")]
     fn shortcut(&self) -> String {
         use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
         if self.key.is_empty() { return String::new(); }
@@ -363,7 +365,7 @@ impl Card {
         }
         let mut right = end;
         if !shortcut.is_empty() && rect.width > px(206.0) {
-            let room=px(if cfg!(target_os="linux"){128.0}else{88.0});
+            let room = px(if cfg!(target_os = "linux") { 128.0 } else { 88.0 });
             right -= room;
             marks.push(label(Cow::Owned(shortcut), right, room, Style::Note, Align::End, detail));
         }
@@ -380,7 +382,10 @@ mod tests {
         use super::super::menus::Command;
         let results = matching_actions("pane below");
         assert_eq!(results[0], Command::NewPaneBelow as u32);
-        assert_eq!(actions().find(|a| a.id == results[0]).unwrap().shortcut(), if cfg!(target_os="linux") {"Super+Shift+D"}else{"⇧⌘D"});
+        assert_eq!(
+            actions().find(|a| a.id == results[0]).unwrap().shortcut(),
+            if cfg!(target_os = "linux") { "Super+Shift+D" } else { "⇧⌘D" }
+        );
         assert!(!matching_actions("").contains(&(Command::Quit as u32)));
         assert_eq!(matching_actions("rename term")[0], Command::RenameTerminal as u32);
         assert_eq!(matching_actions("split right")[0], Command::NewPaneRight as u32);

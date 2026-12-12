@@ -24,7 +24,10 @@ impl Runtime {
         result?;
         let meta = self.dir.symlink_metadata()?;
         if !meta.is_dir() || meta.uid() != crate::sys::uid() || meta.permissions().mode() & 0o077 != 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "Moonship needs a private runtime directory owned by this user (0700)"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Moonship needs a private runtime directory owned by this user (0700)",
+            ));
         }
         Ok(())
     }
@@ -58,7 +61,9 @@ fn default_dir() -> PathBuf {
 #[cfg(target_os = "linux")]
 fn default_dir() -> PathBuf {
     let uid = crate::sys::uid();
-    let run = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
-        .filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
+    let run = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
     if run.is_dir() { run.join("moonship") } else { PathBuf::from(format!("/tmp/moonship-{uid}")) }
 }

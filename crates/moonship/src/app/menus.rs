@@ -195,7 +195,7 @@ const MOONSHIP: Menu = Menu {
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
         Do("Set Up Agents…", Command::SetUpAgents as isize, "", 0),
         Separator,
-        #[cfg(target_os="macos")]
+        #[cfg(target_os = "macos")]
         Do("Secure Keyboard Entry", Command::SecureKeyboardEntry as isize, "", 0),
         Separator,
         Services,

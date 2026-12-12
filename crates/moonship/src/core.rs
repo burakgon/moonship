@@ -807,8 +807,7 @@ impl Core {
                 }
             },
             Request::Programs => Reply::Text {
-                text: crate::directory::programs().into_iter().take(1024)
-                    .map(|(name, state)| format!("{name}\t{state}\n")).collect(),
+                text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
             },
             Request::Directory => {
                 let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
@@ -944,7 +943,7 @@ impl Core {
     /// Starts telling a client what the Sidebar shows: everything, once it
     /// is owed nothing else, then what changes.
     fn follow(&mut self, client: RawFd) -> Option<Reply> {
-        #[cfg(target_os="linux")]
+        #[cfg(target_os = "linux")]
         sys::follower_buffer(client);
         let due = self.terminals.keys().copied().collect();
         self.followers.insert(client, Follower { sidebar_due: true, due, ..Follower::default() });

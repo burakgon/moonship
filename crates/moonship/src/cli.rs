@@ -17,15 +17,20 @@ use std::time::{Duration, Instant};
 /// environment but for what was its own shell's, so that one opened from a
 /// Terminal is not that Terminal's Helper.
 pub fn new_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
-    if crate::bridge::selected().is_some() { return Default::default(); }
-    let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| if cfg!(target_os = "linux") { "/bin/sh" } else { "/bin/zsh" }.into());
+    if crate::bridge::selected().is_some() {
+        return Default::default();
+    }
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|shell| shell.starts_with('/'))
+        .unwrap_or_else(|| if cfg!(target_os = "linux") { "/bin/sh" } else { "/bin/zsh" }.into());
     let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
     let folder = settings.start_folder().map_or(home, |folder| folder.to_string_lossy().into_owned());
     let mut env: Vec<String> = std::env::vars()
         .filter(|(name, _)| !["MOONSHIP_TERMINAL", "PWD", "OLDPWD", "SHLVL"].contains(&name.as_str()))
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
-    #[cfg(target_os="linux")]
+    #[cfg(target_os = "linux")]
     sys::shell_desktop_env(&mut env);
     // A program needs a language to read and write UTF-8, as Turkish letters
     // do; launchd, which starts the App from the Finder or the Dock, sets
@@ -96,16 +101,18 @@ const RECONNECT_PAUSE: Duration = Duration::from_millis(50);
 /// A connection to the Core the Keeper starts after the last one crashed,
 /// unless none comes.
 pub fn reconnect() -> Option<UnixStream> {
-    reconnect_while(||true)
+    reconnect_while(|| true)
 }
 
-pub fn reconnect_while(wanted:impl Fn()->bool) -> Option<UnixStream> {
-    if let Some(host)=crate::bridge::selected() {
-        let mut pause=RECONNECT_PAUSE;
+pub fn reconnect_while(wanted: impl Fn() -> bool) -> Option<UnixStream> {
+    if let Some(host) = crate::bridge::selected() {
+        let mut pause = RECONNECT_PAUSE;
         while wanted() && (crate::bridge::following() || host.retrying()) {
-            if let Ok(stream)=host.stream() {return Some(stream)}
+            if let Ok(stream) = host.stream() {
+                return Some(stream);
+            }
             std::thread::sleep(pause);
-            pause=(pause*2).min(Duration::from_millis(500));
+            pause = (pause * 2).min(Duration::from_millis(500));
         }
         return None;
     }
@@ -120,17 +127,20 @@ pub fn reconnect_while(wanted:impl Fn()->bool) -> Option<UnixStream> {
 
 /// Asks the Core only if one is running.
 pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
-    let Some(mut stream)=connect_running()? else {return Ok(None)};
+    let Some(mut stream) = connect_running()? else { return Ok(None) };
     loop {
-        match exchange(&mut stream,request) {
+        match exchange(&mut stream, request) {
             // Exit status remains in the Core, so a lost response can
             // be recovered without rerunning the program or its input.
-            Err(e) if matches!(request,Request::Wait{..}) && crate::bridge::selected().is_some()
-                && matches!(e.kind(),io::ErrorKind::BrokenPipe|io::ErrorKind::ConnectionReset|io::ErrorKind::UnexpectedEof) => {
-                let Some(next)=reconnect() else {return Err(e)};
-                stream=next;
+            Err(e)
+                if matches!(request, Request::Wait { .. })
+                    && crate::bridge::selected().is_some()
+                    && matches!(e.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof) =>
+            {
+                let Some(next) = reconnect() else { return Err(e) };
+                stream = next;
             }
-            result=>return result.map(Some),
+            result => return result.map(Some),
         }
     }
 }
@@ -151,9 +161,13 @@ pub fn for_output(stream: &UnixStream) {
 }
 
 fn connect_to(start: bool) -> io::Result<Option<UnixStream>> {
-    if let Some(host)=crate::bridge::selected() { return host.stream().map(Some); }
+    if let Some(host) = crate::bridge::selected() {
+        return host.stream().map(Some);
+    }
     let runtime = Runtime::locate();
-    if runtime.dir.exists() { runtime.ensure_private()?; }
+    if runtime.dir.exists() {
+        runtime.ensure_private()?;
+    }
     match UnixStream::connect(runtime.socket()) {
         Ok(stream) => return Ok(Some(stream)),
         Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => return Err(e),
@@ -184,7 +198,7 @@ fn start_keeper(runtime: &Runtime) -> io::Result<()> {
 }
 
 /// Keep another terminal's cleanup scope out of every background service.
-pub fn detached(command:&mut Command)->io::Result<std::process::Child>{
+pub fn detached(command: &mut Command) -> io::Result<std::process::Child> {
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(crate::core::foreign) {
             command.env_remove(name);

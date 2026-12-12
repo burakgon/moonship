@@ -260,9 +260,23 @@ impl SettingsScreen {
             ("Dark theme", Row::Value(Control::DarkPrevious, self.chosen.1.label().to_owned(), Control::DarkNext)),
             ("Font", Row::Value(Control::FontPrevious, settings.font.clone(), Control::FontNext)),
             ("Size", Row::Value(Control::SizeDown, format!("{} pt", settings.font_size), Control::SizeUp)),
-            ("Sounds", Row::Segments(vec![(Control::Sounds(true), "On", settings.sounds), (Control::Sounds(false), "Off", !settings.sounds)])),
-            ("Updates", Row::Segments([(Mode::Download, "Automatic"), (Mode::Check, "Ask"), (Mode::Off, "Off")].into_iter().map(|(mode, text)| (Control::Updates(mode), text, settings.updates == mode)).collect())),
-            (if cfg!(target_os="linux") {"Alt key"}else{"Option key"}, Row::Value(Control::OptionPrevious, option_label(settings.option).to_owned(), Control::OptionNext)),
+            (
+                "Sounds",
+                Row::Segments(vec![(Control::Sounds(true), "On", settings.sounds), (Control::Sounds(false), "Off", !settings.sounds)]),
+            ),
+            (
+                "Updates",
+                Row::Segments(
+                    [(Mode::Download, "Automatic"), (Mode::Check, "Ask"), (Mode::Off, "Off")]
+                        .into_iter()
+                        .map(|(mode, text)| (Control::Updates(mode), text, settings.updates == mode))
+                        .collect(),
+                ),
+            ),
+            (
+                if cfg!(target_os = "linux") { "Alt key" } else { "Option key" },
+                Row::Value(Control::OptionPrevious, option_label(settings.option).to_owned(), Control::OptionNext),
+            ),
             ("Command", Row::Field(Control::Command, settings.command.clone(), "Login shell")),
             ("Folder", Row::Field(Control::Folder, settings.folder.clone(), "~")),
         ];
@@ -744,7 +758,21 @@ mod tests {
         let settings = Settings { command: "tmux new -A".into(), ..Settings::default() };
         let screen = screen((2200, 1400), &settings, 0);
         let rows: Vec<&str> = screen.rows.iter().map(|(label, _, _)| *label).collect();
-        assert_eq!(rows, ["Appearance", "Light theme", "Dark theme", "Font", "Size", "Sounds", "Updates", if cfg!(target_os="linux") {"Alt key"}else{"Option key"}, "Command", "Folder"]);
+        assert_eq!(
+            rows,
+            [
+                "Appearance",
+                "Light theme",
+                "Dark theme",
+                "Font",
+                "Size",
+                "Sounds",
+                "Updates",
+                if cfg!(target_os = "linux") { "Alt key" } else { "Option key" },
+                "Command",
+                "Folder"
+            ]
+        );
         // A field is one control, all its row's place, and none is open
         // until asked for.
         let (command, folder) = (place(&screen, "command"), place(&screen, "folder"));
@@ -911,13 +939,24 @@ mod tests {
         assert_eq!(screen.keep(&settings), Kept::Refused);
         assert_eq!(typing(&screen), (Control::Command, "/nowhere/at/all -l", false));
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen), [(Told::Refused, "Not kept: /nowhere/at/all is not executable on this computer"), (Told::Line(1), "Line 1: not a setting"), (Told::Line(2), "Line 2: not a setting")]);
+        assert_eq!(
+            told(&screen),
+            [
+                (Told::Refused, "Not kept: /nowhere/at/all is not executable on this computer"),
+                (Told::Line(1), "Line 1: not a setting"),
+                (Told::Line(2), "Line 2: not a setting")
+            ]
+        );
         // The card is a line taller for it, downwards: the rows stay where
         // they are as it comes, and as it goes.
         assert_eq!((screen.card.height - card.height, screen.card.y), (36, card.y));
         assert_eq!(place(&screen, "command"), command);
         let described = screen.describe();
-        assert!(described.lines().any(|line| line.starts_with("problem refused ") && line.ends_with(" Not kept: /nowhere/at/all is not executable on this computer")), "{described}");
+        assert!(
+            described.lines().any(|line| line.starts_with("problem refused ")
+                && line.ends_with(" Not kept: /nowhere/at/all is not executable on this computer")),
+            "{described}"
+        );
         assert!(described.contains("\nfield command "), "{described}");
         // Still not taken, it is told again, as it is now.
         assert!(screen.type_in("x"));

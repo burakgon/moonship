@@ -58,11 +58,14 @@ const HOOK_UNDO: &str = "To take it away later: moonship hooks remove";
 const HOOK_FAILED: &str = "Claude Code's settings are left as they were:";
 /// Of the agents, by what would change: the skill and hooks, the skill
 /// alone, as for agents that run no hook, or hooks alone.
-const BOTH: &str = "Moonship can give the agents on this computer its skill, and a hook\nthat tells each conversation it runs in a Moonship Terminal:";
-const SKILL: &str = "Moonship can give the agents on this computer its skill, so that\nthey know how to use it from the Terminals they run in:";
+const BOTH: &str =
+    "Moonship can give the agents on this computer its skill, and a hook\nthat tells each conversation it runs in a Moonship Terminal:";
+const SKILL: &str =
+    "Moonship can give the agents on this computer its skill, so that\nthey know how to use it from the Terminals they run in:";
 const HOOKS: &str = "Moonship can give the agents on this computer a hook that tells\neach conversation it runs in a Moonship Terminal:";
 /// With no agent found: the skill alone, for one that comes.
-const NO_AGENT: &str = "No agent was found on this computer. Moonship can leave its skill\nwhere Codex, OpenCode and Pi read skills, for one that comes:";
+const NO_AGENT: &str =
+    "No agent was found on this computer. Moonship can leave its skill\nwhere Codex, OpenCode and Pi read skills, for one that comes:";
 /// Under the box, of one file or of more.
 const UNDO_IT: &str = "To take it away later: moonship skill remove";
 const UNDO_THEM: &str = "To take them away later: moonship skill remove";
@@ -70,7 +73,8 @@ const UNDO_THEM: &str = "To take them away later: moonship skill remove";
 /// skill and hooks, of the skill alone, and with no agent found.
 const BOTH_THERE: &str = "Moonship's skill and hooks are where your agents read them.";
 const SKILL_THERE: &str = "Moonship's skill is where your agents read it.";
-const NO_AGENT_THERE: &str = "No agent was found on this computer. Moonship's skill is where\nCodex, OpenCode and Pi read skills, for one that comes.";
+const NO_AGENT_THERE: &str =
+    "No agent was found on this computer. Moonship's skill is where\nCodex, OpenCode and Pi read skills, for one that comes.";
 
 /// What the card asks, or tells.
 enum Says {
