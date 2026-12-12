@@ -681,10 +681,11 @@ say the word and it changes.
   deliberately broken builds. One that takes the snapshot just after the
   reading differs for the microseconds between the two, and by no test.
 - **The settings screen** is a card over the window (Settings… ⌘, in the
-  app menu), for the settings most often changed: Appearance (Auto,
+  app menu), with a row for each setting: Appearance (Auto,
   Light, Dark), the light theme and the dark theme (each of its kind,
   one after another), the font (the installed monospaced fonts, one
-  after another), its size, and sounds; the file's
+  after another), its size, and sounds, and those that came after,
+  each told where it was decided; the file's
   problems by line; and a link that opens the file in the text editor
   (`open -t`), made with every setting first if there is none. The window
   is not dimmed behind it, so that a change shows as it is made. Each
@@ -1170,10 +1171,67 @@ say the word and it changes.
   there when its own folder is gone; if it has gone too, at home. Both
   apply to every Terminal the App opens and every one a reboot brings
   back; an Agent resumed is followed, when it ends, by what a new
-  Terminal runs, as the shell followed it before. They are in the file
-  alone, as Ghostty's are, for now: the settings screen has no field to
-  type in yet, and its Open File shows them. `#` begins a comment, in a
+  Terminal runs, as the shell followed it before. They are in the file,
+  as Ghostty's are, and typed on the settings screen, as Rex's are
+  (below). `#` begins a comment, in a
   command too. Proven against 34 deliberately broken builds.
+- **Both are typed on the settings screen, each in a field**, as Rex's
+  Startup Command and Default Folder are in its Settings: with them the
+  screen has a row for every setting the file has. A click opens a
+  field, or Tab (the first; with Shift, the last): it says what its
+  setting says, all of it selected, as the card that names a Terminal
+  opens, so typing replaces it, and an arrow or a click on it keeps it
+  and types after it. Delete takes a character, with Option a word,
+  with Command all; what is pasted goes in, its first line; Select All
+  selects what the field says again, and Copy copies it while all of it
+  is selected, and nothing of the Terminal behind the screen. The caret
+  stays at the end, and there is no Cut and no Undo, as in the App's
+  other fields. Return keeps what the field says, and so does Tab,
+  which then opens the other field; Escape, or a click anywhere else,
+  leaves the setting as it was, and a click on a control still does
+  what the control does. Empty, a command is the login shell and a
+  folder `~`, as by default.
+- **Nothing is written that the settings would not take.** What the
+  file would tell of its line is told under the rows instead, in red,
+  as "Not kept: …", and the field stays open, to be put right; it is
+  told until the field is typed in or left. A `#` is refused too: the
+  file would read no further than it. The line is added under the rows,
+  the card reaching down for it, so that the rows stay where they are
+  as it comes and goes; only in a window without the room do they
+  move, and there a click still counts for what was under it when it
+  was made, as a field is left when the button is let go, once it is
+  known what it was let go over.
+- **A change the file could not be written with is told the same way**,
+  a field's or any control's, where it went unseen before, on a line of
+  a terminal nobody reads when the App is opened from the Dock: as when
+  the file is a link into a folder that takes no writes. Why comes
+  first, as the system says it, then what could not be done, since a
+  path may take all the room the line has. The field keeps what was
+  typed, and return keeps it once the file can be written.
+- **In a window too short for its ten rows, the screen draws them
+  closer**, down to 30 points each from 38, before the card is cut: at
+  700 by 480 points all ten, three lines of problems and the link fit.
+  Text too long for a field shows its end after an ellipsis while it is
+  typed in, where the caret is, and its start when it is not; what an
+  input method composes shows after the text, and its candidates sit by
+  the caret.
+- **Option does in a field what it does in a Terminal.** Where the
+  settings make it Alt, it types nothing in a field either, as in the
+  find bar, ⌘P and the card that names a Terminal: measured on a Turkish
+  layout with `option = alt`, where Option and N then type no `~`. By
+  default it types on every layout but the U.S. ones, so a Turkish
+  keyboard types `~`, `\`, `{` and the rest in a field as anywhere. A
+  key held with Control types nothing in a field, though macOS makes
+  text of some (of Control, Option and N, a `~`); one held with Command
+  is the menus'. Proven by tests of the settings, of the screen and of
+  the App through the control channel, with a Turkish keyboard's keys
+  as macOS's own layout has them (`~` by Option and N and by its dead
+  key, `/`, `"`, `\` and `-`), and against 149 deliberately broken
+  builds; its pictures were looked at in Light, Dark and OLED. Three
+  survived at first: no test pressed a key held with Control that macOS
+  makes text of, none left a field that said nothing new while
+  something was told of it, and none pressed Tab in a field that had
+  been changed. Each has its test now.
 - **A release is sent only if its press was**, and as its press was:
   programs never hear of a key they did not see go down, though the
   layout changed while it was down.
@@ -2213,7 +2271,7 @@ say the word and it changes.
   all, within the 6 to 72 points the settings allow. ⌘= makes it bigger
   too, from an item the menu does not show, as the plus is shifted on
   most keyboards. The size is never written to the settings, which the
-  App only writes when you click in its settings screen; a size the
+  App only writes when its settings screen is used; a size the
   settings choose is taken as it is, and what was made bigger or smaller
   starts from it again. Proven by a test of the App, against 4
   deliberately broken builds; one survived at first, as no test made the
@@ -2601,6 +2659,10 @@ these are checked only in pictures of them):
 - The settings screen (⌘,): its look in each theme, and Settings… in the
   app menu. AppKit fits a menu's keys to the keyboard layout chosen, so on
   your Turkish keyboard ⌘, may sit on another key: the menu shows which.
+  Its Command and Folder fields, typed in with your own keyboard: the
+  tests send the keys as macOS's Turkish layout has them, but no real
+  keyboard has pressed them; and the candidates of an input method, by
+  the caret.
 - The card that asks whether to add Claude Code's hook, at your first
   launch: its look in each theme; Add writes your own
   `~/.claude/settings.json`, after Rex's hooks, as `moonship hooks

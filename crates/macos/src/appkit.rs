@@ -911,6 +911,13 @@ impl View {
         state_of(self.0).cursor.set(rect);
     }
 
+    /// Where the text cursor was last said to be, in pixels from the view's
+    /// top left: its place, its width and its height.
+    pub fn text_cursor(self) -> [usize; 4] {
+        let (scale, rect) = (self.size().2, state_of(self.0).cursor.get());
+        [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height].map(|points| (points * scale).round() as usize)
+    }
+
     /// Resizes the window to make the view `width` by `height` points.
     pub fn set_size(self, width: f64, height: f64) {
         // SAFETY: a live view in a live window.

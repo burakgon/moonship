@@ -31,7 +31,7 @@ use super::rename_card::{self, Renaming};
 use super::trail::Trail;
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
-use super::settings_screen::{Control, SettingsScreen};
+use super::settings_screen::{Control, Kept, SettingsScreen, Typed};
 use super::sounds::Player;
 use super::updater::{self, Stage, Updater};
 use super::glyphs::{Glyphs, Style};
@@ -908,6 +908,12 @@ impl Viewer {
                     self.put_away_hook(view);
                     self.toggle_settings(view);
                 }
+                // In a field of the settings screen, Select All selects
+                // what the field says, as in any text field.
+                Some(Command::SelectAll) if let Some(screen) = self.screen.as_mut().filter(|screen| screen.typing().is_some()) => {
+                    screen.select_all();
+                    view.request_frame();
+                }
                 Some(command) => {
                     // Every other command puts the cards away.
                     self.put_away_closing(view);
@@ -1075,11 +1081,10 @@ impl Viewer {
                     }
                     return;
                 }
-                // The settings screen takes every key: escape puts it away.
+                // The settings screen takes every key: escape puts it away,
+                // unless a field of it is being typed in.
                 if self.screen.is_some() {
-                    if key.kind == Some(KeyKind::Down) && key.code == ESCAPE {
-                        self.toggle_settings(view);
-                    }
+                    self.settings_key(view, &key);
                     return;
                 }
                 if key.kind == Some(KeyKind::Down) && self.shortcut(view, &key) {
@@ -1116,8 +1121,16 @@ impl Viewer {
                     self.type_in(view, bytes);
                 }
             }
-            // Nothing typed or pasted goes past the settings screen.
-            Event::Text(_) | Event::Paste(_) if self.screen.is_some() || self.closing.is_some() || self.hooking.is_some() => {}
+            // Nothing typed or pasted goes past a card that asks, or past
+            // the settings screen: there it goes in the field being typed
+            // in, if one is.
+            Event::Text(_) | Event::Paste(_) if self.closing.is_some() || self.hooking.is_some() => {}
+            Event::Text(text) | Event::Paste(text) if let Some(screen) = &mut self.screen => {
+                if screen.type_in(&text) {
+                    self.lay_out_settings();
+                    view.request_frame();
+                }
+            }
             // Nor past the switcher: it takes the first line.
             Event::Text(text) | Event::Paste(text) if let Some(switcher) = &mut self.switching => {
                 let line = text.lines().next().unwrap_or_default();
@@ -1267,10 +1280,21 @@ impl Viewer {
                             }
                         }
                     }
-                    // A control is used when let go of over it.
-                    Some(Pressed::Setting(Some(control))) => {
-                        if mouse.kind == MouseKind::Up && self.screen.as_ref().and_then(|screen| screen.control_at(mouse.x, mouse.y)) == Some(control) {
-                            self.use_setting(view, control);
+                    // A control is used when let go of over it; and a
+                    // click anywhere but on the field being typed in
+                    // leaves that field, its setting as it was. Only once
+                    // it is known what was let go of, as the rows may move
+                    // when what was told of the field is told no more.
+                    Some(Pressed::Setting(pressed)) => {
+                        if mouse.kind == MouseKind::Up {
+                            let used = pressed.filter(|control| self.screen.as_ref().and_then(|screen| screen.control_at(mouse.x, mouse.y)) == Some(*control));
+                            if self.screen.as_mut().is_some_and(|screen| screen.click(pressed)) {
+                                self.lay_out_settings();
+                                view.request_frame();
+                            }
+                            if let Some(control) = used {
+                                self.use_setting(view, control);
+                            }
                         }
                     }
                     Some(Pressed::Backdrop) => {
@@ -1284,7 +1308,7 @@ impl Viewer {
                             }
                         }
                     }
-                    Some(Pressed::Setting(None) | Pressed::Closing(None) | Pressed::Hook(None)) => {}
+                    Some(Pressed::Closing(None) | Pressed::Hook(None)) => {}
                     Some(Pressed::Hook(Some(control))) => {
                         if mouse.kind == MouseKind::Up && self.hooking.as_ref().and_then(|card| card.control_at(mouse.x, mouse.y)) == Some(control) {
                             match control {
@@ -1423,6 +1447,19 @@ impl Viewer {
                 let Some(pane) = self.panes.get(self.focused) else { return };
                 let bytes = lock(&pane.live).screen.modes().paste(&text);
                 self.type_in(view, bytes);
+            }
+            // In a field of the settings screen, Copy copies what the
+            // field says while all of it is selected, as in any text
+            // field, and nothing of the Terminal behind the screen.
+            Event::Copy if self.screen.as_ref().is_some_and(|screen| screen.typing().is_some()) => {
+                if let Some(text) = self.screen.as_ref().and_then(SettingsScreen::selected)
+                    && let Err(reason) = view.set_pasteboard_text(text)
+                {
+                    eprintln!("moonship: cannot copy: {reason}");
+                }
+                if std::mem::take(&mut self.copy_wanted) {
+                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                }
             }
             Event::Copy if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.copying()) => {
                 pane.copy_command(view);
@@ -1579,7 +1616,8 @@ impl Viewer {
     }
 
     /// Does what a control on the settings screen does: writes the setting
-    /// it changes to the file, and applies it at once; or opens the file.
+    /// it changes to the file, and applies it at once; opens a field, to be
+    /// typed in; or opens the file.
     fn use_setting(&mut self, view: View, control: Control) {
         let Some(path) = settings::path() else { return };
         if control == Control::OpenFile {
@@ -1598,17 +1636,116 @@ impl Viewer {
             }
             return;
         }
-        let Some((name, value)) = self.screen.as_mut().and_then(|screen| screen.change(control, &self.settings)) else { return };
-        match settings::write_setting(&path, name, &value) {
-            Ok(text) => {
-                let (settings, problems) = Settings::parse(&text, &self.settings);
-                self.problems = problems;
-                self.apply(view, settings);
-                self.place();
-                view.request_frame();
+        // A field is opened, to be typed in.
+        if control.is_field() {
+            if let Some(screen) = &mut self.screen {
+                screen.open(control, &self.settings);
             }
-            Err(reason) => eprintln!("moonship: {reason}"),
+            view.request_frame();
+            return;
         }
+        let Some((name, value)) = self.screen.as_mut().and_then(|screen| screen.change(control, &self.settings)) else { return };
+        // What the file could not be written with is told under the rows.
+        if let Err(why) = self.write_setting(view, &path, name, &value)
+            && let Some(screen) = &mut self.screen
+        {
+            screen.refuse(why);
+            self.lay_out_settings();
+            view.request_frame();
+        }
+    }
+
+    /// Writes a setting to the file, its own line and no other, and
+    /// applies what the file says then; or tells why it could not, in
+    /// the few words the settings screen has room for.
+    fn write_setting(&mut self, view: View, path: &Path, name: &str, value: &str) -> Result<(), String> {
+        let text = settings::write_setting(path, name, value).map_err(|problem| problem.briefly())?;
+        let (settings, problems) = Settings::parse(&text, &self.settings);
+        self.problems = problems;
+        self.apply(view, settings);
+        self.place();
+        view.request_frame();
+        Ok(())
+    }
+
+    /// Lays the settings screen out again, as when what it tells under its
+    /// rows changed.
+    fn lay_out_settings(&mut self) {
+        if let Some(screen) = &mut self.screen {
+            screen.lay_out(self.size, self.glyphs.scale, &self.settings, &self.problems);
+        }
+    }
+
+    /// A key pressed while the settings screen shows. With a field being
+    /// typed in: return keeps what it says, if the settings take it and
+    /// the file can be written, and so does tab, which then opens the
+    /// other field; escape leaves the field, its setting as it was; delete
+    /// and the arrows edit as in the card that names a Terminal; what keys
+    /// type goes in the field. With none: escape puts the screen away, and
+    /// tab opens the first field, with shift the last.
+    fn settings_key(&mut self, view: View, key: &appkit::Key) {
+        if key.kind != Some(KeyKind::Down) {
+            return;
+        }
+        let Some(screen) = &mut self.screen else { return };
+        let Some(other) = screen.typing().map(|typing| typing.other()) else {
+            match key.code {
+                ESCAPE => self.toggle_settings(view),
+                TAB => {
+                    let field = if key.modifiers & modifiers::SHIFT == 0 { Control::Command } else { Control::Folder };
+                    screen.open(field, &self.settings);
+                    view.request_frame();
+                }
+                _ => {}
+            }
+            return;
+        };
+        let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
+        // What an input method composed is all a key sends.
+        if key.composing {
+            screen.type_in(&typed);
+        } else {
+            match key.code {
+                ESCAPE => drop(screen.leave()),
+                RETURN | ENTER | TAB => {
+                    let kept = match screen.keep(&self.settings) {
+                        // The field is left once the file says what it
+                        // said; what the file could not be written with
+                        // is told as what the settings would not take.
+                        Kept::Change(name, value) => {
+                            let written = match settings::path() {
+                                Some(path) => self.write_setting(view, &path, name, &value),
+                                None => Err("there is no home folder to keep a settings file in".into()),
+                            };
+                            let Some(screen) = &mut self.screen else { return };
+                            match written {
+                                Ok(()) => {
+                                    screen.leave();
+                                    true
+                                }
+                                Err(why) => {
+                                    screen.refuse(why);
+                                    false
+                                }
+                            }
+                        }
+                        Kept::Nothing => true,
+                        Kept::Refused => false,
+                    };
+                    if key.code == TAB && kept
+                        && let Some(screen) = &mut self.screen
+                    {
+                        screen.open(other, &self.settings);
+                    }
+                }
+                DELETE => screen.delete(key.modifiers),
+                LEFT | RIGHT | UP | DOWN => screen.deselect(),
+                _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => drop(screen.type_in(&typed)),
+                _ => return,
+            }
+        }
+        self.lay_out_settings();
+        view.request_frame();
     }
 
     /// Reads the settings again, as they were saved: a line not understood
@@ -1979,6 +2116,8 @@ impl Viewer {
             Some(Pressed::Divider(_)) => Pointer::ResizeDown,
             Some(Pressed::Edge { .. }) => Pointer::ResizeAcross,
             Some(Pressed::Pane(i)) if self.panes.get(i).is_some_and(|pane| lock(&pane.live).screen.modes().mouse == vt::MouseTracking::None) => Pointer::Text,
+            // Over a field of the settings screen, as over any text field.
+            Some(Pressed::Setting(Some(control))) if control.is_field() => Pointer::Text,
             _ => Pointer::Arrow,
         };
         // AppKit may show the arrow again behind our back: set it each time.
@@ -2643,7 +2782,18 @@ impl Viewer {
             card.marks(&self.theme, std::borrow::Cow::Owned(text), width, renaming.selected && self.marked.0.is_empty(), title, &mut over);
         }
         if let Some(screen) = &self.screen {
-            screen.marks(&self.theme, &mut over);
+            // The field being typed in shows the end of what it says, and
+            // of what an input method composes after it, where not all of
+            // it fits: there the caret is.
+            let typed = screen.typing().zip(screen.text_room()).map(|(typing, (_, room))| {
+                let text = typing.text.clone() + &self.marked.0;
+                let (text, width) = self.glyphs.tail(&text, Style::Entry, room.max(0) as usize);
+                Typed { text: Cow::Owned(text), width, selected: typing.selected && self.marked.0.is_empty() }
+            });
+            if let Some(caret) = typed.as_ref().and_then(|typed| screen.caret(typed.width)) {
+                view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
+            }
+            screen.marks(&self.theme, typed, &mut over);
         }
         if let Some(card) = &self.closing {
             card.marks(&self.theme, &mut over);
@@ -3095,6 +3245,7 @@ impl Viewer {
                 _ => reply(Err("notifications are unavailable".into())),
             },
             ["badge"] => reply_text(&if self.badge > 0 { self.badge.to_string() } else { String::new() }),
+            ["text-cursor"] => reply_text(&view.text_cursor().map(|pixels| pixels.to_string()).join(" ")),
             ["pointer"] => reply_text(match self.pointer {
                 Pointer::Arrow => "arrow",
                 Pointer::Text => "text",

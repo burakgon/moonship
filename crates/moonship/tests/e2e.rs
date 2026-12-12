@@ -6473,6 +6473,633 @@ fn nothing_typed_or_pasted_reaches_a_terminal_behind_the_settings_screen() {
     assert_eq!(screen.trim(), "after", "something went past the settings screen");
 }
 
+/// What `describe` tells, as it was before the control channel escaped
+/// it: a line end, and a backslash.
+fn described_text(app: &mut AppWindow) -> String {
+    let described = app.ask("describe");
+    let (mut text, mut escaped) = (String::new(), described.strip_prefix("ok").unwrap().trim_start().chars());
+    while let Some(c) = escaped.next() {
+        match c {
+            '\\' => text.push(match escaped.next() {
+                Some('n') => '\n',
+                other => other.unwrap_or('\\'),
+            }),
+            c => text.push(c),
+        }
+    }
+    text
+}
+
+/// The field of the settings screen being typed in, as `describe` tells
+/// it: its setting, whether all of it is selected, and what it says.
+fn settings_field(app: &mut AppWindow) -> Option<(String, bool, String)> {
+    described_text(app).lines().find_map(|line| line.strip_prefix("field ")).map(|rest| {
+        let mut words = rest.splitn(7, ' ');
+        let name = words.next().unwrap().to_owned();
+        let selected = words.nth(4).unwrap() == "selected";
+        (name, selected, words.next().unwrap_or_default().to_owned())
+    })
+}
+
+/// What the settings screen tells as not kept, if it tells any.
+fn settings_refusal(app: &mut AppWindow) -> Option<String> {
+    described_text(app).lines().find_map(|line| line.strip_prefix("problem refused ")).map(|rest| rest.splitn(5, ' ').nth(4).unwrap_or_default().to_owned())
+}
+
+/// Waits until the field being typed in is as `wanted`: none, or a
+/// setting's, all of it selected or not, saying so.
+fn settings_field_until(app: &mut AppWindow, wanted: Option<(&str, bool, &str)>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let field = settings_field(app);
+        if field.as_ref().map(|(name, selected, text)| (name.as_str(), *selected, text.as_str())) == wanted {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the field is {field:?}, not {wanted:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_settings_screen_types_what_a_new_terminal_runs_and_where_it_starts() {
+    let ms = Moonship::new();
+    let start = ms.dir.join("start here");
+    std::fs::create_dir_all(&start).unwrap();
+    let start = std::fs::canonicalize(&start).unwrap();
+    let path = ms.dir.join("config").join("settings");
+    write_settings(&ms, "# mine\ncommand = cat   # for now\n");
+    let focus = |ms: &Moonship| ms.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("focus ")).map(str::to_owned);
+    let opened = |ms: &Moonship| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match focus(ms) {
+                Some(now) => return now,
+                None => assert!(Instant::now() < deadline, "no Terminal opened"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut app = AppWindow::open_app(&ms);
+    let first = opened(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "command").is_some() && d.find("setting", "folder").is_some());
+    // No field is typed in until one is asked for.
+    assert_eq!(settings_field(&mut app), None);
+    // Over a field the pointer is as over any text field.
+    let (x, y) = shown.center("setting", "command");
+    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+    assert_eq!(app.ask("pointer"), "ok text");
+    let (x, y) = shown.center("setting", "folder");
+    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+    assert_eq!(app.ask("pointer"), "ok text");
+    let (x, y) = shown.center("setting", "sounds-on");
+    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+    assert_eq!(app.ask("pointer"), "ok arrow");
+    // A click opens it: what its setting says, all of it selected.
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "cat")));
+    // What is typed replaces that, and what is pasted goes after it.
+    let command = "sh -c 'echo ran in $(basename \"$(pwd -P)\"); exec cat'";
+    assert_eq!(app.ask("commit sh -c"), "ok");
+    assert_eq!(app.ask("paste  'echo ran in $(basename \"$(pwd -P)\"); exec cat'"), "ok");
+    settings_field_until(&mut app, Some(("command", false, command)));
+    // Nothing is written until return keeps it: then on its line, its
+    // comment kept; and the field closes, the screen still there.
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\ncommand = cat   # for now\n");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    file_until(&path, |text| text == format!("# mine\ncommand = {command}   # for now\n"));
+    settings_field_until(&mut app, None);
+    assert!(app.describe().find("setting", "card").is_some());
+    // Tab opens the first field, and from it the other; with Shift, with
+    // none open, the last. What a field says that nothing changed is
+    // nothing to keep.
+    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
+    settings_field_until(&mut app, Some(("command", true, command)));
+    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    key(&mut app, "down", 0x30, SHIFT, ["\u{19}", "\t", "\u{19}"]);
+    settings_field_until(&mut app, Some(("command", true, command)));
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    settings_field_until(&mut app, None);
+    key(&mut app, "down", 0x30, SHIFT, ["\u{19}", "\t", "\u{19}"]);
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("# mine\ncommand = {command}   # for now\n"));
+    // A folder, typed: kept at the file's end, which has no line for it.
+    assert_eq!(app.ask(&format!("commit {}", start.display())), "ok");
+    settings_field_until(&mut app, Some(("folder", false, start.to_str().unwrap())));
+    key(&mut app, "down", 0x4c, 0, ["\u{3}"; 3]);
+    file_until(&path, |text| text == format!("# mine\ncommand = {command}   # for now\nfolder = {}\n", start.display()));
+    settings_field_until(&mut app, None);
+    // With no field open, escape puts the screen away.
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    // Both apply as they are kept: with no Terminal to start in the folder
+    // of, a new one runs the command in the folder.
+    ms.ok(&["close", &first]);
+    app.describe_until(|d| d.find("hint", "new-terminal").is_some());
+    assert_eq!(app.ask("new-terminal"), "ok");
+    let second = opened(&ms);
+    ms.wait_for_screen(&second, |rows| rows.contains(&"ran in start here"));
+}
+
+#[test]
+fn tab_in_a_field_of_the_settings_screen_keeps_what_it_says_and_opens_the_other() {
+    let ms = Moonship::new();
+    let path = ms.dir.join("config").join("settings");
+    write_settings(&ms, "sounds = on\n");
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "")));
+    assert_eq!(app.ask("commit cat -u"), "ok");
+    // Tab keeps what the field says, as return does, and opens the other,
+    // which says what its own setting does, all of it selected.
+    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
+    file_until(&path, |text| text == "sounds = on\ncommand = cat -u\n");
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    // And from that one, changed too, with Shift as without: back to the
+    // first, which says what was kept.
+    assert_eq!(app.ask("commit /"), "ok");
+    key(&mut app, "down", 0x30, SHIFT, ["\u{19}", "\t", "\u{19}"]);
+    file_until(&path, |text| text == "sounds = on\ncommand = cat -u\nfolder = /\n");
+    settings_field_until(&mut app, Some(("command", true, "cat -u")));
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    settings_field_until(&mut app, None);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\ncommand = cat -u\nfolder = /\n");
+}
+
+#[test]
+fn a_field_of_the_settings_screen_keeps_nothing_the_settings_would_not_take() {
+    let ms = Moonship::new();
+    let path = ms.dir.join("config").join("settings");
+    write_settings(&ms, "sounds = on\n");
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
+    let card = shown.find("setting", "card").unwrap();
+    assert!(shown.find("problem", "refused").is_none());
+    // A program that is not there to run: not written, but told under the
+    // rows, the card a line taller downwards, the rows where they were;
+    // and the field still open, to be put right, nothing of it selected.
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "")));
+    assert_eq!(app.ask("commit /nowhere/at/all -l"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    let told = app.describe_until(|d| d.find("problem", "refused").is_some());
+    assert_eq!(settings_refusal(&mut app).as_deref(), Some("Not kept: /nowhere/at/all is not executable on this Mac"));
+    assert_eq!(settings_field(&mut app), Some(("command".into(), false, "/nowhere/at/all -l".into())));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\n");
+    let (taller, line) = (told.find("setting", "card").unwrap(), told.find("problem", "refused").unwrap());
+    assert!(taller[3] > card[3] && taller[1] == card[1], "{taller:?} after {card:?}");
+    for control in ["command", "folder", "sounds-off", "open-file"] {
+        let (before, after) = (shown.find("setting", control).unwrap(), told.find("setting", control).unwrap());
+        assert!(if control == "open-file" { after[1] > before[1] } else { after == before }, "{control}: {before:?} then {after:?}");
+    }
+    assert!(line[1] > told.find("setting", "folder").unwrap()[1] && line[1] + line[3] <= taller[1] + taller[3], "{line:?} in {taller:?}");
+    // Tab keeps no more than return does, and opens no other field: what
+    // is typed next goes on in this one, and takes back what was told.
+    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
+    assert_eq!(app.ask("commit x"), "ok");
+    settings_field_until(&mut app, Some(("command", false, "/nowhere/at/all -lx")));
+    let untold = app.describe_until(|d| d.find("problem", "refused").is_none());
+    assert_eq!(untold.find("setting", "card").unwrap(), card);
+    // A quote left open is told too; with Command, delete takes it all back.
+    key(&mut app, "down", 0x33, COMMAND, ["\u{7f}"; 3]);
+    settings_field_until(&mut app, Some(("command", false, "")));
+    assert_eq!(app.ask("commit sh -c 'exec cat"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("problem", "refused").is_some());
+    // Put right, it is kept, and nothing is told of it any more.
+    assert_eq!(app.ask("commit '"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    file_until(&path, |text| text == "sounds = on\ncommand = sh -c 'exec cat'\n");
+    settings_field_until(&mut app, None);
+    assert_eq!(app.describe_until(|d| d.find("problem", "refused").is_none()).find("setting", "card").unwrap(), card);
+    // A folder that is not there, and a # the file would read no further
+    // than: neither is written.
+    app.click_at(shown.center("setting", "folder"));
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    assert_eq!(app.ask("commit /nowhere/at/all"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("problem", "refused").is_some());
+    key(&mut app, "down", 0x33, COMMAND, ["\u{7f}"; 3]);
+    app.describe_until(|d| d.find("problem", "refused").is_none());
+    assert_eq!(app.ask("commit /#"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("problem", "refused").is_some());
+    assert_eq!(settings_field(&mut app), Some(("folder".into(), false, "/#".into())));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\ncommand = sh -c 'exec cat'\n");
+    // Escape leaves the field, its setting as it was, and what was told
+    // goes with it; the screen stays, the key let go of too, until escape
+    // is pressed again.
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    key(&mut app, "up", 0x35, 0, ESCAPE);
+    settings_field_until(&mut app, None);
+    let left = app.describe_until(|d| d.find("problem", "refused").is_none());
+    assert_eq!(left.find("setting", "card").unwrap(), card);
+    // A click away takes back what was told as it leaves the field.
+    app.click_at(shown.center("setting", "folder"));
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    assert_eq!(app.ask("commit nowhere"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    let told = app.describe_until(|d| d.find("problem", "refused").is_some());
+    app.click_at(told.center("setting", "sounds-off"));
+    file_until(&path, |text| text == "sounds = off\ncommand = sh -c 'exec cat'\n");
+    settings_field_until(&mut app, None);
+    let left = app.describe_until(|d| d.find("problem", "refused").is_none());
+    assert_eq!(left.find("setting", "card").unwrap(), card);
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\ncommand = sh -c 'exec cat'\n");
+}
+
+#[test]
+fn a_field_of_the_settings_screen_is_left_as_it_was_by_a_click_away_and_edited_as_any_field() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "echo behind; exec cat"]);
+    ms.ok(&["focus", &id]);
+    let path = ms.dir.join("config").join("settings");
+    write_settings(&ms, "sounds = on\n");
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
+    // A click on another control leaves the field, its setting as it was,
+    // and does what the control does.
+    app.click_at(shown.center("setting", "folder"));
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    assert_eq!(app.ask("commit /"), "ok");
+    settings_field_until(&mut app, Some(("folder", false, "/")));
+    app.click_at(shown.center("setting", "sounds-off"));
+    file_until(&path, |text| text == "sounds = off\n");
+    settings_field_until(&mut app, None);
+    // A click on the other field leaves the one and opens the other.
+    app.click_at(shown.center("setting", "folder"));
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    assert_eq!(app.ask("commit /"), "ok");
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "")));
+    // A click on the field being typed in keeps it open, and what it says:
+    // the caret is after it, as after an arrow.
+    assert_eq!(app.ask("commit zsh"), "ok");
+    assert_eq!(app.ask("select-all"), "ok");
+    settings_field_until(&mut app, Some(("command", true, "zsh")));
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", false, "zsh")));
+    // Select All selects what the field says, as in any text field: the
+    // screen stays, and what is typed next replaces it all. An arrow puts
+    // the caret after it again.
+    assert_eq!(app.ask("select-all"), "ok");
+    settings_field_until(&mut app, Some(("command", true, "zsh")));
+    assert!(app.describe().find("setting", "card").is_some(), "Select All put the screen away");
+    assert_eq!(app.ask("commit fish"), "ok");
+    settings_field_until(&mut app, Some(("command", false, "fish")));
+    assert_eq!(app.ask("select-all"), "ok");
+    key(&mut app, "down", 0x7b, 0, LEFT);
+    assert_eq!(app.ask("commit  -l"), "ok");
+    settings_field_until(&mut app, Some(("command", false, "fish -l")));
+    // Delete takes a character; with Option, a word; all of it when all
+    // is selected.
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    settings_field_until(&mut app, Some(("command", false, "fish -")));
+    key(&mut app, "down", 0x33, OPTION, ["\u{7f}"; 3]);
+    settings_field_until(&mut app, Some(("command", false, "")));
+    assert_eq!(app.ask("commit tmux new"), "ok");
+    assert_eq!(app.ask("select-all"), "ok");
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    settings_field_until(&mut app, Some(("command", false, "")));
+    // A click beside the card leaves the field and puts the screen away:
+    // nothing typed was kept, and none of it went to the Terminal behind.
+    assert_eq!(app.ask("commit zsh -l"), "ok");
+    settings_field_until(&mut app, Some(("command", false, "zsh -l")));
+    let [x, y, _, _] = shown.find("setting", "card").unwrap();
+    app.click_at((x / 2, y / 2));
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\n");
+    assert_eq!(ms.ok(&["read", &id]).trim(), "behind");
+    // Shown again, no field is open; and a field emptied is kept as
+    // nothing: the login shell again, nothing after its `=`.
+    write_settings(&ms, "sounds = off\ncommand = fish   # mine\n");
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
+    assert_eq!(settings_field(&mut app), None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.click_at(shown.center("setting", "command"));
+        match settings_field(&mut app) {
+            Some((_, _, text)) if text == "fish" => break,
+            // Opened before the App read what was saved: left, and opened again.
+            _ => key(&mut app, "down", 0x35, 0, ESCAPE),
+        }
+        assert!(Instant::now() < deadline, "the field never said fish");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    settings_field_until(&mut app, Some(("command", false, "")));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    file_until(&path, |text| text == "sounds = off\ncommand =   # mine\n");
+    settings_field_until(&mut app, None);
+    // With no field open, Select All is the Terminal's, as any command
+    // but the screen's own: the screen is put away.
+    assert!(app.describe().find("setting", "card").is_some());
+    assert_eq!(app.ask("select-all"), "ok");
+    app.describe_until(|d| d.find("setting", "card").is_none());
+}
+
+#[test]
+fn a_click_counts_where_it_was_made_though_the_rows_move_as_it_leaves_a_field() {
+    let ms = Moonship::new();
+    let path = ms.dir.join("config").join("settings");
+    write_settings(&ms, "sounds = on\n");
+    let mut app = AppWindow::open_app(&ms);
+    // In a window this short the rows draw closer for the line that tells
+    // what a field said that was not kept, and apart again when it goes.
+    assert_eq!(app.ask("resize 700 480"), "ok");
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "folder").is_some());
+    app.click_at(shown.center("setting", "folder"));
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    assert_eq!(app.ask("commit nowhere"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    let told = app.describe_until(|d| d.find("problem", "refused").is_some());
+    let (apart, closer) = (shown.find("setting", "sounds-off").unwrap(), told.find("setting", "sounds-off").unwrap());
+    assert!(closer[1] < apart[1], "the rows did not draw closer: {apart:?} then {closer:?}");
+    // A click at the top of a control, where that control is no more once
+    // the field is left and the rows are apart again: it is the control's
+    // all the same, as it was when it was made.
+    let [x, y, w, _] = closer;
+    assert!(y + 1 < apart[1], "{closer:?} and {apart:?} share the place clicked");
+    app.click_at((x + w / 2, y + 1));
+    file_until(&path, |text| text == "sounds = off\n");
+    settings_field_until(&mut app, None);
+    let left = app.describe_until(|d| d.find("problem", "refused").is_none());
+    assert_eq!(left.find("setting", "sounds-off").unwrap(), apart);
+    // And one that begins on a control and ends off it uses none, but
+    // leaves the field as any click away.
+    app.click_at(left.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "")));
+    let (from, to) = (left.center("setting", "sounds-on"), left.center("setting", "updates-off"));
+    assert_eq!(app.ask(&format!("mouse down 0 {} {}", from.0, from.1)), "ok");
+    settings_field_until(&mut app, Some(("command", true, "")));
+    assert_eq!(app.ask(&format!("mouse up 0 {} {}", to.0, to.1)), "ok");
+    settings_field_until(&mut app, None);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\n");
+}
+
+#[test]
+fn copy_in_a_field_of_the_settings_screen_copies_what_it_says_all_selected_and_nothing_behind_it() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "echo behind; exec cat"]);
+    ms.ok(&["focus", &id]);
+    write_settings(&ms, "command = cat\n");
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("pane", &id).is_some());
+    ms.wait_for_screen(&id, |rows| rows.contains(&"behind"));
+    // A word of the Terminal is selected, and stays so behind the screen.
+    let [x, y, _, _] = shown.find("pane", &id).unwrap();
+    assert_eq!(app.ask(&format!("mouse down 0 {} {} 2", x + 6, y + 6)), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {} {}", x + 6, y + 6)), "ok");
+    assert_eq!(app.ask("copy"), "ok behind");
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
+    // What a field says, all selected as it opens, is what Copy copies.
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "cat")));
+    assert_eq!(app.ask("copy"), "ok cat");
+    // With nothing selected, nothing is copied: neither what the field
+    // says nor what is selected in the Terminal behind.
+    key(&mut app, "down", 0x7b, 0, LEFT);
+    assert_eq!(app.ask("commit  -u"), "ok");
+    settings_field_until(&mut app, Some(("command", false, "cat -u")));
+    assert_eq!(app.ask("copy"), "ok cat");
+    assert_eq!(app.ask("select-all"), "ok");
+    settings_field_until(&mut app, Some(("command", true, "cat -u")));
+    assert_eq!(app.ask("copy"), "ok cat -u");
+    // All of nothing is nothing to copy.
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    assert_eq!(app.ask("select-all"), "ok");
+    settings_field_until(&mut app, Some(("command", true, "")));
+    assert_eq!(app.ask("copy"), "ok cat -u");
+    // What was copied is pasted as anything is: in place of all selected.
+    assert_eq!(app.ask("commit sh -c 'exec "), "ok");
+    assert_eq!(app.ask("paste cat -u'"), "ok");
+    settings_field_until(&mut app, Some(("command", false, "sh -c 'exec cat -u'")));
+    // The field left, Copy is the Terminal's again, as it was.
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    settings_field_until(&mut app, None);
+    assert_eq!(app.ask("copy"), "ok behind");
+}
+
+#[test]
+fn the_settings_screen_tells_a_change_its_file_could_not_be_written_with_and_a_field_keeps_what_it_says() {
+    use std::os::unix::fs::PermissionsExt;
+    /// A folder that takes new files again when the test ends, however it does.
+    struct Writable(PathBuf);
+    impl Writable {
+        fn set(&self, writable: bool) {
+            std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(if writable { 0o755 } else { 0o555 })).unwrap();
+        }
+    }
+    impl Drop for Writable {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let ms = Moonship::new();
+    let path = ms.dir.join("config").join("settings");
+    write_settings(&ms, "sounds = on\n");
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
+    // The file's folder takes no new file, so nothing can be written: the
+    // file is replaced whole, by one made beside it.
+    let folder = Writable(path.parent().unwrap().to_owned());
+    folder.set(false);
+    // What a field says is not lost for it: why is told under the rows,
+    // before what could not be done, as a path may take all the room
+    // there is; and the field stays open, saying what was typed.
+    let unwritten = |app: &mut AppWindow| {
+        let told = settings_refusal(app).unwrap();
+        assert!(told.starts_with("Not kept: Permission denied: cannot write /") && told.ends_with("/config/settings"), "{told}");
+    };
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "")));
+    assert_eq!(app.ask("commit cat -u"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("problem", "refused").is_some());
+    unwritten(&mut app);
+    assert_eq!(settings_field(&mut app), Some(("command".into(), false, "cat -u".into())));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\n");
+    // Tab opens no other field while this one is not kept.
+    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
+    app.describe_until(|d| d.find("problem", "refused").is_some());
+    assert_eq!(settings_field(&mut app), Some(("command".into(), false, "cat -u".into())));
+    // Once the file can be written, return keeps it, and tells no more.
+    folder.set(true);
+    key(&mut app, "down", 0x24, 0, RETURN);
+    file_until(&path, |text| text == "sounds = on\ncommand = cat -u\n");
+    settings_field_until(&mut app, None);
+    app.describe_until(|d| d.find("problem", "refused").is_none());
+    // What a control chose is told the same way, and changes nothing.
+    folder.set(false);
+    app.click_at(shown.center("setting", "sounds-off"));
+    let told = app.describe_until(|d| d.find("problem", "refused").is_some());
+    unwritten(&mut app);
+    assert_eq!(settings_field(&mut app), None);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\ncommand = cat -u\n");
+    // The next click takes back what was told, and tells its own again
+    // if it is kept no more than the last.
+    let [x, y, _, _] = told.find("setting", "card").unwrap();
+    app.click_at((x + 40, y + 20));
+    app.describe_until(|d| d.find("problem", "refused").is_none());
+    app.click_at(shown.center("setting", "sounds-off"));
+    app.describe_until(|d| d.find("problem", "refused").is_some());
+    folder.set(true);
+    app.click_at(shown.center("setting", "sounds-off"));
+    file_until(&path, |text| text == "sounds = off\ncommand = cat -u\n");
+    app.describe_until(|d| d.find("problem", "refused").is_none());
+}
+
+#[test]
+fn a_field_of_the_settings_screen_takes_what_a_turkish_keyboard_types() {
+    let ms = Moonship::new();
+    std::fs::create_dir_all(ms.dir.join("home").join("kod")).unwrap();
+    let path = ms.dir.join("config").join("settings");
+    let mut app = AppWindow::open_app(&ms);
+    // As macOS's own layout has it: ~ with Option and N, or by the dead key
+    // Option and ü and then Space; / with Shift and 7; \ with Option and *;
+    // " and - alone.
+    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "folder").is_some());
+    let letters = |app: &mut AppWindow, keys: &[(u16, &str)]| {
+        for &(code, letter) in keys {
+            key(app, "down", code, 0, [letter, letter, &letter.to_uppercase()]);
+        }
+    };
+    app.click_at(shown.center("setting", "folder"));
+    settings_field_until(&mut app, Some(("folder", true, "~")));
+    key(&mut app, "down", 0x2d, OPTION, ["~", "n", "N"]);
+    key(&mut app, "down", 0x1a, SHIFT, ["/", "7", "/"]);
+    letters(&mut app, &[(0x28, "k"), (0x1f, "o"), (0x02, "d")]);
+    settings_field_until(&mut app, Some(("folder", false, "~/kod")));
+    // With Option, delete takes the word back, and what parts it from the
+    // rest with the next.
+    key(&mut app, "down", 0x33, OPTION, ["\u{7f}"; 3]);
+    settings_field_until(&mut app, Some(("folder", false, "~/")));
+    key(&mut app, "down", 0x33, OPTION, ["\u{7f}"; 3]);
+    settings_field_until(&mut app, Some(("folder", false, "")));
+    // The dead key's ~: what the input method composed is all its key sends.
+    assert_eq!(app.ask("mark 1 ~"), "ok");
+    key(&mut app, "down", 0x31, 0, ["~", " ", " "]);
+    key(&mut app, "down", 0x1a, SHIFT, ["/", "7", "/"]);
+    letters(&mut app, &[(0x28, "k"), (0x1f, "o"), (0x02, "d")]);
+    settings_field_until(&mut app, Some(("folder", false, "~/kod")));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    file_until(&path, |text| text == format!("{SETTINGS_HEADER}folder = ~/kod\n"));
+    settings_field_until(&mut app, None);
+    // A command with a hyphen, quotes and a backslash.
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "")));
+    letters(&mut app, &[(0x01, "s"), (0x04, "h")]);
+    key(&mut app, "down", 0x31, 0, [" "; 3]);
+    key(&mut app, "down", 0x18, 0, ["-", "-", "_"]);
+    letters(&mut app, &[(0x08, "c")]);
+    key(&mut app, "down", 0x31, 0, [" "; 3]);
+    key(&mut app, "down", 0x0a, 0, ["\"", "\"", "é"]);
+    letters(&mut app, &[(0x00, "a")]);
+    key(&mut app, "down", 0x1b, OPTION, ["\\", "*", "?"]);
+    key(&mut app, "down", 0x0a, 0, ["\"", "\"", "é"]);
+    letters(&mut app, &[(0x0b, "b")]);
+    key(&mut app, "down", 0x0a, 0, ["\"", "\"", "é"]);
+    settings_field_until(&mut app, Some(("command", false, "sh -c \"a\\\"b\"")));
+    // While an input method composes, its keys are its own: delete takes
+    // nothing from the field, and escape does not leave it.
+    assert_eq!(app.ask("mark 1 ^"), "ok");
+    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    key(&mut app, "down", 0x24, 0, RETURN);
+    assert_eq!(app.ask("mark 0 "), "ok");
+    assert_eq!(settings_field(&mut app), Some(("command".into(), false, "sh -c \"a\\\"b\"".into())));
+    assert!(!path.exists() || !std::fs::read_to_string(&path).unwrap().contains("command"), "return kept it while an input method composed");
+    // A key held with Control types nothing in it, though macOS makes
+    // text of some: of Control, Option and N, the ~ that Option and N type.
+    key(&mut app, "down", 0x0b, CONTROL, ["\u{2}", "b", "B"]);
+    key(&mut app, "down", 0x2d, CONTROL | OPTION, ["~", "n", "N"]);
+    settings_field_until(&mut app, Some(("command", false, "sh -c \"a\\\"b\"")));
+    // Nor does one held with Command: ⌘A is the menu's Select All.
+    key(&mut app, "down", 0x0a, COMMAND, ["\"", "\"", "é"]);
+    key(&mut app, "down", 0x00, COMMAND, ["a", "a", "A"]);
+    settings_field_until(&mut app, Some(("command", true, "sh -c \"a\\\"b\"")));
+    key(&mut app, "down", 0x24, 0, RETURN);
+    file_until(&path, |text| text == format!("{SETTINGS_HEADER}folder = ~/kod\ncommand = sh -c \"a\\\"b\"\n"));
+    settings_field_until(&mut app, None);
+}
+
+#[test]
+fn a_field_of_the_settings_screen_shows_the_end_of_what_is_typed_in_it_and_its_caret() {
+    let ms = Moonship::new();
+    write_settings(&ms, "theme = dark\n");
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("settings"), "ok");
+    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
+    let [x, y, w, h] = shown.find("setting", "command").unwrap();
+    let (width, _, _) = app.frame(&ms);
+    let scale = width / 1100;
+    // Where along the middle of the field its caret is drawn, in the dark
+    // theme's cursor color: none while all is selected, or no field is open.
+    let caret = |pixels: &[u8]| (x + 2..x + w - 2).find(|at| pixels[((y + h / 2) * width + at) * 4..][..3] == [0x0a, 0x84, 0xff]);
+    assert_eq!(caret(&app.frame(&ms).2), None);
+    // Opened, saying nothing: the caret where the text will start, nine
+    // points in.
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", true, "")));
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some());
+    assert_eq!(caret(&pixels), Some(x + 9 * scale));
+    // After a little text, a little further on.
+    assert_eq!(app.ask("commit sh"), "ok");
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at > x + 9 * scale));
+    let after = caret(&pixels).unwrap();
+    assert!(after > x + 15 * scale && after < x + 40 * scale, "the caret is at {after}, the field at {x}");
+    // There an input method is told the text cursor is, for what it shows
+    // beside it: a point and a half wide, sixteen high.
+    assert_eq!(app.ask("text-cursor"), format!("ok {after} {} 3 {}", y + 5 * scale, 16 * scale));
+    // What an input method composes shows after the text, the caret after it.
+    assert_eq!(app.ask("mark 2 ^^"), "ok");
+    app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at > after + 4 * scale));
+    assert_eq!(app.ask("mark 0 "), "ok");
+    app.frame_until(&ms, |pixels| caret(pixels) == Some(after));
+    // All selected, there is no caret: the selection shows instead; but
+    // not while an input method composes what will take its place.
+    assert_eq!(app.ask("select-all"), "ok");
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_none());
+    assert!((x + 9 * scale..after).any(|at| pixels[((y + h / 2 + 5 * scale) * width + at) * 4..][..3] == [0x3f, 0x63, 0x8b]), "no selection behind the text");
+    assert_eq!(app.ask("mark 1 ^"), "ok");
+    app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at > after));
+    assert_eq!(app.ask("mark 0 "), "ok");
+    app.frame_until(&ms, |pixels| caret(pixels).is_none());
+    // More than fits: the caret stays in the field, at the end of its
+    // room, where the end of the text shows.
+    assert_eq!(app.ask(&format!("commit /opt/homebrew/bin/tmux new-session -A -s {}", "main-".repeat(12))), "ok");
+    let end = x + w - 9 * scale;
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at + 12 * scale > end));
+    let at = caret(&pixels).unwrap();
+    assert!(at <= end, "the caret is at {at}, past the room's end at {end}");
+    assert_eq!(app.ask("text-cursor"), format!("ok {at} {} 3 {}", y + 5 * scale, 16 * scale));
+    // The text's end is before the caret, and an ellipsis where the text
+    // begins: letters are drawn at the middle of their height, where an
+    // ellipsis, on the line the letters stand on, is not.
+    let ink = |pixels: &[u8], from: usize, to: usize| (from..to).any(|column| (y + 10 * scale..y + 14 * scale).any(|row| pixels[(row * width + column) * 4] > 0xb0));
+    assert!(ink(&pixels, at - 14 * scale, at), "no letters before the caret");
+    assert!(!ink(&pixels, x + 9 * scale, x + 14 * scale), "letters where the text begins, not an ellipsis");
+    assert!((x + 9 * scale..x + 14 * scale).any(|column| (y + 14 * scale..y + 19 * scale).any(|row| pixels[(row * width + column) * 4] > 0xb0)), "no ellipsis where the text begins");
+    // Left, the field shows what its setting says: nothing typed was kept.
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    settings_field_until(&mut app, None);
+    app.frame_until(&ms, |pixels| caret(pixels).is_none() && !ink(pixels, x + 9 * scale, x + w - 2));
+}
+
 #[test]
 fn the_settings_screen_steps_through_every_theme_of_a_kind_imported_ones_too() {
     let ms = Moonship::new();

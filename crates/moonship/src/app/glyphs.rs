@@ -322,6 +322,43 @@ impl Glyphs {
         self.whole(text, style).unwrap_or(0.0)
     }
 
+    /// The end of `text` that fits `room` pixels in one of the App's
+    /// styles, after an ellipsis in place of the start that does not, and
+    /// how wide that is, in pixels: what a field shows of text too long for
+    /// it while it is typed in, as its caret is at the end. All of the text
+    /// where it fits; nothing where not even an ellipsis does.
+    pub fn tail(&mut self, text: &str, style: Style, room: usize) -> (String, i32) {
+        let scale = self.scale;
+        let mut wide = |text: &str| (self.width(text, style) * scale).ceil() as i32;
+        let room = i32::try_from(room).unwrap_or(i32::MAX);
+        let whole = wide(text);
+        if whole <= room {
+            return (text.to_owned(), whole);
+        }
+        // Each place the text can be cut at, on to its end: the first whose
+        // rest fits after an ellipsis is found by halving, as less text is
+        // never wider.
+        let cuts: Vec<usize> = text.char_indices().map(|(at, _)| at).chain([text.len()]).collect();
+        let shown = |cut: usize| format!("\u{2026}{}", &text[cut..]);
+        let (mut low, mut high) = (0, cuts.len());
+        while low < high {
+            let middle = (low + high) / 2;
+            if wide(&shown(cuts[middle])) <= room {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        match cuts.get(low) {
+            Some(&cut) => {
+                let shown = shown(cut);
+                let width = wide(&shown);
+                (shown, width)
+            }
+            None => (String::new(), 0),
+        }
+    }
+
     /// How wide text in one of the App's styles is whole, in points:
     /// measured once, until the atlases are emptied.
     fn whole(&mut self, text: &str, style: Style) -> Option<f64> {
@@ -558,6 +595,41 @@ mod tests {
         // never the whole name over what lies after it.
         assert_eq!(glyphs.label(name, Style::Heading, 0, [255; 3]), None);
         assert_eq!(glyphs.label(name, Style::Heading, 6, [255; 3]), None);
+    }
+
+    #[test]
+    fn the_end_of_text_too_long_for_its_room_shows_after_an_ellipsis() {
+        let mut glyphs = test_glyphs();
+        let text = "/opt/homebrew/bin/tmux new-session -A -s main";
+        let wide = |glyphs: &mut Glyphs, text: &str| (glyphs.width(text, Style::Entry) * glyphs.scale).ceil() as i32;
+        // All of it where it fits, and how wide it is.
+        let whole = wide(&mut glyphs, text);
+        assert!(whole > 100, "{whole}");
+        assert_eq!(glyphs.tail(text, Style::Entry, 2000), (text.to_owned(), whole));
+        assert_eq!(glyphs.tail(text, Style::Entry, whole as usize), (text.to_owned(), whole));
+        assert_eq!(glyphs.tail("", Style::Entry, 100), (String::new(), 0));
+        // In a pixel less, and in half the room: the longest end that fits
+        // after an ellipsis, and no character more.
+        for room in [whole - 1, whole / 2, whole / 5] {
+            let (end, width) = glyphs.tail(text, Style::Entry, room as usize);
+            let rest = end.strip_prefix('\u{2026}').unwrap_or_else(|| panic!("no ellipsis before {end:?}"));
+            assert!(text.ends_with(rest) && !rest.is_empty() && rest.len() < text.len(), "{end:?} in {room}");
+            assert_eq!(width, wide(&mut glyphs, &end));
+            assert!(width <= room, "{width} in {room}");
+            let more = format!("\u{2026}{}", &text[text.len() - rest.len() - 1..]);
+            assert!(wide(&mut glyphs, &more) > room, "{more:?} fits {room} too");
+            // The label drawn of it is cut no further.
+            let label = glyphs.label(&end, Style::Entry, room as usize, [255; 3]).expect("a label").width;
+            assert_eq!(i32::from(label), width + 2, "{end:?}");
+        }
+        // Text of more than a byte a character is cut between characters.
+        let turkish = "çğışöü ".repeat(8);
+        let whole = wide(&mut glyphs, &turkish);
+        let (end, width) = glyphs.tail(&turkish, Style::Entry, (whole / 3) as usize);
+        assert!(end.starts_with('\u{2026}') && turkish.ends_with(&end['\u{2026}'.len_utf8()..]) && end.chars().count() > 4, "{end:?}");
+        assert!(width <= whole / 3);
+        // Where not even an ellipsis fits, nothing.
+        assert_eq!(glyphs.tail(text, Style::Entry, 2), (String::new(), 0));
     }
 
     #[test]

@@ -290,6 +290,23 @@ impl Settings {
     }
 }
 
+/// What the settings file would say for what was typed in the settings
+/// screen's field of a setting, the spaces at its ends left out: an empty
+/// folder is the home folder, as by default. Or why the settings would
+/// not take it, as they would tell of its line; and a `#`, which the file
+/// takes for a comment's beginning.
+pub fn typed(name: &str, text: &str) -> Result<String, String> {
+    let value = match (name, text.trim()) {
+        ("folder", "") => "~",
+        (_, value) => value,
+    };
+    if value.contains('#') {
+        return Err("a # begins a comment in the settings file, so no setting has one".into());
+    }
+    Settings::default().set(name, value, None)?;
+    Ok(value.to_owned())
+}
+
 /// The settings the file says now, each line not understood leaving its
 /// setting as by default; the defaults if there is none, or it cannot be
 /// read.
@@ -459,21 +476,50 @@ pub fn run() -> Result<bool, String> {
     Ok(problems.is_empty())
 }
 
+/// Why the settings file could not be written: what could not be done,
+/// and why, as the system tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unwritten {
+    pub what: String,
+    pub why: String,
+}
+
+impl Unwritten {
+    fn new(what: String, why: &std::io::Error) -> Unwritten {
+        Unwritten { what, why: why.to_string() }
+    }
+
+    /// Why first, without the system's number for it, then what could not
+    /// be done: for where there is room for few words, as on the settings
+    /// screen, and a path may take them all.
+    pub fn briefly(&self) -> String {
+        let why = self.why.split(" (os error").next().unwrap_or(&self.why);
+        format!("{why}: {}", self.what)
+    }
+}
+
+impl std::fmt::Display for Unwritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.what, self.why)
+    }
+}
+
 /// Writes one setting into the settings file as a person would: on the
 /// last line that has it, its comment kept, or else on a new line at the
-/// end; every other line as it was. Makes the file, and its folder, if
-/// need be, and replaces it whole, renaming a new one over it in the
-/// folder of the file a link points to, if it is one. Returns the new
-/// text.
-pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, String> {
+/// end; every other line as it was; nothing after the `=` of a value that
+/// is nothing. Makes the file, and its folder, if need be, and replaces
+/// it whole, renaming a new one over it in the folder of the file a link
+/// points to, if it is one. Returns the new text.
+pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Unwritten> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        Err(e) => return Err(Unwritten::new(format!("cannot read {}", path.display()), &e)),
     };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let named = |line: &str| line.split_once('#').map_or(line, |(line, _)| line).split_once('=').is_some_and(|(n, _)| n.trim() == name);
     let line = format!("{name} = {value}");
+    let line = line.trim_end();
     match lines.iter().rposition(|l| named(l)) {
         Some(i) => {
             let old = &lines[i];
@@ -481,7 +527,7 @@ pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Str
             let comment = old.find('#').map_or("", |at| &old[old[..at].trim_end().len()..]);
             lines[i] = format!("{indent}{line}{comment}");
         }
-        None => lines.push(line),
+        None => lines.push(line.to_owned()),
     }
     let mut text = lines.join("\n");
     text.push('\n');
@@ -491,20 +537,20 @@ pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Str
 
 /// Writes a file whole, as a new file renamed over it, so that nothing
 /// ever reads it half written.
-fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+fn write_whole(path: &Path, text: &str) -> Result<(), Unwritten> {
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let folder = target.parent().ok_or_else(|| format!("{} has no folder", target.display()))?;
-    std::fs::create_dir_all(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    let folder = target.parent().ok_or_else(|| Unwritten { what: format!("cannot write {}", target.display()), why: "it has no folder".into() })?;
+    std::fs::create_dir_all(folder).map_err(|e| Unwritten::new(format!("cannot make {}", folder.display()), &e))?;
     let new = folder.join(format!(".settings.{}", std::process::id()));
     std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &target)).map_err(|e| {
         let _ = std::fs::remove_file(&new);
-        format!("cannot write {}: {e}", target.display())
+        Unwritten::new(format!("cannot write {}", target.display()), &e)
     })
 }
 
 /// Makes the settings file, if there is none, with every setting as it is
 /// now, so that it shows them all.
-pub fn make(path: &Path, settings: &Settings) -> Result<(), String> {
+pub fn make(path: &Path, settings: &Settings) -> Result<(), Unwritten> {
     if path.exists() {
         return Ok(());
     }
@@ -555,6 +601,89 @@ mod tests {
         }
         // `#` begins a comment, in a command too.
         assert_eq!(Settings::parse("command = echo a#b", &now).0.command, "echo a");
+    }
+
+    #[test]
+    fn what_is_typed_in_a_field_is_what_the_file_would_say_or_why_not() {
+        let home = std::env::var("HOME").unwrap();
+        assert!(Path::new(&home).is_dir(), "the tests' home is a folder");
+        // The spaces at its ends are left out; an empty command is the
+        // login shell, an empty folder the home folder.
+        assert_eq!(typed("command", "  /bin/zsh -l "), Ok("/bin/zsh -l".into()));
+        assert_eq!(typed("command", "tmux new -A -s main"), Ok("tmux new -A -s main".into()));
+        assert_eq!(typed("command", "  "), Ok(String::new()));
+        assert_eq!(typed("folder", " / "), Ok("/".into()));
+        assert_eq!(typed("folder", ""), Ok("~".into()));
+        assert_eq!(typed("folder", "  "), Ok("~".into()));
+        // What the file would tell of its line is told of what was typed.
+        let refused = [
+            ("command", "sh -c 'echo", "not closed"),
+            ("command", "''", "no program"),
+            ("command", "/nowhere/at/all -l", "/nowhere/at/all is not executable"),
+            ("folder", "code", "full path"),
+            ("folder", "/nowhere/at/all", "no folder at /nowhere/at/all"),
+            // The file would read no further than the #.
+            ("command", "sh -c 'echo #1'", "a # begins a comment"),
+            ("folder", "/tmp/c#", "a # begins a comment"),
+        ];
+        for (name, text, problem) in refused {
+            let told = typed(name, text).unwrap_err();
+            assert!(told.contains(problem), "{name} {text:?}: {told}");
+        }
+        // And each that is taken, the file reads back as it was typed.
+        for (name, text) in [("command", "sh -c \"exit 0\" a=b"), ("command", ""), ("folder", "~"), ("folder", "/")] {
+            let value = typed(name, text).unwrap();
+            let line = format!("{name} = {value}");
+            let (settings, problems) = Settings::parse(line.trim_end(), &Settings::default());
+            assert!(problems.is_empty(), "{line}: {problems:?}");
+            assert_eq!(if name == "command" { &settings.command } else { &settings.folder }, &value);
+        }
+    }
+
+    #[test]
+    fn a_setting_written_with_no_value_ends_at_its_equals_sign_and_keeps_its_comment() {
+        let dir = std::env::temp_dir().join(format!("moonship-settings-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings");
+        std::fs::write(&path, "sounds = off\ncommand = fish   # mine\n").unwrap();
+        assert_eq!(write_setting(&path, "command", "").unwrap(), "sounds = off\ncommand =   # mine\n");
+        assert_eq!(write_setting(&path, "folder", "").unwrap(), "sounds = off\ncommand =   # mine\nfolder =\n");
+        assert_eq!(write_setting(&path, "command", "tmux new").unwrap(), "sounds = off\ncommand = tmux new   # mine\nfolder =\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\ncommand = tmux new   # mine\nfolder =\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_written_tells_what_could_not_be_done_and_why() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("moonship-settings-unwritten-{}", std::process::id()));
+        let folder = dir.join("config");
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = std::fs::canonicalize(&folder).unwrap();
+        let path = folder.join("settings");
+        std::fs::write(&path, "sounds = off\n").unwrap();
+        // Its folder takes no new file, and the file is replaced whole by
+        // one made beside it: nothing is written, and nothing left behind.
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let problem = write_setting(&path, "command", "cat");
+        let made = make(&folder.join("other"), &Settings::default());
+        let under = write_setting(&folder.join("under").join("settings"), "command", "cat");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let problem = problem.unwrap_err();
+        assert_eq!(problem, Unwritten { what: format!("cannot write {}", path.display()), why: "Permission denied (os error 13)".into() });
+        assert_eq!(made.unwrap_err().what, format!("cannot write {}", folder.join("other").display()));
+        // Nor is a folder made for a file that had none.
+        assert_eq!(under.unwrap_err().what, format!("cannot make {}", folder.join("under").display()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\n");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "a new file was left beside it");
+        // As a line of a terminal tells it, and as the settings screen
+        // does, in few words: why first, without the system's number.
+        assert_eq!(problem.to_string(), format!("cannot write {}: Permission denied (os error 13)", path.display()));
+        assert_eq!(problem.briefly(), format!("Permission denied: cannot write {}", path.display()));
+        // What is in the file's place and cannot be read is told too.
+        let problem = write_setting(&folder, "command", "cat").unwrap_err();
+        assert_eq!((problem.what.as_str(), problem.briefly().starts_with("Is a directory: cannot read ")), (format!("cannot read {}", folder.display()).as_str(), true), "{problem}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
