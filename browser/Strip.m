@@ -3,7 +3,8 @@
 #import "Capture.h"
 
 @interface TabButton : NSButton
-@property(nonatomic) BOOL hot, chosen;
+@property(nonatomic) BOOL hot, chosen, moving;
+@property(nonatomic, strong) NSEvent *press;
 @property(nonatomic, strong) NSTrackingArea *tracking;
 @property(nonatomic, strong) NSColor *tint;
 @end
@@ -11,7 +12,44 @@
 // Keep standard NSButton tracking on the first press in a non-key window.
 // AppKit otherwise optimizes the inherited path and can drop that press.
 - (void)mouseDown:(NSEvent *)event {
-  [super mouseDown:event];
+  if (![self.identifier hasPrefix:@"tab-"]) {
+    [super mouseDown:event];
+    return;
+  }
+  self.press = event;
+  self.moving = NO;
+  [self highlight:YES];
+}
+- (void)mouseDragged:(NSEvent *)event {
+  if (!self.press) {
+    [super mouseDragged:event];
+    return;
+  }
+  if (!self.moving) {
+    NSPoint start = self.press.locationInWindow, at = event.locationInWindow;
+    if (hypot(start.x - at.x, start.y - at.y) < 4)
+      return;
+    self.moving = YES;
+    [self highlight:NO];
+    [self.superview mouseDown:self.press];
+  }
+  [self.superview mouseDragged:event];
+}
+- (void)mouseUp:(NSEvent *)event {
+  if (!self.press) {
+    [super mouseUp:event];
+    return;
+  }
+  self.press = nil;
+  [self highlight:NO];
+  if (self.moving)
+    [self.superview mouseUp:event];
+  else if (NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.bounds))
+    [self sendAction:self.action to:self.target];
+  self.moving = NO;
+}
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   return YES;
@@ -53,12 +91,38 @@
 @end
 
 @implementation TabStrip
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+  return YES;
+}
+- (void)mouseDown:(NSEvent *)event {
+  [self.superview mouseDown:event];
+}
+- (void)mouseDragged:(NSEvent *)event {
+  [self.superview mouseDragged:event];
+}
+- (void)mouseUp:(NSEvent *)event {
+  [self.superview mouseUp:event];
+}
+- (void)rightMouseDown:(NSEvent *)event {
+  [self.superview rightMouseDown:event];
+}
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:NSMakeRect(0, NSHeight(self.bounds) - 35, 24, 35)
+               cursor:NSCursor.openHandCursor];
+}
 - (void)drawRect:(NSRect)dirty {
   NSRect frame = self.bounds;
   frame.size.height += 10;
   frame.origin.y -= 10;
   [NSColor.windowBackgroundColor setFill];
   [[NSBezierPath bezierPathWithRoundedRect:frame xRadius:10 yRadius:10] fill];
+  [NSColor.secondaryLabelColor setFill];
+  for (NSInteger row = -1; row <= 1; row++)
+    for (NSInteger col = 0; col < 2; col++)
+      [[NSBezierPath
+          bezierPathWithOvalInRect:NSMakeRect(9 + col * 5, NSHeight(self.bounds) - 19 + row * 5,
+                                              2.5, 2.5)] fill];
 }
 - (BOOL)mouseDownCanMoveWindow {
   return NO;
@@ -97,6 +161,7 @@ static NSString *name(Page *tab) {
        @"zoom");
   item(@"Hide Browser Pane   ⇧⌘B", @"minus", @"hide");
   [m addItem:NSMenuItem.separatorItem];
+  item(@"Move to Tab", @"rectangle.on.rectangle", @"detach");
   item(@"Move Left", @"rectangle.lefthalf.filled", @"left");
   item(@"Move Right", @"rectangle.righthalf.filled", @"right");
   item(@"Move Above", @"rectangle.tophalf.filled", @"above");
@@ -159,6 +224,7 @@ static NSString *name(Page *tab) {
 - (void)drawTabs:(NSArray<Page *> *)tabs {
   NSView *strip = self.strip;
   CGFloat width = NSWidth(strip.bounds);
+  strip.toolTip = @"Drag the browser pane to a split or the sidebar";
   BOOL stacked = NSHeight(strip.bounds) > 40;
   __block CGFloat y = stacked ? 35 : 4;
   // Retain controls across title changes and live resize. AppKit must
@@ -298,8 +364,8 @@ static NSString *name(Page *tab) {
   }
   if (width >= 140)
     right(@"new", @"New Personal Tab (⌘T)", @"plus");
-  NSInteger capacity = MAX(1, (NSInteger)((end - 6) / 116));
-  if (tabs.count > capacity && end >= 54) {
+  NSInteger capacity = MAX(1, (NSInteger)((end - 25) / 104));
+  if (tabs.count > capacity && end >= 76) {
     TabButton *all = right(@"all", @"All Tabs (⌃Tab)", @"chevron.down");
     all.action = @selector(chooseTab:);
     NSMutableArray *menu = [NSMutableArray array];
@@ -316,11 +382,11 @@ static NSString *name(Page *tab) {
       [menu addObject:i];
     }
     all.cell.representedObject = menu;
-    capacity = MAX(1, (NSInteger)((end - 6) / 116));
+    capacity = MAX(1, (NSInteger)((end - 25) / 104));
   }
   NSInteger count = MIN(capacity, (NSInteger)tabs.count);
   NSInteger first = MAX(0, (NSInteger)[tabs indexOfObject:self] - count + 1);
-  CGFloat w = MIN(240, floor((end - 6) / MAX(1, count)));
+  CGFloat w = MIN(240, floor((end - 25) / MAX(1, count)));
   for (NSInteger j = 0; j < count && w >= 20; j++) {
     Page *page = tabs[first + j];
     NSString *label =
@@ -328,7 +394,7 @@ static NSString *name(Page *tab) {
                                    page.address ?: @""];
     NSString *symbol = page.owner ? (page.paused ? @"hand.raised" : @"sparkles") : @"globe";
     TabButton *b = button([NSString stringWithFormat:@"tab-%d", page.number], label, symbol,
-                          w > 62 ? name(page) : nil, 5 + j * w, w - 2);
+                          w > 62 ? name(page) : nil, 25 + j * w, w - 2);
     b.chosen = page == self;
     b.contentTintColor = b.chosen ? NSColor.labelColor : NSColor.secondaryLabelColor;
     [b setAccessibilityValue:b.chosen ? @"Selected" : @""];
@@ -337,16 +403,78 @@ static NSString *name(Page *tab) {
     [b removeFromSuperview];
 }
 
+// Test the items Chrome actually exposed, including submenu construction.
+// Only inspect our own test app's native menu windows, never page content.
+static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
+  if (!depth)
+    return NO;
+  if ([node respondsToSelector:@selector(accessibilityLabel)] &&
+      [[node accessibilityLabel] isEqual:label] &&
+      [node respondsToSelector:@selector(accessibilityPerformPress)])
+    return [node accessibilityPerformPress];
+  if ([node respondsToSelector:@selector(accessibilityChildren)])
+    for (id child in [node accessibilityChildren])
+      if (pressMenuItem(child, label, depth - 1))
+        return YES;
+  return NO;
+}
+
 // --control only. Send a real mouse press through AppKit hit testing,
 // including the nested run loop used by NSButton while it tracks the up.
 - (BOOL)testClick:(NSString *)identifier {
+  if ([identifier hasPrefix:@"drag-"]) {
+    // The control protocol uses backing pixels from the top-left of the
+    // Terminal view. Send the complete gesture through NSWindow hit tests.
+    NSArray *args = [identifier componentsSeparatedByString:@"-"];
+    if (args.count != 4)
+      return NO;
+    NSView *root = self.strip.superview;
+    NSWindow *w = root.window;
+    if (!w)
+      return NO;
+    w.alphaValue = 0;
+    if (!w.visible)
+      [w orderFront:nil];
+    NSView *handle = self.strip;
+    if ([args[1] isEqual:@"tab"]) {
+      NSString *active = [NSString stringWithFormat:@"tab-%d", self.number];
+      for (NSView *v in self.strip.subviews)
+        if ([v.identifier isEqual:active])
+          handle = v;
+      if (handle == self.strip)
+        return NO;
+    }
+    NSPoint grip = handle == self.strip ? NSMakePoint(12, NSHeight(handle.bounds) - 18)
+                                        : NSMakePoint(NSMidX(handle.bounds), NSMidY(handle.bounds));
+    NSPoint down = [handle convertPoint:grip toView:nil];
+    if ([w.contentView hitTest:[w.contentView.superview convertPoint:down fromView:nil]] != handle)
+      return NO;
+    NSPoint point = NSMakePoint([args[2] doubleValue] / w.backingScaleFactor,
+                                [args[3] doubleValue] / w.backingScaleFactor);
+    NSPoint to = [root convertPoint:point toView:nil];
+    for (NSNumber *kind in @[
+           @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseDragged), @(NSEventTypeLeftMouseUp)
+         ]) {
+      [w sendEvent:[NSEvent
+                       mouseEventWithType:kind.integerValue
+                                 location:kind.integerValue == NSEventTypeLeftMouseDown ? down : to
+                            modifierFlags:0
+                                timestamp:NSProcessInfo.processInfo.systemUptime
+                             windowNumber:w.windowNumber
+                                  context:nil
+                              eventNumber:2
+                               clickCount:1
+                                 pressure:1]];
+    }
+    return YES;
+  }
   if ([identifier hasPrefix:@"review-"])
     return [self.capture testReview:[identifier substringFromIndex:7]];
   if ([identifier hasPrefix:@"menu-"]) {
     NSString *action = [identifier substringFromIndex:5];
     if (![@[
-          @"phone", @"tablet", @"fit", @"left", @"right", @"above", @"below", @"reset",
-          @"save-tabs", @"restore-tabs", @"forget-tabs", @"reopen", @"unshare"
+          @"phone", @"tablet", @"fit", @"detach", @"terminal", @"left", @"right", @"above",
+          @"below", @"reset", @"save-tabs", @"restore-tabs", @"forget-tabs", @"reopen", @"unshare"
         ] containsObject:action])
       return NO;
     NSMenu *menu = [self browserMenu];
@@ -358,15 +486,29 @@ static NSString *name(Page *tab) {
     }
     return NO;
   }
+  if ([identifier hasPrefix:@"chrome-"]) {
+    NSString *label = @{
+      @"chrome-extensions" : @"Extensions",
+      @"chrome-manage-extensions" : @"Manage extensions",
+      @"chrome-visit-store" : @"Visit Chrome Web Store"
+    }[identifier];
+    for (NSWindow *w in NSApp.windows)
+      if (label && w.visible && w != self.nativeWindow &&
+          [NSStringFromClass(w.class) isEqual:@"NativeWidgetMacNSWindow"] &&
+          pressMenuItem(w.contentView, label, 10))
+        return YES;
+    return NO;
+  }
   // Chrome 156 in the wide layout. In a narrow pane Chrome may
   // collapse Forward, changing the positions of the other controls.
   NSNumber *offset = @{@"back" : @20, @"forward" : @57, @"reload" : @85}[identifier];
-  if (offset) {
+  BOOL menu = [identifier isEqual:@"app-menu"];
+  if (offset || menu) {
     NSWindow *w = self.nativeWindow;
-    if (!w || NSWidth(w.frame) < 800 || !toolbar.height)
+    if (!w || (!menu && NSWidth(w.frame) < 800) || !toolbar.height)
       return NO;
-    NSPoint p =
-        NSMakePoint(offset.doubleValue, NSHeight(w.contentView.bounds) - toolbar.height / 2.0);
+    NSPoint p = NSMakePoint(menu ? NSWidth(w.contentView.bounds) - 23 : offset.doubleValue,
+                            NSHeight(w.contentView.bounds) - toolbar.height / 2.0);
     w.ignoresMouseEvents = NO;
     for (NSNumber *kind in
          @[ @(NSEventTypeMouseMoved), @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp) ]) {

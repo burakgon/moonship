@@ -23,7 +23,14 @@ typedef NS_ENUM(unsigned, PaneAction) {
   PaneBelow,
   PaneReset,
   PaneFocus,
-  PaneRegister
+  PaneRegister,
+  PaneTitle,
+  PaneReturn,
+  PaneTab,
+  FocusLeft,
+  FocusRight,
+  FocusAbove,
+  FocusBelow
 };
 @interface TabStrip : NSView
 @end

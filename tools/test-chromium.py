@@ -174,6 +174,67 @@ def exercise(home, cli, httpd, listener):
             assert row, layout
             return tuple(map(int, row.groups()))
 
+        # Open the real Chrome app menu and press its submenu items. Tests block external DNS,
+        # so validate the committed destination and lifecycle, not page text.
+        for command, destination in [
+            ("visit-store", "https://chromewebstore.google.com/"),
+            ("manage-extensions", "chrome://extensions/"),
+        ]:
+            assert state("click-app-menu")["clicked"]
+            retry(lambda: state("click-chrome-extensions")["clicked"])
+            retry(lambda: state("click-chrome-" + command)["clicked"])
+            retry(lambda: state()["pages"] == 2 and state()["address"] == destination)
+            assert state()["attached"] and not state()["owner"] and run("list") == []
+            assert url in ms("read", tid) and width() < original
+            state("click-close")
+            retry(lambda: state()["page"] == first["page"] and state()["pages"] == 1)
+
+        def center(rect):
+            x, y, w, h = rect
+            return x + w // 2, y + h // 2
+
+        def drag(source, dest, cancel=False):
+            x, y = center(source)
+            a, b = dest
+            ask(f"mouse down 0 {x} {y}")
+            ask(f"mouse drag 0 {a} {b}")
+            assert "drop " in ask("describe")
+            if "browser-pane " in ask("describe"):
+                assert state()["dragging"]
+            if cancel:
+                ask("key down 35 0 1b 1b 1b")
+            ask(f"mouse up 0 {a} {b}")
+            assert not state()["dragging"]
+
+        retry(lambda: "Moonship Chromium Test" in ask("describe"))
+        assert rect("browser-row")[1] > rect("row")[1]
+        px, py, pw, ph = rect("pane")
+        # AppKit's title and handle must both drag. The content remains live.
+        state(f"click-drag-tab-{px+4}-{py+ph//2}")
+        retry(lambda: state()["side"] == 0)
+        assert rect("browser-row")[1] < rect("row")[1]
+        assert rect("browser-pane")[0] < rect("pane")[0]
+        x, y = center(rect("row"))
+        state(f"click-drag-grip-{x}-{y+220}")
+        retry(lambda: width() is None and state()["attached"])
+        assert state()["page"] == first["page"] and "browser-divider " not in ask("describe")
+        x, y = center(rect("row"))
+        ask(f"click {x} {y} 0")
+        retry(lambda: width() == original and not state()["attached"])
+        x, y = center(rect("browser-row"))
+        ask(f"click {x} {y} 0")
+        retry(lambda: width() is None and state()["attached"])
+        x, y = center(rect("row"))
+        ask(f"click {x} {y} 0")
+        retry(lambda: width() == original)
+        px, py, pw, ph = rect("pane")
+        drag(rect("browser-row"), (px + pw - 4, py + ph // 2))
+        retry(lambda: width() < original and state()["side"] == 1)
+        assert state()["page"] == first["page"]
+        drag(rect("browser-header"), (x, y+220), cancel=True)
+        assert width() < original and state()["attached"]
+        print("Store, Extensions, tab/handle drag, sidebar, detach, rejoin, cancel passed",flush=True)
+
         before = width()
         dx, dy, dw, dh = rect("browser-divider")
         x, y = dx + dw // 2, dy + dh // 2
@@ -230,8 +291,11 @@ def exercise(home, cli, httpd, listener):
         retry(lambda: state()["visible"])
         assert run("list") == []
         run("eval", str(first["page"]), "1", deny=True)
-        state("close")
+        x, y = center(rect("browser-row"))
+        ask(f"click {x} {y} 1")
+        ask("context-choose Close Browser Pane")
         retry(lambda: not state()["pages"])
+        assert "browser-row " not in ask("describe") and url in ms("read", tid)
 
         retry(lambda: width() == original)
         # Cold start from the CLI as well, without a preceding user click.
@@ -485,6 +549,12 @@ def exercise(home, cli, httpd, listener):
         assert sum(p["visible"] for p in other("list")) == 1
         left, right = rect("browser-pane"), rect("browser-pane", tid2)
         assert left[0]+left[2] <= right[0]
+        px, py, pw, ph = rect("pane", tid2)
+        drag(rect("browser-row"), (px + 2, py + ph // 2))
+        retry(lambda: rect("browser-pane")[0] >= right[0])
+        assert other("list")[0]["page"] == int(isolated)
+        other("snapshot", tab, deny=True)
+        assert run("eval",tab,"document.title") == "Moonship Chromium Test"
         ms("close", tid2)
         retry(lambda: state()["pages"] == 2)
         ms("focus", tid)

@@ -696,6 +696,7 @@ enum Pressed {
 /// The commands of a row's menu: told as a number from `ROW_TAG` on, its
 /// Terminal's number times 16 and what to do to it.
 const ROW_TAG: isize = 1 << 24;
+const ROW_FOCUS: isize = 0;
 const ROW_PIN: isize = 1;
 const ROW_RIGHT: isize = 2;
 const ROW_BELOW: isize = 3;
@@ -884,7 +885,7 @@ impl Handler for Viewer {
         self.handle(view, event);
         if let Some(bar) = &mut self.bar {
             let covered = self.screen.is_some() || self.switching.is_some() || self.renaming.is_some() || self.hooking.is_some() || self.closing.is_some();
-            bar.browsers.sync(view, covered, self.glyphs.scale);
+            bar.browsers.sync(view, covered, self.glyphs.scale, bar.dragging());
         }
         if self.bar.as_ref().and_then(Bar::popup).is_some() != helper {
             let title = if helper { "Close Terminal" } else { "Hide Helper" };
@@ -908,14 +909,62 @@ impl Viewer {
         match event {
             Event::Wake => self.woken(view),
             Event::Browser { id, action: 10 } => {
-                if self.bar.as_ref().and_then(Bar::focus) != Some(id) {
-                    self.look_at(view, id);
+                if let Some(bar) = &self.bar
+                    && bar.browsers.active != Some(id)
+                    && let Some(key) = bar.browsers.key(id)
+                {
+                    self.select(view, key, false);
+                }
+            }
+            Event::Browser { id, action: 11 } => {
+                if let Some(bar) = &mut self.bar {
+                    bar.register_browser(id);
+                }
+            }
+            Event::Browser { id, action: 12 } => {
+                if let Some(bar) = &mut self.bar
+                    && let Ok(title) = view.browser(&format!("title {id}"))
+                {
+                    bar.browsers.set_title(id, &title);
+                    view.request_frame();
+                }
+            }
+            Event::Browser { id, action: 13 } => {
+                if let Some(bar) = &self.bar {
+                    let terminal = bar.browsers.host(id);
+                    self.look_at(view, terminal);
+                }
+            }
+            Event::Browser { id, action: 14 } => {
+                if let Some(bar) = &mut self.bar
+                    && let Some(key) = bar.browsers.key(id)
+                {
+                    bar.detach_browser(id);
+                    self.look_at(view, key);
+                }
+            }
+            Event::Browser { id, action: direction @ 15..=18 } => {
+                if let Some(bar) = &self.bar
+                    && bar.browsers.active == Some(id)
+                {
+                    let side = [Side::Left, Side::Right, Side::Up, Side::Down][(direction - 15) as usize];
+                    let next = bar.pane_in(side).unwrap_or_else(|| bar.browsers.host(id));
+                    self.look_at(view, next);
                 }
             }
             Event::Browser { id, action } => {
                 if let Some(bar) = &mut self.bar {
+                    let was_active = bar.browsers.active == Some(id);
                     bar.browsers.action(id, action);
-                    self.place();
+                    if was_active
+                        && matches!(action, 4..=9)
+                        && let Some(key) = bar.browsers.key(id)
+                    {
+                        self.select(view, key, false);
+                    } else {
+                        bar.lay_out(self.size, self.glyphs.scale);
+                        self.show(view);
+                    }
                     view.request_frame();
                 }
             }
@@ -995,7 +1044,9 @@ impl Viewer {
                         // behind it: with a card there, that was the card.
                         Command::CloseTerminal if in_front => {}
                         Command::CloseTerminal => {
-                            if let Some(popup) = self.bar.as_ref().and_then(Bar::popup) {
+                            if let Some(id) = self.bar.as_ref().and_then(|bar| bar.browsers.active) {
+                                let _ = view.browser(&format!("close-tab {id}"));
+                            } else if let Some(popup) = self.bar.as_ref().and_then(Bar::popup) {
                                 self.dismiss(view, popup.id);
                             } else if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.ask_to_close(id);
@@ -1051,7 +1102,7 @@ impl Viewer {
                         Command::DividerUp => self.nudge(view, Side::Up),
                         Command::DividerDown => self.nudge(view, Side::Down),
                         Command::BalanceSplit => {
-                            if let Some(bar) = &mut self.bar && let Some(id) = bar.focus()
+                            if let Some(bar) = &mut self.bar && let Some(id) = bar.browser_target()
                                 && let Some(slot) = bar.browsers.slots.iter().find(|s| s.id == id && !s.zoom).copied()
                             {
                                 bar.browsers.resize(slot, None);
@@ -1075,7 +1126,7 @@ impl Viewer {
                         Command::ZoomPane => self.zoom_pane(view),
                         Command::Browser | Command::FocusBrowser | Command::BrowserTab | Command::MarkupBrowser
                         | Command::ReopenBrowser | Command::RestoreBrowser => {
-                            if let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::focus), command.browser_action()) {
+                            if let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::browser_target), command.browser_action()) {
                                 let _ = view.browser(&format!("{action} {id}"));
                             }
                         }
@@ -1139,6 +1190,11 @@ impl Viewer {
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
+                if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && self.bar.as_mut().is_some_and(Bar::cancel_drag) {
+                    self.pressed = None;
+                    view.request_frame();
+                    return;
+                }
                 // A key held shows a link under the pointer, and no card's
                 // or row's buttons: the pointer did not move.
                 if key.kind == Some(KeyKind::Modifiers)
@@ -1303,6 +1359,9 @@ impl Viewer {
                     // release AppKit kept, as after a drag of the window, is
                     // over.
                     if mouse.kind == MouseKind::Moved {
+                        if self.bar.as_mut().is_some_and(Bar::cancel_drag) {
+                            view.request_frame();
+                        }
                         self.pressed = None;
                     }
                     self.point_bar(view, mouse.x, mouse.y);
@@ -1338,8 +1397,15 @@ impl Viewer {
                             }
                         }
                         MouseKind::Up if dragged => {
-                            for request in self.bar.as_mut().map(Bar::end_drag).unwrap_or_default() {
-                                let _ = self.requests.send((request, None));
+                            if let Some(bar) = &mut self.bar {
+                                bar.drag_to((mouse.x, mouse.y));
+                                let (requests, selection) = bar.end_drag();
+                                for request in requests {
+                                    let _ = self.requests.send((request, None));
+                                }
+                                if let Some(id) = selection {
+                                    self.look_at(view, id);
+                                }
                             }
                             view.request_frame();
                         }
@@ -1399,7 +1465,7 @@ impl Viewer {
                                 }
                                 Button::Right(id) => self.open_beside(id, 1),
                                 Button::Below(id) => self.open_beside(id, 3),
-                                Button::Close(id) | Button::RowClose(id) => self.ask_to_close(id),
+                                Button::Close(id) | Button::RowClose(id) => self.row_command(view, id, ROW_CLOSE),
                                 Button::Update => {
                                     if let Some(updater) = &self.updater {
                                         updater.click();
@@ -2192,6 +2258,9 @@ impl Viewer {
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
             Some(bar) if let Some(id) = bar.entry_at(x, y) => Some(Pressed::Entry(id)),
+            Some(bar) if let Some(id) = bar.browsers.header_at(x, y, self.glyphs.scale) => {
+                Some(Pressed::Row { id: Some(id), at: (x, y), dragged: false, by_row: false })
+            }
             Some(bar) if let Some(button) = bar.button_at(x, y) => Some(Pressed::Button(button)),
             // Before the head, which moves the window, and the rows' margin.
             Some(bar) if let Some(slot) = bar.browsers.slots.iter().find(|s| s.divider.contains(x,y)) => Some(Pressed::BrowserDivider(*slot)),
@@ -2480,7 +2549,7 @@ impl Viewer {
     fn step_terminal(&mut self, view: View, by: isize) {
         let Some(bar) = &self.bar else { return };
         let ids = bar.ids();
-        let Some(at) = bar.focus().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
+        let Some(at) = bar.selection().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
         let id = ids[(at as isize + by).rem_euclid(ids.len() as isize) as usize];
         self.look_at(view, id);
     }
@@ -2503,7 +2572,7 @@ impl Viewer {
         if ids.len() < 2 {
             return;
         }
-        let Some(at) = bar.focus().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
+        let Some(at) = bar.selection().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
         let id = ids[(at as isize + by).rem_euclid(ids.len() as isize) as usize];
         self.look_at(view, id);
     }
@@ -2511,7 +2580,7 @@ impl Viewer {
     /// Moves a divider of the focused Pane a step toward `side`; the Core
     /// tells the Split as it is then.
     fn nudge(&mut self, view: View, side: Side) {
-        if let Some(bar) = &mut self.bar && let Some(id) = bar.focus()
+        if let Some(bar) = &mut self.bar && let Some(id) = bar.browser_target()
             && bar.browsers.nudge(id, side)
         {
             self.place();
@@ -2533,12 +2602,6 @@ impl Viewer {
 
     /// Gives keys to the Pane bordering the focused one on `side`, if any.
     fn focus_pane(&mut self, view: View, side: Side) {
-        if let Some(bar) = &self.bar && let Some(id) = bar.focus()
-            && bar.browsers.slots.iter().any(|s| s.id == id && s.side == side)
-        {
-            let _ = view.browser(&format!("focus {id}"));
-            return;
-        }
         if let Some(id) = self.bar.as_ref().and_then(|bar| bar.pane_in(side)) {
             self.look_at(view, id);
         }
@@ -2547,16 +2610,31 @@ impl Viewer {
     /// Zooms the focused Pane of a Split to fill the Main area, or puts it
     /// back.
     fn zoom_pane(&mut self, view: View) {
-        if self.bar.as_mut().is_some_and(Bar::toggle_zoom) {
+        if let Some(id) = self.bar.as_ref().and_then(|bar| bar.browsers.active) {
+            self.handle(view, Event::Browser { id, action: 4 });
+        } else if self.bar.as_mut().is_some_and(Bar::toggle_zoom) {
             self.show(view);
         }
     }
 
     fn look_at(&mut self, view: View, id: u32) {
+        self.select(view, id, true);
+    }
+
+    fn select(&mut self, view: View, key: u32, focus_browser: bool) {
         let Some(bar) = &mut self.bar else { return };
-        bar.look_at(id);
+        let leaving_browser = bar.browsers.active.is_some();
+        bar.look_at(key);
+        let Some(id) = bar.focus() else { return };
+        let browser = bar.browsers.active;
         let _ = self.requests.send((Request::Focus { id }, None));
         self.show(view);
+        if focus_browser && let Some(anchor) = browser {
+            let _ = view.browser(&format!("focus {anchor}"));
+        } else if leaving_browser && browser.is_none() {
+            let _ = view.browser("focus-terminal");
+        }
+        view.request_frame();
     }
 
     /// Shows the Terminals the Sidebar's focused row holds: attaching to
@@ -2589,10 +2667,10 @@ impl Viewer {
         }
         // Never deliver the Helper's keys to its opener if it disappeared
         // while attaching. No Pane takes input until the next layout.
-        self.focused = bar.focus().and_then(|id| self.panes.iter().position(|pane| pane.id == id)).unwrap_or(self.panes.len());
+        self.focused = bar.selection().and_then(|id| self.panes.iter().position(|pane| pane.id == id)).unwrap_or(self.panes.len());
         // Wherever keys went from, a step on the trail.
         self.trail.keep(&bar.ids());
-        if let Some(id) = bar.focus() {
+        if let Some(id) = bar.selection() {
             self.trail.visit(id);
         }
         self.place();
@@ -2756,6 +2834,18 @@ impl Viewer {
                 Some(items)
             }
             Pressed::Row { id: Some(id), .. } => {
+                if let Some(bar) = &self.bar
+                    && let Some(anchor) = bar.browsers.anchor(id)
+                {
+                    let (label, action) =
+                        if bar.browsers.tab(anchor) { ("Move Beside Terminal", ROW_RIGHT) } else { ("Move to Tab", ROW_DETACH) };
+                    return Some(vec![
+                        Do("Focus Browser Pane", row_tag(id, ROW_FOCUS), "", 0),
+                        Do(label, row_tag(id, action), "", 0),
+                        Separator,
+                        Do("Close Browser Pane", row_tag(id, ROW_CLOSE), "", 0),
+                    ]);
+                }
                 let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
                 let mut items = vec![
                     Do(if pinned { "Unpin" } else { "Pin" }, row_tag(id, ROW_PIN), "", 0),
@@ -2778,6 +2868,25 @@ impl Viewer {
 
     /// Does to Terminal `id` what its row's menu was chosen for.
     fn row_command(&mut self, view: View, id: u32, action: isize) {
+        if let Some(bar) = &mut self.bar
+            && let Some(anchor) = bar.browsers.anchor(id)
+        {
+            match action {
+                ROW_CLOSE => {
+                    let _ = view.browser(&format!("close-pane {anchor}"));
+                    return;
+                }
+                ROW_DETACH => bar.detach_browser(anchor),
+                ROW_RIGHT => bar.browsers.beside(anchor, anchor, Side::Right),
+                ROW_FOCUS => {}
+                _ => return,
+            }
+            self.look_at(view, id);
+            return;
+        }
+        if !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id)) {
+            return;
+        }
         match action {
             ROW_PIN => {
                 let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
@@ -2969,7 +3078,7 @@ impl Viewer {
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
         // and VoiceOver.
         if let Some(bar) = &self.bar {
-            let title = bar.focus().map_or(Cow::Borrowed("Moonship"), |id| bar.name(id));
+            let title = bar.selection().map_or(Cow::Borrowed("Moonship"), |id| bar.name(id));
             if title != self.titled.as_str() {
                 view.set_window_title(&title);
                 self.titled = title.into_owned();
@@ -3319,7 +3428,7 @@ impl Viewer {
                 _ => reply(Err(format!("not a size: {width} {height}"))),
             },
             ["browser", action] if matches!(*action, "state" | "take" | "return" | "close" | "toggle" | "next") || action.starts_with("click-") => {
-                let id = self.bar.as_ref().and_then(Bar::focus).unwrap_or_default();
+                let id = self.bar.as_ref().and_then(Bar::browser_target).unwrap_or_default();
                 match view.browser(&format!("{action} {id}")) {
                     Ok(value) => reply_text(&value),
                     Err(reason) => reply(Err(reason)),

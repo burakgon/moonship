@@ -23,19 +23,31 @@ controls placed above that toolbar in the same window. The native
 tab strip now belongs to Moonship’s view. The child starts below it.
 Some Chromium popups omit the toolbar. The tab then shows the address.
 
-A browser pane belongs to a Terminal. Its layout and lifetime live in
-the App. During layout, the Sidebar divides a Terminal’s existing part
-between the Terminal, a divider and its browser. A narrow part stacks
-the two and a very small one can show either at full size. The Core
-keeps the Terminal tree. Browser panes have no PTY and no Handoff data.
-Native code receives rectangles only when they change. Tab switches
-reuse the rectangle without resizing the PTY.
+The App gives each browser pane a local row key for the Sidebar,
+switcher and drag handling. A pane can sit beside another pane or in
+its own Sidebar tab. The browser strip forwards drags in window
+coordinates to the same handler as a Terminal header. During a drag
+the native views stay attached and dim so the Metal preview can show
+through. Releasing the pointer changes the layout without recreating
+the BrowserView.
+
+The Core still owns the Terminal tree. Row positions sent to it exclude
+standalone browser tabs. The App translates a browser row to its host
+Terminal for Core focus. It sends native rectangles only when the layout
+changes. Browser panes have no PTY or Handoff data.
 
 Only the selected tab of each visible pane is attached. Switching rows
-or opening an overlay detaches covered pages. Closing a Terminal retires
-its browser tabs, including background pages. The layout anchor and
-control authority are distinct. A personal tab can be beside a Terminal
-without granting its programs access.
+or opening an overlay detaches covered pages. Closing the original
+Terminal retires its tabs, including background pages. Closing a different
+Terminal that hosts a moved pane returns it to the original Terminal.
+Moving a pane never transfers the ability to drive its pages.
+
+Some Chrome menu commands create a top-level Chromium window outside
+CEF's popup delegate. The App handles the Web Store and browser utility
+pages as personal tabs after the menu callback returns. This keeps
+their windows in the same focus and shutdown lifecycle. The signed
+integration test opens the Chrome menu and selects its Extensions
+submenu through the native accessibility tree.
 
 A local 0.1.7 Apple Silicon build occupied about 334 MiB. In one short run
 of the isolated test app on an M5 Max, the physical footprint of the

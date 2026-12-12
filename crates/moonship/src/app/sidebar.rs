@@ -911,7 +911,7 @@ impl Bar {
         let main = self.main_area();
         let head = x < f64::from(main.x) && y < px(size::HEAD);
         let margin = x >= f64::from(main.x) && y < f64::from(main.y);
-        let alone = matches!(self.shown.as_slice(), [shown] if shown.header.contains(x, y));
+        let alone = self.browsers.slots.is_empty() && matches!(self.shown.as_slice(), [shown] if shown.header.contains(x, y));
         head || margin || alone
     }
 
@@ -933,25 +933,33 @@ impl Bar {
         self.shown.iter().find(|shown| shown.header.contains(x, y)).map(|shown| shown.id)
     }
 
-    /// Starts dragging Terminal `id`, pressed at `press`: by its row, which
+    /// Starts dragging a pane by its row, which
     /// keeps where it was taken hold of, or by its Pane's header, its row
     /// taken hold of in the middle.
     pub fn start_drag(&mut self, id: u32, press: (f64, f64), at: (f64, f64), by_row: bool) {
-        let Some(line) = self.lines.iter().find(|line| line.id == id).copied() else { return };
-        let grab = if by_row {
-            (press.0 - f64::from(line.rect.x), press.1 - f64::from(line.rect.y))
-        } else {
-            (f64::from(line.rect.width) / 2.0, f64::from(line.rect.height) / 2.0)
+        let rect = match self.lines.iter().find(|line| line.id == id) {
+            Some(line) => line.rect,
+            None if !by_row => Rect {
+                width: ((self.width - 2.0 * size::PAD) * self.scale).round() as i32,
+                height: (size::ROW * self.scale).round() as i32,
+                ..Rect::default()
+            },
+            None => return,
         };
-        let home = self.sidebar.rows.iter().position(|row| *row == Node::Terminal(id));
+        let grab = if by_row {
+            (press.0 - f64::from(rect.x), press.1 - f64::from(rect.y))
+        } else {
+            (f64::from(rect.width) / 2.0, f64::from(rect.height) / 2.0)
+        };
+        let home = self.groups().iter().position(|(_, ids)| ids.as_slice() == [id]);
         let pinned = self.sidebar.pinned.iter().any(|&pin| self.sidebar.helpers.root(pin) == id);
-        self.drag = Some(Drag { id, grab, size: (line.rect.width, line.rect.height), at, drop: None, home, pinned });
+        self.drag = Some(Drag { id, grab, size: (rect.width, rect.height), at, drop: None, home, pinned });
         // Its row leaves its place: where the others lie without it.
         self.lay_out(self.size, self.scale);
         self.drag_to(at);
     }
 
-    /// The pointer dragging a Terminal is at `at` now.
+    /// The pointer dragging a pane is at `at` now.
     pub fn drag_to(&mut self, at: (f64, f64)) {
         let Some(drag) = self.drag else { return };
         let drop = self.drop_at(&drag, at);
@@ -959,32 +967,110 @@ impl Bar {
         self.lay_out(self.size, self.scale);
     }
 
-    /// Lets go of the Terminal dragged: what to ask the Core, if it goes
-    /// anywhere.
-    pub fn end_drag(&mut self) -> Vec<Request> {
-        let Some(drag) = self.drag.take() else { return Vec::new() };
-        // Let go of over the Sidebar, its row glides from where it is drawn
-        // to its place.
-        if self.owns(drag.at.0) && !matches!(drag.drop, Some(Drop::Pane { .. })) {
-            self.drawn.insert(drag.id, (drag.at.0 - drag.grab.0, drag.at.1 - drag.grab.1));
-        }
-        self.lay_out(self.size, self.scale);
-        let alone = self.sidebar.rows.contains(&Node::Terminal(drag.id));
-        match drag.drop {
-            Some(Drop::Row { at }) if alone => vec![Request::Move { id: drag.id, at }],
-            Some(Drop::Row { at }) => vec![Request::Tab { id: drag.id, at }],
-            // What is dragged beside a Pane is looked at, once it is there:
-            // the Core tells it, with the Split it joined.
-            Some(Drop::Pane { target, side, .. }) => vec![Request::Join { id: drag.id, target, side: side_code(side) }, Request::Focus { id: drag.id }],
-            None => Vec::new(),
-        }
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
     }
 
-    /// Where a Terminal goes, let go of over a Pane: beside it, on the side
-    /// whose edge the pointer is nearest, its half shown inset a little.
+    pub fn cancel_drag(&mut self) -> bool {
+        if self.drag.take().is_none() {
+            return false;
+        }
+        self.lay_out(self.size, self.scale);
+        true
+    }
+
+    /// Only Terminal moves go to the Core. The optional selection redraws
+    /// a local move immediately, even when the Terminal was already focused.
+    pub fn end_drag(&mut self) -> (Vec<Request>, Option<u32>) {
+        let Some(drag) = self.drag.take() else { return (Vec::new(), None) };
+        let id = drag.id;
+        if self.owns(drag.at.0) && !matches!(drag.drop, Some(Drop::Pane { .. })) {
+            self.drawn.insert(id, (drag.at.0 - drag.grab.0, drag.at.1 - drag.grab.1));
+        }
+        let anchor = self.browsers.anchor(id);
+        let mut requests = Vec::new();
+        let mut select = None;
+        match drag.drop {
+            Some(Drop::Row { at }) if let Some(anchor) = anchor => {
+                self.browsers.detach(anchor, at as usize - 1);
+                select = Some(id);
+            }
+            Some(Drop::Pane { target, side, .. }) if let Some(anchor) = anchor => {
+                self.browsers.beside(anchor, target, side);
+                select = Some(id);
+            }
+            Some(Drop::Row { at }) => {
+                // A standalone browser occupies a visual slot but no Core row.
+                let mut groups = self.groups();
+                if let Some((from, (_, members))) = groups.iter().enumerate().find(|(_, (_, ids))| ids.contains(&id)) {
+                    let other = members.iter().copied().find(|&m| m != id && self.browsers.anchor(m).is_none());
+                    let position = from + usize::from(at as usize <= from + 1);
+                    if self.browsers.leave_behind(id, other, position) {
+                        select = Some(id);
+                    }
+                }
+                for (_, members) in &mut groups {
+                    members.retain(|&key| key != id);
+                }
+                groups.retain(|(_, members)| !members.is_empty());
+                let at = 1 + groups
+                    .iter()
+                    .take(at as usize - 1)
+                    .filter(|(_, members)| members.iter().any(|&m| self.browsers.anchor(m).is_none()))
+                    .count() as u32;
+                if self.sidebar.rows.contains(&Node::Terminal(id)) {
+                    requests.push(Request::Move { id, at });
+                } else {
+                    requests.push(Request::Tab { id, at });
+                }
+            }
+            Some(Drop::Pane { target, side, .. }) => {
+                if let Some(browser) = self.browsers.anchor(target) {
+                    let host = self.browsers.host(browser);
+                    if self.browsers.tab(browser) {
+                        let mut at = 1;
+                        for (_, members) in self.groups() {
+                            if members.contains(&target) {
+                                break;
+                            }
+                            if members.iter().any(|&m| m != id && self.browsers.anchor(m).is_none()) {
+                                at += 1;
+                            }
+                        }
+                        requests.push(Request::Tab { id, at });
+                    } else if host != id {
+                        requests.push(Request::Join { id, target: host, side: side_code(side) });
+                    }
+                    let opposite = match side {
+                        Side::Left => Side::Right,
+                        Side::Right => Side::Left,
+                        Side::Up => Side::Down,
+                        Side::Down => Side::Up,
+                    };
+                    self.browsers.beside(browser, id, opposite);
+                    select = Some(id);
+                } else {
+                    requests.push(Request::Join { id, target, side: side_code(side) });
+                    requests.push(Request::Focus { id });
+                }
+            }
+            None => {}
+        }
+        self.lay_out(self.size, self.scale);
+        (requests, select)
+    }
+
+    /// Preview the same four drop zones on both kinds of pane.
     fn drop_on_pane(&self, id: u32, (x, y): (f64, f64)) -> Option<Drop> {
-        let shown = self.shown.iter().find(|shown| shown.part.contains(x, y) && shown.id != id && self.parent(shown.id).is_none())?;
-        let part = shown.part;
+        let (target, part) = if let Some(slot) = self.browsers.slots.iter().rev().find(|s| s.frame.contains(x, y)) {
+            (self.browsers.key(slot.id)?, slot.frame)
+        } else {
+            let shown = self.shown.iter().find(|shown| shown.part.contains(x, y) && self.parent(shown.id).is_none())?;
+            (shown.id, shown.part)
+        };
+        if id == target {
+            return None;
+        }
         let (dx, dy) = ((x - f64::from(part.x)) / f64::from(part.width) - 0.5, (y - f64::from(part.y)) / f64::from(part.height) - 0.5);
         let side = match (dx.abs() > dy.abs(), dx > 0.0, dy > 0.0) {
             (true, false, _) => Side::Left,
@@ -1000,8 +1086,9 @@ impl Bar {
             Side::Down => Rect { y: part.y + half_h, height: part.height - half_h, ..part },
         };
         let inset = (6.0 * self.scale).round() as i32;
-        let zone = Rect { x: half.x + inset, y: half.y + inset, width: (half.width - 2 * inset).max(0), height: (half.height - 2 * inset).max(0) };
-        Some(Drop::Pane { target: shown.id, side, zone })
+        let zone =
+            Rect { x: half.x + inset, y: half.y + inset, width: (half.width - 2 * inset).max(0), height: (half.height - 2 * inset).max(0) };
+        Some(Drop::Pane { target, side, zone })
     }
 
     /// Where a Terminal dragged goes, let go of at a pixel of the window.
@@ -1056,6 +1143,12 @@ impl Bar {
                 }
             }
         }
+        if self.browsers.active.is_some_and(|id| Some(self.browsers.host(id)) != self.focus()) {
+            self.browsers.active = None;
+        }
+        if self.drag.is_some_and(|d| !self.sidebar.contains(d.id) && self.browsers.anchor(d.id).is_none()) {
+            self.drag = None;
+        }
         self.folded.retain(|id| !self.sidebar.helpers.children(*id).is_empty());
         if self.focus() != before && let Some(id) = self.focus() {
             self.reveal(id);
@@ -1101,13 +1194,63 @@ impl Bar {
         self.facts.get(&id).map(|facts| facts.folder.as_str()).filter(|folder| !folder.is_empty())
     }
 
-    /// Every Terminal in the Sidebar, in its order.
+    pub fn selection(&self) -> Option<u32> {
+        self.browsers.selection().or_else(|| self.focus())
+    }
+
+    pub fn browser_target(&self) -> Option<u32> {
+        self.browsers.active.or_else(|| self.focus())
+    }
+
+    pub fn register_browser(&mut self, id: u32) {
+        self.browsers.register(id, |key| self.sidebar.contains(key));
+    }
+
+    /// Browser rows participate in the same grouping, row order, hit tests
+    /// and drag previews as Terminals, including pinned splits.
+    fn groups(&self) -> Vec<(bool, Vec<u32>)> {
+        let roots: Vec<_> = self.sidebar.pinned.iter().map(|&pin| self.sidebar.helpers.root(pin)).collect();
+        let mut groups: Vec<_> = self
+            .sidebar
+            .rows
+            .iter()
+            .map(|row| {
+                let mut ids = Vec::new();
+                row.terminals(&mut ids);
+                self.browsers.in_order(&mut ids);
+                (roots.iter().any(|&id| row.contains(id)), ids)
+            })
+            .collect();
+        let pinned = groups.iter().take_while(|(pin, _)| *pin).count();
+        for (at, key) in self.browsers.tabs() {
+            let mut ids = vec![key];
+            self.browsers.in_order(&mut ids);
+            groups.insert(at.clamp(pinned, groups.len()), (false, ids));
+        }
+        groups
+    }
+
+    pub fn detach_browser(&mut self, id: u32) {
+        let key = self.browsers.key(id);
+        let groups = self.groups();
+        let at = groups.iter().position(|(_, ids)| key.is_some_and(|k| ids.contains(&k))).map_or(groups.len(), |i| i + 1);
+        self.browsers.detach(id, at);
+    }
+
     pub fn ids(&self) -> Vec<u32> {
         let mut ids = Vec::new();
-        for row in &self.sidebar.rows {
-            row.terminals(&mut ids);
+        if self.browsers.is_empty() {
+            for row in &self.sidebar.rows {
+                row.terminals(&mut ids);
+            }
+            return self.sidebar.helpers.in_order(ids);
         }
-        self.sidebar.helpers.in_order(ids)
+        for (_, group) in self.groups() {
+            ids.extend(group);
+        }
+        let mut ids = self.sidebar.helpers.in_order(ids);
+        self.browsers.in_order(&mut ids);
+        ids
     }
 
     /// What the Core told of each Terminal's Agent.
@@ -1146,7 +1289,11 @@ impl Bar {
             .into_iter()
             .map(|id| {
                 let folder = self.folders.get(&id).map_or("", |(name, _)| name.as_str());
-                let agent = self.facts.get(&id).map_or("", |facts| facts.app.as_str());
+                let agent = if self.browsers.anchor(id).is_some() {
+                    "Browser Chromium"
+                } else {
+                    self.facts.get(&id).map_or("", |facts| facts.app.as_str())
+                };
                 (id, self.name(id), folder, agent)
             })
             .collect();
@@ -1179,9 +1326,19 @@ impl Bar {
 
     /// Looks at a Terminal: the Main area shows its row, at once, and the
     /// Core is to be asked to look at it too.
-    pub fn look_at(&mut self, id: u32) {
+    pub fn look_at(&mut self, key: u32) {
+        let id = if let Some(anchor) = self.browsers.anchor(key) {
+            self.browsers.active = Some(anchor);
+            self.browsers.host(anchor)
+        } else {
+            self.browsers.select_terminal(key);
+            key
+        };
         self.focus = Some(id);
         self.reveal(id);
+        if key != id {
+            self.reveal(key);
+        }
         // The Core tells nothing back of a Terminal it looked at already:
         // what is asked so stays, until something asked after it comes back.
         if self.asked.len() == ASKED {
@@ -1196,14 +1353,9 @@ impl Bar {
         &self.shown
     }
 
-    /// Every Terminal in the focused row, in the Split's order.
     pub fn split_ids(&self) -> Vec<u32> {
-        let mut ids = Vec::new();
-        let focus = self.focus();
-        if let Some(row) = self.sidebar.rows.iter().find(|row| focus.is_some_and(|id| row.contains(id))) {
-            row.terminals(&mut ids);
-        }
-        ids
+        let Some(focus) = self.selection() else { return Vec::new() };
+        self.groups().into_iter().find(|(_, ids)| ids.contains(&focus)).map(|(_, ids)| ids).unwrap_or_default()
     }
 
     /// Zooms the focused Pane of a Split to fill the Main area, or puts it
@@ -1252,11 +1404,16 @@ impl Bar {
     /// top or left; none if no Pane borders it on that side.
     pub fn pane_in(&self, side: Side) -> Option<u32> {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let focus = self.focus()?;
-        let row = self.sidebar.rows.iter().find(|row| row.contains(focus))?;
+        let focus = self.selection()?;
         let gap = px(size::GUTTER).max(1);
         let (mut parts, mut dividers) = (Vec::new(), Vec::new());
-        divide(row, self.main_area(), gap, px(size::LEAST), &mut parts, &mut dividers);
+        if self.browsers.slots.is_empty() {
+            let row = self.sidebar.rows.iter().find(|row| row.contains(focus))?;
+            divide(row, self.main_area(), gap, px(size::LEAST), &mut parts, &mut dividers);
+        } else {
+            parts.extend(self.shown.iter().map(|s| (s.id, s.part)));
+            parts.extend(self.browsers.slots.iter().filter_map(|s| Some((self.browsers.key(s.id)?, s.frame))));
+        }
         let &(_, current) = parts.iter().find(|&&(id, _)| id == focus)?;
         parts
             .into_iter()
@@ -1295,7 +1452,8 @@ impl Bar {
             if let Some(row) = row {
                 row.terminals(&mut now);
             }
-            if focus != Some(*id) || now != *members || now.len() < 2 {
+            self.browsers.in_order(&mut now);
+            if self.browsers.active.is_some() || focus != Some(*id) || now != *members || now.len() < 2 {
                 self.zoomed = None;
             }
         }
@@ -1309,8 +1467,12 @@ impl Bar {
             parts.push((id, self.popup_rect(owner)));
         }
         self.browsers.slots.clear();
+        if self.browsers.standalone(area, self.scale, px(size::GUTTER).max(1)) {
+            parts.clear();
+            dividers.clear();
+        }
         for (id, rect) in &mut parts {
-            if selected == focus || selected == Some(*id) {
+            if self.zoomed.is_none() && (selected == focus || selected == Some(*id)) {
                 self.browsers.split(*id, rect, self.scale, px(size::GUTTER).max(1));
             }
         }
@@ -1319,7 +1481,12 @@ impl Bar {
             .map(|(id, rect)| {
                 let header = Rect { height: px(size::HEADER).min(rect.height), ..rect };
                 let (x, y) = (rect.x + px(size::MAIN_X), rect.y + header.height + px(size::MAIN_TOP));
-                let room = Rect { x, y, width: (rect.x + rect.width - px(size::MAIN_X) - x).max(1), height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y).max(1) };
+                let room = Rect {
+                    x,
+                    y,
+                    width: (rect.x + rect.width - px(size::MAIN_X) - x).max(1),
+                    height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y).max(1),
+                };
                 Shown { id, header, room, part: rect }
             })
             .collect();
@@ -1351,7 +1518,8 @@ impl Bar {
         // The Attention strip, above the rows: the Agents that need the
         // user, in the Sidebar's order.
         let (mut strip, mut entries) = (None, Vec::new());
-        let waiting: Vec<u32> = self.ids().into_iter().filter(|&id| self.needs(id)).collect();
+        let waiting: Vec<u32> =
+            if self.sidebar.unseen.is_empty() { Vec::new() } else { self.ids().into_iter().filter(|&id| self.needs(id)).collect() };
         if !waiting.is_empty() {
             let top = y;
             y += px(size::STRIP_PAD) + px(size::STRIP_HEAD);
@@ -1364,8 +1532,6 @@ impl Bar {
             y += px(size::STRIP_GAP);
         }
         (self.strip, self.entries) = (strip, entries);
-        let roots: Vec<_> = self.sidebar.pinned.iter().map(|&pin| self.sidebar.helpers.root(pin)).collect();
-        let pinned = |row: &Node| roots.iter().any(|&id| row.contains(id));
         // A Terminal dragged leaves its row, and room is left where it would
         // go: none over a Pane, which it would join.
         let dragged = self.drag.map(|drag| drag.id);
@@ -1374,18 +1540,11 @@ impl Bar {
             Some(Drop::Pane { .. }) => None,
             None => drag.home.map(|home| (home, drag)),
         });
-        let rows: Vec<(usize, bool, Vec<u32>)> = self
-            .sidebar
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, row)| {
-                let mut ids = Vec::new();
-                row.terminals(&mut ids);
-                ids.retain(|&id| Some(id) != dragged);
-                (!ids.is_empty()).then(|| (i, pinned(row), ids))
-            })
-            .collect();
+        let mut rows = self.groups();
+        for (_, ids) in &mut rows {
+            ids.retain(|&id| Some(id) != dragged);
+        }
+        rows.retain(|(_, ids)| !ids.is_empty());
         // How far the room has moved the rows after it down.
         let mut shift = 0;
         let gap = px(size::ROW_GAP);
@@ -1402,14 +1561,14 @@ impl Bar {
             if let Some(drag) = wanted_here.filter(|drag| drag.pinned) {
                 leave_room(&mut y, &mut shift, &mut room, &drag);
             }
-            if last_pinned == Some(true) && here.is_some_and(|row| !row.1) {
+            if last_pinned == Some(true) && here.is_some_and(|row| !row.0) {
                 rule = Some(Rect { x: left + px(10.0), y: y + px(6.0) - gap, width: width - px(20.0), height: px(1.0).max(1) });
                 y += px(size::RULE) - gap;
             }
             if let Some(drag) = wanted_here.filter(|drag| !drag.pinned) {
                 leave_room(&mut y, &mut shift, &mut room, &drag);
             }
-            let Some((i, row_pinned, ids)) = here else { break };
+            let Some((row_pinned, ids)) = here else { break };
             // A Split's rows lie in a box they share, a little in from its
             // edges.
             let split = ids.len() > 1;
@@ -1421,11 +1580,16 @@ impl Bar {
             for &id in ids {
                 let expanded = |id| !self.folded.contains(&id) && Some(id) != dragged;
                 let branch = self.sidebar.helpers.branch(id, expanded).filter(|&(child, _)| Some(child) != dragged);
-                for (id, depth) in std::iter::once((id, 0)).chain(branch) {
+                let nested = branch.flat_map(|(child, depth)| {
+                    let mut ids = vec![child];
+                    self.browsers.in_order(&mut ids);
+                    ids.into_iter().filter(move |&id| Some(id) != dragged).map(move |id| (id, depth))
+                });
+                for (id, depth) in std::iter::once((id, 0)).chain(nested) {
                     let height = px(if self.message(id).is_empty() { size::ROW } else { size::ROW_TALL });
                     let inset = if depth == 0 && self.children(id).is_empty() { 0 } else { px(18.0 + 16.0 * depth.min(5) as f64) };
                     let rect = Rect { x: x + inset, y, width: w - inset, height };
-                    lines.push(Line { id, rect, split: split.then_some(*i), depth });
+                    lines.push(Line { id, rect, split: split.then_some(k), depth });
                     y += height + gap;
                 }
             }
@@ -1474,6 +1638,9 @@ impl Bar {
     /// A Terminal's icon, and its color: a working Agent's arc turning,
     /// another Agent's star, any other program's prompt.
     fn icon(&self, id: u32, theme: &Theme) -> (Icon, Rgb) {
+        if self.browsers.anchor(id).is_some() {
+            return (Icon::Browser, theme.chrome.status[1]);
+        }
         match self.status(id) {
             Some(status) if self.working(id) => (Icon::Spinner(self.spin), theme.chrome.status[status]),
             Some(_) => (Icon::Agent, theme.chrome.secondary),
@@ -1489,7 +1656,7 @@ impl Bar {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
         let mut under = under;
-        if self.focus() == Some(id) {
+        if self.selection() == Some(id) {
             if chrome.focus_shadow[3] > 0 {
                 let (width, height) = (rect.width.max(0) as u16, rect.height.max(0) as u16);
                 marks.push(Mark::Shadow { x: rect.x, y: rect.y + px(1.0), width, height, radius: px(size::ROW_RADIUS) as u16, soft: px(3.0) as u16, color: chrome.focus_shadow });
@@ -1635,7 +1802,7 @@ impl Bar {
             end = rect.x - px(size::FOLDER_GAP);
         }
         // Another card's, under the pointer, are drawn over its fading.
-        if self.focus() == Some(shown.id) {
+        if self.selection() == Some(shown.id) {
             for (button, at) in buttons {
                 self.button_mark(button, at, theme, marks);
             }
@@ -1652,7 +1819,7 @@ impl Bar {
         marks.push(Mark::Label { text: self.name(shown.id), style: Style::Heading, x: text_x, y: base, width: (name_end - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
     }
 
-    /// The Terminal whose row is at a pixel of the window.
+    /// The pane whose row is at a pixel of the window.
     pub fn hit(&self, x: f64, y: f64) -> Option<u32> {
         if self.in_head(y) {
             return None;
@@ -1668,6 +1835,9 @@ impl Bar {
     /// What a Terminal is called: the name the user gave it, else the title
     /// its program set, else the program's name.
     pub fn name(&self, id: u32) -> Cow<'_, str> {
+        if let Some(title) = self.browsers.title(id) {
+            return Cow::Borrowed(title);
+        }
         match self.facts.get(&id) {
             Some(facts) if !facts.name.is_empty() => Cow::Borrowed(&facts.name),
             _ => self.untitled(id),
@@ -1786,7 +1956,7 @@ impl Bar {
             }
         }
         // With no Terminal to show, the Main area is an empty card.
-        if self.shown.is_empty() {
+        if self.shown.is_empty() && self.browsers.slots.is_empty() {
             card_face(self.main_area(), self.scale, theme, &mut marks);
         }
         marks
@@ -1797,12 +1967,12 @@ impl Bar {
     /// go and its row under the pointer.
     fn above_panes(&self, theme: &Theme) -> Vec<Mark<'_>> {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let focus = self.focus();
+        let focus = self.selection();
         let [r, g, b] = theme.chrome.window;
         let mut marks: Vec<Mark<'_>> = self
             .shown
             .iter()
-            .filter(|shown| self.shown.len() > 1 && focus != Some(shown.id))
+            .filter(|shown| self.shown.len() + self.browsers.slots.len() > 1 && focus != Some(shown.id))
             .map(|shown| {
                 let part = shown.part;
                 Mark::Rect { x: part.x, y: part.y, width: part.width.max(0) as u16, height: part.height.max(0) as u16, radius: px(size::CARD_RADIUS) as u16, color: [r, g, b, theme.chrome.dim] }
@@ -1856,7 +2026,16 @@ impl Bar {
         if let Some(edge) = self.edge() {
             text += &format!("edge sidebar {edge}\n");
         }
-        text.extend(self.lines.iter().map(|line| format!("row {} {}\n", line.id, line.rect)));
+        for line in &self.lines {
+            if let Some(id) = self.browsers.anchor(line.id) {
+                text += &format!("browser-row {id} {} {}\n", line.rect, self.name(line.id));
+            } else {
+                text += &format!("row {} {}\n", line.id, line.rect);
+            }
+        }
+        if let Some(id) = self.browsers.active {
+            text += &format!("browser-focus {id}\n");
+        }
         for line in &self.lines {
             if let Some(rect) = self.fold_rect(line) {
                 text += &format!("button {} {rect}\n", Button::Fold(line.id).name());
@@ -1887,6 +2066,8 @@ impl Bar {
         }
         for slot in &self.browsers.slots {
             text += &format!("browser-pane {} {}\n", slot.id, slot.frame);
+            let header = Rect { height: (36.0 * self.scale).round() as i32, ..slot.frame };
+            text += &format!("browser-header {} {header}\n", slot.id);
             if !slot.zoom {
                 text += &format!("browser-divider {} {}\n", slot.id, slot.divider);
             }
@@ -2022,6 +2203,110 @@ mod tests {
     fn glyphs(scale: f64) -> Glyphs {
         Glyphs::new(Font::monospaced(13.0).expect("monospaced font"), scale)
     }
+
+    fn with_browser() -> (Bar, u32) {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2)];
+        bar.look_at(1);
+        bar.register_browser(1);
+        bar.browsers.action(1, 1);
+        bar.browsers.set_title(1, "Documentation");
+        bar.lay_out((1460, 840), 1.0);
+        let key = bar.browsers.key(1).unwrap();
+        (bar, key)
+    }
+
+    #[test]
+    fn browser_is_a_selectable_searchable_leaf_in_the_same_split() {
+        let (mut bar, key) = with_browser();
+        assert_eq!(bar.ids(), [1, key, 2]);
+        assert_eq!(bar.split_ids(), [1, key]);
+        assert_eq!(bar.matching("browser doc"), [key]);
+        assert_eq!(bar.pane_in(Side::Right), Some(key));
+        let row = bar.lines[1];
+        assert_eq!(row.split, bar.lines[0].split);
+        assert_eq!(bar.hit(f64::from(row.rect.x + 8), f64::from(row.rect.y + 8)), Some(key));
+        bar.look_at(key);
+        assert_eq!(bar.selection(), Some(key));
+        assert_eq!(bar.focus(), Some(1));
+        assert_eq!(bar.pane_in(Side::Left), Some(1));
+        bar.browsers.action(1, 4);
+        bar.lay_out_main();
+        assert!(bar.panes().is_empty());
+        assert_eq!(bar.browsers.slots[0].frame, bar.main_area());
+        bar.look_at(1);
+        assert_eq!(bar.panes().len(), 1);
+        assert!(!bar.browsers.slots[0].zoom);
+        assert!(bar.toggle_zoom());
+        assert!(bar.browsers.slots.is_empty());
+        assert_eq!(bar.panes()[0].part, bar.main_area());
+        assert!(bar.toggle_zoom());
+        assert_eq!(bar.browsers.slots.len(), 1);
+    }
+
+    #[test]
+    fn a_browser_drop_makes_a_tab_and_rejoins_a_different_terminal_without_core_layout_requests() {
+        let (mut bar, key) = with_browser();
+        let web = bar.browsers.slots[0].frame;
+        let press = (f64::from(web.x + 12), f64::from(web.y + 16));
+        assert_eq!(bar.browsers.header_at(press.0, press.1, 1.0), Some(key));
+        bar.start_drag(key, press, (30.0, 48.0), false);
+        let (requests, selection) = bar.end_drag();
+        assert!(requests.is_empty());
+        assert_eq!(selection, Some(key));
+        bar.look_at(key);
+        assert!(bar.panes().is_empty());
+        assert_eq!(bar.ids(), [key, 1, 2]);
+        bar.look_at(2);
+        let target = bar.panes()[0].part;
+        bar.start_drag(key, (36.0, 60.0), (f64::from(target.x + 2), 400.0), true);
+        let (requests, selection) = bar.end_drag();
+        assert!(requests.is_empty());
+        assert_eq!(selection, Some(key));
+        bar.look_at(key);
+        assert_eq!(bar.ids(), [1, key, 2]);
+        assert_eq!(bar.split_ids(), [key, 2]);
+        assert_eq!(bar.focus(), Some(2));
+        assert_eq!(bar.browsers.slots[0].id, 1);
+        assert_eq!(bar.browsers.slots[0].side, Side::Left);
+        bar.browsers.retain(|id| id == 1);
+        assert_eq!(bar.browsers.host(1), 1);
+        bar.browsers.retain(|id| id == 2);
+        assert_eq!(bar.browsers.selection(), None);
+        assert!(bar.browsers.is_empty());
+    }
+
+    #[test]
+    fn dragging_a_terminal_beside_a_browser_never_joins_a_local_key_in_the_core() {
+        let (mut bar, key) = with_browser();
+        let web = bar.browsers.slots[0].frame;
+        bar.start_drag(2, (36.0, 150.0), (f64::from(web.x + 10), 440.0), true);
+        let (requests, selected) = bar.end_drag();
+        assert_eq!(selected, Some(2));
+        assert!(matches!(requests.as_slice(), [Request::Join { id: 2, target: 1, .. }]));
+        assert_eq!(bar.browsers.host(1), 2);
+        bar.look_at(2);
+        assert_eq!(bar.split_ids(), [2, key]);
+        bar.start_drag(2, (360.0, 30.0), (30.0, 780.0), false);
+        let (requests, _) = bar.end_drag();
+        assert!(matches!(requests.as_slice(), [Request::Move { id: 2, .. }]));
+        assert!(bar.browsers.tab(1));
+        assert_eq!(bar.ids(), [1, key, 2]);
+    }
+
+    #[test]
+    fn browser_headers_drag_with_the_sidebar_hidden_and_cancel_without_moving() {
+        let (mut bar, key) = with_browser();
+        bar.hide(true);
+        bar.lay_out((1460, 840), 1.0);
+        let web = bar.browsers.slots[0].frame;
+        bar.start_drag(key, (f64::from(web.x + 40), f64::from(web.y + 12)), (40.0, 420.0), false);
+        assert!(bar.dragging());
+        assert!(bar.cancel_drag());
+        assert_eq!(bar.browsers.slots[0].frame, web);
+        assert!(!bar.dragging());
+    }
+
 
     #[test]
     fn the_core_telling_back_a_terminal_the_app_asked_for_before_another_takes_no_keys_back() {

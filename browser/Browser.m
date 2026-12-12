@@ -17,7 +17,7 @@ static __weak NSView *terminal;
 static void (*notifyPane)(void *, unsigned, unsigned);
 static NSMutableDictionary<NSNumber *, Page *> *current;
 static NSMutableDictionary<NSNumber *, NSValue *> *frames;
-static BOOL testing, started, quitting;
+static BOOL testing, started, quitting, dragging;
 static NSMutableArray<Page *> *pages;
 static Page *selected;
 
@@ -60,6 +60,7 @@ HANDLER(cef_client_t, client);
 HANDLER(cef_life_span_handler_t, life);
 HANDLER(cef_display_handler_t, display);
 HANDLER(cef_request_handler_t, navigation);
+HANDLER(cef_command_handler_t, commands);
 HANDLER(cef_dev_tools_message_observer_t, observer);
 HANDLER(cef_window_delegate_t, windows);
 HANDLER(cef_browser_view_delegate_t, views);
@@ -82,6 +83,7 @@ static int any(cef_base_ref_counted_t *b) { return atomic_load(refs(b)) > 0; }
 static cef_browser_process_handler_t *getPump(cef_app_t *app) { RETURN_HANDLER(pump); }
 static cef_life_span_handler_t *getLife(cef_client_t *c) { RETURN_HANDLER(life); }
 static cef_display_handler_t *getDisplay(cef_client_t *c) { RETURN_HANDLER(display); }
+static cef_command_handler_t *getCommands(cef_client_t *c) { RETURN_HANDLER(commands); }
 static cef_request_handler_t *getNavigation(cef_client_t *c) { RETURN_HANDLER(navigation); }
 
 static cef_string_t string(NSString *s) {
@@ -141,6 +143,10 @@ static void chromeCommand(Page *page, const char *name) {
 
 @implementation MoonshipApplication
 - (void)sendEvent:(NSEvent *)event {
+  // Only explicit --control gestures belong to a private test window.
+  // Physical mouse motion may otherwise interrupt a scripted drag.
+  if (testing && event.type == NSEventTypeMouseMoved && event.window == terminal.window)
+    return;
   BOOL old = self.handlingSendEvent;
   self.handlingSendEvent = YES;
   @try {
@@ -251,10 +257,16 @@ static void chromeCommand(Page *page, const char *name) {
           return;
         }
       }
-      if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagOption) &&
-          ([key isEqual:@"b"] || (event.keyCode >= 123 && event.keyCode <= 126))) {
-        [selected perform:@"terminal"];
-        return;
+      if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagOption)) {
+        if ([key isEqual:@"b"]) {
+          [selected perform:@"terminal"];
+          return;
+        }
+        if (event.keyCode >= 123 && event.keyCode <= 126) {
+          PaneAction direction[] = {FocusLeft, FocusRight, FocusBelow, FocusAbove};
+          pane(selected.anchor, direction[event.keyCode - 123]);
+          return;
+        }
       }
       if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagOption) && [key isEqual:@"i"]) {
         [selected inspect];
@@ -428,6 +440,7 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
       if (!selected)
         selected = next;
       present(next);
+      pane(next.anchor, PaneTitle);
     }
     if (tabs.count == 1)
       pane(page.anchor, PaneClosed);
@@ -442,6 +455,8 @@ static void titleChanged(cef_display_handler_t *self, cef_browser_t *browser,
   NSString *value = text(title);
   page.title = [value substringToIndex:MIN(value.length, 100)];
   refreshTabs(page.anchor);
+  if (page && current[@(page.anchor)] == page)
+    pane(page.anchor, PaneTitle);
 }
 static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                            const cef_string_t *url) {
@@ -455,6 +470,11 @@ static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser, 
   releaseCEF(browser);
 }
 
+static NSDictionary<NSNumber *, NSString *> *menuURLs;
+static BOOL menuDestination(NSString *url) {
+  return [url hasPrefix:@"chrome://"] && [menuURLs.allValues containsObject:url];
+}
+
 static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                         cef_request_t *request, int gesture, int redirect) {
   Page *page = pageFor(browser);
@@ -464,7 +484,8 @@ static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef
     NSString *url = text(raw);
     // A page may not turn a web link into a local file or command.
     deny = !(webURL(url) || [url isEqual:@"about:blank"] || [url hasPrefix:@"blob:"] ||
-             (!page.owner && gesture && [url hasPrefix:@"chrome://"]));
+             (!page.owner && ((gesture && [url hasPrefix:@"chrome://"]) ||
+                              ([url isEqual:page.address] && menuDestination(url)))));
     if (raw)
       fn_cef_string_userfree_utf16_free(raw);
   }
@@ -556,6 +577,65 @@ static int popupCreated(cef_browser_view_delegate_t *self, cef_browser_view_t *s
   return 1;
 }
 
+// The Chrome app menu can create a separate BrowserNativeWidgetWindow.
+// It bypasses the popup delegate, tab ownership and CEF shutdown tracking.
+// Keep these destinations in personal BrowserViews. Resolve IDs at runtime
+// since their numeric values change across Chromium builds.
+static void installMenuCommands(void) {
+  NSMutableDictionary *urls = [NSMutableDictionary dictionary];
+  void (^route)(const char *, NSString *) = ^(const char *name, NSString *url) {
+    int command = fn_cef_id_for_command_id_name(name);
+    if (command > 0)
+      urls[@(command)] = url;
+  };
+  route("IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE", @"https://chromewebstore.google.com/");
+  route("IDC_FIND_EXTENSIONS", @"https://chromewebstore.google.com/");
+  route("IDC_EXTENSIONS_SUBMENU_MANAGE_EXTENSIONS", @"chrome://extensions/");
+  route("IDC_MANAGE_EXTENSIONS", @"chrome://extensions/");
+  route("IDC_SHOW_DOWNLOADS", @"chrome://downloads/");
+  route("IDC_SHOW_HISTORY", @"chrome://history/");
+  route("IDC_SHOW_BOOKMARK_MANAGER", @"chrome://bookmarks/");
+  route("IDC_OPTIONS", @"chrome://settings/");
+  route("IDC_ABOUT", @"chrome://settings/help");
+  route("IDC_NEW_TAB", @"about:blank");
+  menuURLs = urls.copy;
+}
+// In the C API a missing predicate returns zero. Preserve every item
+// Chrome would normally display or enable.
+static int allowMenuItem(cef_command_handler_t *self, cef_browser_t *browser, int command) {
+  releaseCEF(browser);
+  return 1;
+}
+static int allowPageIcon(cef_command_handler_t *self, cef_chrome_page_action_icon_type_t icon) {
+  return 1;
+}
+static int allowToolbarButton(cef_command_handler_t *self,
+                              cef_chrome_toolbar_button_type_t button) {
+  return 1;
+}
+static int chromeMenu(cef_command_handler_t *self, cef_browser_t *browser, int command,
+                      cef_window_open_disposition_t disposition) {
+  NSString *url = menuURLs[@(command)];
+  Page *source = url ? pageFor(browser) : nil;
+  releaseCEF(browser);
+  if (!url)
+    return 0;
+  if (!source)
+    return 1;
+  // Unwind Chrome's menu tracking before switching the key window.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (quitting || !source->host || source.forgotten)
+      return;
+    NSString *error = nil;
+    Page *tab = newPage(source.anchor, 0, url, &error);
+    if (!tab)
+      browserNotice(source, error);
+    else if (current[@(source.anchor)] == source && source.nativeWindow.parentWindow)
+      [tab activate:YES];
+  });
+  return 1;
+}
+
 static NSString *startChromium(void) {
   if (started)
     return nil;
@@ -596,6 +676,14 @@ static NSString *startChromium(void) {
   INIT(observer);
   INIT(display);
   INIT(navigation);
+  INIT(commands);
+  installMenuCommands();
+  client.value.get_command_handler = getCommands;
+  commands.value.on_chrome_command = chromeMenu;
+  commands.value.is_chrome_app_menu_item_visible = allowMenuItem;
+  commands.value.is_chrome_app_menu_item_enabled = allowMenuItem;
+  commands.value.is_chrome_page_action_icon_visible = allowPageIcon;
+  commands.value.is_chrome_toolbar_button_visible = allowToolbarButton;
   application.value.get_browser_process_handler = getPump;
   pump.value.on_schedule_message_pump_work = schedule;
   client.value.get_life_span_handler = getLife;
@@ -683,6 +771,13 @@ static void detach(Page *page) {
       page->window->hide(page->window);
   }
 }
+// Native child windows normally cover the Metal drag preview. Keep each
+// view attached during a drag so tab state and mouse tracking survive.
+static void updateDrag(Page *page) {
+  page.nativeWindow.ignoresMouseEvents = testing || dragging;
+  page.nativeWindow.alphaValue = testing ? 0 : dragging ? 0.15 : 1;
+  page.strip.alphaValue = dragging ? 0.18 : 1;
+}
 static void present(Page *page) {
   NSValue *value = frames[@(page.anchor)];
   if (!page || !value || !terminal.window || !page->host || page.forgotten) {
@@ -719,10 +814,7 @@ static void present(Page *page) {
   if (!NSEqualRects(child.frame, screen))
     [child setFrame:screen display:YES];
   if (!child.parentWindow) {
-    if (testing) {
-      child.alphaValue = 0;
-      child.ignoresMouseEvents = YES;
-    }
+    updateDrag(page);
     child.hasShadow = NO;
     [terminal.window addChildWindow:child ordered:NSWindowAbove];
     [child orderFront:nil];
@@ -807,6 +899,10 @@ static void observePage(Page *page) {
   self.focusWhenShown = focus;
   if (!frames[@(self.anchor)])
     pane(self.anchor, PaneShow);
+  if (previous != self)
+    pane(self.anchor, PaneTitle);
+  if (focus)
+    pane(self.anchor, PaneFocus);
   present(self);
 }
 - (void)newTab:(id)sender {
@@ -865,9 +961,10 @@ static void observePage(Page *page) {
     pane(self.anchor, PaneBelow);
   else if ([op isEqual:@"reset"])
     pane(self.anchor, PaneReset);
+  else if ([op isEqual:@"detach"])
+    pane(self.anchor, PaneTab);
   else if ([op isEqual:@"terminal"]) {
-    if (self.zoomed)
-      pane(self.anchor, PaneHide);
+    pane(self.anchor, PaneReturn);
     focusTerminal();
   } else if ([op isEqual:@"tools"])
     [self inspect];
@@ -1009,7 +1106,7 @@ static Page *newPage(unsigned anchor, unsigned owner, NSString *url, NSString **
     *error = @"Moonship is closing";
     return nil;
   }
-  if (!webURL(url) && !(owner == 0 && [url isEqual:@"about:blank"])) {
+  if (!webURL(url) && !(owner == 0 && ([url isEqual:@"about:blank"] || menuDestination(url)))) {
     *error = @"Expected an HTTP or HTTPS URL";
     return nil;
   }
@@ -1235,6 +1332,47 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   NSString *op = tokens.firstObject;
   unsigned anchor = tokens.count > 1 ? [tokens[1] intValue] : 0;
   Page *page = current[@(anchor)];
+  if ([op isEqual:@"focus-terminal"]) {
+    focusTerminal();
+    return "ok";
+  }
+  if ([op isEqual:@"drag-on"] || [op isEqual:@"drag-off"]) {
+    dragging = [op isEqual:@"drag-on"];
+    for (Page *p in current.allValues)
+      updateDrag(p);
+    return "ok";
+  }
+  if ([op isEqual:@"title"]) {
+    NSString *title = page.title;
+    if (!title.length || [title isEqual:@"about:blank"] || [title isEqual:page.address])
+      title = [NSURL URLWithString:page.address ?: @""].host ?: @"New Tab";
+    actionResult = title;
+    return actionResult.UTF8String;
+  }
+  if ([op isEqual:@"close-tab"]) {
+    [page requestClose];
+    return "ok";
+  }
+  if ([op isEqual:@"close-pane"]) {
+    NSArray<Page *> *tabs = group(anchor);
+    if (tabs.count > 1 && !testing) {
+      NSAlert *alert = [NSAlert new];
+      alert.messageText = [NSString
+          stringWithFormat:@"Close all %lu tabs in this browser pane?", (unsigned long)tabs.count];
+      [alert addButtonWithTitle:@"Close Tabs"];
+      [alert addButtonWithTitle:@"Cancel"];
+      [alert beginSheetModalForWindow:terminal.window
+                    completionHandler:^(NSModalResponse answer) {
+                      if (answer == NSAlertFirstButtonReturn)
+                        for (Page *p in tabs)
+                          [p requestClose];
+                    }];
+    } else {
+      for (Page *p in tabs)
+        [p requestClose];
+    }
+    return "ok";
+  }
   if ([op isEqual:@"forget"]) {
     forgetTabs(anchor);
     [current removeObjectForKey:@(anchor)];
@@ -1250,6 +1388,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     assistPump();
     return "ok";
   }
+  BOOL clicked = NO;
   if ([op isEqual:@"reopen"] || [op isEqual:@"restore-tabs"]) {
     manageTabs(anchor, page, op, group(anchor));
   } else if ([op isEqual:@"annotate"]) {
@@ -1291,8 +1430,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       [selected requestClose];
     if ([op isEqual:@"next"])
       switchPage(1);
-    if ([op hasPrefix:@"click-"] && ![page testClick:[op substringFromIndex:6]])
-      return NULL;
+    if ([op hasPrefix:@"click-"]) {
+      clicked = [page testClick:[op substringFromIndex:6]];
+      if (!clicked && ![op hasPrefix:@"click-chrome-"])
+        return NULL;
+    }
   }
   if (!testing)
     return "ok";
@@ -1305,6 +1447,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"visible" : @(selected && selected.nativeWindow.isVisible &&
                    selected->window->base.base.is_visible(&selected->window->base.base)),
     @"pages" : @(pages.count),
+    @"address" : selected.address ?: @"",
     @"side" : @(selected.side),
     @"zoom" : @(selected.zoomed),
     @"anchor" : @(selected.anchor),
@@ -1315,6 +1458,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"failure" : selected.capture.failure ?: @"",
     @"barHeight" : @(NSHeight(selected.strip.frame)),
     @"strip" : @(selected.strip.superview != nil),
+    @"dragging" : @(dragging),
+    @"clicked" : @(clicked),
     @"started" : @(started),
     @"page" : @(selected.number),
     @"owner" : @(selected.owner),

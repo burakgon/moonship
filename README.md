@@ -149,11 +149,15 @@ moonship read "$id"
 
 ## Find a command
 
-Press **⇧⌘P** or click the magnifying glass above the Sidebar. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. Escape dismisses the palette. **⌘P** searches your terminals by title, folder or agent.
+Press **⇧⌘P** or click the magnifying glass above the Sidebar. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. Escape dismisses the palette. **⌘P** searches terminals and browser panes by title, folder or agent. Search for `browser` to find open browser panes.
 
 ## Chromium in Moonship
 
-Chromium comes with Moonship.app and updates with it. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. Each terminal keeps its own browser pane. Two terminals in a split can each show a site.
+Chromium comes with Moonship.app and updates with it. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. The browser appears in the Sidebar with a globe and the selected tab’s title. Click the row to focus the page.
+
+Drag the six dots, a tab title or the Sidebar row to an edge of a pane. The highlight shows where the browser will land. Drop it between groups in the Sidebar for a tab of its own. To put it back, select the terminal and drag the browser row onto the terminal. Esc cancels a drag. Right-click a browser row to move or close the pane.
+
+Moving a pane keeps its tabs and the original terminal’s agent permissions. Closing the original terminal closes its browser tabs wherever they are displayed. **Extensions → Visit Chrome Web Store** and **Manage extensions** open in personal tabs inside the same pane.
 
 | To | Use |
 | --- | --- |
@@ -162,7 +166,8 @@ Chromium comes with Moonship.app and updates with it. Click the globe in a termi
 | Open a link in the default browser | ⇧⌘-click |
 | Resize the split | Drag the divider or use ⌃⌘ and an arrow key along the split |
 | Balance the split | Double-click the divider or press ⌃⌘= in the terminal |
-| Move the browser left, right, above or below | ••• → Move |
+| Move the browser left, right, above or below | Drag to the edge or choose a direction under ••• |
+| Give the browser its own Sidebar tab | Drag to the Sidebar or choose ••• → Move to Tab |
 | Preview a phone or tablet layout | ••• → Preview, then Use Pane Size to reset |
 | Zoom or restore a focused browser pane | ⇧⌘Return |
 | Select the address, open a personal tab or close the current tab | ⌘L, ⌘T or ⌘W with the browser focused |

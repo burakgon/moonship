@@ -37,6 +37,7 @@ impl Bar {
             Button::Fold(_) => "Collapse Helpers",
             Button::Peek(id) => return Some(self.name(id)),
             Button::More(..) => "Go to a Helper",
+            Button::RowClose(id) if self.browsers.anchor(id).is_some() => "Close Browser Pane",
             Button::RowClose(_) | Button::Close(_) => "Close Terminal",
             Button::Right(_) => "New Pane to the Right (⌘D)",
             Button::Below(_) => "New Pane Below (⇧⌘D)",
@@ -110,7 +111,7 @@ impl Bar {
     pub(super) fn visible_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
         let mut actions = self.card_buttons(shown);
         let chips = self.chips(shown, &actions);
-        if self.focus() != Some(shown.id) && self.pointed_card() != Some(shown.id) {
+        if self.selection() != Some(shown.id) && self.pointed_card() != Some(shown.id) {
             return chips;
         }
         actions.extend(chips);
