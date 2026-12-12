@@ -20,6 +20,10 @@ pub fn new_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
     if crate::bridge::selected().is_some() {
         return Default::default();
     }
+    local_shell(settings)
+}
+
+pub fn local_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
     let shell = std::env::var("SHELL")
         .ok()
         .filter(|shell| shell.starts_with('/'))
@@ -107,7 +111,7 @@ pub fn reconnect() -> Option<UnixStream> {
 pub fn reconnect_while(wanted: impl Fn() -> bool) -> Option<UnixStream> {
     if let Some(host) = crate::bridge::selected() {
         let mut pause = RECONNECT_PAUSE;
-        while wanted() && (crate::bridge::following() || host.retrying()) {
+        while wanted() && host.retrying() {
             if let Ok(stream) = host.stream() {
                 return Some(stream);
             }
@@ -164,6 +168,10 @@ fn connect_to(start: bool) -> io::Result<Option<UnixStream>> {
     if let Some(host) = crate::bridge::selected() {
         return host.stream().map(Some);
     }
+    local_connection(start)
+}
+
+pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
     let runtime = Runtime::locate();
     if runtime.dir.exists() {
         runtime.ensure_private()?;

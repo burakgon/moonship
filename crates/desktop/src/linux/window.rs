@@ -36,6 +36,16 @@ library!(c"libgtk-4.so.1",
     gtk_window_set_titlebar(win:Ptr,titlebar:Ptr);
     gtk_header_bar_new() -> Ptr;
     gtk_header_bar_pack_start(bar:Ptr,child:Ptr);
+    gtk_header_bar_pack_end(bar:Ptr,child:Ptr);
+    gtk_button_new_from_icon_name(icon:*const c_char) -> Ptr;
+    gtk_button_set_has_frame(button:Ptr,has_frame:i32);
+    gtk_menu_button_set_has_frame(button:Ptr,has_frame:i32);
+    gtk_widget_add_css_class(widget:Ptr,class:*const c_char);
+    gtk_css_provider_new() -> Ptr;
+    gtk_css_provider_load_from_string(provider:Ptr,css:*const c_char);
+    gtk_style_context_add_provider_for_display(display:Ptr,provider:Ptr,priority:u32);
+    gtk_icon_theme_get_for_display(display:Ptr) -> Ptr;
+    gtk_icon_theme_has_icon(theme:Ptr,icon:*const c_char) -> i32;
     gtk_menu_button_new() -> Ptr;
     gtk_menu_button_set_icon_name(button:Ptr,icon:*const c_char);
     gtk_menu_button_set_primary(button:Ptr,primary:i32);
@@ -118,19 +128,35 @@ pub struct Waker(Arc<AtomicBool>);
 thread_local! {
     static ACTIVE: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
     static DARK: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The look the window's Theme fixes, over the application's.
+    static WINDOW_DARK: Cell<Option<bool>> = const { Cell::new(None) };
     static HIDDEN: Cell<bool> = const { Cell::new(false) };
 }
+
+/// Only sizes: the header bar is a few points lower than GTK's own, and its
+/// actions as small as its window controls. Colors, fonts and shapes stay the
+/// desktop theme's, and the user's own style sheet still comes after this one.
+const COMPACT: &CStr = c"headerbar.moonship { min-height: 38px; }
+headerbar.moonship button, headerbar.moonship menubutton { margin-top: 3px; margin-bottom: 3px; }
+headerbar.moonship menubutton > button { margin-top: 0; margin-bottom: 0; }
+headerbar.moonship button.moonship-action,
+headerbar.moonship menubutton.moonship-action > button { min-width: 30px; min-height: 28px; padding: 0 3px; }";
+const GTK_STYLE_PROVIDER_PRIORITY_APPLICATION: u32 = 600;
 
 struct State {
     native: Ptr,
     area: Ptr,
     overlay: Ptr,
     menu_button: Ptr,
+    side_button: Ptr,
+    find_button: Ptr,
     main_popover: Cell<Ptr>,
     fallback_popover: Cell<Ptr>,
     menu_model: Cell<Ptr>,
     action_group: Cell<Ptr>,
     menu_dirty: Cell<bool>,
+    browser_commands: Cell<bool>,
+    update_command: Cell<bool>,
     im: Cell<Ptr>,
     popover: Cell<Ptr>,
     handler: RefCell<Box<dyn Handler>>,
@@ -153,7 +179,8 @@ struct State {
     sides: Cell<usize>,
     fullscreen: Cell<bool>,
     clipboard: RefCell<Option<String>>,
-    pasting: Cell<bool>,
+    // Zero means idle. A late reply can only finish its own paste.
+    pasting: Cell<usize>,
     after_paste: RefCell<VecDeque<Event>>,
     menus: RefCell<Vec<(&'static str, &'static [MenuItem])>>,
     dock: Cell<&'static [MenuItem]>,
@@ -177,7 +204,7 @@ fn state() -> Rc<State> {
 
 fn emit(event: Event) {
     let Some(s) = current() else { return };
-    if s.pasting.get()
+    if s.pasting.get() != 0
         && matches!(
             event,
             Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Command(_)
@@ -330,6 +357,7 @@ impl App {
     pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
         DARK.set(dark);
         if current().is_some() {
+            input::appearance(WINDOW_DARK.get().or(dark));
             emit(Event::Appearance);
         }
         Ok(())
@@ -358,13 +386,41 @@ impl Window {
         // destroys the parent after the main loop returns.
         unsafe {
             let native = gtk_window_new();
+            // GTK's header bar draws the window controls the desktop asks for,
+            // in the order it asks, and takes its theme. The Sidebar's button
+            // leads and the primary menu ends the bar, where GNOME has them.
+            // Each button gives one of the App's commands, set with the menus.
             let header = gtk_header_bar_new();
+            let display = gtk_widget_get_display(native);
+            let style = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(style, COMPACT.as_ptr());
+            gtk_style_context_add_provider_for_display(display, style, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(style);
+            gtk_widget_add_css_class(header, c"moonship".as_ptr());
+            let icons = gtk_icon_theme_get_for_display(display);
+            let action = |named: &[&CStr]| {
+                let icon = named
+                    .iter()
+                    .find(|icon| gtk_icon_theme_has_icon(icons, icon.as_ptr()) != 0)
+                    .unwrap_or(&named[0]);
+                let button = gtk_button_new_from_icon_name(icon.as_ptr());
+                gtk_button_set_has_frame(button, 0);
+                gtk_widget_set_focus_on_click(button, 0);
+                gtk_widget_add_css_class(button, c"moonship-action".as_ptr());
+                button
+            };
+            let side_button = action(&[c"sidebar-show-symbolic", c"view-sidebar-start-symbolic", c"view-list-symbolic"]);
+            gtk_header_bar_pack_start(header, side_button);
             let menu_button = gtk_menu_button_new();
             gtk_menu_button_set_icon_name(menu_button, c"open-menu-symbolic".as_ptr());
             gtk_menu_button_set_primary(menu_button, 1);
-            gtk_widget_set_tooltip_text(menu_button, c"Menu (F10)".as_ptr());
+            gtk_menu_button_set_has_frame(menu_button, 0);
+            gtk_widget_set_tooltip_text(menu_button, c"Main Menu (F10)".as_ptr());
             gtk_widget_set_focus_on_click(menu_button, 0);
-            gtk_header_bar_pack_start(header, menu_button);
+            gtk_widget_add_css_class(menu_button, c"moonship-action".as_ptr());
+            gtk_header_bar_pack_end(header, menu_button);
+            let find_button = action(&[c"edit-find-symbolic", c"system-search-symbolic"]);
+            gtk_header_bar_pack_end(header, find_button);
             gtk_window_set_titlebar(native, header);
             let area = gtk_gl_area_new();
             let overlay = gtk_overlay_new();
@@ -386,11 +442,15 @@ impl Window {
                 area,
                 overlay,
                 menu_button,
+                side_button,
+                find_button,
                 main_popover: Cell::new(null),
                 fallback_popover: Cell::new(null),
                 menu_model: Cell::new(null),
                 action_group: Cell::new(null),
                 menu_dirty: Cell::new(false),
+                browser_commands: Cell::new(browser::available()),
+                update_command: Cell::new(true),
                 im: Cell::new(null),
                 popover: Cell::new(null),
                 size: Cell::new(((size.0 * scale) as usize, (size.1 * scale) as usize, scale)),
@@ -582,8 +642,11 @@ impl View {
     pub fn on_screen(self) -> bool {
         state().visible.get()
     }
+    /// The header bar and the menus take the Theme's side, light or dark, or
+    /// the application's when it fixes one, or else the desktop's own.
     pub fn set_window_appearance(self, dark: Option<bool>) -> Result<(), String> {
-        input::appearance(dark);
+        WINDOW_DARK.set(dark);
+        input::appearance(dark.or(DARK.get()));
         Ok(())
     }
     pub fn bring_forward(self) {
@@ -749,29 +812,40 @@ impl View {
         }
         Ok(())
     }
-    fn read_paste(self) {
+    /// A delayed clipboard provider must never deliver text, or the
+    /// keystrokes behind it, to a different terminal or computer.
+    pub fn cancel_paste(self) {
+        let s = state();
+        s.pasting.set(0);
+        s.after_paste.borrow_mut().clear();
+    }
+    pub fn read_paste(self) {
         if let Some(content) = self.pasteboard_text() {
             emit(Event::Paste(content));
             return;
         }
         let s = state();
-        if !s.pasting.replace(true) {
+        if s.pasting.get() == 0 {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(1);
+            let ticket = NEXT.fetch_add(1, Ordering::Relaxed).max(1);
+            s.pasting.set(ticket);
             unsafe {
                 gdk_clipboard_read_text_async(
                     gtk_widget_get_clipboard(s.area),
                     ptr::null_mut(),
                     pasted,
-                    ptr::null_mut(),
+                    ticket as Ptr,
                 );
             }
         }
     }
 }
 
-extern "C" fn pasted(clipboard: Ptr, result: Ptr, _: Ptr) {
+extern "C" fn pasted(clipboard: Ptr, result: Ptr, ticket: Ptr) {
     let value = unsafe { gdk_clipboard_read_text_finish(clipboard, result, ptr::null_mut()) };
-    if let Some(s) = current() {
-        s.pasting.set(false);
+    if let Some(s) = current().filter(|s| s.pasting.get() == ticket as usize) {
+        s.pasting.set(0);
         if !value.is_null() {
             emit(Event::Paste(unsafe { text(value) }));
         }

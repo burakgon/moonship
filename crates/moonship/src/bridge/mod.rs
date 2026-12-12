@@ -10,7 +10,9 @@ use profile::Host;
 use std::io;
 use std::sync::OnceLock;
 use std::time::Instant;
-use worker::{Destination, Paths};
+pub use worker::Destination;
+pub(crate) use worker::Keeper;
+use worker::Paths;
 
 const USAGE: &str =
     "moonship bridge add|set <name> [user@]host [--port N] [--host-key-alias name] [--identity /path/to/key] [--bin /absolute/path]
@@ -25,42 +27,8 @@ An @ID is an incoming SSH connection. Use bridge disconnect @ID to end it.
 Disconnecting leaves every program on the host running.";
 
 static SELECTED: OnceLock<Destination> = OnceLock::new();
-use std::sync::atomic::{AtomicBool, Ordering};
-// A window following a remote Sidebar lives through both connection
-// failures and an explicit disconnect. It can show its last screen but
-// cannot send keys again until a fresh Sidebar has arrived.
-static SINGLE: AtomicBool = AtomicBool::new(false);
-pub fn watch_single() {
-    if selected().is_some() {
-        SINGLE.store(true, Ordering::Release);
-        follow(false);
-    }
-}
-pub fn screen_ready(ready: bool) {
-    if SINGLE.load(Ordering::Acquire) {
-        follow(ready)
-    }
-}
-static FOLLOWING: AtomicBool = AtomicBool::new(false);
-static SYNCED: AtomicBool = AtomicBool::new(false);
-static STALE: AtomicBool = AtomicBool::new(false);
-pub fn follow(online: bool) {
-    if selected().is_some() {
-        FOLLOWING.store(true, Ordering::Release);
-        STALE.store(!online, Ordering::Release);
-        if online {
-            SYNCED.store(true, Ordering::Release);
-        }
-    }
-}
-pub fn following() -> bool {
-    FOLLOWING.load(Ordering::Acquire)
-}
-pub fn disconnected() -> bool {
-    stale() && SYNCED.load(Ordering::Acquire)
-}
-pub fn stale() -> bool {
-    STALE.load(Ordering::Acquire)
+pub fn online(name: &str) -> Result<Option<Destination>, String> {
+    Destination::online(&Host::load(name)?).map_err(|e| e.to_string())
 }
 
 pub fn selected() -> Option<&'static Destination> {
@@ -138,7 +106,7 @@ fn ping(host: &Host, count: usize) -> io::Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Computer {
     pub name: String,
     pub address: String,

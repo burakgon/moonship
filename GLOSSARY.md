@@ -17,7 +17,7 @@ A saved connection to Moonship on another computer. Each Bridge names a computer
 The map of Bridges and incoming connections. Open it from the Sidebar or the View menu.
 
 **Sidebar**:
-The list on the left that shows each Terminal with its Helpers in a branch below it. The user can fold each branch.
+The list on the left groups Terminals by computer. Each heading has a button to open a Terminal on that computer. Helpers form a branch below their Terminal. Users can fold each computer and each branch.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:

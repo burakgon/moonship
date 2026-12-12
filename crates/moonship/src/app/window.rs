@@ -9,6 +9,8 @@
 //! instead, for tests, and answers each on standard output. The explicit
 //! --window-input variant gives the isolated test a real key window.
 
+mod computers_sidebar;
+
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
@@ -32,6 +34,7 @@ use super::find_bar::{FindBar, Labels};
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
 use super::trail::Trail;
+use super::connection::Connection;
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
 use super::settings_screen::{Control, Kept, SettingsScreen, Typed};
@@ -240,11 +243,8 @@ pub enum Mode {
 pub fn run_app(mode: Mode) -> Result<(), String> {
     let control = mode != Mode::Normal;
     // Finder installs and manual replacements do not run the updater.
-    let remote = crate::bridge::selected().is_some();
-    if remote {
-        crate::bridge::follow(false);
-        crate::directory::load_remote_menu();
-    }
+    let connection = Connection::new(crate::bridge::selected().cloned(), false);
+    let remote = connection.remote();
     if !control
         && !remote
         && let Err(reason) = agents::refresh()
@@ -271,7 +271,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     if !remote && let Err(reason) = desktop::browser::prepare() {
         eprintln!("moonship: browser initialization failed: {reason}");
     }
-    let (window, app, waker, controls) = open(mode, APP_SIZE, true, writer, Some(bar), |_, _, _| Vec::new())?;
+    let (window, app, waker, controls) = open(mode, APP_SIZE, true, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
     // The Dock's menu, and folders given to the App from outside it; the
     // App comes forward for them, unless a test drives it.
     window.view().serve(&menus::DOCK, !control)?;
@@ -286,7 +286,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         }
     }
     let follower = waker.clone();
-    std::thread::spawn(move || sidebar::follow(&told, &follower));
+    std::thread::spawn(move || sidebar::follow(&told, &follower, &connection, true));
     if control {
         if mode == Mode::WindowInput {
             window.show();
@@ -306,10 +306,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
 /// Shows Terminal `id` in a window until it is closed, or the Terminal is
 /// gone.
 pub fn run(id: u32, control: bool) -> Result<(), String> {
-    crate::bridge::watch_single();
-    let (stream, live) = pane::attach(id)?;
+    let connection = Connection::new(crate::bridge::selected().cloned(), true);
+    let (stream, live) = pane::attach(id, &connection)?;
     if lock(&live).owed == 0 {
-        crate::bridge::screen_ready(true);
+        connection.screen_ready(true);
     }
     let (cols, rows) = lock(&live).screen.size();
     let writer = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
@@ -319,7 +319,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let reading = live.clone();
     let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
     let mode = if control { Mode::Control } else { Mode::Normal };
-    let (window, app, waker, controls) = open(mode, size, false, writer, None, panes)?;
+    let (window, app, waker, controls) = open(mode, size, false, writer, connection, None, panes)?;
     let reader = waker.clone();
     std::thread::spawn(move || pane::read(stream, id, &reading, &reader));
     if control {
@@ -339,6 +339,7 @@ fn open(
     size: (f64, f64),
     seamless: bool,
     writer: UnixStream,
+    connection: Connection,
     bar: Option<Bar>,
     panes: impl FnOnce(mpsc::Sender<Ask>, (usize, usize), f64) -> Vec<Pane>,
 ) -> Result<(Window, App, Waker, Controls), String> {
@@ -385,6 +386,8 @@ fn open(
         (false, _) => (Notifications::Unavailable, None),
     };
     let viewer = Viewer {
+        fleet: Default::default(),
+        connection: connection.clone(),
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         zoomed: 0.0,
         focused: 0,
@@ -452,7 +455,11 @@ fn open(
         updater,
         relaunched: None,
     };
+    #[cfg(target_os = "linux")]
+    let commands = (!viewer.connection.remote(), viewer.updater.is_some());
     let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
+    #[cfg(target_os = "linux")]
+    window.view().set_desktop_commands(commands.0, commands.1);
     window.set_appearance(fixed)?;
     window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
     window.view().set_option(option);
@@ -480,8 +487,7 @@ fn open(
         std::thread::spawn(move || worker.run(&woken));
     }
     let replies = waker.clone();
-    let remote = crate::bridge::selected().is_some();
-    std::thread::spawn(move || write(writer, &queue, remote, cli::reconnect, || replies.wake()));
+    std::thread::spawn(move || write(writer, &queue, connection.remote(), || connection.reconnect(|| true), || replies.wake()));
     if let Some((path, seen)) = watched {
         let saved = waker.clone();
         std::thread::spawn(move || {
@@ -536,7 +542,7 @@ fn write(
         // those acknowledgements before reading their own answer.
         let typing = remote && matches!(request, Request::Write { .. });
         let still_current =
-            || matches!(&asker,Some(Asker::Input(live,seq)) if lock(live).accepting()==Some(*seq)) && !crate::bridge::stale();
+            || matches!(&asker,Some(Asker::Input(live,seq)) if lock(live).accepting()==Some(*seq));
         if typing && !still_current() {
             continue;
         }
@@ -848,6 +854,9 @@ const ENTER: u16 = 0x4c;
 const DELETE: u16 = 0x33;
 
 /// What the Main area says when there is no Terminal.
+const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
+    modifiers::COMMAND | modifiers::CONTROL
+} else {modifiers::COMMAND};
 const HINT: &str = if cfg!(target_os = "linux") { "Ctrl+Shift+T opens a Terminal" } else { "⌘T opens a Terminal" };
 
 /// Tab's key, the brackets' and the equals sign's, in their places on a
@@ -869,7 +878,15 @@ const UP: u16 = 0x7e;
 /// How far the pointer goes, in points, before a press is a drag.
 const DRAG: f64 = 4.0;
 
+struct Delivered {
+    route: Connection,
+    terminal: u32,
+    identifiers: Vec<String>,
+}
+
 struct Viewer {
+    fleet: computers_sidebar::Fleet,
+    connection: Connection,
     /// The Terminals shown, in the order they are drawn.
     panes: Vec<Pane>,
     /// The text of a Terminal selected whole, once the Core tells it.
@@ -915,7 +932,7 @@ struct Viewer {
     /// control mode), only when running inside a real `Moonship.app` bundle.
     notifications: Notifications,
     /// Delivered notification identifiers per Terminal, removed when attended.
-    delivered: HashMap<u32, Vec<String>>,
+    delivered: HashMap<u32, Delivered>,
     next_notification: u64,
     /// Notification clicks received before the first Sidebar arrived.
     pending_clicks: VecDeque<Option<u32>>,
@@ -1031,6 +1048,8 @@ impl Handler for Viewer {
         // The find bar is the Pane's keys go to: it closes as they go to
         // another.
         if self.panes.get(self.focused).map(|pane| pane.id) != looked_at {
+            #[cfg(target_os = "linux")]
+            view.cancel_paste();
             self.panes.iter_mut().filter(|pane| Some(pane.id) == looked_at).for_each(|pane| pane.close_finding(view));
         }
         view.take_selection_arrows(self.panes.get(self.focused).is_some_and(Pane::copying));
@@ -1041,6 +1060,10 @@ impl Handler for Viewer {
 
 impl Viewer {
     fn handle(&mut self, view: View, event: Event) {
+        #[cfg(target_os = "linux")]
+        if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
+            view.cancel_paste();
+        }
         if let Some(map) = &mut self.computers {
             match &event {
                 Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::SelectAll)) => {
@@ -1069,11 +1092,24 @@ impl Viewer {
                 _ => {}
             }
         }
-        if crate::bridge::stale() {
+        if self.connection.disconnected() {
+            if self.bar.as_mut().is_some_and(Bar::cancel_drag) {
+                self.pressed = None;
+                view.request_frame();
+            }
+            if matches!(event, Event::Wake) && !matches!(self.pressed, Some(Pressed::Button(Button::Computers))) {
+                self.pressed = None;
+            }
+        }
+        if self.machine_input(view,&event) { return; }
+        if self.connection.remote() && matches!(event, Event::Browser { .. }) { return; }
+        if self.connection.stale() {
             match &event {
-                Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } | Event::Scroll(_) => return,
+                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings)) => return,
+                _ if self.screen.is_some() => {},
+                Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
+                Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
                 Event::Mouse(m) if self.bar.as_ref().and_then(|bar| bar.button_at(m.x, m.y)) != Some(Button::Computers) => return,
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit)) => return,
                 Event::Wake => view.request_frame(),
                 _ => {}
             }
@@ -1253,6 +1289,9 @@ impl Viewer {
                         }
                         Command::CheckForUpdates => match &self.updater {
                             Some(updater) => updater.check_now(),
+                            #[cfg(target_os = "linux")]
+                            None => eprintln!("moonship: start the installed desktop to check for updates"),
+                            #[cfg(not(target_os = "linux"))]
                             None => eprintln!("moonship: this moonship is not in Moonship.app: it is updated with the app it came in"),
                         },
                         Command::Quit => self.quit(view),
@@ -1268,7 +1307,7 @@ impl Viewer {
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::Computers => {
-                            self.computers = Some(super::computers::Map::new(view));
+                            self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
                             self.pressed = None;
                             view.request_frame();
                         }
@@ -1283,11 +1322,7 @@ impl Viewer {
                             };
                             view.request_frame();
                         }
-                        Command::ShowWaitingAgent => {
-                            if let Some(id) = self.bar.as_ref().and_then(Bar::first_waiting) {
-                                self.look_at(view, id);
-                            }
-                        }
+                        Command::ShowWaitingAgent => self.show_waiting(view),
                         Command::NewPaneRight => self.new_pane(1),
                         Command::NewPaneBelow => self.new_pane(3),
                         Command::NextTerminal => self.step_terminal(view, 1),
@@ -1330,7 +1365,7 @@ impl Viewer {
                         Command::ZoomPane => self.zoom_pane(view),
                         Command::Browser | Command::FocusBrowser | Command::BrowserTab | Command::MarkupBrowser
                         | Command::ReopenBrowser | Command::RestoreBrowser => {
-                            if let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::browser_target), command.browser_action()) {
+                            if !self.connection.remote() && let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::browser_target), command.browser_action()) {
                                 let _ = view.browser(&format!("{action} {id}"));
                             }
                         }
@@ -1520,11 +1555,11 @@ impl Viewer {
                     view.request_frame();
                 }
             }
-            // A right click, or a click with Control, shows a menu where no
+            // A right click, or Control-click on macOS, shows a menu where no
             // program takes the mouse.
             Event::Mouse(mouse)
                 if mouse.kind == MouseKind::Down
-                    && (mouse.button == 1 || mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0)
+                    && (mouse.button == 1 || cfg!(target_os = "macos") && mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0)
                     && let Some(items) = self.context_menu(view, mouse.x, mouse.y, mouse.modifiers) =>
             {
                 match self.control {
@@ -1541,12 +1576,12 @@ impl Viewer {
                 // its release, as nothing was pressed.
                 if mouse.kind == MouseKind::Down
                     && mouse.button == 0
-                    && mouse.modifiers & modifiers::COMMAND != 0
+                    && mouse.modifiers & LINK_MODIFIERS != 0
                     && let Some(Pressed::Pane(i)) = self.target(mouse.x, mouse.y)
                     && let Some((_, uri)) = self.panes.get(i).and_then(|pane| pane.link_at(mouse.x, mouse.y))
                 {
                     if mouse.modifiers & modifiers::SHIFT == 0
-                        && desktop::browser::available()
+                        && !self.connection.remote() && desktop::browser::available()
                         && uri
                             .split_once(':')
                             .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
@@ -1648,13 +1683,12 @@ impl Viewer {
                     // click uses no card's or row's button: where the
                     // first's was, another Terminal's may be now.
                     Some(Pressed::Button(button)) => {
-                        let again = mouse.clicks > 1 && button != Button::New;
+                        let again = mouse.clicks > 1;
                         if mouse.kind == MouseKind::Up && mouse.button == 0 && !again && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
                             // Until the pointer moves, what slides under it
                             // shows no buttons.
                             self.forget_pointer(view);
                             match button {
-                                Button::New => self.new_terminal(),
                                 Button::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
                                 Button::Commands => self.handle(view, Event::Command(Command::Commands as isize)),
                                 Button::Browser(id) => {
@@ -1942,7 +1976,7 @@ impl Viewer {
     /// Shows on the Dock how many Agents wait for the user, after each
     /// event, as it changes; in control mode, only for the control channel.
     fn count_waiting(&mut self) {
-        let count = self.bar.as_ref().map_or(0, Bar::waiting);
+        let count = self.bar.as_ref().map_or(0, Bar::waiting) + self.fleet.waiting();
         if count == self.badge {
             return;
         }
@@ -2088,7 +2122,13 @@ impl Viewer {
             if self.control {
                 self.opened = Some(path);
             } else {
-                match std::process::Command::new("/usr/bin/open").arg("-t").arg(&path).spawn() {
+                #[cfg(target_os = "macos")]
+                let mut editor = std::process::Command::new("/usr/bin/open");
+                #[cfg(target_os = "macos")]
+                editor.arg("-t");
+                #[cfg(target_os = "linux")]
+                let mut editor = std::process::Command::new("xdg-open");
+                match editor.arg(&path).spawn() {
                     // Waited for, so that it leaves nothing behind.
                     Ok(mut open) => drop(std::thread::spawn(move || open.wait())),
                     Err(e) => eprintln!("moonship: cannot open {}: {e}", path.display()),
@@ -2263,6 +2303,7 @@ impl Viewer {
     }
 
     fn woken(&mut self, view: View) {
+        self.refresh_machines(view);
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
         }
@@ -2319,7 +2360,7 @@ impl Viewer {
                 if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
                     self.new_terminal();
                 }
-                if crate::bridge::selected().is_none() {
+                if !self.connection.remote() {
                     self.ask_about_hook();
                 }
             }
@@ -2327,7 +2368,7 @@ impl Viewer {
             self.hear(view);
         }
         if let Some(alert) = self.alerts.due(Instant::now()) {
-            self.deliver_alert(view, alert);
+            self.deliver_alert(view, &self.connection.clone(), alert);
         }
         self.pending_clicks.extend(self.notifications.take_clicks());
         if self.told {
@@ -2367,11 +2408,11 @@ impl Viewer {
     /// a real `Moonship.app` bundle, posts system notifications (asking
     /// authorization on the first one); otherwise, or if authorization is
     /// denied or unanswered, plays the sound itself as before.
-    fn deliver_alert(&mut self, view: View, alert: Alert) {
+    fn deliver_alert(&mut self, view: View, route: &Connection, alert: Alert) {
         if !self.in_front(view) && self.notifications.available() {
             match self.notifications.auth() {
                 Some(Auth::Granted) => {
-                    self.post_notifications(&alert);
+                    self.post_notifications(route, &alert);
                     return;
                 }
                 Some(Auth::NotAsked) => {
@@ -2392,8 +2433,9 @@ impl Viewer {
     /// Posts one notification per waiting Terminal in `alert`, carrying
     /// Moonship's alert sound on the single most urgent Terminal when sounds
     /// are enabled.
-    fn post_notifications(&mut self, alert: &Alert) {
-        let Some(bar) = &self.bar else { return };
+    fn post_notifications(&mut self, route: &Connection, alert: &Alert) {
+        let origin = if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) };
+        let Some(bar) = origin else { return };
         let ids: Vec<u32> = alert.ids.iter().copied().filter(|&id| bar.needs(id)).collect();
         if ids.is_empty() {
             return;
@@ -2412,8 +2454,15 @@ impl Viewer {
             self.next_notification += 1;
             let identifier = format!("moonship-{id}-{}", self.next_notification);
             let sound = if Some(id) == sound_carrier { resolved_sound } else { notify::Sound::None };
-            self.notifications.post(&identifier, id, &title, &body, sound);
-            self.delivered.entry(id).or_default().push(identifier);
+            // Native callbacks only carry a number. Keep the route with
+            // that number so a click cannot jump to the same ID elsewhere.
+            let (token,title) = if route.remote() {
+                let token = self.delivered.iter().find(|(_, d)| d.terminal == id && d.route.same(route))
+                    .map_or(u32::MAX - self.next_notification as u32, |(&key,_)|key);
+                (token,format!("{} · {title}",route.name()))
+            } else { (id,title) };
+            self.notifications.post(&identifier, token, &title, &body, sound);
+            self.delivered.entry(token).or_insert_with(|| Delivered { route: route.clone(), terminal: id, identifiers: Vec::new() }).identifiers.push(identifier);
         }
     }
 
@@ -2426,10 +2475,12 @@ impl Viewer {
         } else {
             view.bring_forward();
         }
-        if let Some(id) = id
-            && self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id))
-        {
-            self.look_at(view, id);
+        if let Some(token) = id {
+            if let Some(entry)=self.delivered.get(&token) {
+                self.visit_notification(view,&entry.route.clone(),entry.terminal);
+            } else if !self.connection.remote() {
+                self.visit_notification(view,&self.connection.clone(), token);
+            }
         }
     }
 
@@ -2440,11 +2491,14 @@ impl Viewer {
         if self.delivered.is_empty() {
             return;
         }
-        let cleared: Vec<u32> = self.delivered.keys().copied().filter(|&id| !bar.needs(id)).collect();
+        let cleared: Vec<u32> = self.delivered.iter().filter_map(|(&token, entry)| {
+            let origin = if self.connection.same(&entry.route) {Some(bar)} else {self.fleet.bar(&entry.route)};
+            (!origin.is_some_and(|b| b.needs(entry.terminal))).then_some(token)
+        }).collect();
         let mut identifiers = Vec::new();
         for id in cleared {
             if let Some(ids) = self.delivered.remove(&id) {
-                identifiers.extend(ids);
+                identifiers.extend(ids.identifiers);
             }
         }
         if !identifiers.is_empty() {
@@ -2557,7 +2611,7 @@ impl Viewer {
 
     fn hover(&mut self, view: View, x: f64, y: f64, held: usize) {
         self.pointed = Some((x, y));
-        let found = match (held & modifiers::COMMAND != 0, self.target(x, y)) {
+        let found = match (held & LINK_MODIFIERS != 0, self.target(x, y)) {
             (true, Some(Pressed::Pane(i))) => self.panes.get(i).and_then(|pane| pane.link_at(x, y)).map(|(link, uri)| (i, link, uri)),
             _ => None,
         };
@@ -2605,6 +2659,7 @@ impl Viewer {
     /// program takes the mouse; else an arrow.
     fn point(&mut self, x: f64, y: f64) {
         self.pointer = match self.pressed.or_else(|| self.target(x, y)) {
+            None if self.bar.as_ref().is_some_and(|b| b.machine_at(x, y).is_some()) => Pointer::Link,
             Some(Pressed::Pane(_)) if self.link.is_some() => Pointer::Link,
             Some(Pressed::BrowserDivider(slot)) if slot.across() => Pointer::ResizeAcross,
             Some(Pressed::BrowserDivider(_)) => Pointer::ResizeDown,
@@ -2726,12 +2781,12 @@ impl Viewer {
     /// or in the folder of a file given, and shows it, as Terminal.app and
     /// Ghostty open a window there.
     fn open_folder(&self, path: &str) {
-        if crate::bridge::selected().is_some() {
+        if self.connection.remote() {
             return;
         }
         let path = Path::new(path);
         let Some(folder) = (if path.is_dir() { Some(path) } else { path.parent().filter(|_| path.exists()) }).filter(|folder| folder.is_dir()) else { return };
-        let (argv, _, env) = cli::new_shell(&self.settings);
+        let (argv, _, env) = self.connection.shell(&self.settings);
         let _ = self.requests.send((Request::Open { argv, cwd: folder.to_string_lossy().into_owned(), env }, Some(Asker::Show)));
     }
 
@@ -2741,17 +2796,17 @@ impl Viewer {
     /// open a tab, or else in the folder the settings give, as Ghostty's
     /// `working-directory` is second to it, also when that folder is gone.
     fn new_terminal(&self) {
-        let (argv, start, env) = cli::new_shell(&self.settings);
+        let (argv, start, env) = self.connection.shell(&self.settings);
         let here = self.panes.get(self.focused).and_then(|pane| self.bar.as_ref()?.works_in(pane.id));
         let cwd =
-            here.filter(|folder| crate::bridge::selected().is_some() || std::path::Path::new(folder).is_dir()).map_or(start, str::to_owned);
+            here.filter(|folder| self.connection.remote() || std::path::Path::new(folder).is_dir()).map_or(start, str::to_owned);
         let _ = self.requests.send((Request::Open { argv, cwd, env }, Some(Asker::Show)));
     }
 
     fn new_helper(&self, parent: u32, agent: Option<agents::Agent>) {
         let settings = agent.map(|agent| Settings { command: agent.name().into(), ..self.settings.clone() });
-        let (mut argv, cwd, env) = cli::new_shell(settings.as_ref().unwrap_or(&self.settings));
-        if crate::bridge::selected().is_some()
+        let (mut argv, cwd, env) = self.connection.shell(settings.as_ref().unwrap_or(&self.settings));
+        if self.connection.remote()
             && let Some(agent) = agent
         {
             argv.push(agent.name().to_owned());
@@ -2783,7 +2838,7 @@ impl Viewer {
     /// Opens a shell, or the command the settings give, beside Terminal
     /// `id`, in its folder, on a side as `Join` numbers them, and shows it.
     fn open_beside(&self, id: u32, side: u32) {
-        let (argv, cwd, env) = cli::new_shell(&self.settings);
+        let (argv, cwd, env) = self.connection.shell(&self.settings);
         let _ = self.requests.send((Request::Beside { id, side, argv, cwd, env }, None));
     }
 
@@ -2894,7 +2949,7 @@ impl Viewer {
             if self.panes.iter().any(|pane| pane.id == id) {
                 continue;
             }
-            match pane::subscribe(id) {
+            match pane::subscribe(id, &self.connection) {
                 Ok((stream, live)) => {
                     let pane = Pane::new(id, live.clone(), self.requests.clone(), self.glyphs.cell, self.glyphs.scale);
                     let waker = view.waker();
@@ -2979,9 +3034,9 @@ impl Viewer {
     /// then the Panes, as `pane <id> <x> <y> <width> <height>`, in pixels.
     fn describe(&self) -> String {
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
-        if let Some(host) = crate::bridge::selected() {
+        if let Some(host) = self.connection.host() {
             let state = host.state();
-            let syncing = crate::bridge::stale() || self.panes.iter().any(|p| lock(&p.live).accepting().is_none());
+            let syncing = self.connection.stale() || self.panes.iter().any(|p| lock(&p.live).accepting().is_none());
             rows.push_str(&format!("bridge {} 0 0 0 0 {}\n", host.name, if syncing && state == "online" { "syncing" } else { state }));
         }
         let panes: String = self
@@ -3025,6 +3080,9 @@ impl Viewer {
     fn switcher(&self) -> Option<(Card, Vec<u32>)> {
         let (switcher, bar) = (self.switching.as_ref()?, self.bar.as_ref()?);
         let mut matches = if switcher.commands { super::switcher::matching_actions(&switcher.text) } else { bar.matching(&switcher.text) };
+        if switcher.commands && self.connection.remote() {
+            matches.retain(|&n| Command::numbered(n as isize).is_none_or(|command| command.browser_action().is_none()));
+        }
         if let Some(parent) = switcher.parent {
             matches.retain(|&id| bar.parent(id) == Some(parent));
         }
@@ -3046,7 +3104,7 @@ impl Viewer {
             Pressed::Button(Button::NewHelper(id)) => {
                 // Look for agents only on demand, never as a header draws.
                 let mut items = vec![Do("New Helper", row_tag(id, ROW_HELPER), "", 0)];
-                let found: Vec<_> = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| crate::directory::in_menu(*a)).collect();
+                let found: Vec<_> = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| self.connection.available(*a)).collect();
                 if !found.is_empty() {
                     items.push(Separator);
                     for &(i, agent) in &found {
@@ -3085,7 +3143,7 @@ impl Viewer {
                     Separator,
                     Do("Close Terminal", row_tag(id, ROW_CLOSE), "", 0),
                 ]);
-                if desktop::browser::available() {
+                if !self.connection.remote() && desktop::browser::available() {
                     let title = if self.bar.as_ref().is_some_and(|bar| bar.browsers.visible(id)) { "Hide Browser Pane" } else { "Show Browser Pane" };
                     items.insert(items.len() - 4, Do(title, Command::Browser as isize, "", 0));
                 }
@@ -3239,9 +3297,9 @@ impl Viewer {
             ESCAPE => self.renaming = None,
             0x30 if let Some(message) = &mut renaming.message => message.task = !message.task,
             RETURN | ENTER if let Some(message) = &mut renaming.message => {
-                let (_, mut cwd, env) = cli::new_shell(&self.settings);
+                let (_, mut cwd, env) = self.connection.shell(&self.settings);
                 // The host chooses the actual folder before starting a Helper.
-                if crate::bridge::selected().is_some() {
+                if self.connection.remote() {
                     cwd = "/".into();
                 }
                 let question = crate::consult::Question {
@@ -3379,9 +3437,9 @@ impl Viewer {
         // The window is called after the Terminal with keys, as Terminal.app's,
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
         // and VoiceOver.
-        if self.bar.is_some() || crate::bridge::selected().is_some() {
+        if self.bar.is_some() || self.connection.remote() {
             let title = self.bar.as_ref().and_then(|b| b.selection().map(|id| b.name(id))).unwrap_or(Cow::Borrowed("Moonship"));
-            let title = match crate::bridge::selected() {
+            let title = match self.connection.host() {
                 Some(host) => Cow::Owned(format!("{} · {title}", host.name)),
                 None => title,
             };
@@ -3402,7 +3460,10 @@ impl Viewer {
         for (pane, live) in self.panes.iter_mut().zip(&lives) {
             ready &= pane.ready(live, view);
         }
-        if !ready {
+        // Waiting for a new computer must never leave the previous
+        // computer on screen with the new one's hit targets.
+        let waiting = !ready && self.connection.remote() && self.bar.is_some() && lives.iter().any(|live| live.incomplete());
+        if !ready && !waiting {
             return;
         }
         let Some(drawable) = view.next_drawable() else {
@@ -3417,6 +3478,7 @@ impl Viewer {
             .panes
             .iter()
             .zip(&lives)
+            .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| pane.view(live, if i == self.focused { marked } else { ("", 0) }))
             .collect();
@@ -3434,7 +3496,7 @@ impl Viewer {
             bar.measure(&mut self.glyphs);
         }
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
-        let popup = self.bar.as_ref().and_then(|bar| {
+        let popup = self.bar.as_ref().filter(|_| !waiting).and_then(|bar| {
             let pane = self.panes.last()?;
             if pane.id != bar.popup()?.id {
                 return None;
@@ -3448,6 +3510,11 @@ impl Viewer {
             }
         }
         let mut over = self.bar.as_ref().map(|bar| bar.over(&self.theme)).unwrap_or_default();
+        if waiting && !self.connection.disconnected() && let Some(bar) = &self.bar {
+            let main = bar.main_area();
+            over.push(Mark::Label { text: Cow::Borrowed("Loading terminal…"), style: Style::Entry, x: main.x,
+                y: main.y + main.height / 2, width: main.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
+        }
         if let Some(hint) = self.hint() {
             let baseline = (14.0 * self.glyphs.scale).round() as i32;
             let text = std::borrow::Cow::Borrowed(HINT);
@@ -3526,8 +3593,8 @@ impl Viewer {
         if let Some(card) = &self.hooking {
             card.marks(&self.theme, &mut over);
         }
-        if crate::bridge::disconnected()
-            && let Some(host) = crate::bridge::selected()
+        if self.connection.disconnected()
+            && let Some(host) = self.connection.host()
         {
             let scale = self.glyphs.scale;
             let px = |n: f64| (n * scale).round() as i32;
@@ -3559,6 +3626,7 @@ impl Viewer {
         // the window again, and a frame that could not be drawn is tried
         // again then.
         for (pane, mut live) in self.panes.iter_mut().zip(lives) {
+            if waiting { continue; }
             live.changed = false;
             pane.drawn(&live);
             // What a program shown set the clipboard to.

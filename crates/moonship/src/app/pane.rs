@@ -31,6 +31,7 @@ const ENDED_BY_TYPING: Duration = Duration::from_secs(3);
 /// What the thread that reads the screen's changes shares with the main
 /// thread.
 pub struct Live {
+    connection: super::connection::Connection,
     pub screen: vt::Screen,
     /// Bytes of the screen the Core is still sending: nothing is drawn
     /// until they have all come.
@@ -71,8 +72,10 @@ pub struct Live {
 
 impl Live {
     // Input belongs only to the subscription that supplied the screen.
+    pub fn incomplete(&self) -> bool { self.owed > 0 }
+
     pub fn accepting(&self) -> Option<u64> {
-        (self.stream.is_some() && self.owed == 0 && !self.detached && !self.done).then_some(self.connections)
+        (!self.connection.stale() && self.stream.is_some() && self.owed == 0 && !self.detached && !self.done).then_some(self.connections)
     }
     /// The number of the screen's first row now.
     fn top(&self) -> u64 {
@@ -294,6 +297,7 @@ impl Selection {
 
 /// A Terminal shown in the window.
 pub struct Pane {
+    remote: bool,
     pub id: u32,
     pub live: Shared,
     requests: mpsc::Sender<Ask>,
@@ -352,8 +356,8 @@ pub struct Pane {
 
 /// Attaches to Terminal `id`: the stream its changes come on, and the
 /// screen they come to.
-pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
-    let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
+pub fn attach(id: u32, connection: &super::connection::Connection) -> Result<(UnixStream, Shared), String> {
+    let mut stream = connection.stream(false).map_err(|e| e.to_string())?;
     cli::for_output(&stream);
     wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
     let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
@@ -362,30 +366,37 @@ pub fn attach(id: u32) -> Result<(UnixStream, Shared), String> {
         Some(Reply::Failed { reason }) => return Err(reason),
         other => return Err(format!("unexpected reply: {other:?}")),
     };
-    Ok(subscribed(stream, cols, rows, owed))
+    Ok(subscribed(stream, cols, rows, owed, connection.clone()))
 }
 
 /// A remote split starts all its subscriptions in the same round trip.
 /// The reader installs the initial Attached frame, just as on reconnect.
-pub fn subscribe(id: u32) -> Result<(UnixStream, Shared), String> {
-    if crate::bridge::selected().is_none() {
-        return attach(id);
+pub fn subscribe(id: u32, connection: &super::connection::Connection) -> Result<(UnixStream, Shared), String> {
+    if !connection.remote() {
+        return attach(id, connection);
     }
-    let mut stream = cli::connect().map_err(|e| e.to_string())?;
+    let mut stream = connection.stream(false).map_err(|e| e.to_string())?;
     cli::for_output(&stream);
     wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
-    Ok(subscribed(stream, 80, 24, u64::MAX))
+    Ok(subscribed(stream, 80, 24, u64::MAX, connection.clone()))
 }
 
-fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64) -> (UnixStream, Shared) {
+fn next_connection() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: super::connection::Connection) -> (UnixStream, Shared) {
     let live = Live {
+        connection,
         screen: screen(cols, rows),
         owed,
         changed: true,
         done: false,
         ended: false,
         clipboard: None,
-        connections: 1,
+        connections: next_connection(),
         detached: false,
         stream: stream.try_clone().ok(),
         first: 0,
@@ -401,6 +412,7 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64) -> (UnixStrea
 /// crashes, attaches to the one the Keeper starts next, which sends the
 /// screen afresh.
 pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
+    let connection = lock(live).connection.clone();
     let mut inbox = Queue::default();
     let mut buf = vec![0; 64 * 1024];
     loop {
@@ -414,18 +426,18 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                     }
                     shared.stream = None;
                 }
-                crate::bridge::screen_ready(false);
+                connection.screen_ready(false);
                 waker.wake();
                 inbox.clear();
                 // The route can change again between opening the stream
                 // and subscribing. An Attach is safe to repeat.
                 let attached = loop {
-                    let Some(mut next) = cli::reconnect_while(|| !lock(live).detached) else { break None };
+                    let Some(mut next) = connection.reconnect(|| !lock(live).detached) else { break None };
                     cli::for_output(&next);
                     if wire::send(&mut next, &Request::Attach { id }.encode()).is_ok() {
                         break Some(next);
                     }
-                    if crate::bridge::selected().is_none() {
+                    if !connection.remote() {
                         break None;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -437,8 +449,8 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                             return;
                         }
                         shared.stream = next.try_clone().ok();
-                        shared.connections += 1;
-                        if crate::bridge::selected().is_some() {
+                        shared.connections = next_connection();
+                        if connection.remote() {
                             shared.owed = u64::MAX;
                         }
                         drop(shared);
@@ -486,7 +498,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
             // never from here; the clipboard it sets, from here.
             for event in live.screen.take_events() {
                 if let vt::Event::Clipboard(text) = event
-                    && crate::bridge::selected().is_none()
+                    && !live.connection.remote()
                 {
                     live.clipboard = Some(text);
                 }
@@ -516,7 +528,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     // Woken too when the Terminal ends, or the Core sends the screen anew.
     let done = live.done;
     if !was_ready && live.owed == 0 {
-        crate::bridge::screen_ready(true);
+        live.connection.screen_ready(true);
     }
     let wake_now = (!was_ready && live.owed == 0) || done || anew;
     drop(live);
@@ -545,7 +557,9 @@ pub fn answered(live: &Shared, reply: &[u8]) {
 
 impl Pane {
     pub fn new(id: u32, live: Shared, requests: mpsc::Sender<Ask>, cell: (usize, usize), scale: f64) -> Pane {
+        let remote = lock(&live).connection.remote();
         Pane {
+            remote,
             id,
             live,
             requests,
@@ -1260,7 +1274,7 @@ impl Pane {
     /// A newline pasted before bracketed paste is known could run a
     /// command. Wait for the same complete screen that will be drawn.
     pub fn paste(&mut self, text: String) {
-        if crate::bridge::selected().is_some() && lock(&self.live).accepting().is_none() {
+        if self.remote && lock(&self.live).accepting().is_none() {
             return;
         }
         self.pending.push(Input::Paste(text));
@@ -1287,7 +1301,7 @@ impl Pane {
     /// may point at a program as it ends.
     fn report(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
-            let origin = if crate::bridge::selected().is_some() {
+            let origin = if self.remote {
                 let Some(connection) = lock(&self.live).accepting() else { return };
                 Some(Asker::Input(self.live.clone(), connection))
             } else {
@@ -1327,6 +1341,7 @@ mod tests {
 
     pub(super) fn test_live(owed: u64, changed: bool) -> Shared {
         Arc::new(Mutex::new(Live {
+            connection: Default::default(),
             screen: screen(20, 5),
             owed,
             changed,

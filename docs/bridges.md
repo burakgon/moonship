@@ -1,6 +1,6 @@
 # Connect computers
 
-Install Moonship 0.2.0 or later on both computers. The host can be
+Use Moonship 0.2.1 or later for the multi-computer Sidebar. The SSH protocol works with a 0.2.0 host. The host can be
 headless. It needs an SSH server and an account that can run Moonship.
 Only use an account you trust with terminal input and output.
 
@@ -25,13 +25,26 @@ moonship bridge map
 moonship --on studio app
 ```
 
-In the App, choose **View → Computers** or click the two screens in the
-Sidebar. **Add** saves a name and route. Click **Open** to see that
-computer's Sidebar, Splits, Terminals, Helpers and Agents in their own
-window. Use the arrows to select, Return to open, Space to connect or
-disconnect, and Escape to go back. The time shown is the most recent
-heartbeat round trip. The name at the top identifies the destination.
-Browser panes stay local to the computer running them.
+## Manage computers in the Sidebar
+
+Click **Add computer** at the bottom of the Sidebar. Give the computer a
+short name like studio and enter its SSH address or alias. Press **Add &
+Connect**. If SSH fails, edit the saved address and retry. Opening the
+Sidebar never dials a saved offline address.
+
+Each computer has its own heading. Click the arrow to fold the list.
+Select a Terminal under another heading to switch computers in this
+window. **+** opens a Terminal on the computer beside it, connecting
+first if needed. The title shows which computer receives your input.
+Browser panes stay local. The power button connects or disconnects
+without closing any Terminals.
+
+Click **•••** on a computer to edit or remove its saved route. The
+**Computers** button at the top shows all routes, the latest round trip
+and incoming connections. Select a row with the arrow keys. Space
+toggles its connection. **Open** or Enter opens a separate window for
+that computer. Escape goes back. Removing a saved route requires
+confirmation.
 
 On macOS the executable is also at
 `/Applications/Moonship.app/Contents/MacOS/moonship`. Linux's installer
@@ -120,5 +133,4 @@ a changed key, verify the machine and correct your SSH configuration
 before retrying. If Moonship reports an identity change, check the host
 and its settings before using `remove` and `add` to pair anew. Removing
 a Bridge deletes its route and pin on this computer. It leaves the
-other computer alone. If the remote Keeper was replaced, open a new
-window to choose the current Terminals.
+other computer alone. If the remote Keeper was replaced, click the computer heading again to choose the new session.

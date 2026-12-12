@@ -1,8 +1,28 @@
+//! The primary menu, the header bar's actions and the keys they show.
+//! The App describes its commands once, in the shape of a macOS menu bar.
+//! Here they take the places and the keys a GNOME or KDE terminal gives
+//! them. Every item is one of the App's own commands.
 use super::*;
 use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
 
+const GTK_POPOVER_MENU_SLIDING: u32 = 0;
 const GTK_POPOVER_MENU_NESTED: u32 = 1;
 const GTK_ALIGN_START: i32 = 1;
+const GTK_LICENSE_AGPL_3_0_ONLY: i32 = 14;
+
+library!(c"libgtk-4.so.1",
+    gtk_about_dialog_new() -> Ptr;
+    gtk_about_dialog_set_program_name(dialog:Ptr,name:*const c_char);
+    gtk_about_dialog_set_version(dialog:Ptr,version:*const c_char);
+    gtk_about_dialog_set_comments(dialog:Ptr,comments:*const c_char);
+    gtk_about_dialog_set_website(dialog:Ptr,website:*const c_char);
+    gtk_about_dialog_set_license_type(dialog:Ptr,license:i32);
+    gtk_window_set_transient_for(win:Ptr,parent:Ptr);
+    gtk_window_set_modal(win:Ptr,modal:i32);
+    gtk_window_set_destroy_with_parent(win:Ptr,setting:i32);
+    gtk_actionable_set_action_name(widget:Ptr,name:*const c_char);
+    gtk_widget_set_visible(widget:Ptr,visible:i32);
+);
 
 const ACT_COPY: usize = 1;
 const ACT_PASTE: usize = 2;
@@ -10,6 +30,68 @@ const ACT_FULLSCREEN: usize = 3;
 const ACT_MINIMIZE: usize = 4;
 const ACT_ZOOM: usize = 5;
 const ACT_FRONT: usize = 6;
+const ACT_ABOUT: usize = 7;
+
+/// The key of F11 as AppKit names it, beside the arrows the App's menus use.
+pub(super) const F11: &str = "\u{f70e}";
+
+const SIDEBAR: &str = "Hide Sidebar";
+const FIND: &str = "Find…";
+const FULL_SCREEN: &str = "Enter Full Screen";
+
+/// Commands opened most often stay on the first page.
+const HEAD: &[&[&str]] = &[&["New Terminal", "New Helper", "New Pane to the Right", "New Pane Below"]];
+
+/// The pages the first one leads to, each a group of related commands.
+const PAGES: &[(&str, &[&[&str]])] = &[
+    (
+        "Edit",
+        &[
+            &["Copy", "Paste", "Select All", "Copy Mode"],
+            &[FIND, "Find Next", "Find Previous", "Use Selection for Find"],
+            &["Clear Scrollback"],
+        ],
+    ),
+    (
+        "View",
+        &[
+            &["Command Palette…", SIDEBAR],
+            &["Bigger", "Smaller", "Actual Size"],
+            &["Scroll to Top", "Page Up", "Page Down", "Scroll to Bottom"],
+            &[FULL_SCREEN],
+        ],
+    ),
+    (
+        "Terminal",
+        &[
+            &["Show Next Terminal", "Show Previous Terminal", "Go to Terminal…", "Show Waiting Agent"],
+            &["Navigate Back", "Navigate Forward"],
+            &["Rename Terminal…", "Close Terminal"],
+        ],
+    ),
+    (
+        "Panes",
+        &[
+            &["Next Pane", "Previous Pane"],
+            &["Focus Pane Left", "Focus Pane Right", "Focus Pane Up", "Focus Pane Down", "Zoom Pane"],
+            &["Move Divider Left", "Move Divider Right", "Move Divider Up", "Move Divider Down", "Balance Split"],
+        ],
+    ),
+    (
+        "Browser",
+        &[
+            &["Toggle Browser Pane", "Switch Between Browser and Terminal", "Mark Up Browser Screenshot…"],
+            &["New Browser Tab", "Reopen Closed Browser Tab", "Restore Saved Browser Tabs"],
+        ],
+    ),
+];
+
+/// What a GNOME primary menu ends with.
+const FOOT: &[&[&str]] = &[
+    &["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
+    &["Moonship Help", "About Moonship"],
+    &["Quit Moonship"],
+];
 
 fn action_spec(action: &[u8]) -> Option<(usize, &'static str)> {
     Some(match action {
@@ -19,8 +101,21 @@ fn action_spec(action: &[u8]) -> Option<(usize, &'static str)> {
         b"performMiniaturize:" => (ACT_MINIMIZE, "act-minimize"),
         b"performZoom:" => (ACT_ZOOM, "act-zoom"),
         b"arrangeInFront:" => (ACT_FRONT, "act-front"),
+        b"orderFrontStandardAboutPanel:" => (ACT_ABOUT, "act-about"),
         _ => return None,
     })
+}
+
+fn action_name(id: usize) -> &'static str {
+    match id {
+        ACT_COPY => "act-copy",
+        ACT_PASTE => "act-paste",
+        ACT_FULLSCREEN => "act-fullscreen",
+        ACT_MINIMIZE => "act-minimize",
+        ACT_ZOOM => "act-zoom",
+        ACT_FRONT => "act-front",
+        _ => "act-about",
+    }
 }
 
 fn action_bytes(id: usize) -> Option<&'static [u8]> {
@@ -31,6 +126,7 @@ fn action_bytes(id: usize) -> Option<&'static [u8]> {
         ACT_MINIMIZE => b"performMiniaturize:",
         ACT_ZOOM => b"performZoom:",
         ACT_FRONT => b"arrangeInFront:",
+        ACT_ABOUT => b"orderFrontStandardAboutPanel:",
         _ => return None,
     })
 }
@@ -77,9 +173,34 @@ pub(super) fn execute_action(action: &[u8]) -> bool {
             }
         },
         b"arrangeInFront:" => VIEW.bring_forward(),
+        b"orderFrontStandardAboutPanel:" => about(&s),
         _ => return false,
     }
     true
+}
+
+/// GTK's own About window, over the App's.
+fn about(s: &State) {
+    if HIDDEN.get() {
+        return;
+    }
+    // SAFETY: GTK owns the dialog and destroys it when it closes, or with the window.
+    unsafe {
+        let dialog = gtk_about_dialog_new();
+        gtk_about_dialog_set_program_name(dialog, c"Moonship".as_ptr());
+        gtk_about_dialog_set_version(dialog, name(env!("CARGO_PKG_VERSION")).as_ptr());
+        gtk_about_dialog_set_comments(
+            dialog,
+            c"A home for terminals and the coding agents that run in them.".as_ptr(),
+        );
+        gtk_about_dialog_set_website(dialog, name(env!("CARGO_PKG_REPOSITORY")).as_ptr());
+        gtk_about_dialog_set_license_type(dialog, GTK_LICENSE_AGPL_3_0_ONLY);
+        gtk_window_set_title(dialog, c"About Moonship".as_ptr());
+        gtk_window_set_transient_for(dialog, s.native);
+        gtk_window_set_modal(dialog, 1);
+        gtk_window_set_destroy_with_parent(dialog, 1);
+        gtk_window_present(dialog);
+    }
 }
 
 fn escape_label(title: &str) -> String {
@@ -94,7 +215,7 @@ fn command_action_name(tag: isize) -> String {
     }
 }
 
-fn accel_key(key: &str) -> Option<&str> {
+fn gdk_key_name(key: &str) -> Option<&str> {
     match key {
         "" => None,
         "\t" | "\u{19}" => Some("Tab"),
@@ -107,6 +228,7 @@ fn accel_key(key: &str) -> Option<&str> {
         "\u{f72b}" => Some("End"),
         "\u{f72c}" => Some("Page_Up"),
         "\u{f72d}" => Some("Page_Down"),
+        F11 => Some("F11"),
         "," => Some("comma"),
         "/" => Some("slash"),
         "+" => Some("plus"),
@@ -119,73 +241,240 @@ fn accel_key(key: &str) -> Option<&str> {
     }
 }
 
-/// Format the Linux GTK accelerator hint matching `input::shortcut`.
-fn linux_accel(key: &str, flags: usize, has_palette: bool, browser: bool) -> String {
-    let Some(name) = accel_key(key) else {
-        return String::new();
-    };
+/// The key Linux gives a command, from the one its macOS menu item names:
+/// the key as the App's menus spell it and the modifiers held with it.
+/// Command becomes Ctrl+Shift, as in every Linux terminal, where Ctrl alone
+/// belongs to the program. No key uses Super, which GNOME and KDE keep for
+/// themselves, and none is Ctrl+Shift+Alt with an arrow, which GNOME takes
+/// to move the window to another workspace. `input` matches these very keys.
+pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&str, usize)> {
+    const CS: usize = CONTROL | SHIFT;
+    const COMMAND_SHIFT: usize = COMMAND | SHIFT;
+    const COMMAND_OPTION: usize = COMMAND | OPTION;
+    const CONTROL_COMMAND: usize = CONTROL | COMMAND;
     let held = flags & (CONTROL | OPTION | SHIFT | COMMAND);
-    if held == 0 {
-        return String::new();
+    if held == 0 || gdk_key_name(key).is_none() {
+        return None;
     }
-    let linux = if held == COMMAND {
-        match key {
-            "p" if has_palette => COMMAND,
-            "m" if browser => COMMAND,
-            _ => CONTROL | SHIFT,
-        }
-    } else if held == COMMAND | OPTION {
-        CONTROL | OPTION | SHIFT
-    } else if held == COMMAND | SHIFT && matches!(key, "p" | "b" | "m") {
-        CONTROL | SHIFT
-    } else {
-        held
+    let arrow = matches!(key, "\u{f700}" | "\u{f701}" | "\u{f702}" | "\u{f703}");
+    Some(match (key, held) {
+        // Ptyxis opens its overview of tabs with it. Ctrl+Shift+P is the palette.
+        ("p", COMMAND) => ("o", CS),
+        // The desktop has its own key to minimize a window.
+        ("m", COMMAND) => return None,
+        // The size of the text, as GNOME Terminal, Konsole and Ghostty change it.
+        ("+" | "-" | "0" | "=", COMMAND) => (key, CONTROL),
+        // WezTerm's key for its copy mode, GNOME Terminal's to find backward.
+        ("c", COMMAND_SHIFT) => ("x", CS),
+        ("g", COMMAND_SHIFT) => ("h", CS),
+        ("d", COMMAND_SHIFT) => ("d", CS | OPTION),
+        // Ghostty zooms a split with Ctrl+Shift+Enter.
+        ("p" | "\r", COMMAND_SHIFT) => (key, CS),
+        ("b" | "m", COMMAND_SHIFT) if browser => (key, CS),
+        ("f", CONTROL_COMMAND) => (F11, 0),
+        // Konsole goes from pane to pane with Ctrl+Shift and an arrow.
+        (_, COMMAND_OPTION) if arrow => (key, CS),
+        (_, CONTROL_COMMAND) if arrow => (key, OPTION | SHIFT),
+        (_, COMMAND) => (key, CS),
+        (_, COMMAND_OPTION) => (key, CS | OPTION),
+        (_, held) if held & COMMAND == 0 => (key, held),
+        _ => return None,
+    })
+}
+
+/// The accelerator a GTK menu item shows, in GTK's own syntax.
+fn gtk_accel(key: &str, flags: usize, browser: bool) -> String {
+    let Some((key, held)) = linux_accel(key, flags, browser) else {
+        return String::new();
     };
     let mut out = String::new();
-    if linux & CONTROL != 0 {
-        out.push_str("<Control>");
+    for (flag, word) in [(CONTROL, "<Control>"), (SHIFT, "<Shift>"), (OPTION, "<Alt>")] {
+        if held & flag != 0 {
+            out.push_str(word);
+        }
     }
-    if linux & OPTION != 0 {
-        out.push_str("<Alt>");
-    }
-    if linux & COMMAND != 0 {
-        out.push_str("<Super>");
-    }
-    if linux & SHIFT != 0 {
-        out.push_str("<Shift>");
-    }
-    out.push_str(name);
+    out.push_str(gdk_key_name(key).unwrap_or_default());
     out
 }
 
-/// Use the very same accelerators in the command palette as the GTK menu.
-pub fn shortcut_label(key: &str, flags: usize) -> String {
-    let hint = linux_accel(key, flags, true, super::browser::available());
-    let (prefix, key) = hint.rsplit_once('>').unwrap_or(("", ""));
-    if key.is_empty() {
+fn key_label(key: &str, flags: usize, browser: bool) -> String {
+    let Some((key, held)) = linux_accel(key, flags, browser) else {
         return String::new();
+    };
+    let mut out = String::new();
+    for (flag, word) in [(CONTROL, "Ctrl+"), (OPTION, "Alt+"), (SHIFT, "Shift+")] {
+        if held & flag != 0 {
+            out.push_str(word);
+        }
     }
-    let prefix = prefix.replace("<Control", "Ctrl").replace('<', "").replace('>', "+");
-    let symbol = match key {
-        "comma" => ",",
-        "plus" => "+",
-        "minus" => "-",
-        "bracketleft" => "[",
-        "bracketright" => "]",
-        "slash" => "/",
-        "equal" => "=",
-        "Left" => "←",
-        "Right" => "→",
-        "Up" => "↑",
-        "Down" => "↓",
+    let name = match key {
+        "\t" | "\u{19}" => "Tab",
+        "\r" => "Enter",
+        "\u{f700}" => "Up",
+        "\u{f701}" => "Down",
+        "\u{f702}" => "Left",
+        "\u{f703}" => "Right",
+        "\u{f729}" => "Home",
+        "\u{f72b}" => "End",
+        "\u{f72c}" => "PgUp",
+        "\u{f72d}" => "PgDn",
+        F11 => "F11",
         key => key,
     };
-    let suffix = if symbol.len() == 1 {
-        symbol.to_ascii_uppercase()
+    if name.len() == 1 {
+        out.push_str(&name.to_ascii_uppercase());
     } else {
-        symbol.into()
+        out.push_str(name);
+    }
+    out
+}
+
+/// Use the very same keys in the command palette as the GTK menu.
+pub fn shortcut_label(key: &str, flags: usize) -> String {
+    key_label(key, flags, super::browser::available())
+}
+
+/// What a command is called here, unless the App gave it another title.
+fn linux_label(title: &str, shown: &str, full: bool) -> String {
+    if shown != title {
+        return shown.into();
+    }
+    match title {
+        FULL_SCREEN if full => "Leave Fullscreen",
+        FULL_SCREEN => "Fullscreen",
+        "Quit Moonship" => "Quit",
+        "Moonship Help" => "Help",
+        "Bigger" => "Zoom In",
+        "Smaller" => "Zoom Out",
+        "Actual Size" => "Reset Zoom",
+        title => title,
+    }
+    .into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Command(isize),
+    Action(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    label: String,
+    target: Target,
+    accel: String,
+    checked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Node {
+    Item(Entry),
+    Page(String, Vec<Vec<Entry>>),
+}
+
+/// What the App's menus show now, besides their layout.
+struct Shown<'a> {
+    titles: &'a HashMap<isize, String>,
+    checked: &'a HashSet<isize>,
+    full: bool,
+    browser: bool,
+}
+
+/// The primary menu's sections, from the App's menus. A command the layout
+/// does not name keeps a place: on the page its own menu maps to.
+fn plan(menus: &[(&'static str, &'static [MenuItem])], shown: &Shown) -> Vec<Vec<Node>> {
+    let mut found: Vec<(&str, &str, Entry)> = Vec::new();
+    for &(menu, items) in menus {
+        for item in items {
+            let (title, target, key, flags, label, checked) = match *item {
+                MenuItem::Command(title, tag, key, flags) if is_linux_command(title, shown.browser) => (
+                    title,
+                    Target::Command(tag),
+                    key,
+                    flags,
+                    shown.titles.get(&tag).map_or(title, String::as_str),
+                    shown.checked.contains(&tag),
+                ),
+                MenuItem::Action(title, action, key, flags) => match action_spec(action.to_bytes()) {
+                    // The title bar and the desktop's own keys do these.
+                    Some((ACT_MINIMIZE | ACT_ZOOM | ACT_FRONT, _)) | None => continue,
+                    Some((id, _)) => (title, Target::Action(id), key, flags, title, false),
+                },
+                _ => continue,
+            };
+            if found.iter().all(|(_, known, _)| *known != title) {
+                let entry = Entry {
+                    label: linux_label(title, label, shown.full),
+                    target,
+                    accel: gtk_accel(key, flags, shown.browser),
+                    checked,
+                };
+                found.push((menu, title, entry));
+            }
+        }
+    }
+    let mut take = |titles: &[&str]| -> Vec<Entry> {
+        titles
+            .iter()
+            .filter_map(|title| {
+                let at = found.iter().position(|(_, known, _)| known == title)?;
+                Some(found.remove(at).2)
+            })
+            .collect()
     };
-    format!("{prefix}+{suffix}")
+    let head: Vec<Vec<Entry>> = HEAD.iter().map(|section| take(section)).collect();
+    let mut pages: Vec<(String, Vec<Vec<Entry>>)> = PAGES
+        .iter()
+        .map(|(title, sections)| ((*title).to_owned(), sections.iter().map(|section| take(section)).collect()))
+        .collect();
+    let mut foot: Vec<Vec<Entry>> = FOOT.iter().map(|section| take(section)).collect();
+    for (menu, _, entry) in found {
+        let page = match menu {
+            "Moonship" => {
+                foot[0].push(entry);
+                continue;
+            }
+            "Help" => {
+                foot[1].push(entry);
+                continue;
+            }
+            "File" | "Window" => "Terminal",
+            menu => menu,
+        };
+        let at = pages.iter().position(|(title, _)| title == page).unwrap_or_else(|| {
+            pages.push((page.to_owned(), Vec::new()));
+            pages.len() - 1
+        });
+        let known = PAGES.iter().find(|(title, _)| *title == page).map_or(0, |(_, known)| known.len());
+        let sections = &mut pages[at].1;
+        if sections.len() <= known {
+            sections.push(Vec::new());
+        }
+        sections.last_mut().unwrap().push(entry);
+    }
+    let pages: Vec<Node> = pages
+        .into_iter()
+        .map(|(title, sections)| (title, sections.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>()))
+        .filter(|(_, sections)| !sections.is_empty())
+        .map(|(title, sections)| Node::Page(title, sections))
+        .collect();
+    let mut sections: Vec<Vec<Node>> = Vec::new();
+    sections.extend(head.into_iter().map(|s| s.into_iter().map(Node::Item).collect()));
+    sections.push(pages);
+    sections.extend(foot.into_iter().map(|s| s.into_iter().map(Node::Item).collect()));
+    sections.retain(|section| !section.is_empty());
+    sections
+}
+
+fn command_tag(s: &State, title: &str) -> Option<(isize, &'static str, usize)> {
+    s.menus
+        .borrow()
+        .iter()
+        .flat_map(|(_, items)| items.iter())
+        .find_map(|item| match *item {
+            MenuItem::Command(known, tag, key, flags) if known == title => Some((tag, key, flags)),
+            _ => None,
+        })
 }
 
 fn has_command_tag(s: &State, tag: isize) -> bool {
@@ -205,6 +494,38 @@ fn menu_visible(s: &State) -> bool {
     }
 }
 
+/// Adds an item to a section of a menu, and its action to the group once.
+unsafe fn append(section: Ptr, group: Ptr, added: &mut HashSet<String>, scope: &str, entry: &Entry) {
+    // SAFETY: the caller owns the section and the group. Signal user_data
+    // carries an integer command tag or a small static action ID.
+    unsafe {
+        let (action_name, callback, data) = match entry.target {
+            Target::Command(tag) => (command_action_name(tag), menu_command_activated as *const (), tag as Ptr),
+            Target::Action(id) => (action_name(id).to_owned(), menu_action_activated as *const (), id as Ptr),
+        };
+        if added.insert(action_name.clone()) {
+            let cname = name(&action_name);
+            let action = if entry.checked {
+                g_simple_action_new_stateful(cname.as_ptr(), ptr::null_mut(), g_variant_new_boolean(1))
+            } else {
+                g_simple_action_new(cname.as_ptr(), ptr::null_mut())
+            };
+            g_signal_connect_data(action, c"activate".as_ptr(), callback, data, ptr::null_mut(), 0);
+            g_action_map_add_action(group, action);
+            g_object_unref(action);
+        }
+        let label = name(&escape_label(&entry.label));
+        let detailed = name(&format!("{scope}.{action_name}"));
+        let item = g_menu_item_new(label.as_ptr(), detailed.as_ptr());
+        if !entry.accel.is_empty() {
+            let accel = name(&entry.accel);
+            g_menu_item_set_attribute_value(item, c"accel".as_ptr(), g_variant_new_string(accel.as_ptr()));
+        }
+        g_menu_append_item(section, item);
+        g_object_unref(item);
+    }
+}
+
 fn rebuild_gtk_menu(s: &State) {
     if menu_visible(s) {
         s.menu_dirty.set(true);
@@ -215,132 +536,53 @@ fn rebuild_gtk_menu(s: &State) {
     if menus.is_empty() {
         return;
     }
-    let browser = super::browser::available();
-    let has_palette = menus.iter().any(|(_, items)| {
-        items
-            .iter()
-            .any(|item| matches!(item, MenuItem::Command(_, _, "p", f) if *f == COMMAND | SHIFT))
-    });
-    let titles = s.titles.borrow();
-    let checked = s.checked.borrow();
-    let full = s.fullscreen.get();
+    let browser = s.browser_commands.get();
+    let mut sections = plan(
+        &menus,
+        &Shown {
+            titles: &s.titles.borrow(),
+            checked: &s.checked.borrow(),
+            full: s.fullscreen.get(),
+            browser,
+        },
+    );
+
+    if !s.update_command.get()
+        && let Some((id, ..)) = command_tag(s, "Check for Updates…")
+    {
+        for section in &mut sections {
+            section.retain(|node| !matches!(node, Node::Item(entry) if entry.target == Target::Command(id)));
+        }
+        sections.retain(|section| !section.is_empty());
+    }
 
     // SAFETY: GTK/GIO objects are created and owned on the main thread.
-    // Signal user_data carries integer command tags or small static action IDs.
     unsafe {
         let group = g_simple_action_group_new();
-        let mut added_actions = HashSet::new();
+        let mut added = HashSet::new();
         let root = g_menu_new();
-
-        for (group_title, items) in &menus {
-            let sub = g_menu_new();
-            let mut section = g_menu_new();
-            let mut section_count = 0usize;
-            let mut sub_count = 0usize;
-
-            for item in *items {
-                match *item {
-                    MenuItem::Separator => {
-                        if section_count > 0 {
-                            g_menu_append_section(sub, ptr::null(), section);
-                            sub_count += 1;
-                            g_object_unref(section);
-                            section = g_menu_new();
-                            section_count = 0;
+        for nodes in &sections {
+            let section = g_menu_new();
+            for node in nodes {
+                match node {
+                    Node::Item(entry) => append(section, group, &mut added, "win", entry),
+                    Node::Page(title, groups) => {
+                        let page = g_menu_new();
+                        for entries in groups {
+                            let part = g_menu_new();
+                            for entry in entries {
+                                append(part, group, &mut added, "win", entry);
+                            }
+                            g_menu_append_section(page, ptr::null(), part);
+                            g_object_unref(part);
                         }
-                    }
-                    MenuItem::Services | MenuItem::Hidden(..) => {}
-                    MenuItem::Command(default_title, tag, key, flags) => {
-                        if !is_linux_command(default_title, browser) {
-                            continue;
-                        }
-                        let act_name = command_action_name(tag);
-                        if added_actions.insert(act_name.clone()) {
-                            let cname = name(&act_name);
-                            let action = if checked.contains(&tag) {
-                                g_simple_action_new_stateful(cname.as_ptr(), ptr::null_mut(), g_variant_new_boolean(1))
-                            } else {
-                                g_simple_action_new(cname.as_ptr(), ptr::null_mut())
-                            };
-                            g_signal_connect_data(
-                                action,
-                                c"activate".as_ptr(),
-                                menu_command_activated as *const (),
-                                tag as Ptr,
-                                ptr::null_mut(),
-                                0,
-                            );
-                            g_action_map_add_action(group, action);
-                            g_object_unref(action);
-                        }
-                        let title = titles.get(&tag).map(String::as_str).unwrap_or(default_title);
-                        let label = name(&escape_label(title));
-                        let detailed = name(&format!("win.{act_name}"));
-                        let gitem = g_menu_item_new(label.as_ptr(), detailed.as_ptr());
-                        let accel = linux_accel(key, flags, has_palette, browser);
-                        if !accel.is_empty() {
-                            let caccel = name(&accel);
-                            g_menu_item_set_attribute_value(
-                                gitem,
-                                c"accel".as_ptr(),
-                                g_variant_new_string(caccel.as_ptr()),
-                            );
-                        }
-                        g_menu_append_item(section, gitem);
-                        g_object_unref(gitem);
-                        section_count += 1;
-                    }
-                    MenuItem::Action(title, action_sel, key, flags) => {
-                        let Some((act_id, act_name)) = action_spec(action_sel.to_bytes()) else {
-                            continue;
-                        };
-                        if added_actions.insert(act_name.to_owned()) {
-                            let cname = name(act_name);
-                            let action = g_simple_action_new(cname.as_ptr(), ptr::null_mut());
-                            g_signal_connect_data(
-                                action,
-                                c"activate".as_ptr(),
-                                menu_action_activated as *const (),
-                                act_id as Ptr,
-                                ptr::null_mut(),
-                                0,
-                            );
-                            g_action_map_add_action(group, action);
-                            g_object_unref(action);
-                        }
-                        let shown = if act_id == ACT_FULLSCREEN && full {
-                            "Exit Full Screen"
-                        } else {
-                            title
-                        };
-                        let label = name(&escape_label(shown));
-                        let detailed = name(&format!("win.{act_name}"));
-                        let gitem = g_menu_item_new(label.as_ptr(), detailed.as_ptr());
-                        let accel = linux_accel(key, flags, has_palette, browser);
-                        if !accel.is_empty() {
-                            let caccel = name(&accel);
-                            g_menu_item_set_attribute_value(
-                                gitem,
-                                c"accel".as_ptr(),
-                                g_variant_new_string(caccel.as_ptr()),
-                            );
-                        }
-                        g_menu_append_item(section, gitem);
-                        g_object_unref(gitem);
-                        section_count += 1;
+                        g_menu_append_submenu(section, name(&escape_label(title)).as_ptr(), page);
+                        g_object_unref(page);
                     }
                 }
             }
-            if section_count > 0 {
-                g_menu_append_section(sub, ptr::null(), section);
-                sub_count += 1;
-            }
+            g_menu_append_section(root, ptr::null(), section);
             g_object_unref(section);
-            if sub_count > 0 {
-                let glabel = name(&escape_label(group_title));
-                g_menu_append_submenu(root, glabel.as_ptr(), sub);
-            }
-            g_object_unref(sub);
         }
 
         gtk_widget_insert_action_group(s.native, c"win".as_ptr(), group);
@@ -351,7 +593,7 @@ fn rebuild_gtk_menu(s: &State) {
 
         let main = s.main_popover.get();
         if main.is_null() {
-            let pop = gtk_popover_menu_new_from_model_full(root, GTK_POPOVER_MENU_NESTED);
+            let pop = gtk_popover_menu_new_from_model_full(root, GTK_POPOVER_MENU_SLIDING);
             connect(pop, c"closed", main_popover_closed as *const ());
             gtk_menu_button_set_popover(s.menu_button, pop);
             s.main_popover.set(pop);
@@ -365,6 +607,25 @@ fn rebuild_gtk_menu(s: &State) {
         let old_model = s.menu_model.replace(root);
         if !old_model.is_null() {
             g_object_unref(old_model);
+        }
+
+        // The header bar's buttons give the App's own commands, and say
+        // what the App calls them now.
+        for (button, title) in [(s.side_button, SIDEBAR), (s.find_button, FIND)] {
+            let command = command_tag(s, title);
+            gtk_widget_set_visible(button, command.is_some() as i32);
+            let Some((tag, key, flags)) = command else { continue };
+            let action = name(&format!("win.{}", command_action_name(tag)));
+            gtk_actionable_set_action_name(button, action.as_ptr());
+            let said = s.titles.borrow().get(&tag).cloned().unwrap_or_else(|| title.to_owned());
+            let said = said.trim_end_matches('…');
+            let keys = key_label(key, flags, browser);
+            let tip = if keys.is_empty() {
+                said.to_owned()
+            } else {
+                format!("{said} ({keys})")
+            };
+            gtk_widget_set_tooltip_text(button, name(&tip).as_ptr());
         }
     }
 }
@@ -390,9 +651,10 @@ pub(super) fn open_main_menu() {
             }
             return;
         }
+        // In full screen the header bar is away: the menu opens at the corner.
         let mut fallback = s.fallback_popover.get();
         if fallback.is_null() {
-            fallback = gtk_popover_menu_new_from_model_full(s.menu_model.get(), GTK_POPOVER_MENU_NESTED);
+            fallback = gtk_popover_menu_new_from_model_full(s.menu_model.get(), GTK_POPOVER_MENU_SLIDING);
             gtk_popover_set_has_arrow(fallback, 0);
             gtk_widget_set_halign(fallback, GTK_ALIGN_START);
             connect(fallback, c"closed", main_popover_closed as *const ());
@@ -434,10 +696,18 @@ extern "C" fn main_popover_closed(_: Ptr, _: Ptr) {
         if s.menu_dirty.get() {
             rebuild_gtk_menu(&s);
         }
-        unsafe {
-            gtk_widget_grab_focus(s.area);
-        }
+        // GTK restores the popover's anchor after emitting closed. Move
+        // focus on the next main-loop iteration so F10/Escape always
+        // gives the keyboard back to the terminal.
+        unsafe { g_idle_add_full(200, restore_focus, ptr::null_mut(), ptr::null_mut()); }
     }
+}
+
+extern "C" fn restore_focus(_: Ptr) -> i32 {
+    if let Some(s) = current() && !menu_visible(&s) {
+        unsafe { gtk_widget_grab_focus(s.area); }
+    }
+    0
 }
 
 extern "C" fn context_popover_closed(_: Ptr, _: Ptr) {
@@ -459,6 +729,16 @@ extern "C" fn menu_action_activated(_: Ptr, _: Ptr, id: Ptr) {
 }
 
 impl View {
+    /// Local Chromium tabs and the updater belong to the desktop installation.
+    /// Rebuild when the user moves between computers, even if the menu is open.
+    pub fn set_desktop_commands(self, local: bool, updater: bool) {
+        let s = state();
+        let browser = local && super::browser::available();
+        let browser_changed = s.browser_commands.replace(browser) != browser;
+        if s.update_command.replace(updater) != updater || browser_changed {
+            rebuild_gtk_menu(&s);
+        }
+    }
     pub fn set_menus(self, menus: &[Menu]) -> Result<(), String> {
         let s = state();
         s.menus.borrow_mut().clear();
@@ -529,8 +809,10 @@ impl View {
         if !has_command_tag(&s, tag) {
             return Err("no such menu item".into());
         }
-        s.titles.borrow_mut().insert(tag, title.into());
-        rebuild_gtk_menu(&s);
+        let known = s.titles.borrow_mut().insert(tag, title.into());
+        if known.as_deref() != Some(title) {
+            rebuild_gtk_menu(&s);
+        }
         Ok(())
     }
     pub fn menu_title(self, tag: isize) -> Option<String> {
@@ -541,13 +823,13 @@ impl View {
         if !has_command_tag(&s, tag) {
             return Err("no such menu item".into());
         }
-        if on {
-            s.checked.borrow_mut().insert(tag);
+        let changed = if on {
+            s.checked.borrow_mut().insert(tag)
         } else {
-            s.checked.borrow_mut().remove(&tag);
-        }
+            s.checked.borrow_mut().remove(&tag)
+        };
         let group = s.action_group.get();
-        if !group.is_null() {
+        if changed && !group.is_null() {
             let act_name = name(&command_action_name(tag));
             let exists = unsafe { !g_action_map_lookup_action(group, act_name.as_ptr()).is_null() };
             if exists {
@@ -563,95 +845,62 @@ impl View {
         let s = state();
         let (x, y) = s.pointer.get();
         let scale = self.size().2;
+        let mut sections: Vec<Vec<Entry>> = vec![Vec::new()];
+        for item in items {
+            let (title, target) = match item {
+                MenuItem::Separator => {
+                    sections.push(Vec::new());
+                    continue;
+                }
+                MenuItem::Command(title, tag, ..) => (title, Target::Command(tag)),
+                MenuItem::Action(title, action, ..) => match action_spec(action.to_bytes()) {
+                    Some((id, _)) => (title, Target::Action(id)),
+                    None => continue,
+                },
+                MenuItem::Hidden(..) | MenuItem::Services => continue,
+            };
+            let label = linux_label(title, title, s.fullscreen.get());
+            // A row can target a different terminal from the one with
+            // focus. Only show a shortcut if it invokes the same action.
+            let accel = s.menus.borrow().iter().flat_map(|(_, items)| items.iter())
+                .find_map(|item| match (item, target) {
+                    (MenuItem::Command(_, tag, key, flags), Target::Command(id)) if *tag == id => Some((*key, *flags)),
+                    (MenuItem::Action(_, action, key, flags), Target::Action(id))
+                        if action_bytes(id) == Some(action.to_bytes()) => Some((*key, *flags)),
+                    _ => None,
+                })
+                .map(|(key, flags)| gtk_accel(key, flags, s.browser_commands.get()))
+                .unwrap_or_default();
+            let entry = Entry {
+                label,
+                target,
+                accel,
+                checked: false,
+            };
+            sections.last_mut().unwrap().push(entry);
+        }
+        sections.retain(|section| !section.is_empty());
         // SAFETY: GTK owns the popover through its parent (`s.overlay`), and
-        // the popover owns its "ctx" action group. Signal user_data holds
-        // integer command tags or small static action IDs.
+        // the popover owns its "ctx" action group.
         unsafe {
             let old = s.popover.replace(ptr::null_mut());
             if !old.is_null() {
                 gtk_widget_unparent(old);
             }
-            let group = g_simple_action_group_new();
-            let menu = g_menu_new();
-            let mut section = g_menu_new();
-            let mut section_count = 0usize;
-            let mut total_count = 0usize;
-            let mut added_actions = HashSet::new();
-
-            for item in items {
-                match item {
-                    MenuItem::Separator => {
-                        if section_count > 0 {
-                            g_menu_append_section(menu, ptr::null(), section);
-                            g_object_unref(section);
-                            section = g_menu_new();
-                            section_count = 0;
-                        }
-                    }
-                    MenuItem::Command(title, tag, ..) => {
-                        let act_name = command_action_name(tag);
-                        if added_actions.insert(act_name.clone()) {
-                            let cname = name(&act_name);
-                            let action = g_simple_action_new(cname.as_ptr(), ptr::null_mut());
-                            g_signal_connect_data(
-                                action,
-                                c"activate".as_ptr(),
-                                menu_command_activated as *const (),
-                                tag as Ptr,
-                                ptr::null_mut(),
-                                0,
-                            );
-                            g_action_map_add_action(group, action);
-                            g_object_unref(action);
-                        }
-                        let label = name(&escape_label(title));
-                        let detailed = name(&format!("ctx.{act_name}"));
-                        let gitem = g_menu_item_new(label.as_ptr(), detailed.as_ptr());
-                        g_menu_append_item(section, gitem);
-                        g_object_unref(gitem);
-                        section_count += 1;
-                        total_count += 1;
-                    }
-                    MenuItem::Action(title, action_sel, ..) => {
-                        let Some((act_id, act_name)) = action_spec(action_sel.to_bytes()) else {
-                            continue;
-                        };
-                        if added_actions.insert(act_name.to_owned()) {
-                            let cname = name(act_name);
-                            let action = g_simple_action_new(cname.as_ptr(), ptr::null_mut());
-                            g_signal_connect_data(
-                                action,
-                                c"activate".as_ptr(),
-                                menu_action_activated as *const (),
-                                act_id as Ptr,
-                                ptr::null_mut(),
-                                0,
-                            );
-                            g_action_map_add_action(group, action);
-                            g_object_unref(action);
-                        }
-                        let label = name(&escape_label(title));
-                        let detailed = name(&format!("ctx.{act_name}"));
-                        let gitem = g_menu_item_new(label.as_ptr(), detailed.as_ptr());
-                        g_menu_append_item(section, gitem);
-                        g_object_unref(gitem);
-                        section_count += 1;
-                        total_count += 1;
-                    }
-                    MenuItem::Hidden(..) | MenuItem::Services => {}
-                }
-            }
-            if section_count > 0 {
-                g_menu_append_section(menu, ptr::null(), section);
-            }
-            g_object_unref(section);
-
-            if total_count == 0 {
-                g_object_unref(menu);
-                g_object_unref(group);
+            if sections.is_empty() {
                 return;
             }
-
+            let group = g_simple_action_group_new();
+            let menu = g_menu_new();
+            let mut added = HashSet::new();
+            for entries in &sections {
+                let section = g_menu_new();
+                for entry in entries {
+                    append(section, group, &mut added, "ctx", entry);
+                }
+                g_menu_append_section(menu, ptr::null(), section);
+                g_object_unref(section);
+            }
             let popup = gtk_popover_menu_new_from_model_full(menu, GTK_POPOVER_MENU_NESTED);
             g_object_unref(menu);
             gtk_widget_insert_action_group(popup, c"ctx".as_ptr(), group);
@@ -691,33 +940,326 @@ pub fn choose_in_dock(title: &str) -> Result<(), String> {
     Err("unknown command".into())
 }
 
+/// The App's menus as `moonship app` sets them, for the tests here and in `input`.
+#[cfg(test)]
+pub(super) mod sample {
+    use super::super::MenuItem::{self, Action, Command as Do, Hidden, Separator, Services};
+    use super::{COMMAND, CONTROL, OPTION, SHIFT};
+
+    pub const APP: &[(&str, &[MenuItem])] = &[
+        (
+            "Moonship",
+            &[
+                Action("About Moonship", c"orderFrontStandardAboutPanel:", "", 0),
+                Do("Check for Updates…", 22, "", 0),
+                Separator,
+                Do("Settings…", 1, ",", COMMAND),
+                Do("Set Up Agents…", 52, "", 0),
+                Separator,
+                Services,
+                Separator,
+                Action("Hide Moonship", c"hide:", "h", COMMAND),
+                Action("Hide Others", c"hideOtherApplications:", "h", COMMAND | OPTION),
+                Action("Show All", c"unhideAllApplications:", "", COMMAND),
+                Separator,
+                Do("Quit Moonship", 23, "q", COMMAND),
+            ],
+        ),
+        (
+            "File",
+            &[
+                Do("New Terminal", 2, "t", COMMAND),
+                Do("New Helper", 54, "t", COMMAND | OPTION),
+                Do("New Pane to the Right", 19, "d", COMMAND),
+                Do("New Pane Below", 20, "d", COMMAND | SHIFT),
+                Separator,
+                Do("New Browser Tab", 58, "", 0),
+                Do("Reopen Closed Browser Tab", 60, "t", COMMAND | SHIFT),
+                Do("Restore Saved Browser Tabs", 59, "", 0),
+                Separator,
+                Do("Rename Terminal…", 44, "", 0),
+                Separator,
+                Do("Close Terminal", 7, "w", COMMAND),
+            ],
+        ),
+        (
+            "Edit",
+            &[
+                Action("Undo", c"undo:", "z", COMMAND),
+                Action("Redo", c"redo:", "z", COMMAND | SHIFT),
+                Separator,
+                Action("Cut", c"cut:", "x", COMMAND),
+                Action("Copy", c"copy:", "c", COMMAND),
+                Action("Paste", c"paste:", "v", COMMAND),
+                Do("Select All", 21, "a", COMMAND),
+                Do("Copy Mode", 53, "c", COMMAND | SHIFT),
+                Separator,
+                Do("Find…", 8, "f", COMMAND),
+                Do("Find Next", 9, "g", COMMAND),
+                Do("Find Previous", 10, "g", COMMAND | SHIFT),
+                Do("Use Selection for Find", 43, "e", COMMAND),
+                Separator,
+                Do("Clear Scrollback", 14, "k", COMMAND),
+            ],
+        ),
+        (
+            "View",
+            &[
+                Do("Computers…", 62, "", 0),
+                Do("Command Palette…", 57, "p", COMMAND | SHIFT),
+                Do("Hide Sidebar", 26, "/", COMMAND),
+                Do("Toggle Browser Pane", 55, "b", COMMAND | SHIFT),
+                Do("Switch Between Browser and Terminal", 56, "b", COMMAND | OPTION),
+                Do("Mark Up Browser Screenshot…", 61, "m", COMMAND | SHIFT),
+                Separator,
+                Do("Bigger", 11, "+", COMMAND),
+                Hidden(11, "=", COMMAND),
+                Do("Smaller", 12, "-", COMMAND),
+                Do("Actual Size", 13, "0", COMMAND),
+                Separator,
+                Do("Scroll to Top", 15, "\u{f729}", COMMAND),
+                Do("Page Up", 16, "\u{f72c}", COMMAND),
+                Do("Page Down", 17, "\u{f72d}", COMMAND),
+                Do("Scroll to Bottom", 18, "\u{f72b}", COMMAND),
+                Separator,
+                Action("Enter Full Screen", c"toggleFullScreen:", "f", CONTROL | COMMAND),
+            ],
+        ),
+        (
+            "Window",
+            &[
+                Action("Minimize", c"performMiniaturize:", "m", COMMAND),
+                Action("Zoom", c"performZoom:", "", 0),
+                Separator,
+                Do("Show Next Terminal", 3, "\t", CONTROL),
+                Hidden(3, "]", COMMAND | SHIFT),
+                Do("Show Previous Terminal", 4, "\u{19}", CONTROL | SHIFT),
+                Hidden(4, "[", COMMAND | SHIFT),
+                Do("Show Waiting Agent", 24, "j", COMMAND),
+                Do("Go to Terminal…", 25, "p", COMMAND),
+                Do("Navigate Back", 45, "[", COMMAND | OPTION),
+                Do("Navigate Forward", 46, "]", COMMAND | OPTION),
+                Hidden(27, "1", COMMAND),
+                Hidden(28, "2", COMMAND),
+                Hidden(29, "3", COMMAND),
+                Hidden(30, "4", COMMAND),
+                Hidden(31, "5", COMMAND),
+                Hidden(32, "6", COMMAND),
+                Hidden(33, "7", COMMAND),
+                Hidden(34, "8", COMMAND),
+                Hidden(35, "9", COMMAND),
+                Separator,
+                Do("Next Pane", 5, "]", COMMAND),
+                Do("Previous Pane", 6, "[", COMMAND),
+                Do("Focus Pane Left", 36, "\u{f702}", COMMAND | OPTION),
+                Do("Focus Pane Right", 37, "\u{f703}", COMMAND | OPTION),
+                Do("Focus Pane Up", 38, "\u{f700}", COMMAND | OPTION),
+                Do("Focus Pane Down", 39, "\u{f701}", COMMAND | OPTION),
+                Do("Zoom Pane", 40, "\r", COMMAND | SHIFT),
+                Separator,
+                Do("Move Divider Left", 47, "\u{f702}", CONTROL | COMMAND),
+                Do("Move Divider Right", 48, "\u{f703}", CONTROL | COMMAND),
+                Do("Move Divider Up", 49, "\u{f700}", CONTROL | COMMAND),
+                Do("Move Divider Down", 50, "\u{f701}", CONTROL | COMMAND),
+                Do("Balance Split", 51, "=", CONTROL | COMMAND),
+                Separator,
+                Action("Bring All to Front", c"arrangeInFront:", "", 0),
+            ],
+        ),
+        ("Help", &[Do("Moonship Help", 41, "", 0)]),
+    ];
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn planned(browser: bool, full: bool) -> Vec<Vec<Node>> {
+        let (titles, checked) = (HashMap::new(), HashSet::new());
+        plan(
+            sample::APP,
+            &Shown {
+                titles: &titles,
+                checked: &checked,
+                full,
+                browser,
+            },
+        )
+    }
+
+    fn entries(sections: &[Vec<Node>]) -> Vec<&Entry> {
+        let mut all = Vec::new();
+        for node in sections.iter().flatten() {
+            match node {
+                Node::Item(entry) => all.push(entry),
+                Node::Page(_, groups) => all.extend(groups.iter().flatten()),
+            }
+        }
+        all
+    }
+
+    fn labels(nodes: &[Node]) -> Vec<String> {
+        nodes
+            .iter()
+            .map(|node| match node {
+                Node::Item(entry) => entry.label.clone(),
+                Node::Page(title, _) => format!("{title} >"),
+            })
+            .collect()
+    }
+
     #[test]
-    fn linux_accel_matches_linux_shortcuts() {
-        assert_eq!(linux_accel("t", COMMAND, true, false), "<Control><Shift>t");
-        assert_eq!(linux_accel("c", COMMAND, true, false), "<Control><Shift>c");
-        assert_eq!(linux_accel("v", COMMAND, true, false), "<Control><Shift>v");
-        assert_eq!(linux_accel(",", COMMAND, true, false), "<Control><Shift>comma");
-        assert_eq!(linux_accel("/", COMMAND, true, false), "<Control><Shift>slash");
-        assert_eq!(linux_accel("p", COMMAND | SHIFT, true, false), "<Control><Shift>p");
-        assert_eq!(linux_accel("p", COMMAND, true, false), "<Super>p");
-        assert_eq!(linux_accel("m", COMMAND, true, false), "<Control><Shift>m");
-        assert_eq!(linux_accel("m", COMMAND, true, true), "<Super>m");
+    fn the_primary_menu_is_a_first_page_of_sections_that_leads_to_grouped_pages() {
+        let menu = planned(false, false);
+        let first: Vec<Vec<String>> = menu.iter().map(|section| labels(section)).collect();
         assert_eq!(
-            linux_accel("t", COMMAND | OPTION, true, false),
-            "<Control><Alt><Shift>t"
+            first,
+            [
+                vec!["New Terminal", "New Helper", "New Pane to the Right", "New Pane Below"],
+                vec!["Edit >", "View >", "Terminal >", "Panes >"],
+                vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
+                vec!["Help", "About Moonship"],
+                vec!["Quit"],
+            ]
         );
-        assert_eq!(linux_accel("\t", CONTROL, true, false), "<Control>Tab");
+        let Node::Page(_, view) = &menu[1][1] else { panic!("View is a page") };
+        let view: Vec<Vec<&str>> = view.iter().map(|group| group.iter().map(|e| e.label.as_str()).collect()).collect();
         assert_eq!(
-            linux_accel("\u{19}", CONTROL | SHIFT, true, false),
-            "<Control><Shift>Tab"
+            view,
+            [
+                vec!["Command Palette…", "Hide Sidebar"],
+                vec!["Zoom In", "Zoom Out", "Reset Zoom"],
+                vec!["Scroll to Top", "Page Up", "Page Down", "Scroll to Bottom"],
+                vec!["Fullscreen"],
+            ]
         );
-        assert_eq!(linux_accel("f", CONTROL | COMMAND, true, false), "<Control><Super>f");
-        assert_eq!(linux_accel("\u{f729}", COMMAND, true, false), "<Control><Shift>Home");
-        assert_eq!(linux_accel("\r", COMMAND | SHIFT, true, false), "<Super><Shift>Return");
+        // With Chromium installed its commands have a page of their own.
+        let with_browser = planned(true, true);
+        assert_eq!(labels(&with_browser[1]), ["Edit >", "View >", "Terminal >", "Panes >", "Browser >"]);
+        assert!(entries(&with_browser).iter().any(|e| e.label == "Leave Fullscreen"));
+    }
+
+    #[test]
+    fn every_command_of_the_app_is_in_the_menu_once_and_nothing_of_macos_is() {
+        for browser in [false, true] {
+            let menu = planned(browser, false);
+            let shown = entries(&menu);
+            for &(_, items) in sample::APP {
+                for item in items {
+                    if let MenuItem::Command(title, tag, ..) = *item {
+                        let times = shown.iter().filter(|e| e.target == Target::Command(tag)).count();
+                        assert_eq!(times, usize::from(is_linux_command(title, browser)), "{title}");
+                    }
+                }
+            }
+            for gone in ["Zoom", "Minimize", "Bring All to Front", "Hide Moonship", "Hide Others", "Show All", "Undo", "Cut"] {
+                assert!(shown.iter().all(|e| e.label != gone), "{gone}");
+            }
+            for entry in shown {
+                assert!(!entry.accel.contains("Super") && !entry.accel.contains("Meta"), "{entry:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_the_layout_does_not_know_keeps_a_place_on_its_menus_page() {
+        static NEWER: &[(&str, &[MenuItem])] = &[
+            ("File", &[MenuItem::Command("Add Computer…", 90, "", 0)]),
+            ("View", &[MenuItem::Command("Hide Sidebar", 26, "/", COMMAND), MenuItem::Command("Show Map", 91, "", 0)]),
+            ("Agents", &[MenuItem::Command("Ask Every Agent…", 92, "", 0)]),
+            ("Moonship", &[MenuItem::Command("Send Feedback…", 93, "", 0)]),
+        ];
+        let (titles, checked) = (HashMap::from([(26, "Show Sidebar".to_owned())]), HashSet::from([91]));
+        let shown = Shown {
+            titles: &titles,
+            checked: &checked,
+            full: false,
+            browser: false,
+        };
+        let menu = plan(NEWER, &shown);
+        assert_eq!(labels(&menu[0]), ["View >", "Terminal >", "Agents >"]);
+        assert_eq!(labels(&menu[1]), ["Send Feedback…"]);
+        let Node::Page(_, view) = &menu[0][0] else { panic!("View is a page") };
+        // The App's own title for a command wins, and its check mark shows.
+        assert_eq!(view[0][0].label, "Show Sidebar");
+        assert_eq!((view[1][0].label.as_str(), view[1][0].checked), ("Show Map", true));
+    }
+
+    #[test]
+    fn linux_keys_are_the_ones_linux_terminals_use() {
+        let accel = |key, flags| gtk_accel(key, flags, false);
+        assert_eq!(accel("t", COMMAND), "<Control><Shift>t");
+        assert_eq!(accel("c", COMMAND), "<Control><Shift>c");
+        assert_eq!(accel("v", COMMAND), "<Control><Shift>v");
+        assert_eq!(accel(",", COMMAND), "<Control><Shift>comma");
+        assert_eq!(accel("/", COMMAND), "<Control><Shift>slash");
+        assert_eq!(accel("t", COMMAND | OPTION), "<Control><Shift><Alt>t");
+        assert_eq!(accel("\t", CONTROL), "<Control>Tab");
+        assert_eq!(accel("\u{19}", CONTROL | SHIFT), "<Control><Shift>Tab");
+        assert_eq!(accel("\u{f729}", COMMAND), "<Control><Shift>Home");
+        // The palette and the list of Terminals, neither with Super.
+        assert_eq!(accel("p", COMMAND | SHIFT), "<Control><Shift>p");
+        assert_eq!(accel("p", COMMAND), "<Control><Shift>o");
+        // The text's size and full screen, as on every Linux desktop.
+        assert_eq!(accel("+", COMMAND), "<Control>plus");
+        assert_eq!(accel("-", COMMAND), "<Control>minus");
+        assert_eq!(accel("0", COMMAND), "<Control>0");
+        assert_eq!(accel("f", CONTROL | COMMAND), "F11");
+        // What macOS reaches with Shift and Command has a key of its own.
+        assert_eq!(accel("c", COMMAND | SHIFT), "<Control><Shift>x");
+        assert_eq!(accel("g", COMMAND | SHIFT), "<Control><Shift>h");
+        assert_eq!(accel("d", COMMAND | SHIFT), "<Control><Shift><Alt>d");
+        assert_eq!(accel("\r", COMMAND | SHIFT), "<Control><Shift>Return");
+        assert_eq!(accel("\u{f702}", COMMAND | OPTION), "<Control><Shift>Left");
+        assert_eq!(accel("\u{f702}", CONTROL | COMMAND), "<Shift><Alt>Left");
+        // Keys the desktop keeps, or that only Chromium's commands use.
+        assert_eq!(accel("m", COMMAND), "");
+        assert_eq!(accel("=", CONTROL | COMMAND), "");
+        assert_eq!(accel("t", COMMAND | SHIFT), "");
+        assert_eq!(accel("b", COMMAND | SHIFT), "");
+        assert_eq!(gtk_accel("b", COMMAND | SHIFT, true), "<Control><Shift>b");
+        assert_eq!(gtk_accel("m", COMMAND | SHIFT, true), "<Control><Shift>m");
+    }
+
+    #[test]
+    fn no_two_commands_share_a_linux_key() {
+        for browser in [false, true] {
+            let mut keys: HashMap<(String, usize), isize> = HashMap::new();
+            for &(_, items) in sample::APP {
+                for item in items {
+                    let (tag, key, flags) = match *item {
+                        MenuItem::Command(title, tag, key, flags) if is_linux_command(title, browser) => (tag, key, flags),
+                        MenuItem::Hidden(tag, key, flags) => (tag, key, flags),
+                        MenuItem::Action(_, action, key, flags) if is_linux_action(action.to_bytes()) => {
+                            (-(action_spec(action.to_bytes()).unwrap().0 as isize), key, flags)
+                        }
+                        _ => continue,
+                    };
+                    let Some((key, held)) = linux_accel(key, flags, browser) else { continue };
+                    // Shift and Tab type the back tab: one key, spelled two ways.
+                    let key = if key == "\u{19}" { "\t" } else { key };
+                    let other = keys.insert((key.to_owned(), held), tag);
+                    assert!(other.is_none_or(|other| other == tag), "{key:?} {held:x}: {other:?} and {tag}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_palette_spells_the_same_keys_in_words() {
+        let label = |key, flags| key_label(key, flags, false);
+        assert_eq!(label("t", COMMAND), "Ctrl+Shift+T");
+        assert_eq!(label("t", COMMAND | OPTION), "Ctrl+Alt+Shift+T");
+        assert_eq!(label("p", COMMAND), "Ctrl+Shift+O");
+        assert_eq!(label("+", COMMAND), "Ctrl++");
+        assert_eq!(label("/", COMMAND), "Ctrl+Shift+/");
+        assert_eq!(label("\u{f702}", COMMAND | OPTION), "Ctrl+Shift+Left");
+        assert_eq!(label("\u{f72c}", COMMAND), "Ctrl+Shift+PgUp");
+        assert_eq!(label("\r", COMMAND | SHIFT), "Ctrl+Shift+Enter");
+        assert_eq!(label("\u{19}", CONTROL | SHIFT), "Ctrl+Shift+Tab");
+        assert_eq!(label("f", CONTROL | COMMAND), "F11");
+        assert_eq!(label("t", COMMAND | SHIFT), "");
+        assert_eq!(label("", 0), "");
     }
 
     #[test]
@@ -726,15 +1268,17 @@ mod tests {
         assert!(is_linux_command("Check for Updates…", false));
         assert!(is_linux_command("Settings…", false));
         assert!(is_linux_command("New Terminal", false));
+        assert!(!is_linux_command("New Browser Tab", false));
+        assert!(is_linux_command("New Browser Tab", true));
         assert!(is_linux_action(b"copy:"));
         assert!(is_linux_action(b"paste:"));
         assert!(is_linux_action(b"toggleFullScreen:"));
-        assert!(is_linux_action(b"performMiniaturize:"));
-        assert!(is_linux_action(b"performZoom:"));
-        assert!(is_linux_action(b"arrangeInFront:"));
-        assert!(!is_linux_action(b"orderFrontStandardAboutPanel:"));
+        assert!(is_linux_action(b"orderFrontStandardAboutPanel:"));
         assert!(!is_linux_action(b"hide:"));
         assert!(!is_linux_action(b"undo:"));
+        for id in ACT_COPY..=ACT_ABOUT {
+            assert_eq!(action_spec(action_bytes(id).unwrap()), Some((id, action_name(id))));
+        }
     }
 
     #[test]

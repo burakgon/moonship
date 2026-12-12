@@ -3,6 +3,7 @@
 //! area beside it shows.
 
 mod helpers;
+pub(super) mod machines;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -16,7 +17,6 @@ use super::alerts::Heard;
 use super::icons::{self, Icon};
 use super::renderer::{Align, Mark};
 use super::theme::{Rgb, Rgba, Theme};
-use crate::cli;
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
 
@@ -34,8 +34,6 @@ pub enum Drop {
 /// of the header of the card keys go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
-    /// Opens a Terminal, as ⌘T does.
-    New,
     Commands,
     Computers,
     /// Opens a shell beside Terminal `id`: to its right, as ⌘D does, or
@@ -55,7 +53,7 @@ pub enum Button {
     Hide(u32),
     Detach(u32),
     /// Installs an update, or fetches and installs it, or looks again for
-    /// one: the pill left of +.
+    /// one, using the pill in the header.
     Update,
 }
 
@@ -64,7 +62,7 @@ impl Button {
         match self {
             Button::Computers => Icon::Computers,
             Button::Commands => Icon::Search,
-            Button::New | Button::Update => Icon::Plus,
+            Button::Update => Icon::Plus,
             Button::NewHelper(_) => Icon::NewHelper,
             Button::Browser(_) => Icon::Browser,
             Button::Hide(_) => Icon::Down,
@@ -81,7 +79,6 @@ impl Button {
         match self {
             Button::Computers => "computers".into(),
             Button::Commands => "commands".into(),
-            Button::New => "new".into(),
             Button::NewHelper(id) => format!("{id}.new-helper"),
             Button::Mode(id) => format!("{id}.mode"),
             Button::Peek(id) => format!("{id}.peek"),
@@ -100,7 +97,7 @@ impl Button {
 }
 
 /// The head's buttons, from its end.
-const BUTTONS: [Button; 3] = [Button::New, Button::Commands, Button::Computers];
+const BUTTONS: [Button; 2] = [Button::Commands, Button::Computers];
 
 /// How many requests to look at a Terminal the Bar keeps waiting for: the
 /// oldest goes first.
@@ -332,23 +329,24 @@ fn lock(told: &Shared) -> MutexGuard<'_, Told> {
 /// Hears the Sidebar for as long as the App runs, waking the window each
 /// time something is told; from the next Core too, when this one crashes
 /// or hands off, which tells it all again.
-pub fn follow(told: &Shared, waker: &Waker) {
-    crate::bridge::follow(false);
-    let mut next = cli::connect().ok().or_else(cli::reconnect);
+pub fn follow(told: &Shared, waker: &Waker, route: &super::connection::Connection, restore: bool) {
+    route.follow(false);
+    let mut next = route.stream(false).ok().or_else(||route.reconnect(||true));
     // Order Restore and Sidebar on one connection. GPU setup and opening
     // the initial window do not have to wait for a preliminary round trip.
-    if crate::bridge::selected().is_some()
+    if restore && route.remote()
         && let Some(s) = &mut next
     {
         let _ = wire::send(s, &Request::Restore { argv: vec![], cwd: String::new(), env: vec![] }.encode());
     }
     while let Some(mut stream) = next.take() {
+        if !route.track(&stream) { return; }
         if wire::send(&mut stream, &Request::Sidebar.encode()).is_ok() {
             while let Ok(message) = wire::receive(&mut stream, wire::MAX_FRAME) {
                 let mut told = lock(told);
                 match Reply::decode(&message) {
                     Some(Reply::Sidebar(sidebar)) => {
-                        crate::bridge::follow(true);
+                        route.follow(true);
                         // What a Terminal that is gone was, goes with it.
                         told.facts.retain(|&id, _| sidebar.contains(id));
                         told.sidebar = sidebar;
@@ -364,11 +362,9 @@ pub fn follow(told: &Shared, waker: &Waker) {
                 waker.wake();
             }
         }
-        if crate::bridge::selected().is_some() {
-            crate::bridge::follow(false);
-            waker.wake();
-        }
-        next = cli::reconnect();
+        route.follow(false);
+        waker.wake();
+        next = route.reconnect(|| true);
     }
 }
 
@@ -418,6 +414,7 @@ struct Line {
 /// row is drawn, and the Terminal keys go to, whose row the Main area
 /// shows.
 pub struct Bar {
+    machines: machines::List,
     told: Shared,
     /// The Sidebar is put away: the Main area takes the window, under a
     /// strip the window's buttons sit in.
@@ -502,6 +499,7 @@ pub struct Bar {
 impl Bar {
     pub fn new(told: Shared) -> Bar {
         Bar {
+            machines: machines::List::default(),
             told,
             hidden: false,
             full_screen: false,
@@ -562,7 +560,7 @@ impl Bar {
     fn update_pill(&self) -> Option<Rect> {
         let px = |points: f64| (points * self.scale).round() as i32;
         let (_, _, _, width) = self.update.as_ref().filter(|_| !self.hidden)?;
-        let end = self.button(Button::New).x - px(6.0);
+        let end = self.button(Button::Commands).x - px(6.0);
         let start = px(if self.full_screen { size::PAD } else { size::LIGHTS });
         let (height, width) = (px(size::UPDATE), (width + 2 * px(size::PILL_X + 3.0)).min(end - start).max(0));
         Some(Rect { x: end - width, y: px(self.button_line()) - height / 2, width, height })
@@ -696,7 +694,7 @@ impl Bar {
     fn head_buttons(&self) -> impl Iterator<Item = Button> {
         BUTTONS
             .into_iter()
-            .filter(|b| !self.hidden && (*b == Button::New || self.update.is_none()) && (*b != Button::Computers || self.width >= 174.0))
+            .filter(|b| !self.hidden && (*b == Button::Commands || self.update.is_none()) && (*b != Button::Computers || self.width >= 174.0))
     }
 
     fn button(&self, button: Button) -> Rect {
@@ -785,6 +783,7 @@ impl Bar {
             if self.in_head(y) {
                 return head.chain(update).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button);
             }
+            if y >= f64::from(self.list_bottom()) { return None; }
             if let Some((button, _)) = row.filter(|(_, rect)| rect.contains(x, y)) {
                 return Some(button);
             }
@@ -804,10 +803,11 @@ impl Bar {
     pub fn point_at(&mut self, at: Option<(f64, f64)>) -> bool {
         let grip = |point: Option<(f64,f64)>| point.and_then(|(x,y)| self.browsers.slots.iter().find(|s| s.divider.contains(x,y)).map(|s| s.id));
         let moved = grip(self.pointer) != grip(at);
+        let over = self.pointer.and_then(|(x, y)| self.machine_at(x, y));
         let before = self.pointed();
         self.pointer = at;
         self.came_to = (self.card_under(), self.row_under().map(|line| line.id));
-        moved || self.pointed() != before
+        moved || self.pointed() != before || over != at.and_then(|(x, y)| self.machine_at(x, y))
     }
 
     fn pointed(&self) -> (Option<u32>, Option<u32>, Option<Button>) {
@@ -834,7 +834,7 @@ impl Bar {
 
     fn row_under(&self) -> Option<Line> {
         let (x, y) = self.pointer?;
-        if !self.owns(x) || self.in_head(y) {
+        if !self.owns(x) || self.in_head(y) || y >= f64::from(self.list_bottom()) {
             return None;
         }
         self.lines.iter().find(|line| line.rect.contains(x, y)).copied()
@@ -909,7 +909,7 @@ impl Bar {
         };
         let reserve = if self.children(id).is_empty() { 0 } else { px(42.0) };
         for &button in actions {
-            if matches!(button, Button::Browser(_)) && !desktop::browser::available() {
+            if matches!(button, Button::Browser(_)) && (!self.machines.is_local() || !desktop::browser::available()) {
                 continue;
             }
             let least = match button {
@@ -1383,17 +1383,17 @@ impl Bar {
     /// The first Agent in the Attention strip: of those that wait for the
     /// user, the first in the Sidebar's order.
     pub fn first_waiting(&self) -> Option<u32> {
-        self.entries.first().map(|&(id, _)| id)
+        self.ids().into_iter().find(|&id| self.needs(id))
     }
 
     /// How many Agents wait for the user, in the Attention strip.
     pub fn waiting(&self) -> usize {
-        self.entries.len()
+        self.sidebar.unseen.iter().filter(|&&id| self.looked != Some(id)).count()
     }
 
     /// The Agent whose entry in the Attention strip is at a pixel.
     pub fn entry_at(&self, x: f64, y: f64) -> Option<u32> {
-        if self.in_head(y) {
+        if self.in_head(y) || y >= f64::from(self.list_bottom()) {
             return None;
         }
         self.entries.iter().find(|(_, rect)| rect.contains(x, y)).map(|&(id, _)| id)
@@ -1589,12 +1589,14 @@ impl Bar {
         let (mut lines, mut slots, mut rule, mut room) = (Vec::new(), Vec::new(), None, None);
         let left = px(size::PAD);
         let width = self.side() - 2 * left;
-        let mut y = px(size::HEAD);
+        let side = self.side();
+        let mut y = self.machines.begin(side, size.1 as i32, scale);
+        let folded = self.machines.folded();
         // The Attention strip, above the rows: the Agents that need the
         // user, in the Sidebar's order.
         let (mut strip, mut entries) = (None, Vec::new());
         let waiting: Vec<u32> =
-            if self.sidebar.unseen.is_empty() { Vec::new() } else { self.ids().into_iter().filter(|&id| self.needs(id)).collect() };
+            if folded || self.sidebar.unseen.is_empty() { Vec::new() } else { self.ids().into_iter().filter(|&id| self.needs(id)).collect() };
         if !waiting.is_empty() {
             let top = y;
             y += px(size::STRIP_PAD) + px(size::STRIP_HEAD);
@@ -1615,7 +1617,7 @@ impl Bar {
             Some(Drop::Pane { .. }) => None,
             None => drag.home.map(|home| (home, drag)),
         });
-        let mut rows = self.groups();
+        let mut rows = if folded { Vec::new() } else { self.groups() };
         for (_, ids) in &mut rows {
             ids.retain(|&id| Some(id) != dragged);
         }
@@ -1675,7 +1677,8 @@ impl Bar {
             last_pinned = Some(*row_pinned);
         }
         (self.lines, self.slots, self.rule, self.room) = (lines, slots, rule, room);
-        self.position_list(y);
+        let bottom = self.machines.end(y, side, scale);
+        self.position_list(bottom);
         self.lay_out_main();
     }
 
@@ -1900,7 +1903,7 @@ impl Bar {
 
     /// The pane whose row is at a pixel of the window.
     pub fn hit(&self, x: f64, y: f64) -> Option<u32> {
-        if self.in_head(y) {
+        if self.in_head(y) || y >= f64::from(self.list_bottom()) {
             return None;
         }
         self.lines.iter().find(|line| line.rect.contains(x, y)).map(|line| line.id)
@@ -1993,32 +1996,16 @@ impl Bar {
                 self.row(line.id, at, if line.split.is_some() { grouped } else { chrome.window }, theme, &mut marks);
             }
         }
+        if !self.hidden {
+            self.machine_marks(theme, &mut marks);
+        }
         if !self.hidden && self.scroll > 0.0 {
             let [r, g, b] = chrome.window;
             marks.push(rect(Rect { x: 0, y: 0, width: self.side(), height: px(size::HEAD) }, 0.0, [r, g, b, 255]));
         }
-        if !self.hidden
-            && let Some(host) = crate::bridge::selected()
-        {
-            let btn = self.button(Button::Computers);
-            let end = btn.x - px(5.);
-            let x = if cfg!(target_os = "macos") && !self.full_screen { px(81.) } else { px(14.) };
-            let width = (end - x - px(12.)).max(0);
-            let c = if crate::bridge::stale() { chrome.status[4] } else { chrome.status[3] };
-            if width > px(14.) {
-                let mid = btn.y + btn.height / 2;
-                let [r, g, b] = c;
-                marks.push(rect(Rect { x, y: mid - px(3.), width: px(6.), height: px(6.) }, 3., [r, g, b, 255]));
-                marks.push(Mark::Label {
-                    text: Cow::Borrowed(&host.name),
-                    style: Style::Caption,
-                    x: x + px(11.),
-                    y: mid + px(4.),
-                    width: width as u16,
-                    align: Align::Start,
-                    color: c,
-                });
-            }
+        if cfg!(target_os = "linux") && !self.hidden && self.update.is_none() {
+            marks.push(Mark::Label { text: Cow::Borrowed("Terminals"), style: Style::Heading,
+                x: px(16.), y: px(self.button_line() + 4.5), width: (self.side() - px(90.)).max(0) as u16, align: Align::Start, color: chrome.label });
         }
         for button in self.head_buttons() {
             self.button_mark(button, self.button(button), theme, &mut marks);
@@ -2115,6 +2102,7 @@ impl Bar {
         // `strip <id> ...`: the entry in the Attention strip that points to
         // Terminal <id>.
         let mut text: String = self.entries.iter().map(|(id, rect)| format!("strip {id} {rect}\n")).collect();
+        if !self.hidden { self.machines.describe(&mut text); }
         // `button <name> ...`: a button at the head.
         for button in self.head_buttons() {
             text += &format!("button {} {}\n", button.name(), self.button(button));
@@ -2695,7 +2683,7 @@ mod tests {
         });
         assert!(title_end.is_some_and(|end| end <= cross.x - size::FOLDER_GAP as i32), "{title_end:?} {cross:?}");
         // + is lit too.
-        let plus = bar.button(Button::New);
+        let plus = bar.machines.plus().unwrap();
         assert!(bar.point_at(Some(middle(plus))));
         let lit = bar.marks(&theme).iter().any(|mark| matches!(*mark, Mark::Rect { x, y, color, .. } if (x, y) == (plus.x, plus.y) && color == theme.chrome.tile));
         assert!(lit);
@@ -2732,7 +2720,7 @@ mod tests {
         bar.lay_out((2400, 1400), 2.0);
         assert_eq!((bar.width(), bar.main_area().x), (300.0, 600));
         assert_eq!((bar.lines[0].rect.x, bar.lines[0].rect.width), (20, 560));
-        let plus = bar.button(Button::New);
+        let plus = bar.machines.plus().unwrap();
         assert_eq!(plus.x + plus.width, 580);
         assert!(bar.owns(599.0) && !bar.owns(600.0));
         assert!(bar.edge_at(580.0, 0.0) && bar.edge_at(599.0, 1399.0));
@@ -2813,16 +2801,16 @@ mod tests {
         bar.show_update(Some(("ready", "Update".into(), true)));
         bar.lay_out((1200, 700), 1.0);
         bar.measure(&mut glyphs(1.0));
-        let win_plus = bar.button(Button::New);
+        let win_commands = bar.button(Button::Commands);
         let win_pill = bar.update_pill().unwrap();
-        assert_eq!(win_plus.y + win_plus.height / 2, 16);
+        assert_eq!(win_commands.y + win_commands.height / 2, 16);
         assert_eq!(win_pill.y + win_pill.height / 2, 16);
         assert!(bar.moves_window(100.0, 16.0));
         assert!(bar.set_full_screen(true));
         bar.lay_out((1200, 700), 1.0);
-        let full_plus = bar.button(Button::New);
+        let full_commands = bar.button(Button::Commands);
         let full_pill = bar.update_pill().unwrap();
-        assert_eq!(full_plus.y + full_plus.height / 2, 25);
+        assert_eq!(full_commands.y + full_commands.height / 2, 25);
         assert_eq!(full_pill.y + full_pill.height / 2, 25);
         assert!(!bar.moves_window(100.0, 16.0));
         bar.hide(true);

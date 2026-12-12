@@ -89,6 +89,10 @@ fn remote_programs() -> Result<Vec<(String, &'static str)>, String> {
     let Some(Reply::Text { text }) = crate::cli::ask_running(&Request::Programs).map_err(|e| e.to_string())? else {
         return Err("could not list the other computer's agent programs".into());
     };
+    decode_programs(&text)
+}
+
+pub fn decode_programs(text: &str) -> Result<Vec<(String, &'static str)>, String> {
     text.lines()
         .map(|line| match line.split_once('\t') {
             Some((name, state)) if valid_name(name) => Ok((
@@ -103,22 +107,6 @@ fn remote_programs() -> Result<Vec<(String, &'static str)>, String> {
             _ => Err("invalid agent program".into()),
         })
         .collect()
-}
-
-static REMOTE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-pub fn load_remote_menu() {
-    std::thread::spawn(|| {
-        if let Ok(entries) = remote_programs() {
-            let _ = REMOTE.set(entries.into_iter().filter(|(_, state)| *state == "available").map(|(name, _)| name).collect());
-        }
-    });
-}
-pub fn in_menu(agent: Agent) -> bool {
-    if crate::bridge::selected().is_some() {
-        REMOTE.get().is_some_and(|entries| entries.iter().any(|name| name == agent.name()))
-    } else {
-        agent.program().is_some()
-    }
 }
 
 pub fn show(json: bool) -> Result<(), String> {

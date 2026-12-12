@@ -24,6 +24,7 @@ impl Bar {
 
     pub fn tip(&self) -> Option<Cow<'_, str>> {
         let (x, y) = self.pointer?;
+        if let Some(tip) = self.machine_tip(x, y) { return Some(tip); }
         if self.browsers.slots.iter().any(|s| s.divider.contains(x, y)) {
             return Some(Cow::Borrowed("Drag to resize · Double-click to balance"));
         }
@@ -73,16 +74,9 @@ impl Bar {
             }
             Button::Below(_) => {
                 if cfg!(target_os = "linux") {
-                    "New Pane Below (Super+Shift+D)"
+                    "New Pane Below (Ctrl+Alt+Shift+D)"
                 } else {
                     "New Pane Below (⇧⌘D)"
-                }
-            }
-            Button::New => {
-                if cfg!(target_os = "linux") {
-                    "New Terminal (Ctrl+Shift+T)"
-                } else {
-                    "New Terminal (⌘T)"
                 }
             }
             Button::Computers => "Computers",
@@ -257,7 +251,7 @@ impl Bar {
     /// The hit boxes and the room a drag leaves move with the rows.
     pub(super) fn position_list(&mut self, bottom: i32) {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let height = self.size.1 as i32;
+        let height = self.list_bottom();
         self.scroll_max = f64::from((bottom + px(size::PAD) - height).max(0));
         let old = self.scroll;
         if height > px(size::HEAD) && let Some(id) = self.reveal.take()
@@ -275,6 +269,7 @@ impl Bar {
         if offset == 0 {
             return;
         }
+        self.machines.shift(offset);
         for rect in self.lines.iter_mut().map(|line| &mut line.rect)
             .chain(self.entries.iter_mut().map(|(_, rect)| rect))
             .chain(&mut self.strip).chain(&mut self.rule).chain(&mut self.room)

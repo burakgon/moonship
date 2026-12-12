@@ -22,7 +22,7 @@ def test(binary, base, output):
                MOONSHIP_RESTORE=str(base / "state"), MOONSHIP_RUNTIME_DIR=str(base / "run"),
                XDG_CONFIG_HOME=str(base / "config"), XDG_CACHE_HOME=str(base / "cache"),
                XDG_STATE_HOME=str(base / "state-dir"), XDG_DATA_HOME=str(base / "data"),
-               GDK_BACKEND="x11", SHELL="/bin/sh", DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent")
+               GDK_BACKEND="x11", GDK_SCALE="1", SHELL="/bin/sh", DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent")
     env.pop("MOONSHIP_TERMINAL", None)
     env.pop("WAYLAND_DISPLAY", None)
 
@@ -51,6 +51,33 @@ def test(binary, base, output):
         xdo("type", "--delay", "15", "live-keys")
         xdo("key", "Return")
         wait_for(lambda: "live-keys" in ms("read", target))
+        # Compose a character and type on a non-ASCII layout through GTK.
+        xdo("key", "dead_acute", "e")
+        xdo("type", "--delay", "45", "ğüşıöç")
+        xdo("key", "Return")
+        wait_for(lambda: "éğüşıöç" in ms("read", target))
+
+        def pane():
+            print("describe", file=app.stdin, flush=True)
+            scene = app.stdout.readline().replace("\\n", "\n")
+            return next((s for s in scene.splitlines() if s.startswith(f"pane {target} ")), "")
+
+        before = wait_for(pane)
+        # Resize the Sidebar using GTK motion events and restore its
+        # default width with the same divider's double-click.
+        xdo("mousemove", "--window", window, "259", "335", "mousedown", "1")
+        time.sleep(.12)
+        xdo("mousemove", "--window", window, "323", "335")
+        time.sleep(.12)
+        xdo("mouseup", "1")
+        wait_for(lambda: pane() != before)
+        time.sleep(.45)
+        xdo("click", "--repeat", "2", "--delay", "90", "1")
+        wait_for(lambda: pane() == before)
+        xdo("key", "ctrl+shift+slash")
+        wait_for(lambda: pane() != before)
+        xdo("key", "ctrl+shift+slash")
+        wait_for(lambda: pane() == before)
         xdo("key", "ctrl+shift+t")
         wait_for(lambda: ms("layout").count("tab ") == 2)
         xdo("key", "F10")
@@ -72,7 +99,7 @@ def test(binary, base, output):
         time.sleep(.25)
         print("describe", file=app.stdin, flush=True)
         assert "computer Studio " not in app.stdout.readline()
-        print("GTK input, new Terminal, Computers and pointer dismissal passed")
+        print("GTK input, composition, Sidebar drag, reset and toggle, new Terminal, Computers and pointer dismissal passed")
     finally:
         if app.poll() is None:
             print("quit", file=app.stdin, flush=True)
@@ -87,8 +114,8 @@ def test(binary, base, output):
 
 if __name__ == "__main__":
     # Always use a fresh virtual display so injection cannot target a user's desktop.
-    if not os.environ.get("MOONSHIP_PRIVATE_XVFB"):
-        os.environ["MOONSHIP_PRIVATE_XVFB"] = "1"
-        os.execvp("xvfb-run", ["xvfb-run", "-a", sys.executable, "-I", *sys.argv])
+    if len(sys.argv) < 3 or sys.argv[1] != "--private-display":
+        os.execvp("xvfb-run", ["xvfb-run", "-a", sys.executable, "-I", sys.argv[0],
+                              "--private-display", *sys.argv[1:]])
     with tempfile.TemporaryDirectory() as directory:
-        test(Path(sys.argv[1]).absolute(), Path(directory), Path(sys.argv[2]) if len(sys.argv)>2 else None)
+        test(Path(sys.argv[2]).absolute(), Path(directory), Path(sys.argv[3]) if len(sys.argv) > 3 else None)

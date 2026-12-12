@@ -120,8 +120,8 @@ impl Style {
     const ALL: [Style; 7] = [Style::Title, Style::Message, Style::Heading, Style::Caption, Style::Entry, Style::Note, Style::Code];
 
     /// Its size in points, and its weight.
-    fn font(self) -> (f64, f64) {
-        match self {
+    pub(super) fn font(self) -> (f64, f64) {
+        let (size, weight) = match self {
             Style::Title => (13.0, 0.23),
             Style::Message => (12.0, 0.0),
             Style::Heading => (13.0, 0.3),
@@ -129,7 +129,10 @@ impl Style {
             Style::Entry => (12.5, 0.0),
             Style::Note => (11.5, 0.0),
             Style::Code => (11.0, 0.0),
-        }
+        };
+        #[cfg(target_os = "linux")]
+        let size = size + 0.8;
+        (size, weight)
     }
 }
 
@@ -376,6 +379,7 @@ impl Glyphs {
         let index = Style::ALL.iter().position(|&s| s == style)?;
         if self.ui[index].is_none() {
             let (size, weight) = style.font();
+
             let font = if style == Style::Code { Font::monospaced(size) } else { Font::system(size, weight) };
             self.ui[index] = Some(font.ok()?);
         }

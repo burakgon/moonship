@@ -69,6 +69,12 @@ library!(c"libgtk-4.so.1",
     g_value_init(v:*mut Value,kind:usize) -> *mut Value;
     g_value_set_boolean(v:*mut Value,b:i32);
     g_value_get_boolean(v:*const Value) -> i32;
+    g_value_get_enum(v:*const Value) -> i32;
+    g_value_set_enum(v:*mut Value,e:i32);
+    g_object_class_find_property(class:Ptr,prop:*const c_char) -> Ptr;
+    gtk_settings_reset_property(settings:Ptr,prop:*const c_char);
+    gdk_toplevel_lower(surface:Ptr) -> i32;
+    gdk_toplevel_show_window_menu(surface:Ptr,event:Ptr) -> i32;
     g_value_unset(v:*mut Value);
     g_object_set_property(o:Ptr,prop:*const c_char,v:*const Value);
     g_object_get_property(o:Ptr,prop:*const c_char,v:*mut Value);
@@ -174,29 +180,139 @@ pub(super) fn cursor(rect: [usize; 4]) {
     }
 }
 
-pub(super) fn dark() -> bool {
-    theme(None)
+const G_TYPE_BOOLEAN: usize = 20;
+const G_TYPE_STRING: usize = 64;
+const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
+/// GTK 4.20 and later read the desktop's light or dark preference here.
+const COLOR_SCHEME: &CStr = c"gtk-interface-color-scheme";
+const SCHEME_DARK: i32 = 2;
+const SCHEME_LIGHT: i32 = 3;
+
+thread_local! {
+    /// What the desktop asks for, read while no Theme here overrides it.
+    static SYSTEM_DARK: Cell<Option<bool>> = const { Cell::new(None) };
+    static FORCED: Cell<bool> = const { Cell::new(false) };
+    static WATCHED: Cell<bool> = const { Cell::new(false) };
 }
-pub(super) fn appearance(dark: Option<bool>) {
-    if let Some(dark) = dark {
-        theme(Some(dark));
+
+unsafe fn has_setting(settings: Ptr, key: &CStr) -> bool {
+    // SAFETY: an instance starts with the pointer to its class.
+    unsafe { !g_object_class_find_property(*settings.cast::<Ptr>(), key.as_ptr()).is_null() }
+}
+
+unsafe fn string_setting(settings: Ptr, key: &CStr) -> String {
+    let mut v = Value { kind: 0, data: [0; 2] };
+    unsafe {
+        g_value_init(&mut v, G_TYPE_STRING);
+        g_object_get_property(settings, key.as_ptr(), &mut v);
+        let value = text(g_value_get_string(&v));
+        g_value_unset(&mut v);
+        value
     }
 }
-fn theme(set: Option<bool>) -> bool {
+
+/// Whether the desktop asks for dark windows: its color scheme where GTK
+/// knows it, else the older setting or a theme that is a dark one by name.
+unsafe fn system_dark(settings: Ptr) -> bool {
     let mut v = Value { kind: 0, data: [0; 2] };
-    let key = c"gtk-application-prefer-dark-theme";
     unsafe {
-        let settings = gtk_settings_get_default();
-        g_value_init(&mut v, 20);
-        if let Some(on) = set {
-            g_value_set_boolean(&mut v, on as i32);
-            g_object_set_property(settings, key.as_ptr(), &v);
-        } else {
-            g_object_get_property(settings, key.as_ptr(), &mut v);
+        if has_setting(settings, COLOR_SCHEME) {
+            g_object_get_property(settings, COLOR_SCHEME.as_ptr(), &mut v);
+            let scheme = g_value_get_enum(&v);
+            g_value_unset(&mut v);
+            match scheme {
+                SCHEME_DARK => return true,
+                SCHEME_LIGHT => return false,
+                _ => return string_setting(settings, c"gtk-theme-name").to_lowercase().contains("dark"),
+            }
         }
-        let result = g_value_get_boolean(&v) != 0;
+        g_value_init(&mut v, G_TYPE_BOOLEAN);
+        g_object_get_property(settings, PREFER_DARK.as_ptr(), &mut v);
+        let prefers = g_value_get_boolean(&v) != 0;
         g_value_unset(&mut v);
-        result
+        prefers || string_setting(settings, c"gtk-theme-name").to_lowercase().contains("dark")
+    }
+}
+
+extern "C" fn system_theme_changed(settings: Ptr, _: Ptr, _: Ptr) {
+    if FORCED.get() || current().is_none() {
+        return;
+    }
+    let now = unsafe { system_dark(settings) };
+    if SYSTEM_DARK.replace(Some(now)) != Some(now) {
+        emit(Event::Appearance);
+    }
+}
+
+/// The settings, told to say when the desktop changes its theme.
+fn settings() -> Ptr {
+    let settings = unsafe { gtk_settings_get_default() };
+    if !settings.is_null() && !WATCHED.replace(true) {
+        unsafe {
+            connect(
+                settings,
+                c"notify::gtk-application-prefer-dark-theme",
+                system_theme_changed as *const (),
+            );
+            connect(settings, c"notify::gtk-theme-name", system_theme_changed as *const ());
+            if has_setting(settings, COLOR_SCHEME) {
+                connect(
+                    settings,
+                    c"notify::gtk-interface-color-scheme",
+                    system_theme_changed as *const (),
+                );
+            }
+        }
+    }
+    settings
+}
+
+/// Whether the desktop is dark, whatever Theme the window was given.
+pub(super) fn dark() -> bool {
+    let settings = settings();
+    if !settings.is_null() && !FORCED.get() {
+        SYSTEM_DARK.set(Some(unsafe { system_dark(settings) }));
+    }
+    SYSTEM_DARK.get().unwrap_or(false)
+}
+
+/// Gives GTK's own parts of the window a light or a dark look, or the
+/// desktop's again.
+pub(super) fn appearance(dark: Option<bool>) {
+    let settings = settings();
+    if settings.is_null() {
+        return;
+    }
+    let mut v = Value { kind: 0, data: [0; 2] };
+    unsafe {
+        if !FORCED.get() {
+            SYSTEM_DARK.set(Some(system_dark(settings)));
+        }
+        match dark {
+            Some(dark) => {
+                FORCED.set(true);
+                if has_setting(settings, COLOR_SCHEME) {
+                    g_object_get_property(settings, COLOR_SCHEME.as_ptr(), &mut v);
+                    g_value_set_enum(&mut v, if dark { SCHEME_DARK } else { SCHEME_LIGHT });
+                    g_object_set_property(settings, COLOR_SCHEME.as_ptr(), &v);
+                } else {
+                    g_value_init(&mut v, G_TYPE_BOOLEAN);
+                    g_value_set_boolean(&mut v, dark as i32);
+                    g_object_set_property(settings, PREFER_DARK.as_ptr(), &v);
+                }
+                g_value_unset(&mut v);
+            }
+            None if FORCED.get() => {
+                let property = if has_setting(settings, COLOR_SCHEME) { COLOR_SCHEME } else { PREFER_DARK };
+                gtk_settings_reset_property(settings, property.as_ptr());
+                FORCED.set(false);
+                let now = system_dark(settings);
+                if SYSTEM_DARK.replace(Some(now)) != Some(now) {
+                    emit(Event::Appearance);
+                }
+            }
+            None => {}
+        }
     }
 }
 
@@ -600,6 +716,9 @@ extern "C" fn press(controller: Ptr, key: u32, hardware: u32, mask: u32, _: Ptr)
         menus::open_main_menu();
         return 1;
     }
+    if !was_composing && linux_shortcut(&event) {
+        return 1;
+    }
     if !was_composing && held & (COMMAND | CONTROL) != 0 && take_equivalent(&event) {
         emit(Event::Key(event));
         return 1;
@@ -733,6 +852,12 @@ fn standard_command_binding(key: &Key) -> bool {
 }
 
 fn take_equivalent(key: &Key) -> bool {
+    owed(key, state().arrows.get())
+}
+
+/// Keys that go to the Terminal's program whatever the menus say, such as
+/// Ctrl+Enter, and Ctrl+/ where Shift types the slash.
+fn owed(key: &Key, arrows: bool) -> bool {
     let held = key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND);
     held & CONTROL != 0
         && held & COMMAND == 0
@@ -740,9 +865,7 @@ fn take_equivalent(key: &Key) -> bool {
             || held == CONTROL && key.base == "/"
             || held == CONTROL | SHIFT && key.shifted == "/" && key.base != "/")
         || held == COMMAND && matches!(key.code, LEFT_KEY | RIGHT_KEY | DELETE_KEY | FORWARD_DELETE_KEY)
-        || held == COMMAND | SHIFT
-            && matches!(key.code, LEFT_KEY | RIGHT_KEY | UP_KEY | DOWN_KEY)
-            && state().arrows.get()
+        || held == COMMAND | SHIFT && matches!(key.code, LEFT_KEY | RIGHT_KEY | UP_KEY | DOWN_KEY) && arrows
 }
 
 fn dispatch_synthetic_down(mut event: Key) {
@@ -774,6 +897,15 @@ fn dispatch_synthetic_down(mut event: Key) {
 pub(super) fn send(event: Key) {
     if event.kind == Some(KeyKind::Down) {
         let held = event.modifiers & (SHIFT | CONTROL | OPTION | COMMAND);
+        // Raw key injection also drives programs that speak the kitty
+        // protocol. Leave an unmodified function key with the program
+        // unless the caller explicitly requested a menu equivalent.
+        if (held != 0 || event.modifiers & FUNCTION != 0)
+            && state().marked.borrow().is_empty()
+            && linux_shortcut(&event)
+        {
+            return;
+        }
         if held & (COMMAND | CONTROL) != 0 && take_equivalent(&event) {
             dispatch_synthetic_down(event);
             return;
@@ -834,6 +966,56 @@ fn item_target(item: &MenuItem, strict_linux: bool, browser: bool) -> Option<(&'
         }
         MenuItem::Separator | MenuItem::Services => None,
     }
+}
+
+/// What a key is called in the App's menus when it types no character.
+fn key_label(code: u16, held: usize) -> &'static str {
+    match code {
+        0x67 => menus::F11,
+        code => special_char(code, held),
+    }
+}
+
+/// The command whose Linux key this is: the one its menu item shows.
+fn match_linux(menus: &[(&'static str, &'static [MenuItem])], key: &Key, browser: bool) -> Option<MatchTarget> {
+    if key.kind != Some(KeyKind::Down) {
+        return None;
+    }
+    let held = key.modifiers & (CONTROL | SHIFT | COMMAND | OPTION);
+    let special = key_label(key.code, held);
+    // Typing never looks through the menus.
+    if held & (CONTROL | OPTION) == 0 && special != menus::F11 {
+        return None;
+    }
+    let base = key.base.to_lowercase();
+    let fallback = non_latin_us_fallback(key.code, &base).map(|c| c.to_string());
+    for &(_, items) in menus {
+        for item in items {
+            let Some((label, flags, target)) = item_target(item, true, browser) else {
+                continue;
+            };
+            let Some((label, wanted)) = menus::linux_accel(label, flags, browser) else {
+                continue;
+            };
+            let hit = if !special.is_empty() {
+                held == wanted && label == special
+            } else {
+                held == wanted && (label == base || fallback.as_deref() == Some(label))
+                    // A symbol Shift types, as the plus of a U.S. keyboard. A key
+                    // that holds Shift itself is matched by its place alone, so
+                    // that Ctrl+/ stays the program's where Shift types the slash.
+                    || wanted & SHIFT == 0
+                        && held == wanted | SHIFT
+                        && is_non_alpha_symbol(label)
+                        && label == key.shifted
+                        && key.shifted != key.base
+            };
+            if hit {
+                return Some(target);
+            }
+        }
+    }
+    None
 }
 
 fn match_shortcut(
@@ -919,11 +1101,38 @@ fn match_shortcut(
     None
 }
 
+/// The command a key gives before the program sees it. A key owed to the
+/// program stays the program's: Ctrl+Shift+7 is Ctrl+/ on a Turkish keyboard,
+/// not the seventh Terminal. Only Ctrl+Shift+Enter is a command's, as in Ghostty.
+fn linux_command(
+    menus: &[(&'static str, &'static [MenuItem])],
+    key: &Key,
+    browser: bool,
+    arrows: bool,
+) -> Option<MatchTarget> {
+    let held = key.modifiers & (CONTROL | SHIFT | COMMAND | OPTION);
+    if owed(key, arrows) && !(key.code == RETURN_KEY && held == CONTROL | SHIFT) {
+        return None;
+    }
+    match_linux(menus, key, browser)
+}
+
+/// Does what the key's command says, if it is one of the keys the menu shows.
+pub(super) fn linux_shortcut(key: &Key) -> bool {
+    let s = state();
+    let hit = linux_command(&s.menus.borrow(), key, s.browser_commands.get(), s.arrows.get());
+    hit.is_some_and(run)
+}
+
+/// The keys from before the menu had Linux ones: Super as Command, and
+/// Ctrl+Shift for every key Command has.
 pub(super) fn shortcut(key: &Key) -> bool {
-    let menus = state().menus.borrow().clone();
-    let Some(target) = match_shortcut(&menus, key, super::browser::available()) else {
-        return false;
-    };
+    let s = state();
+    let hit = match_shortcut(&s.menus.borrow(), key, s.browser_commands.get());
+    hit.is_some_and(run)
+}
+
+fn run(target: MatchTarget) -> bool {
     match target {
         MatchTarget::Command(tag) => {
             emit(Event::Command(tag));
@@ -986,11 +1195,20 @@ pub(super) fn begin_move() -> bool {
         return false;
     }
     if s.drag_clicks.get() >= 2 {
+        // What a double click on a title bar does is the desktop's to say.
         unsafe {
-            if gtk_window_is_maximized(s.native) != 0 {
-                gtk_window_unmaximize(s.native);
-            } else {
-                gtk_window_maximize(s.native);
+            let surface = gdk_event_get_surface(event);
+            match string_setting(gtk_settings_get_default(), c"gtk-titlebar-double-click").as_str() {
+                "none" => return false,
+                "minimize" => gtk_window_minimize(s.native),
+                "lower" => {
+                    gdk_toplevel_lower(surface);
+                }
+                "menu" => {
+                    gdk_toplevel_show_window_menu(surface, event);
+                }
+                _ if gtk_window_is_maximized(s.native) != 0 => gtk_window_unmaximize(s.native),
+                _ => gtk_window_maximize(s.native),
             }
         }
         return true;
@@ -1292,6 +1510,87 @@ mod tests {
             match_shortcut(SAMPLE, &ru_cs_c, false),
             Some(MatchTarget::Action(b"copy:"))
         );
+    }
+
+    #[test]
+    fn the_keys_the_menu_shows_reach_their_commands_on_any_keyboard() {
+        let app = menus::sample::APP;
+        let hit = |code, held, base: &str, shifted: &str| {
+            linux_command(app, &key_down(code, held, "", base, shifted), false, false)
+        };
+        let command = |tag| Some(MatchTarget::Command(tag));
+        const CS: usize = CONTROL | SHIFT;
+
+        assert_eq!(hit(0x11, CS, "t", "T"), command(2));
+        assert_eq!(hit(0x11, CS | OPTION, "t", "T"), command(54));
+        assert_eq!(hit(0x08, CS, "c", "C"), Some(MatchTarget::Action(b"copy:")));
+        assert_eq!(hit(0x09, CS, "v", "V"), Some(MatchTarget::Action(b"paste:")));
+        // No Super: the list of Terminals, copy mode, finding backward, a pane below.
+        assert_eq!(hit(0x1f, CS, "o", "O"), command(25));
+        assert_eq!(hit(0x23, CS, "p", "P"), command(57));
+        assert_eq!(hit(0x07, CS, "x", "X"), command(53));
+        assert_eq!(hit(0x04, CS, "h", "H"), command(10));
+        assert_eq!(hit(0x02, CS | OPTION, "d", "D"), command(20));
+        assert_eq!(hit(RETURN_KEY, CS, "\r", "\r"), command(40));
+        // The text's size: Ctrl with plus, minus and zero, wherever the plus is.
+        assert_eq!(hit(0x18, CONTROL | SHIFT, "=", "+"), command(11));
+        assert_eq!(hit(0x18, CONTROL, "=", "+"), command(11));
+        assert_eq!(hit(0x1e, CONTROL, "+", "*"), command(11)); // German
+        assert_eq!(hit(0x15, CONTROL | SHIFT, "4", "+"), command(11)); // Turkish
+        assert_eq!(hit(0x1b, CONTROL, "-", "_"), command(12));
+        assert_eq!(hit(0x1d, CONTROL, "0", ")"), command(13));
+        assert_eq!(hit(0x67, 0, "", ""), Some(MatchTarget::Action(b"toggleFullScreen:")));
+        // Panes by Ctrl+Shift and an arrow, dividers by Alt+Shift and one.
+        assert_eq!(hit(LEFT_KEY, CS, "\u{f702}", "\u{f702}"), command(36));
+        assert_eq!(hit(DOWN_KEY, CS, "\u{f701}", "\u{f701}"), command(39));
+        assert_eq!(hit(LEFT_KEY, OPTION | SHIFT, "\u{f702}", "\u{f702}"), command(47));
+        assert_eq!(hit(TAB_KEY, CONTROL, "\t", "\u{19}"), command(3));
+        assert_eq!(hit(TAB_KEY, CS, "\t", "\u{19}"), command(4));
+        assert_eq!(hit(0x12, CS, "1", "!"), command(27));
+        // A Russian keyboard reaches a letter's command by the key's place.
+        assert_eq!(hit(0x1f, CS, "щ", "Щ"), command(25));
+
+        // What is typed, and what belongs to the program, is no command.
+        assert_eq!(hit(0x1f, 0, "o", "O"), None);
+        assert_eq!(hit(0x1f, SHIFT, "o", "O"), None);
+        assert_eq!(hit(0x08, CONTROL, "c", "C"), None);
+        assert_eq!(hit(0x1f, CONTROL, "o", "O"), None);
+        assert_eq!(hit(LEFT_KEY, CONTROL, "\u{f702}", "\u{f702}"), None);
+        assert_eq!(hit(LEFT_KEY, SHIFT, "\u{f702}", "\u{f702}"), None);
+        assert_eq!(hit(0x74, SHIFT, "\u{f72c}", "\u{f72c}"), None);
+        assert_eq!(hit(0x2c, CONTROL, "/", "?"), None);
+        // Ctrl+/ of a Turkish keyboard, where Shift and 7 type the slash, and
+        // Ctrl+Enter stay the program's. Elsewhere the 7 is the seventh Terminal.
+        assert_eq!(hit(0x1a, CS, "7", "/"), None);
+        assert_eq!(hit(0x1a, CS, "7", "&"), command(33));
+        assert_eq!(hit(0x2c, CS, "/", "?"), command(26));
+        assert_eq!(hit(RETURN_KEY, CONTROL, "\r", "\r"), None);
+        // Chromium's commands have keys only where Chromium is.
+        assert_eq!(hit(0x0b, CS, "b", "B"), None);
+        assert_eq!(hit(0x2e, CS, "m", "M"), None);
+        let with_browser = |code, base: &str| match_linux(app, &key_down(code, CS, "", base, ""), true);
+        assert_eq!(with_browser(0x0b, "b"), command(55));
+        assert_eq!(with_browser(0x2e, "m"), command(61));
+        let mut up = key_down(0x11, CS, "", "t", "T");
+        up.kind = Some(KeyKind::Up);
+        assert_eq!(match_linux(app, &up, false), None);
+    }
+
+    #[test]
+    fn the_keys_from_before_still_reach_their_commands() {
+        let app = menus::sample::APP;
+        let old = |code, held, base: &str, shifted: &str| match_shortcut(app, &key_down(code, held, "", base, shifted), false);
+        let command = |tag| Some(MatchTarget::Command(tag));
+        // Super as Command, where the desktop leaves it to the window.
+        assert_eq!(old(0x23, COMMAND, "p", "P"), command(25));
+        assert_eq!(old(0x08, COMMAND | SHIFT, "c", "C"), command(53));
+        assert_eq!(old(0x03, CONTROL | COMMAND, "f", "F"), Some(MatchTarget::Action(b"toggleFullScreen:")));
+        assert_eq!(old(LEFT_KEY, CONTROL | COMMAND, "\u{f702}", "\u{f702}"), command(47));
+        // Ctrl+Shift for Command, and Ctrl+Shift+Alt with an arrow on KDE.
+        assert_eq!(old(0x1b, CONTROL | SHIFT, "-", "_"), command(12));
+        assert_eq!(old(0x2b, CONTROL | SHIFT, ",", "<"), command(1));
+        assert_eq!(old(LEFT_KEY, CONTROL | SHIFT | OPTION, "\u{f702}", "\u{f702}"), command(36));
+        assert_eq!(old(0x2e, CONTROL | SHIFT, "m", "M"), Some(MatchTarget::Action(b"performMiniaturize:")));
     }
 
     #[test]

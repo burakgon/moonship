@@ -20,6 +20,8 @@ pub enum Icon {
     /// Opens a Pane beside another, to its right or below it: a window
     /// divided across or down.
     Computers,
+    Power,
+    More,
     Search,
     Browser,
     PaneRight,
@@ -116,6 +118,7 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
         Icon::Computers
+        | Icon::Power | Icon::More
         | Icon::Search
         | Icon::Browser
         | Icon::Plus
@@ -146,6 +149,11 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
             }
             parts
         }
+        Icon::Power => vec![
+            Part { form: Form::Arc { center: (7., 7.6), radius: 5.2, from: -0.96, to: 4.10, width: 1.45 }, ink: 1.0 },
+            line((7., 1.), (7., 6.8), 1.5),
+        ],
+        Icon::More => [2.3, 7., 11.7].into_iter().map(|x| line((x, 7.), (x+0.05, 7.), 2.4)).collect(),
         Icon::Search => vec![
             Part { form: Form::Arc { center: (5.9, 5.9), radius: 4.55, from: 0.0, to: TAU, width: 1.45 }, ink: 1.0 },
             line((9.3, 9.3), (12.9, 12.9), 1.65),

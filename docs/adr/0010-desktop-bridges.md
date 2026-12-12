@@ -82,3 +82,15 @@ a useful image from time to a confirmed live screen. Mutations such as
 opening a shell or sending keys must never ride replayable early data.
 See [RFC 9001 on replay attacks](https://www.rfc-editor.org/rfc/rfc9001.html#section-9.2).
 Mobile clients and a public relay are outside this release.
+
+## Multiple computers in one Sidebar
+
+The initial CLI destination determines the first selected computer.
+Each live computer owns a separate Sidebar subscription, navigation
+history, request queue and immutable route. Inactive computers supply
+summaries. Only the visible Split subscribes to terminal screens.
+Switching drops the old screen readers and starts new ones. A click
+selects a computer and a Terminal together because numbers repeat across
+Keepers. Clipboard replies, notifications and pending actions also need
+that association. Never reuse a retired route for a new Keeper. Only a
+deliberate action on the heading can select a replacement session.

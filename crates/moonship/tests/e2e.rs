@@ -6341,6 +6341,11 @@ fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
     assert_eq!(app.ask("context-choose Paste"), "error no command in the menu: Paste");
     assert_eq!(app.ask(&format!("mouse down 0 {x} {y} 1 control")), "ok");
     assert_eq!(app.ask(&format!("mouse up 0 {x} {y} 1 control")), "ok");
+    #[cfg(target_os = "linux")]
+    {
+        assert!(context_shown(&mut app).is_empty());
+        right_click(&mut app, (x, y), "");
+    }
     assert!(context_shown(&mut app).contains(&"Close Terminal".to_owned()));
     // Its commands act on that Pane.
     assert_eq!(app.ask("context-choose New Pane Below"), "ok");
@@ -8024,18 +8029,16 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
 }
 
 #[test]
-fn the_plus_at_the_head_of_the_sidebar_opens_a_shell_and_shows_it() {
+fn the_plus_beside_the_computer_opens_a_shell_and_shows_it() {
     let ms = Moonship::new();
     let first = ms.open(&["sh", "-c", "exec cat"]);
     let mut app = AppWindow::open_app(&ms);
     let described = app.describe_until(|d| d.find("pane", &first).is_some());
-    // At the head's end, on the line the window's own buttons are centered
-    // on, sixteen points down.
-    let (width, _, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let machine = described.find("machine", "local").unwrap();
     let [x, y, w, h] = described.find("button", "new").unwrap_or_else(|| panic!("no plus: {:?}", described.0));
     let row = described.find("row", &first).unwrap();
-    assert_eq!(y + h / 2, 16 * scale, "{:?}", described.0);
+    assert_eq!(y + h / 2, machine[1] + machine[3] / 2, "{:?}", described.0);
+    assert_eq!(described.find("machine-new", "local"), Some([x,y,w,h]));
     assert_eq!(x + w, row[0] + row[2], "{:?}", described.0);
     // Pressed, and let go of elsewhere, it does nothing; clicked, it opens a
     // shell at the end of the Sidebar, and shows it.
@@ -11536,7 +11539,13 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     let lines = agents_card_lines(&mut app);
     let at = lines.iter().position(|line| line.starts_with("says Claude Code's hook also")).unwrap();
     assert!(lines[at + 1].starts_with("+ ") && lines[at + 2] == "button OK", "{lines:#?}");
-    assert!(lines.iter().filter(|line| line.starts_with("+ ")).count() == 1 && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
+    // Pango can wrap the approval notice too, depending on the desktop font.
+    let wraps = lines.iter().filter(|line| line.starts_with("+ ")).count();
+    let max_wraps = if cfg!(target_os = "linux") { 2 } else { 1 };
+    assert!((1..=max_wraps).contains(&wraps) && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
+    if wraps == 2 {
+        assert!(lines[at-2].starts_with("says Codex runs") && lines[at-1].starts_with("+ "), "{lines:#?}");
+    }
     let (first, second) = (lines[at].len() - "says ".len(), lines[at + 1].len() - "+ ".len());
     assert!(first.max(second) < 2 * first.min(second), "{lines:#?}");
     // Return puts it away; then keys go to the Terminal again.
@@ -11830,6 +11839,13 @@ fn a_command_click_opens_a_link_to_the_web_or_to_mail_and_no_other() {
         assert_eq!(app.ask(&format!("click {} 0 command", at(col, 0))), "ok");
     }
     assert_eq!(app.ask("links"), "ok https://example.com/a");
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(app.ask(&format!("mouse move 0 {} 1 control", at(1, 0))), "ok");
+        assert_eq!(app.ask("link"), "ok https://example.com/a");
+        assert_eq!(app.ask(&format!("click {} 0 control", at(1, 0))), "ok");
+        assert_eq!(app.ask("links"), "ok https://example.com/a\\nhttps://example.com/a");
+    }
 }
 
 #[test]
@@ -14220,7 +14236,11 @@ fn a_terminals_programs_find_moonship_by_name_last_on_their_path() {
     let ms = Moonship::new();
     let dir = ms.dir.display().to_string();
     // As Ghostty does: the folder of the binary, last, and only once.
-    let shell = ms.open(&["sh", "-c", "command -v moonship; echo \"$PATH\" | tr : '\\n' | tail -n 1; echo done"]);
+    // An installed Moonship earlier on PATH would win this lookup.
+    let opened = ms.command(&["open", "--", "sh", "-c", "command -v moonship; echo \"$PATH\" | tr : '\\n' | tail -n 1; echo done"])
+        .env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(opened.status.success());
+    let shell = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     ms.wait_for_screen(&shell, |rows| rows.contains(&"done"));
     let screen = ms.ok(&["read", &shell]);
     let rows: Vec<&str> = screen.lines().collect();
@@ -14828,36 +14848,36 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
         assert_eq!(equivalent(&mut app, 0x03, COMMAND | CONTROL, ["\u{06}", "f", "F"]), "ok left", "{layout}");
     }
 
-    // 4. Windowed layout baseline: + sits on the traffic-light line (higher than
-    //    the card header's center), first row aligns with the Pane top, and
+    // 4. Windowed layout baseline: Commands sits on the traffic-light line (higher than
+    //    the card header's center), computer header aligns with the Pane top, and
     //    clicking the Sidebar head or lone card header moves the window.
-    let win_plus = windowed.find("button", "new").unwrap();
+    let win_commands = windowed.find("button", "commands").unwrap();
     let win_header = windowed.find("header", &id).unwrap();
-    let win_row = windowed.find("row", &id).unwrap();
+    let win_row = windowed.find("machine", "local").unwrap();
     let win_pane = windowed.find("pane", &id).unwrap();
-    assert!(win_plus[1] + win_plus[3] / 2 < win_header[1] + win_header[3] / 2, "windowed plus {win_plus:?} should align above header {win_header:?}");
-    assert_eq!(win_row[1], win_pane[1], "first row top should match pane top");
-    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    assert!(win_commands[1] + win_commands[3] / 2 < win_header[1] + win_header[3] / 2, "windowed commands {win_commands:?} should align above header {win_header:?}");
+    assert_eq!(win_row[1], win_pane[1], "computer header top should match pane top");
+    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
     assert_eq!(app.ask("moves"), "ok 1");
     app.click_at(windowed.center("header", &id));
     assert_eq!(app.ask("moves"), "ok 1,1");
 
-    // 5. Entering full screen (title bar and traffic lights hide): + shifts down
+    // 5. Entering full screen (title bar and traffic lights hide): Commands shifts down
     //    to center on the card header's line with clean clearance from the top
-    //    edge and above the first row; first row still aligns with the Pane top;
+    //    edge and above the computer header; computer header still aligns with the Pane top;
     //    clicking the Sidebar head or lone card header does NOT move the window.
     assert_eq!(app.ask("fullscreen enter"), "ok");
     let full = app.describe();
-    let full_plus = full.find("button", "new").unwrap();
+    let full_commands = full.find("button", "commands").unwrap();
     let full_header = full.find("header", &id).unwrap();
-    let full_row = full.find("row", &id).unwrap();
+    let full_row = full.find("machine", "local").unwrap();
     let full_pane = full.find("pane", &id).unwrap();
-    assert!(full_plus[1] > win_plus[1], "full-screen plus {full_plus:?} should drop off the traffic-light line {win_plus:?}");
-    assert_eq!(full_plus[1] + full_plus[3] / 2, full_header[1] + full_header[3] / 2, "full-screen plus {full_plus:?} should align with header {full_header:?}");
-    assert!(full_plus[1] >= full_header[1], "full-screen plus {full_plus:?} too close to screen top");
-    assert!(full_plus[1] + full_plus[3] < full_row[1], "full-screen plus {full_plus:?} overlaps first row {full_row:?}");
-    assert_eq!(full_row[1], full_pane[1], "first row top should still match pane top in full screen");
-    app.click_at((full_plus[0] / 2, full_plus[1] + full_plus[3] / 2));
+    assert!(full_commands[1] > win_commands[1], "full-screen commands {full_commands:?} should drop off the traffic-light line {win_commands:?}");
+    assert_eq!(full_commands[1] + full_commands[3] / 2, full_header[1] + full_header[3] / 2, "full-screen commands {full_commands:?} should align with header {full_header:?}");
+    assert!(full_commands[1] >= full_header[1], "full-screen commands {full_commands:?} too close to screen top");
+    assert!(full_commands[1] + full_commands[3] < full_row[1], "full-screen commands {full_commands:?} overlaps computer header {full_row:?}");
+    assert_eq!(full_row[1], full_pane[1], "computer header top should still match pane top in full screen");
+    app.click_at((full_commands[0] / 2, full_commands[1] + full_commands[3] / 2));
     app.click_at(full.center("header", &id));
     assert_eq!(app.ask("moves"), "ok 1,1", "full-screen clicks must not drag the window");
 
@@ -14866,7 +14886,7 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     //    with the Sidebar shown); leaving full screen restores the traffic-light strip.
     assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
     key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
-    let full_hidden = app.describe_until(|d| d.find("button", "new").is_none());
+    let full_hidden = app.describe_until(|d| d.find("button", "commands").is_none());
     let full_hidden_header = full_hidden.find("header", &id).unwrap();
     assert_eq!(full_hidden_header[1], full_header[1], "full-screen hidden-Sidebar top inset should match MARGIN {full_header:?}, got {full_hidden_header:?}");
     assert_eq!(full_hidden_header[0], full_hidden_header[1], "left and top margin should match in full screen with Sidebar hidden: {full_hidden_header:?}");
@@ -14885,15 +14905,15 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
 
     // Showing Sidebar again restores the windowed + button line and dragging.
     key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
-    let restored = app.describe_until(|d| d.find("button", "new").is_some());
-    assert_eq!(restored.find("button", "new"), Some(win_plus));
-    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    let restored = app.describe_until(|d| d.find("button", "commands").is_some());
+    assert_eq!(restored.find("button", "commands"), Some(win_commands));
+    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
     assert_eq!(app.ask("moves"), "ok 1,1,1");
 
     // 7. A failed full-screen transition restores windowed layout too.
     assert_eq!(app.ask("fullscreen fail"), "ok");
-    assert_eq!(app.describe().find("button", "new"), Some(win_plus));
-    app.click_at((win_plus[0] / 2, win_plus[1] + win_plus[3] / 2));
+    assert_eq!(app.describe().find("button", "commands"), Some(win_commands));
+    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
     assert_eq!(app.ask("moves"), "ok 1,1,1,1");
 
     // 8. One-Terminal window (ONE) also has Enter Full Screen (no duplicate),

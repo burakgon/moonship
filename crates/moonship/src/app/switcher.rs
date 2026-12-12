@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(results[0], Command::NewPaneBelow as u32);
         assert_eq!(
             actions().find(|a| a.id == results[0]).unwrap().shortcut(),
-            if cfg!(target_os = "linux") { "Super+Shift+D" } else { "⇧⌘D" }
+            if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" }
         );
         assert!(!matching_actions("").contains(&(Command::Quit as u32)));
         assert_eq!(matching_actions("rename term")[0], Command::RenameTerminal as u32);

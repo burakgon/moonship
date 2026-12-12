@@ -10,6 +10,7 @@ pub mod renderer;
 mod card;
 mod close_card;
 mod computers;
+mod connection;
 mod find_bar;
 mod hook_card;
 pub mod icons;

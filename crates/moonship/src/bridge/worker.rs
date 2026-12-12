@@ -48,7 +48,7 @@ fn device() -> io::Result<[u8; 16]> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Keeper {
+pub(crate) struct Keeper {
     pub pid: i32,
     started: u64,
 }
@@ -275,7 +275,7 @@ impl Drop for Local<'_> {
 /// One App must never silently switch machines, or bind old Terminal
 /// numbers to new programs after a reboot. The socket includes a digest
 /// of the host device ID and the Keeper's process identity.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Destination {
     pub name: String,
     paths: Paths,
@@ -283,6 +283,16 @@ pub struct Destination {
 }
 
 impl Destination {
+    // Listing a computer must never start or restart its transport.
+    pub(super) fn online(host: &Host) -> io::Result<Option<Self>> {
+        let paths = Paths::for_host(host)?;
+        if let Status::Online { epoch, .. } = paths.status()
+            && epoch.len() == 56 && paths.socket(&epoch).exists()
+        {
+            return Ok(Some(Self { name: host.name.clone(), paths, epoch }));
+        }
+        Ok(None)
+    }
     pub fn stream(&self) -> io::Result<UnixStream> {
         UnixStream::connect(self.paths.socket(&self.epoch))
     }

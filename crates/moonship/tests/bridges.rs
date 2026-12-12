@@ -274,6 +274,7 @@ impl App {
         use std::process::Stdio;
         let mut child = client
             .command(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", client.0.display()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -678,4 +679,552 @@ fn an_explicit_identity_is_an_ssh_argument_only_and_never_sent_to_the_host() {
     std::fs::remove_file(identity).unwrap();
     assert!(!dial().status.success());
     assert!(client.ok(&["bridge", "status", "studio"]).contains("identity file"));
+}
+
+impl App {
+    fn scene(&mut self) -> String {
+        self.ask("describe").replace("\\n", "\n")
+    }
+    fn click(&mut self, what: &str) {
+        let scene = self.scene();
+        let line = scene.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
+            .unwrap_or_else(|| panic!("missing {what}: {scene}"));
+        let b: Vec<i32> = line.split_whitespace().take(4).map(|n| n.parse().unwrap()).collect();
+        self.ask(&format!("click {} {}", b[0]+b[2]/2, b[1]+b[3]/2));
+    }
+}
+
+#[test]
+fn sidebar_switches_computers_without_confusing_identical_terminal_numbers() {
+    let pair=Pair::new();
+    let a=pair.here.ok(&["open","--","cat"]);
+    let b=pair.there.ok(&["open","--","cat"]);
+    assert_eq!(a,b);
+    let (a,b)=(a.trim(),b.trim());
+    let mut app=App::start(&pair.here,&["app","--control"]);
+    until(|| app.scene().contains(&format!("pane {a} ")));
+    let scene=app.scene();
+    assert!(scene.contains("machine local ") && scene.contains("add-computer sidebar "),"{scene}");
+    until(|| app.scene().contains(&format!("machine-row studio.{b} ")));
+    app.click(&format!("machine-row studio.{b}"));
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    app.ask("commit remote-only");
+    until(|| pair.there.ok(&["read",b]).contains("remote-only"));
+    assert!(!pair.here.ok(&["read",a]).contains("remote-only"));
+    app.click(&format!("machine-row local.{a}"));
+    until(|| app.scene().contains("active-computer local "));
+    app.ask("commit local-only");
+    until(|| pair.here.ok(&["read",a]).contains("local-only"));
+    assert!(!pair.there.ok(&["read",b]).contains("local-only"));
+    app.click("machine-new studio");
+    until(|| pair.there.ok(&["layout"]).matches("tab ").count()==2);
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
+    app.click("machine-new local");
+    until(|| pair.here.ok(&["layout"]).matches("tab ").count()==2);
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),2);
+    // A Core reply precedes the Sidebar snapshot. Wait until both
+    // trees have their new rows before aiming at the second header.
+    until(|| {
+        let scene = app.scene();
+        scene.matches("\nrow ").count() == 2 && scene.matches("machine-row studio.").count() == 2
+    });
+    app.click("machine-fold studio");
+    assert!(!app.scene().contains("machine-row studio."));
+    app.click("machine-fold studio");
+    app.click("machine-toggle studio");
+    until(|| pair.here.ok(&["bridge","status","studio"]).contains("offline"));
+    assert!(pair.there.ok(&["read",b]).contains("remote-only"));
+    until(|| app.scene().lines().any(|l| l.starts_with("machine studio ") && l.contains("offline")));
+    app.click("machine-toggle studio");
+    until(|| app.scene().contains(&format!("machine-row studio.{b} ")));
+    app.click("add-computer sidebar");
+    assert!(app.scene().contains("field route "), "{}",app.scene());
+}
+
+#[test]
+fn listing_offline_computers_never_dials_and_plus_connects_only_the_chosen_host() {
+    let pair = Pair::new();
+    pair.run(&["bridge", "disconnect", "studio"]);
+    pair.here.ok(&["bridge", "add", "spare", "different"]);
+    let first = pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains("machine studio "));
+    app.click("machine-fold studio");
+    app.click("machine-manage studio");
+    assert!(app.scene().contains("computer studio "));
+    app.click("close map");
+    assert_eq!(std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().count(), 1);
+    app.click("machine-new studio");
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    until(|| pair.there.ok(&["layout"]).matches("tab ").count() == 1);
+    assert!(pair.here.ok(&["bridge", "status", "spare"]).contains("offline"));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
+    app.click("machine-toggle studio");
+    until(|| app.scene().lines().any(|s|s.starts_with("machine studio ") && s.contains("offline")));
+    app.ask("commit dropped-while-offline");
+    app.click(&format!("machine-row local.{}", first.trim()));
+    until(|| app.scene().contains("active-computer local "));
+    app.ask("commit safe-here");
+    until(|| pair.here.ok(&["read",first.trim()]).contains("safe-here"));
+    assert!(!pair.here.ok(&["read",first.trim()]).contains("dropped-while-offline"));
+    app.click("machine-new studio");
+    until(|| pair.there.ok(&["layout"]).matches("tab ").count()==2);
+    app.click("machine-fold studio");
+    assert!(!app.scene().contains("\nrow "));
+    assert!(app.scene().contains("\npane "));
+    app.click("machine-new studio");
+    until(|| app.scene().matches("\nrow ").count()==3);
+    assert_eq!(std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().count(), 3);
+}
+
+#[test]
+fn changing_hosts_from_a_remote_window_keeps_the_local_shell_local() {
+    let pair = Pair::new();
+    let there = pair.there.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    app.click("machine-new local");
+    until(|| app.scene().contains("active-computer local ") && app.scene().contains("\npane "));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
+    app.ask("commit echo local-shell");
+    until(|| pair.here.ok(&["read","1"]).contains("local-shell"));
+    assert!(!pair.there.ok(&["read",there.trim()]).contains("local-shell"));
+    app.click("machine studio");
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    app.ask("commit there-again");
+    until(|| pair.there.ok(&["read",there.trim()]).contains("there-again"));
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),1);
+}
+
+fn rect_of(scene: &str, prefix: &str) -> [i32; 4] {
+    let line = scene
+        .lines()
+        .find(|l| l.starts_with(prefix))
+        .unwrap_or_else(|| panic!("missing {prefix:?} in:\n{scene}"));
+    let v: Vec<i32> = line
+        .split_whitespace()
+        .skip(2)
+        .take(4)
+        .map(|x| x.parse().unwrap())
+        .collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+fn click_rect(app: &mut App, rect: [i32; 4]) {
+    app.ask(&format!("click {} {}", rect[0] + rect[2] / 2, rect[1] + rect[3] / 2));
+}
+
+fn send_key(app: &mut App, code: u16, mods: usize) {
+    app.ask(&format!("key down {code:x} {mods:x} - - -"));
+}
+
+fn write_fake_ssh(here: &Client, there: &Client, succeed: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let ssh = here.0.join("ssh");
+    let bin = env!("CARGO_BIN_EXE_moonship");
+    let body = if succeed {
+        format!(
+            "#!/bin/sh\nset -eu\necho \"$*\" >> '{local}/ssh_calls'\nexec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' '{bin}' bridge serve\n",
+            local = here.0.display(),
+            remote = there.0.display(),
+        )
+    } else {
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{local}/ssh_calls'\necho 'Permission denied (publickey).' >&2\nexit 255\n",
+            local = here.0.display(),
+        )
+    };
+    std::fs::write(&ssh, body).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn maybe_save_frame(app: &mut App, dir: &std::path::Path, name: &str) {
+    let frame = dir.join(format!("{name}.png"));
+    app.ask(&format!("frame {}", frame.display()));
+    assert!(frame.metadata().unwrap().len() > 1000, "{name}");
+    if let Ok(out_dir) = std::env::var("MOONSHIP_TEST_MAP_DIR") {
+        let dest = PathBuf::from(out_dir).join(format!("{name}.png"));
+        std::fs::copy(&frame, dest).unwrap();
+    }
+}
+
+#[test]
+fn first_run_keyboard_flow_text_editing_and_save_connect() {
+    let (here, there) = (Client::new(), Client::new());
+    write_fake_ssh(&here, &there, true);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+
+    // First-run empty state has a clear Add computer action.
+    let empty = app.ask("describe").replace("\\n", "\n");
+    assert!(empty.contains("map card ") && empty.contains(" empty\n"), "{empty}");
+    assert!(empty.contains("add computer "), "{empty}");
+    maybe_save_frame(&mut app, &here.0, "empty_dark");
+
+    // Return on empty map opens the Add computer form immediately.
+    send_key(&mut app, 0x24, 0);
+    let form = app.ask("describe").replace("\\n", "\n");
+    assert!(form.contains(" add\n") && form.contains("field name ") && form.contains(" active "), "{form}");
+    maybe_save_frame(&mut app, &here.0, "add_empty_dark");
+
+    // Exercise typing, caret Left/Right, Shift-selection, Backspace, Select All, and Paste.
+    app.ask("commit studxo");
+    send_key(&mut app, 0x7b, 0); // Left -> before 'o'
+    send_key(&mut app, 0x33, 0); // Backspace -> deletes 'x' -> "studo"
+    app.ask("commit i"); // inserts 'i' -> "studio"
+    let edited = app.ask("describe").replace("\\n", "\n");
+    assert!(edited.contains(" active studio\n"), "{edited}");
+
+    // Tab advances to SSH route; paste with leading newline/tabs is sanitized.
+    send_key(&mut app, 0x30, 0);
+    app.ask("paste   dev@wrong.local");
+    // Select All (Command::SelectAll = 21) and replace with real route.
+    app.ask("command 21");
+    app.ask("paste dev@studio");
+    // Shift+Left selects 'o', Backspace removes it, commit 'o' restores it.
+    send_key(&mut app, 0x7b, 1 << 17);
+    send_key(&mut app, 0x33, 0);
+    app.ask("commit o");
+    let ready = app.ask("describe").replace("\\n", "\n");
+    assert!(ready.contains("field route ") && ready.contains(" active dev@studio\n"), "{ready}");
+    maybe_save_frame(&mut app, &here.0, "add_filled_dark");
+
+    // Return submits: saves AND connects automatically.
+    send_key(&mut app, 0x24, 0);
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" list\n") && s.contains("computer studio ") && s.contains("online")
+    });
+    assert!(here.ok(&["bridge", "status", "studio"]).contains("online"));
+}
+
+#[test]
+fn new_bridge_connect_failure_offers_retry_and_edit_without_readding() {
+    let (here, there) = (Client::new(), Client::new());
+    write_fake_ssh(&here, &there, false);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 500");
+    app.ask("computers");
+
+    let empty = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&empty, "add computer "));
+
+    app.ask("commit lab");
+    send_key(&mut app, 0x30, 0); // Tab to route
+    app.ask("commit dev@wrong-host");
+    let filled = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&filled, "save map "));
+
+    // Bridge is saved on disk, connect fails, UI stays in retry/edit with Name locked.
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" retry\n") && s.contains("map error ")
+    });
+    let failed = app.ask("describe").replace("\\n", "\n");
+    assert!(failed.contains("field name ") && failed.contains(" locked lab\n"), "{failed}");
+    assert!(failed.contains("field route ") && failed.contains(" active dev@wrong-host\n"), "{failed}");
+    assert!(failed.contains("Saved") && failed.contains("Permission denied"), "{failed}");
+    assert!(here.ok(&["bridge", "list"]).contains("lab\tdev@wrong-host"));
+    maybe_save_frame(&mut app, &here.0, "add_retry_error_dark");
+
+    // Clicking Retry without changing the route retries connect, NEVER "add" (no "already exists").
+    click_rect(&mut app, rect_of(&failed, "save map "));
+    until(|| {
+        std::fs::read_to_string(here.0.join("ssh_calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+            >= 2
+            && !app.ask("describe").contains("map pending ")
+    });
+    let after_retry = app.ask("describe").replace("\\n", "\n");
+    assert!(!after_retry.contains("already exists"), "{after_retry}");
+    assert!(after_retry.contains(" retry\n"), "{after_retry}");
+
+    // Now edit the route and switch fake SSH to succeed; Save & Retry updates via "set" and connects.
+    write_fake_ssh(&here, &there, true);
+    app.ask("command 21"); // Select All in active route field
+    app.ask("paste dev@lab.local --port 2222");
+    let edited = app.ask("describe").replace("\\n", "\n");
+    assert!(edited.contains(" active dev@lab.local --port 2222\n"), "{edited}");
+    click_rect(&mut app, rect_of(&edited, "save map "));
+
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" list\n") && s.contains("computer lab ") && s.contains("online")
+    });
+    let list = here.ok(&["bridge", "list"]);
+    assert!(list.contains("lab\tdev@lab.local --port 2222\tonline"), "{list}");
+}
+
+#[test]
+fn editing_routes_and_removing_a_bridge_require_confirmation_and_preserve_remote_terminals() {
+    let pair = Pair::new();
+    let remote_id = pair.there.ok(&["open", "--", "cat"]);
+    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 500");
+    app.ask("computers");
+
+    // Edit route of existing "build" Bridge.
+    let list_scene = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&list_scene, "edit build "));
+    let edit_scene = app.ask("describe").replace("\\n", "\n");
+    assert!(edit_scene.contains(" edit\n") && edit_scene.contains(" locked build\n"), "{edit_scene}");
+    maybe_save_frame(&mut app, &pair.here.0, "edit_route_dark");
+    app.ask("paste b@2001:db8::9 --port 2222");
+    click_rect(&mut app, rect_of(&edit_scene, "save map "));
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" list\n") && pair.here.ok(&["bridge", "list"]).contains("b@2001:db8::9 --port 2222")
+    });
+
+    // Click Remove on live "studio" Bridge -> must show confirmation before removing.
+    let list_scene = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&list_scene, "remove studio "));
+    let confirm = app.ask("describe").replace("\\n", "\n");
+    assert!(
+        confirm.contains(" confirm-remove\n")
+            && confirm.contains("confirm-remove studio ")
+            && confirm.contains("cancel map "),
+        "{confirm}"
+    );
+    assert!(pair.here.ok(&["bridge", "list"]).contains("studio"));
+    maybe_save_frame(&mut app, &pair.here.0, "confirm_remove_dark");
+
+    // Cancel keeps the Bridge intact and still online.
+    click_rect(&mut app, rect_of(&confirm, "cancel map "));
+    let back = app.ask("describe").replace("\\n", "\n");
+    assert!(back.contains(" list\n") && back.contains("computer studio "), "{back}");
+    assert!(pair.here.ok(&["bridge", "status", "studio"]).contains("online"));
+
+    // Confirm removal disconnects and deletes the Bridge, leaving remote Terminals running.
+    click_rect(&mut app, rect_of(&back, "remove studio "));
+    let confirm = app.ask("describe").replace("\\n", "\n");
+    click_rect(&mut app, rect_of(&confirm, "confirm-remove studio "));
+    until(|| !pair.here.ok(&["bridge", "list"]).contains("studio"));
+    until(|| {
+        let s = app.ask("describe").replace("\\n", "\n");
+        s.contains(" list\n") && !s.contains("computer studio ")
+    });
+    assert!(pair.there.ok(&["layout"]).contains(&format!("tab {}", remote_id.trim())));
+}
+
+#[test]
+fn map_is_responsive_in_small_windows_light_theme_and_hides_bridge_edits_for_incoming() {
+    let pair = Pair::new();
+    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    pair.here.ok(&["open", "--", "cat"]);
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    std::fs::write(pair.here.0.join("config/settings"), "theme = light\n").unwrap();
+
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+    maybe_save_frame(&mut app, &pair.here.0, "populated_light");
+
+    // Compact small window: every control stays visible, non-overlapping, inside the card.
+    app.ask("resize 320 340");
+    let small = app.ask("describe").replace("\\n", "\n");
+    let card = rect_of(&small, "map card ");
+    let inside = |r: [i32; 4]| {
+        r[2] > 0
+            && r[3] > 0
+            && r[0] >= card[0]
+            && r[1] >= card[1]
+            && r[0] + r[2] <= card[0] + card[2]
+            && r[1] + r[3] <= card[1] + card[3]
+    };
+    let overlaps = |a: [i32; 4], b: [i32; 4]| {
+        a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]
+    };
+    let add = rect_of(&small, "add computer ");
+    let close = rect_of(&small, "close map ");
+    let open = rect_of(&small, "open build ");
+    let conn = rect_of(&small, "connect build ");
+    let edit = rect_of(&small, "edit build ");
+    let rem = rect_of(&small, "remove build ");
+    for r in [add, close, open, conn, edit, rem] {
+        assert!(inside(r), "rect {r:?} outside card {card:?} in:\n{small}");
+    }
+    assert!(!overlaps(add, close));
+    for (i, a) in [open, conn, edit, rem].iter().enumerate() {
+        for b in &[open, conn, edit, rem][i + 1..] {
+            assert!(!overlaps(*a, *b), "buttons {a:?} and {b:?} overlap in:\n{small}");
+        }
+    }
+    maybe_save_frame(&mut app, &pair.here.0, "compact_light");
+
+    // Small window in Add mode keeps fields and actions inside the card without overlap.
+    click_rect(&mut app, add);
+    app.ask("resize 320 290");
+    let small_add = app.ask("describe").replace("\\n", "\n");
+    let add_card = rect_of(&small_add, "map card ");
+    let name_f = rect_of(&small_add, "field name ");
+    let route_f = rect_of(&small_add, "field route ");
+    let cancel_b = rect_of(&small_add, "cancel map ");
+    let save_b = rect_of(&small_add, "save map ");
+    for r in [name_f, route_f, cancel_b, save_b] {
+        assert!(
+            r[2] > 0
+                && r[3] > 0
+                && r[0] >= add_card[0]
+                && r[1] >= add_card[1]
+                && r[0] + r[2] <= add_card[0] + add_card[2]
+                && r[1] + r[3] <= add_card[1] + add_card[3],
+            "edit rect {r:?} outside {add_card:?}:\n{small_add}"
+        );
+    }
+    assert!(!overlaps(name_f, route_f));
+    assert!(!overlaps(route_f, save_b));
+    assert!(!overlaps(cancel_b, save_b));
+    drop(app);
+
+    // Incoming SSH connection on the remote host only exposes Disconnect (never Open/Edit/Remove).
+    pair.there.ok(&["open", "--", "cat"]);
+    let mut remote_app = App::start(&pair.there, &["app", "--control"]);
+    until(|| remote_app.ask("describe").contains("pane "));
+    remote_app.ask("resize 850 480");
+    remote_app.ask("computers");
+    let host_scene = remote_app.ask("describe").replace("\\n", "\n");
+    assert!(host_scene.contains("computer @") && host_scene.contains("incoming"), "{host_scene}");
+    assert!(host_scene.contains("disconnect @"), "{host_scene}");
+    assert!(!host_scene.contains("open @") && !host_scene.contains("edit @") && !host_scene.contains("remove @"), "{host_scene}");
+}
+
+#[test]
+fn map_keyboard_shortcuts_validation_and_focus_unwind_cleanly() {
+    let pair = Pair::new();
+    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
+    pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.ask("describe").contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+
+    // '+' opens Add form; submitting empty shows validation error without saving.
+    app.ask("key down 18 20000 2b 3d 2b"); // '+'
+    let add = app.ask("describe").replace("\\n", "\n");
+    assert!(add.contains(" add\n"), "{add}");
+    click_rect(&mut app, rect_of(&add, "save map "));
+    let err = app.ask("describe").replace("\\n", "\n");
+    assert!(err.contains("map error ") && err.contains("Enter a name"), "{err}");
+
+    // Helpful SSH route validation for pasted "ssh ..." and "host:port".
+    app.ask("commit demo");
+    send_key(&mut app, 0x30, 0); // Tab to route
+    app.ask("commit ssh dev@demo.local");
+    send_key(&mut app, 0x24, 0); // Return -> submits -> validation hint
+    let ssh_err = app.ask("describe").replace("\\n", "\n");
+    assert!(ssh_err.contains("map error ") && ssh_err.contains("Omit \"ssh\""), "{ssh_err}");
+
+    app.ask("command 21"); // Select All
+    app.ask("paste dev@demo.local:2222");
+    send_key(&mut app, 0x24, 0);
+    let port_err = app.ask("describe").replace("\\n", "\n");
+    assert!(port_err.contains("map error ") && port_err.contains("--port 2222"), "{port_err}");
+
+    // Clicking inside the route field near its start places caret there so typing inserts at start.
+    let route_box = rect_of(&port_err, "field route ");
+    app.ask(&format!("click {} {}", route_box[0] + 2, route_box[1] + route_box[3] / 2));
+    app.ask("commit x");
+    let clicked = app.ask("describe").replace("\\n", "\n");
+    assert!(clicked.contains(" active xdev@demo.local:2222\n"), "{clicked}");
+
+    // Esc exits Add back to List; 'e' edits selected host; Esc back to List; Backspace opens Remove confirm; Esc back; Esc closes map.
+    send_key(&mut app, 0x35, 0);
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
+    app.ask("key down 0e 0 65 65 45"); // 'e'
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" edit\n"));
+    send_key(&mut app, 0x35, 0);
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
+    send_key(&mut app, 0x33, 0); // Backspace -> confirm-remove
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" confirm-remove\n"));
+    send_key(&mut app, 0x35, 0);
+    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
+    send_key(&mut app, 0x35, 0); // Esc in list -> closes overlay
+    assert!(!app.ask("describe").contains("map card "));
+    assert!(!pair.here.ok(&["bridge", "list"]).contains("demo"));
+}
+
+
+#[test]
+fn a_hidden_sidebar_can_be_reopened_while_the_selected_host_is_offline() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&["open","--","cat"]);
+    let local = pair.here.ok(&["open","--","cat"]);
+    let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
+    until(||app.scene().contains(&format!("machine-row local.{} ",local.trim())));
+    app.ask("toggle-sidebar");
+    assert!(!app.scene().contains("machine studio "));
+    pair.run(&["bridge","disconnect","studio"]);
+    until(||app.scene().contains("bridge studio 0 0 0 0 offline"));
+    app.ask("toggle-sidebar");
+    until(||app.scene().contains("machine studio "));
+    app.click("machine local");
+    until(||app.scene().contains("active-computer local "));
+    app.ask("commit still-local");
+    until(||pair.here.ok(&["read",local.trim()]).contains("still-local"));
+    assert!(!pair.there.ok(&["read",id.trim()]).contains("still-local"));
+}
+
+#[test]
+fn a_parked_local_keeper_can_be_restarted_with_its_own_plus() {
+    let pair = Pair::new();
+    pair.here.ok(&["open","--","cat"]);
+    pair.there.ok(&["open","--","cat"]);
+    let mut app=App::start(&pair.here,&["app","--control"]);
+    until(||app.scene().contains("machine-row studio.1 "));
+    app.click("machine studio");
+    until(||app.scene().contains("bridge studio 0 0 0 0 online"));
+    pair.here.ok(&["shutdown"]);
+    until(||!app.scene().contains("machine-row local.1 "));
+    app.click("machine-new local");
+    until(||app.scene().contains("active-computer local ") && app.scene().contains("\npane "));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),1);
+}
+
+#[test]
+fn folded_computers_still_report_waiting_agents_and_can_take_focus() {
+    let pair = Pair::new();
+    let script=r#"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=permission\033\\'; exec cat"#;
+    let id=pair.there.ok(&["open","--","sh","-c",script]);
+    pair.here.ok(&["open","--","cat"]);
+    let mut app=App::start(&pair.here,&["app","--control"]);
+    until(||app.scene().contains("machine-row studio.1 "));
+    app.ask("focus out");
+    app.click("machine-fold studio");
+    pair.there.ok(&["write",id.trim(),"\r"]);
+    until(|| app.ask("badge").trim()=="ok 1");
+    app.ask("show-waiting-agent");
+    until(||app.scene().contains("bridge studio 0 0 0 0 online"));
+    assert!(app.scene().contains("\nrow 1 "));
+}
+
+#[test]
+fn the_submit_action_stays_inside_short_windows_including_after_validation() {
+    let here=Client::new();
+    here.ok(&["open","--","cat"]);
+    let mut app=App::start(&here,&["app","--control"]);
+    until(||app.scene().contains("pane 1 "));
+    app.ask("resize 320 240");
+    app.click("add-computer sidebar");
+    for expected in [" add\n","map error "]{
+        let s=app.scene();
+        assert!(s.contains(expected),"{s}");
+        let [x,y,w,h]=rect_of(&s,"map card ");
+        let [bx,by,bw,bh]=rect_of(&s,"save map ");
+        let [_,fy,_,fh]=rect_of(&s,"field route ");
+        assert!(bx>=x && by>=fy+fh && bx+bw<=x+w && by+bh<=y+h,"{s}");
+        app.click("save map");
+    }
 }

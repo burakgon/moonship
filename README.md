@@ -33,7 +33,7 @@
 
 ## Connect computers
 
-Open **View → Computers** to see which computers are online, the route to each one and its latest round trip. Open a Bridge to work in the other computer's Sidebar, or use the CLI. When a link breaks, the programs keep running there. Moonship keeps your last screen visible and waits for a fresh one before accepting input.
+Click **Add computer** at the bottom of the Sidebar. Each computer has its own heading and **+** button. Click a Terminal to switch computers in the same window. Use the power button to connect or disconnect. **•••** opens the route details, where you can edit the address or remove the computer. When a link breaks, the programs keep running there. Moonship keeps your last screen visible and waits for a fresh one before accepting input.
 
 <p align="center">
   <img src="docs/images/computers.png" width="850" alt="The Computers map with a connected studio and an offline build host. This illustration uses two isolated local test profiles.">
@@ -87,13 +87,19 @@ Moonship refreshes its installed skill on app updates and at launch. It preserve
 
 ## The window
 
+On Linux, **F10** opens the GTK menu. The button on the left toggles the Sidebar, and the magnifying glass on the right searches the current Terminal. See the [Linux guide](docs/linux.md) for shortcuts and setup on Wayland and X11.
+
+<p align="center">
+  <img src="docs/images/linux-sidebar.png" width="850" alt="Moonship on Linux with the GTK menu open, a local Terminal, Studio connected and Workshop offline. The test uses isolated local profiles.">
+</p>
+
 **Tabs and panes are the same thing.** Drag a row beside another to make a split. Drag it out to make it a tab again. Its Helpers follow it. Pin the ones you keep at the top.
 
-**Find that counts.** ⌘F shows "3 of 14" as you type, matching case only when you type a capital.
+**Find that counts.** ⌘F on macOS or Ctrl+Shift+F on Linux shows "3 of 14" as you type, matching case only when you type a capital.
 
-**Copy without the mouse.** ⇧⌘C puts a cursor in the history: move as in vim, select cells, lines or a block, search with `/`, and `y` copies. Your program keeps writing underneath.
+**Copy without the mouse.** Press ⇧⌘C on macOS or Ctrl+Shift+X on Linux to put a cursor in the history. Move as in vim, select cells, lines or a block, search with `/`, and `y` copies. Your program keeps writing underneath.
 
-**Links and files.** ⌘-click opens a link, even one wrapped across lines; drop a file and its path is typed, escaped for the shell. Closing a terminal whose program is still at work asks first.
+**Links and files.** ⌘-click on macOS or Ctrl+click on Linux opens a link, even one wrapped across lines. Drop a file and its path is typed, escaped for the shell. Closing a terminal whose program is still at work asks first.
 
 **Any terminal, from anywhere.** `moonship attach <id>` shows a Moonship terminal inside any other terminal and lets you type into it; Ctrl-\ lets go.
 
