@@ -189,9 +189,16 @@ and exercises the signed app before notarization. Run
 local build. It uses a private runtime, home, test keychain and loopback
 fixture. It also sends mouse events through AppKit to the tab strip and
 Chrome navigation controls, checks the resulting page and verifies
-two browser panes can coexist in a split. The existing Moonship.dmg, update archive and update.txt feed
-carry the browser and terminal together. The first visit to a page
-requires no separate installation or browser download.
+two browser panes can coexist in a split.
+
+The disk image and [updates](0007-moonship-updates-itself-with-the-systems-tools.md)
+deliver the browser and terminal in one signed app. The first visit to a page
+requires no separate installation or browser download. Before signing,
+the build uses macOS file compression for static Chromium resources,
+including every locale. The executable code stays uncompressed. When an
+archive loses this storage optimization, the updater tries to restore it
+on a verified copy and checks the signature again. Filesystems without
+compression can use the same files.
 
 The installed Moonship skill has an independent revision. To change its
 description or stub, append a new file under `crates/moonship/skills` and

@@ -13783,6 +13783,10 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(!ok && said.contains("not newer"), "{said}");
     untouched("not newer");
+    publish("99.0.0", "98.0.0", BUNDLE_ID);
+    let (ok, said) = update(&["update"]);
+    assert!(!ok && said.contains("differs from the requested"), "{said}");
+    untouched("different signed version");
     // One signed as another app.
     publish("99.0.0", "99.0.0", "com.example.other");
     let (ok, said) = update(&["update"]);
@@ -13832,6 +13836,108 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     assert_eq!(std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim(), keeper);
     ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
     assert_eq!(ms.ok(&["layout"]), format!("tab {id}\n"));
+}
+
+/// Exercise the actual publisher, including a change beyond the first
+/// block of an existing resource. Missing downloads prove which path won.
+#[test]
+fn the_updater_uses_only_the_delta_and_falls_back_to_xz_then_zip() {
+    use std::fs;
+    use std::path::Path;
+    let ms = Moonship::new();
+    let installed = ms.dir.join("Applications/Moonship.app");
+    let current = env!("CARGO_PKG_VERSION");
+    let release = ms.dir.join("release");
+    let next = release.join("Moonship.app");
+    let binary = installed.join("Contents/MacOS/moonship");
+    let feed = release.join("update.txt");
+    let resource = "Contents/Resources/data";
+    let prepare = |path: &Path, version: &str, total| {
+        make_bundle(path, version, BUNDLE_ID);
+        fs::create_dir_all(path.join("Contents/Resources")).unwrap();
+        fs::write(path.join(resource), vec![42; total]).unwrap();
+        let signed = Command::new("codesign").args(["--force", "--sign", "-", "--identifier", BUNDLE_ID]).arg(path).output().unwrap();
+        assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+    };
+    fs::create_dir_all(&release).unwrap();
+    let reset = || prepare(&installed, current, 65_536);
+    reset();
+    prepare(&next, "99.0.0", 131_073);
+    let patch = release.join("change");
+    let generate = |out: &Path| {
+        let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/update-delta.py");
+        let made = Command::new("/usr/bin/python3").arg("-I").arg(tool).arg(&installed).arg(&next).arg(out).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    };
+    generate(&patch);
+    let compact = release.join("full.tar.xz");
+    let zip = release.join("legacy.zip");
+    let describe = |path: &Path| {
+        let bytes = fs::metadata(path).unwrap().len();
+        let hash = Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(path).output().unwrap();
+        let text = String::from_utf8(hash.stdout).unwrap();
+        format!("{bytes} {} file://{}", &text[..64], path.display())
+    };
+    let publish = |extra: &str| {
+        fs::write(&feed, format!("version 99.0.0\nurl file://{}\n{extra}\n", zip.display())).unwrap();
+    };
+    let update = |args: &[&str]| {
+        ms.command_from(&binary, args)
+            .env("MOONSHIP_UPDATE_FEED", format!("file://{}", feed.display()))
+            .env("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\""))
+            .output().unwrap()
+    };
+    let run = || {
+        let out = update(&["update"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(bundle_version(&installed), "99.0.0");
+        assert_eq!(fs::read(installed.join(resource)).unwrap(), fs::read(next.join(resource)).unwrap());
+    };
+    // There is no archive. The update must reconstruct the signed app
+    // without the old ZIP, even if the feed lists another delta last.
+    let base = describe(&binary).split_whitespace().nth(1).unwrap().to_owned();
+    let valid = describe(&patch);
+    publish(&format!("delta {current} {base} {valid}\ndelta 0.0.1 {base} {valid}"));
+    assert!(update(&["update", "--check"]).status.success());
+    assert_eq!(bundle_version(&installed), current);
+    run();
+
+    reset();
+    // A valid patch from a different version must not be used.
+    publish(&format!("delta 0.0.1 {base} {valid}"));
+    assert!(!update(&["update"]).status.success());
+    assert_eq!(bundle_version(&installed), current);
+    // A different build of the same version must skip the patch too.
+    publish(&format!("delta {current} {} {valid}", "0".repeat(64)));
+    assert!(!update(&["update"]).status.success());
+    assert_eq!(bundle_version(&installed), current);
+    // A bad checksum must reject even an otherwise valid update.
+    let bad = format!("{} {} file://{}", fs::metadata(&patch).unwrap().len(), "0".repeat(64), patch.display());
+    publish(&format!("delta {current} {base} {bad}"));
+    assert!(!update(&["update"]).status.success());
+    assert_eq!(bundle_version(&installed), current);
+
+    // Corrupt a block, then advertise the corrupted file's true hash.
+    // A fresh extraction from xz must work without a ZIP.
+    fs::write(&patch, b"broken").unwrap();
+    assert!(Command::new("/usr/bin/tar").arg("-C").arg(&release).arg("-cJf").arg(&compact).arg("Moonship.app").status().unwrap().success());
+    publish(&format!("delta {current} {base} {}\nxz {}", describe(&patch), describe(&compact)));
+    run();
+
+    reset();
+    let xz = describe(&compact);
+    fs::write(&compact, b"truncated").unwrap();
+    assert!(Command::new("ditto").args(["-c", "-k", "--keepParent"]).arg(&next).arg(&zip).status().unwrap().success());
+    publish(&format!("delta {current} {base} {valid}\nxz {xz}"));
+    run();
+
+    reset();
+    // Additions, removals or a different link structure require a
+    // full archive. No unusable patch should be offered.
+    fs::write(next.join("Contents/Resources/added"), "x").unwrap();
+    let absent = release.join("absent");
+    generate(&absent);
+    assert!(!absent.exists());
 }
 
 /// Publishes a release in `release`, as a feed there tells of it: an app

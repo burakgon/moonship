@@ -30,6 +30,14 @@ name='Chromium Embedded Framework'
 framework="$frameworks/$name.framework"
 mkdir -p "$framework/Versions"
 mv "$sdk/Release/$name.framework" "$framework/Versions/A"
+# Keep all Chromium locales. Only data files use transparent filesystem
+# compression. A same-volume clone would skip compression entirely.
+resources="$framework/Versions/A/Resources"
+mv "$resources" "$stage/resources"
+if ! ditto --noclone --hfsCompression "$stage/resources" "$resources"; then
+    rm -rf "$resources"
+    mv "$stage/resources" "$resources"
+fi
 ln -s A "$framework/Versions/Current"
 for item in "$name" Libraries Resources; do
     ln -s "Versions/Current/$item" "$framework/$item"

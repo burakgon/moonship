@@ -175,18 +175,18 @@ impl Updater {
     /// At quit: installs what is ready, here and now, so that the next
     /// launch is of it. Whether it did.
     pub fn install_ready(&self) -> bool {
-        let (app, source) = {
+        let (app, source, expected) = {
             let mut state = lock(&self.shared);
             match (&state.stage, &state.fetched, &state.source) {
                 (Stage::Ready(version), Some(app), Some(source)) => {
-                    let ready = (app.clone(), source.clone());
+                    let ready = (app.clone(), source.clone(), *version);
                     state.stage = Stage::Installing(*version);
                     ready
                 }
                 _ => return false,
             }
         };
-        let installed = install(&source, &app, &self.bundle);
+        let installed = install(&source, &app, &self.bundle, expected);
         let mut state = lock(&self.shared);
         state.stage = match installed {
             Ok(version) => Stage::Installed(version),
@@ -197,10 +197,10 @@ impl Updater {
 }
 
 /// Installs `app` in the bundle's place, one update at a time.
-fn install(source: &Source, app: &Path, bundle: &Path) -> Result<Version, String> {
+fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) -> Result<Version, String> {
     let cache = update::cache();
     let _lock = update::Lock::take(&cache)?;
-    let version = update::install(source, app, bundle)?;
+    let version = update::install(source, app, bundle, expected)?;
     let _ = std::fs::remove_dir_all(cache.join(version.to_string()));
     Ok(version)
 }
@@ -294,7 +294,7 @@ impl Worker {
         let Some(release) = lock(&self.shared).release.clone() else { return false };
         tell(Stage::Fetching(release.version));
         let cache = update::cache();
-        let fetched = update::Lock::take(&cache).and_then(|_lock| update::fetch(source, &release, &cache));
+        let fetched = update::Lock::take(&cache).and_then(|_lock| update::fetch(source, &release, &cache, &self.bundle));
         match fetched {
             Ok(app) => {
                 lock(&self.shared).fetched = Some(app);
@@ -316,7 +316,7 @@ impl Worker {
         };
         let Some((app, version)) = fetched else { return };
         tell(Stage::Installing(version));
-        match install(source, &app, &self.bundle) {
+        match install(source, &app, &self.bundle, version) {
             Ok(version) => tell(Stage::Installed(version)),
             Err(why) => {
                 eprintln!("moonship: cannot install Moonship {version}: {why}");

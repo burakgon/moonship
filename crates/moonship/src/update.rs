@@ -1,14 +1,19 @@
 //! Updates (ADR-0007). Moonship fetches its newer versions itself, as
 //! Sparkle does for Rex and Ghostty, with the system's own tools: curl for
-//! the feed and the archive, ditto to unpack and copy it, and codesign to
+//! the feed and the archive, tar or ditto to unpack it, and codesign to
 //! check that BGN Research signed it. A version takes the running bundle's
 //! place by two renames, and the Keeper and the Core hand off to it
 //! (ADR-0005): no Terminal closes.
+
+mod delta;
 
 use crate::cli;
 use crate::sys;
 use crate::wire::{Reply, Request};
 use std::fmt;
+use std::fs;
+use std::os::macos::fs::MetadataExt;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -54,11 +59,49 @@ impl fmt::Display for Version {
     }
 }
 
+/// Compact archives and deltas have a size and digest for early
+/// rejection. Only the signed app inside establishes trust.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Asset {
+    bytes: usize,
+    digest: String,
+    url: String,
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Asset {
+    fn parse(text: &str, limit: usize) -> Option<Self> {
+        let mut parts = text.split_whitespace();
+        let bytes = parts.next()?.parse().ok()?;
+        let digest = parts.next()?;
+        let url = parts.next()?;
+        if !(1..=limit).contains(&bytes) || !valid_digest(digest) || parts.next().is_some() {
+            return None;
+        }
+        Some(Self { bytes, digest: digest.to_ascii_lowercase(), url: url.into() })
+    }
+}
+
+const MAX_ARCHIVE: usize = 512 * 1024 * 1024;
+
+/// The signed executable also seals the bundle's resources. A rebuild
+/// with the same version number must skip a patch made from other bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Delta {
+    executable: String,
+    asset: Asset,
+}
+
 /// A release, as the feed tells of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
     pub url: String,
+    compact: Option<Asset>,
+    delta: Option<Delta>,
 }
 
 impl Release {
@@ -66,14 +109,31 @@ impl Release {
     /// A line of another name is for a later version to read, and skipped.
     pub fn parse(feed: &str) -> Option<Release> {
         let (mut version, mut url) = (None, None);
+        let (mut compact, mut delta) = (None, None);
         for line in feed.lines() {
             match line.trim().split_once(' ') {
                 Some(("version", told)) => version = Version::parse(told.trim()),
                 Some(("url", told)) => url = Some(told.trim().to_owned()).filter(|url| !url.is_empty()),
+                Some(("xz", told)) => compact = Asset::parse(told, MAX_ARCHIVE),
+                Some(("delta", told)) => {
+                    if let Some((base, rest)) = told.trim().split_once(' ')
+                        && Version::parse(base) == Some(Version::current())
+                        && let Some((executable, fields)) = rest.trim().split_once(' ')
+                        && valid_digest(executable)
+                        && let Some(asset) = Asset::parse(fields, delta::MAX_DOWNLOAD)
+                    {
+                        delta = Some(Delta { executable: executable.to_ascii_lowercase(), asset });
+                    }
+                }
                 _ => {}
             }
         }
-        Some(Release { version: version?, url: url? })
+        if let (Some(full), Some(patch)) = (&compact, &delta)
+            && patch.asset.bytes >= full.bytes
+        {
+            delta = None;
+        }
+        Some(Release { version: version?, url: url?, compact, delta })
     }
 }
 
@@ -139,16 +199,20 @@ fn bundle_version(app: &Path) -> Option<Version> {
 }
 
 /// Fetches `url` to `to`, or to memory with `to` none.
-fn download(source: &Source, url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
+fn download(source: &Source, url: &str, to: Option<(&Path, usize)>) -> Result<Vec<u8>, String> {
     let mut curl = Command::new("/usr/bin/curl");
-    curl.args(["--fail", "--silent", "--show-error", "--location", "--retry", "2"]);
+    curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location", "--retry", "2"]);
     curl.args(["--proto", source.protocols, "--proto-redir", "=https"]);
+    curl.args(["--connect-timeout", "10", "--retry-max-time", "45"]);
     match to {
         // A feed is a few lines.
         None => curl.args(["--max-time", "30", "--max-filesize", "65536"]),
-        Some(path) => curl.args(["--max-time", "900", "--output"]).arg(path),
+        Some((path, max)) => {
+            let timeout = if max <= delta::MAX_DOWNLOAD { "120" } else { "900" };
+            curl.args(["--max-time", timeout, "--max-filesize"]).arg(max.to_string()).arg("--output").arg(path)
+        }
     };
-    let out = curl.arg(url).stdin(Stdio::null()).output().map_err(|e| format!("curl: {e}"))?;
+    let out = curl.arg("--url").arg(url).stdin(Stdio::null()).output().map_err(|e| format!("curl: {e}"))?;
     if !out.status.success() {
         return Err(format!("could not fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -173,13 +237,16 @@ pub fn check(source: &Source) -> Result<Option<Release>, String> {
 
 /// Checks that `app` is a newer Moonship, signed as `source` trusts: its
 /// version.
-fn verify(source: &Source, app: &Path) -> Result<Version, String> {
+fn verify(source: &Source, app: &Path, expected: Version) -> Result<Version, String> {
     if !signed(app, &source.trust) {
         return Err(format!("{} is not signed as Moonship's updates must be, or was changed after it was", app.display()));
     }
     let version = bundle_version(app).ok_or_else(|| format!("{} tells no version", app.display()))?;
     if version <= Version::current() {
         return Err(format!("{} is not newer than this version, {}: it is {version}", app.display(), Version::current()));
+    }
+    if version != expected {
+        return Err(format!("the signed version {version} differs from the requested {expected}"));
     }
     Ok(version)
 }
@@ -205,33 +272,128 @@ impl Lock {
     }
 }
 
-/// Downloads `release` into `cache`, unpacks it and checks it: the app,
-/// ready to install.
-pub fn fetch(source: &Source, release: &Release, cache: &Path) -> Result<PathBuf, String> {
-    let dir = cache.join(release.version.to_string());
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let archive = dir.join("Moonship.zip");
-    download(source, &release.url, Some(&archive))?;
+/// Older feeds have only a ZIP. Newer ones also advertise an xz archive
+/// and, when small enough, deltas from specific installed versions.
+#[derive(Clone, Copy)]
+enum Package<'a> {
+    Delta(&'a Asset),
+    Compact(&'a Asset),
+    Zip(&'a str),
+}
+
+/// Check the signed base executable and downloaded assets without
+/// bringing an entire archive into the App.
+fn matches_digest(file: &Path, expected: &str) -> bool {
+    Command::new("/usr/bin/openssl").args(["dgst", "-sha256", "-r"]).arg(file)
+        .env_clear().stdin(Stdio::null()).output()
+        .is_ok_and(|out| out.status.success() && out.stdout.starts_with(expected.as_bytes()))
+}
+
+fn unpack(source: &Source, bundle: &Path, dir: &Path, package: Package<'_>) -> Result<PathBuf, String> {
+    let file = dir.join("download");
     let unpacked = dir.join("unpacked");
-    run("/usr/bin/ditto", &[Path::new("-x"), Path::new("-k"), &archive, &unpacked])?;
-    let _ = std::fs::remove_file(&archive);
-    let apps: Vec<PathBuf> = std::fs::read_dir(&unpacked)
-        .map_err(|e| e.to_string())?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
-        .collect();
-    let [app] = apps.as_slice() else {
-        return Err(format!("{} holds no one app", release.url));
+    let (url, limit) = match package {
+        Package::Delta(a) | Package::Compact(a) => (a.url.as_str(), a.bytes),
+        Package::Zip(url) => (url, MAX_ARCHIVE),
     };
-    verify(source, app)?;
-    Ok(app.clone())
+    download(source, url, Some((&file, limit)))?;
+    if let Package::Delta(asset) | Package::Compact(asset) = package {
+        let size = fs::metadata(&file).map_err(|e| e.to_string())?.len();
+        if size != asset.bytes as u64 {
+            return Err("incomplete update".into());
+        }
+        if !matches_digest(&file, &asset.digest) {
+            return Err("update checksum mismatch".into());
+        }
+    }
+    fs::create_dir(&unpacked).map_err(|e| e.to_string())?;
+    match package {
+        Package::Delta(_) => {
+            let copy = unpacked.join("Moonship.app");
+            run("/usr/bin/ditto", &[bundle, &copy])?;
+            let data = fs::read(&file).map_err(|e| e.to_string())?;
+            delta::apply(&copy, &data).map_err(|e| e.to_string())?;
+        }
+        Package::Compact(_) => run("/usr/bin/tar", &[
+            Path::new("-xf"), &file, Path::new("-C"), &unpacked, Path::new("--no-same-owner"), Path::new("Moonship.app"),
+        ])?,
+        Package::Zip(_) => run("/usr/bin/ditto", &[Path::new("-x"), Path::new("-k"), &file, &unpacked])?,
+    }
+    let _ = fs::remove_file(file);
+    let app = unpacked.join("Moonship.app");
+    if !app.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return Err(format!("{url} does not contain Moonship.app"));
+    }
+    Ok(app)
+}
+
+/// Native filesystem compression keeps all locales readable in place.
+/// ZIP and tar can lose it. Do this once in the private cache on the
+/// download thread, skipping already compressed copies and older apps.
+fn compress_resources(source: &Source, app: &Path, dir: &Path) -> Result<(), String> {
+    const UF_COMPRESSED: u32 = 0x20; // sys/stat.h
+    let resources = app.join("Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources");
+    let probe = resources.join("en.lproj/locale.pak");
+    if !fs::metadata(probe).is_ok_and(|m| m.st_flags() & UF_COMPRESSED == 0) {
+        return Ok(());
+    }
+    let compact = dir.join("compressed");
+    let original = dir.join("original");
+    if run("/usr/bin/ditto", &[Path::new("--noclone"), Path::new("--hfsCompression"), &resources, &compact]).is_ok()
+        && fs::rename(&resources, &original).is_ok()
+    {
+        if fs::rename(&compact, &resources).is_ok() {
+            if signed(app, &source.trust) {
+                let _ = fs::remove_dir_all(original);
+                return Ok(());
+            }
+            fs::rename(&resources, &compact).map_err(|e| e.to_string())?;
+        }
+        fs::rename(&original, &resources).map_err(|e| e.to_string())?;
+    }
+    let _ = fs::remove_dir_all(compact);
+    Ok(())
+}
+
+/// A failed attempt never contributes files to the next attempt. Check
+/// the signed version on every path, including after resource compression.
+pub fn fetch(source: &Source, release: &Release, cache: &Path, bundle: &Path) -> Result<PathBuf, String> {
+    let dir = cache.join(release.version.to_string());
+    let patch = release.delta.as_ref().filter(|patch| {
+        bundle_version(bundle) == Some(Version::current())
+            && matches_digest(&bundle.join("Contents/MacOS/moonship"), &patch.executable)
+    });
+    let packages = [
+        patch.map(|p| Package::Delta(&p.asset)),
+        release.compact.as_ref().map(Package::Compact),
+        Some(Package::Zip(&release.url)),
+    ];
+    let _ = fs::remove_dir_all(&dir);
+    for package in packages.into_iter().flatten() {
+        fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let result = unpack(source, bundle, &dir, package).and_then(|app| {
+            verify(source, &app, release.version)?;
+            compress_resources(source, &app, &dir)?;
+            Ok(app)
+        });
+        match result {
+            Ok(app) => return Ok(app),
+            Err(why) => {
+                let _ = fs::remove_dir_all(&dir);
+                if matches!(package, Package::Zip(_)) {
+                    return Err(why);
+                }
+                eprintln!("moonship: trying the full update after {why}");
+            }
+        }
+    }
+    unreachable!("the feed always includes a ZIP")
 }
 
 /// Puts `app` in place of `bundle`: copied beside it and checked again
 /// there, then renamed in, the old one renamed out first. The Keeper and
 /// the Core then hand off to it: its version.
-pub fn install(source: &Source, app: &Path, bundle: &Path) -> Result<Version, String> {
+pub fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) -> Result<Version, String> {
     if bundle.components().any(|part| part.as_os_str() == "AppTranslocation") {
         return Err("macOS runs this Moonship from a copy it made to check it: move Moonship.app into Applications and open it from there to update it".into());
     }
@@ -243,7 +405,7 @@ pub fn install(source: &Source, app: &Path, bundle: &Path) -> Result<Version, St
     let placed = (|| {
         let new = stage.join(name);
         run("/usr/bin/ditto", &[app, &new])?;
-        let version = verify(source, &new)?;
+        let version = verify(source, &new, expected)?;
         let old = stage.join("replaced.app");
         std::fs::rename(bundle, &old).map_err(|e| format!("cannot move {} aside: {e}", bundle.display()))?;
         if let Err(e) = std::fs::rename(&new, bundle) {
@@ -284,8 +446,8 @@ pub fn run_command(check_only: bool) -> Result<(), String> {
     }
     let cache = cache();
     let _lock = Lock::take(&cache)?;
-    let app = fetch(&source, &release, &cache)?;
-    let version = install(&source, &app, &bundle)?;
+    let app = fetch(&source, &release, &cache, &bundle)?;
+    let version = install(&source, &app, &bundle, release.version)?;
     let _ = std::fs::remove_dir_all(cache.join(release.version.to_string()));
     println!("Moonship {version} is installed: every Terminal runs on in it, and the App takes it on when opened again");
     Ok(())
@@ -325,11 +487,32 @@ mod tests {
     #[test]
     fn a_feed_tells_a_version_and_where_it_is_and_whatever_comes_later() {
         let feed = "version 1.2.3\nurl https://example.com/Moonship.zip\nsha256 abc\n\nnotes are for later\n";
-        assert_eq!(Release::parse(feed), Some(Release { version: Version([1, 2, 3]), url: "https://example.com/Moonship.zip".into() }));
+        assert_eq!(Release::parse(feed), Some(Release { version: Version([1, 2, 3]), url: "https://example.com/Moonship.zip".into(), compact: None, delta: None }));
         assert_eq!(Release::parse("url https://example.com/a.zip\n  version   v2.0.0  \n").map(|r| r.version), Some(Version([2, 0, 0])));
         assert_eq!(Release::parse("version 1.2.3\n"), None);
         assert_eq!(Release::parse("url https://example.com/a.zip\n"), None);
         assert_eq!(Release::parse("version 1.2\nurl https://example.com/a.zip\n"), None);
         assert_eq!(Release::parse("<html>Not Found</html>"), None);
+    }
+
+    #[test]
+    fn select_only_a_smaller_matching_delta_with_valid_limits_and_digest() {
+        let hash = "a".repeat(64);
+        let current = Version::current();
+        let base = format!("version 99.0.0\nurl file:///fallback\nxz 1024 {hash} file:///full\n");
+        let parse = |extra: &str| Release::parse(&format!("{base}{extra}")).unwrap();
+        let good = parse(&format!("delta {current} {hash} 123 {hash} file:///patch\ndelta 0.0.0 {hash} 90 {hash} file:///other"));
+        assert_eq!(good.delta.unwrap().asset.url, "file:///patch");
+        assert_eq!(good.compact.unwrap().bytes, 1024);
+        assert!(parse(&format!("delta {current} invalid 123 {hash} file:///patch")).delta.is_none());
+        for fields in [
+            format!("0 {hash} file:///empty"),
+            format!("1024 {hash} file:///same"),
+            format!("{} {hash} file:///oversize", delta::MAX_DOWNLOAD + 1),
+            "123 invalid file:///bad".to_owned(),
+            format!("123 {hash} file:///bad extra"),
+        ] {
+            assert!(parse(&format!("delta {current} {hash} {fields}")).delta.is_none());
+        }
     }
 }

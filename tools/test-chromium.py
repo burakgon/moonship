@@ -151,6 +151,19 @@ def exercise(home, cli, httpd, listener, window_input=False):
     def state(action="state"):
         return json.loads(ask("browser " + action))
 
+    def wait_for_draft():
+        # Keep the capture error and the pane state on a timeout. Retrying
+        # the command here would hide lost input during tab reattachment.
+        def ready():
+            current = state()
+            if current["failure"]:
+                raise AssertionError(("Chromium capture failed", current))
+            return current["draft"]
+        try:
+            retry(ready)
+        except TimeoutError as error:
+            raise AssertionError(("No capture preview", state(), ask("describe")[:1200])) from error
+
     def palette(text):
         ask("key down 23 120000 50 70 50")
         retry(lambda: "switcher card" in ask("describe"))
@@ -369,8 +382,16 @@ def exercise(home, cli, httpd, listener, window_input=False):
         state("click-menu-save-tabs")
         saved = Path(env["MOONSHIP_RUNTIME_DIR"]) / "PersonalTabs.json"
         assert json.loads(saved.read_text()) == {"tabs": [url], "active": 0} and (saved.stat().st_mode & 0o777) == 0o600
-        palette("annotate")
-        retry(lambda: state()["draft"])
+        # The palette temporarily hides Chromium. Repeat the command
+        # immediately after discarding each draft, without an agent call
+        # or a delay that could change window focus or pump Chromium.
+        for attempt in range(3):
+            palette("annotate")
+            wait_for_draft()
+            if attempt < 2:
+                state("click-review-discard")
+                assert not state()["draft"]
+        print("Capture preview after palette reattachment passed", flush=True)
         state("click-review-box")
         state("click-review-dismiss")
         assert state("click-review")["draft"] and not state()["feedback"]
@@ -518,7 +539,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         # User capture, actual pointer events, preview and revision-specific access.
         assert run("feedback", tab) is None
         state("click-annotate")
-        retry(lambda: state()["draft"])
+        wait_for_draft()
         for op in ("box", "arrow", "pen", "pin", "undo", "pin"):
             state("click-review-" + op)
         assert not run("list")[0]["feedback"]
@@ -555,7 +576,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("eval", tab, "document.body.style.backgroundColor='#d8eef8'")
         time.sleep(0.6)
         state("click-record")
-        retry(lambda: state()["draft"])
+        wait_for_draft()
         assert run("feedback", tab) is None
         state("click-review-share")
         feedback = run("feedback", tab)

@@ -112,7 +112,9 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 
 ## What ships in Moonship
 
-**One app.** The terminal uses Rust and macOS without third-party crates. Moonship.app also contains the Chromium Embedded Framework, a native browser adapter and sandboxed browser helpers. The full Apple Silicon bundle measures about 334 MiB.
+**One app.** The terminal uses Rust and macOS without third-party crates. Moonship.app also contains the Chromium Embedded Framework, a native browser adapter and sandboxed browser helpers. The Apple Silicon bundle contains about 334 MiB of files. After copying the app from the disk image, we measured about 300 MiB on APFS with file compression. All bundled Chromium languages are included.
+
+**Smaller updates.** Starting with 0.1.13, Moonship checks whether it can update a copy of your installed app by downloading only the changed blocks. It automatically uses a full archive if needed and verifies the complete app before installing it. Moonship 0.1.12 and earlier use the full ZIP for this upgrade, which can leave the files uncompressed until the next update.
 
 **No Moonship account, telemetry or activation.** Set `updates = off` to turn off the automatic update check to GitHub. An update installs only if BGN Research signed it, and crash reports stay on your Mac. Chromium makes network requests when you browse.
 

@@ -37,6 +37,7 @@ codesign --verify --deep --strict -R="$trust" "$app"
 
 # Exercise Chromium, its sandbox and V8 under the release signatures.
 python3 -I tools/test-chromium.py "$app"
+python3 -I tools/test-update-delta.py "$app"
 
 ditto -c -k --keepParent "$app" "$out/notarize.zip"
 xcrun notarytool submit "$out/notarize.zip" --keychain-profile "$profile" --wait
@@ -44,27 +45,53 @@ rm "$out/notarize.zip"
 xcrun stapler staple "$app"
 spctl --assess --type execute -vv "$app"
 
-# What the App's updates fetch.
-ditto -c -k --keepParent "$app" "$out/Moonship-$version.zip"
+# Keep the ZIP understood by every published version. Build the compact
+# full update in parallel with the disk image and its notarization.
+ditto -c -k --keepParent --zlibCompressionLevel 9 "$app" "$out/Moonship-$version.zip"
+compact="$out/Moonship-$version.tar.xz"
+/usr/bin/tar -C "$out" -cJf "$compact" Moonship.app &
+packing=$!
+trap 'kill "$packing" 2>/dev/null || true' EXIT
 
 # What people download, by a name the README links to in every release:
 # the app beside a link to Applications.
 mkdir "$out/image"
 ditto "$app" "$out/image/Moonship.app"
 ln -s /Applications "$out/image/Applications"
-hdiutil create -volname Moonship -srcfolder "$out/image" -ov -format UDZO "$out/Moonship.dmg"
+if /usr/sbin/diskutil image create from --help 2>&1 | grep -q ULMO; then
+    /usr/sbin/diskutil image create from --volumeName Moonship --format ULMO "$out/image" "$out/Moonship.dmg"
+else
+    hdiutil create -volname Moonship -srcfolder "$out/image" -format ULMO "$out/Moonship.dmg"
+fi
 rm -rf "$out/image"
 codesign --force --timestamp --sign "$identity" "$out/Moonship.dmg"
 xcrun notarytool submit "$out/Moonship.dmg" --keychain-profile "$profile" --wait
 xcrun stapler staple "$out/Moonship.dmg"
 spctl --assess --type open --context context:primary-signature -vv "$out/Moonship.dmg"
 
-printf 'version %s\nurl https://github.com/burakgon/moonship/releases/download/v%s/Moonship-%s.zip\n' "$version" "$version" "$version" > "$out/update.txt"
-shasum -a 256 "$out/Moonship.dmg" "$out/Moonship-$version.zip"
+wait "$packing"
+trap - EXIT
+
+# Test the exact formats the old and new updaters unpack.
+mkdir "$out/check"
+/usr/bin/tar -xf "$compact" -C "$out/check" --no-same-owner Moonship.app
+codesign --verify --deep --strict -R="$trust" "$out/check/Moonship.app"
+xcrun stapler validate "$out/check/Moonship.app"
+rm -rf "$out/check"
+ditto -x -k "$out/Moonship-$version.zip" "$out/check"
+codesign --verify --deep --strict -R="$trust" "$out/check/Moonship.app"
+xcrun stapler validate "$out/check/Moonship.app"
+rm -rf "$out/check"
+
+python3 -I tools/update-delta.py --feed "$version" "$trust"
+set -- "$out/Moonship.dmg" "$out/Moonship-$version.zip" "$compact" "$out/update.txt"
+for patch in "$out"/*.delta; do
+    if [ -f "$patch" ]; then set -- "$@" "$patch"; fi
+done
+shasum -a 256 "$@"
 
 if [ "${PUBLISH:-}" = yes ]; then
-	git tag "v$version"
-	git push origin "v$version"
-	gh release create "v$version" "$out/Moonship.dmg" "$out/Moonship-$version.zip" "$out/update.txt" \
-		--title "Moonship $version" --notes-file "$notes"
+    git tag "v$version"
+    git push origin "v$version"
+    gh release create "v$version" "$@" --verify-tag --title "Moonship $version" --notes-file "$notes"
 fi
