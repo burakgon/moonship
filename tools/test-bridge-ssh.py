@@ -105,6 +105,23 @@ def exercise(a, base, remote, ssh):
         name = sp.check_output(["ps", "-ww", "-p", str(transport), "-o", "command="], text=True)
         if host not in name or "bridge serve" not in name:
             raise RuntimeError("the probe SSH process changed")
+        if a.pause_input:
+            # Use the real SSH pipe, resuming it before the bounded write
+            # deadline. Every byte typed here must arrive once on this pipe.
+            os.kill(transport, signal.SIGSTOP)
+            try:
+                ask("commit dön")
+                time.sleep(3.4)
+                assert live() and len(journal.read_text().splitlines()) == 1
+            finally:
+                if journal.read_text().splitlines() == [str(transport)]:
+                    os.kill(transport, signal.SIGCONT)
+            resumed = time.monotonic()
+            ask("commit üş")
+            until(lambda: "dönüş" in screen())
+            assert screen().count("dönüş") == 1 and len(journal.read_text().splitlines()) == 1
+            print(f"Same route after 3.4 s pause, input verified in {(time.monotonic()-resumed)*1000:.2f} ms",
+                  flush=True)
         start = time.monotonic()
         # A stopped SSH process holds both pipes open. A successful write
         # to its stdin cannot stand in for a reply from the other computer.
@@ -181,6 +198,7 @@ def main():
     parser.add_argument("--cycles", type=int, default=1,
                         help="repeat route changes and host disconnects (1 to 50)")
     parser.add_argument("--stall", action="store_true", help="freeze SSH to exercise heartbeat detection")
+    parser.add_argument("--pause-input", action="store_true", help="pause the test SSH transport briefly while typing")
     parser.add_argument("--compare", nargs=argparse.REMAINDER)
     a = parser.parse_args()
     if not 1 <= a.cycles <= 50:

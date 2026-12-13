@@ -64,8 +64,12 @@ Helper's answer or subscribe as if it were that Helper.
 - A heartbeat crosses an idle route every five seconds and a route
   with open streams every second. A missing reply expires after eight
   times the last round trip, with a two-second floor on active streams.
-  Forward progress can extend this deadline up to twelve seconds. An
-  idle connection uses the full twelve seconds. Publish the displayed
+  While an input frame has yet to cross a full heartbeat, give the
+  ordered stream five seconds. Input near the deadline gets up to two
+  seconds more from the last write, bounded at 6.5 seconds from the ping.
+  Check the nonblocking reader once before declaring a timeout. No input
+  is replayed. Forward progress can extend this deadline up to twelve
+  seconds. An idle connection uses the full twelve seconds. Publish the displayed
   latency at most once per five seconds. Retry transport loss with jitter
   and bounded backoff. Stop on explicit disconnect, an identity mismatch or
   an SSH authentication error. No local fallback. A fresh invocation

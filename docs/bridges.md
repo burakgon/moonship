@@ -137,6 +137,11 @@ display latency. A crash during a benchmark can leave probe rows behind.
 
 ## Recover a connection
 
+During a brief interruption, Moonship gives a line you just typed time
+to arrive over the same connection. The host can refresh a slow viewer
+with the current screen, skipping a backlog of obsolete frames. The full
+history remains available up to the Terminal's normal history limit.
+
 A transport failure starts automatic retries. The remote window keeps
 its last screen and stops accepting input until it has a fresh one.
 Check the host before repeating an interrupted command. It may already

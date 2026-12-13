@@ -275,6 +275,8 @@ const MOTIONS: &[vt::Motion] = {
 const SHAPES: &[vt::Shape] = &[vt::Shape::Cells, vt::Shape::Rows, vt::Shape::Block];
 
 impl Request {
+    pub const WRITE_TAG: u8 = 4;
+
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         match self {
@@ -282,7 +284,7 @@ impl Request {
             Request::Open { argv, cwd, env } => w.tag(1).strs(argv).str(cwd).strs(env),
             Request::Read { id, history } => w.tag(2).u32(*id).u32(u32::from(*history)),
             Request::Shutdown => w.tag(3),
-            Request::Write { id, bytes } => w.tag(4).u32(*id).bytes(bytes),
+            Request::Write { id, bytes } => w.tag(Self::WRITE_TAG).u32(*id).bytes(bytes),
             Request::Handoff => w.tag(5),
             Request::Owner { pid } => w.tag(36).u32(*pid),
             Request::Watch { id } => w.tag(6).u32(*id),
@@ -365,7 +367,10 @@ impl Request {
             1 => Request::Open { argv: r.strs()?, cwd: r.str()?, env: r.strs().unwrap_or_default() },
             2 => Request::Read { id: r.u32()?, history: r.u32()? != 0 },
             3 => Request::Shutdown,
-            4 => Request::Write { id: r.u32()?, bytes: r.bytes()?.to_vec() },
+            Self::WRITE_TAG => Request::Write {
+                id: r.u32()?,
+                bytes: r.bytes()?.to_vec(),
+            },
             5 => Request::Handoff,
             6 => Request::Watch { id: r.u32()? },
             7 => Request::Wait { id: r.u32()? },

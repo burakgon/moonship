@@ -214,6 +214,53 @@ fn a_lost_transport_and_a_core_handoff_preserve_the_program_and_do_not_repeat_in
 }
 
 #[test]
+fn a_short_outage_with_input_in_flight_keeps_the_same_route_and_delivers_the_line_once() {
+    let pair = Pair::new();
+    let id = pair.there.ok(&[
+        "open",
+        "--",
+        "sh",
+        "-c",
+        "stty raw -echo; echo ready; exec cat",
+    ]);
+    let id = id.trim();
+    let read = || pair.there.ok(&["read", id]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| read().contains("ready") && app.ask("describe").contains(&format!("pane {id} ")));
+    app.ask("commit warm");
+    until(|| read().contains("warm"));
+    let journal = pair.here.0.join("connections");
+    let before = std::fs::read_to_string(&journal).unwrap();
+    let pid = before.trim().parse::<u32>().unwrap().to_string();
+    // Only the fixture SSH process. Both endpoints and the program
+    // remain alive while a wireless route changes.
+    assert!(
+        Command::new("kill")
+            .args(["-STOP", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    app.ask("commit once");
+    std::thread::sleep(std::time::Duration::from_millis(3400));
+    let same = std::fs::read_to_string(&journal).unwrap() == before;
+    if same {
+        assert!(
+            Command::new("kill")
+                .args(["-CONT", &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    assert!(same, "a brief outage discarded an in-flight line");
+    app.ask("commit !");
+    until(|| read().contains("warmonce!"));
+    assert_eq!(read().matches("once").count(), 1);
+    assert_eq!(std::fs::read_to_string(journal).unwrap(), before);
+}
+
+#[test]
 fn an_open_transport_that_stops_answering_does_not_freeze_a_live_window() {
     let pair = Pair::new();
     let id = pair.there.ok(&["open", "--", "cat"]);
