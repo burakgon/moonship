@@ -14,6 +14,7 @@ enum Panel: Identifiable {
     case savedChats(UUID)
     case computer(UUID?)
     case discover
+    case pairing
     case desktop(UUID?)
     case servers([UUID])
     case commands
@@ -219,6 +220,53 @@ final class Fleet {
             computers.removeAll()
             loadFailure = error.localizedDescription
         }
+    }
+
+    enum PairingMatch {
+        case new
+        case saved(Computer)
+        case differentIdentity(Computer)
+    }
+
+    /// A scanned card can point to a known address. Only reuse a profile
+    /// with the same account and a matching pin. Never replace its routes,
+    /// credential or list of trusted keys based on a new QR code.
+    func pairingMatch(_ card: Pairing) -> PairingMatch {
+        let address = card.endpoint
+        var different: Computer?
+        for host in computers where host.profile.mode == .moonship && host.profile.route == nil {
+            let matches = host.profile.routes.contains {
+                $0.host.caseInsensitiveCompare(address.host) == .orderedSame && $0.port == address.port
+                    && $0.user == address.user
+            }
+            guard matches else { continue }
+            if !Set(address.fingerprints).isDisjoint(with: host.profile.endpoint.fingerprints) {
+                return .saved(host)
+            }
+            different = host
+        }
+        return different.map(PairingMatch.differentIdentity) ?? .new
+    }
+
+    /// Only called after the person has reviewed the account and address.
+    func acceptPairing(_ card: Pairing) throws {
+        let validated = try Pairing.decode(JSONEncoder().encode(card))
+        let target: Computer
+        switch pairingMatch(validated) {
+        case .differentIdentity:
+            throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
+        case .saved(let host):
+            target = host
+        case .new:
+            let profile = Profile(
+                name: validated.name, endpoint: validated.endpoint, alternate: validated.alternate ?? "")
+            guard profile.canSave else { throw BridgeFailure.malformed }
+            target = add(profile)
+            target.state = .login
+            scheduleSave()
+        }
+        show(target)
+        panel = target.state == .login ? .login(target.id) : nil
     }
 
     // This app-private file is delivered over the paired device service.

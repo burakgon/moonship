@@ -2033,6 +2033,56 @@ struct EngineTests {
         }
     }
 
+    @Test func pairingReviewReusesOnlyTheMatchingAccountAndPinnedIdentity() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        defer { fleet.shutdown() }
+        let key = "SHA256:" + String(repeating: "A", count: 43)
+        let address = Endpoint(host: "desk.invalid", user: "dev", fingerprints: [key])
+        var card = Pairing(name: "Studio", endpoint: address, alternate: "studio.local")
+        // Scanning or inspecting a card alone never adds or connects a computer.
+        if case .new = fleet.pairingMatch(card) {} else { Issue.record("expected a new profile") }
+        #expect(fleet.computers.isEmpty)
+        try fleet.acceptPairing(card)
+        let saved = try #require(fleet.current)
+        #expect(fleet.computers.count == 1 && saved.state == .login)
+        if case .login(let id) = fleet.panel { #expect(id == saved.id) } else { Issue.record("sign-in missing") }
+        saved.profile.name = "Work"
+        saved.profile.selected = 42
+        var repeatCard = card
+        repeatCard.name = "New name"
+        repeatCard.endpoint.host = "STUDIO.local"
+        repeatCard.endpoint.fingerprints.append("SHA256:" + String(repeating: "B", count: 42) + "A")
+        try fleet.acceptPairing(repeatCard)
+        #expect(fleet.computers.count == 1 && fleet.current === saved)
+        #expect(saved.profile.endpoint == address && saved.profile.name == "Work" && saved.profile.selected == 42)
+        card.endpoint.fingerprints = ["SHA256:" + String(repeating: "B", count: 42) + "A"]
+        #expect(throws: BridgeFailure.self) { try fleet.acceptPairing(card) }
+        #expect(fleet.computers.count == 1 && saved.profile.endpoint == address)
+        card.endpoint.user = "other"
+        try fleet.acceptPairing(card)
+        #expect(fleet.computers.count == 2 && fleet.current !== saved)
+        #expect(fleet.current?.profile.endpoint.user == "other")
+    }
+
+    @Test func pairingDoesNotAcceptDisguisedNamesOrUnboundedCodes() throws {
+        let address = Endpoint(
+            host: "studio.invalid", user: "dev", fingerprints: ["SHA256:" + String(repeating: "A", count: 43)])
+        let card = Pairing(name: "Studio", endpoint: address)
+        for value in ["\u{202e}oidutS", "Mac\nStudio", "   ", String(repeating: "x", count: 128)] {
+            var bad = card
+            bad.name = value
+            #expect(throws: BridgeFailure.self) { try Pairing.decode(JSONEncoder().encode(bad)) }
+        }
+        var bad = card
+        bad.endpoint.host = "work\u{202d}station"
+        #expect(throws: BridgeFailure.self) { try Pairing.decode(JSONEncoder().encode(bad)) }
+        bad = card
+        bad.endpoint.fingerprints = Array(repeating: address.fingerprints[0], count: 13)
+        #expect(throws: BridgeFailure.self) { try Pairing.decode(JSONEncoder().encode(bad)) }
+        #expect(throws: BridgeFailure.self) { try Pairing.decode(Data(repeating: 65, count: 8192)) }
+        #expect(throws: BridgeFailure.self) { try Pairing.decode(Data("https://example.invalid/".utf8)) }
+    }
+
     @Test func pairingContainsPublicIdentityOnly() throws {
         let key = "SHA256:" + String(repeating: "A", count: 43)
         let card = Pairing(
@@ -2045,8 +2095,10 @@ struct EngineTests {
         bad.alternate = "foo@bar"
         #expect(throws: BridgeFailure.self) { try Pairing.decode(JSONEncoder().encode(bad)) }
         bad = card
-        bad.endpoint.fingerprints = []
-        #expect(throws: BridgeFailure.self) { try Pairing.decode(JSONEncoder().encode(bad)) }
+        for malformed in [[], [key, key], [String(key.dropLast()) + "B"], [key + "="]] {
+            bad.endpoint.fingerprints = malformed
+            #expect(throws: BridgeFailure.self) { try Pairing.decode(JSONEncoder().encode(bad)) }
+        }
         var p = Profile(name: card.name, endpoint: card.endpoint, alternate: card.alternate ?? "")
         #expect(p.routes.count == 2 && p.routes[1].fingerprints == p.routes[0].fingerprints)
         p.selected = 8

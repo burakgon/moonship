@@ -310,6 +310,7 @@ struct PanelContent: View {
             }
         case .desktop(let id): RemoteDesktop(host: id.flatMap(host))
         case .discover: ComputerEditor(nil, find: true)
+        case .pairing: PairingFlow()
         case .computer(let id): ComputerEditor(id.flatMap(host))
         case .login(let id): if let host = host(id) { SignIn(computer: host) } else { unavailable }
         case .connections: Connections()

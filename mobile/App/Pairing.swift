@@ -1,7 +1,6 @@
 import MoonshipBridge
 import SwiftUI
 import UniformTypeIdentifiers
-import VisionKit
 
 struct SheetTitle: ViewModifier {
     @Environment(\.dismiss) private var dismiss
@@ -41,44 +40,13 @@ struct FormActionLabel: LabelStyle {
     }
 }
 
-struct PairingScanner: UIViewControllerRepresentable {
-    let onCode: (String) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(onCode) }
-    func makeUIViewController(context: Context) -> DataScannerViewController {
-        let scanner = DataScannerViewController(
-            recognizedDataTypes: [.barcode(symbologies: [.qr])],
-            qualityLevel: .balanced, recognizesMultipleItems: false, isHighlightingEnabled: true)
-        scanner.delegate = context.coordinator
-        return scanner
-    }
-    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-        if !scanner.isScanning { try? scanner.startScanning() }
-    }
-
-    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        let callback: (String) -> Void
-        init(_ callback: @escaping (String) -> Void) { self.callback = callback }
-        func dataScanner(
-            _ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]
-        ) {
-            for item in items {
-                if case .barcode(let code) = item, let string = code.payloadStringValue {
-                    scanner.stopScanning()
-                    callback(string)
-                    break
-                }
-            }
-        }
-    }
-}
-
 struct ComputerEditor: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     let host: Computer?
     @State private var profile: Profile
     @State private var scan = false
-    @State private var importing = false
+    @State private var scanned: Pairing?
     @State private var error: String?
     @State private var remove = false
 
@@ -156,7 +124,11 @@ struct ComputerEditor: View {
                         .accessibilityIdentifier("connection-hint")
                 }
             } else if host == nil {
-                Text("You’ll verify the computer before signing in.")
+                if scanned != nil {
+                    Text("The host key must match the code, even if you change the address.")
+                } else {
+                    Text("You’ll verify the computer before signing in.")
+                }
             }
         }
     }
@@ -204,7 +176,26 @@ struct ComputerEditor: View {
         ScrollViewReader { reader in
             Form {
                 fields
-                if host == nil { Section { discover } }
+                if host == nil {
+                    Section {
+                        Button("Scan pairing code", systemImage: "qrcode.viewfinder") {
+                            field = nil
+                            scan = true
+                        }
+                        .labelStyle(FormActionLabel()).accessibilityIdentifier("editor-pair")
+                        if scanned == nil {
+                            discover
+                        } else {
+                            Button("Remove pairing code", systemImage: "xmark.circle") {
+                                // This is a new, unsaved draft. Never remove a saved computer’s pins.
+                                scanned = nil
+                                profile.endpoint.fingerprints = []
+                                error = nil
+                            }.labelStyle(FormActionLabel())
+                                .accessibilityIdentifier("editor-unpair")
+                        }
+                    }
+                }
                 Section {
                     Picker("Connection", selection: $profile.mode) {
                         ForEach(ConnectionMode.allCases) { Text(verbatim: $0.rawValue).tag($0) }
@@ -226,18 +217,6 @@ struct ComputerEditor: View {
                         Text("Choose SSH if Moonship isn’t installed on the computer.").foregroundStyle(theme.muted)
                     }
                 }
-                if host == nil {
-                    Section {
-                        if DataScannerViewController.isSupported {
-                            Button("Scan pairing code", systemImage: "qrcode.viewfinder") { scan = true }.labelStyle(
-                                FormActionLabel())
-                        }
-                        Button("Import connection", systemImage: "square.and.arrow.down") { importing = true }
-                            .labelStyle(FormActionLabel())
-                    } footer: {
-                        Text("Pairing adds the address and SSH fingerprint. Your login stays on this device.")
-                    }
-                }
                 Section {
                     DisclosureGroup("Advanced connection settings", isExpanded: $advanced) {
                         TextField("Alternate address", text: $profile.alternate).literalInput().keyboardType(.URL)
@@ -255,10 +234,13 @@ struct ComputerEditor: View {
                 }
                 if advanced { advancedOptions }
                 if !profile.endpoint.fingerprints.isEmpty {
-                    Section("Verified host fingerprints") {
+                    Section {
+
                         ForEach(profile.endpoint.fingerprints, id: \.self) { key in
                             Text(verbatim: key).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         }
+                    } header: {
+                        if host == nil { Text("SSH fingerprints") } else { Text("Verified host fingerprints") }
                     }
                 }
                 if let error { Text(verbatim: error).foregroundStyle(StatusInk.error.color) }
@@ -310,30 +292,15 @@ struct ComputerEditor: View {
         } message: {
             Text("Remote terminals stay open. Remove any authorized public key on the computer separately.")
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 8192 < 8192 else {
-                    throw BridgeFailure.overflow
-                }
-                try useCard(Data(contentsOf: url))
-            } catch { self.error = error.localizedDescription }
-        }
         .sheet(isPresented: $scan) {
-            NavigationStack {
-                PairingScanner { text in
-                    scan = false
-                    do { try useCard(Data(text.utf8)) } catch { self.error = error.localizedDescription }
-                }
-                .sheetTitle("Scan Moonship code")
-            }
+            NavigationStack { PairingFlow(completion: useCard) }
         }
     }
 
-    private func useCard(_ data: Data) throws {
-        let card = try Pairing.decode(data)
+    private func useCard(_ card: Pairing) {
+        // Replace only the fields supplied by the card. Custom connection
+        // methods, jump hosts and an existing session choice belong to the user.
+        scanned = card
         profile.name = card.name
         profile.endpoint = card.endpoint
         port = String(card.endpoint.port)
@@ -381,12 +348,27 @@ struct ComputerEditor: View {
             host.profile = profile
             target = host
         } else {
+            if scanned != nil, profile.mode == .moonship, profile.route == nil {
+                let card = Pairing(name: profile.name, endpoint: profile.endpoint, alternate: profile.alternate)
+                // The account or address could have been edited after scanning.
+                // Another window can also have saved the computer in the meantime.
+                switch fleet.pairingMatch(card) {
+                case .saved, .differentIdentity:
+                    do { try fleet.acceptPairing(card) } catch { self.error = error.localizedDescription }
+                    return
+                case .new: break
+                }
+            }
             target = fleet.add(profile)
         }
         fleet.show(target)
         fleet.scheduleSave()
         target.connect()
-        dismiss()
+        if target.state == .login {
+            fleet.panel = .login(target.id)
+        } else {
+            dismiss()
+        }
     }
 }
 
@@ -508,6 +490,7 @@ struct SignIn: View {
                 }
             }
         }
+        .safeAreaPadding(.bottom, enteringPassword ? 20 : 0)
         .sheetTitle("Sign in")
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: method) { _, new in enteringPassword = new == 0 }

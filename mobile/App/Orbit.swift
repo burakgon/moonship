@@ -146,6 +146,11 @@ struct Welcome: View {
                         fleet.panel = .connections
                     }
                 } else {
+                    option("Scan pairing code", "qrcode.viewfinder", "From Moonship on your computer") {
+                        fleet.panel = .pairing
+                    }
+                    .accessibilityIdentifier("welcome-pair")
+                    Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
                     option("Find computers", "dot.radiowaves.left.and.right", "Local network or Tailscale") {
                         fleet.panel = .discover
                     }
@@ -180,7 +185,7 @@ struct Welcome: View {
                 GeometryReader { space in
                     let size = space.size
                     let division = DisplayDivision.active(in: space, minimum: CGSize(width: 224, height: 138))
-                    let short = size.height < 520
+                    let short = size.height < (computer == nil && size.width < 580 ? 630 : 520)
                     let separate =
                         (size.width >= 740 && size.width >= size.height * 0.90) || (short && size.width >= 580)
                     if let division {

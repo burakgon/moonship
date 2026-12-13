@@ -39,6 +39,8 @@ struct Connections: View {
                 }.listRowBackground(Color.clear)
             }
             Section {
+                Button("Scan pairing code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
+                    .labelStyle(FormActionLabel()).accessibilityIdentifier("computer-pair")
                 Button {
                     fleet.panel = .discover
                 } label: {
