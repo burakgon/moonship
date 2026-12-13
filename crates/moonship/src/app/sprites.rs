@@ -10,11 +10,15 @@ use super::boxes::BOXES;
 /// thickness in pixels; a heavy line is twice as thick, and a double line is
 /// two light ones around a light gap. None for any other character.
 pub fn sprite(c: char, width: usize, height: usize, light: usize) -> Option<Vec<u8>> {
+    let code = u32::from(c);
+    if !(0x2500..=0x259f).contains(&code) {
+        return None;
+    }
     let mut cell = Cell { width, height, light: light.max(1), pixels: vec![0; width * height] };
-    match u32::from(c) {
-        code @ 0x2500..=0x257f => cell.box_drawing(BOXES[(code - 0x2500) as usize]),
-        code @ 0x2580..=0x259f => cell.block(code),
-        _ => return None,
+    if code < 0x2580 {
+        cell.box_drawing(BOXES[(code - 0x2500) as usize]);
+    } else {
+        cell.block(code);
     }
     Some(cell.pixels)
 }
@@ -218,4 +222,16 @@ fn segment((px, py): (f64, f64), (ax, ay): (f64, f64), (bx, by): (f64, f64)) -> 
     let length = dx * dx + dy * dy;
     let k = if length == 0.0 { 0.0 } else { (((px - ax) * dx + (py - ay) * dy) / length).clamp(0.0, 1.0) };
     (px - ax - k * dx).hypot(py - ay - k * dy)
+}
+
+#[test]
+fn box_drawing_fits_even_the_smallest_scaled_cells() {
+    for c in '\u{2500}'..='\u{259f}' {
+        for width in 1..=3 {
+            for height in 1..=5 {
+                let coverage = sprite(c, width, height, 1).unwrap();
+                assert_eq!(coverage.len(), width * height);
+            }
+        }
+    }
 }

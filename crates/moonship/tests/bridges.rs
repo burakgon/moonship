@@ -417,6 +417,77 @@ fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
 }
 
 #[test]
+fn a_late_layout_on_an_idle_computer_does_not_take_a_new_split() {
+    let pair = Pair::new();
+    let first = pair.there.ok(&["open", "--", "cat"]);
+    let first = first.trim();
+    let rows = |id| pair.there.ok(&["read", id]).lines().count();
+    let split = format!("button {first}.right");
+    let mut remote = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| remote.scene().contains(&split));
+    remote.ask("resize 1320 915");
+    until(|| rows(first) > 40);
+    let large = rows(first);
+    let mut host = App::start(&pair.there, &["app", "--control"]);
+    until(|| host.scene().contains(&split));
+    host.ask("resize 800 412");
+    until(|| rows(first) < 30);
+    let small = rows(first);
+
+    // Let the other computer hear about the Split last, as can easily
+    // happen over SSH. Only the host has had input.
+    let pid = remote.child.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-STOP", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    host.click(&split);
+    let panes = |scene: &str| scene.lines().filter(|s| s.starts_with("pane ")).count();
+    until(|| panes(&host.scene()) == 2);
+    let scene = host.scene();
+    let second = scene
+        .lines()
+        .filter_map(|s| s.strip_prefix("pane ")?.split_whitespace().next())
+        .find(|&s| s != first)
+        .unwrap();
+    let both = |n| rows(first) == n && rows(second) == n;
+    until(|| both(small));
+    assert!(
+        Command::new("kill")
+            .args(["-CONT", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    until(|| panes(&remote.scene()) == 2);
+    std::thread::sleep(std::time::Duration::from_millis(180));
+    assert_eq!([rows(first), rows(second)], [small; 2]);
+    remote.ask("mouse move 0 70 50");
+    remote.ask("mouse move 0 500 250");
+    std::thread::sleep(std::time::Duration::from_millis(180));
+    assert!(both(small));
+    remote.ask("click 500 250");
+    until(|| both(large));
+    pair.there.ok(&["handoff"]);
+    remote.ask("visible off");
+    until(|| both(small));
+    remote.ask("visible on");
+    remote.ask("mouse move 0 72 50");
+    std::thread::sleep(std::time::Duration::from_millis(180));
+    assert!(
+        both(small),
+        "restoring a window in the background must not take priority"
+    );
+    remote.ask("click 500 250");
+    until(|| both(large));
+    drop(remote);
+    until(|| both(small));
+}
+
+#[test]
 fn a_remote_desktop_shows_its_destination_and_reattaches_with_a_fresh_screen() {
     let pair = Pair::new();
     let id = pair.there.ok(&["open", "--", "cat"]);

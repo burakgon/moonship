@@ -177,8 +177,8 @@ final class Computer: Identifiable {
         if overview.visible { overview.interrupt(host: self, restoreKeyboard: true) }
         fullScreen.toggle()
         if selected == id {
+            fitOnShow = true
             reconcile()
-            selectVisibleSizes()
         } else {
             selectFromKeyboard(id)
         }
@@ -913,10 +913,12 @@ final class Computer: Identifiable {
             }
             saveSelection()
         }
+        // The sidebar may reveal a hidden workspace synchronously in
+        // onSelect. Let the first visible reconciliation claim it once.
+        fitOnShow = true
         reconcile()
         onSelect?()
         guard canInteract, showing, profile.mode == .moonship, let bridge else { return }
-        selectVisibleSizes()
         selectionCheck?.cancel()
         selectionCheck = Task { [weak self, weak bridge] in
             guard let bridge, !Task.isCancelled else { return }
@@ -933,12 +935,14 @@ final class Computer: Identifiable {
         }
     }
 
-    private func selectVisibleSizes() {
-        for id in group?.ids ?? [] { terminals[id]?.selectSize() }
-    }
+    // Opening a workspace or selecting a pane targets this display. The stream
+    // can still be connecting. Consume it once, after the first visible
+    // attachments, never on passive layout refreshes or network changes.
+    @ObservationIgnored private var fitOnShow = false
 
     var showing = false {
         didSet {
+            if showing != oldValue { fitOnShow = showing }
             bridge?.interactive = showing
             if !showing {
                 selectionCheck?.cancel()
@@ -964,6 +968,12 @@ final class Computer: Identifiable {
             if profile.mode == .moonship { terminal.attach() } else { terminal.restoreSize() }
         }
         guard profile.mode == .moonship else { return }
+        if fitOnShow, showing, canInteract, bridge?.ready == true, let selected, visible.contains(selected),
+            terminals[selected] != nil
+        {
+            fitOnShow = false
+            for id in group?.ids ?? [] { terminals[id]?.selectSize() }
+        }
         standby.setVisible(!next.isEmpty && !background && profile.usesStandby)
         recent.removeAll { next.contains($0) || terminals[$0] == nil }
         recent.append(contentsOf: next)
@@ -1102,6 +1112,7 @@ final class Computer: Identifiable {
     func active(_ active: Bool) {
         let returning = background
         background = !active
+        if !active || returning { fitOnShow = active && showing }
         for terminal in terminals.values { terminal.roaming?.setBackground(!active) }
         if !active {
             selectionCheck?.cancel()

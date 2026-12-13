@@ -12,6 +12,68 @@ use std::io::{self, Read, Write};
 /// MiB). Larger frames are refused rather than buffered.
 pub const MAX_FRAME: usize = 512 << 20;
 
+/// Why a viewer presented a pane. An old client may still size a terminal
+/// with Resize, so a follower must register without changing the grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presentation {
+    Offer = 0,
+    Claim = 1,
+    Follow = 2,
+}
+
+/// The natural grid of a window showing a Terminal, independent of the
+/// size another computer may currently be using.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowSize {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell: (u16, u16),
+    pub colors: vt::Colors,
+}
+
+impl WindowSize {
+    pub fn write(self, w: &mut Writer) {
+        w.u32(u32::from(self.cols) << 16 | u32::from(self.rows));
+        w.u32(u32::from(self.cell.0) << 16 | u32::from(self.cell.1));
+        let vt::Colors {
+            foreground,
+            background,
+            cursor,
+        } = self.colors;
+        for [r, g, b] in [foreground, background, cursor] {
+            w.u32(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b));
+        }
+    }
+
+    pub fn read(r: &mut Reader<'_>) -> Option<Self> {
+        let pair = |n: u32| ((n >> 16) as u16, n as u16);
+        let (cols, rows) = pair(r.u32()?);
+        let cell = pair(r.u32()?);
+        let rgb = |n: u32| [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        let colors = vt::Colors {
+            foreground: rgb(r.u32()?),
+            background: rgb(r.u32()?),
+            cursor: rgb(r.u32()?),
+        };
+        (cols != 0 && rows != 0 && cell.0 != 0 && cell.1 != 0).then_some(Self {
+            cols: cols.min(vt::MAX_COLS),
+            rows: rows.min(vt::MAX_ROWS),
+            cell,
+            colors,
+        })
+    }
+
+    pub fn resize(self, id: u32) -> Request {
+        Request::Resize {
+            id,
+            cols: self.cols,
+            rows: self.rows,
+            cell: Some(self.cell),
+            colors: Some(self.colors),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Request {
     /// The App checks the kernel-reported peer of its browser socket
@@ -42,6 +104,13 @@ pub enum Request {
     /// draws with, which the command line does not know: it keeps those
     /// known.
     Resize { id: u32, cols: u16, rows: u16, cell: Option<(u16, u16)>, colors: Option<vt::Colors> },
+    /// On the window's persistent request stream. Claim on interaction,
+    /// offer on reconnect, withdraw when the Pane leaves the window.
+    Present {
+        id: u32,
+        size: Option<WindowSize>,
+        intent: Presentation,
+    },
     /// The Terminal's screen as it is, then every byte its program writes
     /// and every resize, in order, until it is done writing.
     Attach { id: u32 },
@@ -309,6 +378,13 @@ impl Request {
             Request::LegacyConsult(call) => { call.write(w.tag(38)); &mut w }
             Request::Programs => w.tag(39),
             Request::Models { agent } => w.tag(41).str(agent),
+            Request::Present { id, size, intent } => {
+                w.tag(42).u32(*id);
+                if let Some(size) = size {
+                    size.write(w.u32(*intent as u32));
+                }
+                &mut w
+            }
             Request::Consult(call) => { call.write(w.tag(40)); &mut w }
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
@@ -428,6 +504,28 @@ impl Request {
             38 => Request::LegacyConsult(crate::consult::Call::read(&mut r)?),
             39 => Request::Programs,
             41 => Request::Models { agent: r.str()? },
+            42 => {
+                let id = r.u32()?;
+                if r.0.is_empty() {
+                    Request::Present {
+                        id,
+                        size: None,
+                        intent: Presentation::Offer,
+                    }
+                } else {
+                    let intent = match r.u32()? {
+                        0 => Presentation::Offer,
+                        1 => Presentation::Claim,
+                        2 => Presentation::Follow,
+                        _ => return None,
+                    };
+                    Request::Present {
+                        id,
+                        size: Some(WindowSize::read(&mut r)?),
+                        intent,
+                    }
+                }
+            }
             40 => Request::Consult(crate::consult::Call::read(&mut r)?),
             _ => return None,
         };
@@ -814,6 +912,76 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phones_and_desktops_share_a_presentation_stream() {
+        let colors = vt::Colors {
+            foreground: [255; 3],
+            background: [0; 3],
+            cursor: [1, 2, 3],
+        };
+        let size = WindowSize {
+            cols: 45,
+            rows: 27,
+            cell: (9, 18),
+            colors,
+        };
+        for (flag, intent) in [
+            (0, Presentation::Offer),
+            (1, Presentation::Claim),
+            (2, Presentation::Follow),
+        ] {
+            let request = Request::Present {
+                id: 7,
+                size: Some(size),
+                intent,
+            };
+            let bytes = request.encode();
+            let frame = &bytes[4..];
+            assert_eq!(&frame[..9], &[42, 7, 0, 0, 0, flag, 0, 0, 0]);
+            assert_eq!(Request::decode(frame), Some(request));
+            for end in 6..frame.len() {
+                assert_eq!(Request::decode(&frame[..end]), None);
+            }
+            for field in [9, 11, 13, 15] {
+                let mut broken = frame.to_vec();
+                broken[field..field + 2].fill(0);
+                assert_eq!(Request::decode(&broken), None);
+            }
+            let mut reserved = frame.to_vec();
+            reserved[5] = 3;
+            assert_eq!(Request::decode(&reserved), None);
+        }
+        let oversized = WindowSize {
+            cols: u16::MAX,
+            rows: u16::MAX,
+            ..size
+        };
+        let request = Request::Present {
+            id: 7,
+            size: Some(oversized),
+            intent: Presentation::Claim,
+        };
+        let clamped = WindowSize {
+            cols: vt::MAX_COLS,
+            rows: vt::MAX_ROWS,
+            ..size
+        };
+        assert_eq!(
+            Request::decode(&request.encode()[4..]),
+            Some(Request::Present {
+                id: 7,
+                size: Some(clamped),
+                intent: Presentation::Claim
+            })
+        );
+        let gone = Request::Present {
+            id: 7,
+            size: None,
+            intent: Presentation::Offer,
+        };
+        assert_eq!(Request::decode(&[42, 7, 0, 0, 0]), Some(gone));
+    }
 
     #[test]
     fn old_helpers_and_bridge_discovery_keep_their_request_numbers() {

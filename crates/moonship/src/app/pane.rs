@@ -65,6 +65,9 @@ pub struct Live {
     /// after a resize: its rows may be numbered anew. Sent anew at the same
     /// size, as when this fell behind, they keep their numbers.
     resized: u64,
+    /// A new screen may also change pixel size or colors without moving
+    /// the rows. Keep that separate from history row numbering.
+    screens: u64,
     /// How many times the screen has changed: a change drawn is still one
     /// the history shown may not show yet.
     version: u64,
@@ -308,19 +311,14 @@ pub struct Pane {
     /// A cell's size in pixels, and pixels to a point.
     cell: (usize, usize),
     scale: f64,
-    /// The size of cells and the colors the Core was last told, and over
-    /// which of the thread's connections.
-    told: Option<(u64, (usize, usize), vt::Colors)>,
-    /// The colors the screen is drawn with, which programs may ask.
-    colors: Option<vt::Colors>,
-    /// The size the Core was last asked for, which the screen takes only
-    /// once the Core answers.
-    asked: Option<(u16, u16)>,
-    /// The screen resize we already answered, even if the reply is still
-    /// crossing a bridge. Dragging must not queue a resize per pixel.
-    fitted_at: u64,
-    /// The user chose this row in a different window. Borrow its
-    /// dimensions until a local interaction or a window resize.
+    /// Our natural size on the current connection, even while another
+    /// window controls the program. Hidden Panes withdraw their size.
+    told: Option<(u64, wire::WindowSize)>,
+    /// The screen we already answered, even across a slow Bridge. Pointer
+    /// drags must not queue a resize per pixel.
+    fitted_at: Option<u64>,
+    /// This tab was selected in another window. Register our size for
+    /// the next handoff without sending a legacy resize as we mount.
     following: bool,
     /// When the program began the synchronized frame it is drawing.
     synchronized: Option<Instant>,
@@ -409,6 +407,7 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         viewport: None,
         found: None,
         resized: 0,
+        screens: 0,
         version: 0,
     };
     (stream, Arc::new(Mutex::new(live)))
@@ -515,6 +514,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                 // The Core starts over: after a resize, or when this fell
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
+                    live.screens += 1;
                     live.resized += u64::from(live.screen.size() != (cols, rows));
                     (live.screen, live.owed, live.first) = (screen(cols, rows), len, 0);
                     anew = true;
@@ -584,10 +584,8 @@ impl Pane {
             copy: None,
             seen: 0,
             told: None,
-            colors: None,
-            asked: None,
             typed: None,
-            fitted_at: 0,
+            fitted_at: None,
             following: false,
             pending: Vec::new(),
             over: false,
@@ -620,11 +618,12 @@ impl Pane {
             self.flush_input();
         }
         let found = self.take_found(view, found, resized);
-        // A Core started anew knows the size of no cells, and no colors.
-        if self.told.is_some_and(|(told, ..)| told != connections)
-            && let Some(colors) = self.colors
+        // Rejoining a Bridge offers our size, without taking it from
+        // someone who has been working on the other computer.
+        if let Some((told, size)) = self.told
+            && told != connections
         {
-            self.fit(self.room.0, self.room.1, self.cell, self.scale, colors);
+            self.present(connections, size, None);
         }
         if let Some(viewport) = viewport
             && self.take_page(viewport, top, size, resized)
@@ -889,7 +888,20 @@ impl Pane {
         // What an input method composes goes to the find bar while it is open.
         let composing = if self.finding.is_some() || self.copying() { ("", 0) } else { composing };
         let found = self.found_cells(live);
-        renderer::View { id: self.id, connection: live.connections, screen: shown, pictures, x: self.at.0, y: self.at.1, cursor: !self.copying() && self.back.is_none(), copy_cursor, composing, selection, link: self.link, found }
+        let grid = self.grid(shown);
+        renderer::View {
+            id: self.id,
+            connection: live.connections,
+            screen: shown,
+            pictures,
+            grid,
+            cursor: !self.copying() && self.back.is_none(),
+            copy_cursor,
+            composing,
+            selection,
+            link: self.link,
+            found,
+        }
     }
 
     /// The first and last cells of the screen shown that the find bar found,
@@ -945,70 +957,114 @@ impl Pane {
         self.following = true;
     }
 
-    /// Sizes the screen to `width` by `height` pixels, with cells of a new
-    /// size, drawn in `colors`: asks the Core to resize the Terminal if
-    /// that changes it.
+    /// Fit to our own cells. A temporary fit of somebody else's screen
+    /// never changes the size we offer to the program.
     pub fn fit(
         &mut self,
-        width: usize,
-        height: usize,
+        room: (usize, usize),
         cell: (usize, usize),
         scale: f64,
         colors: vt::Colors,
+        visible: bool,
     ) {
-        if self.following
-            && self.colors.is_some()
-            && (self.room != (width, height) || self.cell != cell)
-        {
-            self.following = false;
-        }
-        (self.cell, self.scale, self.room, self.colors) =
-            (cell, scale, (width, height), Some(colors));
-        if self.following {
+        (self.cell, self.scale, self.room) = (cell, scale, room);
+        if !visible {
+            self.withdraw();
             return;
         }
-        let (cols, rows) = (
-            (width / cell.0).max(1) as u16,
-            (height / cell.1).max(1) as u16,
-        );
-        let (connections, resized) = {
-            let live = lock(&self.live);
-            (live.connections, live.resized)
+        let size = wire::WindowSize {
+            cols: (room.0 / cell.0).clamp(1, vt::MAX_COLS as usize) as u16,
+            rows: (room.1 / cell.1).clamp(1, vt::MAX_ROWS as usize) as u16,
+            cell: (cell.0 as u16, cell.1 as u16),
+            colors,
         };
-        // A size not asked for last: not the screen's, which the Core may
-        // not yet have answered a size asked since. The Core is told the
-        // size of the cells too, for the program to be told its window's
-        // size in pixels, and the colors, for a program that asks them:
-        // once a connection, and as they change.
-        if self.asked != Some((cols, rows)) || self.told != Some((connections, cell, colors)) {
-            let pixels = (u16::try_from(cell.0).unwrap_or(u16::MAX), u16::try_from(cell.1).unwrap_or(u16::MAX));
-            let _ = self.requests.send((Request::Resize { id: self.id, cols, rows, cell: Some(pixels), colors: Some(colors) }, None));
-            (self.asked, self.told) = (Some((cols, rows)), Some((connections, cell, colors)));
-            self.fitted_at = resized;
+        let connection = lock(&self.live).connections;
+        if self.told != Some((connection, size)) {
+            self.present(connection, size, None);
         }
     }
 
-    /// Another viewer can change the PTY independently of our layout.
-    /// Reclaim it only on local interaction, never on a redraw or a wake.
+    fn present(&mut self, connection: u64, size: wire::WindowSize, claim: Option<u64>) {
+        let intent = if claim.is_some() {
+            wire::Presentation::Claim
+        } else if self.following {
+            wire::Presentation::Follow
+        } else {
+            wire::Presentation::Offer
+        };
+        let _ = self.requests.send((
+            Request::Present {
+                id: self.id,
+                size: Some(size),
+                intent,
+            },
+            None,
+        ));
+        self.told = Some((connection, size));
+        self.fitted_at = claim;
+        self.reported = None;
+    }
+
+    fn withdraw(&mut self) {
+        if self.told.take().is_some() {
+            let _ = self.requests.send((
+                Request::Present {
+                    id: self.id,
+                    size: None,
+                    intent: wire::Presentation::Offer,
+                },
+                None,
+            ));
+        }
+    }
+
+    /// A local interaction returns the program to this window. A redraw
+    /// or an incoming screen alone must never cause a resize contest.
     pub fn reclaim_size(&mut self) {
-        let Some(colors) = self.colors else { return };
-        if !std::mem::take(&mut self.following) {
-            let live = lock(&self.live);
-            if self.fitted_at == live.resized || self.asked == Some(live.screen.size()) {
-                return;
-            }
+        let Some((_, size)) = self.told else { return };
+        self.following = false;
+        let live = lock(&self.live);
+        if self.fitted_at == Some(live.screens) {
+            return;
         }
-        self.asked = None;
-        self.fit(self.room.0, self.room.1, self.cell, self.scale, colors);
+        // The first interaction claims even an identical grid. After
+        // that, don't answer our own resize with another one. Older
+        // Cores send a whole screen even if the size didn't change.
+        if self.fitted_at.is_some()
+            && live.owed == 0
+            && live.screen.size() == (size.cols, size.rows)
+            && live
+                .screen
+                .cell_pixels()
+                .is_none_or(|cell| cell == size.cell)
+            && live
+                .screen
+                .colors()
+                .is_none_or(|colors| colors == size.colors)
+        {
+            self.fitted_at = Some(live.screens);
+            return;
+        }
+        let (connection, screens) = (live.connections, live.screens);
+        drop(live);
+        self.present(connection, size, Some(screens));
     }
 
-    /// The cell at a pixel of the window, on the screen.
-    pub fn cell_at(&self, x: f64, y: f64) -> (u16, u16) {
-        let (cols, rows) = lock(&self.live).screen.size();
-        let (cw, ch) = self.cell;
-        let col = ((x - self.at.0 as f64).max(0.0) as usize / cw).min(usize::from(cols) - 1);
-        let row = ((y - self.at.1 as f64).max(0.0) as usize / ch).min(usize::from(rows) - 1);
-        (col as u16, row as u16)
+    fn grid(&self, screen: &vt::Screen) -> renderer::Grid {
+        renderer::Grid::fit(self.at, self.room, self.cell, screen.size())
+    }
+
+    fn mouse_position(&self, x: f64, y: f64) -> (u16, u16, u32, u32) {
+        let live = lock(&self.live);
+        let grid = self.grid(&live.screen);
+        let (col, row) = grid.cell_at(x, y);
+        let cell = live
+            .screen
+            .cell_pixels()
+            .map(|(w, h)| (usize::from(w), usize::from(h)))
+            .unwrap_or(self.cell);
+        let (x, y) = grid.pixel_at(x, y, cell);
+        (col, row, x, y)
     }
 
     /// The link at a point, as shown, on the screen or in the history
@@ -1017,12 +1073,15 @@ impl Pane {
     /// may go on in a row not shown: it is none, rather than part of one,
     /// which could lead elsewhere.
     pub fn link_at(&self, x: f64, y: f64) -> Option<(Marked, String)> {
-        let (col, row) = self.cell_at(x, y);
-        let (row, col) = (usize::from(row), usize::from(col));
         let live = lock(&self.live);
         let shown = self.shown(&live);
-        let cell = shown.line(row).get(col)?;
+        let (col, row) = self.grid(shown).position(x, y);
         let (cols, rows) = shown.size();
+        if !(0.0..f32::from(cols)).contains(&col) || !(0.0..f32::from(rows)).contains(&row) {
+            return None;
+        }
+        let (row, col) = (row as usize, col as usize);
+        let cell = shown.line(row).get(col)?;
         let corner = (usize::from(rows) - 1, usize::from(cols) - 1);
         match shown.link(cell) {
             Some(uri) => Some((Marked::Link(cell.style.link), uri.to_owned())),
@@ -1049,7 +1108,7 @@ impl Pane {
             4 => vt::MouseButton::Forward,
             _ => return,
         };
-        let (col, row) = self.cell_at(mouse.x, mouse.y);
+        let (col, row, x, y) = self.mouse_position(mouse.x, mouse.y);
         let event = match mouse.kind {
             MouseKind::Down => vt::MouseEvent::Press(button),
             MouseKind::Up => vt::MouseEvent::Release(button),
@@ -1062,8 +1121,14 @@ impl Pane {
             }
         };
         self.reported = Some((col, row));
-        let (x, y) = ((mouse.x - self.at.0 as f64) as u32, (mouse.y - self.at.1 as f64) as u32);
-        let event = vt::Mouse { event, col, row, x, y, modifiers: keys::held(mouse.modifiers) };
+        let event = vt::Mouse {
+            event,
+            col,
+            row,
+            x,
+            y,
+            modifiers: keys::held(mouse.modifiers),
+        };
         if let Some(bytes) = modes.mouse(event) {
             self.report(bytes);
         }
@@ -1077,9 +1142,12 @@ impl Pane {
         if mouse.button != 0 {
             return;
         }
-        let (col, row) = self.cell_at(mouse.x, mouse.y);
+        let live = lock(&self.live);
+        let shown = self.shown(&live);
+        let (col, row) = self.grid(shown).cell_at(mouse.x, mouse.y);
         let point = (usize::from(row), usize::from(col));
-        let at = self.shown(&lock(&self.live)).scrolled();
+        let at = shown.scrolled();
+        drop(live);
         let extends = mouse.modifiers & modifiers::SHIFT != 0 && mouse.clicks == 1 && self.selection.is_some_and(|s| s.unit != Unit::All);
         match mouse.kind {
             MouseKind::Down if !extends => {
@@ -1116,8 +1184,7 @@ impl Pane {
             }
             return;
         }
-        let (col, row) = self.cell_at(scroll.x, scroll.y);
-        let (x, y) = ((scroll.x - self.at.0 as f64) as u32, (scroll.y - self.at.1 as f64) as u32);
+        let (col, row, x, y) = self.mouse_position(scroll.x, scroll.y);
         // Positive toward the top and the left of what is scrolled.
         let steps = [
             (if down > 0.0 { vt::Wheel::Up } else { vt::Wheel::Down }, down.abs() as usize),
@@ -1377,6 +1444,7 @@ pub fn delete_text(text: &mut String, held: usize) {
 impl Drop for Pane {
     /// Stops the thread that reads its changes: it is shown no more.
     fn drop(&mut self) {
+        self.withdraw();
         let mut live = lock(&self.live);
         live.detached = true;
         if let Some(stream) = live.stream.take() {
@@ -1405,6 +1473,7 @@ mod tests {
             viewport: None,
             found: None,
             resized: 0,
+            screens: 0,
             version: 0,
         }))
     }

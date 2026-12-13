@@ -146,6 +146,18 @@ type LabelKey = (Box<str>, Style, u16, [u8; 3]);
 #[derive(Debug)]
 struct NoRoom;
 
+/// The same atlas can hold a Terminal at a different size from the
+/// rest of the window. Only these cells need a second lookup by size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct FittedCell {
+    pixels: (usize, usize),
+    face: usize,
+    cols: usize,
+    room: usize,
+}
+
+type Fitted = HashMap<FittedCell, HashMap<Box<str>, Option<Glyph>>>;
+
 /// A font's glyphs at a scale, and the cell they are drawn in.
 #[derive(Debug)]
 pub struct Glyphs {
@@ -169,6 +181,7 @@ pub struct Glyphs {
     /// hashing.
     ascii: [[Option<Option<Glyph>>; 95]; 4],
     cache: HashMap<(char, u8), Option<Glyph>>,
+    fitted: Fitted,
     /// Clusters of more than one code point, in each face.
     clusters: [HashMap<Box<str>, Option<Glyph>>; 4],
     /// The App's fonts, made when first used, and its labels.
@@ -214,6 +227,7 @@ impl Glyphs {
             color: Atlas::new(256, 2048, 4),
             ascii: [[None; 95]; 4],
             cache: HashMap::new(),
+            fitted: HashMap::new(),
             clusters: Default::default(),
             ui: Default::default(),
             labels: HashMap::new(),
@@ -230,6 +244,49 @@ impl Glyphs {
         self.emptied_this_frame = false;
     }
 
+    /// Draw at the actual display resolution. In particular, never shrink
+    /// an already rasterized window or change the fonts of adjoining Panes.
+    pub fn text_at(
+        &mut self,
+        cell: (usize, usize),
+        text: &str,
+        cols: usize,
+        room: usize,
+        bold: bool,
+        italic: bool,
+    ) -> Option<Glyph> {
+        if cell == self.cell {
+            return self.text(text, cols, room, bold, italic);
+        }
+        let face = usize::from(bold) | usize::from(italic) << 1;
+        let mut chars = text.chars();
+        let single = chars.next().filter(|_| chars.next().is_none());
+        let room = if room > cols && single.is_some_and(vt::is_symbol) {
+            room
+        } else {
+            cols
+        };
+        let key = FittedCell {
+            pixels: cell,
+            face,
+            cols,
+            room,
+        };
+        if let Some(&glyph) = self.fitted.get(&key).and_then(|glyphs| glyphs.get(text)) {
+            return glyph;
+        }
+        let glyph = match single {
+            Some(c) => self.make(c, cols, room, face, cell),
+            None => self.shape(text, cols, cols, face, cell),
+        }
+        .ok()?;
+        self.fitted
+            .entry(key)
+            .or_default()
+            .insert(text.into(), glyph);
+        glyph
+    }
+
     /// The glyph that shows a cell's text, a grapheme cluster `cols` cells
     /// wide, with `room` cells for it if it is a symbol wider than them (the
     /// blanks after it); None for text without ink.
@@ -244,7 +301,7 @@ impl Glyphs {
             // is; one the face lacks is drawn as any other character.
             if self.faces[face].glyph(char::from(b)).is_some() {
                 // A glyph there was no room for is asked for again next frame.
-                let glyph = self.make(char::from(b), cols, cols, face).ok()?;
+                let glyph = self.make(char::from(b), cols, cols, face, self.cell).ok()?;
                 self.ascii[face][slot] = Some(glyph);
                 return glyph;
             }
@@ -258,14 +315,14 @@ impl Glyphs {
                 return glyph;
             }
             // A glyph there was no room for is asked for again next frame.
-            let glyph = self.make(c, cols, room, face).ok()?;
+            let glyph = self.make(c, cols, room, face, self.cell).ok()?;
             self.cache.insert(key, glyph);
             return glyph;
         }
         if let Some(&glyph) = self.clusters[face].get(text) {
             return glyph;
         }
-        let glyph = self.shape(text, cols, cols, face).ok()?;
+        let glyph = self.shape(text, cols, cols, face, self.cell).ok()?;
         self.clusters[face].insert(text.into(), glyph);
         glyph
     }
@@ -388,39 +445,69 @@ impl Glyphs {
         self.ui[index].clone()
     }
 
-    fn make(&mut self, c: char, cols: usize, room: usize, face: usize) -> Result<Option<Glyph>, NoRoom> {
-        let (width, height) = self.cell;
-        if let Some(coverage) = sprite(c, width, height, self.light) {
+    fn make(
+        &mut self,
+        c: char,
+        cols: usize,
+        room: usize,
+        face: usize,
+        cell: (usize, usize),
+    ) -> Result<Option<Glyph>, NoRoom> {
+        let (width, height) = cell;
+        let ratio = height as f64 / self.cell.1 as f64;
+        let light = (self.light as f64 * ratio).round().max(1.0) as usize;
+        if let Some(coverage) = sprite(c, width, height, light) {
             return self.store(&Bitmap { width, height, left: 0, top: 0, color: false, data: coverage }, 0, 0);
         }
         let font = &self.faces[face];
         match font.glyph(c) {
             Some(glyph) => {
-                let bitmap = font.draw(glyph, self.scale, font.has_color_glyphs());
-                self.store(&bitmap, bitmap.left, self.baseline as i32 - bitmap.top)
+                let bitmap = font.draw(glyph, self.scale * ratio, font.has_color_glyphs());
+                self.store(
+                    &bitmap,
+                    bitmap.left,
+                    (self.baseline as f64 * ratio).round() as i32 - bitmap.top,
+                )
             }
             // What the font lacks, the system's other fonts draw, as they
             // draw clusters: an emoji in color, a symbol as text.
-            None => self.shape(&c.to_string(), cols, room, face),
+            None => self.shape(&c.to_string(), cols, room, face, cell),
         }
     }
 
     /// Text shaped as one line and drawn into its cells. Text keeps its
     /// size and baseline, narrowed only if it is wider than its cells; color
     /// glyphs are fitted to their cells and centered in them.
-    fn shape(&mut self, text: &str, cols: usize, room: usize, face: usize) -> Result<Option<Glyph>, NoRoom> {
-        let Some(line) = self.faces[face].line(text) else { return Ok(None) };
+    fn shape(
+        &mut self,
+        text: &str,
+        cols: usize,
+        room: usize,
+        face: usize,
+        cell: (usize, usize),
+    ) -> Result<Option<Glyph>, NoRoom> {
+        let Some(line) = self.faces[face].line(text) else {
+            return Ok(None);
+        };
         let color = line.has_color_glyphs();
         let (advance, ascent, descent) = line.bounds();
-        let scale = self.scale;
-        let cols = if advance * scale > (self.cell.0 * cols) as f64 { room } else { cols };
-        let (width, height) = (self.cell.0 * cols, self.cell.1);
+        let ratio = cell.1 as f64 / self.cell.1 as f64;
+        let scale = self.scale * ratio;
+        let cols = if advance * scale > (cell.0 * cols) as f64 {
+            room
+        } else {
+            cols
+        };
+        let (width, height) = (cell.0 * cols, cell.1);
         let (w, h) = (width as f64, height as f64);
         let (fit, pen) = if color {
             let fit = fit(w, advance * scale).min(fit(h, (ascent + descent) * scale));
             (fit, ((w - advance * scale * fit) / 2.0, (h - (ascent + descent) * scale * fit) / 2.0 + descent * scale * fit))
         } else {
-            (fit(w, advance * scale), (0.0, h - self.baseline as f64))
+            (
+                fit(w, advance * scale),
+                (0.0, h - (self.baseline as f64 * ratio).round()),
+            )
         };
         let bitmap = line.draw(width, height, scale * fit, pen, color);
         if bitmap.data.iter().all(|&byte| byte == 0) {
@@ -433,6 +520,7 @@ impl Glyphs {
     fn forget(&mut self) {
         self.ascii = [[None; 95]; 4];
         self.cache.clear();
+        self.fitted.clear();
         self.clusters.iter_mut().for_each(HashMap::clear);
         self.labels.clear();
         self.wholes.iter_mut().for_each(HashMap::clear);
@@ -485,6 +573,22 @@ mod tests {
     fn test_glyphs() -> Glyphs {
         let font = Font::monospaced(13.0).expect("monospaced font");
         Glyphs::new(font, 2.0)
+    }
+
+    #[test]
+    fn fitted_glyphs_reuse_ink_across_spaces_and_forget_it_with_the_atlas() {
+        let mut glyphs = test_glyphs();
+        let cell = (8, 15);
+        let first = glyphs.text_at(cell, "A", 1, 1, false, false).unwrap();
+        assert_eq!(glyphs.text_at(cell, "A", 1, 2, false, false), Some(first));
+        assert_ne!(
+            glyphs.text_at((10, 21), "A", 1, 1, false, false),
+            Some(first)
+        );
+        assert_ne!(glyphs.text_at(cell, "A", 1, 1, true, false), Some(first));
+        assert_eq!(glyphs.fitted.len(), 3);
+        glyphs.forget();
+        assert!(glyphs.fitted.is_empty());
     }
 
     #[test]

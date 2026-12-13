@@ -1261,6 +1261,78 @@ fn read_frame(stream: &mut std::os::unix::net::UnixStream) -> (u8, Vec<u8>) {
     (frame[0], frame[1..].to_vec())
 }
 
+#[test]
+fn a_phone_and_desktop_trade_the_grid_through_hide_handoff_and_disconnect() {
+    use std::os::unix::net::UnixStream;
+    let ms = Moonship::new();
+    let first = ms.open(&["cat"]);
+    let second = ms.open(&["cat"]);
+    let viewer = || {
+        let stream = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        stream
+    };
+    let mut desktop = viewer();
+    let mut phone = viewer();
+    let present = |stream: &mut UnixStream, id: &str, grid: Option<(u32, u32, u32)>| {
+        let mut frame = vec![42];
+        frame.extend(id.parse::<u32>().unwrap().to_le_bytes());
+        if let Some((intent, cols, rows)) = grid {
+            for field in [
+                intent,
+                cols << 16 | rows,
+                9 << 16 | 18,
+                0xffffff,
+                0,
+                0xffffff,
+            ] {
+                frame.extend(field.to_le_bytes());
+            }
+        }
+        stream
+            .write_all(&(frame.len() as u32).to_le_bytes())
+            .unwrap();
+        stream.write_all(&frame).unwrap();
+        assert_eq!(read_frame(stream), (3, vec![]));
+    };
+    let rows = |id: &str| ms.ok(&["read", id]).lines().count();
+    for id in [&first, &second] {
+        present(&mut desktop, id, Some((1, 164, 57)));
+    }
+    for id in [&first, &second] {
+        present(&mut phone, id, Some((0, 45, 27)));
+        assert_eq!(rows(id), 57);
+    }
+    // Using one split activates the window, including its other split.
+    present(&mut phone, &first, Some((1, 45, 27)));
+    assert_eq!(rows(&first), 27);
+    assert_eq!(rows(&second), 27);
+    present(&mut desktop, &first, Some((0, 140, 51)));
+    assert_eq!(rows(&first), 27);
+    present(&mut phone, &first, None);
+    present(&mut phone, &second, None);
+    assert_eq!(rows(&first), 51);
+    assert_eq!(rows(&second), 57);
+    present(&mut phone, &first, Some((0, 45, 14)));
+    assert_eq!(rows(&first), 51);
+    present(&mut phone, &first, Some((1, 45, 14)));
+    assert_eq!(rows(&first), 14);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    present(&mut desktop, &first, Some((0, 150, 53)));
+    assert_eq!(rows(&first), 14);
+    drop(phone);
+    ms.wait_for_screen(&first, |lines| lines.len() == 53);
+    drop(desktop);
+    let mut following = viewer();
+    present(&mut following, &first, Some((2, 45, 27)));
+    assert_eq!(rows(&first), 53);
+    present(&mut following, &first, Some((1, 45, 27)));
+    assert_eq!(rows(&first), 27);
+}
+
 /// Attaches to a Terminal as the App does, through the Core's socket.
 fn attach(ms: &Moonship, id: &str) -> std::os::unix::net::UnixStream {
     use std::io::Write as _;
@@ -1830,6 +1902,131 @@ fn the_app_shows_the_images_a_terminal_shows_and_one_sent_again_under_its_id_ane
 }
 
 #[test]
+fn a_smaller_window_shows_all_four_corners_while_another_sizes_the_terminal() {
+    let ms = Moonship::new();
+    // Paint the corners of the program's actual screen. The last column
+    // and last row must still be visible to the other viewer.
+    let id = ms.open(&["sh", "-c", r#"read go
+        printf '\033[2J\033[H\033[48;2;250;20;41m \033[1;9999H\033[48;2;250;20;42m '
+        printf '\033[9999;1H\033[48;2;250;20;43m \033[9999;9999H\033[48;2;250;20;44m \033[0m\033[H\033[?25l'
+        printf '\033[12;40H\033[48;2;25;210;31m\033]8;;https://example.com/link\033\\LINK\033]8;;\033\\\033[0m'
+        read wait"#]);
+    let mut small = AppWindow::open_app(&ms);
+    small.describe_until(|d| d.find("pane", &id).is_some());
+    small.ask("resize 763 467");
+    small.ask("focus out");
+    small.settles();
+    let short = ms.ok(&["read", &id]).lines().count();
+    let mut large = AppWindow::open_app(&ms);
+    large.describe_until(|d| d.find("pane", &id).is_some());
+    large.ask("resize 1170 780");
+    large.ask("focus in");
+    large.settles();
+    let tall = ms.ok(&["read", &id]).lines().count();
+    assert!(tall > short);
+    ms.ok(&["write", &id, "\r"]);
+    let corners = |p: &[u8; 4]| p[..2] == [250, 20] && (41..=44).contains(&p[2]);
+    for window in [&mut large, &mut small] {
+        let [x, y, w, h] = window.describe().find("pane", &id).unwrap();
+        let (width, _, pixels) =
+            window.frame_until(&ms, |pixels| pixels.as_chunks::<4>().0.iter().any(corners));
+        let mut seen = [false; 4];
+        for (at, p) in pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| corners(p))
+        {
+            seen[usize::from(p[2] - 41)] = true;
+            assert!((x..x + w).contains(&(at % width)) && (y..y + h).contains(&(at / width)));
+        }
+        assert_eq!(seen, [true; 4], "corners visible in the {width}px window");
+    }
+    assert_eq!(ms.ok(&["read", &id]).lines().count(), tall);
+    // Hit-test the fitted rendering without claiming a different size.
+    let (width, _, pixels) = small.frame_until(&ms, |rgba| {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] == [25, 210, 31])
+    });
+    let at = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .position(|p| p[..3] == [25, 210, 31])
+        .unwrap();
+    // The very first painted pixel, even when a cell is a fractional
+    // number of pixels wide or tall.
+    let (x, y) = (at % width, at / width);
+    assert_eq!(small.ask(&format!("mouse move 0 {x} {y} 1 command")), "ok");
+    assert_eq!(small.ask("link"), "ok https://example.com/link");
+    small.settles();
+    assert_eq!(ms.ok(&["read", &id]).lines().count(), tall);
+    small.ask("click 400 240");
+    ms.wait_for_screen(&id, |screen| screen.len() == short);
+}
+
+#[test]
+fn an_image_in_pixels_tracks_the_same_cells_in_windows_with_different_fonts() {
+    let ms = Moonship::new();
+    let file = ms.dir.join("screen");
+    let image = [32, 249, 81];
+    // Eight colored cells above an image whose size is in *pixels*,
+    // as reported to the program by the active window.
+    let output = [
+        b"\x1b[2J\x1b[H\x1b[48;2;242;19;38m        \x1b[0m\x1b[3;1H".to_vec(),
+        kitty("a=T,f=24,s=64,v=32,C=1,q=2", &image.repeat(64 * 32)),
+    ];
+    std::fs::write(&file, output.concat()).unwrap();
+    let id = ms.open(&[
+        "sh",
+        "-c",
+        r#"read go; cat "$1"; read wait"#,
+        "sh",
+        file.to_str().unwrap(),
+    ]);
+    let mut small = AppWindow::open_app(&ms);
+    small.describe_until(|d| d.find("pane", &id).is_some());
+    small.ask("resize 760 462");
+    let mut large = AppWindow::open_app(&ms);
+    large.describe_until(|d| d.find("pane", &id).is_some());
+    large.ask("resize 1440 990");
+    for _ in 0..8 {
+        large.ask("bigger");
+    }
+    large.ask("focus in");
+    large.settles();
+    ms.ok(&["write", &id, "\r"]);
+    let measure = |window: &mut AppWindow| {
+        let (width, _, pixels) = window.frame_until(&ms, |p| {
+            p.as_chunks::<4>().0.iter().any(|p| p[..3] == image)
+        });
+        let span = |color: [u8; 3]| {
+            let row = pixels
+                .chunks_exact(width * 4)
+                .find(|r| r.as_chunks::<4>().0.iter().any(|p| p[..3] == color))
+                .unwrap();
+            row.as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[..3] == color)
+                .count()
+        };
+        (span([242, 19, 38]), span(image))
+    };
+    let (cells, pixels) = measure(&mut large);
+    assert_eq!(pixels, 64);
+    let (fitted, drawn) = measure(&mut small);
+    let expected = (pixels as f64 * fitted as f64 / cells as f64).round() as usize;
+    assert!(
+        drawn.abs_diff(expected) <= 2,
+        "{drawn}px in {fitted}px, expected {expected}px"
+    );
+}
+
+#[test]
 fn a_desktop_following_another_viewers_tab_keeps_its_grid_until_input() {
     let ms = Moonship::new();
     let a = ms.open(&["cat"]);
@@ -1905,7 +2102,7 @@ fn passive_pointer_motion_does_not_take_the_terminal_from_another_window() {
     small.ask("click 600 300");
     ms.wait_for_screen(&id, |screen| screen.len() == short);
     drop(small);
-    large.ask("focus in");
+    // No click, focus change or mouse movement on the remaining computer.
     ms.wait_for_screen(&id, |screen| screen.len() == tall);
     assert!(ms.ok(&["read", &id]).trim().is_empty());
 }
@@ -2210,6 +2407,32 @@ fn wait_until_sent(ms: &Moonship, id: &str, wanted: &str) {
         assert!(Instant::now() < deadline, "sent {:?}, not {wanted:?}", sent(ms, id));
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn pixel_mouse_reports_stay_inside_the_fitted_screen() {
+    let ms = Moonship::new();
+    let id = ms.open(&[
+        "sh",
+        "-c",
+        r"stty raw -echo; printf '\033[?1003h\033[?1016hready\r\n'; exec cat -v",
+    ]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    let (cw, ch) = Picture::render(&ms, &id, 80, 24).cell;
+    let mut small = AppWindow::open(&ms, &id);
+    small.ask(&format!("resize {} {}", 80 * cw / 2, 30 * ch / 2));
+    small.settles();
+    let mut large = AppWindow::open(&ms, &id);
+    large.ask(&format!("resize {} {}", 160 * cw / 2, 32 * ch / 2));
+    ms.wait_for_screen(&id, |rows| rows.len() == 32);
+    small.settles();
+    // Half size, with room left above and below the screen. Moving
+    // below it must never give the program a pixel past its last row.
+    small.ask(&format!("mouse move 0 63 {}", 28 * ch));
+    wait_until_sent(&ms, &id, &format!("^[[<35;127;{}M", 32 * ch));
+    assert_eq!(ms.ok(&["read", &id]).lines().count(), 32);
+    small.ask("click 63 98");
+    ms.wait_for_screen(&id, |rows| rows.len() == 30);
 }
 
 #[test]
@@ -4437,6 +4660,23 @@ fn this_app_resizes_and_types_in_a_terminal_of_the_previous_versions_core() {
         }
         assert!(Instant::now() < deadline, "the program's size is not {size}: {screen}");
     }
+    // An older Core sends the screen again on *every* Resize. Once
+    // fitted, moving over this window must not keep asking for it.
+    app.settles();
+    let reads = |app: &mut AppWindow| {
+        app.ask("stats")
+            .split(' ')
+            .nth(4)
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    let before = reads(&mut app);
+    for x in 400..408 {
+        app.ask(&format!("mouse move 0 {x} 200"));
+    }
+    app.settles();
+    assert_eq!(reads(&mut app), before);
 }
 
 #[test]
