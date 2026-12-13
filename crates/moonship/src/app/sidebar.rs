@@ -36,6 +36,7 @@ pub enum Drop {
 pub enum Button {
     Commands,
     Computers,
+    Unread,
     /// Opens a shell beside Terminal `id`: to its right, as ⌘D does, or
     /// below it, as ⇧⌘D does.
     Right(u32),
@@ -64,7 +65,7 @@ impl Button {
     fn icon(self) -> Icon {
         match self {
             Button::Computers => Icon::Computers,
-            Button::Commands => Icon::Search,
+            Button::Commands | Button::Unread => Icon::Search,
             Button::Update => Icon::Plus,
             Button::NewHelper(_) => Icon::NewHelper,
             Button::Browser(_) => Icon::Browser,
@@ -82,6 +83,7 @@ impl Button {
         match self {
             Button::Computers => "computers".into(),
             Button::Commands => "commands".into(),
+            Button::Unread => "unread".into(),
             Button::NewHelper(id) => format!("{id}.new-helper"),
             Button::Agents(id) => format!("{id}.agents"),
             Button::Mode(id) => format!("{id}.mode"),
@@ -603,7 +605,7 @@ impl Bar {
             self.names.insert(id, (name, row, header));
         }
         if self.words[0] == 0 {
-            for (word, name) in self.words.iter_mut().zip(STATUSES) {
+            for (word, name) in self.words.iter_mut().zip(STATUS_LABELS) {
                 *word = (glyphs.width(name, Style::Note) * self.scale).ceil() as i32;
             }
         }
@@ -798,6 +800,9 @@ impl Bar {
                 return head.chain(update).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button);
             }
             if y >= f64::from(self.list_bottom()) { return None; }
+            if self.unread_button().is_some_and(|r| r.contains(x, y)) {
+                return Some(Button::Unread);
+            }
             if let Some((button, _)) = row.filter(|(_, rect)| rect.contains(x, y)) {
                 return Some(button);
             }
@@ -1287,6 +1292,20 @@ impl Bar {
         self.facts.get(&id).map(|facts| facts.folder.as_str()).filter(|folder| !folder.is_empty())
     }
 
+    pub fn folder_label(&self, id: u32) -> String {
+        self.works_in(id)
+            .map(|path| folder_name(path, &self.home))
+            .unwrap_or_default()
+    }
+
+    pub fn terminal_facts(&self, id: u32) -> Option<&Facts> {
+        self.facts.get(&id)
+    }
+
+    pub fn has_terminal(&self, id: u32) -> bool {
+        self.sidebar.contains(id) || self.browsers.anchor(id).is_some()
+    }
+
     pub fn selection(&self) -> Option<u32> {
         self.browsers.selection().or_else(|| self.focus())
     }
@@ -1396,10 +1415,13 @@ impl Bar {
         if self.looked == id {
             return false;
         }
+        let changed = self
+            .looked
+            .is_some_and(|old| self.sidebar.unseen.contains(&old))
+            || id.is_some_and(|new| self.sidebar.unseen.contains(&new));
         self.looked = id;
-        let before = self.entries.len();
         self.lay_out(self.size, self.scale);
-        before != self.entries.len() || id.is_some_and(|id| self.sidebar.unseen.contains(&id))
+        changed
     }
 
     /// The Terminal the user looks at, if the Core still has it unseen: to
@@ -1437,10 +1459,31 @@ impl Bar {
         self.sidebar.pinned.contains(&id)
     }
 
-    /// The first Agent in the Attention strip: of those that wait for the
-    /// user, the first in the Sidebar's order.
-    pub fn first_waiting(&self) -> Option<u32> {
-        self.ids().into_iter().find(|&id| self.needs(id))
+    /// A question, permission or failure can hold up work. Show these
+    /// before completion notices, keeping sidebar order within each group.
+    pub fn attention(&self) -> Vec<u32> {
+        if self.sidebar.unseen.is_empty() {
+            return Vec::new();
+        }
+        let pending: HashSet<_> = self.sidebar.unseen.iter().copied().collect();
+        let mut ids: Vec<_> = self
+            .ids()
+            .into_iter()
+            .filter(|id| Some(*id) != self.looked && pending.contains(id))
+            .collect();
+        ids.sort_by_key(|&id| !self.needs_reply(id));
+        ids
+    }
+
+    pub fn needs_reply(&self, id: u32) -> bool {
+        self.agent(id)
+            .is_some_and(|f| f.exited.is_none() && matches!(f.status.as_str(), "blocked" | "error"))
+    }
+
+    fn unread_button(&self) -> Option<Rect> {
+        let card = self.strip?;
+        let height = ((size::STRIP_HEAD + size::STRIP_PAD) * self.scale).round() as i32;
+        Some(Rect { height, ..card })
     }
 
     /// How many Agents wait for the user, in the Attention strip.
@@ -1650,21 +1693,31 @@ impl Bar {
         let side = self.side();
         let mut y = self.machines.begin(side, size.1 as i32, scale);
         let folded = self.machines.folded();
-        // The Attention strip, above the rows: the Agents that need the
-        // user, in the Sidebar's order.
+        // Leave room for the actual terminals, even with a full backlog.
         let (mut strip, mut entries) = (None, Vec::new());
-        let waiting: Vec<u32> =
-            if folded || self.sidebar.unseen.is_empty() { Vec::new() } else { self.ids().into_iter().filter(|&id| self.needs(id)).collect() };
+        let waiting = if folded { Vec::new() } else { self.attention() };
         if !waiting.is_empty() {
             let top = y;
+            let limit = if size.1 < px(272.) as usize {
+                1
+            } else if size.1 < px(440.) as usize {
+                2
+            } else {
+                3
+            };
             y += px(size::STRIP_PAD) + px(size::STRIP_HEAD);
-            for id in waiting {
+            for id in waiting.into_iter().take(limit) {
                 entries.push((id, Rect { x: left + px(size::STRIP_PAD), y, width: width - 2 * px(size::STRIP_PAD), height: px(size::ENTRY) }));
                 y += px(size::ENTRY);
             }
             y += px(size::STRIP_PAD);
             strip = Some(Rect { x: left, y: top, width, height: y - top });
             y += px(size::STRIP_GAP);
+        }
+        // Reorder rows within the list. When the strip changes height,
+        // move the entire list and its hit areas as one unit.
+        if self.strip.map(|r| r.height) != strip.map(|r| r.height) {
+            self.drawn.clear();
         }
         (self.strip, self.entries) = (strip, entries);
         // A Terminal dragged leaves its row, and room is left where it would
@@ -1878,9 +1931,8 @@ impl Bar {
         }
     }
 
-    /// The Attention strip: a card with a heading that counts the Agents
-    /// that need the user, and an entry for each, its Status written in a
-    /// capsule of its color.
+    /// The attention strip previews the next few agents. Its heading
+    /// opens the complete list without changing the current terminal.
     fn strip_marks<'a>(&'a self, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
         let Some(card) = self.strip else { return };
         let px = |points: f64| (points * self.scale).round() as i32;
@@ -1891,10 +1943,42 @@ impl Bar {
         marks.push(filled(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, size::STRIP_RADIUS + 0.5, chrome.rule));
         let [r, g, b] = chrome.card;
         marks.push(filled(card, size::STRIP_RADIUS, [r, g, b, 255]));
-        let count = self.entries.len();
-        let heading = if count == 1 { Cow::Borrowed("1 Agent needs you") } else { Cow::Owned(format!("{count} Agents need you")) };
-        let (x, room) = (card.x + px(size::STRIP_PAD + size::ENTRY_X), (card.width - 2 * px(size::STRIP_PAD + size::ENTRY_X)).max(0) as u16);
-        marks.push(Mark::Label { text: heading, style: Style::Caption, x, y: card.y + px(size::STRIP_PAD + size::STRIP_HEAD_BASE), width: room, align: Align::Start, color: chrome.secondary });
+        let count = self.waiting();
+        let x = card.x + px(size::STRIP_PAD + size::ENTRY_X);
+        let room = (card.width - 2 * px(size::STRIP_PAD + size::ENTRY_X)).max(0);
+        let y = card.y + px(size::STRIP_PAD + size::STRIP_HEAD_BASE);
+        let action = px(54.).min(room);
+        let heading = if room >= px(162.) {
+            format!("Attention · {count}")
+        } else {
+            format!("{count} unread")
+        };
+        let over = self
+            .pointer
+            .is_some_and(|(x, y)| self.button_at(x, y) == Some(Button::Unread));
+        let link = if over {
+            chrome.label
+        } else {
+            theme.status_label("working")
+        };
+        marks.push(Mark::Label {
+            text: Cow::Owned(heading),
+            style: Style::Caption,
+            x,
+            y,
+            width: (room - action) as u16,
+            align: Align::Start,
+            color: chrome.secondary,
+        });
+        marks.push(Mark::Label {
+            text: Cow::Borrowed("View all"),
+            style: Style::Caption,
+            x: x + room - action,
+            y,
+            width: action as u16,
+            align: Align::End,
+            color: link,
+        });
         for &(id, entry) in &self.entries {
             let x = entry.x + px(size::ENTRY_X);
             let side = px(size::ENTRY_DOT);
@@ -1909,11 +1993,23 @@ impl Bar {
             let mut name_end = end;
             if let (Some(facts), Some(status)) = (self.agent(id), status) {
                 let [r, g, b] = chrome.status[status];
-                let word = if self.words[status] > 0 { self.words[status] } else { px(40.0) };
+                let word = if self.words[status] > 0 {
+                    self.words[status]
+                } else {
+                    px(48.0)
+                };
                 let height = px(size::PILL);
                 let pill = Rect { x: end - word - 2 * px(size::PILL_X), y: entry.y + (entry.height - height) / 2, width: word + 2 * px(size::PILL_X), height };
-                marks.push(filled(pill, size::PILL / 2.0, [r, g, b, 0x2e]));
-                marks.push(Mark::Label { text: Cow::Borrowed(&facts.status), style: Style::Note, x: pill.x, y: pill.y + px(size::PILL / 2.0 + 4.0), width: pill.width.max(0) as u16, align: Align::Center, color: [r, g, b] });
+                marks.push(filled(pill, size::PILL / 2.0, [r, g, b, 0x19]));
+                marks.push(Mark::Label {
+                    text: Cow::Borrowed(STATUS_LABELS[status]),
+                    style: Style::Note,
+                    x: pill.x,
+                    y: pill.y + px(size::PILL / 2.0 + 4.0),
+                    width: pill.width.max(0) as u16,
+                    align: Align::Center,
+                    color: theme.status_label(&facts.status),
+                });
                 name_end = pill.x - px(8.0);
             }
             marks.push(Mark::Label { text: self.name(id), style: Style::Entry, x: text_x, y: baseline, width: (name_end - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
@@ -2170,8 +2266,17 @@ impl Bar {
     pub fn describe(&self) -> String {
         // `strip <id> ...`: the entry in the Attention strip that points to
         // Terminal <id>.
-        let mut text: String = self.entries.iter().map(|(id, rect)| format!("strip {id} {rect}\n")).collect();
-        if !self.hidden { self.machines.describe(&mut text); }
+        let mut text: String = self
+            .entries
+            .iter()
+            .map(|(id, rect)| format!("strip {id} {rect}\n"))
+            .collect();
+        if let Some(button) = self.unread_button() {
+            text += &format!("button unread {button}\n");
+        }
+        if !self.hidden {
+            self.machines.describe(&mut text);
+        }
         // `button <name> ...`: a button at the head.
         for button in self.head_buttons() {
             text += &format!("button {} {}\n", button.name(), self.button(button));
@@ -2261,6 +2366,7 @@ impl Bar {
 
 /// The Statuses an Agent reports, in the order of the theme's colors.
 const STATUSES: [&str; 5] = ["idle", "working", "blocked", "done", "error"];
+const STATUS_LABELS: [&str; 5] = ["Idle", "Working", "Waiting", "Done", "Error"];
 
 /// A color seen through another laid over it.
 fn blend([r, g, b]: Rgb, [r2, g2, b2, a]: Rgba) -> Rgb {
@@ -2364,6 +2470,64 @@ mod tests {
 
     fn glyphs(scale: f64) -> Glyphs {
         Glyphs::new(Font::monospaced(13.0).expect("monospaced font"), scale)
+    }
+
+    #[test]
+    fn search_finds_the_named_terminal_without_reading_the_common_parent_folder() {
+        use crate::app::connection::Connection;
+        use crate::app::switcher::{Switcher, Terminal};
+
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = vec![Node::Terminal(70), Node::Terminal(7)];
+        bar.sidebar.unseen.push(70);
+        bar.sidebar.pinned.push(7);
+        for (id, kind) in [(70, "permission"), (7, "question")] {
+            bar.facts.insert(
+                id,
+                Facts {
+                    id,
+                    name: "İşlem".into(),
+                    app: "codex".into(),
+                    kind: kind.into(),
+                    folder: "/Developer/Ödeme".into(),
+                    message: "Confirm migration".into(),
+                    status: "blocked".into(),
+                    ..Default::default()
+                },
+            );
+        }
+        let route = Connection::default();
+        let mut card = Switcher::terminals(
+            bar.ids()
+                .iter()
+                .map(|&id| Terminal::new(&route, &bar, id))
+                .collect(),
+        );
+        let original = card.targets();
+        assert_eq!(&*original, [0, 1]);
+        assert!(Arc::ptr_eq(&original, &card.targets()));
+        for (query, ids) in [
+            ("dev", vec![]),
+            ("Developer/odeme", vec![70, 7]),
+            ("islem ÖDEME çalışan", vec![]),
+            ("ISLEM codex #7 odeme bekliyor", vec![7]),
+            ("izin okunmamis", vec![70]),
+            ("soru", vec![7]),
+            ("#7 #70", vec![]),
+            ("#42949672960", vec![]),
+            ("#07", vec![]),
+            ("#7 migration pinned", vec![7]),
+            ("Local CODEx attention", vec![70, 7]),
+            ("", vec![70, 7]),
+        ] {
+            card.set_text(query.to_owned());
+            let hits: Vec<_> = card
+                .targets()
+                .iter()
+                .map(|&i| card.target(i).unwrap().id)
+                .collect();
+            assert_eq!(hits, ids, "{query}");
+        }
     }
 
     fn with_browser() -> (Bar, u32) {

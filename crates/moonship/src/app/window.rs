@@ -1416,7 +1416,7 @@ impl Viewer {
                         Command::GoToTerminal => {
                             self.switching = match switching && !palette {
                                 true => None,
-                                false => self.bar.as_ref().map(|_| Switcher::default()),
+                                false => self.terminal_switcher(),
                             };
                             view.request_frame();
                         }
@@ -1799,7 +1799,15 @@ impl Viewer {
                         _ => {}
                     },
                     Some(Pressed::Entry(id)) => {
-                        if mouse.kind == MouseKind::Up {
+                        if mouse.kind == MouseKind::Up
+                            && mouse.button == 0
+                            && mouse.clicks == 1
+                            && self
+                                .bar
+                                .as_ref()
+                                .and_then(|bar| bar.entry_at(mouse.x, mouse.y))
+                                == Some(id)
+                        {
                             self.look_at(view, id);
                         }
                     }
@@ -1821,6 +1829,23 @@ impl Viewer {
                             match button {
                                 Button::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
                                 Button::Commands => self.handle(view, Event::Command(Command::Commands as isize)),
+                                Button::Unread => {
+                                    if let Some(bar) = &self.bar {
+                                        let rows = bar
+                                            .attention()
+                                            .into_iter()
+                                            .map(|id| {
+                                                super::switcher::Terminal::new(
+                                                    &self.connection,
+                                                    bar,
+                                                    id,
+                                                )
+                                            })
+                                            .collect();
+                                        self.switching = Some(Switcher::unread(rows));
+                                        view.request_frame();
+                                    }
+                                }
                                 Button::Browser(id) => {
                                     self.look_at(view, id);
                                     let _ = view.browser(&format!("toggle {id}"));
@@ -2000,7 +2025,7 @@ impl Viewer {
                 if let Some((card, matches)) = self.switcher() && card.inside(scroll.x, scroll.y)
                     && let Some(switcher) = &mut self.switching
                 {
-                    switcher.scroll(scroll.dy,scroll.precise,matches.len());
+                    switcher.scroll(scroll.dy, scroll.precise, matches.len());
                     view.request_frame();
                 }
             }
@@ -2623,10 +2648,10 @@ impl Viewer {
             view.bring_forward();
         }
         if let Some(token) = id {
-            if let Some(entry)=self.delivered.get(&token) {
-                self.visit_notification(view,&entry.route.clone(),entry.terminal);
+            if let Some(entry) = self.delivered.get(&token) {
+                self.visit_terminal(view, &entry.route.clone(), entry.terminal);
             } else if !self.connection.remote() {
-                self.visit_notification(view,&self.connection.clone(), token);
+                self.visit_terminal(view, &self.connection.clone(), token);
             }
         }
     }
@@ -3227,7 +3252,9 @@ impl Viewer {
             pane.finding().map(|f| bar.describe(f)).or_else(|| Some(bar.describe_copy(&pane.describe_copy()?)))
         }).unwrap_or_default();
         let switching = match (self.switcher(), &self.switching) {
-            (Some((card, matches)), Some(switcher)) => card.describe(&switcher.text, switcher.chosen(&matches)),
+            (Some((card, matches)), Some(switcher)) => {
+                card.describe(switcher, &self.connection, switcher.chosen(&matches))
+            }
             _ => String::new(),
         };
         let renaming = match (self.rename_card(), &self.renaming) {
@@ -3252,17 +3279,38 @@ impl Viewer {
 
     /// The switcher's card, laid out, and the Terminals it lists: while it
     /// shows.
-    fn switcher(&self) -> Option<(Card, Vec<u32>)> {
+    fn switcher(&self) -> Option<(Card, std::sync::Arc<[u32]>)> {
         let (switcher, bar) = (self.switching.as_ref()?, self.bar.as_ref()?);
-        let mut matches = if switcher.commands { super::switcher::matching_actions(&switcher.text) } else { bar.matching(&switcher.text) };
-        if switcher.commands && self.connection.remote() {
-            matches.retain(|&n| Command::numbered(n as isize).is_none_or(|command| command.browser_action().is_none()));
+        let matches = if switcher.commands {
+            let mut actions = super::switcher::matching_actions(&switcher.text);
+            if self.connection.remote() {
+                actions.retain(|&n| {
+                    Command::numbered(n as isize)
+                        .is_none_or(|command| command.browser_action().is_none())
+                });
+            }
+            actions.into()
+        } else if let Some(parent) = switcher.parent {
+            let mut helpers = bar.matching(&switcher.text);
+            helpers.retain(|&id| bar.parent(id) == Some(parent));
+            helpers.into()
+        } else {
+            switcher.targets()
+        };
+        let chosen = switcher.chosen_index(matches.len());
+        let details = !switcher.commands && switcher.parent.is_none();
+        let main = Card::area(bar.main_area(), self.size, self.glyphs.scale);
+        let mut card = Card::new(main, self.glyphs.scale, &matches, chosen, details);
+        if details {
+            for &index in &matches[card.visible()] {
+                if switcher
+                    .target(index)
+                    .is_none_or(|t| !self.switch_available(t))
+                {
+                    card.unavailable.push(index);
+                }
+            }
         }
-        if let Some(parent) = switcher.parent {
-            matches.retain(|&id| bar.parent(id) == Some(parent));
-        }
-        let chosen = switcher.chosen(&matches).and_then(|id| matches.iter().position(|&m| m == id)).unwrap_or(0);
-        let mut card = Card::new(bar.main_area(), self.glyphs.scale, &matches, chosen);
         card.helpers = switcher.parent.is_some();
         card.commands = switcher.commands;
         Some((card, matches))
@@ -3553,9 +3601,30 @@ impl Viewer {
         view.request_frame();
     }
 
+    fn switch_available(&self, target: &super::switcher::Terminal) -> bool {
+        let bar = if target.route.same(&self.connection) {
+            self.bar.as_ref()
+        } else {
+            self.fleet.bar(&target.route)
+        };
+        !target.route.stale() && bar.is_some_and(|b| b.has_terminal(target.id))
+    }
+
     /// Shows the Terminal the switcher chose, and puts it away.
     fn switch_to(&mut self, view: View, id: Option<u32>) {
-        let commands = self.switching.take().is_some_and(|s| s.commands);
+        let Some(switcher) = self.switching.take() else {
+            return;
+        };
+        if let Some(target) = id.and_then(|index| switcher.target(index)) {
+            if self.switch_available(target) {
+                self.visit_terminal(view, &target.route, target.id);
+            } else {
+                self.switching = Some(switcher);
+            }
+            view.request_frame();
+            return;
+        }
+        let commands = switcher.commands;
         match id {
             Some(id) if commands => {
                 view.request_frame();
@@ -3774,12 +3843,24 @@ impl Viewer {
             bar.marks(&self.theme, labels, status_width, width, &mut over);
         }
         if let (Some((card, matches)), Some(switcher), Some(bar)) = (self.switcher(), &self.switching, &self.bar) {
-            let text = switcher.text.clone() + &self.marked.0;
+            let query = switcher.text.clone() + &self.marked.0;
             let (_, room) = card.text_room();
-            let width = self.glyphs.label(&text, Style::Heading, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
+            let (text, width) = self.glyphs.tail(&query, Style::Heading, room as usize);
             let caret = card.caret(width);
-            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
-            card.marks(bar, &self.theme, std::borrow::Cow::Owned(text), width, switcher.chosen(&matches), &mut over);
+            view.set_text_cursor(
+                caret.x.max(0) as usize,
+                caret.y.max(0) as usize,
+                caret.width as usize,
+                caret.height as usize,
+            );
+            card.marks(
+                (bar, switcher),
+                &self.theme,
+                std::borrow::Cow::Owned(text),
+                width,
+                switcher.chosen(&matches),
+                &mut over,
+            );
         }
         if let (Some(card), Some(renaming), Some(bar)) = (self.rename_card(), &self.renaming, &self.bar) {
             let mut text = renaming.text.clone();

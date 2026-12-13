@@ -502,6 +502,22 @@ impl Theme {
         is_dark_background(self.background)
     }
 
+    // Small text is read over both the plain and the selected card.
+    // The brighter status dots used in the sidebar don't have enough contrast here.
+    pub fn status_label(&self, status: &str) -> Rgb {
+        match (self.is_dark(), status) {
+            (true, "blocked") => [255, 181, 75],
+            (true, "error") => [255, 138, 132],
+            (true, "done") => [87, 219, 132],
+            (true, "working") => [123, 188, 255],
+            (false, "blocked") => [143, 72, 0],
+            (false, "error") => [177, 34, 44],
+            (false, "done") => [17, 106, 54],
+            (false, "working") => [19, 92, 184],
+            _ => self.chrome.secondary,
+        }
+    }
+
     /// The colors of text the find bar found, ink and background: the
     /// Blocked orange, as macOS marks what it finds in yellow, under the
     /// light theme's ink, in every theme.
@@ -535,6 +551,45 @@ impl Theme {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn small_status_labels_contrast_with_plain_selected_and_tinted_cards() {
+        fn luminance(rgb: Rgb) -> f64 {
+            let [r, g, b] = rgb.map(|n| {
+                let x = f64::from(n) / 255.;
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        for theme in THEMES {
+            let c = &theme.chrome;
+            let tint = |index: usize, a: u32| -> Rgb {
+                std::array::from_fn(|i| {
+                    ((u32::from(c.card[i]) * (255 - a) + u32::from(c.status[index][i]) * a) / 255)
+                        as u8
+                })
+            };
+            for (index, status) in ["idle", "working", "blocked", "done", "error"]
+                .into_iter()
+                .enumerate()
+            {
+                let ink = luminance(theme.status_label(status));
+                for paper in [c.card, tint(1, 33), tint(index, 25)] {
+                    let background = luminance(paper);
+                    let contrast = (background.max(ink) + 0.05) / (background.min(ink) + 0.05);
+                    assert!(
+                        contrast >= 4.5,
+                        "{} {status} on {paper:?} at {contrast}",
+                        theme.name
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn valid_and_invalid_theme_names() {
