@@ -71,7 +71,7 @@ struct TerminalRelay: Sendable {
                 try await stream.reply(Data([code]))
                 return
             }
-            try await stream.send(Data([1]) + greeting)
+            try await stream.send(Data([1]) + stream.terminalOutput(greeting))
         } else {
             try await stream.confirm()
         }
@@ -86,9 +86,11 @@ struct TerminalRelay: Sendable {
             }
             group.addTask {
                 while !Task.isCancelled {
-                    let packet = try await Self.io { try Self.readPacket(output) }
+                    let packet = try await Self.io {
+                        try Self.readPacket(output, maximum: stream.terminalReadLimit)
+                    }
                     guard !packet.isEmpty else { return }
-                    try await stream.send(packet)
+                    try await stream.send(stream.terminalOutput(packet))
                 }
             }
             defer {

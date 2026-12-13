@@ -517,6 +517,12 @@ types, changes panes or starts reading history, the attempt is discarded.
 A successful switch keeps the SSH login for tools and active forwards.
 SSH-only profiles never make these attempts.
 
+Updated Direct peers negotiate independent LZ4 blocks in the same QUIC
+handshake. Only terminal output travelling to the phone uses this format.
+A short echo goes out immediately. Input, images from screen sharing,
+port forwarding and older peers keep their existing formats. The maximum
+UDP payload is 1,200 bytes on both sides.
+
 For a Moonship connection using SSH without a jump host or proxy, open
 **Computers → Keep a standby connection**. This optional setting costs battery, data and one
 extra SSH login. The standby tries the alternate address first when
@@ -654,6 +660,12 @@ the second address. Both tests require the original app, terminal,
 local port and a working HTTP response. The restore test also checks
 that the transport error count stays unchanged. With `--stream` the
 terminal must display the final marker from a synthetic output burst.
+
+Use `--load 75 --delay 115 --drop-every 33` to drop every 33rd datagram
+in each direction while generating both short updates and bursts. The
+test checks the original app, Direct connection, terminal and HTTP port
+throughout. The final time includes drawing the last marker and checking
+the HTTP response. This is a simulated path, with repeatable packet loss.
 
 For a live window, `--video` measures through the first complete Metal
 draw in the simulator. The relay silently drops the current route and

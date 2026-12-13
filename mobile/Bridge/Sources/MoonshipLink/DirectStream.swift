@@ -13,10 +13,13 @@ public final class DirectStream: Sendable {
         var closed = false
         var pending = 0
         var receiving = false
+        var terminalBlocks = false
         var waiter: CheckedContinuation<Void, any Error>?
     }
     private let state = Mutex(State())
     public var active: Bool { !state.withLock { $0.closed } && wire.state == .ready }
+
+    var usesTerminalBlocks: Bool { state.withLock { $0.terminalBlocks } }
 
     public var peerPin: Data? {
         guard let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata else {
@@ -44,7 +47,12 @@ public final class DirectStream: Sendable {
         guard !host.isEmpty, host.utf8.count <= 255, !host.utf8.contains(0),
             let port = NWEndpoint.Port(rawValue: port ?? ticket.port), port != .any
         else { throw LinkFailure.invalid }
-        let params = try LinkSecurity.parameters(identity: ticket.identity) { [pin = ticket.server] in $0 == pin }
+        // Negotiate in the existing authenticated handshake. Older peers
+        // continue speaking the original byte stream without another dial.
+        let terminal = channel == .terminal || channel == .resume
+        let params = try LinkSecurity.parameters(identity: ticket.identity, terminalBlocks: terminal) {
+            [pin = ticket.server] in $0 == pin
+        }
         let stream = DirectStream(accepting: NWConnection(host: .init(host), port: port, using: params))
         do {
             // A silent UDP path still gets only the original deadline.
@@ -75,7 +83,9 @@ public final class DirectStream: Sendable {
         try await limited(to: timeout) { [self] in
             try await start()
             let data = try await read(count: LinkChannel.length)
-            return try LinkChannel.parse(data)
+            let channel = try LinkChannel.parse(data)
+            guard !usesTerminalBlocks || channel == .terminal || channel == .resume else { throw LinkFailure.invalid }
+            return channel
         }
     }
 
@@ -113,11 +123,14 @@ public final class DirectStream: Sendable {
                     switch status {
                     case .ready:
                         let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
-                        guard meta?.negotiatedALPN == LinkSecurity.alpn else {
+                        let negotiated = meta?.negotiatedALPN
+                        let blocks = negotiated == LinkSecurity.terminalALPN
+                        guard blocks || negotiated == LinkSecurity.alpn else {
                             close(.untrusted)
                             return
                         }
                         let waiting = state.withLock {
+                            $0.terminalBlocks = blocks
                             let current = $0.waiter
                             $0.waiter = nil
                             return current
