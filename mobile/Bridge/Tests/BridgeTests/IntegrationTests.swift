@@ -17,6 +17,7 @@ final class Link {
     var output = Data()
     var first: UInt64?
     var snapshot = 0
+    var grid: (columns: UInt16, rows: UInt16)?
     var receivedGreeting: ContinuousClock.Instant?
 
     init(_ session: SSHSession, pipe: SSHPipe) {
@@ -79,7 +80,8 @@ final class Link {
     func watch(_ id: TerminalID) throws {
         try client.subscribe(.attach(id)) { result in
             switch result {
-            case .success(.attached(_, _, let length)):
+            case .success(.attached(let columns, let rows, let length)):
+                self.grid = (columns, rows)
                 self.snapshot = Int(length)
                 self.output = Data()
             case .success(.numbered(let first)): self.first = first
@@ -663,6 +665,43 @@ private func credentials() throws -> (Endpoint, Credential) {
         try await original.wait { sidebar != nil }
         #expect(callbacks == 1 && sidebar == original.sidebar)
         #expect(bridge.ready && original.client.ready)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
+    func twoViewersTradeSizeOnlyOnInputAndReturnItOnHideOrDisconnect() async throws {
+        let phone = try await Link.connect()
+        defer { phone.stop() }
+        guard case .opened(let id) = try await phone.client.request(.open(["/bin/cat"], "")) else {
+            Issue.record("Cannot open a shared terminal")
+            return
+        }
+        try phone.watch(id)
+        let desk = try await Link.connect()
+        defer { desk.stop() }
+        let wide = WindowSize(columns: 164, rows: 57, cellWidth: 9, cellHeight: 17, colors: [0xffffff, 0, 0xaaff00])
+        let cover = WindowSize(columns: 45, rows: 27, cellWidth: 24, cellHeight: 45, colors: [0xffffff, 0, 0xaaff00])
+        func fitted(_ size: WindowSize) -> Bool {
+            phone.grid?.columns == size.columns && phone.grid?.rows == size.rows
+        }
+        try desk.client.present(id, size: wide, claim: true)
+        try await phone.wait { fitted(wide) }
+        try phone.client.present(id, size: cover, claim: true)
+        try await phone.wait { fitted(cover) }
+        try phone.client.present(id, size: nil)
+        try await phone.wait { fitted(wide) }
+        try phone.client.present(id, size: cover)
+        // A completed query on the same connection orders the passive
+        // offer before our check. It must leave the desktop in control.
+        _ = try await phone.client.request(.text(id))
+        #expect(fitted(wide))
+        #expect(!phone.client.usesLegacySizing && !desk.client.usesLegacySizing)
+        try phone.client.present(id, size: cover, claim: true)
+        try await phone.wait { fitted(cover) }
+        try desk.client.present(id, size: wide, claim: true)
+        try await phone.wait { fitted(wide) }
+        desk.stop()
+        try await phone.wait { fitted(cover) }
+        #expect(try await phone.client.request(.close(id, [])) == .done)
     }
 
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor

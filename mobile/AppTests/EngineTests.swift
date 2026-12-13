@@ -1077,6 +1077,60 @@ struct EngineTests {
         func close() { stream.continuation.finish() }
     }
 
+    @Test func openingAWorkspaceClaimsOnceWhenItGetsItsFirstMeasurement() async throws {
+        let pipe = PathPipe()
+        let bridge = Bridge(pipe)
+        let host = sample()
+        host.showing = true
+        host.reconcile()
+        let terminal = Terminal(id: 1, host: host)
+        host.terminals = [1: terminal]
+        host.selected = 1
+        host.layout.rows = [.terminal(1)]
+        host.bridge = bridge
+        let task = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
+        defer {
+            host.disconnect()
+            task.cancel()
+        }
+        pipe.stream.continuation.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28)))
+        for _ in 0..<100 where !bridge.ready { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(bridge.ready)
+        host.state = .online
+        host.reconcile()
+        terminal.ingest(.attached(164, 57, 0))
+        let cover = WindowSize(columns: 45, rows: 27, cellWidth: 24, cellHeight: 45, colors: [0, 1, 2])
+        let claim = try Request.present(1, cover, claim: true).encode()
+        func claims() -> Int { pipe.sent.filter { $0.suffix(claim.count) == claim }.count }
+        #expect(claims() == 0)
+        terminal.fit(cover)
+        #expect(claims() == 1)
+        terminal.ingest(.attached(45, 27, 0))
+        terminal.ingest(.attached(164, 57, 0))
+        for _ in 0..<8 {
+            host.showing = true
+            host.reconcile()
+            terminal.fit(cover)
+        }
+        #expect(claims() == 1)
+        host.showing = false
+        host.reconcile()
+        host.showing = true
+        host.reconcile()
+        #expect(claims() == 2)
+        host.showing = false
+        host.reconcile()
+        host.onSelect = { [weak host] in
+            host?.showing = true
+            host?.reconcile()
+        }
+        host.select(1)
+        #expect(claims() == 3)
+        host.select(1)
+        #expect(claims() == 4)
+        #expect(bridge.unacknowledgedWrites == 0)
+    }
+
     @Test func selectingAPaneClaimsItsSlotBeforeTheFirstKey() async throws {
         let pipe = PathPipe()
         let bridge = Bridge(pipe)
