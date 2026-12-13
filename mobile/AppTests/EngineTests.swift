@@ -1374,6 +1374,41 @@ struct EngineTests {
         #expect(view.pipe.received.count == 2)
     }
 
+    @Test func shortWheelCorrectionsDoNotStartASecondScrollWhenThePromptRepaints() throws {
+        for speed in [420.0, 2400, 8800] {
+            let view = try WheelSession()
+            defer { view.fleet.shutdown() }
+            view.screen.feed(
+                Data("\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006hA\r\nB\r\nC\r\nQuestion\r\nAnswer\r\nEnter".utf8))
+            let wheel = try #require(view.start())
+            #expect(view.display(wheel))
+            for step in [8.0, 5, 4] { #expect(wheel.move(step, terminal: view.terminal)) }
+            wheel.release(speed: speed)
+            view.screen.feed(Data("\u{1B}[H@\r\nA\r\nB\r\nQuestion\r\nAnswer\r\nEnter".utf8))
+            wheel.outputChanged()
+            for i in 1...90 {
+                if !view.display(wheel, after: Double(i) / 60) { break }
+            }
+            #expect(view.pipe.received == [Data("\u{1b}[<64;3;2M".utf8)])
+        }
+    }
+
+    @Test func aFlingNeedsTravelAndAScrollableRegion() {
+        for sign: CGFloat in [-1, 1] {
+            for distance: CGFloat in [0, 5, 17, 32, 36] {
+                #expect(ScrollRelease.speed(sign * 7500, displacement: sign * distance, row: 15) == 0)
+            }
+            #expect(ScrollRelease.speed(sign * 2000, displacement: -sign * 160, row: 18) == 0)
+            #expect(ScrollRelease.speed(sign * 140, displacement: sign * 180, row: 18) == 0)
+            #expect(ScrollRelease.speed(sign * 1400, displacement: sign * 280, row: 18) == sign * 1400)
+        }
+        #expect(ScrollRelease.coastLimit(rows: 5, row: 18, viewport: 540) == 0)
+        #expect(ScrollRelease.coastLimit(rows: 10, row: 18, viewport: 540) == 180)
+        #expect(ScrollRelease.coastLimit(rows: 80, row: 18, viewport: 540) == 1620)
+        #expect(ScrollRelease.speed(.infinity, displacement: 100, row: 18) == 0)
+        #expect(ScrollRelease.speed(1234, displacement: .nan, row: 18) == 0)
+    }
+
     @Test func aSlowWheelReplyDoesNotExposeTheBackingStoreOrSendExtraInput() throws {
         let view = try WheelSession()
         defer { view.fleet.shutdown() }

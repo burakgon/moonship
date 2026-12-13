@@ -32,6 +32,9 @@ büyüttüğünde çalışma araçları tek sütunda listelenir.
 - Metni kaydırmak için ekranın ortasından başla. Geçmişi okurken
   veya kaydırmayı kullanan bir programdayken üst veya alt panele
   geçmek için parmağını sağ ya da sol kenara yakın bir yerden kaydır.
+  Birkaç satır ilerlemek için kısa bir hareket yapıp bırak. Daha uzun
+  kaydırınca metin yavaşlayarak durur. Bir soru veya menü ekranın
+  çoğunu kapladığında kaydırma kalan satırlara göre kısalır.
 - Tam ekran için klavye düğmesinin yanındaki çapraz oklara dokun.
   Bölmeler açıksa aynı düğme her panelin başlığında yer alır. Çıkış
   düğmesini metnin üstünden taşıyabilir, dokunarak geri dönebilirsin.

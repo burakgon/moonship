@@ -718,7 +718,7 @@ final class GridView: UIView {
                 }
                 dragging = false
                 let speed = pan.velocity(in: self).y
-                program.release(speed: abs(speed) < 78 ? 0 : speed, reduceMotion: reduceMotion)
+                program.release(speed: speed, reduceMotion: reduceMotion)
                 return
             }
             guard dragging, panTicket == terminal.scrollGeneration else { return }
@@ -727,9 +727,9 @@ final class GridView: UIView {
                 showHistory(terminal)
             }
             dragging = false
-            let speed = -pan.velocity(in: self).y
+            let speed = ScrollRelease.speed(-pan.velocity(in: self).y, displacement: -delta.y, row: rowHeight)
             velocity = ScrollVelocity(
-                speed: reduceMotion || abs(speed) < 78 ? 0 : speed,
+                speed: reduceMotion ? 0 : speed,
                 rate: UIScrollView.DecelerationRate.normal.rawValue)
             lastFrame = 0
             if reduceMotion { cancelGlide(settle: true) }

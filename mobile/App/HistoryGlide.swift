@@ -1,6 +1,33 @@
 import MoonshipBridge
 import UIKit
 
+/// Distinguish a short correction from a deliberate fling. A fast
+/// lift after a one-row drag can report the same speed as a long swipe.
+/// Base the allowance on displacement, independent of network timing.
+enum ScrollRelease {
+    static func speed(_ velocity: CGFloat, displacement: CGFloat, row: CGFloat) -> CGFloat {
+        guard velocity.isFinite, displacement.isFinite, row.isFinite, row > 0,
+            abs(velocity) > 180, displacement * velocity > 0
+        else { return 0 }
+        let precision = max(36, min(56, 2.4 * row))
+        let travel = abs(displacement) - precision
+        guard travel > 0 else { return 0 }
+        let ramp = min(1, travel / max(64, 4 * row))
+        let gain = ramp * ramp * (3 - 2 * ramp)
+        let limit = min(9000, 10 * travel)
+        return copysign(min(abs(velocity) * gain, limit), velocity)
+    }
+
+    /// The moving band can be much shorter than the grid when a prompt
+    /// or menu owns part of the screen. Keep the landing within that band.
+    static func coastLimit(rows: Int, row: CGFloat, viewport: CGFloat) -> CGFloat {
+        guard rows > 0, row > 0, viewport > 0 else { return 0 }
+        let visible = min(CGFloat(rows) * row, viewport)
+        let fraction = min(3, max(0, CGFloat(rows - 5) / 5))
+        return visible * fraction
+    }
+}
+
 /// Exponential decay integrated over the actual time between display
 /// frames. A 120 Hz display, a 60 Hz display and a missed frame cover
 /// the same distance for a given velocity and elapsed time.
