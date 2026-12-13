@@ -106,6 +106,11 @@ python3 -I tools/test-bridge-ssh.py target/release/moonship dev@studio \
 ```
 
 Use `--identity /absolute/key/path` for a specific SSH identity.
+Use `--pause-input` to suspend only the disposable SSH process for 3.4
+seconds while typing. The test checks that both parts of the word reach
+the same program exactly once without a new connection. Combine it with
+`--stall` to test a permanent transport loss in the same run.
+
 The optional second route must reach the same Keeper. The script times
 a clean connection, a second connection, the first live pane of a new
 hidden App, and recovery after terminating the underlying SSH process.

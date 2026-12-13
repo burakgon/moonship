@@ -147,7 +147,44 @@ impl Flight {
     }
 }
 
+/// Recognize a local Write across arbitrary Unix socket read boundaries.
+/// Keep only the frame length, never the user's input. A paste can span
+/// many reads, and several small requests may arrive together.
+#[derive(Default)]
+struct RequestTags {
+    length: [u8; 4],
+    used: usize,
+    remaining: usize,
+    writing: bool,
+}
+
+impl RequestTags {
+    fn includes_write(&mut self, mut bytes: &[u8]) -> bool {
+        let mut input = false;
+        while !bytes.is_empty() {
+            if self.remaining == 0 {
+                let n = bytes.len().min(4 - self.used);
+                self.length[self.used..self.used + n].copy_from_slice(&bytes[..n]);
+                self.used += n;
+                bytes = &bytes[n..];
+                if self.used < 4 || bytes.is_empty() {
+                    break;
+                }
+                self.remaining = u32::from_le_bytes(self.length) as usize;
+                self.used = 0;
+                self.writing = self.remaining != 0 && bytes[0] == Request::WRITE_TAG;
+            }
+            let n = bytes.len().min(self.remaining);
+            input |= self.writing;
+            self.remaining -= n;
+            bytes = &bytes[n..];
+        }
+        input
+    }
+}
+
 struct Channel {
+    outgoing: RequestTags,
     bulk: bool,
     socket: UnixStream,
     read: bool,
@@ -170,6 +207,7 @@ struct Heartbeat {
     waiting: bool,
     progress: Instant,
     reported: Option<Instant>,
+    last_write: Option<Instant>,
     tolerance: Duration,
     serial: u32,
 }
@@ -180,6 +218,7 @@ impl Heartbeat {
             waiting: false,
             progress: now,
             reported: None,
+            last_write: None,
             tolerance: EXPIRED,
             serial: 0,
         }
@@ -199,7 +238,16 @@ impl Heartbeat {
         }
         let mut until = self.sent + EXPIRED;
         if active {
-            until = until.min(self.progress + self.tolerance);
+            let mut limit = self.progress + self.tolerance;
+            if let Some(key) = self.last_write {
+                // A ping may already be in flight as the user types. Allow
+                // the ordered stream to deliver that line without replay.
+                // More input cannot postpone recovery indefinitely.
+                let grace =
+                    (key + Duration::from_secs(2)).min(self.sent + Duration::from_millis(6500));
+                limit = limit.max(self.sent + Duration::from_secs(5)).max(grace);
+            }
+            until = until.min(limit);
         }
         if now >= until {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "bridge heartbeat expired"));
@@ -212,6 +260,11 @@ impl Heartbeat {
             return None;
         }
         self.waiting = false;
+        // Replies are ordered. A pong sent before a keystroke says
+        // nothing about whether that keystroke crossed the network.
+        if self.last_write.is_some_and(|at| at <= self.sent) {
+            self.last_write = None;
+        }
         let elapsed = now - self.sent;
         // Eight round trips give a high-latency path time to recover
         // from loss. A single slow reply extends the next deadline.
@@ -319,6 +372,7 @@ impl Link<'_> {
         self.channels.insert(
             id,
             Channel {
+                outgoing: RequestTags::default(),
                 socket,
                 read,
                 bulk: false,
@@ -376,6 +430,8 @@ impl Link<'_> {
             Ok(n @ 1..) => {
                 if self.local.is_none() {
                     ch.available -= n;
+                } else if ch.outgoing.includes_write(&buffer[..n]) {
+                    self.heartbeat.last_write = Some(Instant::now());
                 }
                 ch.bulk = n >= 1024;
                 self.packet(DATA, id, &buffer[..n]);
@@ -590,7 +646,21 @@ impl Link<'_> {
         let mut buf = vec![0; 2 * CHUNK];
         loop {
             let timeout = if self.local.is_some() {
-                let (ping, after) = self.heartbeat.poll(Instant::now(), !self.channels.is_empty())?;
+                let active = !self.channels.is_empty();
+                let (ping, after) = match self.heartbeat.poll(Instant::now(), active) {
+                    Ok(next) => next,
+                    Err(_) => {
+                        // The reply may already be buffered when a busy
+                        // event loop wakes. Give that reply priority over
+                        // expiring the channel. The reader is nonblocking.
+                        self.read_link(&mut buf)?;
+                        if self.stopped {
+                            return Ok(true);
+                        }
+                        self.heartbeat
+                            .poll(Instant::now(), !self.channels.is_empty())?
+                    }
+                };
                 if let Some(serial) = ping {
                     self.packet(PING, serial, &[]);
                 }
@@ -746,6 +816,52 @@ mod tests {
         assert_eq!(pulse.poll(t + s(4), true).unwrap(), (Some(3), s(12)));
         pulse.progress = t + s(15);
         assert!(pulse.poll(t + s(16), true).is_err());
+    }
+
+    #[test]
+    fn write_detection_spans_split_headers_and_ignores_tags_inside_other_requests() {
+        let ordinary = Request::Read {
+            id: 4,
+            history: false,
+        }
+        .encode();
+        let write = Request::Write {
+            id: 1,
+            bytes: vec![4; 270],
+        }
+        .encode();
+        let burst = [&ordinary[..], &write, &ordinary].concat();
+        for n in 1..=burst.len() {
+            let mut tags = RequestTags::default();
+            for (i, part) in burst.chunks(n).enumerate() {
+                let first = i * n;
+                let intersects =
+                    first < ordinary.len() + write.len() && first + part.len() > ordinary.len() + 4;
+                assert_eq!(tags.includes_write(part), intersects);
+            }
+            assert!(!tags.includes_write(&ordinary));
+        }
+    }
+
+    #[test]
+    fn only_a_pong_after_the_write_clears_its_bounded_grace_period() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let mut pulse = Heartbeat::new(t);
+        pulse.poll(t, true).unwrap();
+        pulse.last_write = Some(t + ms(5));
+        pulse.reply(t + ms(9));
+        pulse.poll(t + ms(1000), true).unwrap();
+        assert_eq!(pulse.poll(t + ms(4000), true).unwrap(), (None, ms(2000)));
+        pulse.last_write = Some(t + ms(5900));
+        assert_eq!(pulse.poll(t + ms(6000), true).unwrap(), (None, ms(1500)));
+        pulse.last_write = Some(t + ms(7400));
+        assert!(pulse.poll(t + ms(7500), true).is_err());
+        pulse.reply(t + ms(7501));
+        pulse.poll(t + ms(7502), true).unwrap();
+        pulse.reply(t + ms(7510));
+        assert!(pulse.last_write.is_none());
+        assert_eq!(pulse.poll(t + ms(8600), true).unwrap(), (Some(4), ms(2000)));
     }
 
     #[test]
