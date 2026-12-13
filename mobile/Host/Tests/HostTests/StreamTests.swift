@@ -132,6 +132,10 @@
         var frameTimes = [Double]()
         var elapsed = [Double]()
         var total = 0
+        var arrival = 0.0
+        var previousCapture = 0.0
+        var worstGap = 0.0
+        var slowFrames = 0
         var lastClick: UInt64?
         var clickToPixel: Double?
         let count = min(36_000, max(100, Int(env["MS_VIDEO_COUNT"] ?? "") ?? 242))
@@ -150,6 +154,22 @@
             total += packet.payload.count
             frameTimes.append(Double(now / 1000 - packet.micros) / 1000)
             elapsed.append(Double(now - start) / 1e6)
+            let captured = Double(packet.micros) / 1000
+            let arrived = Double(received) / 1e6
+            if i > 0 {
+                let gap = elapsed[i] - elapsed[i - 1]
+                worstGap = max(worstGap, gap)
+                if gap > 60 {
+                    slowFrames += 1
+                    if slowFrames <= 8 {
+                        print(
+                            "CHECK gap", i, "decoded", gap, "source", captured - previousCapture,
+                            "arrival", arrived - arrival, "decode", Double(now - received) / 1e6, "age", frameTimes[i])
+                    }
+                }
+            }
+            arrival = arrived
+            previousCapture = captured
             if changing, i == count / 4 || i == count * 3 / 4, let home = HostStore.fixtureDirectory {
                 let marker = i == count / 4 ? "video-step" : "video-return"
                 try Data().write(to: home.appending(path: marker), options: .atomic)
@@ -181,6 +201,7 @@
                     times[times.count * 95 / 100])
             }
         }
+        print("CHECK gaps above 60 ms", slowFrames, "max", worstGap)
         let sorted = frameTimes.sorted()
         let fps = Double(count - 11) * 1000 / (elapsed[count - 1] - elapsed[10])
         print(

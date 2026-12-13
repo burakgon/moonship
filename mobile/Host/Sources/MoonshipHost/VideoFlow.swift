@@ -13,6 +13,7 @@ struct VideoFeedback {
         var maximum: Double
         var secondHighest: Double?
         var count = 1
+        var stalls = 0
 
         init(_ value: Double, at now: ContinuousClock.Instant) {
             first = now
@@ -21,11 +22,12 @@ struct VideoFeedback {
             maximum = value
         }
 
-        mutating func add(_ value: Double, at now: ContinuousClock.Instant) {
+        mutating func add(_ value: Double, at now: ContinuousClock.Instant, stalled: Bool) {
             if last.duration(to: now) > .milliseconds(300) {
                 self = Self(value, at: now)
                 return
             }
+            if stalled { stalls += 1 }
             minimum = min(minimum, value)
             secondHighest = max(secondHighest ?? 0, min(maximum, value))
             maximum = max(maximum, value)
@@ -43,6 +45,7 @@ struct VideoFeedback {
     private struct Probe {
         let baseline: Double
         let after: ContinuousClock.Instant
+        let confirmation: Duration
     }
 
     private let quality: LiveQuality
@@ -66,7 +69,9 @@ struct VideoFeedback {
         min(15, Int((baseline * Double(quality.rate) / 1000).rounded(.up)) + 2)
     }
 
-    mutating func record(sent: ContinuousClock.Instant, received now: ContinuousClock.Instant) {
+    mutating func record(
+        sent: ContinuousClock.Instant, received now: ContinuousClock.Instant, waitingForCredit: Bool = false
+    ) {
         let elapsed = sent.duration(to: now).components
         let ms = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
         guard ms >= 0, ms < 4_000 else { return }
@@ -78,7 +83,9 @@ struct VideoFeedback {
             probe = nil
             nextAttempt = now
         } else if now >= nextAttempt && window(baseline) < 15 {
-            if let updated = learn(ms, sent: sent, received: now) { baseline = updated }
+            if let updated = learn(ms, sent: sent, received: now, waitingForCredit: waitingForCredit) {
+                baseline = updated
+            }
         }
         floorMs = baseline
         capacity = min(15, window(baseline) + (probe == nil ? 0 : 1))
@@ -97,7 +104,7 @@ struct VideoFeedback {
     /// Give one additional frame of credit on a sustained shift. If that
     /// extra traffic grows a queue, keep the previous floor and back off.
     private mutating func learn(
-        _ ms: Double, sent: ContinuousClock.Instant, received now: ContinuousClock.Instant
+        _ ms: Double, sent: ContinuousClock.Instant, received now: ContinuousClock.Instant, waitingForCredit: Bool
     ) -> Double? {
         if let probe {
             if now > probe.after + .seconds(2) {
@@ -107,7 +114,14 @@ struct VideoFeedback {
             // Wait for the new credit limit to fill before measuring it.
             guard sent >= probe.after else { return nil }
         }
-        if samples == nil { samples = Samples(ms, at: now) } else { samples?.add(ms, at: now) }
+        if let last = samples?.last {
+            // The encoder must actually run out of credit across repeated
+            // gaps. A static source or a lower frame rate is not a stall.
+            let stalled = waitingForCredit && last.duration(to: now) >= .milliseconds(1500.0 / Double(quality.rate))
+            samples?.add(ms, at: now, stalled: stalled)
+        } else {
+            samples = Samples(ms, at: now)
+        }
         guard let series = samples else { return nil }
         guard series.stable else {
             if probe == nil { samples = Samples(ms, at: now) } else { reject(at: now) }
@@ -116,13 +130,21 @@ struct VideoFeedback {
         // An outlier cannot be the observation that changes the limit.
         guard ms - series.minimum <= series.tolerance else { return nil }
         guard let test = probe else {
-            if series.count >= 8 && series.duration >= .milliseconds(460) {
-                probe = Probe(baseline: series.minimum, after: now + .milliseconds(series.minimum))
+            // A credit-limited encoder fills the new slot immediately.
+            // Require another burst at the new limit before trusting it.
+            if series.stalls >= 2, series.count >= 6, series.duration >= .milliseconds(max(140, series.minimum * 1.5)) {
+                probe = Probe(
+                    baseline: series.minimum, after: now, confirmation: .milliseconds(max(140, series.minimum)))
+                samples = nil
+            } else if series.count >= 8 && series.duration >= .milliseconds(460) {
+                probe = Probe(
+                    baseline: series.minimum, after: now + .milliseconds(series.minimum),
+                    confirmation: .milliseconds(240))
                 samples = nil
             }
             return nil
         }
-        guard series.count >= 6, series.duration >= .milliseconds(240) else { return nil }
+        guard series.count >= 6, series.duration >= test.confirmation else { return nil }
         guard series.minimum <= test.baseline + max(6, 450.0 / Double(quality.rate)) else {
             reject(at: now)
             return nil
@@ -186,7 +208,7 @@ actor VideoWindow {
         }
         guard let (expected, start) = sent.first, expected == number else { throw LinkFailure.invalid }
         sent.removeFirst()
-        feedback.record(sent: start, received: .now)
+        feedback.record(sent: start, received: .now, waitingForCredit: waiter != nil)
         if sent.count < feedback.capacity {
             let continuation = waiter
             waiter = nil

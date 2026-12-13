@@ -635,7 +635,10 @@ with one interruption to exercise blocked UDP during login or after
 a live connection. These timings include different portions of the
 connection. Compare the same metric and delay across runs. Video tests
 time a generated pixel buffer through decode, excluding camera, capture
-and display scan-out. Set `MS_VIDEO_TARGET` to `sample-mac`, `sample-web`
+and display scan-out. The report also counts gaps above 60 ms between
+decoded frames, including both path changes. For the first eight gaps
+it shows the source and arrival intervals, decode time and frame age.
+Set `MS_VIDEO_TARGET` to `sample-mac`, `sample-web`
 or `sample-sim`. `MS_VIDEO_STEP_RTT` changes the round trip after a quarter
 of the frames and restores it after three quarters. The sample, delay and
 return phases use the same QUIC session. Set `MS_VIDEO_DROP_EVERY=100`

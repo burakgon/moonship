@@ -29,6 +29,57 @@ struct VideoContinuityTests {
         }
     }
 
+    @Test func aFullWindowLearnsFromTheFirstBurstsOnANewPath() {
+        // A 3-frame window originally fitted the local link. On the new
+        // path, frames are sent in bursts while the producer waits for credit.
+        let start = ContinuousClock.now
+        for rtt in [100, 150] {
+            var state = VideoFeedback(.adaptive, now: start)
+            state.record(sent: start, received: start + .milliseconds(5))
+            var departures = [30, 47, 64]
+            var firstProbe: Int?
+            for _ in 0..<24 {
+                let sent = departures.removeFirst()
+                let received = sent + rtt
+                if received > 30 + 6 * rtt { break }
+                let full = departures.count + 1 == state.capacity
+                let previous = state.capacity
+                state.record(
+                    sent: start + .milliseconds(sent), received: start + .milliseconds(received),
+                    waitingForCredit: full)
+                if state.capacity == 4 && firstProbe == nil { firstProbe = received }
+                if state.capacity > 4 { break }
+                for _ in 0...(state.capacity - previous) {
+                    departures.append(max(received, (departures.last ?? sent) + 17))
+                }
+            }
+            #expect(firstProbe == 30 + 3 * rtt)
+            #expect(state.floorMs == Double(rtt))
+            #expect(state.capacity == (rtt == 100 ? 8 : 11))
+            state.record(sent: start + .seconds(2), received: start + .milliseconds(2006))
+            #expect(state.capacity == 3)
+        }
+    }
+
+    @Test func extraCreditMustNotBuildAQueueEvenWhenTheEncoderIsWaiting() {
+        let start = ContinuousClock.now
+        for growing in [false, true] {
+            var state = VideoFeedback(.adaptive, now: start)
+            state.record(sent: start, received: start + .milliseconds(5))
+            var probing = false
+            for i in 0..<28 {
+                let sent = start + .milliseconds(30 + i / 3 * 100 + i % 3 * 17)
+                let delay = growing ? 100 + i * 3 : (probing ? 124 : 100)
+                state.record(
+                    sent: sent, received: sent + .milliseconds(delay), waitingForCredit: true)
+                probing = probing || state.capacity == 4
+                #expect(state.floorMs == 5)
+                #expect(state.capacity <= 4)
+            }
+            if !growing { #expect(probing && state.capacity == 3) }
+        }
+    }
+
     @Test func queuesJitterAndIdlePeriodsCannotRaiseTheFloor() {
         let start = ContinuousClock.now
         var state = VideoFeedback(.adaptive, now: start)
