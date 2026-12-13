@@ -233,7 +233,7 @@ struct KeyBand<Keys: View>: View {
     let minimum: CGFloat
     @ViewBuilder let keys: (CGFloat) -> Keys
 
-    private struct Position: Equatable {
+    fileprivate struct Position: Equatable {
         let width: CGFloat
         let offset: CGFloat
 
@@ -250,7 +250,28 @@ struct KeyBand<Keys: View>: View {
             offset = ((viewport - width) * progress).rounded()
         }
     }
-    @State private var position: Position?
+    // Only the thumb changes while panning. Keep frame updates out of
+    // the scroll content so they cannot trigger another geometry pass.
+    @Observable fileprivate final class Indicator {
+        var position: Position?
+    }
+    @State private var indicator = Indicator()
+
+    private struct Track: View {
+        let indicator: Indicator
+        var body: some View {
+            if let position = indicator.position, position.width > 0 {
+                Canvas { context, size in
+                    let track = CGRect(origin: .zero, size: size)
+                    let thumb = CGRect(x: position.offset, y: 0, width: position.width, height: size.height)
+                    context.fill(Capsule().path(in: track), with: .color(.primary.opacity(0.1)))
+                    context.fill(Capsule().path(in: thumb), with: .color(.secondary))
+                }
+                .frame(height: 2.5)
+                .allowsHitTesting(false)
+            }
+        }
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -266,19 +287,8 @@ struct KeyBand<Keys: View>: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
             .scrollTargetBehavior(.viewAligned(limitBehavior: .never, anchor: .leading))
-            .onScrollGeometryChange(for: Position.self, of: Position.init) { _, value in position = value }
-            .background(alignment: .bottomLeading) {
-                if let position, position.width > 0 {
-                    Canvas { context, size in
-                        let track = CGRect(origin: .zero, size: size)
-                        let thumb = CGRect(x: position.offset, y: 0, width: position.width, height: size.height)
-                        context.fill(Capsule().path(in: track), with: .color(.primary.opacity(0.1)))
-                        context.fill(Capsule().path(in: thumb), with: .color(.secondary))
-                    }
-                    .frame(height: 2.5)
-                    .allowsHitTesting(false)
-                }
-            }
+            .onScrollGeometryChange(for: Position.self, of: Position.init) { _, value in indicator.position = value }
+            .background(alignment: .bottomLeading) { Track(indicator: indicator) }
         }
     }
 }
