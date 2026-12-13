@@ -134,6 +134,14 @@ impl Card {
                 return Err(Problem::NoKey);
             }
             if test == "example" {
+                // Hold the refresh worker while a window test operates the card.
+                if let Some(path) = std::env::var_os("MOONSHIP_TEST_PHONE_GATE") {
+                    let gate = std::path::Path::new(&path);
+                    let start = std::time::Instant::now();
+                    while gate.exists() && start.elapsed().as_secs() < 8 {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
                 let local = Address {
                     network: Network::Local,
                     ip: Ipv4Addr::new(192, 0, 2, 15),

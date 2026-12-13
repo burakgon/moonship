@@ -168,6 +168,9 @@ impl Map {
             Mode::ConfirmRemove { .. } => "confirm-remove",
         };
         s.extra_describe.push(format!("map card {} {} {} {} {mode_tag}\n", frame.x, frame.y, frame.width, frame.height));
+        if matches!(self.mode, Mode::Phone(_)) && self.pending.is_some() {
+            s.extra_describe.push("phone-refreshing map\n".into());
+        }
         if let Some((tone, text)) = self.banner_content() {
             let kind = match tone {
                 BannerTone::Error => "error",

@@ -1002,11 +1002,18 @@ impl Map {
         }
     }
 
+    fn enabled(&self, action: Action) -> bool {
+        self.pending.is_none()
+            || action == Action::Close
+            || (matches!(self.mode, Mode::Phone(_))
+                && matches!(action, Action::PhoneNetwork(_) | Action::Cancel))
+    }
+
     fn act(&mut self, view: View, action: Action) -> bool {
         if action == Action::Close {
             return false;
         }
-        if self.pending.is_some() {
+        if !self.enabled(action) {
             return true;
         }
         match action {
@@ -1041,6 +1048,11 @@ impl Map {
                 self.mode = Mode::Edit(Editor::adding());
             }
             Action::Cancel => {
+                // The card job only reads local addresses and public keys. Drop
+                // its receiver so a late refresh cannot reopen a closed card.
+                if matches!(self.mode, Mode::Phone(_)) {
+                    self.pending = None;
+                }
                 if let Mode::Edit(e) = &self.mode {
                     let saved_name = e.saved.then(|| e.name.value.trim().to_owned());
                     self.mode = Mode::List;

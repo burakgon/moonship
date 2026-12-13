@@ -1226,10 +1226,9 @@ fn connect_phone_shares_only_selected_routes_and_does_not_start_a_connection() {
             "{both}"
         );
         app.click("phone-refresh map");
-        until(|| {
-            app.click("phone-copy map");
-            app.ask("pasteboard") == both
-        });
+        until(|| !app.scene().contains("phone-refreshing map"));
+        app.click("phone-copy map");
+        assert_eq!(app.ask("pasteboard"), both);
         send_key(&mut app, 0x7b, 0);
         app.click("phone-copy map");
         assert_eq!(app.ask("pasteboard"), next);
@@ -1291,6 +1290,59 @@ fn connect_phone_shares_only_selected_routes_and_does_not_start_a_connection() {
         assert!(here.ok(&["read", id.trim()]).trim().is_empty());
         assert!(!here.0.join("ssh_calls").exists());
     }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn phone_route_changes_and_back_work_during_refresh() {
+    let here = Client::new();
+    here.ok(&["open", "--", "cat"]);
+    let gate = here.0.join("hold-refresh");
+    let mut app = App::launch(
+        here.command(&["app", "--control"])
+            .env("MOONSHIP_TEST_PHONE_CARD", "example")
+            .env("MOONSHIP_TEST_PHONE_GATE", &gate),
+    );
+    until(|| app.scene().contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+    app.click("phone map");
+    until(|| app.scene().contains("phone-copy map "));
+    app.click("phone-copy map");
+    let local = app.ask("pasteboard");
+    assert!(local.contains("192.0.2.15") && !local.contains("198.51.100.5"));
+
+    for by_keyboard in [true, false] {
+        std::fs::write(&gate, []).unwrap();
+        app.click("phone-refresh map");
+        assert!(app.scene().contains("phone-refreshing map"));
+        if by_keyboard {
+            send_key(&mut app, 0x7c, 0);
+        } else {
+            app.click("phone-both map");
+        }
+        app.click("phone-copy map");
+        assert_eq!(app.ask("pasteboard"), local);
+        std::fs::remove_file(&gate).unwrap();
+        until(|| !app.scene().contains("phone-refreshing map"));
+        app.click("phone-copy map");
+        let updated = app.ask("pasteboard");
+        assert!(updated.contains("198.51.100.5"));
+        assert_eq!(updated.contains("192.0.2.15"), !by_keyboard);
+        app.click("phone-first map");
+        app.click("phone-copy map");
+        assert_eq!(app.ask("pasteboard"), local);
+    }
+
+    std::fs::write(&gate, []).unwrap();
+    app.click("phone-refresh map");
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains(" empty\n"));
+    std::fs::remove_file(&gate).unwrap();
+    app.click("phone map");
+    until(|| app.scene().contains("phone-copy map "));
+    app.click("phone-copy map");
+    assert_eq!(app.ask("pasteboard"), local);
 }
 
 #[test]
