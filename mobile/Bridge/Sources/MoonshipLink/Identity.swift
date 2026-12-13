@@ -88,6 +88,10 @@ public enum LinkSecurity {
     /// application data, including input that a network could replay.
     public static func parameters(identity: DeviceIdentity, trust: @escaping Verifier) throws -> NWParameters {
         let quic = NWProtocolQUIC.Options(alpn: [alpn])
+        // A stream can move from a large LAN path to a tunnel which
+        // silently loses bigger packets. Advertise the QUIC minimum
+        // (RFC 9000 §14) before the peer sizes its first burst.
+        quic.maxUDPPayloadSize = 1200
         quic.idleTimeout = 45_000
         quic.initialMaxStreamsBidirectional = 16
         quic.initialMaxStreamDataBidirectionalLocal = 4 << 20

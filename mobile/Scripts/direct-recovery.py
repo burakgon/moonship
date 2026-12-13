@@ -20,10 +20,27 @@ LocalDatagrams = runpy.run_path(str(HERE / "latency.py"))["LocalDatagrams"]
 
 
 class Gate(LocalDatagrams):
-    def __init__(self, delay, backend):
+    def __init__(self, delay, backend, drop_every=0):
         super().__init__(delay, backend)
         self.silent = set()
         self.block = False
+        self.drop_every = drop_every
+        self.packets = [0, 0]
+        self.drops = [0, 0]
+        self.peak = 0
+        self.total = 0
+
+    def send(self, transport, data, peer=None):
+        # Count each direction independently, including replies. Keep
+        # the first handshake deterministic and never inspect the bytes.
+        side = int(peer is not None)
+        self.packets[side] += 1
+        self.peak = max(self.peak, len(data))
+        self.total += len(data)
+        if self.drop_every and self.packets[side] > 16 and self.packets[side] % self.drop_every == 0:
+            self.drops[side] += 1
+            return
+        super().send(transport, data, peer)
 
     def datagram_received(self, data, sender):
         if not self.block and sender not in self.silent:
@@ -37,6 +54,31 @@ class Gate(LocalDatagrams):
             if session.done() and not session.cancelled() and session.exception() is None:
                 session.result()[0].close()
         self.sessions.clear()
+
+
+async def load_terminal(args, gate, report, fixture, first, home, receipt):
+    """Require a fresh visible frame, even if the link appears healthy."""
+    if not first["direct"]:
+        raise RuntimeError("Missing Direct terminal")
+    await asyncio.wait_for(base["check_forward"](first["local"]), 5)
+    (home / "start-output").touch()
+    start = time.monotonic()
+    try:
+        for tick in range(1, args.load + 1):
+            await asyncio.sleep(max(0, start + tick - time.monotonic()))
+            if fixture.returncode is not None or json.loads(report.read_text()) != first:
+                raise RuntimeError("The app, terminal, port or transport changed during output")
+            await asyncio.wait_for(base["check_forward"](first["local"]), 5)
+        sent = time.monotonic()
+        await base["finish_output"](home, receipt, report, first)
+        print("Stop to verified draw and HTTP reply", round((time.monotonic() - sent) * 1000), "ms")
+        if gate.peak > 1200:
+            raise RuntimeError("A datagram exceeded the tunnel budget")
+        if args.drop_every and not sum(gate.drops):
+            raise RuntimeError("No datagrams were dropped")
+    finally:
+        print("UDP payload bytes", gate.total, "peak", gate.peak,
+              "packets up/down", gate.packets, "dropped", gate.drops, flush=True)
 
 
 async def check_routes(args, gates, report, fixture, first):
@@ -153,7 +195,7 @@ async def run(args):
     switching = args.switch or args.restore
     initial_delay = .002 if switching else args.delay / 2000
     transport, gate = await loop.create_datagram_endpoint(
-        lambda: Gate(initial_delay, settings["port"]), local_addr=("127.0.0.1", 0))
+        lambda: Gate(initial_delay, settings["port"], args.drop_every), local_addr=("127.0.0.1", 0))
     gate.block = args.block or args.restore
     mode = "auto" if args.fallback or args.block or args.forward else "only"
     env = dict(os.environ, MS_TEST_RECOVERY="1", MS_TEST_MODE="Moonship",
@@ -183,6 +225,9 @@ async def run(args):
         frame = base["frame"]
         first = await frame(report, fixture)
         print("First verified grid", first, flush=True)
+        if args.load:
+            await load_terminal(args, gate, report, fixture, first, home, receipt)
+            return
         if switching:
             if args.stream:
                 (home / "start-output").touch()
@@ -264,6 +309,8 @@ if __name__ == "__main__":
     parser.add_argument("--hold", type=int, default=350, help="ms to hold each test window before a cut")
     parser.add_argument("--stream", action="store_true", help="keep terminal output running across address changes")
     mode = parser.add_mutually_exclusive_group()
+    parser.add_argument("--drop-every", type=int, default=0, help="drop every Nth datagram during --load")
+    mode.add_argument("--load", type=int, default=0, help="seconds of synthetic terminal output over one Direct path")
     mode.add_argument("--video", choices=["sample-web", "sample-sim", "sample-mac"])
     mode.add_argument("--fallback", action="store_true")
     mode.add_argument("--block", action="store_true")
@@ -280,6 +327,12 @@ if __name__ == "__main__":
         parser.error("Use --video alone with --hold between 100 and 60000 ms")
     if options.stream and not (options.restore or options.switch):
         parser.error("Use --stream with --restore or --switch")
+    if options.drop_every and (not options.load or not 10 <= options.drop_every <= 1000):
+        parser.error("Use --drop-every with --load and an interval from 10 to 1000")
+    if options.load:
+        if not 20 <= options.load <= 3600 or options.background:
+            parser.error("Use --load for 20 to 3600 seconds with a visible workspace")
+        options.stream = options.forward = True
     if options.restore or options.switch:
         if options.background:
             parser.error("Use the address changes with a visible workspace")
