@@ -2945,7 +2945,8 @@ impl Actions for Grid {
             // A shell's prompt begins: the program before it is gone.
             b"133" if text.first() == Some(&b'A') && matches!(text.get(1), None | Some(b';')) => {
                 if self.underneath.is_none() {
-                    self.prompts.record(self.history_total.saturating_add(self.row as u64));
+                    self.prompts
+                        .record(self.history_total.saturating_add(self.row as u64));
                 }
                 self.drop_unfinished_records();
             }

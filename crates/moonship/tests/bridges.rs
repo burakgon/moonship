@@ -326,7 +326,11 @@ fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
     remote.ask("mouse move 0 40 80");
     remote.ask("mouse move 0 430 185");
     std::thread::sleep(Duration::from_millis(180));
-    assert_eq!(sizes(), small, "the idle computer should not take either pane");
+    assert_eq!(
+        sizes(),
+        small,
+        "the idle computer should not take either pane"
+    );
     remote.ask("click 430 185");
     until(|| sizes() == large);
     std::thread::sleep(Duration::from_millis(180));

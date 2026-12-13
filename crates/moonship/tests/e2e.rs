@@ -1814,12 +1814,20 @@ fn passive_pointer_motion_does_not_take_the_terminal_from_another_window() {
     }
     large.ask("mouse move 0 600 300");
     large.settles();
-    assert_eq!(rows(), short, "an idle viewer must keep the other viewer's size");
+    assert_eq!(
+        rows(),
+        short,
+        "an idle viewer must keep the other viewer's size"
+    );
     large.ask("click 600 300");
     ms.wait_for_screen(&id, |screen| screen.len() == tall);
     small.ask("mouse move 0 600 300");
     small.settles();
-    assert_eq!(rows(), tall, "hover in a focused window is not input either");
+    assert_eq!(
+        rows(),
+        tall,
+        "hover in a focused window is not input either"
+    );
     small.ask("click 600 300");
     ms.wait_for_screen(&id, |screen| screen.len() == short);
     drop(small);
