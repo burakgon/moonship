@@ -287,6 +287,19 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(240), returning: true) == nil)
 }
 
+@Test @MainActor func verifiedReturnHasTimeForTheNewHandshakeBeforeDroppingPreviews() throws {
+    for milliseconds in [10, 45, 115, 175, 225, 275, 350] {
+        let rtt = Duration.milliseconds(milliseconds)
+        let start = try #require(Bridge.quietDelay(roundTrip: rtt, returning: true, standby: true))
+        // At least two round trips for a healthy link to answer. Leave
+        // time for a new transport plus its proof, even with radio jitter.
+        #expect(start >= rtt * 2)
+        #expect(start + rtt * 3 + .milliseconds(80) < max(.milliseconds(700), rtt * 6))
+    }
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), standby: true) == nil)
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), returning: true) == nil)
+}
+
 @Test @MainActor func onlyQuietForegroundLinksMayPrepareAnotherRoute() async throws {
     var started = Set<Int>()
     var cancelled = Set<Int>()

@@ -12,18 +12,18 @@ frameworks. The desktop browser is covered by [ADR-0008](adr/0008-chromium-in-th
 
 [ADR-0011](adr/0011-ios.md) proposes an exception for SSH, Mosh and
 OpenScreens on the phone. These numbers come from the arm64 Release
-link map for 0.2.3 (40) built with Xcode 27.2. Run
+link map for 0.2.3 (41) built with Xcode 27.2. Run
 `python3 -I mobile/Scripts/size.py` to count live symbols attributed to
 the object files. Inlining and shared specializations can move bytes
 between objects.
 
 | Swift package | Locked version | Purpose | Live bytes |
 | --- | --- | --- | ---: |
-| OpenScreens | 1.6.6 | Session UI, Core and RDP | 4,461,110 |
-| rootshellVNC | OpenScreens 846874a0260d | RFB, Apple screen sharing, video and input | 3,687,873 |
-| swift-nio-ssl | 2.38.1 | TLS for RDP | 1,983,554 |
-| swift-nio | 2.106.0 | Channels, buffers, event loops | 1,833,804 |
-| swift-nio-ssh | 0.15.4 | SSH transport, keys, multiplexing | 1,053,565 |
+| OpenScreens | 1.6.6 | Session UI, Core and RDP | 4,461,130 |
+| rootshellVNC | OpenScreens 846874a0260d | RFB, Apple screen sharing, video and input | 3,687,885 |
+| swift-nio-ssl | 2.38.1 | TLS for RDP | 1,983,558 |
+| swift-nio | 2.106.0 | Channels, buffers, event loops | 1,833,808 |
+| swift-nio-ssh | 0.15.4 | SSH transport, keys, multiplexing | 1,053,573 |
 | swift-nio-transport-services | 1.28.0 | Network.framework channels | 307,269 |
 | swift-mosh | 966bd6fc9c7e | Mosh bootstrap, roaming and terminal synchronization | 383,282 |
 | BigInt | 6.0.1 | Authentication arithmetic for Apple screen sharing | 154,190 |
@@ -33,9 +33,9 @@ between objects.
 | swift-asn1 | 1.7.6 | ASN.1 support for Crypto | 0 |
 | swift-system | 1.9.1 | System interfaces | 0 |
 
-The attributed package symbols total 14,090,083 bytes. The signed phone
-executable was 25,477,712 bytes. Bundle files including the watch app,
-extension and resources totaled 32,659,282 bytes. See the
+The attributed package symbols total 14,090,131 bytes. The signed phone
+executable was 25,477,792 bytes. Bundle files including the watch app,
+extension and resources totaled 32,659,362 bytes. See the
 [Bridge](../mobile/Bridge/Package.resolved) and [Screens](../mobile/Screens/Package.resolved)
 pins and the [bundled notices](../mobile/App/Acknowledgements.txt).
 [OpenScreens 1.6.6](https://github.com/burakgon/OpenScreens/tree/846874a0260d109282f5fb338650cfcdcd14148a)

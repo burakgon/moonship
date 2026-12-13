@@ -128,7 +128,8 @@ struct DirectConnection: Sendable {
                     do {
                         let pipe = try await DirectPipe.connect(
                             to: host, ticket: access.ticket, device: access.device,
-                            keeper: keeper, selected: selected, timeout: timeout)
+                            keeper: keeper, selected: selected, timeout: timeout,
+                            minimumReplyTime: access.mode == .automatic ? min(timeout, .milliseconds(400)) : .zero)
                         guard !Task.isCancelled else {
                             pipe.close()
                             return nil

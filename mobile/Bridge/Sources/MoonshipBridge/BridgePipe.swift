@@ -26,7 +26,7 @@ public final class DirectPipe: BridgePipe {
     public static func connect(
         to host: String, ticket: LinkTicket, port: UInt16? = nil,
         device: Data? = nil, keeper: Data? = nil, selected: TerminalID? = nil,
-        timeout: Duration = .seconds(2)
+        timeout: Duration = .seconds(2), minimumReplyTime: Duration = .zero
     ) async throws -> DirectPipe {
         if let device, device.count == 16, let keeper, keeper.count == 12, let selected {
             var proof = Data("MOONBR01".utf8)
@@ -36,13 +36,14 @@ public final class DirectPipe: BridgePipe {
             do {
                 let stream = try await DirectStream.dial(
                     host, ticket: ticket, channel: .resume,
-                    port: port, opening: proof, timeout: timeout)
+                    port: port, opening: proof, timeout: timeout, minimumReplyTime: minimumReplyTime)
                 return DirectPipe(stream, preview: selected)
             } catch LinkFailure.changedHost { throw BridgeFailure.changedDevice } catch LinkFailure.changedKeeper {
                 throw BridgeFailure.changedKeeper
             }
         }
-        let stream = try await DirectStream.dial(host, ticket: ticket, channel: .terminal, port: port, timeout: timeout)
+        let stream = try await DirectStream.dial(
+            host, ticket: ticket, channel: .terminal, port: port, timeout: timeout, minimumReplyTime: minimumReplyTime)
         return DirectPipe(stream, preview: nil)
     }
 

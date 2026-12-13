@@ -38,7 +38,7 @@ public final class DirectStream: Sendable {
 
     public static func dial(
         _ host: String, ticket: LinkTicket, channel: LinkChannel, port: UInt16? = nil,
-        opening: Data = Data(), timeout: Duration = .seconds(2)
+        opening: Data = Data(), timeout: Duration = .seconds(2), minimumReplyTime: Duration = .zero
     ) async throws -> DirectStream {
         guard ticket.valid else { throw LinkFailure.expired }
         guard !host.isEmpty, host.utf8.count <= 255, !host.utf8.contains(0),
@@ -47,9 +47,15 @@ public final class DirectStream: Sendable {
         let params = try LinkSecurity.parameters(identity: ticket.identity) { [pin = ticket.server] in $0 == pin }
         let stream = DirectStream(accepting: NWConnection(host: .init(host), port: port, using: params))
         do {
-            try await stream.limited(to: timeout) {
-                try await stream.start()
-                guard opening.count <= 4096 else { throw LinkFailure.invalid }
+            // A silent UDP path still gets only the original deadline.
+            // After mutual authentication a client may allow time for
+            // the capability reply even on a high-latency first visit.
+            guard opening.count <= 4096 else { throw LinkFailure.invalid }
+            let deadline = ContinuousClock.now + timeout
+            try await stream.limited(to: timeout) { try await stream.start() }
+            let remaining = max(minimumReplyTime, ContinuousClock.now.duration(to: deadline))
+            guard remaining > .zero else { throw LinkFailure.timeout }
+            try await stream.limited(to: remaining) {
                 try await stream.send(channel.preface + opening)
                 switch try await stream.read(count: 1).first {
                 case 1: break

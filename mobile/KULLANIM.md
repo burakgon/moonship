@@ -284,6 +284,10 @@ Kaydırma, yazı için ayrılan iletim kapasitesini kullanmaz. **Tuş
 iletilmedi** uyarısını görürsen satırda eksik harf olabilir. Devam
 ettiğinde satırı düzeltip Enter’a kendin bas.
 
+Uygulamaya dönünce Moonship önce açık oturumu doğrular. Direct’te
+yanıt gecikirse mevcut bağlantıyı açık tutarak aynı bilgisayara yeni
+bir yol dener. Bu sırada açık web önizlemesinin adresi korunur.
+
 Port yönlendirmede **Kısa kesintilerde portu koru**
 açıksa yerel port iki dakikaya kadar saklanır. Açık istekler kesilebilir.
 

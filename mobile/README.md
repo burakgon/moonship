@@ -485,10 +485,17 @@ route must prove the same account, host key, installation and Keeper,
 then answer a ping. Progress on the old route cancels this check. An
 unconfirmed keystroke, another active SSH channel or a pending operation
 such as creating a pane prevents this early handover. Resizing the
-terminal while folding does not block it. On foreground resume, a
-previously quick route can begin this check after the greater of 180 ms
-or eight measured round trips. Original input stays paused until a
-fresh reply arrives. The normal foreground floor is 500 ms.
+terminal while folding does not block it. When the app returns to the
+foreground, a responsive Direct route or a verified standby can begin
+the check after two measured round trips, with a minimum of 180 ms.
+Other eligible routes wait eight trips. Input remains paused until a
+fresh reply arrives. The normal foreground check allows 700 ms to
+2.5 seconds, or five seconds if an input receipt is outstanding.
+
+In Automatic mode a silent UDP path still falls back to SSH on the
+original deadline. A Direct peer that has already authenticated can
+get up to 400 ms for the service reply if the first handshake used
+most of that deadline.
 
 For a Moonship connection using SSH without a jump host or proxy, open
 **Computers → Keep a standby connection**. This optional setting costs battery, data and one

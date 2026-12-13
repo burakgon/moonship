@@ -1731,8 +1731,9 @@ final class Flows: XCTestCase {
         capture("Welcome TR")
         first.tap()
         let save = button("save-computer")
-        XCTAssertTrue(button("computer-find").isHittable)
+        _ = visibleButton("computer-find")
         let address = app.textFields["computer-address"].firstMatch
+        if !address.isHittable { presentedContent().swipeDown() }
         let username = app.textFields["computer-user"].firstMatch
         let port = app.textFields["computer-port"].firstMatch
         XCTAssertFalse(save.isEnabled)

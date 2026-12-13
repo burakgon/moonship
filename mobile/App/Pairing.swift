@@ -122,7 +122,6 @@ struct ComputerEditor: View {
 
     private var fields: some View {
         Section {
-            if host == nil { discover }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Hostname or IP address").font(.subheadline.weight(.medium))
                 TextField(
@@ -203,6 +202,7 @@ struct ComputerEditor: View {
         ScrollViewReader { reader in
             Form {
                 fields
+                if host == nil { Section { discover } }
                 Section {
                     Picker("Connection", selection: $profile.mode) {
                         ForEach(ConnectionMode.allCases) { Text(verbatim: $0.rawValue).tag($0) }

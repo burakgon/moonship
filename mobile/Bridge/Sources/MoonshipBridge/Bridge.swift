@@ -355,7 +355,15 @@ public final class Bridge {
     /// prepare a replacement on a previously responsive but now silent
     /// route. Any progress immediately cancels the speculative connection.
     static func quietDelay(roundTrip: Duration?, returning: Bool = false, standby: Bool = false) -> Duration? {
-        guard let roundTrip, roundTrip < .milliseconds(240) else { return nil }
+        guard let roundTrip else { return nil }
+        // On return, input is paused until the original link or its
+        // authenticated replacement answers. Starting after four trips
+        // leaves only two for the new handshake before the foreground
+        // deadline can tear down healthy preview channels.
+        if returning && standby && roundTrip < .milliseconds(400) {
+            return max(.milliseconds(180), roundTrip * 2)
+        }
+        guard roundTrip < .milliseconds(240) else { return nil }
         // During foreground validation input is already paused. A quick
         // network should answer well before the normal path timeout.
         // A pre-authenticated standby can be checked with just one ping.

@@ -82,6 +82,29 @@ struct LinkTests {
         #expect(spy.addresses.map(\.absoluteString) == [address])
     }
 
+    @Test func onlyAnAuthenticatedPathCanUseTheReplyWindow() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let listener = try LinkListener(store: fixture.store, address: "127.0.0.1", port: 0) { channel, stream, _ in
+            guard channel == .terminal else { return }
+            try await Task.sleep(for: .milliseconds(350))
+            try await stream.confirm()
+            _ = try await stream.read(count: 1)
+        }
+        defer { listener.stop() }
+        let port = try await listener.start()
+        await #expect(throws: LinkFailure.timeout) {
+            try await DirectStream.dial(
+                "127.0.0.1", ticket: fixture.ticket, channel: .terminal,
+                port: port, timeout: .milliseconds(220))
+        }
+        let client = try await DirectStream.dial(
+            "127.0.0.1", ticket: fixture.ticket, channel: .terminal,
+            port: port, timeout: .milliseconds(220), minimumReplyTime: .milliseconds(700))
+        defer { client.close() }
+        #expect(client.peerPin == fixture.grant.server)
+    }
+
     @Test func mutualAuthenticationAndRoundTrip() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
