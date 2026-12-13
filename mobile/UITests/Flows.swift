@@ -226,12 +226,15 @@ final class Flows: XCTestCase {
         return app.descendants(matching: .any)[key].firstMatch
     }
 
-    private func endTestTerminal(_ grid: XCUIElement) {
+    private func endTestTerminal(_ grid: XCUIElement, immediately: Bool = false) {
         XCTAssertTrue(grid.exists)
         app.typeKey("w", modifierFlags: .command)
         button("confirm-close").tap()
-        button("close-now").tap()
-        XCTAssertTrue(grid.waitForNonExistence(timeout: 6))
+        // Xcode can finish waiting for the last animation after the
+        // undo window has expired. Cleanup needs the terminal gone.
+        // The close tests also exercise the explicit immediate action.
+        if immediately { button("close-now").tap() }
+        XCTAssertTrue(grid.waitForNonExistence(timeout: immediately ? 6 : 15))
         XCTAssertTrue(button("terminal-overview").exists)
     }
 
@@ -1728,6 +1731,7 @@ final class Flows: XCTestCase {
         capture("Welcome TR")
         first.tap()
         let save = button("save-computer")
+        XCTAssertTrue(button("computer-find").isHittable)
         let address = app.textFields["computer-address"].firstMatch
         let username = app.textFields["computer-user"].firstMatch
         let port = app.textFields["computer-port"].firstMatch
@@ -1740,7 +1744,7 @@ final class Flows: XCTestCase {
         waitForValue("sample", of: username)
         let accessory = app.buttons["connection-keyboard-done"].firstMatch
         if accessory.isHittable {
-            XCTAssertLessThanOrEqual(username.frame.maxY, accessory.frame.minY + 1)
+            XCTAssertLessThanOrEqual(username.frame.maxY, accessory.frame.minY - 4)
         }
         XCTAssertTrue(save.isEnabled)
         capture("Connection fields TR")
@@ -1782,6 +1786,13 @@ final class Flows: XCTestCase {
         settings.tap()
         XCTAssertTrue(app.navigationBars["Ayarlar"].waitForExistence(timeout: 4), app.debugDescription)
         capture("Settings TR")
+        button("Kapat").tap()
+        button("terminal-menu").tap()
+        let computers = visibleButton("Bilgisayarlar")
+        XCTAssertGreaterThanOrEqual(computers.frame.height, 44)
+        capture("Workspace destinations TR")
+        computers.tap()
+        XCTAssertTrue(app.navigationBars["Bilgisayarlar"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testDrawingGuide() throws {
@@ -2269,7 +2280,7 @@ final class Flows: XCTestCase {
         button("undo-close").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
         XCTAssertTrue(button("keyboard").isEnabled)
-        endTestTerminal(grid)
+        endTestTerminal(grid, immediately: true)
     }
 
     func testUndoClose() throws {
@@ -2282,7 +2293,7 @@ final class Flows: XCTestCase {
         capture("Undo close", fold: false)
         button("undo-close").tap()
         XCTAssertFalse(app.buttons["undo-close"].exists)
-        endTestTerminal(grid)
+        endTestTerminal(grid, immediately: true)
     }
 
     func testKeyboardShortcutReview() throws {

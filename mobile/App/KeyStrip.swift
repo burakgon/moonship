@@ -266,13 +266,16 @@ struct KeyBand<Keys: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollTargetBehavior(.viewAligned(limitBehavior: .never, anchor: .leading))
             .onScrollGeometryChange(for: Position.self, of: Position.init) { _, value in position = value }
-            .overlay(alignment: .bottomLeading) {
+            .background(alignment: .bottomLeading) {
                 if let position, position.width > 0 {
-                    Capsule().fill(.primary.opacity(0.1))
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(.secondary).frame(width: position.width).offset(x: position.offset)
-                        }
-                        .frame(height: 2.5).allowsHitTesting(false).accessibilityHidden(true)
+                    Canvas { context, size in
+                        let track = CGRect(origin: .zero, size: size)
+                        let thumb = CGRect(x: position.offset, y: 0, width: position.width, height: size.height)
+                        context.fill(Capsule().path(in: track), with: .color(.primary.opacity(0.1)))
+                        context.fill(Capsule().path(in: thumb), with: .color(.secondary))
+                    }
+                    .frame(height: 2.5)
+                    .allowsHitTesting(false)
                 }
             }
         }

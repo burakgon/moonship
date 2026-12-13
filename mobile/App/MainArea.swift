@@ -101,17 +101,23 @@ struct MainArea: View {
                     Button {
                         fleet.panel = .overview
                     } label: {
-                        HStack(spacing: 6) {
-                            StatusDot(color: host.online ? host.statusColor : StatusInk.waiting.color)
+                        HStack(spacing: 4) {
                             if type.isAccessibilitySize {
+                                StatusDot(color: host.online ? host.statusColor : StatusInk.waiting.color)
                                 Image(systemName: "rectangle.stack").font(.title3)
                                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             } else {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(verbatim: t.facts.displayName).font(.subheadline.weight(.semibold)).lineLimit(
-                                        1)
-                                    Text(verbatim: host.profile.name).font(.caption2).lineLimit(1).foregroundStyle(
-                                        theme.muted)
+                                    Text(verbatim: t.facts.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
+                                    HStack(spacing: 4) {
+                                        Circle().fill(host.online ? host.statusColor : StatusInk.waiting.color)
+                                            .frame(width: 6, height: 6)
+                                        Text(verbatim: host.profile.name)
+                                            .font(.caption2).lineLimit(1).truncationMode(.middle)
+                                            .foregroundStyle(theme.muted)
+                                    }
                                 }.frame(maxWidth: 196, alignment: .leading)
                                     .frame(width: titleAtLeadingEdge ? 148 : nil, alignment: .leading)
                                 Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(
@@ -182,7 +188,7 @@ struct WorkspaceTools: View {
                 Image(systemName: icon)
                     .font(.title3.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(accent ?? theme.tint)
-                    .symbolRenderingMode(.hierarchical)
+                    .symbolRenderingMode(.monochrome)
                     .accessibilityHidden(true)
             }
             Text(title)
@@ -192,7 +198,10 @@ struct WorkspaceTools: View {
                 .multilineTextAlignment(labelRows ? .leading : .center)
         }
         .padding(.horizontal, labelRows ? 16 : 4).padding(.vertical, labelRows ? 10 : 6)
-        .frame(maxWidth: .infinity, minHeight: labelRows ? 58 : target, alignment: labelRows ? .leading : .center)
+        .frame(
+            maxWidth: .infinity, minHeight: labelRows ? 58 : target, maxHeight: .infinity,
+            alignment: labelRows ? .leading : .center
+        )
         .background(Color.primary.opacity(theme.isDark ? 0.065 : 0.045), in: .rect(cornerRadius: 18))
         .contentShape(.rect(cornerRadius: 18))
     }
@@ -328,16 +337,23 @@ struct WorkspaceTools: View {
                         .contentShape(.rect(cornerRadius: 17))
                     }
                     .accessibilityLabel("Commands").accessibilityIdentifier("workspace-commands")
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 9), count: count),
-                        spacing: 9
-                    ) {
-                        items
+                    // All actions remain in the order VoiceOver encounters, including
+                    // the last row when Dynamic Type switches the grid to a list.
+                    Group(subviews: items) { actions in
+                        Grid(horizontalSpacing: 9, verticalSpacing: 9) {
+                            ForEach(0..<((actions.count + count - 1) / count), id: \.self) { row in
+                                GridRow {
+                                    ForEach(actions.dropFirst(row * count).prefix(count)) { action in
+                                        action
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 14).padding(.vertical, 12)
-                .frame(maxWidth: wide ? 890 : 590)
+                .frame(maxWidth: wide ? 890 : 590, minHeight: space.size.height)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -352,7 +368,7 @@ struct WorkspaceTools: View {
                         "tools-close-terminal")
             }
         }
-        .presentationDetents(type <= .large ? [.height(525), .large] : [.large])
+        .presentationDetents([.large])
     }
 }
 

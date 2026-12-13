@@ -95,8 +95,34 @@ struct ComputerEditor: View {
         return false
     }
 
+    private var discover: some View {
+        Button {
+            field = nil
+            find = true
+        } label: {
+            HStack(spacing: 10) {
+                Label {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Find computers").font(.body.weight(.medium)).foregroundStyle(.primary)
+                        Text("Local network or Tailscale").font(.subheadline).foregroundStyle(
+                            theme.muted)
+                    }
+                } icon: {
+                    Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(theme.tint)
+                }
+                .labelStyle(FormActionLabel())
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward").font(.footnote.weight(.medium))
+                    .foregroundStyle(theme.muted).accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }.buttonStyle(.plain).accessibilityIdentifier("computer-find")
+    }
+
     private var fields: some View {
         Section {
+            if host == nil { discover }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Hostname or IP address").font(.subheadline.weight(.medium))
                 TextField(
@@ -200,14 +226,6 @@ struct ComputerEditor: View {
                 }
                 if host == nil {
                     Section {
-                        Button {
-                            field = nil
-                            find = true
-                        } label: {
-                            Label("Find computers", systemImage: "dot.radiowaves.left.and.right").labelStyle(
-                                FormActionLabel())
-                        }
-                        .accessibilityIdentifier("computer-find")
                         if DataScannerViewController.isSupported {
                             Button("Scan pairing code", systemImage: "qrcode.viewfinder") { scan = true }.labelStyle(
                                 FormActionLabel())
