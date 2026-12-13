@@ -213,7 +213,9 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   Change font size in Settings.
 - A phone or narrow window shows one working pane. Swipe left to bring
   in the pane to its right. Swipe up to bring in the pane below. The
-  small map above the keys follows your finger. Start a vertical swipe
+  small map above the keys follows your finger. Selecting a pane also
+  fits the visible terminals to your phone. A cancelled swipe leaves the
+  computer's terminal size alone. Start a vertical swipe
   by either side edge to change panes while reading history or using an
   app that handles scrolling. Drag down in the middle to read history.
 - Tap the diagonal arrows beside the keyboard button for full screen.
@@ -247,6 +249,9 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   pastes, and **Send** also presses Return. The **Draw shortcut** guide
   sits beside the pad on a wide screen and uses the other panel when
   the display is divided.
+- Hold Backspace on the on-screen or hardware keyboard to keep deleting.
+  Release it to stop. Switching panes cancels the repeat. When composing
+  a character, Backspace edits that composition first.
 - Open **Key bar** from the keyboard’s + menu or Settings. Choose keys
   for each side of the hinge, change their order and adjust repeat speed.
   The two sets scroll together on the cover. Enable **Keep keyboard when

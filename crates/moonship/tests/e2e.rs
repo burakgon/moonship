@@ -1830,6 +1830,39 @@ fn the_app_shows_the_images_a_terminal_shows_and_one_sent_again_under_its_id_ane
 }
 
 #[test]
+fn a_desktop_following_another_viewers_tab_keeps_its_grid_until_input() {
+    let ms = Moonship::new();
+    let a = ms.open(&["cat"]);
+    let b = ms.open(&["cat"]);
+    ms.ok(&["focus", &b]);
+    let mut desktop = AppWindow::open_app(&ms);
+    desktop.describe_until(|d| d.find("pane", &b).is_some());
+    desktop.ask("resize 1150 825");
+    desktop.ask("focus out");
+    desktop.settles();
+    let desktop_rows = ms.ok(&["read", &b]).lines().count();
+    assert!(desktop_rows > 27);
+
+    // A phone sizes the selected terminal, then broadcasts its selection.
+    // Even a frontmost desktop may be sitting idle on a different machine.
+    for (id, rows) in [(&a, "27"), (&b, "19")] {
+        ms.ok(&["resize", id, "45", rows]);
+        ms.ok(&["focus", id]);
+        desktop.describe_until(|d| d.find("pane", id).is_some());
+        desktop.ask("mouse move 0 650 300");
+        desktop.settles();
+        assert_eq!(
+            ms.ok(&["read", id]).lines().count(),
+            rows.parse::<usize>().unwrap(),
+            "following a selection must not take over the phone's grid"
+        );
+        desktop.ask("click 650 300");
+        ms.wait_for_screen(id, |screen| screen.len() == desktop_rows);
+        desktop.ask("focus in");
+    }
+}
+
+#[test]
 fn passive_pointer_motion_does_not_take_the_terminal_from_another_window() {
     let ms = Moonship::new();
     let id = ms.open(&["cat"]);
@@ -13700,6 +13733,15 @@ fn a_new_pane_opens_beside_the_terminal_in_its_folder_and_is_looked_at() {
     assert!(layout.starts_with(&format!("split row({first}:1,column({second}:1,")), "{layout}");
 }
 
+// Compare the directories in the shell. A long temporary path can wrap
+// at a space before the window has resized the initial 80-column grid.
+fn check_pwd(ms: &Moonship, id: &str, folder: &std::path::Path) {
+    let path = folder.to_str().unwrap().replace('\'', "'\\''");
+    let command = format!("if [ . -ef '{path}' ]; then echo folder-''matches; else pwd; fi\r");
+    ms.ok(&["write", id, &command]);
+    wait_for_line(ms, id, "folder-matches", 5);
+}
+
 #[test]
 fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
     let ms = Moonship::new();
@@ -13720,11 +13762,7 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
         ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
         id
     };
-    let pwd = |id: &str, folder: &std::path::Path| {
-        ms.ok(&["write", id, "pwd\r"]);
-        let names = [folder.to_str().unwrap().to_owned(), folder.canonicalize().unwrap().to_str().unwrap().to_owned()];
-        ms.wait_for_screen(id, |rows| rows.iter().any(|row| names.iter().any(|name| row.trim_end() == name)));
-    };
+    let pwd = |id: &str, folder: &std::path::Path| check_pwd(&ms, id, folder);
     // A folder dropped on the Dock's icon, or opened with the App, as
     // Terminal.app and Ghostty open a window there.
     let id = opened(&mut app, &format!("open-with {}", dropped.display()));
@@ -13760,11 +13798,7 @@ fn a_new_terminal_opens_in_the_folder_of_the_one_with_keys() {
         id
     };
     // As given, or with its links resolved, as the Core finds a folder.
-    let pwd = |id: &str, folder: &std::path::Path| {
-        ms.ok(&["write", id, "pwd\r"]);
-        let names = [folder.to_str().unwrap().to_owned(), folder.canonicalize().unwrap().to_str().unwrap().to_owned()];
-        ms.wait_for_screen(id, |rows| rows.iter().any(|row| names.iter().any(|name| row.trim_end() == name)));
-    };
+    let pwd = |id: &str, folder: &std::path::Path| check_pwd(&ms, id, folder);
     let until = |app: &mut AppWindow, id: &str, wanted: &str| {
         let deadline = Instant::now() + Duration::from_secs(5);
         while folder_shown(app, id).is_none_or(|(_, text)| text != wanted) {

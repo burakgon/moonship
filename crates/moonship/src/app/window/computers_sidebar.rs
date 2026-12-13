@@ -188,7 +188,7 @@ impl Fleet {
             });
         }
         for computer in self.others.values_mut() {
-            if computer.bar.take() {
+            if computer.bar.take().is_some() {
                 computer.told = true;
                 let bar = &computer.bar;
                 if computer.alerts.hear(&bar.ids(), bar.heard(), |_| false, Instant::now()) {

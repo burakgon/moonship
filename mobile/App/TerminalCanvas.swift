@@ -42,14 +42,27 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     var holdsFocus = false
     var enabledForInput = false {
         didSet {
-            if !enabledForInput && oldValue && hasText {
-                text = ""
-                textColor = .clear
-                backgroundColor = .clear
-            }
+            if enabledForInput != oldValue { resetBuffer() }
         }
     }
     private var sending = false
+    private enum DeletePress {
+        case idle, software, hardware, awaitingRelease
+    }
+    private var deletion = DeletePress.idle
+
+    /// A held key belongs to the terminal where the press began. UIKit
+    /// delivers a key-up for hardware. A software hold has no such event,
+    /// so break the editing session to cancel it before reusing this view.
+    func endInput() {
+        switch deletion {
+        case .hardware: deletion = .awaitingRelease
+        case .software:
+            deletion = .idle
+            if isFirstResponder { resignFirstResponder() }
+        case .idle, .awaitingRelease: break
+        }
+    }
 
     init() {
         super.init(frame: .zero, textContainer: nil)
@@ -91,14 +104,44 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     // Handle taps with the terminal recognizers, including while composing.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
 
+    // UIKit stops repeating Delete at the beginning of a document. The
+    // editable line lives in the PTY. Keep a single invisible boundary
+    // behind the caret, never the text the user just sent.
+    private static let boundary = "\u{200B}"
+
+    private func resetBuffer() {
+        guard !sending else { return }
+        sending = true
+        text = enabledForInput ? Self.boundary : ""
+        selectedRange = NSRange(location: textStorage.length, length: 0)
+        textColor = .clear
+        backgroundColor = .clear
+        sending = false
+    }
+
     override func deleteBackward() {
-        if markedTextRange != nil || hasText {
+        guard deletion != .awaitingRelease else { return }
+        if deletion == .idle { deletion = .software }
+        if markedTextRange != nil || (textStorage.length > 0 && text != Self.boundary) {
             super.deleteBackward()
-        } else if enabledForInput {
+        } else if enabledForInput && terminal?.canType == true {
             terminal?.key(4)
         } else {
             terminal?.rejectInput()
         }
+    }
+
+    // After a prolonged hold iOS switches to deleting ranges. A range
+    // containing just our boundary still represents one terminal key.
+    func textView(_ view: UITextView, shouldChangeTextInRanges ranges: [NSValue], replacementText text: String) -> Bool
+    {
+        if !sending, text.isEmpty, markedTextRange == nil, self.text == Self.boundary,
+            ranges.contains(where: { $0.rangeValue == NSRange(location: 0, length: 1) })
+        {
+            deleteBackward()
+            return false
+        }
+        return true
     }
 
     func textViewDidChange(_ view: UITextView) { commit() }
@@ -115,12 +158,11 @@ final class TerminalInput: UITextView, UITextViewDelegate {
             textColor = .label
             return
         }
-        textColor = .clear
-        backgroundColor = .clear
-        guard let value = text, !value.isEmpty else { return }
-        sending = true
-        text = ""
-        sending = false
+        var value = text ?? ""
+        if value.hasPrefix(Self.boundary) { value.removeFirst() }
+        resetBuffer()
+        guard !value.isEmpty else { return }
+        if deletion == .software { deletion = .idle }
         if enabledForInput, terminal?.canType == true { terminal?.type(value) } else { terminal?.rejectInput() }
     }
 
@@ -150,7 +192,26 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         terminal.selection = nil
     }
 
+    private func endDelete(_ presses: Set<UIPress>) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardDeleteOrBackspace }) {
+            deletion = .idle
+        }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        endDelete(presses)
+        super.pressesCancelled(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        endDelete(presses)
+        super.pressesEnded(presses, with: event)
+    }
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardDeleteOrBackspace }) {
+            deletion = .hardware
+        }
         guard enabledForInput, terminal?.canType == true else {
             terminal?.rejectInput()
             return
@@ -183,7 +244,7 @@ final class TerminalInput: UITextView, UITextViewDelegate {
                 case .keyboardEscape: 1
                 case .keyboardReturnOrEnter, .keypadEnter: 2
                 case .keyboardTab: 3
-                case .keyboardDeleteOrBackspace: 4
+                case .keyboardDeleteOrBackspace: modifiers == 0 ? nil : 4
                 case .keyboardInsert: 5
                 case .keyboardDeleteForward: 6
                 case .keyboardLeftArrow: 7
@@ -383,8 +444,9 @@ final class GridView: UIView {
         // character must never leak to a different terminal.
         input.terminal = nil
         input.enabledForInput = false
+        input.endInput()
         input.holdsFocus = keepingKeyboard
-        if input.hasText { input.text = "" }
+        if input.textStorage.length > 0 { input.text = "" }
         if !keepingKeyboard { input.resignFirstResponder() }
         terminal?.observe(self, nil)
         terminal = nil
@@ -476,7 +538,7 @@ final class GridView: UIView {
     }
 
     private func hit(at point: CGPoint) -> GridProjection.Hit? {
-        guard let painter, let screen = terminal?.visible else { return nil }
+        guard let painter, terminal?.landing == nil, let screen = terminal?.visible else { return nil }
         let adjusted = CGPoint(x: point.x, y: point.y + (terminal?.pages.rowAdjustment ?? 0) * rowHeight)
         return GridProjection(area, cell: painter.cell, columns: screen.columns, rows: screen.rows).hit(
             adjusted, scale: scale)

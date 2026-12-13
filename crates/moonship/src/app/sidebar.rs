@@ -416,6 +416,14 @@ struct Line {
     depth: usize,
 }
 
+/// Selecting another window's existing row should show its screen
+/// without taking over the size of its terminals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Update {
+    Refresh,
+    Follow,
+}
+
 /// The Sidebar as the window has it: what the Core last told, where each
 /// row is drawn, and the Terminal keys go to, whose row the Main area
 /// shows.
@@ -1184,13 +1192,21 @@ impl Bar {
         Some(Drop::Row { at: slot as u32 + 1 })
     }
 
-    /// Takes what the Core told since last time: whether there was any.
-    pub fn take(&mut self) -> bool {
+    /// Reports a selection made elsewhere only when switching between
+    /// existing rows. The first screen, a new terminal, and returning from
+    /// a closed helper still need their initial layout.
+    pub fn take(&mut self) -> Option<Update> {
         let mut told = lock(&self.told);
         if !std::mem::take(&mut told.changed) {
-            return false;
+            return None;
         }
         let before = self.focus();
+        let following = told.sidebar.focus != before
+            && before.is_some_and(|id| told.sidebar.contains(id))
+            && told
+                .sidebar
+                .focus
+                .is_some_and(|id| self.sidebar.contains(id));
         self.sidebar.clone_from(&told.sidebar);
         self.browsers.retain(|id| self.sidebar.contains(id));
         self.facts.clone_from(&told.facts);
@@ -1227,7 +1243,11 @@ impl Bar {
             self.reveal(id);
         }
         self.lay_out(self.size, self.scale);
-        true
+        Some(if following && self.focus() != before {
+            Update::Follow
+        } else {
+            Update::Refresh
+        })
     }
 
     /// The Terminal keys go to: the one last looked at, else the first.
@@ -2461,36 +2481,36 @@ mod tests {
             told.changed = true;
         };
         tell(1);
-        assert!(bar.take());
+        assert_eq!(bar.take(), Some(Update::Refresh));
         assert_eq!(bar.focus(), Some(1));
         // Keys go to 3, then 4, before the Core tells back 3: they stay.
         bar.look_at(3);
         bar.look_at(4);
         tell(3);
-        assert!(bar.take());
+        assert_eq!(bar.take(), Some(Update::Refresh));
         assert_eq!(bar.focus(), Some(4));
         tell(4);
-        assert!(bar.take());
+        assert_eq!(bar.take(), Some(Update::Refresh));
         assert_eq!(bar.focus(), Some(4));
         // Moved from elsewhere, they follow.
         tell(2);
-        assert!(bar.take());
+        assert_eq!(bar.take(), Some(Update::Follow));
         assert_eq!(bar.focus(), Some(2));
         // Asked for where the Core looks already, nothing comes back; once
         // something asked after it does, keys follow the Core again.
         bar.look_at(2);
         bar.look_at(1);
         tell(1);
-        assert!(bar.take());
+        assert_eq!(bar.take(), Some(Update::Refresh));
         tell(3);
-        assert!(bar.take());
+        assert_eq!(bar.take(), Some(Update::Follow));
         assert_eq!(bar.focus(), Some(3));
         // However many such requests pile up.
         for _ in 0..200 {
             bar.look_at(3);
         }
         tell(4);
-        assert!(bar.take());
+        assert_eq!(bar.take(), Some(Update::Follow));
         assert_eq!(bar.focus(), Some(4));
     }
 

@@ -213,6 +213,7 @@ public final class Bridge {
     private var pendingBytes = 0
     private var window: UInt32?
     private var supportsPresent: Bool?
+    public var usesLegacySizing: Bool { supportsPresent == false }
     private var offers = [TerminalID: WindowSize]()
     private var windowPending: [TerminalID] = []
     public var onSizeFailure: ((TerminalID, Error) -> Void)?

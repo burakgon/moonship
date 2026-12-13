@@ -28,7 +28,8 @@ büyüttüğünde çalışma araçları tek sütunda listelenir.
 - Telefon ve dar pencerelerde tek panelle çalışırsın. Sola kaydırınca
   sağdaki, yukarı kaydırınca alttaki panel gelir. Alttaki harita
   bulunduğun yeri ve komşu paneli gösterir. Vazgeçmek için bırakmadan
-  parmağını geri çek.
+  parmağını geri çek. Bir panel seçtiğinde görünen terminaller telefonun
+  ekranına uyar. Hareketi iptal edersen bilgisayardaki boyut değişmez.
 - Metni kaydırmak için ekranın ortasından başla. Geçmişi okurken
   veya kaydırmayı kullanan bir programdayken üst veya alt panele
   geçmek için parmağını sağ ya da sol kenara yakın bir yerden kaydır.
@@ -229,6 +230,9 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
   varsa uygulama bunları kat izinin iki yanına yerleştirir. Bölme açmak
   için **Komutlar**’da “böl” ara. Bir terminali diğerinin kenarına sürükle.
   Bırakmadan önce vurgulanan alan yeni konumu gösterir.
+- Art arda silmek için ekran klavyesinde veya harici klavyede geri silme
+  tuşunu basılı tut. Tuşu bırakınca veya panel değiştirince silme durur.
+  Yeni panelde silmek için yeniden bas.
 - **+ → Tuş çubuğu**’nda sol ve sağ tuşları ayrı düzenle. **Bölme
   değiştirirken klavyeyi açık tut** ile başka bölmeye geçip yazmayı sürdür.
   **+ → Kestirmeleri düzenle**’den sık kullandığın tuş dizilerini ekle.

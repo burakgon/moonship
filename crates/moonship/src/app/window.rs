@@ -2407,7 +2407,7 @@ impl Viewer {
         for (id, answer) in answers {
             self.close_or_ask(view, id, answer);
         }
-        if self.bar.as_mut().is_some_and(Bar::take) {
+        if let Some(update) = self.bar.as_mut().and_then(Bar::take) {
             if let Some(bar) = &mut self.bar {
                 bar.sync_browser_agents(view);
             }
@@ -2433,7 +2433,7 @@ impl Viewer {
                     self.ask_about_hook();
                 }
             }
-            self.show(view);
+            self.show_update(view, update);
             self.hear(view);
         }
         if let Some(alert) = self.alerts.due(Instant::now()) {
@@ -3007,6 +3007,10 @@ impl Viewer {
     /// Shows the Terminals the Sidebar's focused row holds: attaching to
     /// those not shown yet, letting go of those no longer shown.
     fn show(&mut self, view: View) {
+        self.show_update(view, sidebar::Update::Refresh);
+    }
+
+    fn show_update(&mut self, view: View, update: sidebar::Update) {
         let Some(bar) = &self.bar else { return };
         let wanted: Vec<u32> = bar.panes().iter().map(|pane| pane.id).collect();
         let pressed = match self.pressed {
@@ -3020,7 +3024,16 @@ impl Viewer {
             }
             match pane::subscribe(id, &self.connection) {
                 Ok((stream, live)) => {
-                    let pane = Pane::new(id, live.clone(), self.requests.clone(), self.glyphs.cell, self.glyphs.scale);
+                    let mut pane = Pane::new(
+                        id,
+                        live.clone(),
+                        self.requests.clone(),
+                        self.glyphs.cell,
+                        self.glyphs.scale,
+                    );
+                    if update == sidebar::Update::Follow {
+                        pane.follow();
+                    }
                     let waker = view.waker();
                     std::thread::spawn(move || pane::read(stream, id, &live, &waker));
                     self.panes.push(pane);

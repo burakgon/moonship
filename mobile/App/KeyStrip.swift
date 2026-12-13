@@ -97,6 +97,7 @@ struct KeyStrip: View {
                     .buttonStyle(IconAction()).font(.system(size: 16, weight: .medium))
             }
             Button {
+                terminal.reclaimSize()
                 terminal.keyboard.toggle()
             } label: {
                 ToolIcon(

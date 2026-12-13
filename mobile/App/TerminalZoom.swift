@@ -211,7 +211,7 @@ final class TerminalZoom {
         reduced = reduce
         motion = .slide(slide)
         prepare(on: host)
-        snapshots.show(target)
+        snapshots.show(target, fitting: terminal.grid)
         return true
     }
 

@@ -139,6 +139,7 @@ final class Computer: Identifiable {
     @ObservationIgnored private var healthCheck: Task<Void, Never>?
     @ObservationIgnored private var activeProbe: Task<Void, Never>?
     @ObservationIgnored private var focusedTerminal: TerminalID?
+    @ObservationIgnored private var selectionCheck: Task<Void, Never>?
     @ObservationIgnored private var recent: [TerminalID] = []
     @ObservationIgnored private var lastRoute = 0
 
@@ -175,7 +176,12 @@ final class Computer: Identifiable {
         guard terminals[id] != nil else { return }
         if overview.visible { overview.interrupt(host: self, restoreKeyboard: true) }
         fullScreen.toggle()
-        if selected == id { reconcile() } else { selectFromKeyboard(id) }
+        if selected == id {
+            reconcile()
+            selectVisibleSizes()
+        } else {
+            selectFromKeyboard(id)
+        }
     }
 
     func togglePane(_ id: TerminalID) {
@@ -887,7 +893,8 @@ final class Computer: Identifiable {
     }
 
     func select(_ id: TerminalID) {
-        guard terminals[id] != nil else { return }
+        guard let terminal = terminals[id] else { return }
+        let previousSize = showing && group?.ids.count == 1 ? selectedTerminal?.grid : nil
         if selected != id {
             waitingForGrid = nil
             lostAt = nil
@@ -899,17 +906,42 @@ final class Computer: Identifiable {
                 old.locked = 0
             }
             selected = id
+            if let previousSize, group?.ids.count == 1, !terminal.raw {
+                // A single pane occupies the same slot after a swipe.
+                // Tell the host before UIKit lays it out again.
+                terminal.grid = previousSize
+            }
             saveSelection()
         }
         reconcile()
         onSelect?()
-        if online && profile.mode == .moonship { perform(.focus(id)) }
+        guard canInteract, showing, profile.mode == .moonship, let bridge else { return }
+        selectVisibleSizes()
+        selectionCheck?.cancel()
+        selectionCheck = Task { [weak self, weak bridge] in
+            guard let bridge, !Task.isCancelled else { return }
+            do {
+                let reply = try await bridge.request(.focus(id))
+                guard reply == .done, !Task.isCancelled, bridge.usesLegacySizing else { return }
+                try await Task.sleep(for: .milliseconds(120))
+                guard let self, self.bridge === bridge, selected == id, canInteract, showing else { return }
+                for pane in group?.ids ?? [] { terminals[pane]?.settleSelection() }
+            } catch {
+                guard let self, !Task.isCancelled, self.bridge === bridge, online else { return }
+                notice = error.localizedDescription
+            }
+        }
+    }
+
+    private func selectVisibleSizes() {
+        for id in group?.ids ?? [] { terminals[id]?.selectSize() }
     }
 
     var showing = false {
         didSet {
             bridge?.interactive = showing
             if !showing {
+                selectionCheck?.cancel()
                 cancelUpgrade()
                 overview.interrupt(host: self)
                 waitingForGrid = nil
@@ -1030,6 +1062,8 @@ final class Computer: Identifiable {
     }
 
     private func teardown(keepingMosh: Bool = false, keepingTools: Bool = false) {
+        selectionCheck?.cancel()
+        selectionCheck = nil
         cancelUpgrade()
         standby.reset(clearCount: userStopped)
         connectionID = UUID()
@@ -1070,6 +1104,7 @@ final class Computer: Identifiable {
         background = !active
         for terminal in terminals.values { terminal.roaming?.setBackground(!active) }
         if !active {
+            selectionCheck?.cancel()
             cancelUpgrade()
             overview.interrupt(host: self)
             for page in browsers.flatMap(\.pages) where page.inspectable { page.inspectable = false }

@@ -142,6 +142,24 @@ final class WindowTests: XCTestCase {
         await drainFocusEvents()
         XCTAssertFalse(next.keyboard)
         XCTAssertNil(next.inputOwner)
+
+        // A software hold has no key-up in the terminal. Break the
+        // editing session once to stop a repeat, then restore focus.
+        attach(restored)
+        restored.input.enabledForInput = true
+        restored.input.deleteBackward()
+        next.keyboard = true
+        restored.configure(terminal: next, active: true, theme: .dark, type: TypeSettings())
+        XCTAssertFalse(restored.input.isFirstResponder)
+        restored.setKeyboard(true)
+        await drainFocusEvents()
+        XCTAssertTrue(restored.input.isFirstResponder)
+        XCTAssertTrue(next.inputOwner === restored.input)
+        XCTAssertNil(terminal.inputOwner)
+        XCTAssertNil(restored.input.markedTextRange)
+        XCTAssertTrue(restored.input.resignFirstResponder())
+        await drainFocusEvents()
+        XCTAssertFalse(next.keyboard)
     }
 
     // XCTest on iPhone can deliver plain special keys to the software

@@ -20,22 +20,22 @@ final class TabSnapshots {
         }
     }
 
-    @ObservationIgnored private var queue = [Terminal]()
+    @ObservationIgnored private var queue = [(terminal: Terminal, slot: GridSize?)]()
     @ObservationIgnored private var active = [TerminalID: Read]()
     private(set) var images = [TerminalID: Screen]()
     @ObservationIgnored private var recent = [TerminalID]()
 
-    func show(_ terminal: Terminal) {
+    func show(_ terminal: Terminal, fitting slot: GridSize? = nil) {
         let id = terminal.id
         guard !terminal.raw, !terminal.ready, images[id] == nil,
-            active[id] == nil, !queue.contains(where: { $0.id == id })
+            active[id] == nil, !queue.contains(where: { $0.terminal.id == id })
         else { return }
-        queue.append(terminal)
+        queue.append((terminal, slot))
         pump()
     }
 
     func hide(_ id: TerminalID) {
-        queue.removeAll { $0.id == id }
+        queue.removeAll { $0.terminal.id == id }
         cancel(id)
         pump()
     }
@@ -55,7 +55,7 @@ final class TabSnapshots {
 
     private func pump() {
         while active.count < 3, !queue.isEmpty {
-            let terminal = queue.removeFirst()
+            let (terminal, slot) = queue.removeFirst()
             let id = terminal.id
             guard let host = terminal.host, host.canInteract, host.terminals[id] === terminal,
                 let bridge = host.bridge, bridge.ready, !terminal.ready
@@ -87,6 +87,10 @@ final class TabSnapshots {
                             cancel(id)
                             if recent.count >= 8 { images[recent.removeFirst()] = nil }
                             recent.append(id)
+                            // A sliding pane is already full width. Reflow only
+                            // this disposable frame so a cancelled swipe never
+                            // changes the size or input modes on the computer.
+                            if let slot { image.resize(slot.columns, slot.rows) }
                             images[id] = image
                         }
                     }

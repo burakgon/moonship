@@ -314,6 +314,61 @@ final class Flows: XCTestCase {
         endTestTerminal(grid)
     }
 
+    func testBackspaceAndDeleteEachEraseOneCharacter() throws {
+        try start()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        connectSimulatedKeyboard()
+        app.typeText(": #keepxyz")
+        // typeKey(.delete) emits no input on some iOS simulators,
+        // including in a normal text editor. Send the actual BS and DEL.
+        app.typeText("\u{8}\u{7f}\u{8}")
+        app.typeText("r\n")
+        button("keyboard").tap()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        let output = try XCTUnwrap(grid.value as? String).filter { !$0.isWhitespace }
+        XCTAssertTrue(output.contains("#keepr"), output)
+    }
+
+    func testHoldingBackspaceDeletesMoreThanOneCharacterAndStopsOnRelease() throws {
+        try start()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        let keyboard = app.keyboards.firstMatch
+        let backspace = keyboard.keys["delete"].firstMatch
+        guard backspace.waitForExistence(timeout: 3), !backspace.frame.isEmpty,
+            app.frame.contains(backspace.frame)
+        else {
+            throw XCTSkip("This check requires the on-screen iOS keyboard.")
+        }
+        // A harmless shell comment keeps the fixture clean for the next
+        // launch. A marker after release detects lingering repeats.
+        app.typeText(": #q" + String(repeating: "z", count: 24))
+        // typeText temporarily attaches a hardware keyboard. Wait for
+        // the key to return on screen before sending an actual touch.
+        let onscreen = NSPredicate { [frame = app.frame] element, _ in
+            guard let key = element as? XCUIElement else { return false }
+            return MainActor.assumeIsolated {
+                key.exists && !key.frame.isEmpty && frame.contains(key.frame)
+            }
+        }
+        wait(for: [expectation(for: onscreen, evaluatedWith: backspace)], timeout: 5)
+        capture("Delete before hold")
+        backspace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.5)
+        capture("Delete after hold")
+        app.typeText("r\n")
+        button("keyboard").tap()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 4))
+        let output = try XCTUnwrap(grid.value as? String).filter { !$0.isWhitespace }
+        let range = try XCTUnwrap(output.range(of: "#q", options: .backwards), output)
+        let tail = output[range.upperBound...]
+        let remaining = tail.prefix { $0 == "z" }.count
+        XCTAssertTrue(tail.dropFirst(remaining).hasPrefix("r"), output)
+        XCTAssertLessThan(remaining, 23, output)
+    }
+
     func testKeyboardAndCompose() throws {
         try start()
         capture("Live terminal")
