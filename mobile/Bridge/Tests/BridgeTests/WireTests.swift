@@ -190,6 +190,35 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(warnings == 1)
 }
 
+@Test @MainActor func rapidScrollingLeavesRoomForTypingOnASlowTransport() throws {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    var lost = [Set<TerminalID>]()
+    bridge.onWriteFailure = { affected, _ in lost.append(affected) }
+    try bridge.receive(hello)
+    let wheel = Data("\u{1b}[<64;3;3M".utf8)
+    for _ in 0..<64 { try? bridge.write(to: 4, wheel, wheel: true) }
+    #expect(bridge.unacknowledgedWrites > 0 && bridge.unacknowledgedWrites <= 48)
+    let before = sent.count
+    for byte in "İstanbul\r".utf8 { try bridge.write(to: 7, Data([byte])) }
+    #expect(sent.count == before + "İstanbul\r".utf8.count)
+    bridge.close()
+    #expect(lost == [[7]])
+}
+
+@Test @MainActor func onlyADoneReplyCanConfirmInput() throws {
+    let bridge = Bridge(send: { _ in }, stop: {})
+    var lost = [Set<TerminalID>]()
+    bridge.onWriteFailure = { affected, _ in lost.append(affected) }
+    try bridge.receive(hello)
+    try bridge.write(to: 2, Data([13]))
+    try bridge.receive(Packet.make(2, 1, frame(Data([1, 2, 0, 0, 0]))))
+    #expect(lost == [[2]])
+    #expect(bridge.unacknowledgedWrites == 0)
+    bridge.close()
+    #expect(lost == [[2]])
+}
+
 @Test @MainActor func creditAndBoundedInput() throws {
     var sent = [Data]()
     let b = Bridge(send: { sent.append($0) }, stop: {})

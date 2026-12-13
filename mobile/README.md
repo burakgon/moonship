@@ -472,6 +472,10 @@ on an open stream keeps the keyboard usable. If the connection really
 breaks, keys typed offline are discarded. If the last input might have
 arrived, check that pane for the result before choosing **Resume typing**.
 The app does not repeat earlier keystrokes or block unrelated panes.
+Fast scrolling leaves room for keyboard input even when acknowledgements
+are slow. **Input wasn’t sent** means a key could be missing from the
+line. Resume typing, correct the line and press Return when ready.
+
 **Settings → Diagnostics** separates login, terminal list, first grid,
 transport latency and observed recovery times.
 

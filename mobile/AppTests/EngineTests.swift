@@ -1063,6 +1063,47 @@ struct EngineTests {
         #expect(host.checking && !terminal.canType)
     }
 
+    @Test func scrollingCannotBlockKeysAndMissedLettersCannotRunAPartialCommand() async throws {
+        let pipe = PathPipe()
+        let bridge = Bridge(pipe)
+        let host = sample()
+        host.state = .online
+        host.bridge = bridge
+        let task = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
+        defer {
+            host.disconnect()
+            task.cancel()
+        }
+        pipe.stream.continuation.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28)))
+        for _ in 0..<100 where !bridge.ready { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(bridge.ready)
+        let terminal = Terminal(id: 1, host: host)
+        terminal.ingest(.attached(80, 24, 0))
+        terminal.keyboard = true
+        let grid = try #require(terminal.live)
+        grid.feed(Data("\u{1b}[?1002h\u{1b}[?1006h".utf8))
+        let hit = GridProjection.Hit(cell: .init(row: 2, col: 1), x: 15, y: 40)
+        for _ in 0..<64 { terminal.sendWheel(4, on: grid, at: hit) }
+        #expect(terminal.canType && host.notice == nil)
+        let pending = bridge.unacknowledgedWrites
+        for letter in "İstanbul" { terminal.type(String(letter)) }
+        #expect(bridge.unacknowledgedWrites == pending + 8)
+        #expect(terminal.canType && host.notice == nil)
+        for _ in 0..<64 { terminal.type("b") }
+        try #require(terminal.inputIssue == .unsent && !terminal.canType && host.notice == nil)
+        // The first receipt frees a slot, but the partial command is still unsafe.
+        pipe.stream.continuation.yield(.bytes(Data([2, 1, 0, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0, 3])))
+        for _ in 0..<100 where bridge.unacknowledgedWrites == 64 {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        terminal.type("\r")
+        #expect(bridge.unacknowledgedWrites == 63)
+        terminal.resumeTyping()
+        #expect(terminal.canType && bridge.unacknowledgedWrites == 63)
+        terminal.type("c")
+        #expect(bridge.unacknowledgedWrites == 64)
+    }
+
     @Test func aSplitResizeSnapshotMustNotBlockTypingOrUnlockANewStream() {
         let host = sample()
         host.state = .online

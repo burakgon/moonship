@@ -280,6 +280,10 @@ bilgisayarda çalışmış olabilir. **Son satırı kontrol et** uyarısı
 çıktığında o terminalde sonucu incele. **Devam et** yalnızca yeni
 tuşları gönderir. Diğer panellerde çalışmayı sürdürebilirsin.
 
+Kaydırma, yazı için ayrılan iletim kapasitesini kullanmaz. **Tuş
+iletilmedi** uyarısını görürsen satırda eksik harf olabilir. Devam
+ettiğinde satırı düzeltip Enter’a kendin bas.
+
 Port yönlendirmede **Kısa kesintilerde portu koru**
 açıksa yerel port iki dakikaya kadar saklanır. Açık istekler kesilebilir.
 

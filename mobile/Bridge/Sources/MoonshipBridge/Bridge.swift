@@ -555,7 +555,12 @@ public final class Bridge {
     public func write(to terminal: TerminalID, _ bytes: Data, wheel: Bool = false) throws {
         guard ready else { throw BridgeFailure.disconnected }
         guard !bytes.isEmpty else { return }
-        guard writes.count < 64, bytes.count <= (2 << 20) - outstanding else { throw BridgeFailure.overflow }
+        // A fast fling can fill the window before the first receipt
+        // comes back. Let the gesture end early and leave at least half
+        // of the window available for keyboard input.
+        let limit = wheel ? 32 : 64
+        let budget = wheel ? (1 << 20) : (2 << 20)
+        guard writes.count < limit, bytes.count <= budget - outstanding else { throw BridgeFailure.overflow }
         let frame = try Request.write(terminal, bytes).encode()
         cancelQuietCheck()
         let opening = writer == nil
@@ -572,16 +577,22 @@ public final class Bridge {
     }
 
     private func written(_ result: Result<Reply, Error>) {
-        if case .failure(let error) = result {
-            if let writer { discard(writer) }
-            writer = nil
-            let affected = Set(writes.compactMap(\.destination))
-            writes.removeAll()
-            outstanding = 0
-            if !affected.isEmpty { onWriteFailure?(affected, error) }
-        } else if !writes.isEmpty {
+        if case .success(.done) = result, !writes.isEmpty {
             outstanding -= writes.removeFirst().size
+            return
         }
+        let reason: Error
+        if case .failure(let error) = result {
+            reason = error
+        } else {
+            reason = BridgeFailure.malformed
+        }
+        if let writer { discard(writer) }
+        writer = nil
+        let affected = Set(writes.compactMap(\.destination))
+        writes.removeAll()
+        outstanding = 0
+        if !affected.isEmpty { onWriteFailure?(affected, reason) }
     }
 
     public func discard(_ id: UInt32) {

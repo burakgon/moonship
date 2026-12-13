@@ -64,11 +64,7 @@ final class ProgramScroll {
         guard grid.tracksMouse else { return false }
         let steps = motion.advance(delta / height)
         guard steps != 0 else { return true }
-        let single = grid.mouse(steps > 0 ? 3 : 4, point.cell, point.x, point.y)
-        guard !single.isEmpty else { return false }
-        var packet = single
-        for _ in 1..<abs(steps) { packet.append(single) }
-        guard terminal.send(packet, wheel: true) else { return false }
+        guard terminal.sendWheel(steps, on: grid, at: point) else { return false }
         sent = terminal.inputGeneration
         lastRequest = CACurrentMediaTime()
         return true

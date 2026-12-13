@@ -613,7 +613,6 @@
 "Ink" = "Mürekkep";
 "Input may have arrived. Check the terminal." = "İletilmiş olabilir. Terminali kontrol et.";
 "Input wasn’t confirmed. Check the shared window before repeating it." = "Giriş onaylanmadı. Yinelemeden önce paylaşılan pencereyi denetle.";
-"Input wasn’t confirmed. Check the terminal before repeating it." = "Girişin onaylanmadı. Tekrar göndermeden önce terminali kontrol et.";
 "Input wasn’t sent" = "Tuş iletilmedi.";
 "Insert" = "Ekle";
 "Insert file or photo" = "Dosya veya fotoğraf ekle";

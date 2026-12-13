@@ -698,8 +698,7 @@ final class GridView: UIView {
                 lastRow += CGFloat(n) * rowHeight
                 if screen.tracksMouse && !terminal.showingHistory, let hit = hit(at: pan.location(in: self)) {
                     guard acceptsWheel else { return }
-                    let packet = screen.mouse(n > 0 ? 3 : 4, hit.cell, hit.x, hit.y)
-                    for _ in 0..<min(16, abs(n)) { if !terminal.send(packet, wheel: true) { break } }
+                    terminal.sendWheel(n, on: screen, at: hit)
                 } else if screen.alternate || screen.first > 0 || terminal.showingHistory {
                     terminal.scroll(lines: -n)
                 }

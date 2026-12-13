@@ -522,9 +522,28 @@ final class Terminal: Identifiable {
             }
             return true
         } catch {
-            host.notice = error.localizedDescription
+            // A missed scroll event ends the gesture. If a keystroke
+            // failed, do not let a following Return run a partial line.
+            if !wheel {
+                if keyboard {
+                    if inputIssue == nil { inputIssue = .unsent }
+                } else {
+                    host.notice = error.localizedDescription
+                }
+            }
             return false
         }
+    }
+
+    /// Send one ordered write per movement, including under Reduce Motion.
+    @discardableResult
+    func sendWheel(_ steps: Int, on screen: Screen, at point: GridProjection.Hit) -> Bool {
+        guard steps != 0, screen === live, screen.tracksMouse else { return false }
+        let single = screen.mouse(steps > 0 ? 3 : 4, point.cell, point.x, point.y)
+        guard !single.isEmpty else { return false }
+        var packet = single
+        for _ in 1..<min(16, steps.magnitude) { packet.append(single) }
+        return send(packet, wheel: true)
     }
 
     func key(_ code: UInt16, text: String = "", extra: UInt8 = 0, action: UInt8 = 0) {
