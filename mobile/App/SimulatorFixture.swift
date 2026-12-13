@@ -114,6 +114,7 @@
     @MainActor private final class MeasuredFrame: NSObject {
         private let forward: Int?
         private var reported: UUID?
+        private var direct: Bool?
         // Only a fresh marker painted in the selected, interactive live grid
         // can complete the output test. No terminal contents leave the app.
         private var outputMarker = ProcessInfo.processInfo.environment["MS_TEST_OUTPUT_MARKER"]
@@ -148,7 +149,9 @@
                 try? "\(pid) \(terminal.id) \(marker)".write(to: file, atomically: true, encoding: .utf8)
                 outputMarker = nil
             }
-            guard host.connectionID != reported else { return }
+            let isDirect = host.directDestination != nil
+            guard host.connectionID != reported || direct != isDirect else { return }
+            direct = isDirect
             reported = host.connectionID
             let record = [
                 "pid": Int(ProcessInfo.processInfo.processIdentifier),
@@ -168,7 +171,7 @@
                                 try await Task.sleep(for: .milliseconds(10))
                             }
                         }
-                        if host.errorCount == 0, let session = host.ssh {
+                        if host.errorCount == 0, host.forwards.isEmpty, let session = host.ssh {
                             let tunnel = try await PortForward.start(on: session, port: forward, lifetime: .recoverable)
                             host.track(tunnel)
                         }

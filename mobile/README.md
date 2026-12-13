@@ -491,19 +491,37 @@ If a previously responsive connection goes silent, a visible
 workspace can check a new route while the original stays open. The new
 route must prove the same account, host key, installation and Keeper,
 then answer a ping. Progress on the old route cancels this check. An
-unconfirmed keystroke, another active SSH channel or a pending operation
-such as creating a pane prevents this early handover. Resizing the
-terminal while folding does not block it. When the app returns to the
+unconfirmed keystroke or a pending operation such as creating a pane
+prevents this early handover. Replacing an SSH login also requires
+that no other channel is active on it. Resizing the terminal while
+folding and unacknowledged wheel events do not block recovery. When the app returns to the
 foreground, a responsive Direct route or a verified standby can begin
 the check after two measured round trips, with a minimum of 180 ms.
-Other eligible routes wait eight trips. Input remains paused until a
-fresh reply arrives. The normal foreground check allows 700 ms to
+An eligible SSH route without a standby waits eight trips.
+Input remains paused until a fresh reply arrives. The normal foreground check allows 700 ms to
 2.5 seconds, or five seconds if an input receipt is outstanding.
 
 In Automatic mode a silent UDP path still falls back to SSH on the
 original deadline. A Direct peer that has already authenticated can
 get up to 400 ms for the service reply if the first handshake used
-most of that deadline.
+most of that deadline. When the paired computer has two addresses,
+a fast first route cannot shorten the other route's handshake below
+510 ms.
+
+While the SSH terminal remains usable, Automatic checks for Direct
+again at increasing intervals. A network change can trigger an earlier
+attempt. The app waits for an idle, visible workspace, verifies the
+same installation and Keeper, then requires a fresh ping reply, a
+terminal list and a complete screen for the selected pane. If the user
+types, changes panes or starts reading history, the attempt is discarded.
+A successful switch keeps the SSH login for tools and active forwards.
+SSH-only profiles never make these attempts.
+
+Updated Direct peers negotiate independent LZ4 blocks in the same QUIC
+handshake. Only terminal output travelling to the phone uses this format.
+A short echo goes out immediately. Input, images from screen sharing,
+port forwarding and older peers keep their existing formats. The maximum
+UDP payload is 1,200 bytes on both sides.
 
 For a Moonship connection using SSH without a jump host or proxy, open
 **Computers → Keep a standby connection**. This optional setting costs battery, data and one
@@ -633,6 +651,21 @@ mobile/Scripts/integration.sh mobile/Scripts/direct-fixture.sh \
   python3 -I mobile/Scripts/direct-recovery.py "$SIMULATOR_UDID" \
   --video sample-sim --delay 80 --count 10
 ```
+
+Use `--switch --count 10 --delay 300 --stream` with `direct-recovery.py`
+to alternate between two isolated loopback addresses with 4 ms and
+300 ms of added round-trip delay. Use `--restore --delay 115 --stream`
+to start with UDP blocked, allow SSH to connect and restore Direct on
+the second address. Both tests require the original app, terminal,
+local port and a working HTTP response. The restore test also checks
+that the transport error count stays unchanged. With `--stream` the
+terminal must display the final marker from a synthetic output burst.
+
+Use `--load 75 --delay 115 --drop-every 33` to drop every 33rd datagram
+in each direction while generating both short updates and bursts. The
+test checks the original app, Direct connection, terminal and HTTP port
+throughout. The final time includes drawing the last marker and checking
+the HTTP response. This is a simulated path, with repeatable packet loss.
 
 For a live window, `--video` measures through the first complete Metal
 draw in the simulator. The relay silently drops the current route and

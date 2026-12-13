@@ -105,6 +105,44 @@ struct LinkTests {
         #expect(client.peerPin == fixture.grant.server)
     }
 
+    @Test(arguments: [false, true])
+    func terminalAndResumeUseTheNegotiatedOutputFormat(blocks: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let echo = Data([0x1b, 0x5b, 0x41])
+        let screen = Data(String(repeating: "Dönüş ✓\n", count: 2500).utf8)
+        let listener = try LinkListener(
+            store: fixture.store, address: "127.0.0.1", port: 0, terminalBlocks: blocks
+        ) { channel, connection, _ in
+            guard channel == .terminal || channel == .resume else { throw LinkFailure.invalid }
+            try await connection.confirm()
+            guard try await connection.read(count: echo.count) == echo else { throw LinkFailure.invalid }
+            let header = try connection.terminalOutput(echo)
+            let body = try connection.terminalOutput(screen)
+            #expect(blocks ? body.count < screen.count / 4 : body == screen)
+            // Divide a header, then combine consecutive blocks in one send.
+            try await connection.send(header.prefix(2))
+            try await connection.send(header.dropFirst(2) + body)
+            _ = try await connection.receive()
+        }
+        defer { listener.stop() }
+        let port = try await listener.start()
+        for channel: LinkChannel in [.terminal, .resume] {
+            let stream = try await DirectStream.dial("127.0.0.1", ticket: fixture.ticket, channel: channel, port: port)
+            defer { stream.close() }
+            #expect(stream.terminalReadLimit == (blocks ? 32 << 10 : 128 << 10))
+            let bytes = try await stream.limited(to: .seconds(3)) {
+                try await stream.send(echo)
+                var data = Data()
+                while data.count < echo.count + screen.count {
+                    data.append(try await stream.receiveTerminalOutput())
+                }
+                return data
+            }
+            #expect(bytes == echo + screen)
+        }
+    }
+
     @Test func mutualAuthenticationAndRoundTrip() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }

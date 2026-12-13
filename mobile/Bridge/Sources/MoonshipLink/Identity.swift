@@ -82,12 +82,20 @@ public struct LinkTicket: Codable, Sendable, Equatable {
 public enum LinkSecurity {
     public typealias Verifier = @Sendable (Data) -> Bool
     public static let alpn = "moonship-direct-1"
+    static let terminalALPN = "moonship-terminal-lz4-1"
     static let handshakes = DispatchQueue(label: "Moonship identities", qos: .userInitiated, attributes: .concurrent)
 
     /// Both ends require a pinned leaf certificate. Never accept early
     /// application data, including input that a network could replay.
-    public static func parameters(identity: DeviceIdentity, trust: @escaping Verifier) throws -> NWParameters {
-        let quic = NWProtocolQUIC.Options(alpn: [alpn])
+    public static func parameters(
+        identity: DeviceIdentity, terminalBlocks: Bool = false, trust: @escaping Verifier
+    ) throws -> NWParameters {
+        let protocols = terminalBlocks ? [terminalALPN, alpn] : [alpn]
+        let quic = NWProtocolQUIC.Options(alpn: protocols)
+        // A stream can move from a large LAN path to a tunnel which
+        // silently loses bigger packets. Advertise the QUIC minimum
+        // (RFC 9000 §14) before the peer sizes its first burst.
+        quic.maxUDPPayloadSize = 1200
         quic.idleTimeout = 45_000
         quic.initialMaxStreamsBidirectional = 16
         quic.initialMaxStreamDataBidirectionalLocal = 4 << 20

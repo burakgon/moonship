@@ -29,6 +29,7 @@ final class ProgramScroll {
     private var stopping = false
     private var reduceMotion = false
     private var velocity = ScrollVelocity(speed: 0)
+    private var dragDistance: CGFloat = 0
     private var distance: CGFloat = 0
     private(set) var presenting = false
 
@@ -76,6 +77,8 @@ final class ProgramScroll {
 
     func move(_ delta: CGFloat, terminal: Terminal) -> Bool {
         guard grid.tracksMouse else { return false }
+        guard delta.isFinite else { return false }
+        if released == nil { dragDistance += delta }
         let steps = motion.advance(delta / height)
         guard steps != 0 else { return true }
         guard terminal.sendWheel(steps, on: grid, at: point) else { return false }
@@ -88,7 +91,8 @@ final class ProgramScroll {
     func release(speed: CGFloat, reduceMotion: Bool = false) {
         self.reduceMotion = reduceMotion
         released = CACurrentMediaTime()
-        velocity = ScrollVelocity(speed: speed, rate: UIScrollView.DecelerationRate.normal.rawValue)
+        let launch = ScrollRelease.speed(speed, displacement: dragDistance, row: height)
+        velocity = ScrollVelocity(speed: launch, rate: UIScrollView.DecelerationRate.normal.rawValue)
     }
 
     /// Stop sending at touch-down. Keep the surface only while already
@@ -131,11 +135,13 @@ final class ProgramScroll {
         if isDirty && !receive(now) { return false }
         var settling = false
         if let released {
+            let limit = ScrollRelease.coastLimit(rows: region?.count ?? 0, row: height, viewport: area.height)
             let coasting =
                 !stopping && !reduceMotion && motion.confirmed && now - lastResponse < 0.16 && now - released < 1.35
-                && abs(velocity.speed) >= 40 && distance < area.height * 3
+                && abs(velocity.speed) >= 40 && distance < limit
             if coasting {
-                let delta = velocity.travel(seconds: dt)
+                let step = velocity.travel(seconds: dt)
+                let delta = copysign(min(abs(step), limit - distance), step)
                 distance += abs(delta)
                 guard move(delta, terminal: terminal) else { return false }
             } else if now - lastRequest > responseWindow || motion.pending == 0 {

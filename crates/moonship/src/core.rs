@@ -38,7 +38,11 @@ const RESUME_BELOW: usize = 256 << 10;
 /// A viewer owed more than this is sent nothing more until it has caught
 /// up; then it is sent the screen afresh. Whoever only looks never makes a
 /// program wait.
-const VIEWER_BEHIND: usize = 1 << 20;
+const VIEWER_BEHIND: usize = 48 << 10;
+
+/// Stop at a complete frame when a single PTY read exceeds the viewer
+/// budget. A slow connection must not drain an entire burst to resync.
+const VIEWER_PIECE: usize = 32 << 10;
 
 /// The largest piece of a screen sent in one frame.
 const SCREEN_PIECE: usize = 1 << 20;
@@ -119,6 +123,34 @@ struct Peer {
 impl Peer {
     fn new(stream: UnixStream) -> Self {
         Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0 }
+    }
+
+    fn behind(&self) -> bool {
+        self.outbox.len() > self.screens + VIEWER_BEHIND
+    }
+
+    fn queue_output(&mut self, bytes: &[u8]) {
+        let head = wire::output_head(bytes.len());
+        if self.outbox.is_empty() {
+            // Straight into the socket without copying into the
+            // outbox; only what the socket does not take waits there.
+            let sent = self
+                .stream
+                .write_vectored(&[io::IoSlice::new(&head), io::IoSlice::new(bytes)])
+                .unwrap_or(0);
+            if sent >= head.len() + bytes.len() {
+                return;
+            }
+            if sent < head.len() {
+                self.outbox.push(&head[sent..]);
+                self.outbox.push(bytes);
+            } else {
+                self.outbox.push(&bytes[sent - head.len()..]);
+            }
+        } else {
+            self.outbox.push(&head);
+            self.outbox.push(bytes);
+        }
     }
 
     /// Reads all that is available into `buf`; `false` once the other side
@@ -1006,7 +1038,7 @@ impl Core {
             return Some(Reply::Failed { reason: format!("no terminal {id}") });
         };
         // Its output streams on this connection from now on.
-        let _ = sys::socket_buffers(client);
+        let _ = sys::viewer_buffers(client);
         let ended = t.ended;
         if !ended {
             t.viewers.push(client);
@@ -1256,33 +1288,31 @@ impl Core {
         let watchers = t.watchers.clone();
         let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
         if !viewers.is_empty() || !watchers.is_empty() {
-            let head = wire::output_head(bytes.len());
-            for &fd in viewers.iter().chain(&watchers) {
+            for fd in viewers {
                 if let Some(client) = self.clients.get_mut(&fd) {
-                    if client.outbox.is_empty() {
-                        // Straight into the socket without copying into the
-                        // outbox; only what the socket does not take waits there.
-                        let sent = client.stream.write_vectored(&[io::IoSlice::new(&head), io::IoSlice::new(bytes)]).unwrap_or(0);
-                        if sent >= head.len() + bytes.len() {
-                            continue;
+                    for piece in bytes.chunks(VIEWER_PIECE) {
+                        client.queue_output(piece);
+                        if client.behind() {
+                            // Mark it before flush: a reader can catch up
+                            // immediately and needs the rest of this burst.
+                            if let Some(t) = self.terminals.get_mut(&id) {
+                                t.stale.push(fd);
+                            }
+                            break;
                         }
-                        if sent < head.len() {
-                            client.outbox.push(&head[sent..]);
-                            client.outbox.push(bytes);
-                        } else {
-                            client.outbox.push(&bytes[sent - head.len()..]);
-                        }
-                    } else {
-                        client.outbox.push(&head);
-                        client.outbox.push(bytes);
+                    }
+                    if !client.outbox.is_empty() {
+                        self.flush(fd);
                     }
                 }
-                self.flush(fd);
             }
-            let behind = |fd: &RawFd| self.clients.get(fd).is_some_and(|c| c.outbox.len() > c.screens + VIEWER_BEHIND);
-            let fallen: Vec<RawFd> = viewers.into_iter().filter(behind).collect();
-            if let Some(t) = self.terminals.get_mut(&id) {
-                t.stale.extend(fallen);
+            for &fd in &watchers {
+                if let Some(client) = self.clients.get_mut(&fd) {
+                    client.queue_output(bytes);
+                    if !client.outbox.is_empty() {
+                        self.flush(fd);
+                    }
+                }
             }
             let behind = watchers.iter().any(|&w| self.owed(w) > PAUSE_ABOVE);
             if let Some(t) = self.terminals.get_mut(&id).filter(|t| behind && !t.paused) {

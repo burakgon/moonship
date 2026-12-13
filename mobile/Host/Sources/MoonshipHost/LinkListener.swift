@@ -20,13 +20,18 @@ final class LinkListener: Sendable {
     var port: UInt16? { state.withLock { $0.boundPort } }
     var stopped: Bool { state.withLock { $0.closed } }
 
-    init(store: HostStore, address: String, port: UInt16, advertise: Bool = false, handler: @escaping Handler) throws {
+    init(
+        store: HostStore, address: String, port: UInt16, advertise: Bool = false, terminalBlocks: Bool = true,
+        handler: @escaping Handler
+    ) throws {
         guard HostStore.Settings.isUnicast(address),
             let endpointPort = NWEndpoint.Port(rawValue: port)
         else { throw LinkFailure.invalid }
         self.store = store
         self.handler = handler
-        let params = try LinkSecurity.parameters(identity: store.identity(), trust: { store.allowed($0) })
+        let params = try LinkSecurity.parameters(identity: store.identity(), terminalBlocks: terminalBlocks) {
+            store.allowed($0)
+        }
         // NECP reserves a listener port even for another local IP in
         // this process. Keep the explicit unicast binding on every socket.
         params.allowLocalEndpointReuse = true

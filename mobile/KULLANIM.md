@@ -32,6 +32,9 @@ büyüttüğünde çalışma araçları tek sütunda listelenir.
 - Metni kaydırmak için ekranın ortasından başla. Geçmişi okurken
   veya kaydırmayı kullanan bir programdayken üst veya alt panele
   geçmek için parmağını sağ ya da sol kenara yakın bir yerden kaydır.
+  Birkaç satır ilerlemek için kısa bir hareket yapıp bırak. Daha uzun
+  kaydırınca metin yavaşlayarak durur. Bir soru veya menü ekranın
+  çoğunu kapladığında kaydırma kalan satırlara göre kısalır.
 - Tam ekran için klavye düğmesinin yanındaki çapraz oklara dokun.
   Bölmeler açıksa aynı düğme her panelin başlığında yer alır. Çıkış
   düğmesini metnin üstünden taşıyabilir, dokunarak geri dönebilirsin.
@@ -286,6 +289,16 @@ Hızlı kaydırdıktan sonra yanıtları beklemeden yazabilirsin. Bağlantı
 yavaşladığında Moonship son tuşun onayı için ek süre tanır. **Tuş
 iletilmedi** uyarısını görürsen satırda eksik harf olabilir. Devam
 ettiğinde satırı düzeltip Enter’a kendin bas.
+
+**Otomatik** modda Direct’e ulaşılamazsa terminal SSH ile çalışabilir.
+Direct yeniden erişilebilir olduğunda Moonship, SSH oturumunu açık
+tutarak aynı bilgisayarı ve seçili terminali doğrular. Yeni ekran
+hazır olduğunda yazıya veya kaydırmaya ara vermeni bekler. Geçişte
+açık SSH tünelleri ve web önizlemesinin yerel adresi korunur.
+
+Evde Wi‑Fi, dışarıda VPN kullanıyorsan aynı Mac’in iki adresini kaydet.
+İkisinin de denenmesi için **Direct adresi** alanını boş bırak.
+**Yalnızca SSH** seçiliyse Moonship kendiliğinden Direct’e geçmez.
 
 Uygulamaya dönünce Moonship önce açık oturumu doğrular. Direct’te
 yanıt gecikirse mevcut bağlantıyı açık tutarak aynı bilgisayara yeni

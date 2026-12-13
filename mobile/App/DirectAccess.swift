@@ -98,6 +98,32 @@ struct DirectDestination: Equatable, Sendable {
     }
 }
 
+struct DirectRetry {
+    private var failures = 0
+    private var last: ContinuousClock.Instant?
+    private var earliest: ContinuousClock.Instant?
+
+    mutating func pathChanged(at now: ContinuousClock.Instant = .now) {
+        // Multiple VPN updates for one route must not start a dial loop.
+        if let last, now - last < .seconds(3) { return }
+        failures = 0
+        earliest = now
+    }
+
+    mutating func begin(at now: ContinuousClock.Instant = .now, conserving: Bool) -> Bool {
+        guard earliest.map({ now >= $0 }) ?? true else { return false }
+        last = now
+        let seconds = min(120, (conserving ? 12 : 4) << failures)
+        earliest = now + .seconds(seconds)
+        failures = min(5, failures + 1)
+        return true
+    }
+
+    mutating func deferRetry(until date: ContinuousClock.Instant) {
+        earliest = date
+    }
+}
+
 struct DirectConnection: Sendable {
     let pipe: DirectPipe
     let route: Endpoint
@@ -106,10 +132,14 @@ struct DirectConnection: Sendable {
 
     /// Keep the complete handshake budget without a backup. With an
     /// authenticated SSH channel a short delay suffices on a fast LAN.
-    static func handshakeBudget(for mode: DirectAccess.Mode, rtt: Double?, hasLogin: Bool, ready: Bool) -> Duration {
+    static func handshakeBudget(
+        for mode: DirectAccess.Mode, rtt: Double?, hasLogin: Bool, ready: Bool, switchingAddress: Bool = false
+    ) -> Duration {
         guard mode == .automatic, hasLogin else { return .seconds(3) }
         let delay = rtt.flatMap { $0.isFinite && $0 >= 0 ? min(750, $0) : nil } ?? 85
-        return .milliseconds(max(ready ? 190 : 510, Int(delay * 3) + 90))
+        // A fast LAN sample says nothing about a different address.
+        // Let an alternate complete the initial handshake before using SSH.
+        return .milliseconds(max(ready && !switchingAddress ? 190 : 510, Int(delay * 3) + 90))
     }
 
     static func open(

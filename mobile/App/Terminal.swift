@@ -260,6 +260,23 @@ final class Terminal: Identifiable {
         }
     }
 
+    var canSwitchStream: Bool {
+        ready && !isClosing && !isFinding && !drawing && !readingHistory && selection == nil
+            && !inputRejected && inputOwner?.markedTextRange == nil
+    }
+
+    func switchStream() {
+        // The old stream has closed. Leave the rendered screen, keyboard
+        // and modifiers in place for the verified replacement.
+        resizing?.cancel()
+        requested = nil
+        claimed = false
+        stream = nil
+        next = nil
+        resizingLiveStream = false
+        ready = false
+    }
+
     func attach() {
         if stream != nil {
             restoreSize()

@@ -70,7 +70,8 @@ struct WheelTravel {
     mutating func advance(_ delta: CGFloat) -> Int {
         guard delta.isFinite, delta != 0 else { return 0 }
         let sign = delta < 0 ? -1 : 1
-        if direction != sign {
+        let reversing = direction != sign
+        if reversing {
             // A program at its boundary may ignore every notch. Don't
             // make the user drag all of that distance back to reverse.
             if direction != 0 && (!confirmed || abs(pending) == Self.window) {
@@ -85,9 +86,12 @@ struct WheelTravel {
         // Request the next row a little ahead of its presentation. This
         // leaves time for the application to send real text for the edge.
         let units = residual * signValue / stride
-        guard units >= 0.22 else { return 0 }
+        // Start the first row promptly. Once there is output in flight,
+        // place subsequent boundaries half-way between the real rows.
+        let threshold: CGFloat = reversing || (!confirmed && pending == 0) ? 0.22 : 0.5
+        guard units >= threshold else { return 0 }
         let limit = max(0, Self.window - abs(pending))
-        let steps = sign * min(6, limit, Int(units + 0.78))
+        let steps = sign * min(6, limit, max(1, Int(units + 0.5)))
         residual -= CGFloat(steps) * stride
         pending += steps
         return steps

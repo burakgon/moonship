@@ -18,7 +18,7 @@ public final class DirectPipe: BridgePipe {
         self.stream = stream
         self.preview = preview
         output = AsyncThrowingStream(unfolding: {
-            let bytes = try await stream.receive()
+            let bytes = try await stream.receiveTerminalOutput()
             return SSHOutput.bytes(bytes)
         })
     }

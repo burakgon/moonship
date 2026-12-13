@@ -52,7 +52,7 @@ class LocalDatagrams(asyncio.DatagramProtocol):
         self.transport = transport
 
     def datagram_received(self, data, sender):
-        if sender[0] != "127.0.0.1":
+        if sender[0] not in ("127.0.0.1", "::1"):
             return
         loop = asyncio.get_running_loop()
         if sender not in self.sessions:

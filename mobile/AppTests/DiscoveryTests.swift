@@ -227,6 +227,34 @@ import Testing
                 == .milliseconds(345))
     }
 
+    @Test func anAlternativeNetworkHasItsOwnTimeToConnect() {
+        let floor = DirectConnection.handshakeBudget(
+            for: .automatic, rtt: 3, hasLogin: true, ready: true, switchingAddress: true)
+        #expect(floor == .milliseconds(510))
+        #expect(
+            DirectConnection.handshakeBudget(
+                for: .automatic, rtt: 300, hasLogin: true, ready: true, switchingAddress: true) == .milliseconds(990))
+    }
+
+    @Test func temporaryFallbackBacksOffAndDoesNotRedialOnRepeatedPathEvents() {
+        let start = ContinuousClock.now
+        var retry = DirectRetry()
+        func attempt(at date: ContinuousClock.Instant, conserving: Bool) -> Bool {
+            retry.begin(at: date, conserving: conserving)
+        }
+        #expect(attempt(at: start, conserving: false))
+        retry.pathChanged(at: start + .seconds(1))
+        #expect(!attempt(at: start + .seconds(2), conserving: false))
+        #expect(attempt(at: start + .seconds(4), conserving: false))
+        #expect(!attempt(at: start + .seconds(10), conserving: false))
+        retry.pathChanged(at: start + .seconds(10))
+        #expect(attempt(at: start + .seconds(10), conserving: true))
+        #expect(!attempt(at: start + .seconds(21), conserving: true))
+        #expect(attempt(at: start + .seconds(22), conserving: true))
+        retry.deferRetry(until: start + .seconds(70))
+        #expect(!attempt(at: start + .seconds(60), conserving: true))
+    }
+
     @Test func choosingAnAdvertisementDoesNotGrantTrust() {
         var profile = Profile(name: "", endpoint: .init(host: "", user: ""))
         let hint = ComputerHint(name: "Atlas", address: "100.96.1.7", port: 2222, shell: true)

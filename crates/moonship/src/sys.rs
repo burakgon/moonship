@@ -226,6 +226,16 @@ pub const SOCKET_BUFFER: c_int = 1 << 20;
 
 /// Lets socket `fd` hold [`SOCKET_BUFFER`] bytes each way.
 pub fn socket_buffers(fd: RawFd) -> io::Result<()> {
+    set_socket_buffers(fd, SOCKET_BUFFER)
+}
+
+/// Keep a viewer near the current screen even when the far end is slow.
+/// Watchers and the Keeper still use the full lossless buffer.
+pub fn viewer_buffers(fd: RawFd) -> io::Result<()> {
+    set_socket_buffers(fd, 48 << 10)
+}
+
+fn set_socket_buffers(fd: RawFd, budget: c_int) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     let (level, send, receive) = (0xffff, 0x1001, 0x1002);
     #[cfg(target_os = "linux")]
@@ -233,7 +243,11 @@ pub fn socket_buffers(fd: RawFd) -> io::Result<()> {
     for option in [send, receive] {
         // Linux doubles SO_SNDBUF and SO_RCVBUF internally. Keep the
         // actual buffering budget (and the lag before resync) the same.
-        let size = if cfg!(target_os = "linux") { SOCKET_BUFFER / 2 } else { SOCKET_BUFFER };
+        let size = if cfg!(target_os = "linux") {
+            budget / 2
+        } else {
+            budget
+        };
         // SAFETY: an int, by its address and size, which setsockopt reads.
         let set = unsafe { setsockopt(fd, level, option, (&raw const size).cast(), size_of::<c_int>() as c_uint) };
         if set != 0 {
