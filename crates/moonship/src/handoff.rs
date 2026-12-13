@@ -13,6 +13,7 @@
 use crate::runtime::Runtime;
 use crate::sys;
 use crate::wire::{Reader, Writer};
+use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -180,6 +181,15 @@ pub struct State {
     /// The clients following the Sidebar: the new version tells them
     /// everything again. Since version 5.
     pub followers: Vec<RawFd>,
+    /// The most recently used window last. Since version 7.
+    pub windows: Vec<Window>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Window {
+    /// The request connection, separate from each Pane's screen stream.
+    pub client: RawFd,
+    pub panes: BTreeMap<u32, crate::wire::WindowSize>,
 }
 
 #[derive(Debug)]
@@ -250,6 +260,13 @@ impl State {
         w.u32(self.followers.len() as u32);
         for &fd in &self.followers {
             w.u32(fd as u32);
+        }
+        w.u32(self.windows.len() as u32);
+        for window in &self.windows {
+            w.u32(window.client as u32).u32(window.panes.len() as u32);
+            for (&id, size) in &window.panes {
+                size.write(w.u32(id));
+            }
         }
         w.finish()
     }
@@ -323,6 +340,29 @@ impl State {
                 followers.push(r.u32()? as RawFd);
             }
         }
-        Some(State { next_id, listener, keeper, keeper_inbox, keeper_outbox, requester, terminals, clients, layout, followers })
+        let mut windows = Vec::new();
+        if version >= 7 {
+            for _ in 0..r.u32()? {
+                let client = r.u32()? as RawFd;
+                let mut panes = BTreeMap::new();
+                for _ in 0..r.u32()? {
+                    panes.insert(r.u32()?, crate::wire::WindowSize::read(r)?);
+                }
+                windows.push(Window { client, panes });
+            }
+        }
+        Some(State {
+            windows,
+            next_id,
+            listener,
+            keeper,
+            keeper_inbox,
+            keeper_outbox,
+            requester,
+            terminals,
+            clients,
+            layout,
+            followers,
+        })
     }
 }

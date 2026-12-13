@@ -526,6 +526,9 @@ fn write(
 ) {
     let mut waiting: VecDeque<Ask> = VecDeque::new();
     let mut outstanding = 0;
+    // Old Cores answer an unknown request with a failure. Old Bridges
+    // close just that channel. Learn this once per writer, before typing.
+    let mut supports_present = None;
     'requests: loop {
         if waiting.is_empty() {
             match queue.recv() {
@@ -538,6 +541,17 @@ fn write(
         if needless(&request, asker.is_some(), waiting.iter().map(|(later, _)| later)) {
             continue;
         }
+        let request = match request {
+            Request::Present { id, size, intent } if supports_present == Some(false) => {
+                // A legacy Resize immediately takes over the other screen.
+                if intent == wire::Presentation::Follow {
+                    continue;
+                }
+                let Some(size) = size else { continue };
+                size.resize(id)
+            }
+            other => other,
+        };
         let frame = request.encode();
         // Keep all requests in order on one stream. Writes are the hot
         // path. They can be in flight together, and later questions drain
@@ -591,12 +605,31 @@ fn write(
             }
             let Some(next) = reconnect() else { return };
             stream = next;
-            if sent && (matches!(request, Request::Write { .. }) || remote && !matches!(
-                request,
-                Request::Resize { .. } | Request::Scrollback { .. } | Request::Find { .. }
-                    | Request::CopyMove { .. } | Request::CopyFind { .. } | Request::CopyText { .. }
-                    | Request::Text { .. } | Request::Foreground { .. }
-            )) {
+            if sent
+                && remote
+                && matches!(request, Request::Present { .. })
+                && supports_present.is_none()
+            {
+                supports_present = Some(false);
+                waiting.push_front((request, asker));
+                continue 'requests;
+            }
+            if sent
+                && (matches!(request, Request::Write { .. })
+                    || remote
+                        && !matches!(
+                            request,
+                            Request::Resize { .. }
+                                | Request::Present { .. }
+                                | Request::Scrollback { .. }
+                                | Request::Find { .. }
+                                | Request::CopyMove { .. }
+                                | Request::CopyFind { .. }
+                                | Request::CopyText { .. }
+                                | Request::Text { .. }
+                                | Request::Foreground { .. }
+                        ))
+            {
                 continue 'requests;
             }
             retried = true;
@@ -613,6 +646,13 @@ fn write(
         // one of before the size of cells a resize that tells it, as one
         // runs until it is handed off: each is told what it reads.
         let refused = |reply: &[u8]| matches!(Reply::decode(reply), Some(Reply::Failed { reason }) if reason == "malformed request");
+        if matches!(request, Request::Present { .. }) {
+            supports_present = Some(!refused(&reply));
+            if supports_present == Some(false) {
+                waiting.push_front((request, None));
+            }
+            continue;
+        }
         let reply = match request {
             // A Core of before Panes opened beside opens a Terminal of its own.
             Request::Beside { argv, cwd, env, .. } | Request::Helper { argv, cwd, env, .. } if refused(&reply) => {
@@ -742,6 +782,23 @@ fn needless<'a>(request: &Request, awaited: bool, mut later: impl Iterator<Item 
 fn supersedes(later: &Request, earlier: &Request) -> bool {
     match (later, earlier) {
         (Request::Resize { id: a, .. }, Request::Resize { id: b, .. }) => a == b,
+        (
+            Request::Present {
+                id: a,
+                size,
+                intent,
+            },
+            Request::Present {
+                id: b,
+                intent: earlier,
+                ..
+            },
+        ) => {
+            a == b
+                && (size.is_none()
+                    || *intent == wire::Presentation::Claim
+                    || *earlier != wire::Presentation::Claim)
+        }
         (Request::Find { id: a, .. }, Request::Find { id: b, .. }) => a == b,
         (Request::Scrollback { id: a, .. }, Request::Scrollback { id: b, .. }) => a == b,
         (Request::Divide { id: a, side: s, .. }, Request::Divide { id: b, side: t, .. }) => a == b && s == t,
@@ -1034,7 +1091,37 @@ impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
         let looked_at = self.panes.get(self.focused).map(|pane| pane.id);
         let helper = self.bar.as_ref().and_then(Bar::popup).is_some();
+        // Hit-test the screen the pointer actually entered. A resize can
+        // be answered before the rest of this event has been handled.
+        // Tracking areas can report a stationary pointer on every redraw.
+        // Still report motion to programs, but never treat it as input
+        // that should take control of the shared terminal.
+        let claim_after = match &event {
+            Event::Mouse(mouse) => matches!(mouse.kind, MouseKind::Down | MouseKind::Dragged),
+            Event::Scroll(scroll) => scroll.dx != 0.0 || scroll.dy != 0.0,
+            Event::Resized {
+                width,
+                height,
+                scale,
+            } => {
+                self.size != (0, 0)
+                    && (self.size != (*width, *height) || self.glyphs.scale != *scale)
+            }
+            _ => false,
+        };
+        let claim_before = match &event {
+            Event::Key(key) => key.kind == Some(KeyKind::Down),
+            Event::Focus(focused) => *focused && !self.key,
+            Event::Text(_) | Event::Paste(_) | Event::Drop { .. } | Event::Command(_) => true,
+            _ => false,
+        };
+        if claim_before {
+            self.claim_size();
+        }
         self.handle(view, event);
+        if claim_after {
+            self.claim_size();
+        }
         if let Some(bar) = &mut self.bar {
             let covered = self.computers.is_some()
                 || self.screen.is_some()
@@ -1064,23 +1151,13 @@ impl Handler for Viewer {
 }
 
 impl Viewer {
-    fn handle(&mut self, view: View, event: Event) {
-        // Tracking areas report motion even when a pointer was parked
-        // over a window before its last redraw. Keep hover feedback and
-        // terminal mouse reporting independent of who sizes the PTY.
-        let interacting = match &event {
-            Event::Mouse(mouse) => matches!(mouse.kind, MouseKind::Down | MouseKind::Dragged),
-            Event::Scroll(scroll) => scroll.dx != 0.0 || scroll.dy != 0.0,
-            Event::Key(key) => key.kind == Some(KeyKind::Down),
-            Event::Focus(focused) => *focused && !self.key,
-            Event::Text(_) | Event::Paste(_) | Event::Drop { .. } => true,
-            _ => false,
-        };
-        if interacting {
-            for pane in &mut self.panes {
-                pane.reclaim_size();
-            }
+    fn claim_size(&mut self) {
+        for pane in &mut self.panes {
+            pane.reclaim_size();
         }
+    }
+
+    fn handle(&mut self, view: View, event: Event) {
         #[cfg(target_os = "linux")]
         if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
             view.cancel_paste();
@@ -1969,6 +2046,7 @@ impl Viewer {
             // clock has it, and focus visibility updates.
             Event::Visible(shown) => {
                 self.visible = shown;
+                self.place();
                 if self.tell_focus(view) || shown && self.bar.as_ref().is_some_and(Bar::spinning) {
                     view.request_frame();
                 }
@@ -2996,6 +3074,7 @@ impl Viewer {
         let browser = bar.browsers.active;
         let _ = self.requests.send((Request::Focus { id }, None));
         self.show(view);
+        self.claim_size();
         if focus_browser && let Some(anchor) = browser {
             let _ = view.browser(&format!("focus {anchor}"));
         } else if leaving_browser && browser.is_none() {
@@ -3099,7 +3178,7 @@ impl Viewer {
         let Some(bar) = &mut self.bar else {
             for pane in &mut self.panes {
                 pane.at = (0, 0);
-                pane.fit(width, height, cell, scale, colors);
+                pane.fit((width, height), cell, scale, colors, self.visible);
             }
             return;
         };
@@ -3108,7 +3187,13 @@ impl Viewer {
             let Some(shown) = bar.panes().iter().find(|shown| shown.id == pane.id) else { continue };
             let room = shown.room;
             pane.at = (room.x.max(0) as usize, room.y.max(0) as usize);
-            pane.fit(room.width.max(1) as usize, room.height.max(1) as usize, cell, scale, colors);
+            pane.fit(
+                (room.width.max(1) as usize, room.height.max(1) as usize),
+                cell,
+                scale,
+                colors,
+                self.visible,
+            );
         }
     }
 
@@ -3620,10 +3705,9 @@ impl Viewer {
             .map(|(i, (pane, live))| pane.view(live, if i == self.focused { marked } else { ("", 0) }))
             .collect();
         // Input methods put their candidates by the cursor.
-        if let (Some(pane), Some(live)) = (self.panes.get(self.focused), lives.get(self.focused)) {
-            let cursor = live.screen.cursor();
-            let (cw, ch) = self.glyphs.cell;
-            view.set_text_cursor(pane.at.0 + cursor.col * cw, pane.at.1 + cursor.row * ch, cw, ch);
+        if let Some(shown) = views.get(self.focused) {
+            let (x, y, cw, ch) = shown.grid.cursor(shown.screen.cursor());
+            view.set_text_cursor(x, y, cw, ch);
         }
         // Rows that move glide to their places, a step each frame.
         let gliding = self.bar.as_mut().is_some_and(|bar| bar.glide(started));
@@ -3638,7 +3722,7 @@ impl Viewer {
             if pane.id != bar.popup()?.id {
                 return None;
             }
-            Some((bar.popup_marks(&self.theme)?, pane.room))
+            bar.popup_marks(&self.theme)
         });
         if popup.is_some() && let Some((_, behind)) = views.split_last_mut() {
             for pane in behind {
@@ -3759,9 +3843,23 @@ impl Viewer {
         }
         // With the Sidebar, the window is its color under the cards; alone,
         // a Terminal fills it.
-        let clear = if self.bar.is_some() { self.theme.chrome.window } else { self.theme.background };
-        let popup = popup.as_ref().map(|(marks, room)| (marks.as_slice(), *room));
-        let drawn = self.renderer.draw(Target::Borrowed(drawable.texture()), (width, height), clear, &self.theme, &mut self.glyphs, &marks, &views, popup, &over);
+        let clear = if self.bar.is_some() {
+            self.theme.chrome.window
+        } else {
+            self.theme.background
+        };
+        let popup = popup.as_deref();
+        let drawn = self.renderer.draw(
+            Target::Borrowed(drawable.texture()),
+            (width, height),
+            clear,
+            &self.theme,
+            &mut self.glyphs,
+            &marks,
+            &views,
+            popup,
+            &over,
+        );
         drop((views, marks, over));
         // Drawn or not, the changes are taken: the next output read wakes
         // the window again, and a frame that could not be drawn is tried

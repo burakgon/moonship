@@ -223,6 +223,12 @@ struct Core {
     sources: HashMap<RawFd, Source>,
     clients: HashMap<RawFd, Peer>,
     terminals: BTreeMap<u32, Terminal>,
+    /// Activity belongs to the window, across Splits and tab changes.
+    /// An idle viewer may hear about a new Pane last, even seconds later.
+    windows: Vec<handoff::Window>,
+    /// Defer a size change on disconnect. Sending a new screen may itself
+    /// discover another client that has gone away.
+    refit: BTreeSet<u32>,
     next_id: u32,
     /// Set while the Keeper hands off, which it does before the Core: holds
     /// the client that asked for the Handoff, while it is still connected.
@@ -493,6 +499,8 @@ impl Core {
             sources: HashMap::new(),
             clients: HashMap::new(),
             terminals: BTreeMap::new(),
+            windows: Vec::new(),
+            refit: BTreeSet::new(),
             next_id,
             handoff: None,
             stopping: false,
@@ -551,7 +559,11 @@ impl Core {
                 self.keep_restorable();
             }
             self.publish();
-            let timeout = (!self.finds.is_empty()).then_some(Duration::ZERO);
+            for id in std::mem::take(&mut self.refit) {
+                self.fit_window(id);
+            }
+            let timeout =
+                (!self.finds.is_empty() || !self.refit.is_empty()).then_some(Duration::ZERO);
             let n = self.kq.wait(&mut events, timeout)?;
             for ev in &events[..n] {
                 self.handle(ev)?;
@@ -879,34 +891,48 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Write { id, .. } => Reply::Failed { reason: format!("no terminal {id}") },
-            Request::Resize { id, cols, rows, cell, colors } => match self.terminals.get_mut(&id) {
-                Some(t) => {
-                    // A window tells the size of its cells, and its colors,
-                    // which programs may ask; the command line keeps those
-                    // known.
-                    if cell.is_some() {
-                        t.screen.set_cell_pixels(cell);
-                    }
-                    if colors.is_some() {
-                        t.screen.set_colors(colors);
-                    }
-                    t.screen.resize(cols, rows);
-                    (t.cols, t.rows) = t.screen.size();
-                    t.checkpointed = t.received;
-                    let (cols, rows, upto, screen) = (t.cols, t.rows, t.received, checkpoint(&t.screen, t.last_checkpoint as usize));
-                    let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
-                    // A Keeper of before the size of cells reads no more.
-                    let cell = t.screen.cell_pixels().filter(|_| self.keeper_link >= 2);
-                    self.send_keeper_screen(id, screen, |screen| ToKeeper::Resize { id, cols, rows, upto, screen, cell });
-                    // A resize brings rows back from the history viewers
-                    // are never sent: they start over.
-                    for fd in viewers {
-                        self.send_screen(fd, id);
-                    }
-                    Reply::Done
+            Request::Present { id, size, intent } => {
+                if !self.terminals.contains_key(&id) {
+                    return Reply::Failed { reason: format!("no terminal {id}") };
                 }
-                None => Reply::Failed { reason: format!("no terminal {id}") },
-            },
+                let index = self.windows.iter().position(|w| w.client == client);
+                let mut window = index.map(|i| self.windows.remove(i))
+                    .unwrap_or_else(|| handoff::Window { client, panes: BTreeMap::new() });
+                if let Some(size) = size {
+                    window.panes.insert(id, size);
+                } else {
+                    window.panes.remove(&id);
+                }
+                // A layout change updates each offer in place. Only input
+                // brings a window to the front. New connections join last
+                // in priority until the person there interacts.
+                let at = match intent {
+                    wire::Presentation::Claim => self.windows.len(),
+                    wire::Presentation::Offer => index.unwrap_or(0),
+                    wire::Presentation::Follow => 0,
+                };
+                // A single tap can activate a window with multiple
+                // splits. Switch all visible grids together, even if the
+                // viewer only sent a claim for the split receiving input.
+                let siblings = if intent == wire::Presentation::Claim && index.is_some_and(|i| i != at) {
+                    window.panes.keys().copied().filter(|&pane| pane != id).collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                // No longer visible. Showing this window again is a
+                // fresh offer, not a renewal of its last input priority.
+                if !window.panes.is_empty() {
+                    self.windows.insert(at, window);
+                }
+                if intent != wire::Presentation::Follow {
+                    self.fit_window(id);
+                    for sibling in siblings {
+                        self.fit_window(sibling);
+                    }
+                }
+                Reply::Done
+            }
+            Request::Resize { id, cols, rows, cell, colors } => self.resize(id, cols, rows, cell, colors),
             Request::Shutdown => {
                 self.stopping = true;
                 Reply::Done
@@ -961,6 +987,77 @@ impl Core {
         }
     }
 
+    fn fit_window(&mut self, id: u32) {
+        let Some(t) = self.terminals.get(&id) else {
+            return;
+        };
+        let Some(&size) = self.windows.iter().rev().find_map(|w| w.panes.get(&id)) else {
+            return;
+        };
+        if (t.cols, t.rows) == (size.cols, size.rows)
+            && t.screen.cell_pixels() == Some(size.cell)
+            && t.screen.colors() == Some(size.colors)
+        {
+            return;
+        }
+        self.resize(id, size.cols, size.rows, Some(size.cell), Some(size.colors));
+    }
+
+    fn resize(
+        &mut self,
+        id: u32,
+        cols: u16,
+        rows: u16,
+        cell: Option<(u16, u16)>,
+        colors: Option<vt::Colors>,
+    ) -> Reply {
+        let Some(t) = self.terminals.get_mut(&id) else {
+            return Reply::Failed {
+                reason: format!("no terminal {id}"),
+            };
+        };
+        // A window tells the size of its cells, and its colors,
+        // which programs may ask; the command line keeps those
+        // known.
+        if cell.is_some() {
+            t.screen.set_cell_pixels(cell);
+        }
+        if colors.is_some() {
+            t.screen.set_colors(colors);
+        }
+        t.screen.resize(cols, rows);
+        (t.cols, t.rows) = t.screen.size();
+        t.checkpointed = t.received;
+        let (cols, rows, upto, screen) = (
+            t.cols,
+            t.rows,
+            t.received,
+            checkpoint(&t.screen, t.last_checkpoint as usize),
+        );
+        let viewers: Vec<RawFd> = t
+            .viewers
+            .iter()
+            .filter(|fd| !t.stale.contains(fd))
+            .copied()
+            .collect();
+        // A Keeper of before the size of cells reads no more.
+        let cell = t.screen.cell_pixels().filter(|_| self.keeper_link >= 2);
+        self.send_keeper_screen(id, screen, |screen| ToKeeper::Resize {
+            id,
+            cols,
+            rows,
+            upto,
+            screen,
+            cell,
+        });
+        // A resize brings rows back from the history viewers
+        // are never sent: they start over.
+        for fd in viewers {
+            self.send_screen(fd, id);
+        }
+        Reply::Done
+    }
+
     fn drop_client(&mut self, fd: RawFd) {
         let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
         let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_DELETE, 0);
@@ -971,6 +1068,10 @@ impl Core {
         self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
+        }
+        if let Some(index) = self.windows.iter().position(|w| w.client == fd) {
+            self.refit
+                .extend(self.windows.remove(index).panes.into_keys());
         }
         for t in self.terminals.values_mut() {
             t.watchers.retain(|&w| w != fd);
@@ -1485,6 +1586,10 @@ impl Core {
         self.layout.consultations.ended(id, true);
         self.output_ended(id);
         let Some(t) = self.terminals.remove(&id) else { return };
+        self.windows.retain_mut(|window| {
+            window.panes.remove(&id);
+            !window.panes.is_empty()
+        });
         for fd in t.waiters {
             self.send(fd, &Reply::Failed { reason: format!("terminal {id} was closed") });
         }
@@ -1740,6 +1845,7 @@ impl Core {
                 .collect(),
             layout: self.layout.encode(),
             followers: self.followers.keys().copied().collect(),
+            windows: self.windows.clone(),
         }
     }
 
@@ -1756,6 +1862,7 @@ impl Core {
         keeper.inbox = Queue::from(state.keeper_inbox);
         keeper.outbox = Queue::from(state.keeper_outbox);
         let mut core = Core::new(runtime, listener, keeper, state.next_id)?;
+        core.windows = state.windows;
         for t in state.terminals {
             let mut screen = vt::Screen::new(t.cols, t.rows);
             screen.feed(&t.screen);

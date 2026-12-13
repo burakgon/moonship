@@ -62,8 +62,7 @@ pub struct View<'a> {
     /// top: the screen itself and 0, or, the history shown scrolled back,
     /// the screen that kept them and a row above its top.
     pub pictures: (&'a vt::Screen, i64),
-    pub x: usize,
-    pub y: usize,
+    pub(super) grid: Grid,
     /// Whether to draw its cursor.
     pub cursor: bool,
     /// The cell copy mode marks in place of the program's cursor, if shown.
@@ -104,16 +103,109 @@ pub enum Mark<'a> {
     Icon { icon: Icon, x: i32, y: i32, color: Rgba },
 }
 
-/// A screen's place in the target: the shaders' `Grid`, as words.
+/// Map the program's cells into this Pane. Only the interacting window
+/// gets to size the program. Other windows can draw the same screen at
+/// their own scale, including while a resize is in flight.
 #[derive(Debug, Clone, Copy)]
-struct GridUniforms {
+pub(super) struct Grid {
     origin: [f32; 2],
     cell: [f32; 2],
     cols: u32,
     rows: u32,
 }
 
-impl GridUniforms {
+impl Grid {
+    pub fn fit(
+        at: (usize, usize),
+        room: (usize, usize),
+        cell: (usize, usize),
+        size: (u16, u16),
+    ) -> Grid {
+        let (cols, rows) = (u32::from(size.0), u32::from(size.1));
+        let (width, height) = (cols as usize * cell.0, rows as usize * cell.1);
+        let mut grid = Grid {
+            origin: [at.0 as f32, at.1 as f32],
+            cell: [cell.0 as f32, cell.1 as f32],
+            cols,
+            rows,
+        };
+        // Keep the user's font and the top left pixel exactly as they are
+        // when the program already has the right number of whole cells.
+        if room.0 / cell.0 == cols as usize && room.1 / cell.1 == rows as usize {
+            return grid;
+        }
+        // Preserve the aspect ratio, including for full-screen applications
+        // that have positioned text and images at specific cells. Limit the
+        // magnification of a very small Split in a much larger window.
+        let ratio = (room.0 as f64 / width as f64)
+            .min(room.1 as f64 / height as f64)
+            .min(2.0);
+        let w = ((width as f64 * ratio).round() as usize).clamp(1, room.0.max(1));
+        let h = ((height as f64 * ratio).round() as usize).clamp(1, room.1.max(1));
+        grid.origin[0] += (room.0.saturating_sub(w) / 2) as f32;
+        grid.origin[1] += (room.1.saturating_sub(h) / 2) as f32;
+        grid.cell = [w as f32 / cols as f32, h as f32 / rows as f32];
+        grid
+    }
+
+    // Find the first pixel whose center samples this cell in the
+    // background shader. Half-pixel ties belong to the next cell. Use
+    // the same division as hit testing even at inexact fractional scales.
+    fn edge(self, axis: usize, index: usize) -> i32 {
+        let step = self.cell[axis];
+        let first = (index as f32 * step) as i32;
+        let before = (first as f32 + 0.5) / step < index as f32;
+        self.origin[axis] as i32 + first + i32::from(before)
+    }
+
+    fn x(self, col: usize) -> i32 {
+        self.edge(0, col)
+    }
+
+    fn y(self, row: usize) -> i32 {
+        self.edge(1, row)
+    }
+
+    fn zoom(self, cell: (usize, usize)) -> f32 {
+        self.cell[1] / cell.1 as f32
+    }
+
+    pub fn cursor(self, vt::Cursor { col, row }: vt::Cursor) -> (usize, usize, usize, usize) {
+        let (x, y) = (self.x(col), self.y(row));
+        (
+            x as usize,
+            y as usize,
+            (self.x(col + 1) - x).max(1) as usize,
+            (self.y(row + 1) - y).max(1) as usize,
+        )
+    }
+
+    /// The background shaders sample the center of each pixel. At a
+    /// fractional cell boundary its left edge can be in the previous cell.
+    pub fn position(self, x: f64, y: f64) -> (f32, f32) {
+        let axis = |i: usize, at: f64| (at.floor() as f32 + 0.5 - self.origin[i]) / self.cell[i];
+        (axis(0, x), axis(1, y))
+    }
+
+    pub fn cell_at(self, x: f64, y: f64) -> (u16, u16) {
+        let (col, row) = self.position(x, y);
+        (
+            (col as u16).min(self.cols as u16 - 1),
+            (row as u16).min(self.rows as u16 - 1),
+        )
+    }
+
+    /// Pixel reports use the program's pixel dimensions. Clamp the space
+    /// around a fitted screen just as we clamp drags beyond its last cell.
+    pub fn pixel_at(self, x: f64, y: f64, cell: (usize, usize)) -> (u32, u32) {
+        let axis = |i: usize, at: f64, pixels: usize, count: u32| {
+            let offset = at - f64::from(self.origin[i]);
+            let pixel = offset * pixels as f64 / f64::from(self.cell[i]);
+            (pixel as u32).min(count * pixels as u32 - 1)
+        };
+        (axis(0, x, cell.0, self.cols), axis(1, y, cell.1, self.rows))
+    }
+
     fn words(&self) -> [u32; 6] {
         [self.origin[0].to_bits(), self.origin[1].to_bits(), self.cell[0].to_bits(), self.cell[1].to_bits(), self.cols, self.rows]
     }
@@ -283,7 +375,18 @@ impl Renderer {
     /// it. Marks never cover a view's cells: the cells' backgrounds are
     /// drawn over them.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, target: Target<'_>, size: (usize, usize), clear: Rgb, theme: &Theme, glyphs: &mut Glyphs, marks: &[Mark<'_>], views: &[View<'_>], popup: Option<(&[Mark<'_>], (usize, usize))>, over: &[Mark<'_>]) -> Result<&Frame, String> {
+    pub fn draw(
+        &mut self,
+        target: Target<'_>,
+        size: (usize, usize),
+        clear: Rgb,
+        theme: &Theme,
+        glyphs: &mut Glyphs,
+        marks: &[Mark<'_>],
+        views: &[View<'_>],
+        popup: Option<&[Mark<'_>]>,
+        over: &[Mark<'_>],
+    ) -> Result<&Frame, String> {
         let mut colors: Vec<u32> = Vec::new();
         let mut grids = Vec::new();
         let mut quads: Vec<Quad> = Vec::new();
@@ -308,15 +411,18 @@ impl Renderer {
             }
             under_views = quads.len();
             for (i, view) in views.iter().enumerate() {
-                if i == ordinary && let Some((marks, _)) = popup {
+                if i == ordinary
+                    && let Some(marks) = popup
+                {
                     let start = quads.len();
                     for mark in marks {
                         draw_mark(mark, glyphs, &mut quads);
                     }
                     card = start..quads.len();
                 }
-                grids.push((colors.len(), view_grid(view, glyphs)));
+                let (offset, start) = (colors.len(), quads.len());
                 layout(view, theme, glyphs, &mut colors, &mut quads);
+                grids.push((offset, view.grid, start..quads.len()));
             }
             under_over = quads.len();
             for mark in over {
@@ -369,16 +475,8 @@ impl Renderer {
         let (backgrounds, ink, images, mono, color, kept) = (&self.backgrounds, &self.ink, &self.images, &self.mono, &self.color, &self.kept);
         let (slot_colors, slot_quads, slot_pictures) = (&slot.colors, &slot.quads, &slot.pictures);
         let viewport = [(size.0 as f32).to_bits(), (size.1 as f32).to_bits()];
-        // A layer of each view's images, each kept to its view.
-        let bounds = |i: usize| {
-            let (_, grid) = grids[i];
-            let (x, y, mut w, mut h) = within(grid, size)?;
-            if i == ordinary && let Some((_, (width, height))) = popup {
-                w = w.min(width);
-                h = h.min(height);
-            }
-            (w > 0 && h > 0).then_some((x, y, w, h))
-        };
+        // The Helper and ordinary Panes clip all layers to the same grid.
+        let bounds = |i: usize| within(grids[i].1, size);
         let draw_layer = |e: &mut desktop::graphics::Encoder, layer: usize, range: std::ops::Range<usize>| {
             if pictures.is_empty() {
                 return;
@@ -409,11 +507,13 @@ impl Renderer {
             e.fragment_texture(1, color);
             e.strips(4, quads.len());
         };
-        let draw_views = |e: &mut desktop::graphics::Encoder, range: std::ops::Range<usize>, text, clip| {
+        let draw_views = |e: &mut desktop::graphics::Encoder, range: std::ops::Range<usize>| {
             e.pipeline(backgrounds);
             for i in range.clone() {
-                let (offset, grid) = grids[i];
-                let Some((x, y, width, height)) = bounds(i) else { continue };
+                let (offset, grid, _) = grids[i];
+                let Some((x, y, width, height)) = bounds(i) else {
+                    continue;
+                };
                 e.scissor(x, y, width, height);
                 e.fragment_bytes(0, bytes_of(&grid.words()));
                 e.fragment_buffer(1, slot_colors, offset * 4);
@@ -421,37 +521,50 @@ impl Renderer {
             }
             e.scissor(0, 0, size.0, size.1);
             draw_layer(e, 0, range.clone());
-            if let Some((x, y, width, height)) = clip {
+            for i in range.clone() {
+                let Some((x, y, width, height)) = bounds(i) else {
+                    continue;
+                };
                 e.scissor(x, y, width, height);
+                draw_ink(e, grids[i].2.clone());
             }
-            draw_ink(e, text);
-            if clip.is_some() {
-                e.scissor(0, 0, size.0, size.1);
-            }
+            e.scissor(0, 0, size.0, size.1);
             draw_layer(e, 1, range);
         };
-        let frame = self.device.frame(target, [clear[0], clear[1], clear[2], 1.0], |e| {
-            draw_ink(e, 0..under_views);
-            let end = if popup.is_some() { card.start } else { under_over };
-            draw_views(e, 0..ordinary, under_views..end, None);
-            if popup.is_some() {
-                draw_ink(e, card.clone());
-                if let Some(clip) = bounds(ordinary) {
-                    draw_views(e, ordinary..views.len(), card.end..under_over, Some(clip));
+        let frame = self
+            .device
+            .frame(target, [clear[0], clear[1], clear[2], 1.0], |e| {
+                draw_ink(e, 0..under_views);
+                draw_views(e, 0..ordinary);
+                if popup.is_some() {
+                    draw_ink(e, card.clone());
+                    draw_views(e, ordinary..views.len());
                 }
-            }
-            draw_ink(e, under_over..quads.len());
-        })?;
+                draw_ink(e, under_over..quads.len());
+            })?;
         Ok(slot.frame.insert(frame))
     }
 
     /// The pictures a view shows, added to `pictures`, as runs of each
     /// layer: under the text, over it. An image is read into a texture the
     /// first time it is drawn.
-    fn pictures(&mut self, view: &View<'_>, (cw, ch): (usize, usize), pictures: &mut Vec<Picture>) -> [Vec<Run>; 2] {
+    fn pictures(
+        &mut self,
+        view: &View<'_>,
+        cell: (usize, usize),
+        pictures: &mut Vec<Picture>,
+    ) -> [Vec<Run>; 2] {
         let mut layers: [Vec<Run>; 2] = [Vec::new(), Vec::new()];
-        let (cw, ch) = (cw as f32, ch as f32);
+        let [sx_grid, sy_grid] = view.grid.origin;
         let (screen, first) = view.pictures;
+        // Kitty dimensions and offsets are in the pixels reported to
+        // the program, which may belong to another display or font.
+        let (cw, ch) = screen
+            .cell_pixels()
+            .map(|(w, h)| (usize::from(w), usize::from(h)))
+            .unwrap_or(cell);
+        let (cw, ch) = (cw as f32, ch as f32);
+        let (zx, zy) = (view.grid.cell[0] / cw, view.grid.cell[1] / ch);
         for placed in screen.placements_from(first) {
             let key = (view.id, view.connection, placed.image.serial);
             let (frames, device, reader) = (self.frames, &self.device, &self.reader);
@@ -481,13 +594,17 @@ impl Renderer {
                 }
                 (c, r) => ((c as f32 * cw - dx).max(1.0), (r as f32 * ch - dy).max(1.0)),
             };
-            let (x, y) = (view.x as f32 + placed.col as f32 * cw + dx, view.y as f32 + placed.row as f32 * ch + dy);
+            let x = sx_grid + placed.col as f32 * view.grid.cell[0] + dx * zx;
+            let y = sy_grid + placed.row as f32 * view.grid.cell[1] + dy * zy;
             let runs = &mut layers[usize::from(placed.z >= 0)];
             match runs.last_mut() {
                 Some(run) if run.image == key && run.first + run.count == pictures.len() => run.count += 1,
                 _ => runs.push(Run { image: key, first: pictures.len(), count: 1 }),
             }
-            pictures.push(Picture { dest: [x, y, width, height], source: [sx, sy, sw, sh] });
+            pictures.push(Picture {
+                dest: [x, y, width * zx, height * zy],
+                source: [sx, sy, sw, sh],
+            });
         }
         layers
     }
@@ -516,14 +633,14 @@ const PICTURE_BYTES: usize = 8 * 4;
 
 /// Where a screen lies within the target, if it does: its left, top,
 /// width and height in pixels, cut to the target.
-fn within(grid: GridUniforms, size: (usize, usize)) -> Option<(usize, usize, usize, usize)> {
+fn within(grid: Grid, size: (usize, usize)) -> Option<(usize, usize, usize, usize)> {
     let (x, y) = (grid.origin[0] as usize, grid.origin[1] as usize);
     if x >= size.0 || y >= size.1 {
         return None;
     }
-    let width = (grid.cell[0] as usize * grid.cols as usize).min(size.0 - x);
-    let height = (grid.cell[1] as usize * grid.rows as usize).min(size.1 - y);
-    Some((x, y, width, height))
+    let width = ((grid.cell[0] * grid.cols as f32).round() as usize).min(size.0 - x);
+    let height = ((grid.cell[1] * grid.rows as f32).round() as usize).min(size.1 - y);
+    (width > 0 && height > 0).then_some((x, y, width, height))
 }
 
 /// An image's pixels as a texture holds them: four bytes each, red, green,
@@ -547,16 +664,6 @@ fn picture_texture(device: &Device, pixels: Pixels) -> Option<Texture> {
     Some(texture)
 }
 
-fn view_grid(view: &View<'_>, glyphs: &Glyphs) -> GridUniforms {
-    let (cols, rows) = view.screen.size();
-    GridUniforms {
-        origin: [view.x as f32, view.y as f32],
-        cell: [glyphs.cell.0 as f32, glyphs.cell.1 as f32],
-        cols: u32::from(cols),
-        rows: u32::from(rows),
-    }
-}
-
 /// Every cell's background, and the quads drawn over them.
 fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<u32>, quads: &mut Vec<Quad>) {
     let screen = view.screen;
@@ -566,7 +673,13 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
     let shape = if view.copy_cursor.is_some() { CursorShape::Block } else { modes.cursor_shape.unwrap_or(CursorShape::Block) };
     let (composing, selected) = view.composing;
     let show_cursor = view.copy_cursor.is_some() || view.cursor && modes.cursor_visible && composing.is_empty();
-    let (cw, ch) = (glyphs.cell.0 as i32, glyphs.cell.1 as i32);
+    let grid = view.grid;
+    let zoom = grid.zoom(glyphs.cell);
+    let scaled = |pixels: usize| ((pixels as f32 * zoom).round() as i32).max(1);
+    let stroke = |(offset, width): (usize, usize)| (scaled(offset), scaled(width) as u16);
+    let (top, thick) = stroke(glyphs.underline);
+    let (strike, weight) = stroke(glyphs.strike);
+    let cursor_width = scaled((glyphs.cell.0 / 8).max(2)) as u16;
     // Text being composed covers the cells from the cursor on, up to the
     // end of its row; its own cursor is after `selected` chars of it.
     let (mut composed, mut end, mut bar, mut chars) = (Vec::new(), cursor.col, None, 0);
@@ -583,6 +696,8 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
     }
     let covered = |row: usize, col: usize| row == cursor.row && (cursor.col..end).contains(&col);
     for row in 0..usize::from(rows) {
+        let y = grid.y(row);
+        let ch = grid.y(row + 1) - y;
         let line = screen.line(row);
         let selected = view.selection.and_then(|selection| selection.columns(row, line));
         for col in 0..usize::from(cols) {
@@ -611,7 +726,12 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
                 (fg, bg) = (theme.background, theme.cursor);
             }
             colors.push(pack(bg));
-            let (x, y) = (view.x as i32 + col as i32 * cw, view.y as i32 + row as i32 * ch);
+            let x = grid.x(col);
+            let cw = grid.x(col + 1) - x;
+            if cw == 0 || ch == 0 {
+                continue;
+            }
+            let pixels = (cw as usize, ch as usize);
             // The second half of a wide character has no text: its first
             // half draws it.
             let text = screen.text(&cell);
@@ -621,12 +741,11 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
                 // (a wide character's second half is one, so it has its two).
                 let next = (col + 1 < usize::from(cols)).then(|| line.get(col + 1).copied().unwrap_or(vt::Cell::BLANK));
                 let room = if next.is_some_and(|next| matches!(screen.text(&next), "" | " ")) { 2 } else { cell.width() };
-                if let Some(g) = glyphs.text(text, cell.width(), room, bold, italic) {
+                if let Some(g) = glyphs.text_at(pixels, text, cell.width(), room, bold, italic) {
                     quads.push(place(&g, x, y, pack(fg)));
                 }
             }
             let line_color = pack(theme.color(style.underline_color, fg));
-            let (top, thick) = (glyphs.underline.0 as i32, glyphs.underline.1 as u16);
             match style.underline {
                 Underline::None if view.link.is_some_and(|link| link.covers(&style, row, col)) => {
                     quads.push(solid(x, y + top, cw as u16, thick, line_color));
@@ -639,13 +758,13 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
                 _ => quads.push(solid(x, y + top, cw as u16, thick, line_color)),
             }
             if style.attrs.contains(Attrs::STRIKE) {
-                quads.push(solid(x, y + glyphs.strike.0 as i32, cw as u16, glyphs.strike.1 as u16, pack(fg)));
+                quads.push(solid(x, y + strike, cw as u16, weight, pack(fg)));
             }
             if style.attrs.contains(Attrs::OVERLINE) {
                 quads.push(solid(x, y, cw as u16, thick, pack(fg)));
             }
             if at_cursor {
-                let bar = (glyphs.cell.0 / 8).max(2) as u16;
+                let bar = cursor_width;
                 match shape {
                     CursorShape::Block => {}
                     CursorShape::Bar => quads.push(solid(x, y, bar, ch as u16, pack(theme.cursor))),
@@ -655,17 +774,25 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
         }
     }
     if !composing.is_empty() {
-        let (top, thick) = (glyphs.underline.0 as i32, glyphs.underline.1 as u16);
-        let y = view.y as i32 + cursor.row as i32 * ch;
+        let y = grid.y(cursor.row);
+        let ch = (grid.y(cursor.row + 1) - y).max(1);
         for &(col, cluster, width) in &composed {
-            let x = view.x as i32 + col as i32 * cw;
-            if let Some(g) = glyphs.text(cluster, width, width, false, false) {
+            let x = grid.x(col);
+            let cw = (grid.x(col + 1) - x).max(1);
+            if let Some(g) = glyphs.text_at(
+                (cw as usize, ch as usize),
+                cluster,
+                width,
+                width,
+                false,
+                false,
+            ) {
                 quads.push(place(&g, x, y, pack(theme.foreground)));
             }
             quads.push(solid(x, y + top, (width as i32 * cw) as u16, thick, pack(theme.foreground)));
         }
-        let bar_x = view.x as i32 + bar.unwrap_or(end) as i32 * cw;
-        quads.push(solid(bar_x, y, (glyphs.cell.0 / 8).max(2) as u16, ch as u16, pack(theme.cursor)));
+        let bar_x = grid.x(bar.unwrap_or(end));
+        quads.push(solid(bar_x, y, cursor_width, ch as u16, pack(theme.cursor)));
     }
 }
 
@@ -731,4 +858,52 @@ fn upload(device: &Device, texture: &mut Texture, atlas: &mut Atlas, format: Pix
     texture.write(0, rows.start, atlas.size, rows.len(), pixels);
     atlas.changed = None;
     Ok(pixels.len() as u64)
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::Grid;
+
+    #[test]
+    fn ink_pointer_and_cursor_use_the_same_fractional_cells() {
+        for (room, size) in [
+            ((385, 712), (164, 57)),
+            ((1536, 964), (45, 27)),
+            ((340, 216), (80, 24)),
+            ((7, 3), (1024, 512)),
+        ] {
+            let grid = Grid::fit((13, 17), room, (10, 21), size);
+            let (right, bottom) = (grid.x(size.0.into()), grid.y(size.1.into()));
+            assert!(right <= 13 + room.0 as i32 && bottom <= 17 + room.1 as i32);
+            for x in grid.x(0)..right {
+                let (col, _) = grid.cell_at(x.into(), 0.0);
+                assert!(
+                    grid.x(col.into()) <= x && x < grid.x(usize::from(col) + 1),
+                    "{room:?} x={x} col={col}"
+                );
+            }
+            for y in grid.y(0)..bottom {
+                let (_, row) = grid.cell_at(0.0, y.into());
+                assert!(
+                    grid.y(row.into()) <= y && y < grid.y(usize::from(row) + 1),
+                    "{room:?} y={y} row={row}"
+                );
+            }
+            assert_eq!(grid.pixel_at(-999.0, -999.0, (9, 18)), (0, 0));
+            assert_eq!(
+                grid.pixel_at(5000.0, 5000.0, (9, 18)),
+                (u32::from(size.0) * 9 - 1, u32::from(size.1) * 18 - 1)
+            );
+        }
+    }
+
+    #[test]
+    fn a_natural_grid_keeps_its_exact_font_and_never_moves_to_center_leftover_pixels() {
+        let grid = Grid::fit((7, 11), (410, 501), (9, 18), (45, 27));
+        assert_eq!((grid.x(0), grid.y(0)), (7, 11));
+        assert_eq!(
+            grid.cursor(vt::Cursor { col: 44, row: 26 }),
+            (403, 479, 9, 18)
+        );
+    }
 }
