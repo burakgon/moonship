@@ -824,6 +824,7 @@
 "Next tab" = "Sonraki sekme";
 "Next terminal" = "Sonraki terminal";
 "No Mosh response. Check UDP access or choose SSH." = "Mosh yanıt vermedi. UDP erişimini kontrol et veya SSH seç.";
+"Next waiting agent" = "Yanıt bekleyen sıradaki asistana git";
 "No activity" = "Etkinlik yok";
 "No agents found" = "Asistan bulunamadı";
 "No changes" = "Değişiklik yok";

@@ -153,16 +153,6 @@ final class Fleet {
         }
     }
 
-    var attention: [(Computer, Facts)] {
-        computers.flatMap { host in
-            host.layout.ordered.compactMap { id -> (Computer, Facts)? in
-                guard let f = host.facts[id], f.needsAttention, f.status == "blocked" || host.layout.unseen.contains(id)
-                else { return nil }
-                return (host, f)
-            }
-        }
-    }
-
     func start() {
         guard !locked, !started, !finished else { return }
         loadFailure = nil

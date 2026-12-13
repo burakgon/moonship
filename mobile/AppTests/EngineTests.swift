@@ -465,6 +465,87 @@ struct EngineTests {
         #expect(fleet.results("").isEmpty)
     }
 
+    @Test func terminalSearchCombinesHostFolderAndWaitingStateWithoutChangingOrder() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let studio = fleet.add(Profile(name: "Stüdyo", endpoint: .init(host: "studio.invalid", user: "test")))
+        let mini = fleet.add(Profile(name: "Mini", endpoint: .init(host: "mini.invalid", user: "test")))
+        for host in [studio, mini] {
+            host.state = .online
+            host.layout.rows = [.terminal(70), .terminal(7)]
+            for id in host.layout.ordered {
+                host.terminals[id] = Terminal(id: id, host: host)
+                var facts = Facts(id: id)
+                facts.name = "Compile"
+                facts.app = "codex"
+                facts.folder = "/Projects/Ödeme"
+                facts.status = "blocked"
+                facts.message = "Confirm migration"
+                host.facts[id] = facts
+            }
+        }
+        fleet.show(studio)
+        fleet.panel = .commands
+        let query = "mini odeme codex bekliyor #7"
+        let results = fleet.results(query)
+        #expect(results.count == 1)
+        #expect(results.first?.detail.contains("Mini") == true)
+        #expect(OverviewGroup(studio, query: CommandSearch(query)) == nil)
+        #expect(OverviewGroup(mini, query: CommandSearch(query))?.terminals == [7])
+        #expect(OverviewGroup(studio, query: CommandSearch("waiting studyo"))?.terminals == [70, 7])
+        #expect(OverviewGroup(mini, query: CommandSearch("migration codex"))?.terminals == [70, 7])
+        #expect(OverviewGroup(studio, query: CommandSearch(""))?.terminals == [70, 7])
+        #expect(Set(fleet.attention.map(\.id)).count == 4)
+        let open = try #require(results.first)
+        fleet.panel = nil
+        open.action()
+        #expect(fleet.current === mini && mini.selected == 7)
+    }
+
+    @Test func sidebarAttentionUsesLiveRowsAndResolvesTheExactComputer() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let local = fleet.add(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "test")))
+        let remote = fleet.add(Profile(name: "Mini", endpoint: .init(host: "mini.invalid", user: "test")))
+        for host in [local, remote] {
+            host.state = .online
+            host.layout.rows = [.terminal(7), .terminal(2), .terminal(5)]
+            for id in host.layout.ordered {
+                var facts = Facts(id: id)
+                facts.name = "Build"
+                facts.status = id == 7 ? "done" : "blocked"
+                facts.exitStatus = id == 5 ? 1 : nil
+                host.facts[id] = facts
+                host.terminals[id] = Terminal(id: id, host: host)
+            }
+            host.layout.unseen = [7]
+        }
+        fleet.show(local)
+        #expect(fleet.attention.map { $0.facts.id } == [2, 2, 7, 7])
+        let next = try #require(fleet.workspaceKeys().first { $0.shortcut == "⇧⌘J" })
+        next.action()
+        #expect(fleet.current === local && local.selected == 2)
+        next.action()
+        #expect(fleet.current === remote && remote.selected == 2)
+        let stale = try #require(fleet.attention.first { $0.host === local })
+        local.state = .suspended
+        #expect(fleet.attention.count == 2)
+        #expect(fleet.activityRows.filter { $0.section == .offline }.count == 2)
+        #expect(!fleet.openActivity(stale))
+        local.state = .online
+        local.terminals[2] = Terminal(id: 2, host: local)
+        #expect(!fleet.openActivity(stale))
+        #expect(fleet.current === remote)
+        local.layout.unseen = []
+        local.facts[2]?.status = "working"
+        #expect(fleet.attention.allSatisfy { $0.host === remote })
+        let locked = try #require(fleet.attention.first)
+        fleet.locked = true
+        #expect(!fleet.openActivity(locked))
+    }
+
     @Test func timingReportUsesBoundedSamplesAndOmitsIdentity() throws {
         var samples = TimingSamples()
         #expect(samples.percentile(50) == nil)

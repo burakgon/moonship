@@ -354,6 +354,55 @@ struct History: View {
     }
 }
 
+/// A search result is a compact button. The preview grid and its close
+/// buttons return as soon as the query is cleared.
+private struct TerminalMatch: View {
+    let host: Computer
+    let id: TerminalID
+    let selected: Bool
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let facts = host.facts[id] ?? Facts(id: id)
+        let tint = host.online && !facts.status.isEmpty ? facts.accent : theme.tint
+        let name = facts.displayName
+        let folder = (facts.folder as NSString).lastPathComponent
+        let status = host.online ? facts.subtitle : String(localized: "Offline")
+        let subtitle = [status, folder == status ? "" : folder].filter { !$0.isEmpty }.joined(separator: " · ")
+        HStack(spacing: 11) {
+            if !type.isAccessibilitySize {
+                Image(systemName: host.online ? facts.glyph : "wifi.slash")
+                    .foregroundStyle(tint).frame(width: 32, height: 32)
+                    .background(tint.opacity(0.1), in: .rect(cornerRadius: 10))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: name).font(.body.weight(.semibold)).lineLimit(type.isAccessibilitySize ? nil : 2)
+                Text(verbatim: subtitle).font(.caption).foregroundStyle(theme.muted)
+                    .lineLimit(type.isAccessibilitySize ? nil : 2)
+                if !facts.message.isEmpty && facts.message != name {
+                    Text(verbatim: facts.message).font(.subheadline).lineLimit(type.isAccessibilitySize ? nil : 2)
+                }
+                if type.isAccessibilitySize { number }
+            }.fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if !type.isAccessibilitySize { number }
+        }
+        .multilineTextAlignment(.leading).padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+        .background(selected ? theme.tint.opacity(0.12) : theme.backdrop, in: .rect(cornerRadius: 15))
+        .overlay {
+            RoundedRectangle(cornerRadius: 15)
+                .strokeBorder(selected ? theme.tint : theme.muted.opacity(0.14), lineWidth: selected ? 1.4 : 0.6)
+        }
+        .contentShape(.rect)
+    }
+
+    private var number: some View {
+        Text(verbatim: "#\(id)").font(.caption.monospacedDigit()).foregroundStyle(theme.muted)
+    }
+}
+
 struct Overview: View {
     @Environment(\.dynamicTypeSize) private var type
     @Environment(Fleet.self) private var fleet
@@ -361,19 +410,21 @@ struct Overview: View {
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     var body: some View {
-        let groups = fleet.computers.compactMap { OverviewGroup($0, search: search) }
+        let query = CommandSearch(search)
+        let groups = fleet.computers.compactMap { OverviewGroup($0, query: query) }
+        let searching = !query.isEmpty
         ScrollView {
-            if groups.isEmpty && !search.isEmpty {
+            if groups.isEmpty && searching {
                 EmptySearch("No matching terminals or pages", text: $search, id: "overview").padding(.top, 12)
             }
             ForEach(groups) { group in
                 let host = group.host
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: searching ? 8 : 14) {
                     HStack {
-                        StatusDot(color: host.statusColor)
+                        StatusDot(color: host.statusColor).accessibilityLabel(host.statusLabel)
                         Text(verbatim: host.profile.name).font(.headline)
                         Spacer()
-                        if host.online && host.profile.mode == .moonship {
+                        if !searching && host.online && host.profile.mode == .moonship {
                             Button {
                                 host.open(.open([], ""))
                                 dismiss()
@@ -384,25 +435,33 @@ struct Overview: View {
                         }
                     }
                     LazyVGrid(
-                        columns: type.isAccessibilitySize
+                        columns: searching || type.isAccessibilitySize
                             ? [GridItem(.flexible())]
                             : [GridItem(.adaptive(minimum: 150, maximum: 320), spacing: 12, alignment: .top)],
-                        spacing: 12
+                        spacing: searching ? 8 : 12
                     ) {
                         ForEach(group.terminals, id: \.self) { id in
+                            let selected = fleet.current === host && host.selected == id
+                            let target = host.terminals[id]
                             Button {
+                                guard let target, host.terminals[id] === target else { return }
                                 fleet.select(host, id)
                                 dismiss()
                             } label: {
-                                TerminalCard(
-                                    host: host, id: id, selected: fleet.current === host && host.selected == id)
+                                if searching {
+                                    TerminalMatch(host: host, id: id, selected: selected)
+                                } else {
+                                    TerminalCard(host: host, id: id, selected: selected)
+                                }
                             }.buttonStyle(.plain)
                                 .accessibilityIdentifier("overview-terminal-\(id)")
                                 .accessibilityAddTraits(
                                     fleet.current === host && host.selected == id ? .isSelected : []
                                 )
                                 .overlay(alignment: .topTrailing) {
-                                    if host.online { CloseTerminalButton(host: host, id: id, context: "overview") }
+                                    if host.online && !searching {
+                                        CloseTerminalButton(host: host, id: id, context: "overview")
+                                    }
                                 }
                         }
                     }
@@ -431,18 +490,15 @@ struct OverviewGroup: Identifiable {
     let tabs: [Tab]
     let id: UUID
 
-    init?(_ host: Computer, search: String) {
+    init?(_ host: Computer, query: CommandSearch) {
         id = host.id
         self.host = host
-        let query = CommandSearch(search)
-        let all = search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        terminals = host.layout.ordered.filter { id in
-            if all { return true }
-            guard let facts = host.facts[id] else { return false }
-            let details = [host.profile.name, facts.app, facts.folder, facts.program, facts.status, String(id)]
-            return query.score(facts.displayName, details.joined(separator: " ")) != nil
+        let all = query.isEmpty
+        let ordered = host.layout.ordered
+        terminals = ordered.filter { id in
+            all || query.score(host.facts[id] ?? Facts(id: id), on: host) != nil
         }
-        tabs = host.layout.ordered.flatMap { id -> [Tab] in
+        tabs = ordered.flatMap { id -> [Tab] in
             (host.terminals[id]?.browser.pages ?? []).compactMap { page in
                 let context = ["browser tarayıcı web", host.profile.name, page.displayURL?.host ?? ""]
                 guard all || query.score(page.label, context.joined(separator: " ")) != nil else { return nil }

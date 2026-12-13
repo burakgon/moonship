@@ -7,14 +7,11 @@ struct FloatingPicker: View {
     @Environment(\.theme) private var theme
     @State private var filter = ""
     private var others: [Terminal] {
-        host.layout.ordered.compactMap { id in
-            guard let item = host.terminals[id], host.selected != id else { return nil }
-            let facts = item.facts
-            guard
-                filter.isEmpty
-                    || [facts.displayName, facts.app, facts.folder, "#" + String(id)]
-                        .contains(where: { $0.localizedStandardContains(filter) })
-            else { return nil }
+        let query = CommandSearch(filter)
+        return host.layout.ordered.compactMap { id in
+            guard let item = host.terminals[id], host.selected != id, query.score(item.facts, on: host) != nil else {
+                return nil
+            }
             return item
         }
     }

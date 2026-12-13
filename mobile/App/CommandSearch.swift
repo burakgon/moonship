@@ -28,6 +28,41 @@ struct CommandSearch {
         return nil
     }
 
+    var isEmpty: Bool { terms.isEmpty }
+
+    // Match only the sidebar metadata already on this device. No transcript,
+    // input buffer or remote request is needed to find a waiting agent.
+    @MainActor func score(_ facts: Facts, on host: Computer) -> Int? {
+        guard !isEmpty else { return 0 }
+        let number = String(facts.id)
+        for term in terms where term.hasPrefix("#") && term.count > 1 && term.dropFirst().allSatisfy(\.isNumber) {
+            guard term.dropFirst() == number else { return nil }
+        }
+        let status: String
+        if !host.online {
+            status = "offline disconnected çevrimdışı bağlantı kesildi"
+        } else if facts.exitStatus != nil {
+            status = "exited stopped sonlandı durdu"
+        } else {
+            status =
+                switch facts.status {
+                case "blocked": "blocked waiting attention question yanıtını bekliyor soru"
+                case "working": "working running çalışıyor"
+                case "done": "done finished completed bitti tamamlandı"
+                case "error": "error failed attention hata başarısız"
+                case "idle": "idle boşta"
+                default: facts.status
+                }
+        }
+        let unread = host.layout.unseen.contains(facts.id) ? "unread okunmamış" : ""
+        let pinned = host.layout.pins.contains(facts.id) ? "pinned sabitlenmiş" : ""
+        let details = [
+            host.profile.name, "#" + number, facts.folder, facts.app, facts.program, facts.message,
+            status, unread, pinned,
+        ]
+        return score(facts.displayName, details.joined(separator: " "))
+    }
+
     static func next(_ index: Int, by delta: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
         if abs(delta) == 1 { return (index + delta + count) % count }
@@ -50,6 +85,7 @@ extension WorkspaceKey {
         case "⌘O": "folder"
         case "⇧⌘G": "arrow.triangle.branch"
         case "⌘J": "bubble.left.and.bubble.right"
+        case "⇧⌘J": "hand.raised"
         case "⌘F": "magnifyingglass"
         case "⌘↑": "arrow.up.to.line"
         case "⌘↓": "arrow.down.to.line"
@@ -74,6 +110,7 @@ extension WorkspaceKey {
 
     var keywords: String {
         switch shortcut {
+        case "⇧⌘J": "next waiting agent question sıradaki asistan soru"
         case "⌘D": "split pane right bolme sag"
         case "⌃⌘D": "split best fit automatic otomatik böl"
         case "⌥⌘D": "split pane left bolme sol"
@@ -274,11 +311,18 @@ extension Fleet {
             for id in host.layout.ordered {
                 let facts = host.facts[id] ?? Facts(id: id)
                 let detail = host.profile.name + " · #" + String(id)
-                item(
-                    "terminal-\(host.id)-\(id)", facts.displayName, facts.glyph,
-                    [facts.folder, facts.app, facts.program, facts.status].joined(separator: " "),
-                    detail: detail
-                ) { self.select(host, id) }
+                if let target = host.terminals[id], let score = query.score(facts, on: host) {
+                    let context = [detail, host.online ? facts.subtitle : String(localized: "Offline")]
+                        .joined(separator: " · ")
+                    items.append(
+                        .init(
+                            id: "terminal-\(host.id)-\(host.connectionID)-\(id)", title: facts.displayName,
+                            symbol: facts.glyph, detail: context, shortcut: "", score: score
+                        ) {
+                            guard host.terminals[id] === target else { return }
+                            self.select(host, id)
+                        })
+                }
                 for page in host.terminals[id]?.browser.pages ?? [] {
                     item(
                         "page-\(page.id)", page.label, "globe", "browser web tarayıcı " + (page.displayURL?.host ?? ""),
