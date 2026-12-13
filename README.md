@@ -35,7 +35,7 @@
 
 Click **Add computer** at the bottom of the Sidebar. Hover over a computer to open a Terminal with **+**, connect or disconnect with the power button, or edit its address with **•••**. **Computers** lists the saved addresses, connection state and incoming sessions. If a link breaks, the programs keep running there. Moonship keeps the last screen visible until it can accept input again.
 
-**One Terminal on two screens.** Move the pointer anywhere over a Moonship window to fit every visible Terminal to that window. Switching focus or typing works too. A viewer left open on another computer will keep showing the same session.
+**One Terminal on two screens.** Click, scroll, switch focus or type to fit the visible Terminals to the window you use. A pointer resting or moving over another window leaves the Terminal size alone. Both devices keep showing the same session.
 
 <p align="center">
   <img src="docs/images/computers.png" width="850" alt="The Computers list with a connected studio and an offline build host. The screenshot uses two isolated local test profiles.">
