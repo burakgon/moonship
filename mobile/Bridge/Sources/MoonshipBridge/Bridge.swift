@@ -162,8 +162,8 @@ public final class Bridge {
     public var onSizeFailure: ((TerminalID, Error) -> Void)?
     private var writer: UInt32?
     // Receipts are ordered across panes. Keep only the destination and
-    // byte count, never typed bytes. A wheel tick has no text to repeat.
-    private var writes: [(destination: TerminalID?, size: Int)] = []
+    // size and send time, never typed bytes. Wheel receipts have no key.
+    private var writes: [(destination: TerminalID?, size: Int, sent: ContinuousClock.Instant)] = []
     private var lastWrite: ContinuousClock.Instant?
     private var outstanding = 0
     private var serial: UInt32 = 0
@@ -408,10 +408,17 @@ public final class Bridge {
     /// Avoid tearing down a slow but moving connection. Cap the lifetime
     /// even if unrelated bytes keep arriving without a matching pong.
     static func expired(
-        waiting: Duration, silent: Duration, roundTrip: Duration?, interactive: Bool, awaitingInput: Bool = false
+        waiting: Duration, silent: Duration, roundTrip: Duration?, interactive: Bool, awaitingInput: Bool = false,
+        sinceLastKey: Duration? = nil
     ) -> Bool {
         if waiting >= .seconds(12) { return true }
         guard interactive else { return false }
+        // An outstanding ping can be older than the whole line. Give the
+        // last pending key two seconds for ordered receipts to catch up.
+        // Neither continuous typing nor wheel events can reset the clock.
+        if awaitingInput, let sinceLastKey, sinceLastKey < .seconds(2), waiting < .milliseconds(6500) {
+            return false
+        }
         // Give the ordered transport a chance to recover an in-flight
         // write after a route change. A hard close still ends it at once.
         let limit = max(.seconds(awaitingInput ? 5 : 2), min(.milliseconds(1500), roundTrip ?? .zero) * 8)
@@ -429,7 +436,8 @@ public final class Bridge {
         if let pingTime {
             if Self.expired(
                 waiting: now - pingTime, silent: now - lastProgress, roundTrip: roundTrip, interactive: interactive,
-                awaitingInput: !writes.isEmpty)
+                awaitingInput: !writes.isEmpty,
+                sinceLastKey: writes.last(where: { $0.destination != nil })?.sent.duration(to: now))
             {
                 close(BridgeFailure.timeout)
                 return
@@ -563,12 +571,16 @@ public final class Bridge {
     public func write(to terminal: TerminalID, _ bytes: Data, wheel: Bool = false) throws {
         guard ready else { throw BridgeFailure.disconnected }
         guard !bytes.isEmpty else { return }
-        // A fast fling can fill the window before the first receipt
-        // comes back. Let the gesture end early and leave at least half
-        // of the window available for keyboard input.
-        let limit = wheel ? 32 : 64
+        // Receipts must stay ordered, but a fling must not consume any
+        // of the 64 keyboard slots. Once 32 writes of either kind are in
+        // flight, stop adding scroll events. This bounds the queue at 96.
         let budget = wheel ? (1 << 20) : (2 << 20)
-        guard writes.count < limit, bytes.count <= budget - outstanding else { throw BridgeFailure.overflow }
+        guard bytes.count <= budget - outstanding else { throw BridgeFailure.overflow }
+        if wheel {
+            guard writes.count < 32 else { throw BridgeFailure.overflow }
+        } else if writes.count >= 64, writes.count(where: { $0.destination != nil }) >= 64 {
+            throw BridgeFailure.overflow
+        }
         let frame = try Request.write(terminal, bytes).encode()
         cancelQuietCheck()
         let opening = writer == nil
@@ -578,8 +590,9 @@ public final class Bridge {
             streams[id] = Stream(false) { [weak self] result in self?.written(result) }
         }
         guard let writer else { throw BridgeFailure.disconnected }
-        lastWrite = .now
-        writes.append((wheel ? nil : terminal, bytes.count))
+        let sent = ContinuousClock.now
+        lastWrite = sent
+        writes.append((wheel ? nil : terminal, bytes.count, sent))
         outstanding += bytes.count
         transmit(Packet.request(frame, id: writer, open: opening))
     }

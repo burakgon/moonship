@@ -206,6 +206,28 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(lost == [[7]])
 }
 
+@Test @MainActor func pendingWheelReceiptsCannotConsumeAnyOfThe64KeySlots() throws {
+    let bridge = Bridge(send: { _ in }, stop: {})
+    try bridge.receive(hello)
+    let wheel = Data("\u{1b}[<64;3;3M".utf8)
+    let done = Packet.make(2, 1, frame(Data([3])))
+    let key = Data("ş".utf8)
+    for _ in 0..<32 { try bridge.write(to: 4, wheel, wheel: true) }
+    #expect(throws: BridgeFailure.overflow) { try bridge.write(to: 4, wheel, wheel: true) }
+    for _ in 0..<64 { try bridge.write(to: 7, key) }
+    #expect(bridge.unacknowledgedWrites == 96)
+    #expect(throws: BridgeFailure.overflow) { try bridge.write(to: 7, key) }
+    for _ in 0..<32 { try bridge.receive(done) }
+    // A scroll receipt cannot release a keyboard slot.
+    #expect(bridge.unacknowledgedWrites == 64)
+    #expect(throws: BridgeFailure.overflow) { try bridge.write(to: 7, key) }
+    try bridge.receive(done)
+    try bridge.write(to: 7, key)
+    for _ in 0..<64 { try bridge.receive(done) }
+    #expect(bridge.unacknowledgedWrites == 0)
+    bridge.close()
+}
+
 @Test @MainActor func onlyADoneReplyCanConfirmInput() throws {
     let bridge = Bridge(send: { _ in }, stop: {})
     var lost = [Set<TerminalID>]()
@@ -259,6 +281,23 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     try b.subscribe(.sidebar) { if case .failure(let error) = $0 { failure = error as? BridgeFailure } }
     b.tick(now: .now + .seconds(15))
     #expect(failure == .timeout && stopped)
+}
+
+@Test @MainActor func aRecentKeystrokeGetsTimeForItsOwnReceiptWithoutResettingThePingDeadline() {
+    func expired(_ ping: Int, lastKey: Int?, rtt: Int = 300) -> Bool {
+        Bridge.expired(
+            waiting: .milliseconds(ping), silent: .milliseconds(ping),
+            roundTrip: .milliseconds(rtt), interactive: true, awaitingInput: true,
+            sinceLastKey: lastKey.map { .milliseconds($0) })
+    }
+    // A 300 ms route starts returning ordered data just after 5 seconds,
+    // but the last letter was sent only a second ago.
+    #expect(!expired(5_300, lastKey: 1_140))
+    #expect(!expired(5_800, lastKey: 1_910))
+    #expect(expired(5_300, lastKey: 5_100))
+    #expect(expired(5_300, lastKey: nil))
+    #expect(expired(6_500, lastKey: 1))
+    #expect(expired(12_000, lastKey: 1, rtt: 2_000))
 }
 
 @Test @MainActor func adaptsDeadlineToProgressAndLatency() {

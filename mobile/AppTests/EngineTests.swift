@@ -1089,11 +1089,16 @@ struct EngineTests {
         for letter in "İstanbul" { terminal.type(String(letter)) }
         #expect(bridge.unacknowledgedWrites == pending + 8)
         #expect(terminal.canType && host.notice == nil)
-        for _ in 0..<64 { terminal.type("b") }
+        for _ in 0..<56 { terminal.type("b") }
+        #expect(terminal.canType && bridge.unacknowledgedWrites == pending + 64)
+        terminal.type("c")
         try #require(terminal.inputIssue == .unsent && !terminal.canType && host.notice == nil)
-        // The first receipt frees a slot, but the partial command is still unsafe.
-        pipe.stream.continuation.yield(.bytes(Data([2, 1, 0, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0, 3])))
-        for _ in 0..<100 where bridge.unacknowledgedWrites == 64 {
+        // Even after the last wheel receipt and one keyboard receipt,
+        // a Return must not execute a partial command.
+        for _ in 0...pending {
+            pipe.stream.continuation.yield(.bytes(Data([2, 1, 0, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0, 3])))
+        }
+        for _ in 0..<100 where bridge.unacknowledgedWrites > 63 {
             try await Task.sleep(for: .milliseconds(2))
         }
         terminal.type("\r")

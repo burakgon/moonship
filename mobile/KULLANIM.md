@@ -282,7 +282,8 @@ bilgisayarda çalışmış olabilir. **Son satırı kontrol et** uyarısı
 çıktığında o terminalde sonucu incele. **Devam et** yalnızca yeni
 tuşları gönderir. Diğer panellerde çalışmayı sürdürebilirsin.
 
-Kaydırma, yazı için ayrılan iletim kapasitesini kullanmaz. **Tuş
+Hızlı kaydırdıktan sonra yanıtları beklemeden yazabilirsin. Bağlantı
+yavaşladığında Moonship son tuşun onayı için ek süre tanır. **Tuş
 iletilmedi** uyarısını görürsen satırda eksik harf olabilir. Devam
 ettiğinde satırı düzeltip Enter’a kendin bas.
 

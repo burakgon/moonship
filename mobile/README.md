@@ -474,8 +474,14 @@ on an open stream keeps the keyboard usable. If the connection really
 breaks, keys typed offline are discarded. If the last input might have
 arrived, check that pane for the result before choosing **Resume typing**.
 The app does not repeat earlier keystrokes or block unrelated panes.
-Fast scrolling leaves room for keyboard input even when acknowledgements
-are slow. **Input wasn’t sent** means a key could be missing from the
+Fast scrolling stops issuing wheel events after 32 outstanding writes.
+This leaves all 64 keyboard slots available. While typing on a silent
+foreground link, the most recent key can get up to two seconds for its
+receipt. This grace cannot extend the usual five-second wait past 6.5
+seconds. Very slow links keep their separate round-trip allowance. The
+overall limit is 12 seconds. No input is replayed when the link changes.
+
+**Input wasn’t sent** means a key could be missing from the
 line. Resume typing, correct the line and press Return when ready.
 
 **Settings → Diagnostics** separates login, terminal list, first grid,
