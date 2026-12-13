@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSBonjourServices</key>
+  <array><string>_moonship._udp</string><string>_ssh._tcp</string><string>_rfb._tcp</string></array>
+  <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+  <key>UIBackgroundModes</key><array><string>audio</string></array>
+  <key>NSSupportsLiveActivities</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>com.bgnresearch.moonship.mobile</string>
+    <key>CFBundleURLSchemes</key><array><string>moonship</string></array>
+  </dict></array>
+  <key>UTExportedTypeDeclarations</key>
+  <array><dict>
+    <key>UTTypeIdentifier</key><string>com.bgnresearch.moonship.pane</string>
+    <key>UTTypeDescription</key><string>Moonship pane</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+  </dict></array>
+  <key>UILaunchScreen</key>
+  <dict><key>UIColorName</key><string>LaunchBackground</string></dict>
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict></plist>

@@ -1,0 +1,1057 @@
+import Foundation
+import MoonshipBridge
+import Network
+import Observation
+import UserNotifications
+
+enum ConnectionState: Equatable {
+    case idle, dialing, online, suspended, login
+    case verify(String)
+    case stopped(String)
+    case replaced
+}
+
+/// Recover from the first break immediately. An endpoint that repeatedly
+/// accepts a login then closes before a full heartbeat must still back off.
+struct ConnectionRetry {
+    private(set) var failures = 0
+    mutating func delay(
+        liveFor: Duration?, outage: Duration? = nil, conserving: Bool = false, jitter: Int = Int.random(in: 0...100)
+    ) -> Duration {
+        if let liveFor, liveFor >= .seconds(1) { failures = 0 }
+        let previous = failures
+        failures = min(7, failures + 1)
+        if previous == 0 && liveFor != nil { return .zero }
+        var interval = 180 << min(6, previous)
+        // The network can stay up while a service is temporarily unavailable.
+        // A visible terminal can still recover its port for two minutes. Use
+        // the shorter retry window on constrained paths and in Low Power Mode.
+        if let outage {
+            if outage < .seconds(8) {
+                interval = min(interval, 460)
+            } else if outage < .seconds(conserving ? 30 : 120) {
+                interval = min(interval, 1500)
+            }
+        }
+        return .milliseconds(min(8000, interval + jitter))
+    }
+}
+
+@Observable @MainActor
+final class Computer: Identifiable {
+    let id: UUID
+    var profile: Profile
+    var state: ConnectionState = .idle
+    var online: Bool { state == .online }
+    private(set) var checking = false
+    private(set) var connectionID = UUID()
+    var canInteract: Bool { online && !checking && !background }
+    var allowsRoamingInput: Bool {
+        !background && !userStopped && profile.usesMosh && (online || state == .suspended || state == .dialing)
+    }
+    var inBackground: Bool { background }
+    var notice: String?
+    var detail: String?
+    var latency: Double?
+    var connectedAt: Date?
+    var address = ""
+    var layout = Sidebar()
+    var facts = [TerminalID: Facts]()
+    var terminals = [TerminalID: Terminal]()
+    var selected: TerminalID?
+    // The compact stack and the split view do not share SwiftUI state.
+    // Keep the user's overview alive when the display switches between them.
+    let overview = TerminalZoom()
+    var zoomed = false
+    var roomForPanes = true
+    var fullScreen = false
+    var floating: Terminal?
+    var minimized = false
+    var previewTooSmall = false
+    var floatingPosition = FloatingPosition()
+    var limitedByPreview = false
+    var fixedDivision = false
+    var expanded = false
+    var providers = [String]()
+    @ObservationIgnored var lastModels = [String: ModelSelection]()
+    var errorCount = 0
+    var firstScreenMs: Int?
+    var authenticatedMs: Int?
+    private(set) var firstGridMs: Int?
+    private(set) var lastRecoveryMs: Int?
+    private(set) var roundTrips = TimingSamples()
+    @ObservationIgnored private var waitingForGrid: TerminalID?
+    @ObservationIgnored private var lostAt: (id: TerminalID, time: ContinuousClock.Instant)?
+    let standby = Standby()
+    var visible: [TerminalID] = []
+    var ssh: SSHSession?
+    private(set) var directDestination: DirectDestination?
+    var transportName: String { directDestination != nil ? "Direct · QUIC" : profile.usesMosh ? "Mosh" : "SSH" }
+    @ObservationIgnored private var auxiliary: Task<Void, Never>?
+    @ObservationIgnored private var toolsEndpoint: Endpoint?
+    @ObservationIgnored private var toolsRetry = StandbyRetry()
+    var bridge: Bridge?
+    private let standaloneBrowser = Browser()
+    var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
+    private var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }
+    var shells = ShellLayout()
+    private(set) var forwards = [PortForward]()
+
+    func track(_ forward: PortForward) {
+        guard forward.active else {
+            forward.close()
+            return
+        }
+        let id = forward.id
+        forward.onExpired = { [weak self] in self?.forwards.removeAll { $0.id == id } }
+        forwards.append(forward)
+    }
+
+    func closeForwards() {
+        let old = forwards
+        forwards = []
+        for forward in old {
+            forward.onExpired = nil
+            forward.close()
+        }
+    }
+    @ObservationIgnored var lookup: ((UUID) -> Computer?)?
+    @ObservationIgnored var changed: (() -> Void)?
+    @ObservationIgnored var onSelect: (() -> Void)?
+    @ObservationIgnored var onStatus: ((Facts) -> Void)?
+    #if DEBUG && targetEnvironment(simulator)
+        @ObservationIgnored var testFrame: ((Terminal) -> Void)?
+    #endif
+    @ObservationIgnored private var link: Task<Void, Never>?
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var temporaryCredential: Credential?
+    @ObservationIgnored private var pendingStorage: Bool?
+    @ObservationIgnored private var userStopped = false
+    @ObservationIgnored var constrainedPath = false
+    private var background = false
+    @ObservationIgnored private var started: ContinuousClock.Instant?
+    @ObservationIgnored private var seenSidebar = false
+    @ObservationIgnored private var liveSince: ContinuousClock.Instant?
+    @ObservationIgnored private var pendingShells = false
+    @ObservationIgnored private var earlyScreen: Terminal?
+    @ObservationIgnored private var healthCheck: Task<Void, Never>?
+    @ObservationIgnored private var activeProbe: Task<Void, Never>?
+    @ObservationIgnored private var focusedTerminal: TerminalID?
+    @ObservationIgnored private var recent: [TerminalID] = []
+    @ObservationIgnored private var lastRoute = 0
+
+    init(_ profile: Profile) {
+        self.profile = profile
+        id = profile.id
+        selected = profile.selected
+    }
+
+    var selectedTerminal: Terminal? { selected.flatMap { terminals[$0] } }
+    // The window, not the last way the user entered a pane, determines
+    // how many terminals can be presented. Keep the desktop tree intact.
+    var canShowPanes: Bool { expanded && roomForPanes && !limitedByPreview }
+    var group: Pane? {
+        guard let selected else { return nil }
+        if canShowPanes && !fullScreen && !zoomed, let node = layout.mobileGroup(containing: selected) {
+            return node
+        }
+        return .terminal(selected)
+    }
+
+    func presentPane(_ id: TerminalID, split: Bool) {
+        guard terminals[id] != nil else { return }
+        if canShowPanes {
+            if split { fullScreen = false }
+            if !fullScreen {
+                zoomed = !split && (layout.mobileGroup(containing: id)?.ids.count ?? 0) > 1
+            }
+        }
+        select(id)
+    }
+
+    func toggleFullScreen(_ id: TerminalID) {
+        guard terminals[id] != nil else { return }
+        if overview.visible { overview.interrupt(host: self, restoreKeyboard: true) }
+        fullScreen.toggle()
+        if selected == id { reconcile() } else { selectFromKeyboard(id) }
+    }
+
+    func togglePane(_ id: TerminalID) {
+        guard canShowPanes, !fullScreen, let tree = layout.mobileGroup(containing: id), tree.ids.count > 1
+        else {
+            toggleFullScreen(id)
+            return
+        }
+        presentPane(id, split: group?.ids != tree.ids)
+    }
+
+    func setStandby(_ enabled: Bool) {
+        guard profile.supportsStandby, profile.usesStandby != enabled else { return }
+        profile.standby = enabled ? true : nil
+        if enabled { standby.retryIfUnavailable() }
+        reconcile()
+        changed?()
+    }
+
+    func connect(credential: Credential? = nil, remember: Bool = false) {
+        disconnect(permanent: false)
+        userStopped = false
+        if let credential {
+            closeForwards()
+            temporaryCredential = credential
+            pendingStorage = remember
+        }
+        do {
+            let login = try temporaryCredential ?? Vault.read(Credential.self, profile.key)
+            guard login != nil || profile.activeDirect != nil else {
+                state = .login
+                return
+            }
+            let token = generation
+            state = .dialing
+            // Start dialing before layout of the first window occupies the
+            // main actor. SSHSession connects on a concurrent executor.
+            link = Task.immediate { [weak self] in await self?.run(login, token: token) }
+        } catch { state = .stopped(error.localizedDescription) }
+    }
+
+    func connectionRoute() async throws -> SSHRoute {
+        switch profile.route {
+        case nil: return .direct
+        case .proxy(let proxy): return .proxy(proxy)
+        case .jump(let id):
+            guard id != self.id, let hop = lookup?(id),
+                !hop.profile.endpoint.fingerprints.isEmpty
+            else {
+                throw BridgeFailure.remote(String(localized: "Select a verified SSH jump host."))
+            }
+            let next: SSHRoute
+            switch hop.profile.route {
+            case nil: next = .direct
+            case .proxy(let settings): next = .proxy(settings)
+            case .jump:
+                throw BridgeFailure.remote(String(localized: "The jump host cannot depend on another jump host."))
+            }
+            if let session = hop.ssh, session.active, hop.canInteract { return .jump(session) }
+            let saved = hop.profile
+            guard let login = try Vault.read(Credential.self, saved.key) else {
+                throw BridgeFailure.remote(String(localized: "Sign in to your jump host first."))
+            }
+            do {
+                let (session, _) = try await SSHSession.connect(routes: saved.routes, using: login, via: next)
+                guard lookup?(id) === hop, hop.profile.endpoint == saved.endpoint else {
+                    session.close()
+                    throw BridgeFailure.disconnected
+                }
+                return .jump(session)
+            } catch BridgeFailure.hostKey, BridgeFailure.authentication {
+                throw BridgeFailure.remote(String(localized: "Verify the jump host and sign in to it first."))
+            }
+        }
+    }
+
+    private func run(_ credential: Credential?, token: UUID) async {
+        var retry = ConnectionRetry()
+        var prepared: PreparedBridge?
+        var nextDirect: DirectConnection?
+        while !Task.isCancelled && token == generation && !userStopped {
+            // A retry delay can end after the user has switched apps.
+            // Leave the next login for active(_:) on foreground return.
+            if background {
+                prepared?.session.close()
+                nextDirect?.pipe.close()
+                state = .suspended
+                link = nil
+                return
+            }
+            let recovered = prepared
+            prepared = nil
+            var direct = nextDirect
+            nextDirect = nil
+            started = recovered?.started ?? direct?.started ?? .now
+            authenticatedMs = nil
+            firstScreenMs = nil
+            firstGridMs = nil
+            waitingForGrid = nil
+            var routes = profile.routes
+            if lastRoute == 1 && routes.count == 2 { routes.reverse() }
+            seenSidebar = false
+            do {
+                let session: SSHSession?
+                let route: Endpoint
+                let automatic = pendingStorage == nil
+                if automatic, recovered == nil, direct == nil, let access = profile.activeDirect {
+                    direct = try await DirectConnection.open(
+                        using: access, routes: routes,
+                        keeper: profile.keeper, selected: showing && !background ? selected : nil,
+                        budget: DirectConnection.handshakeBudget(
+                            for: access.mode, rtt: roundTrips.percentile(90),
+                            hasLogin: credential != nil, ready: false))
+                }
+                guard !Task.isCancelled, token == generation else {
+                    direct?.pipe.close()
+                    recovered?.session.close()
+                    return
+                }
+                if let recovered {
+                    session = recovered.session
+                    route = recovered.endpoint
+                } else if let direct {
+                    session = nil
+                    route = direct.route
+                } else {
+                    if automatic, let access = profile.directAccess, access.mode == .direct {
+                        guard access.ticket.valid else {
+                            throw BridgeFailure.remote(
+                                String(localized: "Direct access expired. Sign in with SSH to renew it."))
+                        }
+                        throw BridgeFailure.disconnected
+                    }
+                    guard let credential else {
+                        if profile.activeDirect != nil { throw BridgeFailure.disconnected }
+                        state = .login
+                        return
+                    }
+                    let path = try await connectionRoute()
+                    (session, route) = try await SSHSession.connect(routes: routes, using: credential, via: path)
+                }
+                guard !Task.isCancelled, token == generation else {
+                    session?.close()
+                    direct?.pipe.close()
+                    return
+                }
+                // A mistyped login, interrupted handshake or unexpected host key
+                // must never overwrite a working credential.
+                if let remember = pendingStorage, let credential, let session {
+                    do {
+                        if remember { try Vault.save(credential, profile.key) } else { try Vault.delete(profile.key) }
+                        pendingStorage = nil
+                        // Saving a login and connecting on launch are independent preferences.
+                        changed?()
+                    } catch {
+                        session.close()
+                        state = .stopped(error.localizedDescription)
+                        return
+                    }
+                }
+                authenticatedMs = recovered?.authenticatedMs ?? Self.elapsed(since: started)
+                if direct == nil {
+                    ssh = session
+                    toolsEndpoint = nil
+                }
+                directDestination = direct?.destination
+                address = route.host
+                lastRoute = profile.routes.firstIndex(of: route) ?? 0
+                if profile.mode == .moonship {
+                    let pipe: any BridgePipe
+                    if let direct {
+                        pipe = direct.pipe
+                    } else if let recovered {
+                        pipe = recovered.pipe
+                    } else if let session {
+                        pipe = try await session.open(.execute(Bridge.command))
+                    } else {
+                        throw BridgeFailure.disconnected
+                    }
+                    guard token == generation, !Task.isCancelled else {
+                        pipe.close()
+                        return
+                    }
+                    let client = recovered?.bridge ?? Bridge(pipe)
+                    bridge = client
+                    client.interactive = showing
+                    if background { client.pauseHeartbeat() }
+                    // Only a direct, already pinned Moonship workspace may try
+                    // a second path. Keep the original link live until the
+                    // replacement has authenticated and answered a fresh ping.
+                    // While validating a return from the background, the
+                    // original transport may be silent. Keep input disabled
+                    // until either that probe or a replacement succeeds.
+                    if direct != nil, let access = profile.activeDirect {
+                        client.hasStandby = { true }
+                        client.onQuiet = { [weak self, weak client, routes] in
+                            guard let self, let client, let proof = client.greeting else { return }
+                            @MainActor func stillQuiet() -> Bool {
+                                !Task.isCancelled && token == generation && bridge === client && client.ready
+                                    && client.unacknowledgedWrites == 0 && showing && online && !background
+                                    && !userStopped
+                                    && profile.activeDirect == access && profile.installation == proof.device
+                                    && profile.keeper == proof.keeper
+                            }
+                            guard stillQuiet() else { return }
+                            let candidate: DirectConnection?
+                            do {
+                                candidate = try await DirectConnection.open(
+                                    using: access, routes: routes, keeper: proof.keeper, selected: selected,
+                                    budget: DirectConnection.handshakeBudget(
+                                        for: access.mode, rtt: roundTrips.percentile(90),
+                                        hasLogin: credential != nil, ready: ssh?.active == true))
+                            } catch {
+                                // Do not switch paths on an explicit identity error.
+                                return
+                            }
+                            guard stillQuiet() else {
+                                candidate?.pipe.close()
+                                return
+                            }
+                            if let candidate {
+                                nextDirect = candidate
+                            } else {
+                                guard access.mode == .automatic, let tools = ssh, tools.active,
+                                    let endpoint = toolsEndpoint, profile.routes.contains(endpoint),
+                                    let fresh = try? await PreparedBridge.borrowing(
+                                        tools, on: endpoint, greeting: proof)
+                                else { return }
+                                guard stillQuiet(), ssh === tools, tools.active, toolsEndpoint == endpoint,
+                                    profile.routes.contains(endpoint)
+                                else {
+                                    fresh.pipe.close()
+                                    return
+                                }
+                                prepared = fresh
+                            }
+                            client.close(BridgeFailure.timeout)
+                        }
+                    } else if let session, let credential, profile.route == nil, !profile.endpoint.fingerprints.isEmpty
+                    {
+                        client.hasStandby = { [weak self] in self?.standby.status == .ready }
+                        client.onQuiet = { [weak self, weak client, weak session, routes] in
+                            guard let self, let client, let session, let proof = client.greeting,
+                                token == generation, bridge === client, ssh === session, session.hasSingleChannel,
+                                showing, online, !background, !userStopped, profile.route == nil,
+                                profile.installation == proof.device, profile.keeper == proof.keeper
+                            else { return }
+                            let candidate: PreparedBridge
+                            if let idle = standby.take() {
+                                guard let active = try? await idle.refreshed(matching: session.account, greeting: proof)
+                                else { return }
+                                candidate = active
+                            } else {
+                                guard
+                                    let fresh = try? await PreparedBridge.open(
+                                        routes: routes, credential: credential, matching: session.account,
+                                        greeting: proof)
+                                else { return }
+                                candidate = fresh
+                            }
+                            guard !Task.isCancelled, token == generation, bridge === client, ssh === session,
+                                session.hasSingleChannel,
+                                client.ready, client.unacknowledgedWrites == 0, showing, online, !background,
+                                !userStopped,
+                                profile.route == nil, profile.routes.contains(candidate.endpoint),
+                                !candidate.reusedLogin || profile.usesStandby,
+                                profile.installation == proof.device, profile.keeper == proof.keeper
+                            else {
+                                candidate.session.close()
+                                return
+                            }
+                            prepared = candidate
+                            client.close(BridgeFailure.timeout)
+                        }
+                    }
+                    client.onSizeFailure = { [weak self] id, error in
+                        guard let self, token == generation, online, visible.contains(id) else { return }
+                        notice = error.localizedDescription
+                    }
+                    client.onLatency = { [weak self] ms in
+                        guard let self, token == generation else { return }
+                        if checking {
+                            checking = false
+                            healthCheck?.cancel()
+                            healthCheck = nil
+                            focusChanged()
+                            if !background { reconcile() }
+                        }
+                        if directDestination != nil, let credential, showing, !background, online, toolsRetry.due() {
+                            startTools(using: credential, routes: routes)
+                        }
+                        if profile.usesStandby, showing, !background, !visible.isEmpty {
+                            standby.primaryAnswered()
+                        }
+                        roundTrips.add(ms)
+                        if latency == nil || abs((latency ?? 0) - ms) >= 0.5 { latency = ms }
+                    }
+                    client.onWriteFailure = { [weak self] affected, _ in
+                        guard let self, token == generation else { return }
+                        for id in affected { terminals[id]?.inputIssue = .unconfirmed }
+                    }
+                    let knownKeeper = profile.installation != nil && profile.keeper != nil
+                    try await client.run(pipe, device: profile.installation, keeper: profile.keeper) {
+                        [weak self] hello in
+                        guard let self, token == generation else { throw CancellationError() }
+                        profile.installation = hello.device
+                        profile.keeper = hello.keeper
+                        let secondary = Standby.routes(profile: profile, active: route)
+                        if let credential, let session, !secondary.isEmpty {
+                            standby.configure(
+                                secondary, credential: credential, account: session.account, greeting: hello)
+                        }
+                        if recovered?.reusedLogin == true { standby.switched() }
+                        if directDestination != nil, let credential, profile.activeDirect?.mode == .automatic {
+                            startTools(using: credential, routes: routes)
+                        }
+                        changed?()
+                        seenSidebar = false
+                        try client.subscribe(.sidebar) { [weak self, weak client] result in
+                            guard let self, let client, client === bridge, token == generation else { return }
+                            switch result {
+                            case .success(.sidebar(let update)): accept(update)
+                            case .success(.facts(let update)): updateFacts(update)
+                            case .failure: if client.ready { client.close() }
+                            default: break
+                            }
+                        }
+                        // Only after the host and Keeper have both matched.
+                        // Avoid a second round trip on a high-latency network.
+                        // No sizing, focusing or input until the new Sidebar
+                        // confirms the terminal is present in this workspace.
+                        if knownKeeper, showing, !background, let selected {
+                            let terminal = terminals[selected] ?? Terminal(id: selected, host: self)
+                            earlyScreen = terminal
+                            terminal.attach()
+                        }
+                        try client.subscribe(.programs, single: true) { [weak self] event in
+                            guard let self, token == generation, case .success(.text(let text)) = event else { return }
+                            providers = text.split(separator: "\n").compactMap {
+                                let pair = $0.split(separator: "\t")
+                                return pair.count == 2 && pair[1] == "available" ? String(pair[0]) : nil
+                            }
+                        }
+                    }
+                } else if let session {
+                    try await openShell(on: session, token: token)
+                }
+                throw BridgeFailure.ended
+            } catch {
+                guard !Task.isCancelled, token == generation else { return }
+                let wasLive = online
+                let liveFor = liveSince?.duration(to: .now)
+                if wasLive {
+                    // Bridge.close invalidates the stream before run returns.
+                    // Measure only a previously visible, completed screen.
+                    if showing && !background, let terminal = selectedTerminal, terminal.live != nil,
+                        visible.contains(terminal.id), terminal.roaming == nil, lostAt == nil
+                    {
+                        lostAt = (terminal.id, prepared?.started ?? nextDirect?.started ?? .now)
+                    }
+                }
+                let previousAccount = ssh?.account
+                let proof = bridge?.greeting
+                let standbyRoute = wasLive && showing && !background && prepared == nil ? standby.take() : nil
+                var adopted = false
+                defer { if !adopted { standbyRoute?.session.close() } }
+                // An already verified replacement uses the same SSH login.
+                // Preserve its other channels, including previews and SFTP.
+                let keepTools =
+                    !background && directDestination != nil && ssh?.active == true
+                    && (nextDirect != nil || prepared?.session === ssh)
+                teardown(keepingMosh: profile.usesMosh, keepingTools: keepTools)
+                detail = error.localizedDescription
+                // Only transient path failures may keep a preview alive.
+                defer {
+                    if token == generation && state != .suspended {
+                        closeForwards()
+                        for browser in browsers { browser.stopPreviews() }
+                        for t in terminals.values where t.roaming != nil { t.detach() }
+                    }
+                }
+                switch error as? BridgeFailure {
+                case .hostKey(let key):
+                    state =
+                        profile.endpoint.fingerprints.isEmpty
+                        ? .verify(key)
+                        : .stopped(
+                            String(
+                                localized:
+                                    "SSH identity changed. Verify this fingerprint on the computer before pairing again.\n\(key)"
+                            ))
+                    return
+                case .authentication:
+                    state = .login
+                    temporaryCredential = nil
+                    pendingStorage = nil
+                    return
+                case .changedKeeper:
+                    state = .replaced
+                    return
+                case .changedDevice, .incompatible, .malformed, .remote:
+                    state = .stopped(error.localizedDescription)
+                    return
+                case .ended where !wasLive && retry.failures >= 3:
+                    state = .stopped(error.localizedDescription)
+                    return
+                default: break
+                }
+                if profile.mode == .shell && !shells.targets.isEmpty && shells.resumable == nil
+                    && !terminals.values.contains(where: { $0.roaming != nil })
+                {
+                    state = .stopped(String(localized: "SSH shell ended. Open a new shell to continue."))
+                    return
+                }
+                errorCount += 1
+                state = .suspended
+                if background {
+                    link = nil
+                    return
+                }
+                if prepared != nil || nextDirect != nil { continue }
+                if let standbyRoute, let previousAccount, let proof,
+                    profile.usesStandby, profile.routes.contains(standbyRoute.endpoint),
+                    profile.installation == proof.device, profile.keeper == proof.keeper
+                {
+                    let ready = try? await standbyRoute.refreshed(
+                        matching: previousAccount, greeting: proof, afterLossOf: selected)
+                    guard token == generation, !Task.isCancelled, !userStopped else { return }
+                    if background {
+                        link = nil
+                        return
+                    }
+                    if let ready, showing, profile.usesStandby,
+                        profile.routes.contains(ready.endpoint), profile.installation == proof.device,
+                        profile.keeper == proof.keeper
+                    {
+                        prepared = ready
+                        adopted = true
+                        continue
+                    }
+                }
+                let earlyFailure = authenticatedMs == nil && error as? BridgeFailure != .ended
+                let outage = earlyFailure && showing ? lostAt?.time.duration(to: .now) : nil
+                let conserving =
+                    constrainedPath || profile.route != nil || ProcessInfo.processInfo.isLowPowerModeEnabled
+                let delay = retry.delay(liveFor: liveFor, outage: outage, conserving: conserving)
+                if delay > .zero { try? await Task.sleep(for: delay) }
+            }
+        }
+    }
+
+    private func openShell(on session: SSHSession, token: UUID) async throws {
+        guard token == generation, session === ssh else { throw CancellationError() }
+        for terminal in terminals.values {
+            if let roaming = terminal.roaming, !roaming.matches(session) { throw BridgeFailure.changedDevice }
+        }
+        pendingShells = true
+        established()
+        startPendingShells()
+        await session.waitUntilClosed()
+        throw BridgeFailure.disconnected
+    }
+
+    // A login may finish while iOS is suspending the scene. Do not start
+    // programs until the foreground has confirmed this exact SSH transport.
+    private func startPendingShells() {
+        guard pendingShells, canInteract else { return }
+        pendingShells = false
+        if shells.targets.isEmpty { shells = profile.remote ?? ShellLayout() }
+        let fresh = shells.targets.isEmpty
+        if fresh { _ = shells.add(.init(program: profile.mode.multiplexer, session: profile.defaultSession)) }
+        // A raw shell cannot be resumed. Opening a replacement requires
+        // an explicit action, so that drafts cannot land at a new prompt.
+        syncShells()
+        if showing && !background && selectedTerminal?.roaming == nil { waitingForGrid = selected }
+        for id in shells.sidebar.ordered {
+            if let pipe = terminals[id]?.roaming {
+                pipe.setBackground(background)
+                continue
+            }
+            if fresh || shells.targets[id]?.program != nil {
+                startShell(id, create: fresh)
+            } else {
+                terminals[id]?.shellIssue = String(localized: "This SSH shell ended.")
+            }
+        }
+        reconcile()
+    }
+
+    // SFTP and TCP previews can open after the first QUIC grid. A
+    // separate SSH failure must not end a healthy terminal or screen.
+    private func startTools(using credential: Credential, routes: [Endpoint]) {
+        guard profile.activeDirect?.mode == .automatic, directDestination != nil, ssh?.active != true,
+            auxiliary == nil, !userStopped
+        else { return }
+        guard !background else {
+            toolsRetry.failed(BridgeFailure.disconnected)
+            return
+        }
+        let current = connectionID
+        auxiliary = Task { [weak self] in
+            do {
+                let (session, endpoint) = try await SSHSession.connect(routes: routes, using: credential)
+                guard let self, !Task.isCancelled, current == connectionID, directDestination != nil,
+                    profile.activeDirect?.mode == .automatic, profile.routes.contains(endpoint), !userStopped
+                else {
+                    session.close()
+                    return
+                }
+                auxiliary = nil
+                toolsRetry = StandbyRetry()
+                toolsEndpoint = endpoint
+                ssh = session
+                session.onClose { [weak self, weak session] in
+                    Task { @MainActor in
+                        guard let self, let session, self.ssh === session, self.directDestination != nil else { return }
+                        self.ssh = nil
+                        self.toolsEndpoint = nil
+                        self.toolsRetry.failed(BridgeFailure.disconnected)
+                    }
+                }
+                if online { resumeTools() }
+            } catch {
+                guard let self, !Task.isCancelled, connectionID == current else { return }
+                auxiliary = nil
+                toolsRetry.failed(error)
+            }
+        }
+    }
+
+    private func resumeTools() {
+        if let directDestination {
+            for browser in browsers { browser.resumePreviews(direct: directDestination) }
+        }
+        if let ssh {
+            for browser in browsers { browser.resumePreviews(on: ssh) }
+            for forward in forwards where !forward.active {
+                // Resume only after successful installation and Keeper checks.
+                do { try forward.resume(on: ssh) } catch { forward.close() }
+            }
+        }
+    }
+
+    private func established() {
+        resumeTools()
+        state = .online
+        detail = nil
+        connectedAt = .now
+        liveSince = .now
+        firstScreenMs = Self.elapsed(since: started)
+    }
+
+    private static func elapsed(since instant: ContinuousClock.Instant?) -> Int? {
+        guard let instant else { return nil }
+        let elapsed = instant.duration(to: .now).components
+        return Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)
+    }
+
+    func receivedGrid(_ id: TerminalID) {
+        guard waitingForGrid == id, showing, id == selected, !background, online else { return }
+        waitingForGrid = nil
+        firstGridMs = Self.elapsed(since: started)
+        if let lostAt, lostAt.id == id { lastRecoveryMs = Self.elapsed(since: lostAt.time) }
+        lostAt = nil
+    }
+
+    private func accept(_ update: Sidebar) {
+        let newLink = !seenSidebar
+        if newLink {
+            established()
+            seenSidebar = true
+        }
+        if layout != update { layout = update }
+        let order = update.ordered
+        let ids = Set(order)
+        if let earlyScreen {
+            if showing && !background, earlyScreen.id == selected, ids.contains(earlyScreen.id) {
+                terminals[earlyScreen.id] = earlyScreen
+            } else {
+                earlyScreen.detach()
+            }
+            self.earlyScreen = nil
+        }
+        for (key, value) in terminals where !ids.contains(key) {
+            value.browser.reset()
+            value.detach()
+            terminals[key] = nil
+            facts[key] = nil
+        }
+        for id in order where terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
+        if selected == nil || !ids.contains(selected ?? 0) {
+            selected = update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first
+            saveSelection()
+        }
+        if newLink && showing && !background { waitingForGrid = selected }
+        reconcile()
+        if newLink, let terminal = selectedTerminal, terminal.ready { receivedGrid(terminal.id) }
+    }
+
+    private func updateFacts(_ update: Facts) {
+        guard terminals[update.id] != nil, facts[update.id] != update else { return }
+        let old = facts.updateValue(update, forKey: update.id)
+        if old?.name != update.name || old?.program != update.program {
+            let caption = update.name.isEmpty ? (update.program as NSString).lastPathComponent : update.name
+            if terminals[update.id]?.menuName != caption { terminals[update.id]?.menuName = caption }
+        }
+        if let old, update.needsAttention,
+            update.marks > old.marks || (old.status != update.status && update.status != "idle")
+        {
+            onStatus?(update)
+        }
+    }
+
+    private func saveSelection() {
+        guard profile.selected != selected else { return }
+        profile.selected = selected
+        changed?()
+    }
+
+    func select(_ id: TerminalID) {
+        guard terminals[id] != nil else { return }
+        if selected != id {
+            waitingForGrid = nil
+            lostAt = nil
+            if let old = selectedTerminal {
+                if old.keyboard && Preferences.shared.keyBar.keepKeyboard { terminals[id]?.keyboard = true }
+                old.drawing = false
+                old.keyboard = false
+                old.modifiers = 0
+                old.locked = 0
+            }
+            selected = id
+            saveSelection()
+        }
+        reconcile()
+        onSelect?()
+        if online && profile.mode == .moonship { perform(.focus(id)) }
+    }
+
+    var showing = false {
+        didSet {
+            bridge?.interactive = showing
+            if !showing {
+                overview.interrupt(host: self)
+                waitingForGrid = nil
+                lostAt = nil
+            }
+        }
+    }
+    func reconcile() {
+        if let item = floating, terminals[item.id] !== item || selected == item.id { floating = nil }
+        var next = (showing && online) ? group?.ids ?? [] : []
+        let preview = !next.isEmpty && !minimized && !previewTooSmall && !background ? floatingPreview : nil
+        if let preview { next.append(preview.id) }
+        for id in visible where !next.contains(id) {
+            if profile.mode == .moonship { terminals[id]?.detach() } else { terminals[id]?.setPreviewOnly(false) }
+        }
+        visible = next
+        for id in next {
+            guard let terminal = terminals[id] else { continue }
+            terminal.setPreviewOnly(terminal === preview)
+            if profile.mode == .moonship { terminal.attach() } else { terminal.restoreSize() }
+        }
+        guard profile.mode == .moonship else { return }
+        standby.setVisible(!next.isEmpty && !background && profile.usesStandby)
+        recent.removeAll { next.contains($0) || terminals[$0] == nil }
+        recent.append(contentsOf: next)
+        trimCache()
+        focusChanged()
+    }
+
+    func trimCache(aggressive: Bool = false) {
+        let limit = aggressive ? visible.count : max(visible.count, 6)
+        while recent.count > limit {
+            let old = recent.removeFirst()
+            if !visible.contains(old) { terminals[old]?.purgeScreen() }
+        }
+    }
+
+    private func focusChanged() {
+        guard let bridge, bridge.ready else {
+            focusedTerminal = nil
+            return
+        }
+        let now = showing && canInteract ? selected : nil
+        guard now != focusedTerminal else { return }
+        if let old = focusedTerminal, terminals[old] != nil {
+            _ = try? bridge.subscribe(.focused(old, false), single: true) { _ in }
+        }
+        if let now {
+            _ = try? bridge.subscribe(.focused(now, true), single: true) { _ in }
+        }
+        focusedTerminal = now
+    }
+
+    func request(_ command: Request) async throws -> Reply {
+        guard canInteract, let bridge else { throw BridgeFailure.disconnected }
+        let result = try await bridge.request(command)
+        guard self.bridge === bridge else { throw BridgeFailure.disconnected }
+        return result
+    }
+
+    func perform(_ command: Request, result: ((Reply) -> Void)? = nil) {
+        if profile.mode != .moonship {
+            changeShell(command)
+            return
+        }
+        let token = generation
+        Task {
+            do {
+                guard token == generation else { return }
+                let reply = try await request(command)
+                if token == generation { result?(reply) }
+            } catch { if token == generation && online { notice = error.localizedDescription } }
+        }
+    }
+
+    func open(_ command: Request) {
+        perform(command) { [weak self] reply in
+            guard let self, case .opened(let id) = reply else { return }
+            // The reply and the Sidebar are different streams. Either can win.
+            if terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
+            zoomed = false
+            fullScreen = false
+            select(id)
+        }
+    }
+
+    func resumeNewKeeper() {
+        for browser in browsers { browser.reset() }
+        profile.forgetSession()
+        clearWorkspace()
+        changed?()
+        connect()
+    }
+
+    func disconnect(permanent: Bool = true) {
+        overview.interrupt(host: self)
+        generation = UUID()
+        userStopped = permanent
+        link?.cancel()
+        link = nil
+        teardown(keepingMosh: !permanent && profile.usesMosh && state == .suspended)
+        if permanent {
+            floating = nil
+            closeForwards()
+            lostAt = nil
+            roundTrips = TimingSamples()
+            waitingForGrid = nil
+            lastRecoveryMs = nil
+            errorCount = 0
+            lastModels = [:]
+            temporaryCredential = nil
+            pendingStorage = nil
+            for terminal in terminals.values { terminal.keyboard = false }
+            for browser in browsers { browser.reset() }
+        }
+        state = .idle
+    }
+
+    private func teardown(keepingMosh: Bool = false, keepingTools: Bool = false) {
+        standby.reset(clearCount: userStopped)
+        connectionID = UUID()
+        earlyScreen?.detach()
+        earlyScreen = nil
+        checking = false
+        healthCheck?.cancel()
+        healthCheck = nil
+        activeProbe?.cancel()
+        activeProbe = nil
+        focusedTerminal = nil
+        for terminal in terminals.values where !keepingMosh || terminal.roaming == nil { terminal.detach() }
+        visible = []
+        let old = bridge
+        bridge = nil
+        old?.close()
+        for browser in browsers { browser.suspendPreviews(keepingSSH: keepingTools) }
+        if !keepingTools {
+            for forward in forwards { forward.suspend() }
+        }
+        auxiliary?.cancel()
+        auxiliary = nil
+        directDestination = nil
+        if !keepingTools {
+            ssh?.close()
+            ssh = nil
+            toolsEndpoint = nil
+            toolsRetry = StandbyRetry()
+        }
+        latency = nil
+        connectedAt = nil
+        liveSince = nil
+        pendingShells = false
+    }
+
+    func active(_ active: Bool) {
+        let returning = background
+        background = !active
+        for terminal in terminals.values { terminal.roaming?.setBackground(!active) }
+        if !active {
+            overview.interrupt(host: self)
+            for page in browsers.flatMap(\.pages) where page.inspectable { page.inspectable = false }
+            waitingForGrid = nil
+            lostAt = nil
+            healthCheck?.cancel()
+            healthCheck = nil
+            activeProbe?.cancel()
+            activeProbe = nil
+            checking = false
+            bridge?.pauseHeartbeat()
+            focusChanged()
+            standby.setVisible(false)
+            if floating != nil { reconcile() }
+            for id in visible { terminals[id]?.releaseSize() }
+        } else if online && returning {
+            verifyPath()
+        } else if state == .suspended && !userStopped {
+            connect()
+        } else if returning && state == .dialing {
+            // The app may have left the foreground between SSH login
+            // and the first verified sidebar, before "online" was set.
+            bridge?.probe(fresh: true)
+        }
+    }
+
+    // Keep the last complete screen while checking the existing link.
+    // A pong queued before suspension cannot authorize new input.
+    private func verifyPath() {
+        guard !background, online, !checking, bridge?.ready == true || ssh != nil else { return }
+        let current = connectionID
+        checking = true
+        if let bridge, bridge.ready {
+            bridge.probe(fresh: true)
+        } else if let ssh {
+            activeProbe = Task { [weak self] in
+                do {
+                    let before = ContinuousClock.now
+                    try await ssh.probe()
+                    guard !Task.isCancelled, let self, self.ssh === ssh, checking else { return }
+                    activeProbe = nil
+                    let elapsed = before.duration(to: .now).components
+                    let ms = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+                    latency = ms
+                    roundTrips.add(ms)
+                    healthCheck?.cancel()
+                    healthCheck = nil
+                    checking = false
+                    startPendingShells()
+                    reconcile()
+                } catch { if !Task.isCancelled, self?.ssh === ssh { ssh.close() } }
+            }
+        }
+        let pendingInput = (bridge?.unacknowledgedWrites ?? 0) > 0
+        let grace = pendingInput ? 5_000 : min(2500, max(700, Int((latency ?? 80) * 6)))
+        healthCheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(grace))
+            guard !Task.isCancelled, let self, current == connectionID, checking else { return }
+            if let bridge { bridge.close(BridgeFailure.timeout) } else { ssh?.close() }
+        }
+    }
+
+    func retryIfWaiting() {
+        if !userStopped && !background {
+            if state == .suspended {
+                connect()
+            } else if online, !checking {
+                // A satisfied path notification can just be an update
+                // from a VPN. Keep the authenticated stream usable and
+                // don't restart its outstanding ping or its deadline.
+                if let bridge {
+                    bridge.probe()
+                } else if let ssh, activeProbe == nil {
+                    activeProbe = Task { [weak self] in
+                        defer { if !Task.isCancelled { self?.activeProbe = nil } }
+                        do { try await ssh.probe() } catch { if !Task.isCancelled, self?.ssh === ssh { ssh.close() } }
+                    }
+                }
+            }
+        }
+    }
+}

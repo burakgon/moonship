@@ -1,0 +1,732 @@
+# Moonship on iPhone and iPad
+
+Open an existing Moonship workspace over Direct or SSH, use a computer
+with an SSH server, or open a remote desktop with OpenScreens.
+The iPhone Duo cover and inner display use the same
+terminal, keyboard state, selection and drafts. With enough space, a pane
+group follows the fold. For three or more panes, the client keeps the
+order and stacks neighbors on each side. The optional watch app uses the
+paired phone. English and Turkish are included.
+
+[Türkçe kullanım rehberi](KULLANIM.md)
+
+## Install from source
+
+Use an Apple Silicon Mac with Xcode 27.2, the iOS and watchOS SDKs,
+rustup and Python 3. Install an iOS 27.1 or later runtime
+to test with Simulator. The watch app targets watchOS 27.1. Run the commands
+from the repository root.
+
+```sh
+mobile/Scripts/prepare.sh
+open mobile/Moonship.xcodeproj
+```
+
+Preparation installs the pinned Rust 1.100.1 toolchain and two arm64
+targets, builds the local engine, generates the project and combines the
+Swift package pins from Bridge and Screens. It extracts the pinned
+OpenScreens 1.6.6 sources into `target/OpenScreensKit` and applies the
+[mobile compatibility changes](Screens/Compatibility.patch) there.
+Use `MS_OPENSCREENS_REPOSITORY` for a local Git repository containing
+commit `846874a0260d109282f5fb338650cfcdcd14148a`. Otherwise the script
+clones the tag into `target`. It leaves the original repository untouched. It uses [XcodeGen 2.49.1](https://github.com/yonaskolb/XcodeGen/releases/tag/2.49.1).
+If that version is missing from the executable search path, preparation
+downloads and verifies the release archive, then caches it in `target`.
+It leaves an existing system installation alone. Repeat after changing Rust, the spec, package
+pins, resources or the file list. Edit `project.yml` instead of the
+generated Xcode project. The Moonship scheme runs the app and hosted
+tests. MoonshipFlows uses an isolated fixture. MoonshipWatch runs the
+companion on a paired watch.
+
+For a development install, pair a device in Xcode and enable Developer
+Mode. Use the team that owns the bundle identifiers or change all three
+identifiers, their companion reference and the scripts together. With
+the device unlocked and its UDID and Apple team ID in the shell, run
+
+```sh
+xcrun devicectl list devices
+DEVELOPMENT_TEAM="$TEAM_ID" mobile/Scripts/install.sh "$PHONE_UDID"
+```
+
+The install script allows Xcode to provision the development build,
+verifies the signed app, Live Activity extension, watch companion and
+acknowledgements, and lists the installed version. Set `MOONSHIP_LAUNCH=1`
+to open it after installation. An installed development build depends
+on a valid signing profile.
+
+## Connect a computer
+
+1. On the computer, use an account you control with SSH access. Choose
+   **Moonship** for the desktop's Bridge, terminals and agents. Moonship
+   must be installed on that computer and support `moonship bridge serve`.
+   Use **SSH** for a plain shell, or choose a named tmux, Zellij or Herdr
+   session. The named program must be installed there.
+2. Tap **Add a computer**. Enter its address and username, import a
+   connection card or scan its QR code. The optional alternate address
+   must lead to the same SSH service. A jump host must already be verified.
+   SOCKS5, HTTP CONNECT and HTTPS CONNECT are also available.
+3. Verify a new host's SHA256 fingerprint on the computer. A card made
+   there includes its public fingerprints. Sign in with a password, an
+   on-device key or an unencrypted Ed25519 OpenSSH or P-256 PEM key.
+   For a generated key, copy its public half to the intended account's
+   authorized keys before signing in. Moonship does not edit that file.
+4. Use **Save in Keychain** to remember a password on this device.
+   **Connect on launch** controls whether to start the connection
+   automatically. If a host key or computer identity changes, investigate
+   it before pairing again. Review replacement Keeper sessions explicitly.
+
+Generate a card on the destination Mac with Remote Login already enabled.
+The optional second address can be a LAN address for the same Mac.
+
+```sh
+MOONSHIP_ALTERNATE=studio.local mobile/Scripts/pair.swift studio.example.net target/pair Studio
+open target/pair/MoonshipPair.png
+```
+
+The card contains host addresses, port, name, username and public key
+fingerprints. Share it privately. `MOONSHIP_ADDRESS` on the install command
+can copy the local Mac's connection card directly to the paired phone.
+The app consumes this file once. Do not put secrets in card files, build
+settings, launch arguments or source control.
+
+## Moonship Direct on a Mac
+
+Direct carries the Moonship terminal over QUIC. Tailscale is optional.
+Use a local network, a reachable VPN address or an address you enter.
+For an ordinary SSH host, a jump host or a proxy, continue using SSH.
+
+1. On a Mac with Moonship installed, run `mobile/Scripts/direct.sh build`
+   to create `target/Moonship Direct.app`. Run `mobile/Scripts/direct.sh install`
+   to place the signed menu bar app in `~/Library/Application Support/Moonship/Tools`.
+   Stop and quit an earlier copy first. The script uses an Apple Development
+   identity if available. Choose one with `MS_MAC_SIGN_IDENTITY`. Without
+   one it signs ad hoc. Installation does not start a service or add a login item.
+2. Open Moonship Direct on the Mac. Select the addresses that should accept
+   connections, review optional access and click **Start**. The usual port
+   is UDP 47761. Select a new local address if your DHCP assignment changes.
+   Local Bonjour announcements have a separate switch. Closing the window
+   leaves the helper running. **Stop** closes its connections.
+3. In the phone app, sign in to the intended Mac over verified SSH using a
+   Moonship profile. Open **Computers → Moonship Direct → Pair this iPhone
+   or iPad**. **Allow terminal access** authorizes this device to run a
+   terminal as that Mac user. The phone generates the private key. The Mac
+   issues a device certificate valid for up to 90 days. Do this only on a
+   device and account you control.
+4. Leave **Direct address** blank to try the saved addresses. A dedicated
+   address overrides them for Direct. **Check Direct** checks the paired
+   service and reports a round trip. **Apply and connect** uses the selected
+   mode. Look for **Direct · QUIC** on an active Direct connection.
+
+| Mode | Behavior |
+| --- | --- |
+| Automatic | Try Direct first. Use SSH for files and general forwards and as a backup if UDP is unavailable. |
+| Direct only | Keep the SSH connection closed. Use the Bridge, authorized video and preview services. SSH tools stay unavailable. |
+| SSH only | Keep the pairing and use SSH for this computer. |
+
+Use the device fingerprint in Moonship Direct on the Mac to revoke access.
+**Revoke on Mac** also works from the phone with SSH access. **Forget on
+this device** removes only the phone's copy. Keep the state under
+`~/Library/Application Support/Moonship/Direct` private. It includes the
+helper's signing material. Never publish it in a connection card.
+
+## Find computers and servers
+
+- **Computers → Find computers → Local network** starts Bonjour discovery
+  on request. It looks for SSH and Moonship announcements. In Remote
+  desktop the same action looks for Screen Sharing and VNC. Select a row
+  to fill the address, then verify the computer before signing in.
+- **Tailscale → Find online computers** reads `tailscale status --json`
+  on a computer you select. Use a signed-in SSH connection or a paired
+  helper with **Share the Tailscale device list over Direct** enabled.
+  An imported status file represents the time of export and triggers
+  no connections. Devices hidden from the account stay out of this list.
+- Online status is a directory hint. The verified filter requires an
+  active session or a response from an already paired Direct endpoint.
+  The app checks at most three paired endpoints at once. A row cannot
+  authorize a new address, account or key.
+- Choose **Find development servers** to read local TCP listeners for
+  recognized development tools owned by the selected account. This
+  requires `lsof` on that computer and considers ports 1024 and above.
+  Results are candidates. Choose HTTP or HTTPS and confirm **Open tunnel**.
+  A paired Mac must allow **Preview development servers over Direct** for
+  a Direct preview. A standalone preview can open while the Terminal is
+  stopped. Its listener closes when dismissed or sent to the background.
+
+## Remote desktop and live windows
+
+**Remote desktop** (⇧⌘R) opens the [OpenScreens](https://github.com/burakgon/OpenScreens/releases/tag/v1.6.6)
+session UI inside Moonship. A desktop has its own address, port and login.
+It works independently of SSH and the Direct helper. On a Mac, allow
+the intended account under **System Settings → General → Sharing → Screen
+Sharing**. Try **High Performance** on a compatible Mac. **Standard** and
+**Full Quality** are available too. VNC and RDP are separate choices. Some VNC
+servers send unencrypted pixels. Use a trusted network or VPN.
+
+Choose **View only** to disable input. On a partially opened Duo, the
+trackpad can use the lower part of the screen. Clipboard sharing is a
+separate choice. Saving an address does not save a password. Use the
+saved desktop's context menu to forget its login. **Trusted screens**
+lists remembered identities. Removing an identity also removes matching
+screen logins for that host and port. Confirm any changed fingerprint
+on the computer before trusting a replacement.
+
+**Live screens** uses the paired Mac helper for a single window or
+display, including a browser or simulator. It sends no audio. Stop Direct
+before changing access. Enable **Share displays and windows**, grant macOS
+screen recording permission if desired, then start Direct again. Control
+also requires **Allow keyboard and pointer control**, macOS Accessibility
+access and an explicit choice on the phone. A connected Terminal is
+optional. A paused connection stops control. Wait for a fresh picture
+and enable it again before sending input.
+
+Choose **Take control**. A partially opened Duo uses one side for the
+picture and the other for the OpenScreens trackpad gestures. In laptop
+posture the trackpad sits below the picture. Use **Show trackpad** on
+the cover or flat display. Move with one finger, scroll with two and
+use **Center pointer** to return to the center of the picture. Pinch on
+the picture to zoom. **Use direct touch** hides the trackpad.
+**Fill screen** enlarges the image without stretching it. Pan to see
+the edges, or choose **Fit screen** for the entire picture. In full
+screen, drag **Show controls** to either edge to uncover a remote button.
+When control is on, **Stop control** stays within reach beside it.
+
+| Video profile | Longest edge | Frame rate ceiling | Target bit rate |
+| --- | ---: | ---: | ---: |
+| Adaptive | 1,600 px | 60 fps | 6 Mb/s |
+| High detail | 2,048 px | 60 fps | 12 Mb/s |
+| Low data | 960 px | 30 fps | 1.8 Mb/s |
+
+The meter counts completed draws. Static views may report zero. Rates
+depend on the captured surface, encoder, network and receiver. A
+**Browser** preview loads a web app locally, **Desktop tabs** works with
+existing Chromium pages and **Live screens** streams pixels from a window.
+
+## Working from the phone
+
+- Pinch inward to see one card per tab in Sidebar order. The current
+  tab stays in its place. The overview scrolls just enough to show the
+  selection. Previews keep the split directions even on the Duo cover. Reverse the
+  pinch to stay put. Tap a panel or spread two fingers on it to open it.
+  The midpoint picks the pane even if your fingers touch different tiles.
+  Spread them over a divider to restore the split on a large screen.
+  On a phone this keeps the selected adjacent pane in focus.
+  Change font size in Settings.
+- A phone or narrow window shows one working pane. Swipe left to bring
+  in the pane to its right. Swipe up to bring in the pane below. The
+  small map above the keys follows your finger. Start a vertical swipe
+  by either side edge to change panes while reading history or using an
+  app that handles scrolling. Drag down in the middle to read history.
+- Tap the diagonal arrows beside the keyboard button for full screen.
+  In a wide split, use the arrows in a pane heading. Drag the return
+  button away from text and tap it to bring back the controls.
+- In wide windows, choose **Show split** to work in neighboring panes.
+  Dense splits use readable rows and keep the focused pane visible
+  above the keyboard. Groups of up to twelve panes preserve desktop
+  order without changing the original layout.
+- The window with an × in the toolbar closes the active terminal. The ×
+  on a row or preview targets that terminal. Review its name and running
+  program before confirming. **Undo** keeps the original process alive
+  for eight seconds, or twenty with VoiceOver. **Close now** acts immediately.
+- Tap a web link in terminal output to review its complete address, even
+  when wrapped. **Open on this device** uses the built-in browser. A
+  localhost tunnel needs separate confirmation. **Open on computer**
+  requests the default browser of the computer that supplied the link.
+  On Direct, enable **Let paired devices open web links on this Mac** in
+  the Mac app. This is off by default and independent of site previews
+  and screen access. Over SSH the account needs a graphical session on
+  macOS or Linux. A lost acknowledgement never retries the open.
+- Tap **…** for **Workspace tools**. The search row opens **Commands**.
+  Open **Terminal** for selection, history, moving or splitting a pane.
+  The tools become a single list at accessibility text sizes. Use the
+  list icon in **Settings** to jump to a section such as **Drafts**.
+- Use **Commands** (⌘⇧P) to find actions and **All terminals** (⌘P) to
+  switch. ⌘1 through ⌘8 select numbered terminals and ⌘9 selects the last.
+  ⌘⇧E opens the composer. ⌘⇧T cancels a pending close. Customize keys,
+  gestures, themes and cursor style in **Settings**. The composer keeps
+  one editor when the controls move above it in landscape. **Insert**
+  pastes, and **Send** also presses Return. The **Draw shortcut** guide
+  sits beside the pad on a wide screen and uses the other panel when
+  the display is divided.
+- Open **Key bar** from the keyboard’s + menu or Settings. Choose keys
+  for each side of the hinge, change their order and adjust repeat speed.
+  The two sets scroll together on the cover. Enable **Keep keyboard when
+  switching panes** to type across terminals without reopening the keyboard.
+- Drag over terminal output to read at your own pace. Flick to coast
+  and touch to stop. A partial row stays in place in scrollback. In
+  mouse-aware programs such as Codex, the phone sends wheel events and
+  follows the rows that move, keeping fixed controls in place. These
+  programs decide which rows to send and when scrolling ends.
+- Scroll into history or choose **+ → Terminal history → Earliest output**
+  (⌘↑). The timeline takes the place of the key bar so every line stays
+  visible. Drag to an earlier point and release to fetch that screen. Use
+  ⇧⌘↑ and ⇧⌘↓ for a page at a time, or the page buttons on a divided
+  display. Tap **Live** (⌘↓) to return. The menu can also copy a terminal
+  ID or select the visible text. In shells that emit OSC 133 prompts,
+  ⌥⇧⌘↑ and ⌥⇧⌘↓ visit previous or next observed prompts. The app tracks
+  up to 512 prompt rows. While reading history, resizing the window scales
+  the current grid and defers the host resize until you return to live
+  output. A real column change invalidates the old prompt coordinates.
+- Open **Floating terminal** (⇧⌘M) or choose **Keep in view** on a Sidebar
+  row to follow a second terminal on the same computer. Drag its title
+  to a corner. Tap the preview to exchange terminals. The preview sends
+  no input or size changes. Minimize it to stop following live output.
+- Drag a Sidebar row or pane title to a terminal edge. The highlighted
+  half shows the drop direction. To make a separate tab, drop the title
+  on the computer's heading. Use ⌥⌘ and an arrow to focus a neighbor,
+  ⌃⌥⌘ and an arrow to move a pane, ⌃⌘ and an arrow to resize a split,
+  and ⌃⌘D to fit a new pane to the available space.
+- In an SSH workspace, **Sessions and tabs** (⌘J) lists named tmux,
+  Zellij and Herdr sessions. Attach to a session, open another tab or
+  select an existing tab. Outside a multiplexer this menu can start a
+  separate shell without disturbing the other tabs.
+- The terminal can copy, search history and forward mouse events. Draft
+  a message, dictate locally with available speech assets, attach a screen
+  or upload a file. Review the draft before sending. **Ask** and **Task**
+  use providers installed on the host. Agent availability and permissions
+  depend on the computer.
+- In **Agents**, use the magnifier to search the prompts and replies of
+  the current conversation. Tap a result to jump to its prompt. Open a
+  table to scroll it on its own. Use **Quote answer** to select a passage,
+  add a comment and insert it in the draft. The draft waits for **Send**.
+- Use **Activity → Saved chats** for an existing local conversation on
+  the selected computer. See [saved chats](#saved-chats) for limits and
+  what the computer sends.
+- Open **Activity → Agent usage** or search for **Agent usage** in
+  Commands. Choose Codex or Claude Code, then tap **Read usage**. Tap a
+  bar to inspect one response. Tap it again to see the totals. VoiceOver
+  can step through responses with the adjustable chart.
+- To install or update the desktop's agent integration, use **Commands →
+  Set up agents**. Review the files for Claude Code, Codex, OpenCode or
+  Pi. The client runs the installed Moonship CLI's dry run again at
+  confirmation, and stops if the plan or session changed. It never passes
+  the force flag. Codex, OpenCode and Pi share the skill file. Removing
+  it affects all three. A new Codex session hook needs approval in Codex.
+- **Files** uses SFTP. Open **Save to Files** from a file's menu or select
+  **Upload** for a file-backed transfer. You can also drag a single file
+  from Files onto a terminal in Split View. Review the destination before
+  uploading. **Insert path in terminal** adds a shell-quoted path and
+  leaves Return to you. A transfer starts with eight 32 KiB requests and
+  can grow to 32, with up to one MiB of file data in flight per direction.
+  Keep the transfer open until it completes.
+  Preview downloads up to 32 MiB and attach images or draft attachments up
+  to 64 MiB. Edit UTF-8 text up to 512 KiB. Replacement rereads the
+  source and checks the file mode before the final rename. A concurrent
+  writer can still race that last step. Replacing a file changes its inode
+  and may lose extended attributes or break hard links. Use version control.
+- **Changes** reads the active folder's Git repository. Review a file's
+  patch and confirm before staging or unstaging. These actions change the
+  computer's real index. In a Moonship workspace, tap a line and use the
+  speech bubble to add it to an agent draft. The context menu can add the
+  surrounding change. Sending requires another action.
+- **Browser** previews a site through a local forward. Enter a
+  port, paste a URL or choose a recent local address visible in the
+  terminal. Suggestions contain only the scheme, localhost and port.
+  No port scan runs. Confirm before opening a tunnel. In **Page options**,
+  **Tabs** groups or reorders WebKit pages. **Capture and share** holds
+  screenshot markup and short silent recordings. Use **Inspect page** to
+  prepare feedback. Edit a URL directly in the address bar with a tap
+  or ⌘L. **Full screen** hides the controls. **Show controls** brings
+  them back. Drag that button out of the way to reach a link underneath.
+  Browser state is local to the app.
+- Add a small or medium Moonship widget to the Home Screen, an accessory
+  to the Lock Screen, or **Open Moonship** to Control Center. The three
+  destinations are **Terminals**, **Activity** and **Commands**. Siri and
+  Shortcuts can open the same views. Launchers carry no address, login,
+  terminal content or command. The app lock still applies.
+- In **Settings**, enable app lock, draft recovery, agent alerts and watch
+  access separately. Draft recovery uses device-local encryption. Old
+  entries expire after seven days on access. Recovered drafts open for
+  review. A Live Activity carries counts only. A paired watch can request
+  agent summaries and confirm replies while the phone app is open and
+  unlocked. It receives no SSH key and cannot type into a shell.
+
+## Saved chats
+
+Choose Codex, Claude Code, OpenCode or Pi, then tap **Find saved chats**.
+The computer runs Python 3 over SSH and returns up to 12 recent project
+names, dates and conversation titles or first prompt excerpts. These may
+contain sensitive information. Select one to read up to 64 recent message
+excerpts. **Follow for 5 minutes** watches the same local record while
+this view stays open. A channel closes on departure. Switching providers,
+changing connections or entering the background clears the list and view.
+The phone does not save these transcripts. Copying text and opening
+links are separate actions.
+
+The reader looks in the local configuration directories of the SSH user.
+It uses the [Codex event records](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs)
+in `$CODEX_HOME/sessions`, [Claude Code transcripts](https://code.claude.com/docs/en/sessions)
+in `$CLAUDE_CONFIG_DIR/projects` and [Pi session files](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)
+in `$PI_CODING_AGENT_DIR/sessions`. Unset variables use the usual local
+defaults. For [OpenCode](https://opencode.ai/docs/troubleshooting/) it
+opens the default `opencode/opencode.db` under `$XDG_DATA_HOME` or
+`~/.local/share` in read-only mode. It recognizes the
+[session tables](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/session/sql.ts)
+and the earlier message and part tables.
+
+Only supported user and assistant text is shown. Tool output, internal
+events and attachments are excluded. A tool result pasted into an ordinary
+message is visible. Local formats may change. The reader limits the search
+and size of each record. For line-based logs, it checks up to 24 files,
+reads the first 512 KiB for metadata and up to 4 MiB at the end of the
+chosen file for messages. Older branches, truncated lines and unrecognized
+entries can be missing. Each response carries up to 192 KiB of message text.
+
+For a running terminal, switch to it directly. **Resume in new terminal**
+asks the installed agent on a Moonship computer to open a session by ID in
+its saved folder. Confirm the computer and folder first. The phone checks
+the selected record again and uses a fixed argument list. It sends no
+prompt or approval. A running agent may open a second session. Availability
+depends on the agent and whether the original project still exists.
+
+## Usage on a computer
+
+Reading is opt-in, per provider and per computer. The command uses Python
+3 on that computer, over the existing SSH connection. It examines up to
+4 MiB from each of the six most recently updated local session files. It
+stops at the first file with usable counters. It returns up to 12 samples
+of numeric input, cache reads, output and times. It also shows the most
+recent recorded Codex quota windows when available. These can be stale.
+Refreshing reads the local files again. It never asks the provider for a
+new balance. No transcript, name, account key or path goes to the phone.
+The view clears when switching providers or entering the background.
+
+The format follows the Codex [rollout policy](https://github.com/openai/codex/blob/main/codex-rs/rollout/src/policy.rs)
+and [token events](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs).
+Codex total input includes cache reads. For [Claude Code local sessions](https://code.claude.com/docs/en/how-claude-code-works)
+the chart adds [input, cache writes and cache reads](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+Repeated cumulative Codex counters and repeated Claude message IDs count
+once. The log formats can change. Large, malformed, unrecognized or
+incomplete records can be skipped. Usage represents a sample from this
+host and can differ from provider totals.
+
+## Browser tabs on the desktop
+
+Use **Browser → Desktop tabs** to work with a Chromium tab that is
+already open in desktop Moonship. Start the desktop first. This optional
+view needs Python 3 on the computer's executable path and a Moonship SSH
+workspace. **View desktop tabs** starts a temporary, unfocused Helper in
+the current Terminal. The phone receives the tab list, including the
+titles and URLs of signed-in pages. The UI displays titles and hostnames.
+Choose a tab to get a still image. Tap once to hide or show the controls
+and double-tap to zoom. Pinch and pan locally, use **Refresh**
+to fetch the latest image, or open **Page elements** to click or hover
+by accessible name. To edit a named, enabled text or search field, enter
+a single line of up to 2,048 UTF-8 bytes. For a select menu, use the
+HTML option value. Review the target before confirming. The site can
+react as soon as the value changes. Keep credentials and secrets out of
+these fields.
+
+Moonship rechecks the tab, URL, role, name and state after confirmation.
+If a capture fails, use **Refresh** to take a new one. An operation that
+lost its reply is never sent again automatically. Back, Forward, scrolling,
+viewport changes, reload, DevTools and recording affect the computer.
+Use **Show on computer** before recording a hidden tab.
+
+Moonship checks readiness with `moonship browser status`. The Helper
+sends only the supported actions over the same private Unix socket as
+the desktop CLI. The desktop checks each request against the live
+Terminal. A separate temporary Unix socket links the Helper to the SSH
+channel. No TCP debugging port is opened. Form values stay out of process
+arguments and shell history. Closing the view releases the Helper. The
+desktop tabs stay with their original terminals. After abrupt loss of
+contact the computer can take up to two minutes of inactivity to clean
+up the channel. A page recording can continue on the computer for up to
+60 seconds. Another user or agent can change the page at any time.
+
+## Simulators over SSH
+
+Open **Simulators** on a computer with Xcode. Select a booted simulator
+and use **Live** to refresh the preview. Under **Device controls**, choose
+the active display or a specific panel on a Duo. In view-only mode tap
+once to hide or show controls, double-tap to zoom and use **Mark up**
+to draw and draft feedback. With control on, taps go to the simulator.
+For Apple touch, drag and pinch actions, install the optional
+[devicehubctl](https://github.com/ChrisThoma/devicehubctl) helper on the
+Mac that runs the simulator. From the repository root on that Mac, run
+
+```sh
+mobile/Scripts/simulator-controls.sh
+```
+
+The script builds a pinned release in a temporary directory. It installs
+the tool and license in `~/Library/Application Support/Moonship/Tools`.
+It leaves an existing helper alone. This host tool depends on Xcode
+internals. Check compatibility again after updating Xcode. The app also
+finds an existing `devicehubctl` in the account's executable search path.
+Use **Control simulator** to enable input. The menu can rotate the
+simulator and move a Duo between cover, book and open positions.
+
+For Android, choose **Find Android emulators**. This can start the
+computer's `adb` server. The host needs Android SDK platform-tools and a
+running local emulator. Tap, hold, swipe, rotate, Home and Back are
+available. Device controls check the selected emulator and orientation
+before sending an action. If the screen changes during a gesture, refresh
+and try again. Physical phones are outside the simulator viewer.
+
+## Connection behavior
+
+The computer keeps Moonship sessions alive. After a break the phone
+keeps the last complete image, verifies the host, installation and Keeper,
+then requests a fresh screen. A path update from iOS or a new grid size
+on an open stream keeps the keyboard usable. If the connection really
+breaks, keys typed offline are discarded. If the last input might have
+arrived, check that pane for the result before choosing **Resume typing**.
+The app does not repeat earlier keystrokes or block unrelated panes.
+**Settings → Diagnostics** separates login, terminal list, first grid,
+transport latency and observed recovery times.
+
+If a previously responsive connection goes silent, a visible
+workspace can check a new route while the original stays open. The new
+route must prove the same account, host key, installation and Keeper,
+then answer a ping. Progress on the old route cancels this check. An
+unconfirmed keystroke, another active SSH channel or a pending operation
+such as creating a pane prevents this early handover. Resizing the
+terminal while folding does not block it. On foreground resume, a
+previously quick route can begin this check after the greater of 180 ms
+or eight measured round trips. Original input stays paused until a
+fresh reply arrives. The normal foreground floor is 500 ms.
+
+For a Moonship connection using SSH without a jump host or proxy, open
+**Computers → Keep a standby connection**. This optional setting costs battery, data and one
+extra SSH login. The standby tries the alternate address first when
+configured. If it is unreachable, the app can use the same address as
+the active connection. This helps with an individual socket failure.
+Both connections can fail in a network outage.
+
+The idle connection has no terminal subscriptions and closes when the
+workspace is hidden or the phone app enters the background. On a break
+the app requires a fresh response from this session before using it.
+If the standby drops or times out while the main session is answering,
+Moonship tries to prepare another one with increasing delays. A rejected
+login or changed identity stops these attempts. The primary connection
+can recover on its own with the setting off.
+
+While a previously live terminal is visible, a lost connection can retry
+more frequently for two minutes. Low Power Mode, a constrained network
+or an indirect route shortens this period to 30 seconds. The next attempt
+waits for foreground return if the app goes into the background during a
+retry delay. The system's network change signal can prompt an earlier check.
+
+For port forwarding, **Keep port during short interruptions** is enabled
+by default. The listener can keep the same loopback port for two minutes.
+A preview also uses this grace period. A replacement transport must verify
+the SSH key and account. A Moonship connection must verify the installation
+and Keeper too. Open HTTP connections end at the break. Reissue requests
+only after checking the result of the previous one. Disconnecting manually
+closes the listener.
+
+Plain SSH shells can end when the connection disappears. Use Moonship
+or a named multiplexer for persistence. Optional Mosh requires a direct
+UDP path and `mosh-server`. It covers terminal traffic for those SSH
+profiles. Files and general port forwards use SSH. iOS may
+suspend a process or discard a network connection. Alerts use received
+events, with no push relay to wake a suspended app. Chromium, the desktop
+CLI, agent integrations and updates run on the computer. You can control
+an existing tab or review agent setup from the phone. Installing desktop
+updates and extensions still requires the computer.
+
+## Verification
+
+Use a dedicated simulator. The UI suite installs a debug build and writes
+a short-lived test login only inside that simulator. The temporary SSH
+server binds to localhost, authenticates a disposable Ed25519 key and
+runs a separate Moonship profile. Run under your regular account. Test
+harnesses do not need system login changes. Run the full Rust workspace
+suite separately from the UI suite. The desktop crash-reporting test
+deliberately ends a temporary macOS process named `moonship`. XCTest
+can attribute that crash to a same-named application under test.
+
+```sh
+cargo +1.100.1 test --locked --release -p moonship-mobile
+cargo +1.100.1 clippy --locked -p moonship-mobile --no-deps --all-targets -- -D warnings
+mobile/Scripts/integration.sh
+mobile/Scripts/integration.sh python3 -I mobile/Scripts/latency.py 80
+mobile/Scripts/integration.sh python3 -I mobile/Scripts/latency.py 80 --files
+mobile/Scripts/ui.sh "$SIMULATOR_UDID"
+```
+
+On a dedicated iPhone Duo simulator, use `MS_TEST_POSTURES` to exercise
+display changes during the UI flows. Set `MS_HINGE_TOOL` to a local build
+of [devicehubctl](https://github.com/ChrisThoma/devicehubctl).
+
+```sh
+MS_HINGE_TOOL=/path/to/devicehubctl \
+  MS_TEST_POSTURES='OpenScreens trackpad|Sidebar receiving terminal' \
+  mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testOpenScreensRemoteDesktop \
+  -only-testing:MoonshipUITests/Flows/testSidebarOpensSelectedTerminal
+```
+
+Use the exact checkpoint names from `UITests/Flows.swift`, separated by
+`|`, or use `'*'` to exercise every capture. The driver starts folded.
+At each selected point, it records the active display folded, at 122°
+and flat, then folds back before the next step. A missing checkpoint
+fails the run. Review the images in the printed `target/duo-ui-*` folder
+locally. A test terminal can show the Mac account name and paths.
+
+The regular integration run skips optional environments. For the Mosh,
+tmux and Zellij cases point `MS_TEST_MUX_BIN` at a folder with their
+executable tools. Include `herdr` there for its session and tab checks.
+Set `MS_TEST_SIMULATOR` to an available booted simulator
+UDID for the remote screen check. Optionally set `MS_TEST_INPUT_SIMULATOR`
+to a dedicated booted Duo UUID and `MS_TEST_EMULATOR` to a dedicated
+Android emulator ID. These two tests send input to those simulators.
+The separate latency test compares five
+pairs of sequential and concurrent subscriptions on the same artificial
+round-trip delay. With `--files` it times a file of 8 MiB plus three
+bytes in both directions and verifies the received bytes. The results
+describe that route only.
+
+With the installed desktop app on macOS, use these optional tests for
+the existing Chromium tab. The control harness uses a temporary profile,
+a loopback test page and Chromium's test keychain. Set `MS_TEST_DESKTOP`
+to point at a different packaged Moonship binary.
+
+```sh
+mobile/Scripts/integration.sh python3 -I mobile/Scripts/chromium.py \
+  swift test --package-path mobile/Bridge --filter mobileDesktopBrowser
+MS_TEST_DESKTOP=/Applications/Moonship.app/Contents/MacOS/moonship \
+  mobile/Scripts/ui.sh "$SIMULATOR_UDID" -only-testing:MoonshipUITests/Flows/testDesktopTabs
+```
+
+For Direct, run the host tests first. The test fixture builds a separate
+loopback helper, short-lived certificates, an example Tailscale directory
+and synthetic video sources. It never needs access to your Mac display.
+Use a dedicated simulator with the Debug app installed for interruption tests.
+
+```sh
+swift test --package-path mobile/Host --disable-automatic-resolution -Xswiftc -warnings-as-errors
+mobile/Scripts/integration.sh python3 -I mobile/Scripts/latency.py 80 --direct
+MS_VIDEO_TARGET=sample-web MS_VIDEO_COUNT=242 \
+  mobile/Scripts/integration.sh python3 -I mobile/Scripts/latency.py 0 --video
+MS_VIDEO_TARGET=sample-web MS_VIDEO_COUNT=604 MS_VIDEO_STEP_RTT=100 \
+  mobile/Scripts/integration.sh python3 -I mobile/Scripts/latency.py 4 --video
+mobile/Scripts/integration.sh mobile/Scripts/direct-fixture.sh \
+  python3 -I mobile/Scripts/direct-recovery.py "$SIMULATOR_UDID" --count 100
+mobile/Scripts/integration.sh mobile/Scripts/direct-fixture.sh \
+  python3 -I mobile/Scripts/direct-recovery.py "$SIMULATOR_UDID" \
+  --video sample-sim --delay 80 --count 10
+```
+
+For a live window, `--video` measures through the first complete Metal
+draw in the simulator. The relay silently drops the current route and
+keeps the same app process. Each new capture must start in view-only mode.
+Use `--selection-delay 800` to wait 800 ms before choosing the source.
+With `--outage 7` the relay also blocks new routes for seven seconds per
+cut. That run measures from the return of the network. Without this flag
+the measurement starts at the original cut, including detection time.
+
+Use `--delay 80 --forward` to add 80 ms of round-trip delay and keep
+the same local HTTP origin across breaks. Use `--block` or `--fallback`
+with one interruption to exercise blocked UDP during login or after
+a live connection. These timings include different portions of the
+connection. Compare the same metric and delay across runs. Video tests
+time a generated pixel buffer through decode, excluding camera, capture
+and display scan-out. Set `MS_VIDEO_TARGET` to `sample-mac`, `sample-web`
+or `sample-sim`. `MS_VIDEO_STEP_RTT` changes the round trip after a quarter
+of the frames and restores it after three quarters. The sample, delay and
+return phases use the same QUIC session. Set `MS_VIDEO_DROP_EVERY=100`
+to discard every hundredth downstream datagram after startup and
+`MS_VIDEO_INTERRUPT=1` to silence the established path after the last
+requested frame. Recovery is measured through the first decoded frame
+of a new capture. The Remote desktop UI tests connect to the real
+OpenScreens RFB demo server using a synthetic desktop on loopback.
+
+To measure interruptions after building and installing a debug client in
+the simulator, run the following command. A local relay interrupts only
+its own test sockets. The first completed draw of the selected input-ready
+terminal reports numeric timings in the simulator's temporary directory.
+The harness fails on a changed process or terminal, or on a missing frame.
+
+```sh
+mobile/Scripts/integration.sh python3 -I mobile/Scripts/recovery.py "$SIMULATOR_UDID" --count 100
+```
+
+Add `--forward` to load a test page through the same local port after
+each cut. Use `--silent` to drop all traffic on the old socket without
+sending a close notification. The wall clock includes detection and the
+harness's 5 ms polling interval. The in-app recovery timer starts at
+the beginning of the successful replacement attempt or when a break
+is detected. Use `--stall 1.2` separately to hold all traffic for
+1.2 seconds, then check the existing connection and HTTP forward.
+
+For a continuous load check use `--load 600` on its own. The temporary
+terminal alternates bursts of ANSI, Turkish text, CJK and emoji with idle
+periods for ten minutes. The harness requests the same page through the
+same SSH transport every three seconds. It rejects a changed process, a
+new connection or a missing response. The generator counts bytes and lines
+before terminal processing. The relay counts encrypted downstream traffic.
+Simulator RSS includes shared pages and differs from a device's footprint.
+
+Add `--stream` to an interruption test to continue emitting the same mixed
+output while dropping sockets. Both modes require a final unique marker
+in the selected input-ready terminal after a draw. They also verify a
+last HTTP response through the original port. This observation is compiled
+only into simulator debug builds.
+
+For a foreground return, add `--background 3 --forward`. The test
+opens Settings in the simulator, waits for UIKit to report Moonship in
+the background, interrupts its private connection and returns three
+seconds later. It times from the activation request, including the
+transition. Add `--silent` to model an old route
+that drops packets. Use `--intact` instead of `--silent` as a control. It
+requires the original process and port and rejects any extra login.
+
+Use `--outage 5 --background 6 --stream --count 5` for a different order.
+The test interrupts an active session and lets at least two connection
+attempts fail before hiding the app. It checks the temporary relay for
+new connections while hidden, restores the app after the service returns
+and verifies the original terminal and local port.
+
+To measure the effect of a standby, run the same delay test with and
+without `--standby`. The interval lets a new standby finish logging in
+between cuts. `--stale-standby` drops both paths and checks that a fresh
+login restores the terminal. With `--standby`, use `--fallback-standby` to
+simulate an unresponsive alternate address or `--replace-standby` to
+close the idle socket before interrupting the primary. Use `--outage 4.2`
+on its own with `--forward` to close attempted connections before the SSH
+banner for 4.2 seconds. Use `--outage 100 --count 1 --stream` to check
+the same listener near the end of its grace period while output continues.
+Use `--expire-port` on its own to keep the server unavailable for 130
+seconds. The terminal must return with no active tunnel, and a new TCP
+connection to the previous local port must be refused.
+
+```sh
+mobile/Scripts/integration.sh python3 -I mobile/Scripts/latency.py 80 \
+  --recovery "$SIMULATOR_UDID" --count 20 --forward --interval 1.6 --standby
+```
+
+For a Duo simulator, optionally append `--hinge-tool /path/to/devicehubctl`
+with a local build of [devicehubctl](https://github.com/ChrisThoma/devicehubctl).
+It exercises fold transitions alongside the socket cuts. It is a simulator
+test tool and ships in none of the products.
+
+```sh
+xcodebuild -project mobile/Moonship.xcodeproj -scheme Moonship \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+  -configuration Debug -derivedDataPath "$PWD/target/ios" \
+  -clonedSourcePackagesDirPath "$PWD/target/packages" \
+  -onlyUsePackageVersionsFromResolvedFile CODE_SIGN_IDENTITY=- test
+mobile/Scripts/verify.sh
+python3 -I mobile/Scripts/size.py
+```
+
+The last two commands inspect a signed Release build and its build directory.
+The install script enables Swift string extraction on the Bridge package
+as well as the app targets. Verification checks the Turkish resources and
+format arguments in all three products against the extracted keys. Check Swift
+formatting with the Xcode toolchain and `mobile/.swift-format`.
+
+```sh
+xcrun swift-format lint --strict -p -r mobile/App mobile/AppTests mobile/UITests \
+  mobile/Live mobile/Shared mobile/Watch mobile/Bridge/Sources mobile/Bridge/Tests \
+  mobile/Scripts/VoiceCheck.swift mobile/Scripts/pair.swift mobile/Bridge/Package.swift \
+  mobile/Screens/Package.swift mobile/Screens/MoonshipSession.swift \
+  mobile/Host/Package.swift mobile/Host/Sources mobile/Host/Tests
+```
+
+After upgrading a package, review the relevant Bridge, Screens and Host
+lock files. Repeat preparation, resolve the Xcode packages, run
+`python3 -I mobile/Scripts/notices.py` and review the notices.
+Keep the Rust engine and desktop builds free of external crates.
+See [the design proposal](../docs/adr/0011-ios.md).

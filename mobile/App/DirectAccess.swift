@@ -1,0 +1,154 @@
+import CryptoKit
+import Foundation
+import MoonshipBridge
+import MoonshipLink
+
+/// Stored inside the device-only Keychain profile, never in a pairing
+/// card, an activity, a Watch message or a diagnostics export.
+struct DirectAccess: Codable, Equatable, Sendable {
+    enum Mode: String, Codable, Sendable, CaseIterable {
+        case automatic, direct, ssh
+    }
+    let ticket: LinkTicket
+    let user: String
+    let device: Data
+    var preferred: String = ""
+    var mode: Mode = .automatic
+
+    var expires: Date { Date(timeIntervalSince1970: TimeInterval(ticket.expires)) }
+
+    static let helper =
+        #""$HOME/Library/Application Support/Moonship/Tools/Moonship Direct.app/Contents/MacOS/moonship-direct""#
+
+    static func enroll(session: SSHSession, user: String, installation: Data) async throws -> Self {
+        let key = P256.Signing.PrivateKey()
+        let publicKey = key.publicKey.x963Representation.base64EncodedString()
+        let reply = try await session.run("exec \(helper) authorize '\(publicKey)'", limit: 16384, seconds: 8)
+        let issued = try JSONDecoder().decode(LinkGrant.self, from: reply)
+        #if DEBUG && targetEnvironment(simulator)
+            let grant: LinkGrant
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost"),
+                let port = UInt16(ProcessInfo.processInfo.environment["MS_RELAY_DIRECT"] ?? "")
+            {
+                grant = LinkGrant(
+                    certificate: issued.certificate, server: issued.server, port: port, expires: issued.expires)
+            } else {
+                grant = issued
+            }
+        #else
+            let grant = issued
+        #endif
+        let ticket = try LinkTicket(grant: grant, key: key)
+        return Self(ticket: ticket, user: user, device: installation)
+    }
+
+    func revoke(on session: SSHSession) async throws {
+        let id = ticket.identity.pin.base64EncodedString()
+        _ = try await session.run("exec \(Self.helper) revoke '\(id)'", limit: 1024, seconds: 8)
+    }
+
+    func routes(_ endpoints: [Endpoint]) -> [Endpoint] {
+        guard !preferred.isEmpty else { return endpoints }
+        var address = Endpoint(host: preferred, user: user)
+        guard address.valid else { return [] }
+        address.fingerprints = endpoints.first?.fingerprints ?? []
+        return [address]
+    }
+}
+
+extension Profile {
+    var supportsDirect: Bool {
+        mode == .moonship && route == nil && installation?.count == 16 && !endpoint.fingerprints.isEmpty
+    }
+    var directAccess: DirectAccess? {
+        guard supportsDirect, let direct, endpoint.user == direct.user, installation == direct.device else {
+            return nil
+        }
+        return direct
+    }
+    var activeDirect: DirectAccess? {
+        guard let directAccess, directAccess.mode != .ssh, directAccess.ticket.valid else { return nil }
+        return directAccess
+    }
+}
+
+struct DirectDestination: Equatable, Sendable {
+    let host: String
+    let ticket: LinkTicket
+
+    func open(_ channel: LinkChannel, opening: Data = Data(), timeout: Duration = .seconds(3)) async throws
+        -> DirectStream
+    {
+        try await DirectStream.dial(host, ticket: ticket, channel: channel, opening: opening, timeout: timeout)
+    }
+
+    /// Check only an already paired service. No port discovery and no
+    /// transfer of login credentials to a directory entry.
+    func ping() async throws -> Double {
+        let data = withUnsafeBytes(of: UInt64.random(in: .min ... .max)) { Data($0) }
+        let stream = try await open(.latency, timeout: .seconds(2))
+        defer { stream.close() }
+        let start = ContinuousClock.now
+        try await stream.limited(to: .seconds(2)) {
+            try await stream.send(data)
+            guard try await stream.read(count: 8) == data else { throw LinkFailure.invalid }
+        }
+        let parts = start.duration(to: .now).components
+        return Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
+    }
+}
+
+struct DirectConnection: Sendable {
+    let pipe: DirectPipe
+    let route: Endpoint
+    let destination: DirectDestination
+    let started: ContinuousClock.Instant
+
+    /// Keep the complete handshake budget without a backup. With an
+    /// authenticated SSH channel a short delay suffices on a fast LAN.
+    static func handshakeBudget(for mode: DirectAccess.Mode, rtt: Double?, hasLogin: Bool, ready: Bool) -> Duration {
+        guard mode == .automatic, hasLogin else { return .seconds(3) }
+        let delay = rtt.flatMap { $0.isFinite && $0 >= 0 ? min(750, $0) : nil } ?? 85
+        return .milliseconds(max(ready ? 190 : 510, Int(delay * 3) + 90))
+    }
+
+    static func open(
+        using access: DirectAccess, routes: [Endpoint], keeper: Data?, selected: TerminalID?,
+        budget: Duration
+    ) async throws -> Self? {
+        let start = ContinuousClock.now
+        let endpoints = access.routes(routes)
+        let timeout = budget
+        return try await withThrowingTaskGroup(of: Self?.self) { group in
+            for (index, route) in endpoints.prefix(2).enumerated() {
+                group.addTask {
+                    if index > 0 { try await Task.sleep(for: .milliseconds(65)) }
+                    let host = route.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+                    let destination = DirectDestination(host: host, ticket: access.ticket)
+                    do {
+                        let pipe = try await DirectPipe.connect(
+                            to: host, ticket: access.ticket, device: access.device,
+                            keeper: keeper, selected: selected, timeout: timeout)
+                        guard !Task.isCancelled else {
+                            pipe.close()
+                            return nil
+                        }
+                        return Self(pipe: pipe, route: route, destination: destination, started: start)
+                    } catch let error as BridgeFailure {
+                        // A verified helper reporting a new installation
+                        // or Keeper always requires an explicit decision.
+                        throw error
+                    } catch {
+                        try Task.checkCancellation()
+                        return nil
+                    }
+                }
+            }
+            defer { group.cancelAll() }
+            for try await result in group {
+                if let result { return result }
+            }
+            return nil
+        }
+    }
+}

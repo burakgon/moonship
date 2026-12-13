@@ -1,0 +1,1775 @@
+import AVFoundation
+import Foundation
+import MoonshipBridge
+import Testing
+import UIKit
+
+@testable import Moonship
+
+@MainActor @Suite(.serialized)
+struct EngineTests {
+    @Test func menuTintsRemainStableAcrossTerminalUpdates() {
+        for theme in [Theme.dark, Theme.light, Theme.oled] {
+            let tint = theme.interfaceTint
+            for _ in 0..<20 { #expect(theme.interfaceTint == tint) }
+        }
+        #expect(Theme.dark.interfaceTint != Theme.oled.interfaceTint)
+    }
+    @Test func canvasCanResolveCachedTintsOnARenderWorker() async {
+        for theme in [Theme.dark, Theme.light, Theme.oled] {
+            let tint = UIColor(theme.interfaceTint)
+            let light = theme.isDark ? Theme.light.actionRGB : theme.actionRGB
+            let dark = theme.isDark ? theme.actionRGB : Theme.dark.actionRGB
+            let correct = await Task.detached {
+                let day = UITraitCollection(userInterfaceStyle: .light)
+                let night = UITraitCollection(userInterfaceStyle: .dark)
+                return tint.resolvedColor(with: day).isEqual(UIColor(rgb: light))
+                    && tint.resolvedColor(with: night).isEqual(UIColor(rgb: dark))
+            }.value
+            #expect(correct)
+        }
+    }
+
+    @Test func deliveredCardTargetsTheRightComputerOnce() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        let location = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer {
+            fleet.shutdown()
+            try? FileManager.default.removeItem(at: location)
+        }
+        let fingerprint = "SHA256:" + Data(repeating: 51, count: 32).base64EncodedString().dropLast()
+        let address = Endpoint(host: "desk.invalid", user: "person", fingerprints: [fingerprint])
+        let shell = fleet.add(Profile(name: "Local shell", endpoint: address, mode: .shell))
+        let card = Pairing(name: "Desk", endpoint: address, alternate: "desk.local")
+        let bytes = try JSONEncoder().encode(card)
+        try bytes.write(to: location)
+        let paired = try #require(try fleet.importCard(at: location))
+        #expect(paired !== shell && paired.profile.mode == .moonship && paired.state == .login)
+        #expect(paired.profile.alternate == "desk.local" && fleet.computers.count == 2)
+        #expect(try fleet.importCard(at: location) == nil)
+        paired.profile.name = "My desk"
+        try bytes.write(to: location)
+        let duplicate = try fleet.importCard(at: location)
+        #expect(duplicate === paired && paired.profile.name == "My desk" && fleet.computers.count == 2)
+        try Data("{}".utf8).write(to: location)
+        #expect(throws: (any Error).self) { try fleet.importCard(at: location) }
+        #expect(FileManager.default.fileExists(atPath: location.path) && fleet.computers.count == 2)
+    }
+
+    @Test func firstBreakIsImmediateAndUnstableLinksBackOff() {
+        var retry = ConnectionRetry()
+        #expect(retry.delay(liveFor: .milliseconds(50), jitter: 0) == .zero)
+        #expect(retry.delay(liveFor: .milliseconds(50), jitter: 0) == .milliseconds(360))
+        #expect(retry.delay(liveFor: nil, jitter: 55) == .milliseconds(775))
+        for _ in 0..<200 { _ = retry.delay(liveFor: .milliseconds(150)) }
+        #expect(retry.delay(liveFor: nil, jitter: 100) == .seconds(8))
+        #expect(retry.delay(liveFor: .seconds(4), jitter: 95) == .zero)
+        #expect(retry.delay(liveFor: .milliseconds(5), jitter: 80) == .milliseconds(440))
+        #expect(retry.delay(liveFor: nil, outage: .seconds(3), jitter: 0) == .milliseconds(460))
+        #expect(retry.delay(liveFor: nil, outage: .seconds(14), jitter: 45) == .milliseconds(1485))
+        var capped = retry
+        #expect(capped.delay(liveFor: nil, outage: .seconds(14), jitter: 45) == .milliseconds(1545))
+        #expect(retry.delay(liveFor: nil, outage: .seconds(32), conserving: true, jitter: 0) == .milliseconds(2880))
+        var cold = ConnectionRetry()
+        #expect(cold.delay(liveFor: nil, jitter: 0) == .milliseconds(180))
+    }
+
+    @Test func aVisibleTerminalKeepsShortDelaysUntilThePortExpires() {
+        var retry = ConnectionRetry()
+        for _ in 0..<20 { _ = retry.delay(liveFor: nil, jitter: 0) }
+        for elapsed in [8, 30, 60, 100, 119] {
+            #expect(retry.delay(liveFor: nil, outage: .seconds(elapsed), jitter: 100) == .milliseconds(1600))
+        }
+        #expect(retry.delay(liveFor: nil, outage: .seconds(120), jitter: 0) == .seconds(8))
+        #expect(retry.delay(liveFor: nil, outage: .seconds(29), conserving: true, jitter: 0) == .milliseconds(1500))
+        #expect(retry.delay(liveFor: nil, outage: .seconds(30), conserving: true, jitter: 0) == .seconds(8))
+        #expect(retry.delay(liveFor: nil, jitter: 0) == .seconds(8))
+    }
+
+    @Test func rawShellSearchAndSelectionUseTheLocalEngine() async throws {
+        let host = Computer(Profile(name: "Field", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
+        let t = Terminal(id: 1, host: host)
+        let screen = Screen(16, 4)
+        t.live = screen
+        screen.keepHistory()
+        screen.feed(Data("xxXx\r\nİSTANBUL\r\n東京\r\nWraps onto a new line\r\nlast".utf8))
+        t.query = "x"
+        let newest = try #require(try await t.searchResult(backwards: true, after: nil))
+        #expect(newest.index == 1 && newest.total == 4 && newest.first.col == 3)
+        let oldest = try #require(try await t.searchResult(backwards: false, after: newest))
+        #expect(oldest.index == 4 && oldest.first.col == 0)
+        let second = try #require(try await t.searchResult(backwards: false, after: oldest))
+        #expect(second.index == 3 && second.first.col == 1)
+        let wrapped = try await t.searchResult(backwards: true, after: oldest)
+        #expect(wrapped == newest)
+        t.query = "X"
+        let exact = try #require(try await t.searchResult(backwards: true, after: nil))
+        #expect(exact.total == 1 && exact.first.col == 2)
+        t.query = "istanbul"
+        let city = try #require(try await t.searchResult(backwards: true, after: nil))
+        #expect(city.first.row == 1 && city.first.col == 0)
+        let copy = try await t.readHistory(.copy(1, city.first, city.last, 0))
+        #expect(copy == .text("İSTANBUL"))
+        let motion = try await t.readHistory(.motion(1, Position(2, 0), 2, 1, ""))
+        #expect(motion == .moved(Position(2, 2), 0))
+        let area = try await t.readHistory(.copy(1, Position(0, 0), Position(1, 1), 2))
+        #expect(area == .text("xx\nİS"))
+        let match = try await t.readHistory(.copyFind(1, city.first, "東京", false))
+        guard case .match(let value?) = match else {
+            Issue.record("missing wide match")
+            return
+        }
+        #expect(value.first == Position(2, 0) && value.last == Position(2, 3))
+        let job = Task { try await t.searchResult(backwards: true, after: nil) }
+        job.cancel()
+        await #expect(throws: CancellationError.self) { try await job.value }
+        t.clearHistory()
+        #expect(screen.start == screen.first && !t.showingHistory && t.query.isEmpty)
+    }
+
+    @Test func undoCloseCannotEndAReplacementSession() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(Profile(name: "Test", endpoint: .init(host: "host.invalid", user: "tester"), mode: .tmux))
+        host.state = .online
+        let id = host.shells.add(.init(program: .tmux, session: "notes"))
+        host.syncShells()
+        fleet.show(host)
+        let terminal = try #require(host.selectedTerminal)
+        terminal.ready = true
+        terminal.draft = "Important work"
+        #expect(!fleet.prepareClose(host, id: id, helpers: [id]))
+        #expect(!fleet.prepareClose(host, id: id, helpers: [999]))
+        #expect(fleet.prepareClose(host, id: id, helpers: []))
+        let cancelled = try #require(fleet.pendingClose)
+        #expect(!terminal.canType && !terminal.keepsControls)
+        try #require(fleet.workspaceKeys().first { $0.shortcut == "⇧⌘T" }).action()
+        #expect(fleet.pendingClose == nil && terminal.canType)
+        #expect(terminal.draft == "Important work")
+        #expect(fleet.prepareClose(host, id: id, helpers: []))
+        fleet.finishClose(cancelled)
+        #expect(host.selectedTerminal === terminal)
+        let pushed = try #require(fleet.pendingClose)
+        fleet.scene(.inactive)
+        fleet.finishClose(pushed)
+        #expect(!terminal.isClosing && host.selectedTerminal === terminal)
+        #expect(fleet.prepareClose(host, id: id, helpers: []))
+        let old = try #require(fleet.pendingClose)
+        host.disconnect()
+        host.state = .online
+        fleet.finishClose(old)
+        #expect(host.selectedTerminal === terminal && !terminal.isClosing)
+        #expect(fleet.prepareClose(host, id: id, helpers: []))
+        let changed = try #require(fleet.pendingClose)
+        host.terminals[id] = Terminal(id: id, host: host)
+        fleet.finishClose(changed)
+        #expect(host.selectedTerminal !== terminal && host.terminals[id] != nil)
+        #expect(fleet.prepareClose(host, id: id, helpers: []))
+        let immediate = try #require(fleet.pendingClose)
+        fleet.finishClose(immediate)
+        #expect(host.layout.ordered.isEmpty && host.terminals[id] == nil)
+        fleet.shutdown()
+    }
+
+    @Test func independentWindowsShareEditsButNeverDraftsOrLiveSessions() throws {
+        let windows = ProfileWindows()
+        let a = Fleet(windows: windows)
+        let b = Fleet(windows: windows)
+        for fleet in [a, b] {
+            fleet.started = true
+            fleet.locked = false
+            windows.attach(fleet)
+        }
+        var p = Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "demo"))
+        p.keeper = Data(repeating: 1, count: 12)
+        let first = a.add(p)
+        windows.publish(a)
+        let other = try #require(b.computers.first)
+        #expect(first !== other)
+        for host in [first, other] {
+            host.state = .online
+            host.layout.rows = [.terminal(1), .terminal(2)]
+            for id: TerminalID in [1, 2] { host.terminals[id] = Terminal(id: id, host: host) }
+        }
+        first.selected = 1
+        other.selected = 2
+        other.selectedTerminal?.draft = "never share"
+        first.profile.bookmarks = [try #require(URL(string: "https://example.invalid/"))]
+        first.profile.selected = 1
+        windows.publish(a)
+        #expect(first.profile.bookmarks == other.profile.bookmarks)
+        #expect(first.selected == 1 && other.selected == 2)
+        #expect(other.selectedTerminal?.draft == "never share")
+        #expect(first.terminals[2]?.draft.isEmpty == true)
+        #expect(other.online)
+        other.profile.name = "Studio 2"
+        windows.publish(b)
+        #expect(first.profile.name == "Studio 2")
+        #expect(first.online)
+        let target = try #require(WorkspaceTarget(p, 1))
+        #expect(target.resolves(first.profile))
+        first.profile.keeper = Data(repeating: 2, count: 12)
+        #expect(!target.resolves(first.profile))
+        windows.publish(a)
+        #expect(!other.online && other.terminals.isEmpty)
+        #expect(first.online)
+        a.computers.removeAll()
+        windows.publish(a)
+        #expect(b.computers.isEmpty)
+        b.shutdown()
+        b.computers = [other]
+        windows.publish(b)
+        #expect(a.computers.isEmpty)
+        a.shutdown()
+        #expect(windows.active == nil)
+    }
+
+    @Test func dismissingOneWindowLeavesTheOtherRunning() throws {
+        let windows = ProfileWindows()
+        let first = Fleet(windows: windows)
+        let second = Fleet(windows: windows)
+        let p = Profile(name: "Test", endpoint: .init(host: "host.invalid", user: "tester"))
+        for fleet in [first, second] {
+            fleet.started = true
+            windows.attach(fleet)
+            let host = fleet.add(p)
+            host.state = .online
+            host.selected = 42
+            host.terminals[42] = Terminal(id: 42, host: host)
+            host.selectedTerminal?.ready = true
+            host.selectedTerminal?.draft = "work in progress"
+        }
+        first.shutdown()
+        first.shutdown()
+        first.scene(.active)
+        #expect(first.finished && first.computers.first?.state == .idle)
+        #expect(first.computers.first?.selectedTerminal?.ready == false)
+        #expect(second.computers.first?.online == true && windows.active === second)
+        #expect(second.computers.first?.selectedTerminal?.draft == "work in progress")
+        #expect(second.computers.first?.selectedTerminal?.ready == true)
+        second.shutdown()
+    }
+
+    @Test func readableMessagesKeepCodeAndRemoveUnsafeLinks() async throws {
+        let text = """
+            ## Notes
+
+            [Local](file:///private/file) [Remote](https://example.org/test) [Command](moonship://open)
+
+            ~~~swift
+            func run() {
+                print("🌙")
+            }
+            ~~~
+
+            > Done
+            """
+        let parts = await AnswerBlock.format(text)
+        #expect(parts.count == 4)
+        guard parts.count == 4, case .paragraph(let body) = parts[1] else {
+            Issue.record("Expected a paragraph in the reply")
+            return
+        }
+        #expect(body.runs.compactMap(\.link).map(\.absoluteString) == ["https://example.org/test"])
+        #expect(parts[2] == .code(language: "swift", source: "func run() {\n    print(\"🌙\")\n}"))
+        let fence = String(repeating: "\u{60}", count: 3)
+        let partial = await AnswerBlock.format(fence + "shell\n  echo ok\n")
+        #expect(partial == [.code(language: "shell", source: "  echo ok\n")])
+    }
+
+    @Test func tableKeepsEscapesAlignmentAndTheFollowingParagraph() async throws {
+        let source = #"""
+            | **Test** | Result | Elapsed |
+            |:---------|:------:|--------:|
+            | A \| B   | 🟢    | 8.3 ms  |
+            | [Local](file:///tmp/a) | ✓ | 2.1 ms |
+            """#
+        let blocks = await AnswerBlock.format("Checks\n" + source + "\nNext")
+        guard blocks.count == 3, case .table(let table) = blocks[1] else {
+            Issue.record("Expected a table between two paragraphs")
+            return
+        }
+        #expect(table.columns == [.left, .center, .right])
+        #expect(table.source == source)
+        #expect(table.rows.count == 3)
+        #expect(String(table.rows[1][0].characters) == "A | B")
+        #expect(table.rows[2][0].runs.allSatisfy { $0.link == nil })
+        #expect(blocks.last == .paragraph(AttributedString("Next")))
+        let withoutBorders = await AnswerBlock.format("A | B\n:- | --:\n1 | 2")
+        guard case .table(let unbordered) = withoutBorders.first else {
+            Issue.record("Expected a table without outer separators")
+            return
+        }
+        #expect(unbordered.columns == [.left, .right])
+    }
+
+    @Test func keepsLargeOrAmbiguousTablesAsText() async throws {
+        let example = "A | B\n-- | --\n"
+        let huge = example + String(repeating: "short | long\n", count: 200)
+        let invalid = [
+            "A | B\n:: | ---\n1 | 2", "a | b\n---\nx | y", huge,
+            "~~~txt\n" + example + "1 | 2\n~~~",
+        ]
+        for text in invalid {
+            let blocks = await AnswerBlock.format(text)
+            #expect(!blocks.contains { if case .table = $0 { true } else { false } })
+        }
+    }
+
+    @Test func conversationIndexLocatesPromptsAndAnswers() throws {
+        let entries = [
+            ConversationEntry(id: "1", prompt: "First 🌙", reply: "No"),
+            ConversationEntry(id: "2", prompt: "New", reply: "Türkçe 📱"),
+        ]
+        #expect(ConversationEntry.search(" ", in: entries).map(\.number) == [2, 1])
+        #expect(ConversationEntry.search("🌙", in: entries).map(\.id) == ["1"])
+        #expect(ConversationEntry.search("🌙?", in: entries).isEmpty)
+        let hit = try #require(ConversationEntry.search(" turkce ", in: entries).first)
+        #expect(hit.id == "2")
+        #expect(hit.found == "Türkçe")
+        #expect(hit.after == " 📱")
+    }
+
+    @Test func quoteKeepsParagraphsAndRespectsDraftLimit() {
+        let item = ResponseQuote(id: "1", answer: "First\r\n\r\nSecond 🌙")
+        #expect(item.fragment(selection: nil, reply: "", existing: "") == "> First\n> \n> Second 🌙\n\n")
+        #expect(item.fragment(selection: "🌙", reply: " Hi ", existing: "draft") == "\n\n> 🌙\n\nHi")
+        #expect(item.fragment(selection: " ", reply: "", existing: "") == nil)
+        #expect(item.fragment(selection: nil, reply: "", existing: String(repeating: "a", count: 16_372)) == nil)
+        #expect(item.fragment(selection: nil, reply: String(repeating: "🌙", count: 4096), existing: "") == nil)
+    }
+
+    @Test func changingProviderDropsIncompatibleReasoningSettings() {
+        let selected = ModelSelection(id: "a", effort: "high")
+        #expect(selected.validated(with: []) == ModelSelection())
+        let model = ModelChoice(id: "a", title: "A", standard: "", efforts: ["medium"])
+        #expect(selected.validated(with: [model]) == ModelSelection(id: "a"))
+        let medium = ModelSelection(id: "a", effort: "medium")
+        #expect(medium.validated(with: [model]) == medium)
+    }
+
+    @Test func controlsRemainReadableWithLowContrastImportedCursors() {
+        for theme in [Theme.dark, .oled, .light] {
+            for ink in StatusInk.allCases {
+                #expect(Theme.contrast(ink.rgb(dark: theme.isDark), theme.background) >= 4.5)
+                #expect(Theme.contrast(ink.rgb(dark: theme.isDark), theme.backdropRGB) >= 4.5)
+            }
+        }
+        var custom = Theme.dark
+        for n in stride(from: UInt32(0), through: UInt32(255), by: 5) {
+            custom.background = n * 0x010101
+            custom.cursor = custom.background
+            #expect(Theme.contrast(custom.actionRGB, custom.background) >= 4.5)
+            #expect(Theme.contrast(custom.mutedRGB, custom.background) >= 4.5)
+            #expect(Theme.contrast(custom.actionRGB, custom.backdropRGB) >= 4.5)
+        }
+    }
+
+    @Test func preservesFileBytesAndRejectsInvalidText() throws {
+        for text in ["", "Güneş ☀️\n東京", "a\r\nb\r\n", "X\rY\r", "a\r\nb\n", "e\u{301}"] {
+            for prefix in [Data(), Data([239, 187, 191])] {
+                let bytes = prefix + Data(text.utf8)
+                let source = try SourceText(bytes: bytes)
+                #expect(try source.bytes(source.content) == bytes)
+            }
+        }
+        let windows = try SourceText(bytes: Data("a\r\nb\r\n".utf8))
+        #expect(windows.content == "a\nb\n")
+        #expect(try windows.bytes("a\nb\nc\n") == Data("a\r\nb\r\nc\r\n".utf8))
+        #expect(throws: BridgeFailure.self) { try SourceText(bytes: Data([0, 1])) }
+        #expect(throws: BridgeFailure.self) { try SourceText(bytes: Data([0xff, 0xfe])) }
+        #expect(throws: FileEditIssue.tooLarge) {
+            try windows.bytes(String(repeating: "🌙", count: RemoteRevision.limit / 4 + 1))
+        }
+        #expect(!FileDraft.valid("../etc"))
+        #expect(!FileDraft.valid("\n"))
+        #expect(FileDraft.valid("🌙.swift"))
+    }
+
+    @Test func dividerMovesInnermostBoundaryByFivePoints() throws {
+        let row = Pane.split(
+            horizontal: true,
+            children: [
+                .terminal(1),
+                .split(
+                    horizontal: false,
+                    children: [
+                        .terminal(2),
+                        .split(horizontal: true, children: [.terminal(3), .terminal(4)], weights: [1, 3]),
+                    ], weights: [3, 2]),
+                .terminal(5),
+            ], weights: [1, 3, 1])
+        let inner = try #require(row.divider(for: 3, toward: .right))
+        #expect(inner.position == 250_000)
+        #expect(inner.offset(50_000) == 300_000)
+        #expect(inner.offset(-500_000) == 50_000)
+        #expect(row.divider(for: 4, toward: .right)?.position == 800_000)
+        #expect(row.divider(for: 4, toward: .up)?.position == 600_000)
+        #expect(row.divider(for: 3, toward: .left)?.position == 200_000)
+        #expect(row.divider(for: 3, toward: .down) == nil)
+        #expect(row.divider(for: 78, toward: .left) == nil)
+    }
+
+    @Test func recalledPromptsStaySeparateFromAgentRepliesAndEdits() {
+        let draft = AgentDraft()
+        draft.recalled[7] = .init(question: "Change the tests", task: true)
+        draft.target = 6
+        #expect(!draft.restore(7, answering: false))
+        draft.target = 7
+        #expect(!draft.restore(7, answering: true))
+        draft.text = "Keep this draft"
+        #expect(!draft.restore(7, answering: false))
+        #expect(draft.text == "Keep this draft")
+        draft.text = ""
+        #expect(draft.restore(7, answering: false))
+        #expect(draft.editing && draft.text == "Change the tests")
+        #expect(draft.recalled.isEmpty)
+        #expect(!draft.restore(7, answering: false))
+    }
+
+    @Test func commandSearchIsOrderedScopedAndAccentInsensitive() throws {
+        #expect(CommandSearch("baglanti ac").score("Bağlantı aç") == 0)
+        #expect(CommandSearch("bolme sag").score("Sağ bölmeyi aç") != nil)
+        #expect(CommandSearch("ISLEMCI").score("İşlemci") == 0)
+        #expect(CommandSearch("äbc X").score("X abc") != nil)
+        #expect(CommandSearch("pane below").score("Split down", "split pane below") != nil)
+        #expect(CommandSearch("other").score("Split down") == nil)
+        #expect(CommandSearch.next(0, by: -1, count: 8) == 7)
+        #expect(CommandSearch.next(0, by: 6, count: 2) == 1)
+        #expect(CommandSearch.next(0, by: 1, count: 0) == 0)
+        let fleet = Fleet()
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(Profile(name: "Dev", endpoint: .init(host: "test.invalid", user: "test")))
+        host.state = .online
+        host.layout.rows = [.terminal(7)]
+        host.terminals[7] = Terminal(id: 7, host: host)
+        host.selected = 7
+        fleet.show(host)
+        #expect(fleet.results("").isEmpty)
+        fleet.panel = .commands
+        let commands = fleet.results("")
+        #expect(Set(commands.map(\.id)).count == commands.count)
+        #expect(fleet.results("pane below").first?.shortcut == "⇧⌘D")
+        #expect(fleet.results("overview").first?.shortcut == "⌘P")
+        #expect(fleet.results("genel bakis").first?.shortcut == "⌘P")
+        #expect(fleet.results("SFTP").contains { $0.shortcut == "⌘O" })
+        host.state = .suspended
+        #expect(!fleet.results("").contains { $0.shortcut == "⇧⌘D" })
+        fleet.locked = true
+        #expect(fleet.results("").isEmpty)
+    }
+
+    @Test func timingReportUsesBoundedSamplesAndOmitsIdentity() throws {
+        var samples = TimingSamples()
+        #expect(samples.percentile(50) == nil)
+        samples.add(.infinity)
+        samples.add(.nan)
+        samples.add(-13)
+        #expect(samples.values.isEmpty)
+        for ms in 1...100 { samples.add(Double(ms)) }
+        #expect(samples.values.count == TimingSamples.capacity)
+        #expect(samples.percentile(0) == nil)
+        #expect(samples.percentile(50) == 64)
+        #expect(samples.percentile(95) == 97)
+        let host = Computer(Profile(name: "Private Office", endpoint: .init(host: "server.private", user: "person")))
+        host.facts[1] = Facts(id: 1)
+        host.facts[1]?.program = "secret command"
+        host.facts[1]?.folder = "/sensitive/directory"
+        host.state = .stopped("untrusted error")
+        host.detail = "private failure"
+        host.firstScreenMs = 31
+        host.authenticatedMs = 15
+        let report = Diagnostics.report([host])
+        #expect(report.contains("list 31 ms"))
+        #expect(report.contains("SSH 15 ms"))
+        for secret in [
+            "Private", "private", "server.", "person", "untrusted", "sensitive", "secret", host.id.uuidString,
+        ] {
+            #expect(!report.contains(secret))
+        }
+        #expect(Bundle.main.url(forResource: "LICENSE", withExtension: nil) != nil)
+        #expect(Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt") != nil)
+    }
+
+    @Test func keyboardCommandsUseCurrentSelectionOnly() throws {
+        let fleet = Fleet()
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(Profile(name: "Keys", endpoint: .init(host: "test.invalid", user: "tester")))
+        host.state = .online
+        host.layout.rows = [.terminal(3), .terminal(7)]
+        for id in [TerminalID(3), 7] { host.terminals[id] = Terminal(id: id, host: host) }
+        host.selected = 3
+        fleet.show(host)
+        let keys = fleet.workspaceKeys()
+        #expect(Set(keys.map(\.shortcut)).count == keys.count)
+        let second = try #require(keys.first { $0.shortcut == "⌘2" })
+        second.action()
+        #expect(host.selected == 7)
+        fleet.panel = .compose(host.id, 7)
+        #expect(fleet.workspaceKeys().isEmpty)
+        fleet.panel = nil
+        fleet.locked = true
+        #expect(fleet.workspaceKeys().isEmpty)
+    }
+
+    @Test func attachmentsStayInUnsentDraftUntilSend() throws {
+        let reference = try AttachmentReference(name: "d'Art.jpg", path: "/Projects/Today's work/d'Art.jpg")
+        #expect(reference.appending(to: "open") == "open '/Projects/Today'\\''s work/d'\\''Art.jpg' ")
+        #expect(reference.appending(to: "open ") == reference.appending(to: "open"))
+        #expect(throws: BridgeFailure.self) { try AttachmentReference(name: "a", path: "/folder\ncmd") }
+        let draft = AgentDraft()
+        draft.text = "Review"
+        draft.files = [reference]
+        #expect(draft.body == "Review\n" + reference.quoted)
+        draft.files.removeAll()
+        #expect(draft.body == "Review")
+        draft.appendScreen("Hello, Duo")
+        #expect(draft.body == "Review\nHello, Duo\n")
+        draft.files = [reference]
+        draft.sent()
+        #expect(draft.body.isEmpty && draft.files.isEmpty)
+    }
+
+    @Test func attachmentChecksContentAndReadsAnImmutableCopy() async throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4))
+        let png = renderer.pngData { ctx in
+            UIColor.systemIndigo.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+        #expect(try Attachment.image(png, named: "Capture").name == "Capture.png")
+        #expect(throws: CocoaError.self) { try Attachment.image(Data("bogus".utf8), named: "photo") }
+        let url = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try png.write(to: url)
+        let file = try await Attachment.read(url)
+        try Data("changed".utf8).write(to: url)
+        #expect(file.bytes == png)
+    }
+
+    @Test func alertsOnlyNavigateWithinTheSameKeeper() throws {
+        let host = sample()
+        #expect(Destination.token(profile: host.profile, id: 1) == nil)
+        host.profile.keeper = Data(repeating: 1, count: 16)
+        let target = try #require(Destination.token(profile: host.profile, id: 1))
+        #expect(target != Destination.token(profile: host.profile, id: 2))
+        host.profile.keeper = Data(repeating: 2, count: 16)
+        #expect(target != Destination.token(profile: host.profile, id: 1))
+        #expect(Destination(url: try #require(URL(string: "moonship://activity"))) == .activity)
+        #expect(Destination(url: try #require(URL(string: "moonship://terminals"))) == .overview)
+        #expect(Destination(url: try #require(URL(string: "moonship://commands"))) == .commands)
+        for screen in LaunchScreen.allCases {
+            let intent = OpenScreen(screen)
+            #expect(Destination(intent.target) == Destination(url: try #require(screen.link)))
+        }
+        for raw in [
+            "moonship://activity/?run=foo", "moonship://run", "moonship://user@activity", "https://activity",
+            "moonship://commands?text=anything", "moonship://terminals/1", "moonship://activity#host",
+        ] {
+            let url = try #require(URL(string: raw))
+            #expect(Destination(url: url) == nil)
+        }
+    }
+
+    @Test func aNotificationFindsTheMatchingActiveWindowBeforeFallingBack() throws {
+        let incoming = Incoming()
+        let windows = ProfileWindows()
+        let first = Fleet(windows: windows)
+        let second = Fleet(windows: windows)
+        defer {
+            first.shutdown()
+            second.shutdown()
+        }
+        for fleet in [first, second] {
+            fleet.started = true
+            fleet.locked = false
+            windows.attach(fleet)
+            fleet.scene(.active)
+        }
+        let host = second.add(sample().profile)
+        host.profile.keeper = Data(repeating: 7, count: 16)
+        let placeholder = first.add(host.profile)
+        placeholder.state = .idle
+        let token = try #require(Destination.token(profile: host.profile, id: 18))
+        host.state = .dialing
+        incoming.destination = .notification(token)
+        #expect(!incoming.route(token, in: first, expired: false))
+        #expect(incoming.destination == .notification(token) && first.panel == nil)
+        host.layout.rows = [.terminal(18)]
+        host.terminals[18] = Terminal(id: 18, host: host)
+        host.state = .online
+        #expect(incoming.route(token, in: first, expired: false))
+        #expect(incoming.destination == nil && first.panel == nil && first.current == nil)
+        #expect(second.current === host && host.selected == 18)
+        #expect(!incoming.route(token, in: second, expired: true))
+
+        // Never reveal a locked or inactive workspace in another scene.
+        for locked in [false, true] {
+            second.scene(locked ? .active : .inactive)
+            second.locked = locked
+            incoming.destination = .notification(token)
+            #expect(incoming.route(token, in: first, expired: true))
+            guard case .activity = first.panel else {
+                Issue.record("No foreground match, expected Activity")
+                return
+            }
+            first.panel = nil
+        }
+    }
+
+    @Test func activityCountsAreStableAcrossTwoWindows() {
+        let windows = ProfileWindows()
+        let main = Fleet(windows: windows)
+        let second = Fleet(windows: windows)
+        for fleet in [main, second] {
+            fleet.started = true
+            fleet.locked = false
+            windows.attach(fleet)
+        }
+        let first = main.add(sample().profile)
+        let another = main.add(sample().profile)
+        let duplicate = second.add(first.profile)
+        let placeholder = second.add(another.profile)
+        for host in [first, another, duplicate, placeholder] {
+            host.state = .online
+            host.layout.rows = [.terminal(7)]
+            var info = Facts(id: 7)
+            info.status = "working"
+            host.facts[7] = info
+        }
+        duplicate.facts[7]?.status = "blocked"
+        placeholder.state = .idle
+        duplicate.active(false)
+        #expect(main.snapshot == second.snapshot && main.snapshot.online == 2 && second.snapshot.working == 2)
+        #expect(windows.leads(main) != windows.leads(second))
+        first.active(false)
+        main.suspended = true
+        duplicate.active(true)
+        #expect(windows.leads(second))
+        #expect(second.snapshot.waiting == 1 && second.snapshot.working == 1)
+        second.shutdown()
+        #expect(windows.leads(main) && main.snapshot.online == 2)
+        main.shutdown()
+    }
+
+    @Test func lockScreenExposesOnlyCountsFromLiveHosts() throws {
+        let fleet = Fleet()
+        let host = fleet.add(sample().profile)
+        host.state = .online
+        for (offset, status) in ["working", "blocked", "done", "error", "idle"].enumerated() {
+            let id = TerminalID(offset + 1)
+            host.layout.rows.append(.terminal(id))
+            var facts = Facts(id: id)
+            facts.name = "Private title"
+            facts.app = "Private program"
+            facts.folder = "/Private"
+            facts.message = "Private message"
+            facts.status = status
+            host.facts[id] = facts
+        }
+        let counts = fleet.snapshot
+        #expect(counts.online == 1 && counts.working == 1 && counts.waiting == 2 && counts.finished == 1)
+        let payload = try JSONEncoder().encode(counts)
+        let object = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Int])
+        #expect(Set(object.keys) == ["online", "working", "waiting", "finished"])
+        host.state = .suspended
+        #expect(fleet.snapshot == FleetActivity.ContentState())
+    }
+
+    @MainActor private final class CapturePipe: TerminalPipe {
+        let output = AsyncThrowingStream<SSHOutput, Error> { $0.finish() }
+        var active = true
+        var received = [Data]()
+        func writeInput(_ data: Data) { received.append(data) }
+        func resize(columns: Int, rows: Int, width: Int, height: Int) {}
+        func close() { active = false }
+    }
+
+    @Test func largeScrollbackAnchorsRespectTruncationAndUnsignedLimits() throws {
+        let range = try #require(ScrollbackPosition(start: 12_000, top: 12_005, end: 12_020))
+        #expect(range.fraction == 0.25)
+        #expect(range.row(at: 0) == 12_000 && range.row(at: 0.75) == 12_015)
+        #expect(range.row(at: 1.2) == 12_020 && range.row(at: .nan) == 12_005)
+        #expect(ScrollbackPosition(start: 9, top: 4, end: 10) == nil)
+        #expect(ScrollbackPosition(start: 0, top: 11, end: 10) == nil)
+        let huge = try #require(ScrollbackPosition(start: 0, top: 5, end: .max))
+        #expect(huge.row(at: 1) == .max && huge.row(at: Double(1).nextDown) < UInt64.max)
+        #expect(ScrollbackPosition.shifted(5, by: Int.min) == 0)
+        #expect(ScrollbackPosition.shifted(UInt64.max - 1, by: 3) == .max)
+        #expect(ScrollbackPosition.shifted(3, by: -1) == 2)
+    }
+
+    @Test func promptMarksAreOnlyObservedWhileReceivingLiveTerminalOutput() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        defer { fleet.shutdown() }
+        let host = fleet.add(Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture")))
+        let terminal = Terminal(id: 10, host: host)
+        terminal.ingest(.attached(12, 3, 0))
+        terminal.ingest(.numbered(5_000))
+        terminal.ingest(.output(Data("\u{1b}]13".utf8)))
+        terminal.ingest(.output(Data("3;A\u{7}main\r\n1\r\n2\r\n3\r\n".utf8)))
+        let live = try #require(terminal.live)
+        #expect(terminal.previousPrompt(before: live.first) == 5_000)
+        terminal.ingest(.attached(12, 2, 1))
+        terminal.ingest(.numbered(5_003))
+        #expect(terminal.previousPrompt(before: live.first) == 5_000)
+        terminal.ingest(.output(Data([97])))
+        #expect(terminal.previousPrompt(before: 5_003) == 5_000)
+        terminal.detach()
+        terminal.ingest(.attached(12, 3, 1))
+        terminal.ingest(.numbered(5_002))
+        terminal.ingest(.output(Data([97])))
+        #expect(terminal.previousPrompt(before: 5_002) == nil)
+    }
+
+    @Test func movingThroughHistoryNeverSendsKeysToTheActiveProgram() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(
+            Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
+        defer { fleet.shutdown() }
+        host.state = .online
+        _ = host.shells.add(.init(program: nil, session: ""))
+        host.syncShells()
+        fleet.show(host)
+        let terminal = try #require(host.selectedTerminal)
+        let pipe = CapturePipe()
+        let screen = Screen(24, 6)
+        screen.keepHistory()
+        terminal.ready = true
+        terminal.live = screen
+        terminal.rawPipe = pipe
+        let shortcuts = fleet.workspaceKeys()
+        func command(_ keys: String) throws {
+            try #require(shortcuts.first { $0.shortcut == keys }).action()
+        }
+        screen.feed(Data((0..<240).map { "row \($0)\r\n" }.joined().utf8))
+        try command("⌘↑")
+        let top = try #require(terminal.historyPosition)
+        #expect(top.top == screen.start && top.end == screen.first && top.fraction == 0)
+        #expect(terminal.visible?.transcript.contains("row 0") == true)
+        try command("⇧⌘↓")
+        #expect(terminal.historyTop == top.start + 4)
+        try command("⇧⌘↑")
+        #expect(terminal.historyTop == top.start)
+        terminal.selectVisibleText()
+        #expect(terminal.selection?.1 == CellPoint(row: 5, col: 23))
+        terminal.seek(0.50, within: top)
+        #expect(terminal.historyTop == top.row(at: 0.50) && terminal.selection == nil)
+        let generation = terminal.scrollGeneration
+        try command("⌘↓")
+        #expect(terminal.visible === screen && terminal.historyPosition == nil)
+        #expect(terminal.scrollGeneration != generation)
+        let rows = (0..<3).map { index -> UInt64 in
+            screen.feed(Data("\u{1b}]133;A\u{7}demo \(index)\r\n".utf8))
+            let row = screen.prompt(from: .max, forward: false)
+            screen.feed(Data(String(repeating: "test\r\n", count: 8).utf8))
+            return row ?? .max
+        }
+        try command("⌥⇧⌘↑")
+        #expect(terminal.historyTop == rows[2])
+        try command("⌥⇧⌘↑")
+        #expect(terminal.historyTop == rows[1])
+        try command("⌥⇧⌘↓")
+        #expect(terminal.historyTop == rows[2])
+        try command("⌥⇧⌘↓")
+        #expect(terminal.historyTop == nil)
+        screen.feed(Data("\u{1b}[?1049h".utf8))
+        #expect(screen.alternate)
+        for key in ["⌘↑", "⇧⌘↓", "⇧⌘↑", "⌥⇧⌘↑", "⌥⇧⌘↓", "⌘↓"] { try command(key) }
+        #expect(terminal.visible === screen && terminal.historyPosition == nil)
+        #expect(pipe.received.isEmpty)
+    }
+
+    @Test func aHardwareShortcutCanOnlySendToTheActivePane() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(
+            Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
+        host.state = .online
+        let id = host.shells.add(.init(program: nil, session: ""))
+        host.syncShells()
+        fleet.show(host)
+        let terminal = try #require(host.selectedTerminal)
+        #expect(terminal.id == id)
+        let pipe = CapturePipe()
+        terminal.ready = true
+        terminal.live = Screen(20, 8)
+        terminal.rawPipe = pipe
+        let previous = Preferences.shared.shortcuts
+        defer { Preferences.shared.shortcuts = previous }
+        var macro = Shortcut(label: "Lab", text: "fixture", enter: true, digit: 4)
+        let collision = Shortcut(label: "Conflict", text: "example", digit: 4)
+        #expect(macro.conflicts(in: [collision, macro]))
+        #expect(!macro.conflicts(in: [macro]))
+        Preferences.shared.shortcuts = [macro, collision]
+        #expect(!fleet.workspaceKeys().contains { $0.shortcut == "⌃⌘4" })
+        Preferences.shared.shortcuts = [macro]
+        let review = try #require(fleet.workspaceKeys().first { $0.shortcut == "⌃⌘4" })
+        review.action()
+        guard case .reviewShortcut(host.id, id, macro.id) = fleet.panel else {
+            Issue.record("Missing review")
+            return
+        }
+        #expect(pipe.received.isEmpty)
+        macro.runOnKey = true
+        Preferences.shared.shortcuts = [macro]
+        fleet.panel = .commands
+        let match = try #require(fleet.results("Lab").first)
+        #expect(match.shortcut == "⌃⌘4" && !match.detail.contains("fixture"))
+        fleet.panel = nil
+        match.action()
+        guard case .reviewShortcut = fleet.panel else {
+            Issue.record("Palette bypassed review")
+            return
+        }
+        #expect(pipe.received.isEmpty)
+        fleet.panel = nil
+        let trigger = try #require(fleet.workspaceKeys().first { $0.shortcut == "⌃⌘4" })
+        trigger.action()
+        #expect(pipe.received == [Data("fixture\r".utf8)])
+        terminal.inputIssue = .unsent
+        trigger.action()
+        terminal.inputIssue = nil
+        fleet.panel = .compose(host.id, id)
+        trigger.action()
+        fleet.panel = nil
+        fleet.locked = true
+        trigger.action()
+        fleet.locked = false
+        terminal.isFinding = true
+        trigger.action()
+        terminal.isFinding = false
+        fleet.suspended = true
+        trigger.action()
+        fleet.suspended = false
+        Preferences.shared.shortcuts = []
+        trigger.action()
+        #expect(pipe.received.count == 1)
+    }
+
+    @Test func shortcutEncodingUsesActiveTerminalModes() throws {
+        let screen = Screen(80, 24)
+        var shortcut = Shortcut(
+            label: "Prefix", text: "",
+            sequence: [
+                KeyChord(text: "b", modifiers: 4), KeyChord(code: 9),
+            ])
+        #expect(shortcut.encoded(on: screen) == Data([2, 27, 91, 65]))
+        screen.feed(Data("\u{1b}[?1h".utf8))
+        #expect(shortcut.encoded(on: screen) == Data([2, 27, 79, 65]))
+        shortcut.sequence?.append(KeyChord(text: "too long"))
+        #expect(!shortcut.valid && shortcut.encoded(on: screen) == nil)
+        var paste = Shortcut(label: "Status", text: "git status")
+        paste.enter = true
+        #expect(paste.encoded(on: screen) == Data("git status\r".utf8))
+    }
+
+    @Test func strokeMatchingKeepsOrientationAndRejectsAmbiguity() throws {
+        let defaults = GestureBinding.defaults
+        for binding in defaults {
+            let path = binding.points.map { CGPoint(x: $0.x * 175 + 28, y: $0.y * 175 + 107) }
+            let result = try #require(StrokeMatcher.match(path, against: defaults))
+            #expect(result.binding.action == binding.action)
+            #expect(result.score > 0.945)
+        }
+        let line = [CGPoint(x: 8, y: 2), CGPoint(x: 12, y: 2), CGPoint(x: 85, y: 5)]
+        #expect(StrokeMatcher.match(line, against: defaults)?.binding.action == .tab)
+        #expect(StrokeMatcher.match(line.reversed(), against: defaults)?.binding.action == .escape)
+        #expect(StrokeMatcher.match([.zero, .zero], against: defaults) == nil)
+        #expect(StrokeMatcher.match([.zero, CGPoint(x: 20, y: 20)], against: defaults) == nil)
+        #expect(StrokeMatcher.match([.zero, CGPoint(x: 0, y: 90)], against: defaults) == nil)
+        let duplicate = GestureBinding(action: .overview, points: try #require(StrokeMatcher.normalize(line)))
+        #expect(StrokeMatcher.match(line, against: defaults + [duplicate]) == nil)
+    }
+
+    private func colorSample(_ image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+        let bounds = CGRect(x: x, y: y, width: 1, height: 1)
+        let sample = try #require(image.cropping(to: bounds))
+        var rgba = [UInt8](repeating: 0, count: 4)
+        try rgba.withUnsafeMutableBytes { bytes in
+            let ctx = try #require(
+                CGContext(
+                    data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return rgba
+    }
+
+    private func referenceImage(_ size: CGSize) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        return UIGraphicsImageRenderer(size: size, format: format).image { target in
+            UIColor.red.setFill()
+            target.fill(.init(origin: .zero, size: size))
+            UIColor.blue.setFill()
+            target.fill(.init(x: 0, y: 0, width: size.width, height: size.height / 5))
+        }
+    }
+
+    @Test func cancelledDragCannotResumeOnTheSameTouch() {
+        var sequence = TouchSequence.ready
+        let interrupted = [
+            sequence.move(enabled: true), sequence.interrupt(), sequence.interrupt(),
+            sequence.move(enabled: true), sequence.finish(),
+        ]
+        #expect(interrupted == [true, true, false, false, false])
+        let disabled = [sequence.move(enabled: false), sequence.move(enabled: true), sequence.finish()]
+        #expect(disabled == [false, false, false])
+        let next = [sequence.move(enabled: true), sequence.finish(), sequence.finish()]
+        #expect(next == [true, true, false])
+    }
+
+    @Test func interruptedCoverIsExportedWhileUnfinishedMarksBlockSharing() throws {
+        let size = CGSize(width: 100, height: 60)
+        let capture = Capture(image: referenceImage(size))
+        capture.draw(.init(x: 4, y: 7), in: size)
+        capture.finishDrawing(interrupted: true)
+        #expect(capture.preview.isEmpty)
+        capture.tool = .cover
+        capture.draw(.init(x: 25, y: 15), in: size)
+        capture.draw(.init(x: 75, y: 45), in: size)
+        #expect(capture.preview.count == 1 && capture.marks.isEmpty)
+        #expect(throws: CocoaError.self) { try capture.rendered() }
+        capture.finishDrawing(interrupted: true)
+        capture.finishDrawing()
+        #expect(capture.drawing == nil && capture.marks.count == 1)
+        let pixels = try #require(try capture.rendered().cgImage)
+        #expect(try colorSample(pixels, x: 100, y: 60) == [0, 0, 0, 255])
+        capture.undo()
+        #expect(capture.preview.isEmpty)
+    }
+
+    @Test func markupExportsOpaqueRedactionsAndPixelCoordinates() throws {
+        let size = CGSize(width: 100, height: 60)
+        let capture = Capture(image: referenceImage(size))
+        var area = Mark(tool: .cover, color: .red)
+        area.add(.init(x: 25, y: 15), size: size)
+        area.add(.init(x: 75, y: 45), size: size)
+        capture.append(area)
+        var pin = Mark(tool: .pin, color: .orange)
+        pin.add(.init(x: 105, y: 70), size: size)
+        capture.append(pin)
+        #expect(capture.summary.contains("cover (50, 30) → (150, 90)"))
+        #expect(capture.summary.contains("#1 (199, 119)"))
+        capture.undo()
+        capture.undo()
+        #expect(capture.marks.isEmpty)
+        capture.restore()
+        capture.restore()
+        let exported = try #require(try capture.rendered().pngData())
+        let pixels = try #require(UIImage(data: exported)?.cgImage)
+        #expect(pixels.width == 200 && pixels.height == 120)
+        #expect(try colorSample(pixels, x: 100, y: 60) == [0, 0, 0, 255])
+        #expect(try colorSample(pixels, x: 19, y: 70) == [255, 0, 0, 255])
+        capture.undo()
+        capture.append(area)
+        #expect(capture.redo.isEmpty)
+    }
+
+    @Test func recordingIsSilentAndKeepsGeometryAcrossOrientationChanges() async throws {
+        let clip = try PageClip()
+        let first = try #require(referenceImage(.init(width: 160, height: 120)).cgImage)
+        let portrait = try #require(referenceImage(.init(width: 120, height: 160)).cgImage)
+        let writer = try PageMovie(url: clip.url, width: 320, height: 240)
+        for index in 0..<8 {
+            try await writer.append(index < 4 ? first : portrait, at: Double(index) / 12)
+        }
+        let count = try await writer.finish(at: 0.8)
+        #expect(count == 8)
+        let asset = AVURLAsset(url: clip.url)
+        let videos = try await asset.loadTracks(withMediaType: .video)
+        let audio = try await asset.loadTracks(withMediaType: .audio)
+        #expect(videos.count == 1 && audio.isEmpty)
+        let duration = try await asset.load(.duration)
+        #expect(abs(duration.seconds - 0.8) < 0.05)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let start = try await generator.image(at: .zero).image
+        #expect(start.width == 320 && start.height == 240)
+        #expect(try colorSample(start, x: 150, y: 12)[2] > 180)
+        #expect(try colorSample(start, x: 150, y: 200)[0] > 180)
+        let end = try await generator.image(at: CMTime(seconds: 0.6, preferredTimescale: 600)).image
+        #expect(try colorSample(end, x: 12, y: 100)[0] < 36)
+        #expect(try colorSample(end, x: 150, y: 100)[0] > 180)
+    }
+
+    @Test func viewerCanLoad() {
+        let screen = ms_new(80, 24)
+        defer { ms_free(screen) }
+        let frame = ms_frame(screen)
+        #expect(frame.columns == 80 && frame.rows == 24)
+    }
+
+    @Test func committedTextAndTerminalModes() {
+        let screen = Screen(48, 15)
+        screen.feed(Data("\u{1b}[?2004h\u{1b}[?1h\u{1b}[38;2;102;120;255mİstanbul 🪐 かんじ\r\n".utf8))
+        #expect(screen.text.contains("İstanbul 🪐 かんじ"))
+        #expect(screen.paste("one\ntwo") == Data("\u{1b}[200~one\ntwo\u{1b}[201~".utf8))
+        #expect(screen.key(9, 0, "", 0) == Data("\u{1b}OA".utf8))
+        #expect(screen.key(0, 4, "c", 0) == Data([3]))
+        #expect(screen.key(0, 0, "ğ", 0) == Data("ğ".utf8))
+        #expect(screen.key(0, 0, "🧑🏾‍🚀", 0) == Data("🧑🏾‍🚀".utf8))
+        screen.feed(Data("\u{1b}[?1049hOTHER\u{1b}[?1049l".utf8))
+        #expect(screen.text.contains("İstanbul"))
+        #expect(!screen.text.contains("OTHER"))
+    }
+
+    private final class PathPipe: BridgePipe {
+        let stream = AsyncThrowingStream<SSHOutput, Error>.makeStream()
+        var output: AsyncThrowingStream<SSHOutput, Error> { stream.stream }
+        func write(_ data: Data) {}
+        func close() { stream.continuation.finish() }
+    }
+
+    @Test func pathNotificationsDoNotInterruptTypingOnAnOpenTransport() async throws {
+        let pipe = PathPipe()
+        let bridge = Bridge(pipe)
+        let host = sample()
+        host.state = .online
+        host.bridge = bridge
+        let task = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
+        defer {
+            host.disconnect()
+            task.cancel()
+        }
+        pipe.stream.continuation.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28)))
+        for _ in 0..<100 where !bridge.ready { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(bridge.ready)
+        let terminal = Terminal(id: 1, host: host)
+        terminal.ingest(.attached(80, 24, 0))
+        terminal.keyboard = true
+        let input = TerminalInput()
+        input.terminal = terminal
+        input.enabledForInput = true
+        for character in "İstanbul" {
+            host.retryIfWaiting()
+            input.text = String(character)
+            input.textViewDidChange(input)
+        }
+        #expect(terminal.canType && !terminal.inputRejected && !host.checking)
+        #expect(bridge.unacknowledgedWrites == 8)
+        host.active(false)
+        #expect(!terminal.canType)
+        host.active(true)
+        #expect(host.checking && !terminal.canType)
+        host.retryIfWaiting()
+        #expect(host.checking && !terminal.canType)
+    }
+
+    @Test func aSplitResizeSnapshotMustNotBlockTypingOrUnlockANewStream() {
+        let host = sample()
+        host.state = .online
+        let terminal = Terminal(id: 4, host: host)
+        terminal.ingest(.attached(80, 24, 4))
+        #expect(!terminal.canType)
+        terminal.ingest(.output(Data("live".utf8)))
+        terminal.keyboard = true
+        terminal.ingest(.attached(80, 12, 6))
+        terminal.ingest(.output(Data("new".utf8)))
+        #expect(terminal.canType && !terminal.ready)
+        terminal.rejectInput()
+        #expect(!terminal.inputRejected)
+        terminal.detach()
+        #expect(!terminal.canType)
+        terminal.ingest(.attached(80, 12, 4))
+        #expect(!terminal.canType)
+        terminal.ingest(.output(Data("live".utf8)))
+        #expect(terminal.canType)
+        terminal.ingest(.attached(32, 18, 6))
+        terminal.ingest(.done)
+        #expect(!terminal.canType)
+    }
+
+    @Test func lastCompleteFrameStaysUntilSnapshotIsReady() {
+        let host = sample()
+        let terminal = Terminal(id: 1, host: host)
+        terminal.ingest(.attached(80, 24, 3))
+        terminal.ingest(.output(Data("old".utf8)))
+        #expect(terminal.ready && terminal.visible?.text.contains("old") == true)
+        terminal.ingest(.attached(48, 13, 6))
+        terminal.ingest(.numbered(87))
+        terminal.ingest(.output(Data("new".utf8)))
+        #expect(!terminal.ready && terminal.visible?.text.contains("old") == true)
+        terminal.ingest(.output(Data("est".utf8)))
+        #expect(terminal.ready && terminal.visible?.text.contains("newest") == true)
+        #expect(terminal.visible?.first == 87)
+        terminal.detach()
+        #expect(!terminal.canType && terminal.visible?.first == 87)
+        #expect(!terminal.send(Data("echo no".utf8)))
+    }
+
+    @Test func briefInterruptionHoldsFocusButNeverStoresTypedBytes() {
+        let host = sample()
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        terminal.ingest(.attached(80, 24, 3))
+        terminal.ingest(.output(Data("abc".utf8)))
+        terminal.keyboard = true
+        terminal.draft = "Review before sending"
+        terminal.detach()
+        host.state = .suspended
+        #expect(terminal.keepsControls && !terminal.canType && terminal.keyboard)
+        let input = TerminalInput()
+        input.terminal = terminal
+        input.holdsFocus = true
+        input.enabledForInput = false
+        input.text = "never replay\n"
+        input.textViewDidChange(input)
+        #expect(input.text.isEmpty && terminal.inputRejected)
+        #expect(terminal.draft == "Review before sending")
+        #expect(terminal.visible?.text.contains("abc") == true)
+        host.state = .replaced
+        #expect(!terminal.keepsControls && !terminal.canType)
+        host.state = .online
+        terminal.ingest(.attached(80, 24, 0))
+        #expect(terminal.keepsControls && terminal.inputReady && !terminal.canType)
+        #expect(!terminal.send(Data("suffix\r".utf8)))
+        terminal.resumeTyping()
+        #expect(terminal.canType)
+        #expect(terminal.visible?.text.contains("never replay") == false)
+    }
+
+    @Test func overlappingCanvasesDoNotLoseOutputDuringFold() {
+        let host = sample()
+        let t = Terminal(id: 1, host: host)
+        let outer = NSObject()
+        let inner = NSObject()
+        var a = 0
+        var b = 0
+        t.observe(outer) { a += 1 }
+        t.ingest(.attached(50, 12, 0))
+        t.observe(inner) { b += 1 }
+        t.observe(outer, nil)
+        let start = (a, b)
+        t.ingest(.output(Data("after".utf8)))
+        #expect(a == start.0)
+        #expect(b == start.1 + 1)
+        t.observe(inner, nil)
+    }
+
+    @Test func cancelsAStaleSelectionOnResizing() {
+        let host = sample()
+        let t = Terminal(id: 2, host: host)
+        t.ingest(.attached(80, 24, 0))
+        t.selection = (.init(row: 22, col: 1), .init(row: 23, col: 26))
+        t.draft = "Keep this draft"
+        t.ingest(.attached(50, 12, 0))
+        #expect(t.selection == nil && t.draft == "Keep this draft")
+        t.detach()
+        t.purgeScreen()
+        #expect(t.visible == nil && t.draft == "Keep this draft")
+    }
+
+    @Test func localDivisionAccountsForASidebarAndRotation() throws {
+        let minimum = CGSize(width: 145, height: 116)
+        let size = CGSize(width: 680, height: 505)
+        let book = try #require(
+            DisplayDivision(
+                frame: CGRect(x: 208, y: -72, width: 2, height: 669),
+                margins: .init(top: 0, leading: 7, bottom: 0, trailing: 9), in: size, minimum: minimum))
+        #expect(book.horizontal && book.dock(leading: false) == .right)
+        #expect(book.length(first: true) == 201 && book.start(first: false) == 219)
+        #expect(book.length(first: false) == 461)
+        let tabletop = try #require(
+            DisplayDivision(frame: CGRect(x: -4, y: 339, width: 696, height: 0), in: size, minimum: minimum))
+        #expect(!tabletop.horizontal && tabletop.dock(leading: true) == .top)
+        #expect(tabletop.length(first: true) == 335 && tabletop.length(first: false) == 162)
+        for frame in [
+            CGRect.null, .infinite, .zero, CGRect(x: 32, y: 0, width: 5, height: 500),
+            CGRect(x: 200, y: 700, width: 1, height: 700),
+        ] {
+            #expect(DisplayDivision(frame: frame, in: size, minimum: minimum) == nil)
+        }
+    }
+
+    @Test func scrollingAndTappingUndoTheGridScaleForSGRPixelInput() throws {
+        let projection = GridProjection(
+            CGRect(x: 8, y: 4, width: 400, height: 200), cell: CGSize(width: 10, height: 20), columns: 80, rows: 20)
+        #expect(projection.ratio == 0.5)
+        let hit = try #require(projection.hit(CGPoint(x: 56, y: 41), scale: 3))
+        #expect(hit.cell == CellPoint(row: 3, col: 9))
+        #expect(hit.x == 288 && hit.y == 222)
+        let screen = Screen(80, 20)
+        screen.feed(Data("\u{1b}[?1000h\u{1b}[?1016h".utf8))
+        #expect(screen.mouse(0, hit.cell, hit.x, hit.y) == Data("\u{1b}[<0;289;223M".utf8))
+        #expect(screen.mouse(3, hit.cell, hit.x, hit.y) == Data("\u{1b}[<64;289;223M".utf8))
+        let outside = try #require(projection.hit(CGPoint(x: 450, y: 320), scale: 3))
+        #expect(outside.cell == CellPoint(row: 19, col: 79) && outside.x == 2399 && outside.y == 1199)
+        #expect(projection.hit(CGPoint(x: 0, y: CGFloat.nan), scale: 1) == nil)
+    }
+
+    @Test func resizingWhileReadingKeepsTheCommandAndAppliesOnlyTheLastSizeOnReturn() async throws {
+        let host = Computer(Profile(name: "Local", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        let screen = Screen(24, 6)
+        screen.keepHistory()
+        terminal.live = screen
+        terminal.ready = true
+        let pipe = CapturePipe()
+        terminal.rawPipe = pipe
+        screen.feed(Data("\u{1b}]133;A\u{7}begin\r\none\r\ntwo\r\n\u{1b}]133;A\u{7}next\r\n".utf8))
+        screen.feed(Data(String(repeating: "test\r\n", count: 16).utf8))
+        func resize(_ width: UInt16) {
+            terminal.fit(.init(columns: width, rows: 7, cellWidth: 12, cellHeight: 24, colors: []))
+        }
+        resize(40)
+        terminal.jumpPrompt(forward: false)
+        #expect(terminal.historyTop == 3)
+        try await Task.sleep(for: .milliseconds(100))
+        resize(20)
+        resize(36)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(terminal.grid?.columns == 36 && screen.columns == 24)
+        #expect(terminal.visible?.transcript.contains("next") == true)
+        terminal.jumpPrompt(forward: false)
+        #expect(terminal.historyTop == 0)
+        terminal.bottom()
+        for _ in 0..<30 where screen.columns != 36 { try await Task.sleep(for: .milliseconds(15)) }
+        #expect(terminal.visible === screen && screen.columns == 36 && screen.rows == 7)
+        #expect(pipe.received.isEmpty)
+    }
+
+    @Test func tapLinksAcrossBothEdgesOfAScrolledViewport() throws {
+        let host = Computer(Profile(name: "Local", endpoint: .init(host: "host.invalid", user: "test"), mode: .tmux))
+        let t = Terminal(id: 1, host: host)
+        let screen = Screen(14, 3)
+        screen.keepHistory()
+        t.ready = true
+        t.live = screen
+        let url = "https://a.example/a/b/file?part=main%20view&ok=1#home"
+        screen.feed(Data(("\r\n" + url + "\r\n").utf8))
+        // A live terminal also has rows above the visible grid.
+        #expect(t.pages.link(.init(row: 0, col: 1), in: screen, live: screen) == url)
+        screen.feed(Data("\r\n".utf8))
+        t.scroll(lines: -2)
+        let middle = try #require(t.visible)
+        #expect(t.historyTop == 2)
+        for i in 0..<3 {
+            #expect(t.pages.link(.init(row: UInt16(i), col: 1), in: middle, live: screen) == url)
+        }
+        t.earliestOutput()
+        let first = try #require(t.visible)
+        #expect(t.pages.link(.init(row: 1, col: 1), in: first, live: screen) == url)
+        #expect(t.pages.link(.init(row: 0, col: 0), in: first, live: screen).isEmpty)
+    }
+
+    @Test func wheelStopsAtAModeChangeAndDoesNotBecomeKeyboardInput() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(
+            Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
+        defer { fleet.shutdown() }
+        host.state = .online
+        _ = host.shells.add(.init(program: nil, session: ""))
+        host.syncShells()
+        fleet.show(host)
+        let terminal = try #require(host.selectedTerminal)
+        let pipe = CapturePipe()
+        let screen = Screen(24, 6)
+        terminal.ready = true
+        terminal.live = screen
+        terminal.rawPipe = pipe
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
+        let area = CGRect(x: 8, y: 4, width: 280, height: 132)
+        let point = GridProjection.Hit(cell: .init(row: 1, col: 2), x: 49, y: 37)
+        func start() -> ProgramScroll? {
+            ProgramScroll(terminal, grid: screen, hit: point, painter: painter, area: area, scale: 2, rowHeight: 18)
+        }
+        #expect(start() == nil)
+        screen.feed(Data("\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h".utf8))
+        try #require(screen.tracksMouse && screen.alternate)
+        let wheel = try #require(start())
+        #expect(wheel.valid(for: terminal, painter: painter, area: area))
+        #expect(wheel.move(8, terminal: terminal))
+        #expect(pipe.received == [Data("\u{1b}[<64;3;2M".utf8)])
+        #expect(wheel.valid(for: terminal, painter: painter, area: area))
+        #expect(!wheel.valid(for: terminal, painter: painter, area: area.insetBy(dx: 0, dy: 3)))
+        screen.feed(Data("\u{1b}[?1002l".utf8))
+        #expect(!screen.tracksMouse && screen.alternate)
+        #expect(!wheel.valid(for: terminal, painter: painter, area: area))
+        #expect(!wheel.move(65, terminal: terminal))
+        #expect(pipe.received.count == 1)
+        screen.feed(Data("\u{1b}[?1002h".utf8))
+        let another = try #require(start())
+        terminal.type("a")
+        #expect(!another.valid(for: terminal, painter: painter, area: area))
+        let last = try #require(start())
+        terminal.stopMomentum()
+        #expect(!last.valid(for: terminal, painter: painter, area: area))
+        #expect(pipe.received.count == 2)
+    }
+
+    @Test func aLateHistoryPageCatchesUpGraduallyAtEitherRefreshRate() {
+        for rate in [60.0, 120.0] {
+            var remaining: CGFloat = 48
+            for _ in 0..<Int(rate * 0.6) {
+                let moved = HistoryPages.recover(-remaining, rows: 32, seconds: 1 / rate)
+                #expect(moved <= 0 && moved >= -192 / rate)
+                remaining += moved
+                #expect(remaining >= 0)
+            }
+            #expect(remaining == 0)
+        }
+        #expect(HistoryPages.recover(34, rows: 60, seconds: 0) == 0)
+    }
+
+    @Test func aHalfRowSurvivesReleaseAndAnImmediateSecondDrag() throws {
+        let host = Computer(Profile(name: "Test", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
+        let t = Terminal(id: 1, host: host)
+        let screen = Screen(40, 8)
+        screen.keepHistory()
+        t.ready = true
+        t.live = screen
+        screen.feed(Data((0..<80).map { "https://example.org/\($0)\r\n" }.joined().utf8))
+        let start = screen.first
+        try #require(t.beginPan())
+        _ = t.pages.move(-3.25, on: t)
+        let offsets = t.pages.slices.map(\.offset)
+        t.finishPan()
+        let visible = try #require(t.visible)
+        #expect(t.pages.parked && t.pages.slices.map(\.offset) == offsets)
+        #expect(t.pages.rowAdjustment == -0.25)
+        let here = CellPoint(row: 0, col: 5)
+        #expect(t.pages.link(here, in: visible, live: screen, visualRow: 0.1) == "https://example.org/\(start - 4)")
+        #expect(t.pages.link(here, in: visible, live: screen, visualRow: 0.7) == "https://example.org/\(start - 3)")
+        try #require(t.beginPan())
+        #expect(t.pages.slices.map(\.offset) == offsets)
+        _ = t.pages.move(3, on: t)
+        t.finishPan()
+        #expect(t.pages.parked && t.showingHistory)
+        try #require(t.beginPan())
+        _ = t.pages.move(0.25, on: t)
+        t.finishPan()
+        #expect(!t.pages.presenting && !t.showingHistory)
+    }
+
+    @Test func scrollingAProgramLeavesThePromptAndStatusRowsInPlace() {
+        let a: [Substring] = ["Title", "First", "", "Second", "", "Third", "", "Fourth", "Status", "Input"]
+        let b: [Substring] = ["Title", "", "First", "", "Second", "", "Third", "", "Status", "Input"]
+        #expect(RowTranslation.measure(a, b, direction: 1) == .init(rows: 1..<8, distance: 1))
+        #expect(RowTranslation.measure(b, a, direction: -1) == .init(rows: 1..<8, distance: -1))
+        #expect(RowTranslation.measure(b, a, direction: 1) == nil)
+        #expect(RowTranslation.measure(a, a, direction: -1) == nil)
+        var menu = a
+        menu[3] = "selected"
+        menu[5] = "updated"
+        #expect(RowTranslation.measure(menu, a, direction: -1) == nil)
+    }
+
+    @Test func wheelRepliesKeepTheFingerOnTheSameText() {
+        var travel = WheelTravel()
+        #expect(travel.advance(0.15) == 0)
+        #expect(travel.advance(0.25) == 1)
+        let before = travel.offset
+        travel.accept(1)
+        #expect(abs(before - travel.offset - 1) < 0.0001)
+        #expect(travel.pending == 0)
+        #expect(travel.advance(0.15) == 0)
+        #expect(travel.advance(-0.2) == -1)
+        travel.accept(-1)
+        #expect(abs(travel.offset - 0.35) < 0.0001)
+        for _ in 0..<100 {
+            _ = travel.advance(2)
+            travel.constrain()
+        }
+        #expect(travel.pending == 8)
+        #expect(travel.offset < 2)
+        #expect(travel.advance(-0.3) == -1)
+        #expect(travel.pending == -1)
+    }
+
+    @Test func inertiaIntegratesTimeRatherThanFrameCount() {
+        func distances(_ frames: Int) -> CGFloat {
+            var motion = ScrollVelocity(speed: 1600)
+            var travel: CGFloat = 0
+            for _ in 0..<frames { travel += motion.travel(seconds: 1 / Double(frames)) }
+            return travel
+        }
+        #expect(abs(distances(120) - distances(60)) < 0.001)
+        #expect(abs(distances(30) - distances(120)) < 0.001)
+        var motion = ScrollVelocity(speed: -2350)
+        let first = motion.travel(seconds: 0.016)
+        let second = motion.travel(seconds: 0.016)
+        #expect(first < second && second < 0 && motion.speed > -2350)
+        #expect(motion.travel(seconds: .nan) == 0)
+        #expect(ScrollVelocity(speed: .infinity).speed == 0)
+    }
+
+    @Test func localScrollMovesLessThanARowAndFreezesWhileOutputArrives() throws {
+        let host = Computer(Profile(name: "Local", endpoint: .init(host: "host.invalid", user: "test"), mode: .tmux))
+        let t = Terminal(id: 1, host: host)
+        let screen = Screen(20, 8)
+        screen.keepHistory()
+        t.ready = true
+        t.live = screen
+        screen.feed(Data((0..<95).map { "row \($0)\r\n" }.joined().utf8))
+        let start = screen.first
+        try #require(t.beginPan())
+        let strip = t.pages
+        #expect(strip.move(-0.25, on: t) == -0.25)
+        #expect(strip.slices.map(\.offset) == [-7.75, 0.25])
+        #expect(!t.showingHistory)
+        let previous = strip.slices.map { $0.screen.text }
+        screen.feed(Data("next line\r\n".utf8))
+        #expect(strip.slices.map { $0.screen.text } == previous)
+        for _ in 0..<8 { _ = strip.move(-3.625, on: t) }
+        #expect(strip.top == start - 29)
+        #expect(strip.slices.count == 2)
+        for _ in 0..<2 { _ = strip.move(1.5, on: t) }
+        t.finishPan()
+        #expect(t.historyTop == start - 26)
+        #expect(t.visible?.text.hasPrefix("row \(start-26)") == true)
+        #expect(!strip.active)
+        try #require(t.beginPan())
+        for _ in 0..<18 { _ = strip.move(-7.625, on: t) }
+        t.finishPan()
+        #expect(t.historyTop == 0 && t.visible?.text.hasPrefix("row 0") == true)
+        try #require(t.beginPan())
+        for _ in 0..<20 { _ = strip.move(7.5, on: t) }
+        t.finishPan()
+        #expect(!t.showingHistory && !strip.active)
+        #expect(t.visible === screen && screen.text.contains("next line"))
+        try #require(t.beginPan())
+        _ = strip.move(-3.5, on: t)
+        t.bottom()
+        #expect(!strip.active && t.visible === screen)
+        screen.feed(Data("\u{1B}[?1049h".utf8))
+        #expect(!t.beginPan())
+    }
+
+    @Test func resizingLocalShellInvalidatesStaleCellsButKeepsDraft() throws {
+        let host = Computer(Profile(name: "Local", endpoint: .init(host: "host.invalid", user: "test"), mode: .tmux))
+        let t = Terminal(id: 1, host: host)
+        let screen = Screen(20, 5)
+        screen.keepHistory()
+        t.live = screen
+        screen.feed(Data(String(repeating: "output\r\n", count: 30).utf8))
+        t.scroll(lines: -12)
+        t.selection = (.init(row: 1, col: 4), .init(row: 3, col: 9))
+        t.draft = "not sent"
+        t.resizeLocalScreen(20, 5)
+        #expect(t.selection != nil)
+        t.resizeLocalScreen(12, 3)
+        #expect(t.visible?.columns == 12 && t.visible?.rows == 3 && t.showingHistory)
+        #expect(t.selection == nil && t.draft == "not sent")
+    }
+
+    @Test func hiddenDetailDoesNotMarkAnAgentAsViewed() {
+        let windows = ProfileWindows()
+        let fleet = Fleet(windows: windows)
+        fleet.locked = false
+        fleet.started = true
+        windows.attach(fleet)
+        let host = fleet.add(sample().profile)
+        host.state = .online
+        host.terminals[1] = Terminal(id: 1, host: host)
+        host.selected = 1
+        fleet.show(host)
+        #expect(windows.isViewing(host.id, 1) && host.visible == [1])
+        fleet.compactColumn = .sidebar
+        #expect(!windows.isViewing(host.id, 1) && !host.showing && host.visible.isEmpty)
+        #expect(host.selected == 1)
+        fleet.resize(true)
+        #expect(windows.isViewing(host.id, 1) && host.showing)
+        fleet.shutdown()
+    }
+
+    @Test func sizeUsesVisibleBoundsAndDoesNotOverflow() {
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 3)
+        for width in [0, 1, 50, 320, 382, 466, 669, 951, 1200, 70000] {
+            let fit = painter.fit(CGRect(x: 0, y: 0, width: width, height: 320), scale: 3)
+            #expect((2...1024).contains(fit.columns) && fit.rows > 0)
+            if width > 50 { #expect(Double(fit.columns) * painter.cell.width <= Double(width)) }
+        }
+        let split = Pane.split(horizontal: true, children: [.terminal(1), .terminal(2)], weights: [1, 1])
+        #expect(split.needsFullWidth(669, advance: painter.cell.width))
+        #expect(!split.needsFullWidth(951, advance: painter.cell.width))
+    }
+
+    @Test func longHistoryAndHighRateOutput() {
+        let s = Screen(84, 25)
+        s.keepHistory()
+        let line = Data("ESC \u{1b}[31mTürkçe\u{1b}[0m • 日本語 • 👨‍👩‍👧‍👧\r\n".utf8)
+        var batch = Data()
+        for _ in 0..<8000 { batch.append(line) }
+        let start = ContinuousClock.now
+        s.feed(batch)
+        let elapsed = ContinuousClock.now - start
+        print("history • \(batch.count) bytes in \(elapsed)")
+        #expect(s.first >= 7900 && s.start <= s.first)
+        let other = Screen(s.columns, s.rows)
+        other.feed(s.viewport(s.first - 100))
+        #expect(other.text.contains("Türkçe"))
+    }
+
+    @Test func localSuggestionsAreOriginsOnlyAndNewestFirst() {
+        let output = """
+            http://localhost:9001
+            0.0.0.0:9002 http://[::]:9003/
+            https://[::1]:9004/auth?key=private
+            💬 http://127.0.0.1:9002#abc
+            (HTTP://LOCALHOST:9005/a)
+            """
+        #expect(
+            LocalPreview.suggestions(in: output).map(\.origin) == [
+                "http://localhost:9005", "http://localhost:9002", "https://localhost:9004", "http://localhost:9003",
+            ])
+        let unsafe = """
+            127.0.0.1:0 localhost:65536 0.0.0.0:123456 [::1]:65x
+            http://evil.localhost:998 http://foo@localhost:1234
+            https://mobile.test/path/localhost:9300?to=http://localhost:5123
+            file://localhost:6432 http://localhost:8001@example.com
+            """
+        #expect(LocalPreview.suggestions(in: unsafe).isEmpty)
+    }
+
+    @Test func wrappedOriginInVisibleTerminal() {
+        let screen = Screen(12, 6)
+        screen.feed(Data("http://localhost:4321/path?secret".utf8))
+        let output = screen.copy(.init(row: 0, col: 0), .init(row: 5, col: 11))
+        #expect(LocalPreview.suggestions(in: output).map(\.origin) == ["http://localhost:4321"])
+    }
+
+    @Test func simulatorTouchesStayInsideImageCoordinates() {
+        let size = CGSize(width: 244, height: 462)
+        #expect(TouchSurface.normalized(.init(x: 122, y: 231), in: size) == .init(x: 0.5, y: 0.5))
+        #expect(TouchSurface.normalized(.init(x: 244, y: 462), in: size) == .init(x: 1, y: 1))
+        #expect(TouchSurface.normalized(.zero, in: .zero) == nil)
+        #expect(TouchSurface.normalized(.init(x: -1, y: 50), in: size) == nil)
+        #expect(TouchSurface.normalized(.init(x: 240, y: 463), in: size) == nil)
+    }
+
+    @Test func boxAndBlockCellsMeetAtFractionalAdvances() throws {
+        for density: CGFloat in [2, 3] {
+            let screen = Screen(8, 4)
+            screen.feed(Data("\u{1b}[38;2;255;255;255m████▀▄▌▐\r\n───────┐\r\n       │".utf8))
+            let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: density)
+            let cell = painter.cell
+            let rect = CGRect(x: 0, y: 0, width: cell.width * 8, height: cell.height * 4)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = density
+            format.opaque = true
+            let image = UIGraphicsImageRenderer(bounds: rect, format: format).image { output in
+                _ = painter.draw(
+                    screen, in: rect, using: output.cgContext, selection: nil, match: nil,
+                    cursor: false, scale: density)
+            }
+            let pixels = try #require(image.cgImage)
+            func value(_ x: CGFloat, _ y: CGFloat) throws -> UInt8 {
+                try colorSample(pixels, x: Int(x * cell.width * density), y: Int(y * cell.height * density))[0]
+            }
+            let fills = try (1..<Int(4 * cell.width * density) - 1).map { x in
+                try colorSample(pixels, x: x, y: 1)[0]
+            }
+            #expect(fills.min() == 255)
+            #expect(try value(4.5, 0.2) == 255)
+            #expect(try value(4.5, 0.8) < 40)
+            #expect(try value(5.5, 0.2) < 40)
+            #expect(try value(5.5, 0.8) == 255)
+            #expect(try value(6.2, 0.4) == 255)
+            #expect(try value(6.8, 0.4) < 40)
+            #expect(try value(7.2, 0.4) < 40)
+            #expect(try value(7.8, 0.4) == 255)
+            let connected = try (1..<Int(7 * cell.width * density)).map { x in
+                try colorSample(pixels, x: x, y: Int(1.5 * cell.height * density))[0]
+            }
+            #expect((connected.min() ?? 0) > 230)
+        }
+    }
+
+    @Test func drawingBusyAnsiAndUnicodeGrid() throws {
+        let screen = Screen(100, 30)
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 3)
+        let line =
+            "  \u{1b}[32m✔\u{1b}[0m  \u{1b}[1;34mMoonship • İstanbul\u{1b}[0m  Türkçe 日本語 • 👨‍👩‍👧‍👧 \u{1b}[33m5.50 s\u{1b}[0m"
+        for i in 1...30 { screen.feed(Data("\u{1b}[\(i);1H\(line) \(i)".utf8)) }
+        let rect = CGRect(x: 0, y: 0, width: painter.cell.width * 100, height: painter.cell.height * 30)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: rect, format: format)
+        var times = [Double]()
+        let image = renderer.image { context in
+            for _ in 0..<30 {
+                let start = CACurrentMediaTime()
+                let caret = painter.draw(
+                    screen, in: rect, using: context.cgContext, selection: nil, match: nil, cursor: true, scale: 3)
+                times.append((CACurrentMediaTime() - start) * 1000)
+                #expect(rect.intersects(caret))
+            }
+        }
+        #expect(image.size.width > 700)
+        let sorted = times.sorted()
+        print("draw ANSI • 3x 100x30 p50 \(sorted[15]) ms, p95 \(sorted[28]) ms")
+    }
+
+    @Test func pricedCommandsAreNeverImplicitlyDuplicated() throws {
+        let draft = AgentDraft()
+        let first = AgentDraft.Message(
+            parent: 1, program: "orbit-check", model: "", body: "Hello", edits: false, reply: nil)
+        let a = try draft.request(for: first).encode()
+        #expect(try draft.request(for: first).encode() == a)
+        draft.sent()
+        #expect(try draft.request(for: first).encode() != a)
+        let choices = ModelChoice.parse("m\tModel\thigh\tlow,high\nbad\nm\tDuplicate\t\t")
+        #expect(choices.count == 1)
+        #expect(choices[0].setting(provider: "agy", level: "high") == "m-high@high")
+        #expect(choices[0].setting(provider: "codex", level: "low") == "m@low")
+        #expect(choices[0].setting(provider: "codex", level: "unavailable") == "m")
+    }
+
+    @Test func loopbackRequiresAnExplicitTunnel() throws {
+        let browser = Browser()
+        browser.visit("localhost:8080/demo?a=x#two")
+        #expect(browser.pages.isEmpty)
+        let site = try #require(browser.pending)
+        #expect(site.loopback && site.port == 8080)
+        #expect(try site.via(60701).absoluteString == "http://127.0.0.1:60701/demo?a=x#two")
+        #expect(try Site("5173").loopback)
+        #expect(try Site("http://127.1/path").loopback)
+        #expect(try Site("http://2130706433/path").loopback)
+        #expect(try Site("http://[::ffff:127.0.0.1]/path").loopback)
+        #expect(try !Site("127.example.org").loopback)
+        #expect(try Site("localhost.example.org").url.scheme == "https")
+        #expect(try Site("http://[::1]:8888").loopback)
+        #expect(try !Site("example.org").loopback)
+        for url in ["file:///etc/hosts", "ssh://a", "http://u:p@localhost:8080/", "https://localhost:99999"] {
+            #expect(throws: BridgeFailure.self) { try Site(url) }
+        }
+    }
+
+    @Test func savedTabsStripSecretsAndValidateBeforeTunnelling() async throws {
+        let original = try Site("localhost:8000/project?id=private#token").url
+        let safe = try SavedPage(url: original, zoom: 1.25, viewport: 390, desktop: true, includeParameters: false)
+        #expect(safe.url.absoluteString == "http://localhost:8000/project")
+        #expect(try SavedPage(url: original, includeParameters: true).url == original)
+        #expect(throws: BridgeFailure.self) { try SavedPage(url: original, viewport: -1, includeParameters: false) }
+        #expect(throws: BridgeFailure.self) { try SavedPage(url: URL(filePath: "/invalid"), includeParameters: false) }
+        let group = SavedTabs(name: "UI", pages: [safe, safe], selection: 1, dock: .top, share: 0.42)
+        #expect(group.portList == "8000")
+        let bytes = try JSONEncoder().encode(group)
+        #expect(!String(decoding: bytes, as: UTF8.self).contains("private"))
+        #expect(try JSONDecoder().decode(SavedTabs.self, from: bytes) == group)
+        let browser = Browser()
+        browser.restore(group, on: nil)
+        await browser.job?.value
+        #expect(browser.failure != nil && browser.pages.isEmpty && !browser.loading)
+        let host = sample()
+        let first = Terminal(id: 1, host: host)
+        let second = Terminal(id: 2, host: host)
+        host.terminals = [1: first, 2: second]
+        host.selected = 1
+        host.browser.open(original)
+        #expect(first.browser.pending != nil)
+        host.selected = 2
+        #expect(host.browser.pending == nil)
+        host.disconnect()
+        #expect(first.browser.pending == nil)
+    }
+
+    @Test func previewProtectsTheTerminalOnCompactDisplays() {
+        #expect(!DockSize.fits(.right, in: .init(width: 390, height: 620)))
+        #expect(DockSize.placement(.right, in: .init(width: 390, height: 620)) == .bottom)
+        #expect(DockSize.placement(.top, in: .init(width: 780, height: 390)) == .right)
+        #expect(DockSize.placement(.top, in: .init(width: 390, height: 620)) == .top)
+        #expect(DockSize.fits(.bottom, in: .init(width: 390, height: 620)))
+        #expect(!DockSize.fits(.bottom, in: .init(width: 390, height: 240)))
+        #expect(DockSize.fits(.right, in: .init(width: 850, height: 480)))
+        for width in [635.0, 720, 951, 1194] {
+            for movement in [-3000.0, -200, 0, 250, 4000] {
+                let split = DockSize(length: width, share: 0.48, movement: movement, leading: false, horizontal: true)
+                #expect(split.preview >= 292)
+                #expect(width - split.preview - 9 >= 292)
+            }
+        }
+    }
+
+    @Test func pairingContainsPublicIdentityOnly() throws {
+        let key = "SHA256:" + String(repeating: "A", count: 43)
+        let card = Pairing(
+            name: "Demo", endpoint: Endpoint(host: "100.64.0.1", user: "me", fingerprints: [key]),
+            alternate: "studio.local")
+        let data = try JSONEncoder().encode(card)
+        #expect(try Pairing.decode(data) == card)
+        #expect(!String(decoding: data, as: UTF8.self).contains("password"))
+        var bad = card
+        bad.alternate = "foo@bar"
+        #expect(throws: BridgeFailure.self) { try Pairing.decode(JSONEncoder().encode(bad)) }
+        bad = card
+        bad.endpoint.fingerprints = []
+        #expect(throws: BridgeFailure.self) { try Pairing.decode(JSONEncoder().encode(bad)) }
+        var p = Profile(name: card.name, endpoint: card.endpoint, alternate: card.alternate ?? "")
+        #expect(p.routes.count == 2 && p.routes[1].fingerprints == p.routes[0].fingerprints)
+        p.selected = 8
+        p.receipts[8] = "receipt"
+        p.keeper = Data([1])
+        p.installation = Data([2])
+        p.forgetSession()
+        #expect(p.selected == nil && p.receipts.isEmpty && p.keeper == nil && p.installation == Data([2]))
+    }
+
+    @Test func rawLayoutRetainsNamedSessionsOnly() throws {
+        var local = ShellLayout()
+        let a = local.add(.init(program: .tmux, session: "work"))
+        let b = local.add(.init(program: .zellij, session: "docs"), beside: a, side: .right)
+        let c = local.add(.init(program: nil, session: ""), beside: a, side: .up)
+        #expect(local.sidebar.ordered == [c, a, b])
+        local.edit(.divide(a, .right, 660000))
+        local.edit(.rename(b, "Reference"))
+        local.edit(.pin(b, true))
+        let model = try #require(local.resumable)
+        #expect(model.sidebar.ordered == [a, b])
+        #expect(
+            model.rows == [
+                .split(horizontal: true, children: [.terminal(a), .terminal(b)], weights: [660000, 340000])
+            ])
+        #expect(model.targets[b]?.title == "Reference")
+        #expect(try JSONDecoder().decode(ShellLayout.self, from: JSONEncoder().encode(model)) == model)
+        local.edit(.tab(a, 1))
+        local.edit(.move(b, 1))
+        local.edit(.join(c, a, .down))
+        #expect(local.sidebar.ordered == [b, a, c])
+        local.edit(.close(b, []))
+        #expect(local.targets[b] == nil && local.pins.isEmpty)
+        #expect(local.resumable?.sidebar.ordered == [a])
+    }
+
+    @Test func missingJumpHostIsNotADirectRoute() async {
+        let host = sample()
+        host.profile.route = .jump(UUID())
+        await #expect(throws: BridgeFailure.self) { try await host.connectionRoute() }
+        host.profile.route = .jump(host.id)
+        #expect(!host.profile.canSave)
+        host.profile.route = .proxy(NetworkProxy(host: "", port: -1))
+        #expect(!host.profile.canSave)
+        host.profile.route = nil
+        host.profile.mode = .tmux
+        host.profile.firstSession = "--help"
+        #expect(!host.profile.canSave)
+        host.profile.firstSession = "İstanbul"
+        #expect(host.profile.canSave)
+    }
+
+    @Test func keychainRoundTrip() throws {
+        let key = "test." + UUID().uuidString
+        defer { try? Vault.delete(key) }
+        let original = try Credential.generate()
+        try Vault.save(original, key)
+        #expect(try Vault.read(Credential.self, key)?.publicKey == original.publicKey)
+        try Vault.delete(key)
+        #expect(try Vault.read(Credential.self, key) == nil)
+    }
+
+    private func sample() -> Computer {
+        Computer(Profile(name: "Studio", endpoint: Endpoint(host: "studio.invalid", user: "tester")))
+    }
+}

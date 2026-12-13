@@ -1,0 +1,87 @@
+#!/bin/bash
+# Start a disposable SSH server on loopback, isolated from the user's keys
+# and from the live Moonship profile. No root privileges or login changes.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+umask 077
+dir=$(mktemp -d "$HOME/.moonship-check.XXXXXXXX")
+bin="$PWD/target/release/moonship"
+export MOONSHIP_RUNTIME_DIR="$dir/run" MOONSHIP_SETTINGS="$dir/config/settings" MOONSHIP_RESTORE="$dir/state/restore"
+unset MOONSHIP_TERMINAL
+cleanup() {
+    if [[ -n "$listener" ]]; then kill "$listener" 2>/dev/null || true; fi
+    if [[ -n "${MS_TEST_MUX_BIN:-}" && -S "$dir/tmux-$(id -u)/default" ]]; then
+        HOME="$dir" "$MS_TEST_MUX_BIN/tmux" -S "$dir/tmux-$(id -u)/default" kill-server >/dev/null 2>&1 || true
+    fi
+    HOME="$dir" "$bin" shutdown >/dev/null 2>&1 || true
+    rm -rf "$dir"
+}
+listener=
+trap cleanup EXIT
+cargo +1.100.1 build --release -p moonship
+for key in host viewer; do
+    ssh-keygen -q -N '' -t ed25519 -f "$dir/$key"
+done
+mkdir -p "$dir/.config/moonship/agents"
+cat >"$dir/.config/moonship/agents/orbit-check" <<'AGENT'
+#!/usr/bin/env python3
+import sys,os,re,json
+prompt = sys.stdin.read()
+if prompt.rstrip().endswith("Ask for a color"):
+    token = re.search(r'"moonship":"([^"]+)"',prompt)[1]
+    print(json.dumps(dict(moonship=token,clarify="Which color?")))
+elif prompt.rstrip().endswith("Compare displays"):
+    print("## Display checks\n\n| Surface | State | Latency |\n| :-- | :--: | --: |\n| Cover | Ready | 24 ms |\n| Inner | Ready | 31 ms |\n\nBoth panels kept the original selection.")
+elif prompt.rstrip().endswith("Show example"):
+    print("## Keep the selection\n\nRemember the **active terminal** while the visible area changes.\n\n~~~swift\nfunc select(_ id: Int) {\n    current = id\n}\n~~~\n\nUse the same ID when the keyboard closes.")
+else:
+    print("Moonship • " + os.environ["MOONSHIP_MODE"] + " • " + prompt.strip().splitlines()[-1])
+AGENT
+chmod 700 "$dir/.config/moonship/agents/orbit-check"
+port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+cat >"$dir/configuration" <<EOF
+ListenAddress 127.0.0.1
+Port $port
+PidFile $dir/pid
+HostKey $dir/host
+AuthorizedKeysFile $dir/viewer.pub
+AllowUsers $(id -un)
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitUserEnvironment no
+PermitUserRC no
+AllowAgentForwarding no
+AllowTcpForwarding local
+PermitOpen 127.0.0.1:* [::1]:*
+X11Forwarding no
+Subsystem sftp internal-sftp
+EOF
+# sshd accepts the first SetEnv block only.
+printf 'SetEnv XDG_CONFIG_HOME=%s/.config MOONSHIP_RUNTIME_DIR=%s/run MOONSHIP_SETTINGS=%s/config/settings MOONSHIP_RESTORE=%s/state/restore' \
+    "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
+# Keep desktop skill and hook reads and writes in the disposable HOME.
+printf ' HOME=%s ZDOTDIR=%s CODEX_HOME=%s/.codex CLAUDE_CONFIG_DIR=%s/.claude OPENCODE_CONFIG_DIR=%s/.config/opencode PI_CODING_AGENT_DIR=%s/.pi/agent' \
+    "$dir" "$dir" "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
+if [[ -n "${MS_TEST_MUX_BIN:-}" ]]; then
+    [[ -x "$MS_TEST_MUX_BIN/tmux" && -x "$MS_TEST_MUX_BIN/zellij" ]] || exit 2
+    mkdir -p "$dir/.config/tmux"
+    printf '%s\n' 'set -g default-shell /bin/sh' 'set -g default-command "exec /bin/sh -i"' >"$dir/.config/tmux/tmux.conf"
+    printf ' "PATH=%s:/usr/bin:/bin:/usr/sbin:/sbin" TMUX_TMPDIR=%s ZELLIJ_SOCKET_DIR=%s XDG_CACHE_HOME=%s XDG_DATA_HOME=%s\n' \
+        "$MS_TEST_MUX_BIN" "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
+fi
+printf '\n' >>"$dir/configuration"
+/usr/sbin/sshd -D -e -f "$dir/configuration" >"$dir/log" 2>&1 &
+listener=$!
+for _ in {1..100}; do
+    if grep -q 'Server listening' "$dir/log"; then break; fi
+    if ! kill -0 "$listener" 2>/dev/null; then cat "$dir/log"; exit 1; fi
+    sleep .05
+done
+export MS_TEST_PORT="$port" MS_TEST_DIR="$dir" MS_TEST_HOST_KEY="$(ssh-keygen -lf "$dir/host.pub" | awk '{print $2}')" MS_TEST_BIN="$bin"
+export MS_TEST_USER="$(id -un)"
+python3 -I mobile/Scripts/usage-sample.py
+if [[ "$#" -gt 0 ]]; then
+    "$@"
+else
+    swift test --package-path mobile/Bridge || { cat "$dir/log"; exit 1; }
+fi

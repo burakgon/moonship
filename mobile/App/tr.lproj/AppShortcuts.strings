@@ -1,0 +1,3 @@
+"Show ${applicationName} activity" = "${applicationName} etkinliğini göster";
+"Show my terminals in ${applicationName}" = "${applicationName} terminallerimi göster";
+"Find a command in ${applicationName}" = "${applicationName} ile komut bul";

@@ -1,0 +1,136 @@
+import SwiftUI
+
+/// Persist identifiers, never bytes to write. Every key still goes through
+/// the terminal's live keyboard modes, just like the hardware keyboard.
+enum StripKey: Hashable, Identifiable {
+    case code(UInt16)
+    case modifier(UInt8)
+    case control(String)
+    case character(String)
+    case draw
+
+    static let common: [Self] = [.code(1), .code(3), .modifier(4), .modifier(2), .modifier(1), .draw]
+    static let navigation = [7, 8, 9, 10, 13, 14, 11, 12, 5, 6, 4, 2].map { Self.code(UInt16($0)) }
+    static let functions = (21...55).map { Self.code(UInt16($0)) }
+    static let controls = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { Self.control(String($0)) }
+    static let characters = "/-|~:_$\u{60}\\&*!={}()[]<>'\"?@+#%.^,; ".map { Self.character(String($0)) }
+    private static let all = Dictionary(
+        uniqueKeysWithValues: (common + navigation + controls + characters + functions).map { ($0.id, $0) })
+    static func named(_ name: String) -> Self? { all[name] }
+
+    var id: String {
+        switch self {
+        case .code(let value): "key-\(value)"
+        case .modifier(let bit): "mod-\(bit)"
+        case .control(let letter): "ctrl-" + letter
+        case .character(let text): "char-" + text
+        case .draw: "draw"
+        }
+    }
+
+    func cap(symbols: Bool) -> String {
+        switch self {
+        case .modifier(4): symbols ? "⌃" : "ctrl"
+        case .modifier(2): symbols ? "⌥" : "opt"
+        case .modifier: "⇧"
+        case .control(let letter): "⌃" + letter
+        case .draw: "✎"
+        case .character(let text): text == " " ? "␣" : text
+        case .code(1) where symbols: "⎋"
+        case .code(11) where symbols: "⇞"
+        case .code(12) where symbols: "⇟"
+        case .code(13) where symbols: "↖"
+        case .code(14) where symbols: "↘"
+        case .code(let code): KeyChord.title(Int(code))
+        }
+    }
+    var name: String {
+        switch self {
+        case .modifier(4): String(localized: "Control")
+        case .modifier(2): String(localized: "Option")
+        case .modifier: String(localized: "Shift")
+        case .control(let letter): String(localized: "Control \(letter)")
+        case .draw: String(localized: "Draw shortcut")
+        case .code(1): String(localized: "Escape")
+        case .code(2): String(localized: "Return")
+        case .code(3): String(localized: "Tab")
+        case .code(4): String(localized: "Backspace")
+        case .code(5): String(localized: "Insert")
+        case .code(6): String(localized: "Delete")
+        case .code(7): String(localized: "Left")
+        case .code(8): String(localized: "Right")
+        case .code(9): String(localized: "Up")
+        case .code(10): String(localized: "Down")
+        case .code(11): String(localized: "Page Up")
+        case .code(12): String(localized: "Page Down")
+        case .code(13): String(localized: "Home")
+        case .code(14): String(localized: "End")
+        case .character(" "): String(localized: "Space")
+        default: cap(symbols: false)
+        }
+    }
+    var repeats: Bool {
+        if case .code(let code) = self { return code != 2 && code < 21 }
+        return false
+    }
+}
+
+struct KeyBarLayout: Equatable, Codable {
+    static let standard = Self()
+    private(set) var left = StripKey.common.map(\.id)
+    private(set) var right =
+        ("CDZL".map { StripKey.control(String($0)).id }
+            + StripKey.characters.prefix(15).map(\.id))
+    var symbols = false
+    var keepKeyboard = false
+    var manual = false
+    var delay = 330
+    var horizontal = 70
+    var vertical = 70
+
+    func keys(leftSide: Bool) -> [StripKey] {
+        (leftSide ? left : right).compactMap(StripKey.named)
+    }
+
+    /// A malformed or older layout can't manufacture keystrokes, duplicate
+    /// IDs or leave either half of the keyboard permanently empty.
+    func validated() -> Self {
+        var copy = self
+        var used = Set<String>()
+        func checked(_ ids: [String]) -> [String] {
+            ids.filter { StripKey.named($0) != nil && used.insert($0).inserted }
+        }
+        copy.left = checked(left)
+        copy.right = checked(right)
+        if copy.left.isEmpty || copy.right.isEmpty {
+            copy.left = Self.standard.left
+            copy.right = Self.standard.right
+        }
+        copy.delay = min(800, max(150, delay))
+        copy.horizontal = min(220, max(30, horizontal))
+        copy.vertical = min(220, max(30, vertical))
+        return copy
+    }
+
+    mutating func toggle(_ item: StripKey, leftSide: Bool) {
+        let key = item.id
+        guard StripKey.named(key) == item, left != [key], right != [key] else { return }
+        let present = (leftSide ? left : right).contains(key)
+        left.removeAll { $0 == key }
+        right.removeAll { $0 == key }
+        if !present {
+            if leftSide { left.append(key) } else { right.append(key) }
+        }
+    }
+    mutating func move(_ indices: IndexSet, to target: Int, leftSide: Bool) {
+        if leftSide {
+            left.move(fromOffsets: indices, toOffset: target)
+        } else {
+            right.move(fromOffsets: indices, toOffset: target)
+        }
+    }
+    mutating func restoreKeys() {
+        left = Self.standard.left
+        right = Self.standard.right
+    }
+}

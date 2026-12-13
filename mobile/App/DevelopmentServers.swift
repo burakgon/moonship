@@ -1,0 +1,191 @@
+import MoonshipBridge
+import MoonshipLink
+import SwiftUI
+
+extension DirectDestination {
+    func servers() async throws -> [DevelopmentServer] {
+        let stream = try await open(.servers)
+        defer { stream.close() }
+        let rows = try await stream.limited(to: .seconds(6)) {
+            try await stream.message([DevelopmentServer].self, maximum: 65536)
+        }
+        guard rows.count <= 128, Set(rows.map(\.id)).count == rows.count, rows.allSatisfy(\.valid)
+        else { throw LinkFailure.invalid }
+        return rows
+    }
+}
+
+enum AppInventory {
+    // Only the signed-in account's local LISTEN sockets. Do not collect
+    // process arguments or initiate network requests to detect protocols.
+    static let command = #"""
+        for tool in /usr/sbin/lsof /usr/bin/lsof /sbin/lsof; do
+          if test -x "$tool"; then
+            "$tool" -nP -a -u "$(id -u)" -iTCP -sTCP:LISTEN -Fpcnt
+            status=$?
+            test "$status" = 1 && exit 0
+            exit "$status"
+          fi
+        done
+        exit 127
+        """#
+
+    struct Report: Sendable {
+        let connection: UUID
+        let rows: [DevelopmentServer]
+        let route: DirectDestination?
+    }
+
+    @MainActor static func servers(_ host: Computer) async throws -> Report {
+        guard host.canInspectServices else { throw BridgeFailure.disconnected }
+        var route: DirectDestination?
+        let connection = host.connectionID
+        let apps: [DevelopmentServer]
+        if let ssh = host.ssh, ssh.active {
+            var query = command
+            #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") {
+                    query =
+                        #"test "$MOONSHIP_RUNTIME_DIR" = "$HOME/run" && printf 'p1\ncPython\ntIPv4\nn127.0.0.1:%s\n' "$(cat "$HOME/preview-port")""#
+                }
+            #endif
+            let report = try await ssh.run(query, limit: 256 << 10, seconds: 6)
+            apps = try DevelopmentServer.localListeners(in: report)
+        } else {
+            let result = try await host.readPairedService { try await $0.servers() }
+            apps = result.0
+            route = result.1
+        }
+        try Task.checkCancellation()
+        guard host.canInspectServices, host.connectionID == connection else { throw BridgeFailure.disconnected }
+        return Report(connection: connection, rows: apps, route: route)
+    }
+}
+
+struct DevelopmentServers: View {
+    let hosts: [Computer]
+    let select: (Computer, String) -> Void
+    @Environment(\.scenePhase) private var phase
+    @State private var revision = UUID()
+    @State private var secure = false
+    @State private var results = [UUID: AppInventory.Report]()
+    @State private var pending: ServicePreview?
+    @State private var open: ServicePreview?
+    @State private var failures = Set<UUID>()
+    private struct Request: Equatable {
+        let id: UUID
+        let active: Bool
+        let connections: [UUID]
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Use HTTPS", isOn: $secure)
+            } footer: {
+                Text(
+                    "Only development tools listening under your account are listed. Choose a port to open a private preview."
+                )
+            }
+            if hosts.isEmpty { Text("Connect to a computer first.").foregroundStyle(.secondary) }
+            ForEach(hosts) { host in
+                Section {
+                    if !host.canInspectServices {
+                        Text(host.statusLabel).foregroundStyle(.secondary)
+                    } else if failures.contains(host.id) {
+                        Text(
+                            "Couldn’t read listeners. Enable development previews on the Mac or connect with SSH to a computer with lsof."
+                        )
+                        .font(.callout).foregroundStyle(.secondary)
+                    } else if let report = results[host.id], host.connectionID == report.connection {
+                        if report.rows.isEmpty {
+                            Text("No development servers found").foregroundStyle(.secondary)
+                        }
+                        ForEach(report.rows) { app in
+                            Button {
+                                guard host.canInspectServices, host.connectionID == report.connection else { return }
+                                let url = (secure ? "https" : "http") + "://" + app.endpoint
+                                if host.canInteract {
+                                    select(host, url)
+                                } else if let route = report.route, host.pairedDestinations.contains(route) {
+                                    pending = ServicePreview(
+                                        host: host, connection: report.connection, route: route, server: app,
+                                        address: url)
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "globe").font(.title2).foregroundStyle(StatusInk.working.color)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(verbatim: app.runtime).font(.headline)
+                                        Text(verbatim: app.endpoint).font(
+                                            .system(.subheadline, design: .monospaced)
+                                        )
+                                        .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+                                }.frame(minHeight: 52).contentShape(.rect)
+                            }.buttonStyle(.plain).accessibilityIdentifier("running-server")
+                        }
+                    } else {
+                        ProgressView()
+                    }
+                } header: {
+                    Text(verbatim: host.profile.name + "  ·  " + host.serviceName)
+                }
+            }
+        }
+        .sheetTitle("Development servers")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Refresh", systemImage: "arrow.clockwise") { revision = UUID() }
+            }
+        }
+        .alert(
+            "Open private preview?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            presenting: pending
+        ) { request in
+            Button("Open tunnel") { if request.valid { open = request } }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text(
+                "Open \(request.server.endpoint) on \(request.host.profile.name) without starting a terminal. The tunnel closes when you leave the preview."
+            )
+        }
+        .sheet(item: $open) { request in
+            NavigationStack { PrivatePreview(request: request) }
+        }
+        .onChange(of: phase) {
+            if phase == .background {
+                pending = nil
+                open = nil
+            }
+        }
+        .task(
+            id: Request(
+                id: revision, active: phase == .active,
+                connections: hosts.compactMap { $0.canInspectServices ? $0.connectionID : nil })
+        ) {
+            results = [:]
+            failures = []
+            guard phase == .active else { return }
+            await withTaskGroup(of: (UUID, AppInventory.Report?).self) { group in
+                var pending = 0
+                for host in hosts where host.canInspectServices {
+                    if Task.isCancelled { break }
+                    if pending >= 4, let row = await group.next() {
+                        update(row)
+                        pending -= 1
+                    }
+                    group.addTask { (host.id, try? await AppInventory.servers(host)) }
+                    pending += 1
+                }
+                for await row in group { update(row) }
+            }
+        }
+    }
+    private func update(_ row: (UUID, AppInventory.Report?)) {
+        guard !Task.isCancelled else { return }
+        if let servers = row.1 { results[row.0] = servers } else { failures.insert(row.0) }
+    }
+}
