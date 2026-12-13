@@ -346,6 +346,30 @@ impl Drop for App {
 }
 
 #[test]
+fn following_a_phone_across_a_bridge_fits_only_on_local_input() {
+    let pair = Pair::new();
+    let a = pair.there.ok(&["open", "--tab", "--", "cat"]);
+    let b = pair.there.ok(&["open", "--tab", "--", "cat"]);
+    let (a, b) = (a.trim(), b.trim());
+    pair.there.ok(&["focus", b]);
+    let rows = |id| pair.there.ok(&["read", id]).lines().count();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.scene().contains(&format!("pane {b} ")));
+    app.ask("resize 1200 900");
+    until(|| rows(b) > 40);
+    app.ask("focus out");
+
+    pair.there.ok(&["resize", a, "44", "21"]);
+    pair.there.ok(&["focus", a]);
+    until(|| app.scene().contains(&format!("pane {a} ")));
+    app.ask("mouse move 0 550 185");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(rows(a), 21);
+    app.ask("focus in");
+    until(|| rows(a) == rows(b));
+}
+
+#[test]
 fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
     use std::time::Duration;
     let pair = Pair::new();

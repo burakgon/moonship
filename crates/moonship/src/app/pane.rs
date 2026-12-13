@@ -319,6 +319,9 @@ pub struct Pane {
     /// The screen resize we already answered, even if the reply is still
     /// crossing a bridge. Dragging must not queue a resize per pixel.
     fitted_at: u64,
+    /// The user chose this row in a different window. Borrow its
+    /// dimensions until a local interaction or a window resize.
+    following: bool,
     /// When the program began the synchronized frame it is drawing.
     synchronized: Option<Instant>,
     /// The cell the pointer was last reported in: motion is reported once
@@ -585,6 +588,7 @@ impl Pane {
             asked: None,
             typed: None,
             fitted_at: 0,
+            following: false,
             pending: Vec::new(),
             over: false,
             oldest: None,
@@ -937,12 +941,36 @@ impl Pane {
         self.shown(&live).all_text()
     }
 
+    pub fn follow(&mut self) {
+        self.following = true;
+    }
+
     /// Sizes the screen to `width` by `height` pixels, with cells of a new
     /// size, drawn in `colors`: asks the Core to resize the Terminal if
     /// that changes it.
-    pub fn fit(&mut self, width: usize, height: usize, cell: (usize, usize), scale: f64, colors: vt::Colors) {
-        (self.cell, self.scale, self.room, self.colors) = (cell, scale, (width, height), Some(colors));
-        let (cols, rows) = ((width / cell.0).max(1) as u16, (height / cell.1).max(1) as u16);
+    pub fn fit(
+        &mut self,
+        width: usize,
+        height: usize,
+        cell: (usize, usize),
+        scale: f64,
+        colors: vt::Colors,
+    ) {
+        if self.following
+            && self.colors.is_some()
+            && (self.room != (width, height) || self.cell != cell)
+        {
+            self.following = false;
+        }
+        (self.cell, self.scale, self.room, self.colors) =
+            (cell, scale, (width, height), Some(colors));
+        if self.following {
+            return;
+        }
+        let (cols, rows) = (
+            (width / cell.0).max(1) as u16,
+            (height / cell.1).max(1) as u16,
+        );
         let (connections, resized) = {
             let live = lock(&self.live);
             (live.connections, live.resized)
@@ -964,7 +992,7 @@ impl Pane {
     /// Reclaim it only on local interaction, never on a redraw or a wake.
     pub fn reclaim_size(&mut self) {
         let Some(colors) = self.colors else { return };
-        {
+        if !std::mem::take(&mut self.following) {
             let live = lock(&self.live);
             if self.fitted_at == live.resized || self.asked == Some(live.screen.size()) {
                 return;

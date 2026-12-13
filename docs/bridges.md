@@ -52,6 +52,9 @@ The running program has one grid of rows and columns. Click, drag,
 scroll, switch keyboard focus or type in the window you want to use.
 The visible panes fit that window. Hovering over a different viewer or
 leaving the pointer on its Sidebar keeps the active size unchanged.
+When a phone or another desktop selects an existing tab, an idle
+desktop follows the selection without enlarging the terminal. Click
+in that window to use its full size again.
 Terminal programs that request mouse movement still receive it.
 
 Update the viewers on both computers. Older viewers can still resize the
