@@ -1294,6 +1294,47 @@ fn read_screen(viewer: &mut std::os::unix::net::UnixStream) -> vt::Screen {
 }
 
 #[test]
+fn a_delayed_viewer_skips_a_burst_before_it_can_hide_the_current_screen() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; awk 'BEGIN { for (i = 0; i < 14000; i++) printf \"%06d some repeated test output for the delayed viewer\\n\", i }'; echo caught-up; read y; echo live; read z"]);
+    let mut viewer = attach(&ms, &id);
+    viewer
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    let _ = read_screen(&mut viewer);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"caught-up"));
+
+    let mut earlier = 0;
+    let mut refreshed = false;
+    let mut current = Vec::new();
+    while !current.windows(9).any(|part| part == b"caught-up") {
+        let (tag, body) = read_frame(&mut viewer);
+        if tag == 8 {
+            refreshed = true;
+            current.clear();
+        } else if tag == 6 {
+            if !refreshed {
+                earlier += body.len() - 4;
+            }
+            current.extend_from_slice(&body[4..]);
+        }
+    }
+    eprintln!("delayed viewer drained {earlier} old bytes");
+    assert!(
+        refreshed && earlier <= 256 << 10,
+        "delayed viewer had to drain {earlier} old bytes before the final screen"
+    );
+    ms.ok(&["write", &id, "\r"]);
+    let mut output = Vec::new();
+    while !output.windows(4).any(|part| part == b"live") {
+        let (tag, body) = read_frame(&mut viewer);
+        assert_eq!(tag, 6);
+        output.extend_from_slice(&body[4..]);
+    }
+}
+
+#[test]
 fn a_viewer_that_stops_reading_never_stops_the_program_and_catches_up_later_even_after_a_handoff() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "read x; seq -f %.0f 1 300000; echo finished; read y; echo again; read z"]);
