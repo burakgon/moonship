@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import MoonshipBridge
+import OSLog
 import Testing
 import UIKit
 
@@ -687,6 +688,52 @@ struct EngineTests {
         func close() { active = false }
     }
 
+    @Test func backspaceKeepsRepeatingWithoutHoldingTheUsersText() throws {
+        let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        let pipe = CapturePipe()
+        terminal.rawPipe = pipe
+        terminal.ingest(.attached(45, 21, 0))
+        terminal.keyboard = true
+        let input = TerminalInput()
+        input.terminal = terminal
+        input.enabledForInput = true
+        let boundary = try #require(input.text)
+        #expect(boundary.utf16.count == 1 && input.selectedRange.location == 1)
+        for text in ["ş", "👨‍👩‍👧", "ı", "\u{200B}", "e\u{301}"] {
+            input.insertText(text)
+            #expect(pipe.received.last == Data(text.utf8))
+            #expect(input.text == boundary && input.selectedRange == NSRange(location: 1, length: 0))
+        }
+        pipe.received.removeAll()
+        for _ in 0..<20 { input.deleteBackward() }
+        let range = NSValue(range: NSRange(location: 0, length: 1))
+        for _ in 0..<7 {
+            let accepted = input.textView(input, shouldChangeTextInRanges: [range], replacementText: "")
+            #expect(!accepted)
+        }
+        #expect(pipe.received == Array(repeating: Data([127]), count: 27))
+        #expect(input.text == boundary)
+        // A live composition is local until committed. Erasing it cannot
+        // erase a character from an earlier line in the terminal.
+        input.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        input.deleteBackward()
+        input.unmarkText()
+        #expect(pipe.received.count == 27)
+        input.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
+        input.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0))
+        input.unmarkText()
+        #expect(pipe.received.count == 28 && pipe.received.last == Data("日本".utf8))
+        input.enabledForInput = false
+        input.deleteBackward()
+        #expect(input.text.isEmpty && pipe.received.count == 28)
+        input.enabledForInput = true
+        input.deleteBackward()
+        #expect(pipe.received.count == 29 && pipe.received.last == Data([127]))
+        #expect(StripKey.code(4).repeats)
+    }
+
     @Test func largeScrollbackAnchorsRespectTruncationAndUnsignedLimits() throws {
         let range = try #require(ScrollbackPosition(start: 12_000, top: 12_005, end: 12_020))
         #expect(range.fraction == 0.25)
@@ -1024,8 +1071,75 @@ struct EngineTests {
     private final class PathPipe: BridgePipe {
         let stream = AsyncThrowingStream<SSHOutput, Error>.makeStream()
         var output: AsyncThrowingStream<SSHOutput, Error> { stream.stream }
-        func write(_ data: Data) {}
+        private let frames = OSAllocatedUnfairLock(initialState: [Data]())
+        var sent: [Data] { frames.withLock { $0 } }
+        func write(_ data: Data) { frames.withLock { $0.append(data) } }
         func close() { stream.continuation.finish() }
+    }
+
+    @Test func selectingAPaneClaimsItsSlotBeforeTheFirstKey() async throws {
+        let pipe = PathPipe()
+        let bridge = Bridge(pipe)
+        let host = sample()
+        host.state = .online
+        host.bridge = bridge
+        host.showing = true
+        let first = Terminal(id: 1, host: host)
+        let second = Terminal(id: 2, host: host)
+        let preview = Terminal(id: 3, host: host)
+        host.layout.rows = [
+            .split(horizontal: true, children: [.terminal(1), .terminal(2)], weights: [1, 1]), .terminal(3),
+        ]
+        host.terminals = [1: first, 2: second, 3: preview]
+        host.selected = 1
+        let task = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
+        defer {
+            host.disconnect()
+            task.cancel()
+        }
+        pipe.stream.continuation.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28)))
+        for _ in 0..<100 where !bridge.ready { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(bridge.ready)
+        let cover = WindowSize(columns: 45, rows: 27, cellWidth: 24, cellHeight: 45, colors: [0, 1, 2])
+        let split = WindowSize(columns: 50, rows: 24, cellWidth: 24, cellHeight: 45, colors: [0, 1, 2])
+        let desk = WindowSize(columns: 164, rows: 57, cellWidth: 13, cellHeight: 27, colors: [0, 1, 2])
+        first.grid = cover
+        second.grid = desk
+        host.reconcile()
+        first.ingest(.attached(45, 27, 0))
+        host.floatTerminal(preview)
+        preview.ingest(.attached(164, 57, 0))
+        host.selectFromKeyboard(2)
+        #expect(second.grid == cover)
+        let selection = try Request.present(2, cover, claim: true).encode()
+        #expect(pipe.sent.contains { $0.suffix(selection.count) == selection })
+        second.ingest(.attached(45, 27, 0))
+        let phone = try #require(second.live)
+        second.ingest(.attached(164, 57, 0))
+        #expect(second.landing === phone && second.live?.columns == 164)
+        second.ingest(.attached(45, 27, 0))
+        #expect(second.landing == nil && second.live?.columns == 45)
+        host.expanded = true
+        host.reconcile()
+        for pane in [first, second] {
+            pane.fit(split)
+            pane.ingest(.attached(164, 57, 0))
+        }
+        host.select(1)
+        let frames = pipe.sent
+        for id: TerminalID in [1, 2] {
+            let claim = try Request.present(id, split, claim: true).encode()
+            #expect(frames.filter { $0.suffix(claim.count) == claim }.count == 1)
+        }
+        #expect(preview.previewOnly && preview.grid == nil)
+        #expect(bridge.unacknowledgedWrites == 0)
+        let count = pipe.sent.count
+        for _ in 0..<8 { host.reconcile() }
+        #expect(pipe.sent.count == count)
+        host.active(false)
+        let released = pipe.sent.count
+        first.selectSize()
+        #expect(pipe.sent.count == released)
     }
 
     @Test func pathNotificationsDoNotInterruptTypingOnAnOpenTransport() async throws {

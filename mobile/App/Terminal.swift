@@ -179,13 +179,19 @@ final class Terminal: Identifiable {
     @ObservationIgnored var paneFrame: CGRect?
     @ObservationIgnored var outerFrame: CGRect?
     @ObservationIgnored private(set) var landing: Screen?
+    @ObservationIgnored private var selectedUntil: ContinuousClock.Instant?
 
     /// Retain the exact frame the user chose until its own stream is
     /// attached. This is for drawing only and cannot supply input or links.
     func holdPreview(_ preview: Screen) {
         guard !ready, let host, host.terminals[id] === self else { return }
-        landing = preview
+        holdFrame(preview)
         redraw()
+    }
+
+    private func holdFrame(_ preview: Screen) {
+        guard landing !== preview else { return }
+        landing = preview
         Task { [weak self, weak preview] in
             try? await Task.sleep(for: .seconds(1))
             guard let self, let preview, landing === preview else { return }
@@ -216,6 +222,7 @@ final class Terminal: Identifiable {
     @ObservationIgnored private var requested: GridSize?
     @ObservationIgnored private var deferredFit = false
     @ObservationIgnored private var claimed = false
+    @ObservationIgnored private var selectionPending = false
     @ObservationIgnored private var wantedTop: UInt64?
     @ObservationIgnored private var inFlightTop: UInt64?
     @ObservationIgnored private var firstKnown: UInt64 = 0
@@ -271,6 +278,8 @@ final class Terminal: Identifiable {
         resizing?.cancel()
         requested = nil
         claimed = false
+        selectionPending = false
+        selectedUntil = nil
         stream = nil
         next = nil
         resizingLiveStream = false
@@ -317,6 +326,8 @@ final class Terminal: Identifiable {
         rawPipe?.close()
         rawPipe = nil
         claimed = false
+        selectionPending = false
+        selectedUntil = nil
         if let stream {
             try? host?.bridge?.present(id, size: nil)
             host?.bridge?.discard(stream)
@@ -353,6 +364,8 @@ final class Terminal: Identifiable {
 
     func releaseSize() {
         claimed = false
+        selectionPending = false
+        selectedUntil = nil
         requested = nil
         deferredFit = false
         resizing?.cancel()
@@ -410,7 +423,17 @@ final class Terminal: Identifiable {
         resizingLiveStream = false
         pages.reset()
         if !raw && !previewOnly { next?.keepRecentHistory() }
-        landing = nil
+        // During a handoff an older viewer can publish an intervening
+        // desktop-sized grid. Keep the last frame that fit this pane until
+        // its replacement lands. Input always uses the actual live modes.
+        if let selectedUntil, selectedUntil > .now, !readingHistory, let grid, let next, let prior = landing ?? live,
+            prior.columns == grid.columns, prior.rows == grid.rows,
+            next.columns != grid.columns || next.rows != grid.rows
+        {
+            holdFrame(prior)
+        } else {
+            landing = nil
+        }
         live = next
         claimed = false
         next = nil
@@ -454,12 +477,16 @@ final class Terminal: Identifiable {
     func fit(_ value: GridSize, force: Bool = false) {
         guard !previewOnly else { return }
         if grid != value { grid = value }
-        guard force || value != requested else { return }
+        guard selectionPending || force || value != requested else { return }
         if readingHistory {
             deferredFit = true
             return
         }
         guard host?.canInteract == true, raw || stream != nil else { return }
+        if selectionPending {
+            claimSelection(value)
+            return
+        }
         requested = value
         resizing?.cancel()
         resizing = Task { [weak self] in
@@ -506,6 +533,40 @@ final class Terminal: Identifiable {
             bottom()
         }
         if isFinding && !query.isEmpty { find(fresh: true) }
+    }
+
+    /// A user selecting a pane is input even when UIKit reuses the
+    /// canvas, or when the first keyboard event is still seconds away.
+    /// The first measurement consumes this intent for a brand new pane.
+    func selectSize() {
+        guard !previewOnly, !raw, let host, host.canInteract, host.showing, stream != nil else { return }
+        selectionPending = true
+        selectedUntil = .now + .milliseconds(400)
+        if let grid { fit(grid) }
+    }
+
+    private func claimSelection(_ value: GridSize) {
+        guard let bridge = host?.bridge else { return }
+        do {
+            try bridge.claim(id, size: value, visibleColumns: live?.columns ?? 0, visibleRows: live?.rows ?? 0)
+            resizing?.cancel()
+            requested = value
+            claimed = true
+            selectionPending = false
+        } catch {
+            host?.notice = error.localizedDescription
+        }
+    }
+
+    /// Older desktops follow the shared focus by mounting a fresh
+    /// canvas. Its initial Resize can race our own. Reconcile a mismatched
+    /// snapshot once, after focus is acknowledged, never on every frame.
+    func settleSelection() {
+        guard !previewOnly, !raw, let host, host.canInteract, host.showing, stream != nil,
+            !readingHistory, let grid, let live, live.columns != grid.columns || live.rows != grid.rows,
+            host.bridge?.usesLegacySizing == true
+        else { return }
+        reclaimSize()
     }
 
     func reclaimSize() {
