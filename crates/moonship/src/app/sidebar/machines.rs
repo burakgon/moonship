@@ -36,12 +36,7 @@ pub struct Group {
 }
 impl Group {
     pub fn local() -> Self {
-        Self {
-            name: "local".into(),
-            status: "local".into(),
-            detail: "Show local Terminals".into(),
-            rows: vec![],
-        }
+        Self { name: "local".into(), status: "local".into(), detail: "Show local Terminals".into(), rows: vec![] }
     }
     fn title(&self) -> &str {
         if self.name != "local" {
@@ -50,6 +45,15 @@ impl Group {
             "This Mac"
         } else {
             "This computer"
+        }
+    }
+
+    // The full latency or failure reason belongs in the tooltip and
+    // Computers. A changing RTT should never truncate the state itself.
+    fn state_label(&self) -> &str {
+        match self.status.as_str() {
+            "retrying" => "Retrying…",
+            _ => self.detail.split(" · ").next().unwrap_or_default(),
         }
     }
 }
@@ -63,13 +67,7 @@ pub struct List {
 }
 impl Default for List {
     fn default() -> Self {
-        Self {
-            groups: vec![Group::local()],
-            active: "local".into(),
-            folded: HashSet::new(),
-            hits: vec![],
-            add: Rect::default(),
-        }
+        Self { groups: vec![Group::local()], active: "local".into(), folded: HashSet::new(), hits: vec![], add: Rect::default() }
     }
 }
 impl List {
@@ -82,12 +80,7 @@ impl List {
     pub(super) fn begin(&mut self, width: i32, height: i32, scale: f64) -> i32 {
         self.hits.clear();
         let px = |n: f64| (n * scale).round() as i32;
-        self.add = Rect {
-            x: px(size::PAD),
-            y: height - px(45.),
-            width: width - px(size::PAD) * 2,
-            height: px(35.),
-        };
+        self.add = Rect { x: px(size::PAD), y: height - px(45.), width: width - px(size::PAD) * 2, height: px(35.) };
         let mut y = px(size::HEAD);
         for group in &self.groups {
             Self::layout(group, &mut self.hits, &mut y, width, scale, self.folded.contains(&group.name));
@@ -110,20 +103,10 @@ impl List {
         if !local {
             *y += px(8.)
         }
-        let header = Rect {
-            x: pad,
-            y: *y,
-            width: side - pad * 2,
-            height: px(if local { 34. } else { 48. }),
-        };
+        let header = Rect { x: pad, y: *y, width: side - pad * 2, height: px(if local { 34. } else { 38. }) };
         let name = || group.name.clone();
         let b = px(26.);
-        let button = |i| Rect {
-            x: side - pad - b - i * px(28.),
-            y: *y + (header.height - b) / 2,
-            width: b,
-            height: b,
-        };
+        let button = |i| Rect { x: side - pad - b - i * px(28.), y: *y + (header.height - b) / 2, width: b, height: b };
         hits.push((header, Action::Select(name())));
         hits.push((Rect { width: px(21.), ..header }, Action::Fold(name())));
         if group.status == "removed" {
@@ -140,12 +123,7 @@ impl List {
             for row in &group.rows {
                 let indent = px(15. * row.depth.min(5) as f64);
                 hits.push((
-                    Rect {
-                        x: pad + indent,
-                        y: *y,
-                        width: header.width - indent,
-                        height: px(size::ROW),
-                    },
+                    Rect { x: pad + indent, y: *y, width: header.width - indent, height: px(size::ROW) },
                     Action::Terminal(name(), row.id),
                 ));
                 *y += px(size::ROW) + px(size::ROW_GAP);
@@ -159,9 +137,7 @@ impl List {
     }
     #[cfg(test)]
     pub(super) fn plus(&self) -> Option<Rect> {
-        self.hits
-            .iter()
-            .find_map(|(r, a)| matches!(a,Action::New(name) if *name==self.active).then_some(*r))
+        self.hits.iter().find_map(|(r, a)| matches!(a,Action::New(name) if *name==self.active).then_some(*r))
     }
     pub(super) fn describe(&self, out: &mut String) {
         let _ = writeln!(out, "active-computer {} 0 0 0 0", self.active);
@@ -288,22 +264,9 @@ impl Bar {
             Action::Manage(n) => format!("Manage {n}"),
             Action::Select(n) => {
                 let group = self.machines.groups.iter().find(|g| g.name == n)?;
-                if n == "local" {
-                    group.detail.clone()
-                } else {
-                    format!("{n} · {}", group.detail)
-                }
+                if n == "local" { group.detail.clone() } else { format!("{n} · {}", group.detail) }
             }
-            Action::Terminal(n, id) => self
-                .machines
-                .groups
-                .iter()
-                .find(|g| g.name == n)?
-                .rows
-                .iter()
-                .find(|p| p.id == id)?
-                .title
-                .clone(),
+            Action::Terminal(n, id) => self.machines.groups.iter().find(|g| g.name == n)?.rows.iter().find(|p| p.id == id)?.title.clone(),
         }))
     }
     pub(super) fn machine_marks<'a>(&'a self, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
@@ -313,12 +276,7 @@ impl Bar {
         // Tinted icons and small labels need more contrast than a status dot.
         let accent = if theme.is_dark() { [123, 188, 255] } else { [19, 92, 184] };
         let alpha = |[r, g, b]: Rgb, a| [r, g, b, a];
-        let icon = |icon: Icon, cx: i32, cy: i32, color| Mark::Icon {
-            icon,
-            x: cx - px(7.),
-            y: cy - px(7.),
-            color: alpha(color, 255),
-        };
+        let icon = |icon: Icon, cx: i32, cy: i32, color| Mark::Icon { icon, x: cx - px(7.), y: cy - px(7.), color: alpha(color, 255) };
         let label = |text: Cow<'a, str>, style: Style, x, y, width: i32, color| Mark::Label {
             text,
             style,
@@ -329,6 +287,7 @@ impl Bar {
             color,
         };
         let hover = self.pointer.and_then(|(x, y)| self.machine_at(x, y));
+        let mut on_header = false;
         let mut groups = self.machines.groups.iter();
         let mut rows = [].iter();
         for (r, a) in &self.machines.hits {
@@ -350,56 +309,32 @@ impl Bar {
                     }
                     let active = n == &self.machines.active;
                     let local = n == "local";
-                    if !local {
-                        marks.push(filled(
-                            Rect {
-                                x: r.x + px(5.),
-                                y: r.y - px(5.),
-                                width: r.width - px(10.),
-                                height: px(1.).max(1),
-                            },
-                            0.,
-                            scale,
-                            c.rule,
-                        ));
-                    }
-                    let x = r.x + px(23.);
-                    let width = r.width - px(if local { 57. } else { 109. });
-                    let title = if active { accent } else { c.label };
-                    marks.push(label(
-                        Cow::Borrowed(group.title()),
-                        Style::Heading,
-                        x,
-                        cy + px(if local { 4.5 } else { -3. }),
-                        width,
-                        title,
-                    ));
-                    if !local {
-                        let dot = match group.status.as_str() {
-                            "online" => c.status[3],
-                            "offline" => c.secondary,
-                            "error" => c.status[4],
-                            _ => c.status[2],
-                        };
-                        marks.push(filled(
-                            Rect {
-                                x,
-                                y: cy + px(6.),
-                                width: px(6.),
-                                height: px(6.),
-                            },
-                            3.,
-                            scale,
-                            alpha(dot, 255),
-                        ));
-                        marks.push(label(
-                            Cow::Borrowed(&group.detail),
-                            Style::Note,
-                            x + px(11.),
-                            cy + px(13.),
-                            width - px(11.),
-                            if group.status == "error" { dot } else { c.secondary },
-                        ));
+                    on_header = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+                    let color = match group.status.as_str() {
+                        _ if group.state_label() == "Failed" => c.status[4],
+                        "online" => c.status[3],
+                        "offline" | "removed" => c.secondary,
+                        "error" => c.status[4],
+                        _ => c.status[2],
+                    };
+                    // Keep the list quiet at rest. Moving onto the header
+                    // reveals its actions without moving the terminal rows.
+                    let x = r.x + px(29.);
+                    let end = r.x + r.width
+                        - px(if local {
+                            32.
+                        } else if on_header {
+                            86.
+                        } else {
+                            91.
+                        });
+                    let title = if active || on_header { c.label } else { c.secondary };
+                    marks.push(label(Cow::Borrowed(group.title()), Style::Heading, x, cy + px(4.5), end - x, title));
+                    if !local && !on_header {
+                        let dot = px(6.);
+                        let dx = end + px(7.);
+                        marks.push(filled(Rect { x: dx, y: cy - dot / 2, width: dot, height: dot }, 3., scale, alpha(color, 200)));
+                        marks.push(label(Cow::Borrowed(group.state_label()), Style::Note, dx + px(12.), cy + px(4.), px(70.), c.secondary));
                     }
                 }
                 Action::Terminal(_, _) => {
@@ -414,83 +349,56 @@ impl Bar {
                     } else {
                         Icon::Prompt
                     };
-                    let tile = px(26.);
-                    marks.push(filled(
-                        Rect {
-                            x: r.x + px(6.),
-                            y: cy - tile / 2,
-                            width: tile,
-                            height: tile,
-                        },
-                        7.,
-                        scale,
-                        c.tile,
-                    ));
                     marks.push(icon(glyph, r.x + px(19.), cy, row.status.map_or(c.secondary, |s| c.status[s])));
-                    marks.push(label(
-                        Cow::Borrowed(&row.title),
-                        Style::Title,
-                        r.x + px(41.),
-                        cy + px(4.5),
-                        r.width - px(50.),
-                        c.label,
-                    ));
+                    marks.push(label(Cow::Borrowed(&row.title), Style::Title, r.x + px(41.), cy + px(4.5), r.width - px(50.), c.label));
                 }
                 _ if !visible => continue,
-                Action::Fold(n) => marks.push(icon(if self.machines.folded.contains(n) { Icon::Right } else { Icon::Down }, cx, cy, fg)),
-                Action::New(_) => {
-                    if !hot {
-                        marks.push(filled(r, 7., scale, alpha(accent, 26)));
-                    }
-                    marks.push(icon(Icon::Plus, cx, cy, accent));
-                }
-                Action::Manage(_) => marks.push(icon(Icon::More, cx, cy, fg)),
-                Action::Toggle(_, connect) => marks.push(icon(
-                    Icon::Power,
-                    cx,
-                    cy,
-                    if *connect {
-                        accent
-                    } else if hot {
-                        c.status[4]
+                Action::Fold(n) => {
+                    let folded = self.machines.folded.contains(n);
+                    let glyph = if folded {
+                        Icon::Right
+                    } else if on_header {
+                        Icon::Down
+                    } else if n == "local" {
+                        Icon::Monitor
                     } else {
-                        c.secondary
-                    },
-                )),
+                        Icon::Server
+                    };
+                    let color = if &self.machines.active == n { accent } else { fg };
+                    marks.push(icon(glyph, cx + px(2.), cy, color));
+                }
+                Action::New(n) if on_header || n == "local" => marks.push(icon(Icon::Plus, cx, cy, fg)),
+                Action::Manage(_) if on_header => marks.push(icon(Icon::More, cx, cy, fg)),
+                Action::Toggle(_, connect) if on_header => {
+                    marks.push(icon(
+                        Icon::Power,
+                        cx,
+                        cy,
+                        if *connect {
+                            accent
+                        } else if hot {
+                            c.status[4]
+                        } else {
+                            fg
+                        },
+                    ));
+                }
+                Action::New(_) | Action::Manage(_) | Action::Toggle(..) => {}
                 Action::Add => unreachable!(),
             }
         }
         // The add action remains visible when there are hundreds of rows.
         let top = self.list_bottom();
-        marks.push(filled(
-            Rect {
-                x: 0,
-                y: top,
-                width: self.side(),
-                height: self.size.1 as i32 - top,
-            },
-            0.,
-            scale,
-            alpha(c.window, 255),
-        ));
+        marks.push(filled(Rect { x: 0, y: top, width: self.side(), height: self.size.1 as i32 - top }, 0., scale, alpha(c.window, 255)));
         let r = self.machines.add;
-        let button = match (theme.is_dark(), hover == Some(Action::Add)) {
-            (true, false) => [59, 122, 203],
-            (true, true) => [65, 131, 217],
-            (false, false) => [30, 101, 192],
-            (false, true) => [24, 84, 164],
-        };
-        marks.push(filled(r, 8., scale, alpha(button, 255)));
-        let cx = r.x + r.width / 2;
+        let active = hover == Some(Action::Add);
+        let fg = if active { c.label } else { c.secondary };
+        marks.push(filled(Rect { x: r.x, y: r.y - px(6.), width: r.width, height: px(0.5).max(1) }, 0., scale, c.rule));
+        if active {
+            marks.push(filled(r, 8., scale, c.tile));
+        }
         let cy = r.y + r.height / 2;
-        marks.push(icon(Icon::Plus, cx - px(57.), cy, [255; 3]));
-        marks.push(label(
-            Cow::Borrowed("Add computer"),
-            Style::Heading,
-            cx - px(41.),
-            cy + px(4.5),
-            r.width / 2 + px(35.),
-            [255; 3],
-        ));
+        marks.push(icon(Icon::Plus, r.x + px(14.), cy, fg));
+        marks.push(label(Cow::Borrowed("Add computer"), Style::Entry, r.x + px(30.), cy + px(4.5), r.width - px(36.), fg));
     }
 }

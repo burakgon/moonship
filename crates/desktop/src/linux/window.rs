@@ -59,6 +59,10 @@ library!(c"libgtk-4.so.1",
     gtk_widget_set_halign(widget:Ptr,align:i32);
     gtk_widget_grab_focus(widget:Ptr) -> i32;
     gtk_widget_get_scale_factor(widget:Ptr) -> i32;
+    gtk_widget_get_width(widget:Ptr) -> i32;
+    gtk_widget_get_height(widget:Ptr) -> i32;
+    gtk_native_get_surface(native:Ptr) -> Ptr;
+    gdk_surface_get_scale(surface:Ptr) -> f64;
     gtk_widget_get_mapped(widget:Ptr) -> i32;
     gtk_widget_get_visible(widget:Ptr) -> i32;
     gtk_widget_get_display(widget:Ptr) -> Ptr;
@@ -288,10 +292,37 @@ extern "C" fn mapped(area: Ptr, _: Ptr) {
         }
     }
 }
-extern "C" fn resize(area: Ptr, width: i32, height: i32, _: Ptr) {
-    let scale = unsafe { gtk_widget_get_scale_factor(area) }.max(1) as f64;
-    // GTK's resize signal supplies framebuffer pixels.
-    VIEW.resize(width.max(1) as usize, height.max(1) as usize, scale);
+// GtkGLArea can allocate an integer-scaled framebuffer for a fractional
+// display. Match the browser, pointer and IME to the actual surface. The
+// final blit already spans GTK's entire GL viewport.
+fn fit_surface() {
+    let Some(s) = current() else { return };
+    // SAFETY: the window owns the area and, while realized, its surface.
+    unsafe {
+        let surface = gtk_native_get_surface(s.native);
+        let (w, h) = (gtk_widget_get_width(s.area), gtk_widget_get_height(s.area));
+        if !surface.is_null() && w > 0 && h > 0 {
+            let scale = gdk_surface_get_scale(surface);
+            let pixels = |n: i32| (f64::from(n) * scale).round() as usize;
+            VIEW.resize(pixels(w), pixels(h), scale);
+        }
+    }
+}
+extern "C" fn resize(_: Ptr, _: i32, _: i32, _: Ptr) {
+    fit_surface();
+}
+extern "C" fn scale_changed(_: Ptr, _: Ptr, _: Ptr) {
+    fit_surface();
+}
+extern "C" fn realized(native: Ptr, _: Ptr) {
+    // Moving between two fractional scales need not change the GL size.
+    // SAFETY: the newly realized GtkWindow owns this GdkSurface.
+    unsafe {
+        let surface = gtk_native_get_surface(native);
+        if !surface.is_null() {
+            connect(surface, c"notify::scale", scale_changed as *const ());
+        }
+    }
 }
 extern "C" fn frame(_: Ptr) -> i32 {
     if let Some(s) = current()
@@ -489,6 +520,7 @@ impl Window {
             });
             ACTIVE.with(|active| active.replace(Some(s.clone())));
             connect(native, c"close-request", close as *const ());
+            connect(native, c"realize", realized as *const ());
             connect(native, c"notify::is-active", active as *const ());
             connect(native, c"notify::fullscreened", fullscreen as *const ());
             connect(area, c"map", mapped as *const ());

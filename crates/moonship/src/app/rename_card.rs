@@ -1,4 +1,4 @@
-//! The single-line card for a first message or a Terminal name: over the Main area, as the switcher, a
+//! The single-line card for a Terminal name. Over the Main area, as the switcher, a
 //! field with the name the Sidebar shows, all of it selected, so that what
 //! is typed replaces it. Return keeps what the field says; Escape, or a
 //! click away, leaves the name as it was; an empty field gives the
@@ -33,41 +33,34 @@ mod size {
 /// What the line at the top says.
 const CAPTION: &str = "Rename Terminal";
 
-/// A first message remains editable after a rejected request.
-#[derive(Debug)]
-pub struct FirstMessage {
-    pub provider: crate::directory::Provider,
-    pub folder: String,
-    pub task: bool,
-    pub error: String,
-    pub waiting: Option<std::sync::mpsc::Receiver<(crate::wire::Request, crate::wire::Reply)>>,
-}
+use super::composer::FirstMessage;
 
-/// The field in the card. A name is single-line. A message preserves
-/// newlines and shows them as return marks in the same field.
+/// The text shared by rename and the first message. A Terminal name
+/// is single-line. Messages preserve newlines and have an insertion point.
 #[derive(Debug)]
 pub struct Prompt {
     pub id: u32,
     pub text: String,
     pub selected: bool,
     pub message: Option<FirstMessage>,
+    pub cursor: usize,
     edited: bool,
 }
 
 impl Prompt {
     pub fn new(id: u32, name: String) -> Prompt {
-        Prompt { id, text: name, selected: true, edited: false, message: None }
+        Prompt { id, cursor: name.len(), text: name, selected: true, edited: false, message: None }
     }
 
     pub fn provider(id: u32, provider: crate::directory::Provider, folder: &str) -> Self {
-        let message = FirstMessage { provider, folder: folder.into(), task: false, error: String::new(), waiting: None };
+        let message = FirstMessage::new(provider, folder);
         Self { message: Some(message), selected: false, ..Self::new(id, String::new()) }
     }
 
     pub fn type_in(&mut self, typed: &str) {
         let line: String = match &mut self.message {
             Some(message) => {
-                if message.waiting.is_some() { return; }
+                if message.waiting.is_some() || message.filter(typed) { return; }
                 message.error.clear();
                 typed.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| !c.is_control() || matches!(*c, '\n' | '\t')).collect()
             }
@@ -79,22 +72,47 @@ impl Prompt {
         self.edited = true;
         if std::mem::take(&mut self.selected) {
             self.text.clear();
+            self.cursor = 0;
         }
-        self.text.push_str(&line);
+        self.text.insert_str(self.cursor, &line);
+        self.cursor += line.len();
     }
 
     /// Delete: what is selected, else the last character; with Option, the
     /// last word; with Command, everything, as the find bar takes back.
     pub fn delete(&mut self, option: bool, command: bool) {
         self.edited = true;
-        if std::mem::take(&mut self.selected) || command {
+        if std::mem::take(&mut self.selected) {
             self.text.clear();
-        } else if option {
-            let word = self.text.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric);
-            self.text.truncate(word.len());
+            self.cursor = 0;
         } else {
-            self.text.pop();
+            let start = self.before(option, command);
+            self.text.drain(start..self.cursor);
+            self.cursor = start;
         }
+    }
+
+    fn before(&self, word: bool, start: bool) -> usize {
+        let left = &self.text[..self.cursor];
+        if start { 0 }
+        else if word { left.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric).len() }
+        else { left.char_indices().next_back().map_or(0, |(i, _)| i) }
+    }
+
+    pub fn arrow(&mut self, right: bool, word: bool, edge: bool) {
+        if self.message.is_some() {
+            let end = self.text.len();
+            self.cursor = if self.selected || edge {
+                if right { end } else { 0 }
+            } else if !right {
+                self.before(word, false)
+            } else if word {
+                end - self.text[self.cursor..].trim_start_matches(|c: char| !c.is_alphanumeric()).trim_start_matches(char::is_alphanumeric).len()
+            } else {
+                self.cursor + self.text[self.cursor..].chars().next().map_or(0, char::len_utf8)
+            };
+        }
+        self.deselect();
     }
 
     /// An arrow: nothing is selected any more, and the caret is at the end.
@@ -119,6 +137,15 @@ impl Prompt {
     pub fn name(&self) -> Option<(u32, String)> {
         self.edited.then(|| (self.id, self.text.clone()))
     }
+
+    pub fn describe(&self, panel: Rect) -> String {
+        let selected = if self.selected { " selected" } else { "" };
+        let (action, reason) = match &self.message {
+            None => ("rename", String::new()),
+            Some(m) => (if m.task { "assign" } else { "ask" }, format!(" {}", m.error)),
+        };
+        format!("{action} card {panel} terminal {} text {}{selected}{reason}\n", self.id, self.text.replace('\n', "↵"))
+    }
 }
 
 /// The card, laid out over the Main area.
@@ -126,8 +153,6 @@ pub struct Card {
     card: Rect,
     field: Rect,
     scale: f64,
-    caption: Cow<'static, str>,
-    scope: Option<String>,
 }
 
 impl Card {
@@ -137,25 +162,7 @@ impl Card {
         let width = px(size::WIDTH).min(main.width - 2 * px(size::MARGIN)).max(0);
         let (x, y) = (main.x + (main.width - width) / 2, main.y + px(size::TOP));
         let field = Rect { x, y: y + px(size::CAPTION), width, height: px(size::FIELD) };
-        Card { card: Rect { x, y, width, height: px(size::CAPTION) + px(size::FIELD) }, field, scale, caption: Cow::Borrowed(CAPTION), scope: None }
-    }
-
-    pub fn for_input(mut self, input: &Prompt) -> Self {
-        if let Some(message) = &input.message {
-            let mode = if message.task { "Assign task · Edits allowed" } else { "Ask · Advice only" };
-            let hint = if message.waiting.is_some() { "Sending…" } else if !message.error.is_empty() { &message.error } else { "⇥ Switch     ↵ Send" };
-            self.caption = Cow::Owned(format!("{}    /    {mode}      {hint}", message.provider.title()));
-            let scope = if message.provider.custom() {
-                format!("Custom agent · Runs with your account permissions · {}", message.folder)
-            } else {
-                format!("Working folder · {}", message.folder)
-            };
-            let extra = self.px(22.0);
-            self.field.y += extra;
-            self.card.height += extra;
-            self.scope = Some(scope);
-        }
-        self
+        Card { card: Rect { x, y, width, height: px(size::CAPTION) + px(size::FIELD) }, field, scale }
     }
 
     fn px(&self, points: f64) -> i32 {
@@ -183,12 +190,7 @@ impl Card {
     /// The card, a line: where it is, the Terminal it names, what the field
     /// says, and whether it is all selected.
     pub fn describe(&self, renaming: &Prompt) -> String {
-        let selected = if renaming.selected { " selected" } else { "" };
-        let (action, reason) = match &renaming.message {
-            None => ("rename", String::new()),
-            Some(m) => (if m.task { "assign" } else { "ask" }, format!(" {}", m.error)),
-        };
-        format!("{action} card {} terminal {} text {}{selected}{reason}\n", self.card, renaming.id, renaming.text.replace('\n', "↵"))
+        renaming.describe(self.card)
     }
 
     /// What the card draws: what it is for; the field, with `text` `width`
@@ -200,11 +202,7 @@ impl Card {
         card::frame(self.card, self.scale, theme, marks);
         let (x, room) = self.text_room();
         let caption_base = self.card.y + self.px(size::CAPTION_BASE);
-        marks.push(Mark::Label { text: self.caption.clone(), style: Style::Note, x, y: caption_base, width: room.max(0) as u16, align: Align::Start, color: chrome.secondary });
-        if let Some(scope) = &self.scope {
-            marks.push(Mark::Label { text: Cow::Owned(scope.clone()), style: Style::Note, x, y: caption_base + self.px(20.0),
-                width: room.max(0) as u16, align: Align::Start, color: chrome.secondary });
-        }
+        marks.push(Mark::Label { text: Cow::Borrowed(CAPTION), style: Style::Note, x, y: caption_base, width: room.max(0) as u16, align: Align::Start, color: chrome.secondary });
         let rule = self.px(0.5).max(1);
         marks.push(card::filled(Rect { x: self.card.x, y: self.field.y, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
         let base = self.field.y + self.px(size::FIELD_BASE);

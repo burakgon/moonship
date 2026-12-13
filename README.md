@@ -33,10 +33,12 @@
 
 ## Connect computers
 
-Click **Add computer** at the bottom of the Sidebar. Each computer has its own heading and **+** button. Click a Terminal to switch computers in the same window. Use the power button to connect or disconnect. **•••** opens the route details, where you can edit the address or remove the computer. When a link breaks, the programs keep running there. Moonship keeps your last screen visible and waits for a fresh one before accepting input.
+Click **Add computer** at the bottom of the Sidebar. Hover over a computer to open a Terminal with **+**, connect or disconnect with the power button, or edit its address with **•••**. **Computers** lists the saved addresses, connection state and incoming sessions. If a link breaks, the programs keep running there. Moonship keeps the last screen visible until it can accept input again.
+
+**One Terminal on two screens.** Move the pointer anywhere over a Moonship window to fit every visible Terminal to that window. Switching focus or typing works too. A viewer left open on another computer will keep showing the same session.
 
 <p align="center">
-  <img src="docs/images/computers.png" width="850" alt="The Computers map with a connected studio and an offline build host. This illustration uses two isolated local test profiles.">
+  <img src="docs/images/computers.png" width="850" alt="The Computers list with a connected studio and an offline build host. The screenshot uses two isolated local test profiles.">
 </p>
 
 After verifying the host key and setting up SSH key login, try these commands with your own address.
@@ -77,7 +79,11 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
   <img src="docs/images/agent-conversation-light.png" alt="Claude Code asks Codex about duplicate orders and assigns a test. The user follows up in the same Helper.">
 </picture>
 
-**Open your own Helper.** Click **Agents ▾** to continue a conversation or ask an installed agent. On a narrow pane, right-click the branch button. Choose **Ask Codex…** to start a conversation or **Codex** to open its own interactive interface. The branch button and ⌥⌘T open a shell. [A Helper can have Helpers of its own](docs/images/helpers-light.png). Click the linked @number in a delegation to follow it.
+**Start a conversation.** Open **Agents ▾ → Message Codex…** or choose another installed provider. On narrow panes, right-click the branch button. Choose a model and, where supported, an effort level. The list comes from the computer running the Terminal. Type to filter it. The last selection is remembered for that provider while connected to that computer. If the list is unavailable, retry or use the CLI default. A sign-in prompt tells you where to sign in.
+
+**Ask or Task.** Ask lets a built-in agent read project files and answer a question. Task allows edits for that turn. Moonship sends the message and recent conversation. Paste any terminal output you want the agent to see. Tab switches mode, Shift+Return inserts a line and Return sends. Custom agents use your account's permissions.
+
+The conversation opens under its Terminal. The card shows each message, its mode, progress and reply. Type a follow-up in the same card. **Queue** adds a message while the agent is busy. Use **Agents ▾ → Continue** to reopen it or click a linked @number to follow a [delegated task](docs/images/helpers-light.png).
 
 **Manage work in flight.** Press Control-C to stop the current turn. The Helper stays open. Control-N selects the next queued message, Control-X removes it, and Control-E recalls it for editing. Return sends the edited message at the end of the queue. Control-U returns to your saved draft. Review paused messages before you press Control-R to restart the queue. Stopping a task leaves any edits it already made in place.
 
@@ -179,7 +185,7 @@ moonship ask @7 "How would you reproduce it?"
 moonship assign @7 "Add that one test in tests/orders.rs"
 ```
 
-Choose a model when opening a Helper. For example, with the corresponding CLI installed and signed in, use `moonship ask --model claude-fable-5-2@max claude "Review the patch"` or `moonship ask --model gemini-4-neon-xhigh@xhigh agy "Review the patch"`. Reusing the @number keeps the model and working folder.
+Use `--model MODEL@EFFORT` when opening a Helper with a supported effort level. Examples include `moonship ask --model claude-fable-5-2@max claude "Review the patch"` and `moonship ask --model gemini-4-neon-xhigh@xhigh agy "Review the patch"`. Choose an ID your installation offers. Reusing the @number keeps the model and working folder.
 
 To work in parallel, add `--async` before the name. Save the receipt and
 use `moonship answer <receipt>` for that reply or `moonship history <receipt>`

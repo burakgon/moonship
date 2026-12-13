@@ -48,6 +48,8 @@ pub enum Request {
     /// Live Agents only, without the text of any Terminal.
     Directory,
     Programs,
+    /// A dedicated stream answered by the Bridge host, outside the Core.
+    Models { agent: String },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -304,6 +306,7 @@ impl Request {
             Request::Directory => w.tag(37),
             Request::LegacyConsult(call) => { call.write(w.tag(38)); &mut w }
             Request::Programs => w.tag(39),
+            Request::Models { agent } => w.tag(41).str(agent),
             Request::Consult(call) => { call.write(w.tag(40)); &mut w }
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
@@ -419,6 +422,7 @@ impl Request {
             37 => Request::Directory,
             38 => Request::LegacyConsult(crate::consult::Call::read(&mut r)?),
             39 => Request::Programs,
+            41 => Request::Models { agent: r.str()? },
             40 => Request::Consult(crate::consult::Call::read(&mut r)?),
             _ => return None,
         };
@@ -813,6 +817,7 @@ mod tests {
             (38, Request::LegacyConsult(Call::Next)),
             (39, Request::Programs),
             (40, Request::Consult(Call::Inbox { parent: 3 })),
+            (41, Request::Models { agent: "agy".into() }),
         ] {
             let frame = request.encode();
             assert_eq!(frame[4], tag);

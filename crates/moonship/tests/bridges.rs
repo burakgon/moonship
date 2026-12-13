@@ -299,6 +299,41 @@ impl Drop for App {
 }
 
 #[test]
+fn pointer_activity_fits_both_sides_of_a_split_across_a_bridge() {
+    use std::time::Duration;
+    let pair = Pair::new();
+    let first = pair.there.ok(&["open", "--", "cat"]);
+    let first = first.trim();
+    let mut remote = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    let split = format!("button {first}.right");
+    until(|| remote.scene().contains(&split));
+    remote.click(&split);
+    until(|| remote.scene().lines().filter(|s| s.starts_with("pane ")).count() == 2);
+    let scene = remote.scene();
+    let second = scene.lines().filter_map(|s| s.strip_prefix("pane ")?.split_whitespace().next()).find(|&s| s != first).unwrap();
+    let sizes = || [first, second].map(|id| pair.there.ok(&["read", id]).lines().count());
+    remote.ask("resize 1320 915");
+    until(|| sizes().iter().all(|n| *n > 40));
+    let large = sizes();
+    let mut host = App::start(&pair.there, &["app", "--control"]);
+    until(|| host.scene().lines().filter(|s| s.starts_with("pane ")).count() == 2);
+    host.ask("resize 800 412");
+    until(|| sizes().iter().all(|n| *n < 30));
+    let small = sizes();
+    remote.ask("focus out");
+    std::thread::sleep(Duration::from_millis(180));
+    remote.ask("mouse move 0 40 80");
+    until(|| sizes() == large);
+    std::thread::sleep(Duration::from_millis(180));
+    host.ask("mouse move 0 330 185");
+    until(|| sizes() == small);
+    std::thread::sleep(Duration::from_millis(180));
+    remote.ask("focus in");
+    until(|| sizes() == large);
+    assert!(pair.there.ok(&["read", first]).trim().is_empty());
+}
+
+#[test]
 fn a_remote_desktop_shows_its_destination_and_reattaches_with_a_fresh_screen() {
     let pair = Pair::new();
     let id = pair.there.ok(&["open", "--", "cat"]);
@@ -632,6 +667,68 @@ esac
 }
 
 #[test]
+fn a_remote_login_prompt_names_the_host_and_keeps_the_draft_private_until_retry() {
+    use std::os::unix::fs::PermissionsExt;
+    let pair = Pair::new();
+    let agent = pair.there.0.join(".local/bin/agy");
+    std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    std::fs::write(&agent, r#"#!/bin/sh
+[ "$1" = models ] || { touch "$HOME/submitted"; exit 2; }
+if [ ! -f "$HOME/authenticated" ]; then
+    echo 'Error: Please sign in to view available models. private-log' >&2
+    exit 1
+fi
+printf 'gemini-low\tGemini (Low)\n'
+"#).unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    let button = format!("button {}.agents", id.trim());
+    until(|| app.scene().contains(&button));
+    app.click(&button);
+    app.ask("context-choose Message Gemini · Antigravity…");
+    app.ask("paste Check the layout");
+    until(|| app.scene().contains("composer retry "));
+    let scene = app.scene();
+    assert!(scene.contains("Run agy login on studio") && !scene.contains("private-log"), "{scene}");
+    app.click("composer send");
+    assert!(app.scene().contains("Check the layout"));
+    std::fs::write(pair.there.0.join("authenticated"), "").unwrap();
+    app.click("composer retry");
+    until(|| app.scene().contains("composer model "));
+    let scene = app.scene();
+    assert!(scene.contains("Check the layout") && scene.contains("gemini-low@low"));
+    assert!(!pair.there.0.join("submitted").exists());
+}
+
+#[test]
+fn model_discovery_uses_the_bridge_hosts_provider_and_its_valid_efforts() {
+    use std::os::unix::fs::PermissionsExt;
+    let pair = Pair::new();
+    for (home, name) in [(&pair.here, "here"), (&pair.there, "there")] {
+        let agent = home.0.join(".local/bin/agy");
+        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+        std::fs::write(&agent, format!("#!/bin/sh\n[ \"$1\" = models ] || exit 1\nprintf '{name}-medium\\t{name} (Medium)\\n{name}-high\\t{name} (High)\\n'\n")).unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    let button = format!("button {}.agents", id.trim());
+    until(|| app.scene().contains(&button));
+    app.click(&button);
+    app.ask("context-choose Message Gemini · Antigravity…");
+    until(|| app.scene().contains("composer model "));
+    app.click("composer model");
+    let scene = app.scene();
+    assert!(scene.contains("option there ") && !scene.contains("option here "), "{scene}");
+    app.click("option there");
+    app.click("composer effort");
+    app.click("option high");
+    assert!(app.scene().contains("agy there-high@high"));
+    assert_eq!(pair.run(&["--on", "studio", "read", id.trim()]), pair.there.ok(&["read", id.trim()]));
+}
+
+#[test]
 fn the_agents_button_uses_the_selected_computers_programs() {
     use std::os::unix::fs::PermissionsExt;
     let pair = Pair::new();
@@ -648,8 +745,8 @@ fn the_agents_button_uses_the_selected_computers_programs() {
     until(|| app.scene().contains(&button));
     app.click(&button);
     let scene = app.scene();
-    assert!(scene.contains("Ask there-only…") && !scene.contains("Ask here-only…"), "{scene}");
-    app.ask("context-choose Ask there-only…");
+    assert!(scene.contains("Message there-only…") && !scene.contains("Message here-only…"), "{scene}");
+    app.ask("context-choose Message there-only…");
     app.ask("paste check host");
     app.ask("key down 24 0 - - -");
     until(|| pair.there.ok(&["layout"]).contains("helper "));
@@ -1086,6 +1183,16 @@ fn map_is_responsive_in_small_windows_light_theme_and_hides_bridge_edits_for_inc
     until(|| app.ask("describe").contains("pane "));
     app.ask("resize 850 480");
     app.ask("computers");
+    // A full desktop row keeps every action on one line, without
+    // shrinking the host and its address to make space for a diagram.
+    let wide = app.scene();
+    let row = rect_of(&wide, "computer build ");
+    let card = rect_of(&wide, "map card ");
+    assert!(row[2] * 10 > card[2] * 8);
+    for action in ["connect build ", "open build ", "edit build ", "remove build "] {
+        let [x,y,w,h] = rect_of(&wide,action);
+        assert!((2*y+h-2*row[1]-row[3]).abs() <= 1 && x >= row[0] + row[2]/2 && x+w <= row[0]+row[2]);
+    }
     maybe_save_frame(&mut app, &pair.here.0, "populated_light");
 
     // Compact small window: every control stays visible, non-overlapping, inside the card.

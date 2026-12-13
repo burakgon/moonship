@@ -1,4 +1,4 @@
-//! The Computers overlay: a native schematic map of Bridges and incoming SSH
+//! The Computers overlay: the list of Bridges and incoming SSH
 //! connections, drawn in the existing scene so rendering, pointer hits and the
 //! control channel share exact geometry on macOS and Linux.
 
@@ -70,7 +70,6 @@ enum ButtonStyle {
     Primary,
     AccentTint,
     Secondary,
-    DangerSubtle,
     DangerPrimary,
 }
 
@@ -1126,10 +1125,8 @@ pub struct Scene {
     footer_h: i32,
     hits: Vec<(Action, Rect, String)>,
     extra_describe: Vec<String>,
-    first: usize,
     rows: Vec<Rect>,
     stacked_rows: bool,
-    local: Option<Rect>,
     banner: Option<BannerLayout>,
     examples_box: Option<Rect>,
     confirm_box: Option<Rect>,

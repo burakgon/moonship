@@ -432,17 +432,16 @@ pub fn helper() -> Result<(), String> {
                 draft.custom = provider.custom();
             }
             print!("\x1b[?2004h");
-            println!("\x1b[1m{sender}  →  {agent} @{}\x1b[0m", turn.terminal);
-            let keys = if columns() < 58 {
-                "Tab Mode   Return Send   Ctrl-U Clear"
-            } else {
-                "Tab  Ask / Task (edits)    Return  Send    Ctrl-U  Clear"
-            };
-            println!("\x1b[2m{keys}\x1b[0m");
+            println!("\x1b[2m{sender}  →  {agent} @{}\x1b[0m", turn.terminal);
             std::thread::spawn(input);
         }
         let from = if turn.user { "You" } else { &sender };
-        let (color, kind) = if q.task { (33, "Task · Edits allowed") } else { (36, "Ask") };
+        let (color, kind) = match (q.task, provider.custom()) {
+            (true, true) => (33, "Task · Custom agent"),
+            (false, true) => (36, "Ask · Custom agent"),
+            (true, false) => (33, "Task · Edits allowed"),
+            (false, false) => (36, "Ask · Advice only"),
+        };
         let started = Instant::now();
         status(turn, "working");
         note(&format!("\n\x1b[1;{color}m{from}\x1b[0m   {kind}  \x1b[2m·  Turn {}\x1b[0m\n{}", turn.number, prose(&clean(&q.text))));
@@ -466,7 +465,8 @@ pub fn helper() -> Result<(), String> {
         status(turn, signal);
         let check = if q.task && state == State::Answered { " · Verify changes and tests" } else { "" };
         let display = prose(answer);
-        note(&format!("\n\x1b[1m{agent}\x1b[0m   {label} · Turn {}\x1b[0m  \x1b[2m·  {elapsed}{check}\x1b[0m\n{display}\n", turn.number));
+        let author = if q.agent == directory::ANTIGRAVITY { "Antigravity" } else { name(&q.agent) };
+        note(&format!("\n\x1b[1m{author}\x1b[0m   {label} · Turn {}\x1b[0m  \x1b[2m·  {elapsed}{check}\x1b[0m\n\n{display}\n", turn.number));
         // While paused, receive queue changes even when the sender uses
         // the CLI. A quiet conversation keeps just one blocked connection.
         let mut pending = exchange(Call::Pending)?;

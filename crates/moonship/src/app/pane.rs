@@ -316,6 +316,9 @@ pub struct Pane {
     /// The size the Core was last asked for, which the screen takes only
     /// once the Core answers.
     asked: Option<(u16, u16)>,
+    /// The screen resize we already answered, even if the reply is still
+    /// crossing a bridge. Pointer motion must not queue a resize per pixel.
+    fitted_at: u64,
     /// When the program began the synchronized frame it is drawing.
     synchronized: Option<Instant>,
     /// The cell the pointer was last reported in: motion is reported once
@@ -581,6 +584,7 @@ impl Pane {
             colors: None,
             asked: None,
             typed: None,
+            fitted_at: 0,
             pending: Vec::new(),
             over: false,
             oldest: None,
@@ -939,7 +943,10 @@ impl Pane {
     pub fn fit(&mut self, width: usize, height: usize, cell: (usize, usize), scale: f64, colors: vt::Colors) {
         (self.cell, self.scale, self.room, self.colors) = (cell, scale, (width, height), Some(colors));
         let (cols, rows) = ((width / cell.0).max(1) as u16, (height / cell.1).max(1) as u16);
-        let connections = lock(&self.live).connections;
+        let (connections, resized) = {
+            let live = lock(&self.live);
+            (live.connections, live.resized)
+        };
         // A size not asked for last: not the screen's, which the Core may
         // not yet have answered a size asked since. The Core is told the
         // size of the cells too, for the program to be told its window's
@@ -949,7 +956,22 @@ impl Pane {
             let pixels = (u16::try_from(cell.0).unwrap_or(u16::MAX), u16::try_from(cell.1).unwrap_or(u16::MAX));
             let _ = self.requests.send((Request::Resize { id: self.id, cols, rows, cell: Some(pixels), colors: Some(colors) }, None));
             (self.asked, self.told) = (Some((cols, rows)), Some((connections, cell, colors)));
+            self.fitted_at = resized;
         }
+    }
+
+    /// Another viewer can change the PTY independently of our layout.
+    /// Reclaim it only on local interaction, never on a redraw or a wake.
+    pub fn reclaim_size(&mut self) {
+        let Some(colors) = self.colors else { return };
+        {
+            let live = lock(&self.live);
+            if self.fitted_at == live.resized || self.asked == Some(live.screen.size()) {
+                return;
+            }
+        }
+        self.asked = None;
+        self.fit(self.room.0, self.room.1, self.cell, self.scale, colors);
     }
 
     /// The cell at a pixel of the window, on the screen.

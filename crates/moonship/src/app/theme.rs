@@ -86,13 +86,13 @@ pub const LIGHT: Theme = Theme {
         [0xf2, 0xf2, 0xf7],
     ],
     chrome: Chrome {
-        window: [0xf2, 0xf2, 0xf5],
+        window: [0xf4, 0xf5, 0xf8],
         label: [0x1d, 0x1d, 0x1f],
-        secondary: [0x6e, 0x6e, 0x73],
+        secondary: [0x63, 0x67, 0x76],
         focus: [0xff, 0xff, 0xff, 0xff],
-        focus_shadow: [0, 0, 0, 0x24],
+        focus_shadow: [15, 26, 55, 0x18],
         tile: [0, 0, 0, 0x0e],
-        group: [0, 0, 0, 0x07],
+        group: [32, 48, 82, 0x0b],
         rule: [0, 0, 0, 0x14],
         edge: [0, 0, 0, 0x1a],
         dim: 0x52,
@@ -100,7 +100,7 @@ pub const LIGHT: Theme = Theme {
         lifted: [0xff, 0xff, 0xff],
         shadow: [0, 0, 0, 0x2e],
         card: [0xff, 0xff, 0xff],
-        chosen: [0xff, 0xff, 0xff],
+        chosen: [0xde, 0xe5, 0xf4],
     },
 };
 
@@ -112,10 +112,10 @@ pub const DARK: Theme = Theme {
     selection: [0x3f, 0x63, 0x8b],
     palette: DARK_PALETTE,
     chrome: Chrome {
-        window: [0x2c, 0x2c, 0x2f],
+        window: [0x23, 0x24, 0x29],
         label: [0xf5, 0xf5, 0xf7],
-        secondary: [0x98, 0x98, 0x9d],
-        focus: [0xff, 0xff, 0xff, 0x17],
+        secondary: [0xab, 0xae, 0xba],
+        focus: [0xff, 0xff, 0xff, 0x19],
         focus_shadow: [0, 0, 0, 0],
         tile: [0xff, 0xff, 0xff, 0x14],
         group: [0xff, 0xff, 0xff, 0x0a],
@@ -125,8 +125,8 @@ pub const DARK: Theme = Theme {
         status: [[0x8e, 0x8e, 0x93], [0x0a, 0x84, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]],
         lifted: [0x3d, 0x3d, 0x41],
         shadow: [0, 0, 0, 0x80],
-        card: [0x38, 0x38, 0x3b],
-        chosen: [0x5c, 0x5c, 0x60],
+        card: [0x2a, 0x2b, 0x31],
+        chosen: [0x46, 0x48, 0x51],
     },
 };
 
@@ -216,21 +216,20 @@ fn intern(name: &str) -> &'static str {
     leaked
 }
 
-/// The App's colors around an imported theme's Terminals, from the theme's
-/// background and text as the built-in of its kind has its own from its
-/// background and text, so that each built-in's comes back within three
-/// levels a channel: the window, the cards on it and the text on them
-/// tinted with the theme, as Rex's Tint with Theme tints its surfaces. The
-/// marks that lay white or black thinly over what is under them, and the
-/// Statuses' colors, whose meaning no theme changes, are the built-in's.
+/// Preserve the exact chrome for a built-in palette, including a theme
+/// that inherits both terminal colors. Custom palettes retain their own
+/// tint and contrast, independent of changes to the built-in window colors.
 pub fn chrome_for(background: Rgb, foreground: Rgb) -> Chrome {
+    if let Some(theme) = THEMES.into_iter().find(|t| t.background == background && t.foreground == foreground) {
+        return theme.chrome;
+    }
     // The color `t` of the way from the background to the text.
     let toward = |t: f64| -> Rgb { std::array::from_fn(|i| (f64::from(background[i]) + t * (f64::from(foreground[i]) - f64::from(background[i]))).round() as u8) };
     if !is_dark_background(background) {
         // The window a little darker than the Terminals, and what lies on
         // it as light as they are.
         let [r, g, b] = background;
-        Chrome { window: toward(0.0575), label: foreground, secondary: toward(0.64), focus: [r, g, b, 0xff], lifted: background, card: background, chosen: background, ..LIGHT.chrome }
+        Chrome { window: toward(0.0575), label: foreground, secondary: toward(0.64), focus: [r, g, b, 0xff], lifted: background, card: background, chosen: toward(0.11), ..LIGHT.chrome }
     } else if background == [0, 0, 0] {
         // True black, which an OLED display leaves unlit: the window too.
         Chrome { window: background, label: foreground, secondary: toward(0.62), lifted: toward(0.157), card: toward(0.096), chosen: toward(0.253), ..OLED.chrome }

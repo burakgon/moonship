@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 pub const ANTIGRAVITY: &str = "agy";
 
-/// Presets are shortcuts, never evidence of account access.
 #[derive(Debug, Clone)]
 pub struct Provider {
     pub agent: String,
@@ -23,23 +22,20 @@ impl Provider {
         match (self.agent.as_str(), self.model.as_str()) {
             ("claude", "claude-fable-5-2@max") => "Claude Fable 5.2 · Max".into(),
             (ANTIGRAVITY, "gemini-4-neon-xhigh@xhigh") => "Gemini 4 Neon · XHigh".into(),
-            (name, "") => if name == ANTIGRAVITY { "Antigravity" } else { Agent::named(name).map_or(name, |a| a.title()) }.into(),
-            (name, model) => format!("{name} · {model}"),
+            (name, "") => if name == ANTIGRAVITY { "Gemini · Antigravity" } else { Agent::named(name).map_or(name, |a| a.title()) }.into(),
+            (name, selection) => {
+                let (model, level) = crate::models::split(selection);
+                let label = if name == ANTIGRAVITY && !level.is_empty() {
+                    model.strip_suffix(&format!("-{level}")).unwrap_or(model)
+                } else { model };
+                let title = if level.is_empty() { label.to_owned() } else { format!("{label} · {}", crate::models::effort_label(level)) };
+                if name == "codex" { format!("Codex · {title}") } else { title }
+            }
         }
     }
 
     pub fn choices(programs: Vec<String>) -> Vec<Self> {
-        let mut items = Vec::new();
-        for agent in programs {
-            items.push(Self { agent: agent.clone(), model: String::new() });
-            let model = match agent.as_str() {
-                "claude" => "claude-fable-5-2@max",
-                ANTIGRAVITY => "gemini-4-neon-xhigh@xhigh",
-                _ => continue,
-            };
-            items.push(Self { agent, model: model.into() });
-        }
-        items
+        programs.into_iter().map(|agent| Self { agent, model: String::new() }).collect()
     }
 }
 

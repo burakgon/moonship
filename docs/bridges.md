@@ -32,7 +32,7 @@ short name like studio and enter its SSH address or alias. Press **Add &
 Connect**. If SSH fails, edit the saved address and retry. Opening the
 Sidebar never dials a saved offline address.
 
-Each computer has its own heading. Click the arrow to fold the list.
+Hover over a computer's heading to reveal its controls. Click the arrow to fold the list.
 Select a Terminal under another heading to switch computers in this
 window. **+** opens a Terminal on the computer beside it, connecting
 first if needed. The title shows which computer receives your input.
@@ -45,6 +45,17 @@ and incoming connections. Select a row with the arrow keys. Space
 toggles its connection. **Open** or Enter opens a separate window for
 that computer. Escape goes back. Removing a saved route requires
 confirmation.
+
+## Use a Terminal from two computers
+
+The running program has one grid of rows and columns. Moving the pointer
+over either window, even over its Sidebar, fits all visible panes to that
+window. Keyboard focus, typing and scrolling also take control. Leave the
+other window open. Receiving output alone doesn't take control. Move the
+pointer over the remaining window after closing a smaller viewer.
+Each window needs the updated viewer to reclaim the grid on pointer
+movement. A new viewer can do this with a 0.2.1 host. An older viewer
+can still take the grid by resizing its window.
 
 On macOS the executable is also at
 `/Applications/Moonship.app/Contents/MacOS/moonship`. Linux's installer
@@ -82,7 +93,11 @@ To [consult an Agent](agent-communication.md) on the other computer,
 use the same prefix with `agents`, `ask`, `assign`, `answer` and `history`.
 Specify `--parent ID` with an open Terminal there. The Helper starts in
 that Terminal's folder with the host's programs and environment. The
-**Agents** menu lists programs on the selected computer.
+**Agents** menu lists programs on the selected computer. Choosing
+**Message** asks that computer for its model list. The draft stays in
+the viewer until you send it. If an older host can't return a list, the
+card offers a retry and identifies the CLI default. To choose a model on
+that host, update both ends or specify it with `--model`.
 
 With 0.2.2 on both computers you can also use `inbox`, `reply`, `cancel`,
 `unqueue` and `resume-queue`. Keep the same `--on` and `--parent` when

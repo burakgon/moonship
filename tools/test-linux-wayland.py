@@ -1,6 +1,8 @@
 """Run a real GTK Wayland window in a private virtual KWin session."""
 from pathlib import Path
 import os
+import shutil
+import struct
 import subprocess as sp
 import sys
 import tempfile
@@ -16,7 +18,7 @@ def run(cli, base):
     for k in ("WAYLAND_DISPLAY", "DISPLAY", "MOONSHIP_TERMINAL", "WAYLAND_SOCKET"):
         env.pop(k, None)
     Path(env["XDG_RUNTIME_DIR"]).mkdir(mode=0o700)
-    server = sp.Popen(["kwin_wayland", "--virtual", "--width", "1366", "--height", "768",
+    server = sp.Popen(["kwin_wayland", "--virtual", "--width", "3000", "--height", "1800",
                        "--no-lockscreen", "--no-global-shortcuts", "--no-kactivities",
                        "--socket", "wayland-test"], cwd=base, env=env)
     try:
@@ -49,6 +51,28 @@ def run(cli, base):
                     break
                 time.sleep(.05)
             assert "machine lab " in scene and "pane " in scene, scene
+            if shutil.which("kscreen-doctor"):
+                # Always operate on our private compositor, never the desktop.
+                outputs = sp.check_output(["kscreen-doctor", "-o"], env=env, text=True, timeout=8)
+                assert "Virtual-0" in outputs and env["WAYLAND_DISPLAY"] == "wayland-test", outputs
+                png = base / "window.png"
+
+                def dimensions():
+                    ask(f"frame {png}")
+                    return struct.unpack(">II", png.read_bytes()[16:24])
+
+                time.sleep(.4)
+                width, height = dimensions()
+                for scale in (1.45, 1.75, 2, 1):
+                    sp.run(["kscreen-doctor", f"output.Virtual-0.scale.{scale}"], env=env, check=True, timeout=8)
+                    for _ in range(36):
+                        time.sleep(.08)
+                        w, h = dimensions()
+                        if abs(w - width * scale) <= 2 and abs(h - height * scale) <= 2:
+                            break
+                    else:
+                        raise AssertionError((scale, width, height, w, h))
+                print("Fractional scaling while moving between screen densities passed.")
             ask("commit Wayland")
             ask("computers")
             assert "computer lab " in ask("describe")

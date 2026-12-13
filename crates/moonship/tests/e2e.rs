@@ -1789,6 +1789,39 @@ fn the_app_shows_the_images_a_terminal_shows_and_one_sent_again_under_its_id_ane
 }
 
 #[test]
+fn the_last_window_used_fits_even_on_hover_and_idle_windows_do_not_fight() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let rows = || ms.ok(&["read", &id]).lines().count();
+    let mut large = AppWindow::open_app(&ms);
+    large.describe_until(|d| d.find("pane", &id).is_some());
+    large.ask("resize 1150 825");
+    large.ask("focus out");
+    large.settles();
+    let tall = rows();
+    let mut small = AppWindow::open_app(&ms);
+    small.describe_until(|d| d.find("pane", &id).is_some());
+    small.ask("resize 775 450");
+    small.ask("focus in");
+    small.settles();
+    let short = rows();
+    assert!(short < tall);
+
+    // Even over the Sidebar of the inactive window. No click and no
+    // change of focus or window dimensions is needed.
+    large.ask("mouse move 0 45 100");
+    ms.wait_for_screen(&id, |screen| screen.len() == tall);
+    small.settles();
+    assert_eq!(rows(), tall);
+    small.ask("mouse move 0 600 300");
+    ms.wait_for_screen(&id, |screen| screen.len() == short);
+    drop(small);
+    large.ask("focus in");
+    ms.wait_for_screen(&id, |screen| screen.len() == tall);
+    assert!(ms.ok(&["read", &id]).trim().is_empty());
+}
+
+#[test]
 fn a_window_resized_and_back_before_the_core_answers_leaves_its_terminal_its_size() {
     let ms = Moonship::new();
     // Images the Core takes a moment to send anew, as it does at a resize.
@@ -3613,7 +3646,7 @@ fn an_agent_chosen_in_the_header_opens_as_an_interactive_helper() {
     let button = format!("{parent}.new-helper");
     let shown = app.describe_until(|d| d.find("button", &button).is_some());
     right_click(&mut app, shown.center("button", &button), "");
-    assert_eq!(context_shown(&mut app), ["New Helper", "Ask Claude Code…", "Ask Claude Fable 5.2 · Max…", "Ask Codex…", "Ask OpenCode…", "Ask Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
+    assert_eq!(context_shown(&mut app), ["New Helper", "Message Claude Code…", "Message Codex…", "Message OpenCode…", "Message Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
     assert_eq!(app.ask("context-choose Codex"), "ok");
     let shown = app.describe_until(|d| rows(d).len() == 2);
     let child = rows(&shown)[1].clone();
@@ -5222,7 +5255,7 @@ fn the_ring_round_an_agents_dot_takes_its_color_while_it_waits_for_the_user_unle
     };
     // The dark theme's window, and its color for Done, of which the ring
     // takes 40%.
-    let (window, done) = ([0x2c, 0x2c, 0x2f], [0x30, 0xd1, 0x58]);
+    let (window, done) = ([0x23, 0x24, 0x29], [0x30, 0xd1, 0x58]);
     let tinted = ring(&mut app, &agent);
     let near = |i: usize| (f64::from(tinted[i]) - (0.6 * f64::from(window[i]) + 0.4 * f64::from(done[i]))).abs() <= 3.0;
     assert!((0..3).all(near), "waiting, its ring is tinted: {tinted:?}");
@@ -6994,7 +7027,7 @@ fn the_app_follows_the_systems_appearance_from_one_theme_to_the_other() {
     let background_until = |app: &mut AppWindow, (wanted, around): ([u8; 3], [u8; 3])| {
         app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted && pixels[window..window + 3] == around);
     };
-    let (dark, light, oled) = (([0x1c, 0x1c, 0x1e], [0x2c, 0x2c, 0x2f]), ([0xff; 3], [0xf2, 0xf2, 0xf5]), ([0; 3], [0; 3]));
+    let (dark, light, oled) = (([0x1c, 0x1c, 0x1e], [0x23, 0x24, 0x29]), ([0xff; 3], [0xf4, 0xf5, 0xf8]), ([0; 3], [0; 3]));
     // In control mode the App's appearance stands in for the system's,
     // dark until told otherwise.
     background_until(&mut app, oled);

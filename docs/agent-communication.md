@@ -96,7 +96,7 @@ Her program için boş çıktı, başarısız çıkış, çok uzun yanıt ve kon
 | Kullanıcının yaptığı | Uygulamanın gösterdiği ve yaptığı |
 |---|---|
 | Ajan kendi başına başka görüş ister | Başlığa bir Helper kısayolu eklenir. Sidebar’da açan ajanın altına bir satır gelir. Aktif Pane ve imleç yerinde kalır. |
-| Kullanıcı kendisi başlatır | **Agents ▾** menüsünden açık bir görüşmeye döner veya bir program seçer. Dar başlıkta Helper düğmesine sağ tıklar. “Ask Codex…” ilk mesaj alanını açar. Tab ile görev moduna geçer, Return ile gönderir. Escape vazgeçer. “Codex” etkileşimli CLI’ı açar. |
+| Kullanıcı kendisi başlatır | **Agents ▾** menüsünden açık bir görüşmeye döner veya bir program seçer. Dar başlıkta Helper düğmesine sağ tıklar. **Message Codex…** ilk mesaj alanını açar. Tab ile görev moduna geçer, Shift+Return ile satır ekler, Return ile gönderir. Escape önce seçiciyi, ardından mesaj kutusunu kapatır. |
 | Karta bakar | Gönderen, hedef, tur, izin, yanıt ve süre ayrı görünür. Alt görüşme açıldığında bağlantılı `@numara` o kartı gösterir. “Done” görev çağrısının yanıt verdiğini belirtir. Dosya değişikliği ve test sonucu ayrıca kontrol edilir. |
 | Takip mesajı yazar | Ask danışır. Task o görev için düzenlemeye izin verir. Tab veya başlık düğmesi seçimi değiştirir. Return gönderir. İş bitince gelen yanıt taslağı silmez. Yapıştırılan birden fazla satır kullanıcı gönderene kadar tek taslaktır. |
 | İş sürerken yazar | Mesaj ayrı makbuzla bekler. Başarıda en eski bekleyen mesaj başlar. Ctrl-N ile sıradaki mesajı seçer. Ctrl-X ile kaldırır. Ctrl-E ile kuyruktan geri alır, değiştirir ve Return ile yeni bir makbuzla sona yollar. Ctrl-U ile önceki taslağına döner. |
@@ -130,7 +130,13 @@ Her program için boş çıktı, başarısız çıkış, çok uzun yanıt ve kon
 
 ### Model seçimi
 
-İlk mesajda `--model` kullanılabilir. Aynı `@numara` model ve klasörü korur. Örnekler kurulu ve erişim verilmiş hesap gerektirir. Menüdeki seçimler hesap erişimini sınamaz.
+**Agents ▾ → Message Codex…** yoluyla açılan kutuda model adına tıklayın. Listede yazarak arayabilir, ok tuşlarıyla gezebilir ve Return ile seçebilirsiniz. Efor seçenekleri seçtiğiniz modele bağlıdır. Codex, Claude Code, Gemini ve Pi için sağlayıcının bildirdiği seçenekler kullanılır. OpenCode kurulumunun yalnızca model adı verdiği durumlarda eforu sağlayıcı belirler.
+
+Liste, terminalin çalıştığı bilgisayardan gelir. Taslak bu sorguya eklenmez. Liste yüklenirken yazabilirsiniz. Göndermek için yükleme tamamlandıktan sonra Return tuşuna basın. Bir oturum açma uyarısı görürseniz belirtilen bilgisayarda oturum açıp **Retry** düğmesine basın. Eski bir sunucu liste veremiyorsa **CLI default** programın kendi ayarını kullanır.
+
+Son gönderimdeki model ve efor, aynı bilgisayara bağlantı sürdüğü ve seçenek hâlâ sunulduğu sürece hatırlanır. Yeni görüşmeler **Ask** ile başlar. Yerleşik programlarda **Ask** dosyaları okuyup öneri sunar, **Task** o tur için değişiklik yapmaya izin verir. Terminal ekranı otomatik eklenmez. Gereken hata çıktısını mesaja yapıştırın. Özel programlar kendi izinleriyle çalışır.
+
+Komut satırında ilk mesajda `--model` kullanılabilir. Aynı `@numara` model ve klasörü korur. Örnekler kurulu ve erişim verilmiş hesap gerektirir. Listede görünmesi modelin o anda kullanılabilir kotası olduğunu garanti etmez.
 
 ```sh
 moonship ask --model claude-fable-5-2@max claude "Bu değişikliği incele"

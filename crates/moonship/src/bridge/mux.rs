@@ -496,7 +496,22 @@ impl Link<'_> {
                     ch.partial.push(bytes);
                     loop {
                         let request = match ch.partial.take_frame(MAX_REQUEST) {
-                            Ok(Some(frame)) => host_request(&frame),
+                            Ok(Some(frame)) => {
+                                // A catalog has a dedicated, one-shot stream. Keep CLI
+                                // startup off both the SSH loop and the PTY event loop.
+                                if frame.len() <= 64 && let Some(Request::Models { agent }) = Request::decode(&frame) {
+                                    self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                                    self.remove(id, false);
+                                    let (read, mut write) = UnixStream::pair()?;
+                                    self.add(id, read)?;
+                                    std::thread::spawn(move || {
+                                        let text = crate::models::encode(&crate::models::discover(&agent));
+                                        let _ = write.write_all(&crate::wire::Reply::Text { text }.encode());
+                                    });
+                                    return Ok(());
+                                }
+                                host_request(&frame)
+                            }
                             Ok(None) => break,
                             Err(()) => Err(invalid()),
                         };

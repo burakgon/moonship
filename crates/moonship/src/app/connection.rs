@@ -30,6 +30,9 @@ struct Inner {
     synced: AtomicBool,
     retired: AtomicBool,
     programs: OnceLock<Vec<String>>,
+    // Preferences live only as long as this host connection. Never carry
+    // model names or edit permission from one computer to another.
+    selections: Mutex<std::collections::HashMap<String, String>>,
     reader: Mutex<Option<UnixStream>>,
 }
 
@@ -158,6 +161,29 @@ impl Connection {
         } else {
             directory::available()
         }
+    }
+    pub fn remember_model(&self, agent: &str, selection: String) {
+        if !selection.is_empty() {
+            self.0.selections.lock().unwrap().insert(agent.into(), selection);
+        }
+    }
+    pub fn last_model(&self, agent: &str) -> Option<String> {
+        self.0.selections.lock().unwrap().get(agent).cloned()
+    }
+    /// Called only by a background worker for the provider the user chose.
+    /// Older bridges close an unknown channel. Never substitute a local list.
+    pub fn models(&self, agent: &str) -> crate::models::Catalog {
+        if !self.remote() {
+            return crate::models::discover(agent);
+        }
+        let fetch = || {
+            let mut stream = self.stream(false).ok()?;
+            stream.set_read_timeout(Some(Duration::from_secs(14))).ok()?;
+            wire::send(&mut stream, &Request::Models { agent: agent.into() }.encode()).ok()?;
+            let Reply::Text { text } = Reply::decode(&wire::receive(&mut stream, 512 << 10).ok()?)? else { return None };
+            Some(crate::models::decode(&text))
+        };
+        fetch().unwrap_or_default()
     }
     pub fn available(&self, agent: Agent) -> bool {
         if self.remote() {

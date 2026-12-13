@@ -1,0 +1,351 @@
+//! Model discovery is a metadata request on the computer running the
+//! provider. Never run a custom agent or send the user's draft to list models.
+use crate::{
+    agents, directory,
+    json::{self, Kind, Value},
+    sys,
+};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::process::CommandExt,
+    process::{Command, Stdio},
+    sync::{Mutex, mpsc},
+    time::Duration,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+    pub id: String,
+    pub label: String,
+    pub efforts: Vec<String>,
+    pub default: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Catalog {
+    pub models: Vec<Model>,
+    pub sign_in: bool,
+}
+
+const LIMIT: usize = 1024;
+const EFFORTS: [&str; 10] = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+
+pub fn split(selection: &str) -> (&str, &str) {
+    selection.rsplit_once('@').filter(|(id, level)| !id.is_empty() && EFFORTS.contains(level)).unwrap_or((selection, ""))
+}
+
+pub fn effort_label(level: &str) -> String {
+    match level {
+        "" => "Default".into(),
+        "xhigh" => "XHigh".into(),
+        _ => {
+            let mut text = level.to_owned();
+            if let Some(c) = text.get_mut(..1) {
+                c.make_ascii_uppercase();
+            }
+            text
+        }
+    }
+}
+
+impl Model {
+    pub fn selection(&self, provider: &str, level: &str) -> String {
+        if level.is_empty() || !self.efforts.iter().any(|s| s == level) {
+            self.id.clone()
+        } else if provider == directory::ANTIGRAVITY {
+            format!("{}-{level}@{level}", self.id)
+        } else {
+            format!("{}@{level}", self.id)
+        }
+    }
+    fn valid(&self) -> bool {
+        !self.id.is_empty()
+            && !self.id.starts_with('-')
+            && self.id.len() <= 160
+            && !self.id.chars().any(|c| c.is_whitespace() || c.is_control())
+            && !self.label.is_empty()
+            && self.label.len() <= 160
+            && !self.label.chars().any(char::is_control)
+            && self.efforts.len() <= EFFORTS.len()
+            && self.efforts.iter().all(|e| EFFORTS.contains(&e.as_str()))
+            && (self.default.is_empty() || self.efforts.contains(&self.default))
+    }
+}
+
+// Send only validated display fields, never provider JSON, logs or settings.
+pub fn encode(catalog: &Catalog) -> String {
+    if catalog.sign_in {
+        return "sign-in".into();
+    }
+    catalog
+        .models
+        .iter()
+        .filter(|m| m.valid())
+        .take(LIMIT)
+        .map(|m| format!("{}\t{}\t{}\t{}\n", m.id, m.label, m.default, m.efforts.join(",")))
+        .collect()
+}
+pub fn decode(rows: &str) -> Catalog {
+    let models = rows
+        .lines()
+        .take(LIMIT)
+        .filter_map(|line| {
+            let mut row = line.split('\t');
+            let m = Model {
+                id: row.next()?.into(),
+                label: row.next()?.into(),
+                default: row.next()?.into(),
+                efforts: row.next()?.split_terminator(',').map(str::to_owned).collect(),
+            };
+            (row.next().is_none() && m.valid()).then_some(m)
+        })
+        .collect();
+    Catalog { models, sign_in: rows == "sign-in" }
+}
+
+fn array<'a>(v: &'a Value, key: &str) -> Option<&'a [Value]> {
+    if let Kind::Array(a) = &v.get(key)?.kind { Some(a) } else { None }
+}
+fn field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key)?.as_str()
+}
+fn metadata(line: &str, provider: &str) -> Option<Vec<Model>> {
+    let root = json::parse(line)?;
+    if provider == "pi" {
+        if field(&root, "command") != Some("get_available_models") {
+            return None;
+        }
+        let rows = array(root.get("data")?, "models")?;
+        return Some(
+            rows.iter()
+                .take(LIMIT)
+                .filter_map(|row| {
+                    let (source, id) = (field(row, "provider")?, field(row, "id")?);
+                    let mut efforts = Vec::new();
+                    if row.get("reasoning").is_some_and(|v| &line[v.start..v.end] == "true") {
+                        // Pi's thinkingLevelMap explicitly excludes null entries.
+                        // Extended levels are opt-in, even for reasoning models.
+                        for level in ["off", "minimal", "low", "medium", "high", "xhigh", "max"] {
+                            let mapped = row.get("thinkingLevelMap").and_then(|m| m.get(level));
+                            let supported = match mapped {
+                                Some(v) => !matches!(v.kind, Kind::Null),
+                                None => !matches!(level, "xhigh" | "max"),
+                            };
+                            if supported {
+                                efforts.push(level.into());
+                            }
+                        }
+                    }
+                    Some(Model { id: format!("{source}/{id}"), label: format!("{source} / {id}"), efforts, default: String::new() })
+                })
+                .collect(),
+        );
+    }
+    let codex = provider == "codex";
+    let rows = if codex { array(root.get("result")?, "data")? } else { array(root.get("response")?.get("response")?, "models")? };
+    let mut models = Vec::new();
+    let mut default_id = None;
+    for row in rows.iter().take(LIMIT) {
+        let is_true = |key| row.get(key).is_some_and(|v| &line[v.start..v.end] == "true");
+        if is_true("hidden") {
+            continue;
+        }
+        let id = if codex {
+            field(row, "model").or_else(|| field(row, "id"))
+        } else {
+            field(row, "resolvedModel").or_else(|| field(row, "value"))
+        };
+        let Some(id) = id else { continue };
+        let default = field(row, "value") == Some("default");
+        if is_true("isDefault") || default {
+            default_id = Some(id);
+        }
+        if default || models.iter().any(|m: &Model| m.id == id) {
+            continue;
+        }
+        let key = if codex { "supportedReasoningEfforts" } else { "supportedEffortLevels" };
+        let efforts: Vec<_> = array(row, key)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|v| field(v, "reasoningEffort").or_else(|| v.as_str()))
+            .filter(|s| EFFORTS.contains(s))
+            .map(str::to_owned)
+            .collect();
+        let level = field(row, "defaultReasoningEffort").filter(|s| efforts.iter().any(|e| e == s)).unwrap_or("");
+        let m = Model { id: id.into(), label: field(row, "displayName").unwrap_or(id).into(), efforts, default: level.into() };
+        if m.valid() {
+            models.push(m);
+        }
+    }
+    if let Some(at) = models.iter().position(|m| Some(m.id.as_str()) == default_id) {
+        models[..=at].rotate_right(1);
+    }
+    Some(models)
+}
+
+fn listed(provider: &str, line: &str, list: &mut Vec<Model>) {
+    let (id, label) = match provider {
+        "agy" => {
+            let Some((id, label)) = line.trim().split_once('\t') else { return };
+            // Antigravity lists separate model ids for each level. Retain
+            // exactly the combinations it advertised, including the suffix.
+            if let Some((base, level)) = id.rsplit_once('-')
+                && EFFORTS.contains(&level)
+                && let Some(name) = label.strip_suffix(&format!(" ({})", effort_label(level)))
+            {
+                if let Some(m) = list.iter_mut().find(|m| m.id == base && !m.efforts.is_empty()) {
+                    if !m.efforts.iter().any(|e| e == level) {
+                        m.efforts.push(level.into());
+                    }
+                } else {
+                    list.push(Model { id: base.into(), label: name.into(), efforts: vec![level.into()], default: level.into() });
+                }
+                return;
+            }
+            (id.to_owned(), label.to_owned())
+        }
+        "opencode" if line.contains('/') => (line.into(), line.into()),
+        _ => return,
+    };
+    list.push(Model { id, label, efforts: vec![], default: String::new() });
+}
+
+const CODEX: &str = concat!(
+    "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"moonship\",\"version\":\"1.0\"}}}\n",
+    "{\"method\":\"initialized\",\"params\":{}}\n",
+    "{\"id\":2,\"method\":\"model/list\",\"params\":{\"limit\":100}}\n",
+);
+const CLAUDE: &str = "{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\",\"hooks\":{}}}\n";
+
+fn probe(agent: &str) -> Option<Catalog> {
+    let (args, input): (&[&str], _) = match agent {
+        "codex" => (&["app-server", "--listen", "stdio://"], CODEX),
+        "claude" => (
+            &[
+                "-p",
+                "--verbose",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--no-session-persistence",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--settings",
+                r#"{"disableAllHooks":true}"#,
+            ],
+            CLAUDE,
+        ),
+        "agy" | "opencode" => (&["models"], ""),
+        "pi" => (&["--no-extensions", "--no-skills", "--no-mcp", "--no-session", "--mode", "rpc"], "{\"type\":\"get_available_models\"}\n"),
+        _ => return None,
+    };
+    let mut cmd = Command::new(directory::program(agent)?);
+    cmd.args(args)
+        .current_dir("/")
+        .env("PWD", "/")
+        .env("PATH", agents::search_path())
+        .env("NO_COLOR", "1")
+        .env_remove("OLDPWD")
+        .env_remove("CLAUDECODE")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("MOONSHIP_EXE")
+        .env_remove("MOONSHIP_TERMINAL")
+        .env_remove("OSC7577_TOKEN");
+    let diagnostics = if agent == directory::ANTIGRAVITY { Stdio::piped() } else { Stdio::null() };
+    let mut child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(diagnostics).spawn().ok()?;
+    // A sign-in prompt is actionable. Raw stderr can contain account
+    // details, addresses and tokens and must never cross the bridge.
+    let (notice, received) = mpsc::channel();
+    if let Some(stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stderr.take(8192).read_to_string(&mut text);
+            let _ = notice.send(text.contains("Please sign in to view available models"));
+        });
+    }
+    let mut stdin = child.stdin.take()?;
+    let output = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    let provider = agent.to_owned();
+    std::thread::spawn(move || {
+        if stdin.write_all(input.as_bytes()).is_err() {
+            return;
+        }
+        // app-server exits on EOF, so keep stdin until the response arrives.
+        if !matches!(provider.as_str(), "codex" | "pi") {
+            drop(stdin);
+        }
+        let mut list = Vec::new();
+        let mut sign_in = false;
+        for line in BufReader::new(output.take(2 << 20)).lines().map_while(Result::ok) {
+            if input.is_empty() {
+                if provider == directory::ANTIGRAVITY && line.contains("Please sign in to view available models") {
+                    sign_in = true;
+                    continue;
+                }
+                listed(&provider, &line, &mut list);
+                if list.len() == LIMIT {
+                    break;
+                }
+            } else if let Some(models) = metadata(&line, &provider) {
+                list = models;
+                break;
+            }
+        }
+        list.retain(Model::valid);
+        for m in &mut list {
+            m.efforts.sort_by_key(|e| EFFORTS.iter().position(|s| s == e));
+        }
+        if provider == directory::ANTIGRAVITY && list.is_empty() {
+            sign_in |= received.recv_timeout(Duration::from_millis(250)).unwrap_or_default();
+        }
+        let _ = tx.send(Catalog { models: list, sign_in });
+    });
+    let result = rx.recv_timeout(Duration::from_secs(10)).ok();
+    let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
+    let _ = child.wait();
+    result
+}
+
+pub fn discover(agent: &str) -> Catalog {
+    // One bounded query per built-in provider, even over many bridge streams.
+    static ACTIVE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    {
+        let mut active = ACTIVE.lock().unwrap();
+        if !matches!(agent, "agy" | "codex" | "claude" | "opencode" | "pi") || active.iter().any(|a| a == agent) {
+            return Catalog::default();
+        }
+        active.push(agent.into());
+    }
+    let list = probe(agent).unwrap_or_default();
+    ACTIVE.lock().unwrap().retain(|s| s != agent);
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variants_round_trip_only_the_efforts_listed_for_a_model() {
+        let mut list = Vec::new();
+        listed("agy", "gemini-neon-xhigh\tGemini Neon (XHigh)", &mut list);
+        listed("agy", "gemini-neon-low\tGemini Neon (Low)", &mut list);
+        listed("agy", "gemini-carbon-medium\tGemini Carbon (Medium)", &mut list);
+        assert_eq!(decode(&encode(&Catalog { models: list.clone(), sign_in: false })).models, list);
+        assert_eq!(list[0].selection("agy", "low"), "gemini-neon-low@low");
+        assert_eq!(list[1].efforts, ["medium"]);
+        assert!(decode("-bad\tsecret\t\t\nvalid\tTest\t\tinjected\n").models.is_empty());
+    }
+
+    #[test]
+    fn claude_aliases_resolve_to_the_actual_model_and_only_its_own_levels() {
+        let line = r#"{"response":{"response":{"models":[{"value":"default","resolvedModel":"f-2"},{"value":"other"},{"value":"fable","resolvedModel":"f-2","displayName":"Fable 2","supportedEffortLevels":["high","max"]}]}}}"#;
+        let list = metadata(line, "claude").unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].selection("claude", "max"), "f-2@max");
+        assert!(list[1].efforts.is_empty());
+    }
+}

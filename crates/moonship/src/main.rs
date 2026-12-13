@@ -19,6 +19,7 @@ mod json;
 mod keeper;
 mod layout;
 mod link;
+mod models;
 mod palette;
 mod restore;
 mod resume;

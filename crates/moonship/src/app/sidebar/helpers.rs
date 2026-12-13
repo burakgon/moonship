@@ -52,6 +52,8 @@ impl Bar {
             }
             Button::Agents(_) => "Ask an agent or assign a task",
             Button::Mode(_) => "Switch between a question and a task with edits (Tab)",
+            Button::Send(_) => "Send the current message (Return)",
+            Button::Stop(_) => "Stop this turn and keep the conversation (Ctrl-C)",
             Button::Hide(_) => {
                 if cfg!(target_os = "linux") {
                     "Hide Helper (Ctrl+Shift+W)"
@@ -156,11 +158,62 @@ impl Bar {
     pub(super) fn visible_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
         let mut actions = self.card_buttons(shown);
         let chips = self.chips(shown, &actions);
+        let footer = self.footer_buttons(shown);
         if self.selection() != Some(shown.id) && self.pointed_card() != Some(shown.id) {
-            return chips;
+            return chips.into_iter().chain(footer).collect();
         }
         actions.extend(chips);
+        actions.extend(footer);
         actions
+    }
+
+    pub(super) fn conversation_footer(&self, id: u32, rect: Rect) -> Option<Rect> {
+        let px = |n: f64| (n * self.scale).round() as i32;
+        let height = px(46.);
+        (self.conversation(id) && rect.width >= px(235.) && rect.height >= px(185.))
+            .then_some(Rect { y: rect.y + rect.height - height, height, ..rect })
+    }
+
+    fn footer_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
+        let id = shown.id;
+        let Some(foot) = self.conversation_footer(id, shown.part) else { return vec![] };
+        let px = |n: f64| (n * self.scale).round() as i32;
+        let send = Rect { x: foot.x + foot.width - px(94.), y: foot.y + px(9.), width: px(82.), height: px(28.) };
+        let mut buttons = vec![(Button::Send(id), send)];
+        if self.working(id) {
+            buttons.push((Button::Stop(id), Rect { x: send.x - px(64.), width: px(58.), ..send }));
+        }
+        buttons
+    }
+
+    pub(super) fn draw_footer(&self, shown: &Shown, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        use crate::app::card::{Paint, tint};
+        let id = shown.id;
+        let Some(foot) = self.conversation_footer(id, shown.part) else { return };
+        let c = &theme.chrome;
+        let px = |n: f64| (n * self.scale).round() as i32;
+        let mut p = Paint { marks, scale: self.scale };
+        p.fill(Rect {height: px(0.5).max(1), ..foot}, 0., c.rule);
+        let mut end = foot.x + foot.width;
+        for (button,r) in self.footer_buttons(shown) {
+            let hot = self.pointer.is_some_and(|(x,y)| r.contains(x,y));
+            let stop = matches!(button, Button::Stop(_));
+            let label = if stop { "Stop" } else if self.working(id) { "Queue  ↵" } else { "Send  ↵" };
+            p.fill(r, 8., if stop {tint(c.status[4], if hot {48} else {24})} else {tint(c.label, if hot {210} else {255})});
+            p.text(r, label, Style::Title, Align::Center, if stop { c.label } else { theme.background });
+            end = r.x;
+        }
+        let state = self.status(id).unwrap_or(0);
+        let hint = match state {
+            1 => "Working · Type to queue a follow-up",
+            2 => "Waiting for your reply",
+            3 if self.message(id).starts_with("Task") => "Task finished · Check the changes before continuing",
+            3 => "Reply received · Type a follow-up here",
+            4 => "Turn failed · Check the error above",
+            _ => "Type a message to continue",
+        };
+        p.fill(Rect { x:foot.x+px(15.), y:foot.y+px(20.), width:px(7.), height:px(7.) }, 4., tint(c.status[state],255));
+        p.text(Rect {x:foot.x+px(30.),width:end-foot.x-px(40.),..foot},hint,Style::Message,Align::Start,c.secondary);
     }
 
     /// The open Helper or one on the way to it, even several levels in.

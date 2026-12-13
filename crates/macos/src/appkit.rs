@@ -509,10 +509,10 @@ impl Window {
                 set_window_delegate(window.id(), view.id());
                 make_first_responder(window.id(), view.id());
                 set_accepts_mouse_moved_events(window.id(), true);
-                // Track hover in the active app even while the Chromium child
-                // is key. Enter/exit, movement, active app, visible rect.
+                // The last window under the pointer fits its terminals, even
+                // before activation. Enter/exit, movement, always, visible rect.
                 let tracking = objc::class(c"NSTrackingArea").ok_or("no NSTrackingArea")?;
-                let area = Retained::take(init_tracking_area(cf::alloc(tracking), CGRect::default(), 0x01 | 0x02 | 0x40 | 0x200, view.id(), std::ptr::null_mut())).ok_or("no tracking area")?;
+                let area = Retained::take(init_tracking_area(cf::alloc(tracking), CGRect::default(), 0x01 | 0x02 | 0x80 | 0x200, view.id(), std::ptr::null_mut())).ok_or("no tracking area")?;
                 add_tracking_area(view.id(), area.id());
                 // Files and text may be dropped on it, as on any terminal.
                 let array = objc::class(c"NSArray").ok_or("no NSArray")?;

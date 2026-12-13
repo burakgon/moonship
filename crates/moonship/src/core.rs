@@ -879,6 +879,7 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
+            Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }

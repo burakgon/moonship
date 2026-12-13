@@ -36,28 +36,16 @@ fn tint([r, g, b]: Rgb, a: u8) -> Rgba {
     [r, g, b, a]
 }
 
-fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
-    std::array::from_fn(|i| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t).round() as u8)
-}
-
 fn outlined(rect: Rect, edge: (f64, i32), scale: f64, stroke: Rgba, base: Rgb, fill: Option<Rgba>, out: &mut Vec<Mark<'_>>) {
     let (radius, border) = edge;
     out.push(card::filled(rect, radius, scale, stroke));
-    let inner = Rect {
-        x: rect.x + border,
-        y: rect.y + border,
-        width: (rect.width - 2 * border).max(0),
-        height: (rect.height - 2 * border).max(0),
-    };
+    let inner =
+        Rect { x: rect.x + border, y: rect.y + border, width: (rect.width - 2 * border).max(0), height: (rect.height - 2 * border).max(0) };
     let inner_r = (radius - border as f64 / scale).max(0.0);
     out.push(card::filled(inner, inner_r, scale, tint(base, 255)));
     if let Some(fill) = fill {
         out.push(card::filled(inner, inner_r, scale, fill));
     }
-}
-
-fn platform_name() -> &'static str {
-    if cfg!(target_os = "linux") { "Linux" } else { "macOS" }
 }
 
 fn return_key_hint() -> &'static str {
@@ -96,9 +84,10 @@ impl Scene {
         let right = f.x + f.width - self.pad_x;
         let bottom = f.y + f.height;
         let busy = model.pending.is_some();
-        let spin_step = model.pending.as_ref().map_or(0, |job| {
-            ((job.started.elapsed().as_micros() / icons::STEP.as_micros()) % u128::from(icons::TURN)) as u8
-        });
+        let spin_step = model
+            .pending
+            .as_ref()
+            .map_or(0, |job| ((job.started.elapsed().as_micros() / icons::STEP.as_micros()) % u128::from(icons::TURN)) as u8);
 
         // Backdrop scrim and card frame.
         out.push(fill(0, 0, size.0 as i32, size.1 as i32, 0.0, [0, 0, 0, if dark { 112 } else { 72 }]));
@@ -112,50 +101,24 @@ impl Scene {
             Mode::Edit(_) => "Edit route",
             Mode::ConfirmRemove { .. } => "Remove computer",
         };
-        out.push(Mark::Icon {
-            icon: Icon::Computers,
-            x: left,
-            y: f.y + (self.header_h - px(14.0)) / 2,
-            color: tint(pal.accent_text, 255),
-        });
-        let heading_x = left + px(22.0);
+        let title = if f.width < px(355.) { Style::Heading } else { Style::Dialog };
         let heading_right = match &model.mode {
-            Mode::List if !model.hosts.is_empty() => right - px(176.0),
-            _ => right - px(36.0),
+            Mode::List if !model.hosts.is_empty() => right - px(if f.width < px(320.) { 156. } else { 180. }),
+            _ => right - px(36.),
         };
-        out.push(label(
-            heading,
-            Style::Heading,
-            heading_x,
-            f.y + self.header_h / 2 + px(5.0),
-            (heading_right - heading_x).max(0),
-            ink,
-            Align::Start,
-        ));
-        if matches!(model.mode, Mode::List) && !model.hosts.is_empty() && f.width >= px(420.0) {
-            let live_count = model.hosts.iter().filter(|h| matches!(h.state.as_str(), "online" | "incoming")).count();
-            let summary = if live_count > 0 {
-                format!("{live_count} connected")
-            } else {
-                format!("{} saved", model.hosts.len())
-            };
-            let pill_x = heading_x + px(84.0);
-            let pill_w = px(82.0);
-            if pill_x + pill_w < heading_right {
-                let pill = Rect {
-                    x: pill_x,
-                    y: f.y + (self.header_h - px(20.0)) / 2,
-                    width: pill_w,
-                    height: px(20.0),
-                };
-                let (bg, fg) = if live_count > 0 {
-                    (tint(pal.green, if dark { 32 } else { 24 }), pal.green_text)
-                } else {
-                    (chrome.tile, dim)
-                };
-                out.push(card::filled(pill, 10.0, scale, bg));
-                out.push(label(&summary, Style::Caption, pill.x, pill.y + px(14.0), pill.width, fg, Align::Center));
-            }
+        out.push(label(heading, title, left, f.y + self.header_h / 2 + px(5.), heading_right - left, ink, Align::Start));
+        if matches!(model.mode, Mode::List) && !model.hosts.is_empty() && f.width >= px(465.) {
+            let online = model.hosts.iter().filter(|h| matches!(h.state.as_str(), "online" | "incoming")).count();
+            let caption = format!("{online} online · {} saved", model.hosts.iter().filter(|h| h.state != "incoming").count());
+            out.push(label(
+                &caption,
+                Style::Note,
+                left + px(114.),
+                f.y + self.header_h / 2 + px(4.5),
+                heading_right - left - px(114.),
+                dim,
+                Align::Start,
+            ));
         }
         out.push(fill(f.x, f.y + self.header_h, f.width, one, 0.0, chrome.rule));
 
@@ -163,21 +126,15 @@ impl Scene {
         if let Some(banner) = &self.banner {
             let r = banner.rect;
             let (stroke, bg, fg) = match banner.tone {
-                BannerTone::Error => (
-                    tint(pal.danger, if dark { 120 } else { 96 }),
-                    tint(pal.danger, if dark { 30 } else { 20 }),
-                    pal.danger_text,
-                ),
-                BannerTone::Busy => (
-                    tint(pal.accent, if dark { 116 } else { 90 }),
-                    tint(pal.accent, if dark { 28 } else { 18 }),
-                    pal.accent_text,
-                ),
-                BannerTone::Info => (
-                    tint(pal.green, if dark { 110 } else { 90 }),
-                    tint(pal.green, if dark { 26 } else { 18 }),
-                    pal.green_text,
-                ),
+                BannerTone::Error => {
+                    (tint(pal.danger, if dark { 120 } else { 96 }), tint(pal.danger, if dark { 30 } else { 20 }), pal.danger_text)
+                }
+                BannerTone::Busy => {
+                    (tint(pal.accent, if dark { 116 } else { 90 }), tint(pal.accent, if dark { 28 } else { 18 }), pal.accent_text)
+                }
+                BannerTone::Info => {
+                    (tint(pal.green, if dark { 110 } else { 90 }), tint(pal.green, if dark { 26 } else { 18 }), pal.green_text)
+                }
             };
             outlined(r, (8.0, one), scale, stroke, card_bg, Some(bg), out);
             let mut text_x = r.x + px(11.0);
@@ -199,254 +156,20 @@ impl Scene {
             }
         }
 
-        // Schematic left node ("This computer") and SSH bus connectors.
-        if let Some(local) = self.local {
-            let mid = local.y + local.height / 2;
-            let trunk_start = local.x + local.width;
-            let bus_x = trunk_start + px(28.0);
-            let stroke = px(1.5).max(1);
-
-            let any_live = model.hosts.iter().any(|h| matches!(h.state.as_str(), "online" | "incoming"));
-            let any_busy = model.hosts.iter().any(|h| matches!(h.state.as_str(), "connecting" | "retrying"));
-            let trunk_color = if any_live {
-                pal.green
-            } else if any_busy {
-                pal.amber
-            } else {
-                dim
-            };
-
-            if self.rows.is_empty() {
-                // First-run dashed connector into the onboarding card.
-                let target_x = self.empty_box.map_or(trunk_start + px(54.0), |r| r.x);
-                let mut dx = trunk_start + px(4.0);
-                while dx + px(4.0) < target_x - px(4.0) {
-                    out.push(fill(dx, mid, px(5.0), stroke, 0.5, tint(pal.accent, 140)));
-                    dx += px(9.0);
-                }
-                out.push(fill(target_x - px(3.0), mid - px(2.5), px(6.0), px(6.0), 3.0, tint(pal.accent, 200)));
-            } else {
-                // Draw inactive branches first, then active/connecting branches on top
-                // so live green lines are never painted over by dim offline lines.
-                for pass_live in [false, true] {
-                    for (idx, row) in self.rows.iter().enumerate() {
-                        let Some(host) = model.hosts.get(idx + self.first) else {
-                            continue;
-                        };
-                        let state_kind = match host.state.as_str() {
-                            "online" | "incoming" => 2,
-                            "connecting" | "retrying" => 1,
-                            _ => 0,
-                        };
-                        let is_live_pass = state_kind > 0;
-                        if is_live_pass != pass_live {
-                            continue;
-                        }
-                        let c = match state_kind {
-                            2 => pal.green,
-                            1 => pal.amber,
-                            _ => dim,
-                        };
-                        let alpha_v = if is_live_pass { 185 } else { 115 };
-                        let alpha_h = if is_live_pass { 205 } else { 125 };
-                        let ry = row.y + row.height / 2;
-                        out.push(fill(bus_x, mid.min(ry), stroke, (ry - mid).abs() + stroke, 0.5, tint(c, alpha_v)));
-                        out.push(fill(bus_x, ry, (row.x - bus_x).max(0), stroke, 0.5, tint(c, alpha_h)));
-                        // Junction dot at the branch corner.
-                        out.push(fill(bus_x - px(2.0), ry - px(2.0), px(5.0), px(5.0), 2.5, tint(c, 255)));
-                        // Terminal port dot at the host card's left edge.
-                        out.push(fill(row.x - px(3.0), ry - px(2.5), px(6.0), px(6.0), 3.0, tint(c, 255)));
-                    }
-                }
-                // Trunk from "This computer" into the SSH bus pill.
-                out.push(fill(
-                    trunk_start,
-                    mid,
-                    (bus_x - trunk_start).max(0),
-                    stroke,
-                    0.5,
-                    tint(trunk_color, if any_live || any_busy { 210 } else { 145 }),
-                ));
-                // Clean opaque SSH pill centered on the bus junction so lines
-                // break neatly behind the label.
-                let pill_w = px(34.0);
-                let pill_h = px(17.0);
-                let pill = Rect {
-                    x: bus_x - pill_w / 2,
-                    y: mid - pill_h / 2,
-                    width: pill_w,
-                    height: pill_h,
-                };
-                outlined(
-                    pill,
-                    (8.5, one),
-                    scale,
-                    if any_live { tint(pal.green, 120) } else { chrome.rule },
-                    card_bg,
-                    Some(if any_live {
-                        tint(pal.green, if dark { 24 } else { 18 })
-                    } else {
-                        chrome.tile
-                    }),
-                    out,
-                );
-                out.push(label(
-                    "SSH",
-                    Style::Caption,
-                    pill.x,
-                    pill.y + px(12.5),
-                    pill.width,
-                    if any_live { pal.green_text } else { dim },
-                    Align::Center,
-                ));
-            }
-
-            // "This computer" schematic node card.
-            outlined(
-                local,
-                (12.0, one),
-                scale,
-                tint(pal.accent, if dark { 95 } else { 75 }),
-                card_bg,
-                Some(tint(pal.accent, if dark { 24 } else { 14 })),
-                out,
-            );
-            // Status dot at top-right of local node.
-            let local_dot = if any_live { pal.green } else { pal.accent };
-            out.push(fill(
-                local.x + local.width - px(14.0),
-                local.y + px(9.0),
-                px(6.0),
-                px(6.0),
-                3.0,
-                tint(local_dot, 220),
-            ));
-            let middle = local.x + local.width / 2;
-            // Minimal monitor illustration with command prompt.
-            out.push(fill(
-                middle - px(18.0),
-                local.y + px(14.0),
-                px(36.0),
-                px(23.0),
-                4.5,
-                tint(pal.accent_text, 235),
-            ));
-            out.push(fill(middle - px(16.0), local.y + px(16.0), px(32.0), px(19.0), 2.5, tint(card_bg, 255)));
-            out.push(label(
-                ">_",
-                Style::Code,
-                local.x,
-                local.y + px(29.0),
-                local.width,
-                pal.accent_text,
-                Align::Center,
-            ));
-            out.push(fill(
-                middle - px(2.5),
-                local.y + px(37.0),
-                px(5.0),
-                px(3.5),
-                0.0,
-                tint(pal.accent_text, 235),
-            ));
-            out.push(fill(
-                middle - px(10.0),
-                local.y + px(40.5),
-                px(20.0),
-                px(2.0),
-                1.0,
-                tint(pal.accent_text, 235),
-            ));
-            out.push(label(
-                "This computer",
-                Style::Title,
-                local.x + px(4.0),
-                local.y + px(62.0),
-                local.width - px(8.0),
-                ink,
-                Align::Center,
-            ));
-            out.push(label(
-                platform_name(),
-                Style::Note,
-                local.x + px(4.0),
-                local.y + px(79.0),
-                local.width - px(8.0),
-                dim,
-                Align::Center,
-            ));
-        }
-
-        // First-run / empty state onboarding card.
         if let Some(empty) = self.empty_box {
-            outlined(empty, (11.0, one), scale, chrome.rule, card_bg, Some(chrome.group), out);
-            let ex = empty.x + px(16.0);
-            let ew = (empty.width - px(32.0)).max(0);
-            out.push(label(
-                "Connect another computer",
-                Style::Heading,
-                ex,
-                empty.y + px(28.0),
-                ew,
-                ink,
-                Align::Start,
-            ));
-            out.push(label(
-                "Open Terminals and Agents on another Mac or Linux machine over SSH.",
-                Style::Entry,
-                ex,
-                empty.y + px(50.0),
-                ew,
-                dim,
-                Align::Start,
-            ));
-            if empty.height >= px(164.0) {
-                let guide = Rect {
-                    x: ex,
-                    y: empty.y + px(62.0),
-                    width: ew,
-                    height: px(64.0),
-                };
-                outlined(guide, (8.0, one), scale, chrome.rule, chrome.window, None, out);
-                let gx = guide.x + px(11.0);
-                let gw = (guide.width - px(22.0)).max(0);
-                out.push(label(
-                    "1. Install Moonship on the remote computer and verify SSH key login.",
-                    Style::Note,
-                    gx,
-                    guide.y + px(21.0),
-                    gw,
-                    ink,
-                    Align::Start,
-                ));
-                out.push(label(
-                    "2. Enter an SSH alias, hostname or IP address.",
-                    Style::Note,
-                    gx,
-                    guide.y + px(39.0),
-                    gw,
-                    dim,
-                    Align::Start,
-                ));
-                out.push(label(
-                    "studio   ·   alice@10.0.0.12   ·   dev@box --port 2222",
-                    Style::Code,
-                    gx,
-                    guide.y + px(55.0),
-                    gw,
-                    pal.accent_text,
-                    Align::Start,
-                ));
-            } else {
-                out.push(label(
-                    "studio  ·  alice@10.0.0.12  ·  dev@box --port 2222",
-                    Style::Code,
-                    ex,
-                    empty.y + px(74.0),
-                    ew,
-                    pal.accent_text,
-                    Align::Start,
-                ));
+            let mut p = card::Paint { marks: out, scale };
+            let mut y = empty.y;
+            if empty.height >= px(154.) {
+                let device = Rect { x: empty.x + (empty.width - px(38.)) / 2, y, width: px(38.), height: px(38.) };
+                p.fill(device, 12., chrome.group);
+                p.icon(device, Icon::Server, pal.accent_text);
+                y += px(48.);
+            }
+            p.text(Rect { y, height: px(24.), ..empty }, "Connect another computer", Style::Heading, Align::Center, ink);
+            let intro = "Use an SSH alias or address to open a terminal on a Mac or Linux computer running Moonship.";
+            let lines = model.metrics.wrap_lines(intro, empty.width.min(px(340.)), scale, 2, false);
+            for (index, line) in lines.iter().enumerate() {
+                p.text(Rect { y: y + px(29. + index as f64 * 18.), height: px(18.), ..empty }, line, Style::Message, Align::Center, dim);
             }
         }
 
@@ -489,41 +212,13 @@ impl Scene {
             && let Some(cbox) = self.confirm_box
         {
             let title_y = cbox.y - px(10.0);
-            out.push(label(
-                &format!("Remove “{name}”?"),
-                Style::Heading,
-                left,
-                title_y,
-                right - left,
-                ink,
-                Align::Start,
-            ));
+            out.push(label(&format!("Remove “{name}”?"), Style::Heading, left, title_y, right - left, ink, Align::Start));
             outlined(cbox, (8.0, one), scale, chrome.rule, chrome.window, None, out);
-            out.push(label(
-                name,
-                Style::Title,
-                cbox.x + px(12.0),
-                cbox.y + px(19.0),
-                cbox.width - px(24.0),
-                ink,
-                Align::Start,
-            ));
-            out.push(label(
-                address,
-                Style::Code,
-                cbox.x + px(12.0),
-                cbox.y + px(35.0),
-                cbox.width - px(24.0),
-                dim,
-                Align::Start,
-            ));
+            out.push(label(name, Style::Title, cbox.x + px(12.0), cbox.y + px(19.0), cbox.width - px(24.0), ink, Align::Start));
+            out.push(label(address, Style::Code, cbox.x + px(12.0), cbox.y + px(35.0), cbox.width - px(24.0), dim, Align::Start));
             let line1_y = cbox.y + cbox.height + px(if self.footer_h == 0 { 15. } else { 22. });
             out.push(label(
-                if self.footer_h == 0 {
-                    "Remote programs keep running."
-                } else {
-                    "Remove the saved SSH route from this computer."
-                },
+                if self.footer_h == 0 { "Remote programs keep running." } else { "Remove the saved SSH route from this computer." },
                 Style::Entry,
                 left,
                 line1_y,
@@ -569,80 +264,77 @@ impl Scene {
                         "offline" if !h.detail.is_empty() => (pal.danger, pal.danger_text),
                         _ => (dim, dim),
                     };
-                    let selected = model.cursor == i;
-                    let stroke = if selected {
-                        tint(pal.accent, if dark { 195 } else { 170 })
-                    } else {
-                        chrome.rule
-                    };
-                    let fill_rgba = if selected {
-                        tint(pal.accent, if dark { 24 } else { 15 })
-                    } else if hot {
-                        chrome.focus
-                    } else {
-                        chrome.tile
-                    };
-                    let border = if selected { px(1.0).max(1) } else { one };
-                    outlined(r, (10.0, border), scale, stroke, card_bg, Some(fill_rgba), out);
-
-                    let x = r.x + px(14.0);
-                    let info_w = if self.stacked_rows {
-                        (r.width - px(26.0)).max(0)
-                    } else if h.state == "incoming" {
-                        (r.width - px(124.0)).max(0)
-                    } else {
-                        (r.width - px(200.0)).max(0)
-                    };
-
-                    // Status dot or animated spinner.
-                    if host_busy || matches!(h.state.as_str(), "connecting" | "retrying") {
-                        out.push(Mark::Icon {
-                            icon: Icon::Spinner(spin_step),
-                            x: x - px(2.0),
-                            y: r.y + px(12.0),
-                            color: tint(pal.amber, 255),
-                        });
-                    } else {
-                        if matches!(h.state.as_str(), "online" | "incoming") {
-                            out.push(fill(
-                                x - px(2.5),
-                                r.y + px(13.5),
-                                px(13.0),
-                                px(13.0),
-                                6.5,
-                                tint(dot_color, if dark { 52 } else { 40 }),
-                            ));
-                        }
-                        out.push(fill(x, r.y + px(16.0), px(8.0), px(8.0), 4.0, tint(dot_color, 255)));
+                    let mut p = card::Paint { marks: out, scale };
+                    if model.cursor == i || hot {
+                        p.fill(r, 10., if hot { chrome.focus } else { chrome.group });
                     }
-
-                    let title_text = if h.state == "incoming" {
-                        format!("SSH client {}", h.name)
-                    } else {
-                        h.name.clone()
-                    };
-                    out.push(label(
-                        &title_text,
-                        Style::Title,
-                        x + px(16.0),
-                        r.y + px(24.0),
-                        (info_w - px(16.0)).max(0),
-                        ink,
-                        Align::Start,
-                    ));
-                    let route_shown = if h.state == "incoming" { &h.address } else { &h.route };
-                    out.push(label(route_shown, Style::Code, x, r.y + px(42.0), info_w, dim, Align::Start));
+                    let cy = if self.stacked_rows { r.y + px(31.) } else { r.y + r.height / 2 };
+                    let device = Rect { x: r.x + px(12.), y: cy - px(17.), width: px(34.), height: px(34.) };
+                    let online = matches!(h.state.as_str(), "online" | "incoming");
+                    p.fill(device, 10., if online { tint(dot_color, 26) } else { chrome.tile });
+                    p.icon(
+                        device,
+                        if h.state == "incoming" { Icon::Monitor } else { Icon::Server },
+                        if online { status_color } else { ink },
+                    );
+                    let x = device.x + device.width + px(11.);
+                    let end = r.x + r.width
+                        - px(if self.stacked_rows {
+                            12.
+                        } else if h.state == "incoming" {
+                            120.
+                        } else {
+                            250.
+                        });
+                    let w = (end - x).max(0);
+                    let name = if h.state == "incoming" { format!("SSH client {}", h.name) } else { h.name.clone() };
                     let status = match h.state.as_str() {
-                        "offline" if !h.detail.is_empty() => format!("Offline  ·  {}", clean_single_paragraph(&h.detail)),
-                        "online" if !h.detail.is_empty() => format!("Online  ·  {}", h.detail),
-                        "retrying" if !h.detail.is_empty() => format!("Reconnecting  ·  {}", clean_single_paragraph(&h.detail)),
-                        "incoming" => "Incoming SSH connection".into(),
-                        "online" => "Online".into(),
-                        "retrying" => "Reconnecting…".into(),
-                        "connecting" => "Connecting…".into(),
-                        _ => "Offline".into(),
+                        "offline" if !h.detail.is_empty() => "Failed",
+                        "online" => "Online",
+                        "retrying" => "Retrying",
+                        "incoming" => "Incoming",
+                        "connecting" => "Connecting",
+                        _ => "Offline",
                     };
-                    out.push(label(&status, Style::Caption, x, r.y + px(58.0), info_w, status_color, Align::Start));
+                    let status_w = (model.metrics.width_px(status, scale, true) + px(23.)).min(w / 2);
+                    let badge = Rect { x: end - status_w, y: cy - px(10.), width: status_w, height: px(20.) };
+                    let icon = Rect { width: px(14.), ..badge };
+                    if host_busy || matches!(h.state.as_str(), "connecting" | "retrying") {
+                        p.icon(icon, Icon::Spinner(spin_step), pal.amber);
+                    } else {
+                        p.fill(p.inset(icon, 4., 7.), 3., tint(dot_color, if dot_color == dim { 150 } else { 255 }));
+                    }
+                    p.text(
+                        Rect { x: badge.x + px(18.), width: status_w - px(18.), ..badge },
+                        status,
+                        Style::Note,
+                        Align::Start,
+                        status_color,
+                    );
+                    let text = Rect { x, y: cy - px(19.), width: (w - status_w - px(10.)).max(0), height: px(19.) };
+                    p.text(text, &name, Style::Title, Align::Start, ink);
+                    let address = if h.state == "incoming" { &h.address } else { &h.route };
+                    let detail =
+                        if h.detail.is_empty() { address.clone() } else { format!("{} · {}", address, clean_single_paragraph(&h.detail)) };
+                    p.text(Rect { y: cy + px(1.), ..text }, &detail, Style::Note, Align::Start, dim);
+                }
+                Action::Edit(_) | Action::Remove(_) => {
+                    let remove = matches!(action, Action::Remove(_));
+                    let mut p = card::Paint { marks: out, scale };
+                    if hot || down {
+                        p.fill(r, 7., if remove { tint(pal.danger, 32) } else { chrome.focus });
+                    }
+                    p.icon(
+                        r,
+                        if remove { Icon::Trash } else { Icon::Pencil },
+                        if !hot {
+                            dim
+                        } else if remove {
+                            pal.danger_text
+                        } else {
+                            ink
+                        },
+                    );
                 }
                 Action::Name | Action::Address => {
                     let Mode::Edit(e) = &model.mode else {
@@ -658,12 +350,7 @@ impl Scene {
                     out.push(label(field_title, Style::Title, r.x, r.y - px(6.0), r.width / 2, ink, Align::Start));
                     if locked {
                         let badge_w = px(82.0);
-                        let badge = Rect {
-                            x: r.x + r.width - badge_w,
-                            y: r.y - px(20.0),
-                            width: badge_w,
-                            height: px(16.0),
-                        };
+                        let badge = Rect { x: r.x + r.width - badge_w, y: r.y - px(20.0), width: badge_w, height: px(16.0) };
                         out.push(card::filled(badge, 8.0, scale, tint(pal.green, if dark { 32 } else { 22 })));
                         out.push(label(
                             "Saved Bridge",
@@ -675,11 +362,7 @@ impl Scene {
                             Align::Center,
                         ));
                     } else if r.width >= px(320.0) {
-                        let hint = if is_route {
-                            "Uses your ~/.ssh/config and keys"
-                        } else {
-                            "Short label in Moonship"
-                        };
+                        let hint = if is_route { "Uses your ~/.ssh/config and keys" } else { "Short label in Moonship" };
                         out.push(label(hint, Style::Note, r.x + r.width / 2, r.y - px(6.0), r.width / 2, dim, Align::End));
                     }
 
@@ -741,26 +424,11 @@ impl Scene {
                             if comp_end > comp_start {
                                 let ux0 = text_x + model.metrics.width_px(&display[vp.start..comp_start], scale, false);
                                 let ux1 = text_x + model.metrics.width_px(&display[vp.start..comp_end], scale, false);
-                                out.push(fill(
-                                    ux0,
-                                    text_y + px(2.5),
-                                    (ux1 - ux0).max(0),
-                                    px(1.0).max(1),
-                                    0.0,
-                                    tint(pal.accent, 220),
-                                ));
+                                out.push(fill(ux0, text_y + px(2.5), (ux1 - ux0).max(0), px(1.0).max(1), 0.0, tint(pal.accent, 220)));
                             }
                         }
 
-                        out.push(label(
-                            visible,
-                            Style::Entry,
-                            text_x,
-                            text_y,
-                            text_room,
-                            if locked { dim } else { ink },
-                            Align::Start,
-                        ));
+                        out.push(label(visible, Style::Entry, text_x, text_y, text_room, if locked { dim } else { ink }, Align::Start));
 
                         // Crisp drawn caret bar (when focused and no non-empty selection).
                         if active && (field.selection().is_none() || !e.composing.is_empty()) {
@@ -780,16 +448,9 @@ impl Scene {
                         color: tint(if hot { ink } else { dim }, 255),
                     });
                 }
-                Action::Add
-                | Action::Save
-                | Action::Cancel
-                | Action::ConfirmRemove
-                | Action::Open(_)
-                | Action::Edit(_)
-                | Action::Remove(_)
-                | Action::Toggle(_) => {
+                Action::Add | Action::Save | Action::Cancel | Action::ConfirmRemove | Action::Open(_) | Action::Toggle(_) => {
                     let (title, style) = match action {
-                        Action::Add => ("+ Add computer", ButtonStyle::Primary),
+                        Action::Add => (if r.width < px(125.) { "+ Add" } else { "+  Add computer" }, ButtonStyle::Primary),
                         Action::Save => {
                             let text = match &model.mode {
                                 Mode::Edit(e) if busy => {
@@ -813,8 +474,6 @@ impl Scene {
                         }
                         Action::ConfirmRemove => (if busy { "Removing…" } else { "Remove" }, ButtonStyle::DangerPrimary),
                         Action::Open(_) => ("Open", ButtonStyle::AccentTint),
-                        Action::Edit(_) => ("Edit", ButtonStyle::Secondary),
-                        Action::Remove(_) => ("Remove", ButtonStyle::DangerSubtle),
                         Action::Toggle(i) => {
                             let offline = model.hosts.get(i).is_some_and(|h| h.state == "offline");
                             (if offline { "Connect" } else { "Disconnect" }, ButtonStyle::Secondary)
@@ -824,86 +483,44 @@ impl Scene {
 
                     let radius = 7.0;
                     let text_color = match style {
-                        ButtonStyle::Primary => {
-                            let base = if down {
-                                mix_rgb(pal.accent, [0, 0, 0], 0.16)
-                            } else if hot {
-                                mix_rgb(pal.accent, if dark { [255, 255, 255] } else { [0, 0, 0] }, 0.10)
-                            } else {
-                                pal.accent
-                            };
-                            out.push(card::filled(r, radius, scale, tint(base, if busy { 135 } else { 255 })));
-                            [255, 255, 255]
+                        ButtonStyle::Primary | ButtonStyle::DangerPrimary => {
+                            let danger = style == ButtonStyle::DangerPrimary;
+                            let base = if danger { pal.danger } else { ink };
+                            out.push(card::filled(
+                                r,
+                                radius,
+                                scale,
+                                tint(
+                                    base,
+                                    if busy {
+                                        130
+                                    } else if hot || down {
+                                        212
+                                    } else {
+                                        255
+                                    },
+                                ),
+                            ));
+                            if danger { [255; 3] } else { card_bg }
                         }
-                        ButtonStyle::DangerPrimary => {
-                            let base = if down {
-                                mix_rgb(pal.danger, [0, 0, 0], 0.16)
-                            } else if hot {
-                                mix_rgb(pal.danger, if dark { [255, 255, 255] } else { [0, 0, 0] }, 0.10)
+                        ButtonStyle::AccentTint | ButtonStyle::Secondary => {
+                            let open = style == ButtonStyle::AccentTint;
+                            if hot || down || !open {
+                                out.push(card::filled(r, radius, scale, if hot || down { chrome.focus } else { chrome.tile }));
+                            }
+                            if busy {
+                                dim
+                            } else if open {
+                                pal.accent_text
                             } else {
-                                pal.danger
-                            };
-                            out.push(card::filled(r, radius, scale, tint(base, if busy { 135 } else { 255 })));
-                            [255, 255, 255]
-                        }
-                        ButtonStyle::AccentTint => {
-                            let stroke = tint(pal.accent, if hot || down { 150 } else { 90 });
-                            let bg = tint(
-                                pal.accent,
-                                if down {
-                                    72
-                                } else if hot {
-                                    48
-                                } else if dark {
-                                    30
-                                } else {
-                                    20
-                                },
-                            );
-                            outlined(r, (radius, one), scale, stroke, card_bg, Some(bg), out);
-                            if busy { dim } else { pal.accent_text }
-                        }
-                        ButtonStyle::Secondary => {
-                            let stroke = if hot || down {
-                                tint(ink, if dark { 64 } else { 54 })
-                            } else {
-                                chrome.rule
-                            };
-                            let bg = if down {
-                                tint(ink, if dark { 42 } else { 32 })
-                            } else if hot {
-                                chrome.focus
-                            } else {
-                                chrome.tile
-                            };
-                            outlined(r, (radius, one), scale, stroke, card_bg, Some(bg), out);
-                            if busy { dim } else { ink }
-                        }
-                        ButtonStyle::DangerSubtle => {
-                            let stroke = if hot || down { tint(pal.danger, 145) } else { chrome.rule };
-                            let bg = if down {
-                                tint(pal.danger, 64)
-                            } else if hot {
-                                tint(pal.danger, if dark { 36 } else { 24 })
-                            } else {
-                                chrome.tile
-                            };
-                            outlined(r, (radius, one), scale, stroke, card_bg, Some(bg), out);
-                            if busy { dim } else { pal.danger_text }
+                                ink
+                            }
                         }
                     };
 
                     let font_style = if r.height <= px(24.0) { Style::Note } else { Style::Entry };
                     let text_base = r.y + r.height / 2 + px(if r.height <= px(24.0) { 4.2 } else { 4.8 });
-                    out.push(label(
-                        title,
-                        font_style,
-                        r.x + px(4.0),
-                        text_base,
-                        (r.width - px(8.0)).max(0),
-                        text_color,
-                        Align::Center,
-                    ));
+                    out.push(label(title, font_style, r.x + px(4.0), text_base, (r.width - px(8.0)).max(0), text_color, Align::Center));
                 }
             }
         }
@@ -922,42 +539,49 @@ impl Scene {
         let count_w = if show_count { px(52.0) } else { 0 };
         let hint_w = (right - left - count_w).max(0);
 
-        let footer_hint = match &model.mode {
-            Mode::Edit(e) if !e.saved => {
-                if hint_w >= px(360.0) {
-                    format!("Tab Switch field    {ret} Add & Connect    Esc Cancel")
-                } else {
-                    format!("Tab Next    {ret} Add    Esc Cancel")
-                }
+        let footer_hint = match (&model.hover, &model.mode) {
+            (Some(Action::Edit(i)), _) => format!("Edit SSH settings for {}", model.hosts.get(*i).map_or("", |h| &h.name)),
+            (Some(Action::Remove(i)), _) => format!("Remove {} from this computer", model.hosts.get(*i).map_or("", |h| &h.name)),
+            (Some(Action::Select(i)), _) if model.hosts.get(*i).is_some_and(|h| !h.detail.is_empty()) => {
+                clean_single_paragraph(&model.hosts[*i].detail)
             }
-            Mode::Edit(e) if e.connect_failed => {
-                format!("{ret} {}    Esc Back to list", e.submit_label())
-            }
-            Mode::Edit(_) => format!("{ret} Save    Esc Cancel"),
-            Mode::ConfirmRemove { .. } => format!("{ret} Remove    Esc Cancel"),
-            Mode::List if model.hosts.is_empty() => {
-                if hint_w >= px(430.0) {
-                    format!("Disconnecting keeps remote Terminals running.    {ret} or + Add    Esc Close")
-                } else {
-                    format!("{ret} Add computer    Esc Close")
-                }
-            }
-            Mode::List => {
-                let incoming = model.hosts.get(model.cursor).is_some_and(|h| h.state == "incoming");
-                if incoming {
-                    if hint_w >= px(340.0) {
-                        "↑↓ Select    Space Disconnect client    Esc Close".into()
+            _ => match &model.mode {
+                Mode::Edit(e) if !e.saved => {
+                    if hint_w >= px(360.0) {
+                        format!("Tab Switch field    {ret} Add & Connect    Esc Cancel")
                     } else {
-                        "↑↓ Select    Space Disconnect    Esc".into()
+                        format!("Tab Next    {ret} Add    Esc Cancel")
                     }
-                } else if hint_w >= px(470.0) {
-                    format!("↑↓ Select    {ret} Open    Space Toggle    E Edit    {del} Remove")
-                } else if hint_w >= px(320.0) {
-                    format!("↑↓ Select    {ret} Open    Space Toggle    Esc Close")
-                } else {
-                    format!("↑↓    {ret} Open    Space    Esc")
                 }
-            }
+                Mode::Edit(e) if e.connect_failed => {
+                    format!("{ret} {}    Esc Back to list", e.submit_label())
+                }
+                Mode::Edit(_) => format!("{ret} Save    Esc Cancel"),
+                Mode::ConfirmRemove { .. } => format!("{ret} Remove    Esc Cancel"),
+                Mode::List if model.hosts.is_empty() => {
+                    if hint_w >= px(430.0) {
+                        format!("Disconnecting keeps remote Terminals running.    {ret} or + Add    Esc Close")
+                    } else {
+                        format!("{ret} Add computer    Esc Close")
+                    }
+                }
+                Mode::List => {
+                    let incoming = model.hosts.get(model.cursor).is_some_and(|h| h.state == "incoming");
+                    if incoming {
+                        if hint_w >= px(340.0) {
+                            "↑↓ Select    Space Disconnect client    Esc Close".into()
+                        } else {
+                            "↑↓ Select    Space Disconnect    Esc".into()
+                        }
+                    } else if hint_w >= px(470.0) {
+                        format!("↑↓ Select    {ret} Open    Space Toggle    E Edit    {del} Remove")
+                    } else if hint_w >= px(320.0) {
+                        format!("↑↓ Select    {ret} Open    Space Toggle    Esc Close")
+                    } else {
+                        format!("↑↓    {ret} Open    Space    Esc")
+                    }
+                }
+            },
         };
 
         out.push(label(&footer_hint, Style::Note, left, foot_base, hint_w, dim, Align::Start));

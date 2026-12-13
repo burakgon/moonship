@@ -70,6 +70,10 @@ on the right. Press F10 for the menu, including in full screen. Open
 at the bottom of the Sidebar. The **+** beside a computer opens a
 Terminal on that computer.
 
+On Wayland, moving a window between displays updates the terminal grid
+and text at the scale reported by the compositor. Fractional scales such
+as 145% and 175% work without changing the terminal font setting.
+
 | Action | Shortcut |
 | --- | --- |
 | New Terminal, close Terminal | Ctrl+Shift+T, Ctrl+Shift+W |

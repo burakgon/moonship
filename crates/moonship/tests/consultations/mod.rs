@@ -227,11 +227,107 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' 
 }
 
 #[test]
+fn pi_thinking_levels_follow_the_model_including_unsupported_and_extended_levels() {
+    let ms = Moonship::with_agents();
+    std::fs::write(ms.dir.join("bin/pi"), r#"#!/bin/sh
+case "$*" in
+  *"--mode rpc"*)
+    read -r request
+    echo '{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"simple","provider":"example","reasoning":false},{"id":"deep","provider":"example","reasoning":true,"thinkingLevelMap":{"low":null,"max":"max"}}]}}'
+    exit;;
+  *"--model example/deep --thinking max"*) ;;
+  *) exit 93;;
+esac
+cat >/dev/null
+echo '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Pi answered."}]}}'
+echo '{"type":"agent_settled","aborted":false}'
+"#).unwrap();
+    let parent = ms.open(&["cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let button = format!("{parent}.agents");
+    let scene = app.describe_until(|s| s.find("button", &button).is_some());
+    app.click_at(scene.center("button", &button));
+    assert_eq!(app.ask("context-choose Message Pi…"), "ok");
+    assert_eq!(app.ask("paste Query"), "ok");
+    app.describe_until(|s| s.find("composer", "model").is_some() || s.find("composer", "retry").is_some());
+    let scene = described_text(&mut app);
+    assert!(scene.contains("pi example/simple") && !scene.contains("composer effort"), "{scene}");
+    let click = |app: &mut AppWindow, kind, name| {
+        let scene = app.describe_until(|s| s.find(kind, name).is_some());
+        app.click_at(scene.center(kind, name));
+    };
+    click(&mut app, "composer", "model");
+    click(&mut app, "option", "example/deep");
+    click(&mut app, "composer", "effort");
+    let levels = described_text(&mut app);
+    assert!(levels.contains("option max ") && !levels.contains("option low ") && !levels.contains("option xhigh "), "{levels}");
+    click(&mut app, "option", "max");
+    click(&mut app, "composer", "send");
+    let shown = app.describe_until(|d| rows(d).len() == 2);
+    ms.wait_for_screen(&rows(&shown)[1], |rows| rows.iter().any(|s| s.contains("Pi answered.")));
+}
+
+#[test]
+fn a_model_and_its_effort_reach_codex_and_the_same_conversation() {
+    let ms = Moonship::with_agents();
+    std::fs::write(ms.dir.join("bin/codex"), r#"#!/bin/sh
+if [ "$1" = app-server ]; then
+    read -r init; read -r ready; read -r list
+    while [ ! -f "$HOME/release-list" ]; do sleep .05; done
+    echo '{"id":2,"result":{"data":[{"model":"first","displayName":"First","supportedReasoningEfforts":[{"reasoningEffort":"low"}]},{"model":"second","displayName":"Second","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}],"defaultReasoningEffort":"medium"}]}}'
+    exit
+fi
+data=$(cat)
+case "$*::$data" in
+ *"--model second"*"model_reasoning_effort"*"high"*"Explain the error"*) echo "Selected model answered.";;
+ *) exit 93;;
+esac
+"#).unwrap();
+    let parent = ms.open(&["cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let button = format!("{parent}.agents");
+    let scene = app.describe_until(|s| s.find("button", &button).is_some());
+    app.click_at(scene.center("button", &button));
+    assert_eq!(app.ask("context-choose Message Codex…"), "ok");
+    assert_eq!(app.ask("paste Explain the errr"), "ok");
+    key(&mut app, "down", 0x7b, 0, LEFT);
+    assert_eq!(app.ask("paste o"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    assert!(described_text(&mut app).contains("ask card"), "a pending model list sent the draft");
+    std::fs::write(ms.dir.join("home/release-list"), "").unwrap();
+    let mut click = |kind, name| {
+        let scene = app.describe_until(|s| s.find(kind, name).is_some());
+        app.click_at(scene.center(kind, name));
+    };
+    click("composer", "model");
+    click("option", "second");
+    click("composer", "effort");
+    click("option", "high");
+    click("composer", "send");
+    let shown = app.describe_until(|d| rows(d).len() == 2);
+    let helper = rows(&shown)[1].clone();
+    ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Selected model answered.")));
+    assert!(ms.ok(&["read", &helper, "--all"]).contains("Advice only"));
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, &format!("@{helper}"), "Continue"]), "Selected model answered.\n");
+    assert!(ms.ok(&["read", &parent]).trim().is_empty());
+    let hide = format!("{helper}.hide");
+    let shown = app.describe_until(|s| s.find("button", &hide).is_some());
+    app.click_at(shown.center("button", &hide));
+    let shown = app.describe_until(|s| s.find("button", &button).is_some());
+    app.click_at(shown.center("button", &button));
+    assert_eq!(app.ask("context-choose Message Codex…"), "ok");
+    app.describe_until(|s| s.find("composer", "model").is_some());
+    assert!(described_text(&mut app).contains("codex second@high"));
+    assert!(described_text(&mut app).contains("ask card"));
+}
+
+#[test]
 fn the_header_starts_a_conversation_and_the_same_card_takes_follow_ups() {
     let ms = Moonship::with_agents();
     std::fs::write(
         ms.dir.join("bin/codex"),
         r#"#!/bin/sh
+[ "$1" = app-server ] && exit 1
 data=$(cat)
 case "$*::$data" in
  *workspace-write*"Prepare example"*) echo 'Example ready.';;
@@ -246,10 +342,11 @@ esac
     let button = format!("{parent}.new-helper");
     let shown = app.describe_until(|d| d.find("button", &button).is_some());
     right_click(&mut app, shown.center("button", &button), "");
-    assert!(context_shown(&mut app).contains(&"Ask Codex…".to_owned()));
-    assert_eq!(app.ask("context-choose Ask Codex…"), "ok");
+    assert!(context_shown(&mut app).contains(&"Message Codex…".to_owned()));
+    assert_eq!(app.ask("context-choose Message Codex…"), "ok");
     assert!(described_text(&mut app).contains("ask card"));
     assert_eq!(app.ask("paste Prepare example"), "ok");
+    app.describe_until(|s| s.find("composer", "retry").is_some());
     key(&mut app, "down", 0x30, 0, ["\t"; 3]);
     assert!(described_text(&mut app).contains("assign card"));
     key(&mut app, "down", 0x24, 0, RETURN);
@@ -257,7 +354,9 @@ esac
     let helper = rows(&shown)[1].clone();
     ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Example ready.")));
     assert_eq!(app.ask("paste Why here?"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
+    let send = format!("{helper}.send");
+    let scene = app.describe_until(|s| s.find("button", &send).is_some());
+    app.click_at(scene.center("button", &send));
     ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Because this is your folder.")));
     let mode = format!("{helper}.mode");
     let shown = app.describe_until(|d| d.find("button", &mode).is_some());
@@ -493,14 +592,16 @@ printf '%s\n' '{suffix}'
 #[test]
 fn rejected_first_message_stays_in_the_card_with_the_reason() {
     let ms = Moonship::with_agents();
+    std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\nexit 1\n").unwrap();
     let parent = ms.open(&["/usr/bin/true"]);
     assert_eq!(ms.exit_code(&parent), Some(0));
     let mut app = AppWindow::open_app(&ms);
     let button = format!("{parent}.new-helper");
     let shown = app.describe_until(|d| d.find("button", &button).is_some());
     right_click(&mut app, shown.center("button", &button), "");
-    assert_eq!(app.ask("context-choose Ask Codex…"), "ok");
+    assert_eq!(app.ask("context-choose Message Codex…"), "ok");
     assert_eq!(app.ask("paste my draft"), "ok");
+    app.describe_until(|s| s.find("composer", "retry").is_some());
     key(&mut app, "down", 0x24, 0, RETURN);
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
@@ -719,10 +820,10 @@ fn agents_button_opens_installed_and_custom_providers_without_a_right_click() {
     assert!(shown.find("button", &button).is_some(), "agent discovery requires a right click");
     app.click_at(shown.center("button", &button));
     let menu = context_shown(&mut app);
-    for label in ["Ask Codex…", "Ask local-review…", "Ask Gemini 4 Neon · XHigh…", "Ask Claude Fable 5.2 · Max…"] {
+    for label in ["Message Codex…", "Message local-review…", "Message Gemini · Antigravity…", "Message Claude Code…"] {
         assert!(menu.contains(&label.to_owned()), "{menu:?}");
     }
-    assert_eq!(app.ask("context-choose Ask local-review…"), "ok");
+    assert_eq!(app.ask("context-choose Message local-review…"), "ok");
     assert!(described_text(&mut app).contains("ask card"));
     assert_eq!(app.ask("paste Try it"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);

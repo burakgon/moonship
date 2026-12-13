@@ -20,6 +20,10 @@ pub enum Icon {
     /// Opens a Pane beside another, to its right or below it: a window
     /// divided across or down.
     Computers,
+    Monitor,
+    Server,
+    Pencil,
+    Trash,
     Power,
     More,
     Search,
@@ -118,6 +122,7 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
         Icon::Computers
+        | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash
         | Icon::Power | Icon::More
         | Icon::Search
         | Icon::Browser
@@ -140,6 +145,38 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
     let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
     let parts = match icon {
         Icon::Plus => vec![line((7.0, 2.2), (7.0, 11.8), 1.6), line((2.2, 7.0), (11.8, 7.0), 1.6)],
+        Icon::Monitor | Icon::Server => {
+            let mut parts = vec![];
+            let mut box_at = |l,t,r,b| {
+                let q = 1.45;
+                let w = 1.18;
+                parts.extend([line((l+q,t),(r-q,t),w),line((r,t+q),(r,b-q),w),
+                    line((l+q,b),(r-q,b),w),line((l,t+q),(l,b-q),w)]);
+                for (i, center) in [(r-q,b-q),(l+q,b-q),(l+q,t+q),(r-q,t+q)].into_iter().enumerate() {
+                    parts.push(Part { form: Form::Arc { center, radius:q, from:i as f64*TAU/4., to:(i+1) as f64*TAU/4.,width:w }, ink:1. });
+                }
+            };
+            if icon == Icon::Monitor {
+                box_at(1.,1.65,13.,10.);
+                parts.extend([line((7.,10.),(7.,12.5),1.25),line((4.2,12.5),(9.8,12.5),1.25)]);
+            } else {
+                box_at(1.25,1.35,12.75,5.85);
+                box_at(1.25,8.15,12.75,12.65);
+                for y in [3.6,10.4] { parts.push(line((3.55,y),(3.62,y),1.25)); }
+            }
+            parts
+        }
+        Icon::Pencil => {
+            let points = [(1.7,12.3),(2.4,9.25),(10.3,1.35),(12.65,3.7),(4.75,11.6),(1.7,12.3)];
+            let mut parts: Vec<_> = points.windows(2).map(|p| line(p[0],p[1],1.2)).collect();
+            parts.push(line((8.7,3.1),(10.9,5.3),1.1));
+            parts
+        }
+        Icon::Trash => vec![
+            line((1.6,3.55),(12.4,3.55),1.2), line((5.4,1.4),(8.6,1.4),1.3),
+            line((3.,3.8),(3.6,12.5),1.15), line((11.,3.8),(10.4,12.5),1.15),
+            line((3.6,12.5),(10.4,12.5),1.15), line((5.7,5.9),(5.85,10.1),1.05), line((8.3,5.9),(8.15,10.1),1.05),
+        ],
         Icon::Computers => {
             let mut parts = Vec::new();
             for (x, y, w, h) in [(1., 1.4, 8.3, 6.3), (5., 6., 8., 6.3)] {

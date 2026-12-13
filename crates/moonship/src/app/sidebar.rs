@@ -48,6 +48,8 @@ pub enum Button {
     NewHelper(u32),
     Agents(u32),
     Mode(u32),
+    Send(u32),
+    Stop(u32),
     Peek(u32),
     More(u32, usize),
     Fold(u32),
@@ -68,7 +70,7 @@ impl Button {
             Button::Browser(_) => Icon::Browser,
             Button::Hide(_) => Icon::Down,
             Button::Detach(_) => Icon::Detach,
-            Button::Agents(_) | Button::Mode(_) | Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
+            Button::Agents(_) | Button::Mode(_) | Button::Send(_) | Button::Stop(_) | Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
             Button::Right(_) => Icon::PaneRight,
             Button::Below(_) => Icon::PaneBelow,
             Button::Close(_) | Button::RowClose(_) => Icon::Close,
@@ -83,6 +85,8 @@ impl Button {
             Button::NewHelper(id) => format!("{id}.new-helper"),
             Button::Agents(id) => format!("{id}.agents"),
             Button::Mode(id) => format!("{id}.mode"),
+            Button::Send(id) => format!("{id}.send"),
+            Button::Stop(id) => format!("{id}.stop"),
             Button::Peek(id) => format!("{id}.peek"),
             Button::More(id, _) => format!("{id}.more"),
             Button::Fold(id) => format!("{id}.fold"),
@@ -216,7 +220,7 @@ mod size {
     /// The Sidebar's width, as it starts; above its rows, the room the
     /// window's buttons take; the margin its rows keep from its sides.
     pub const WIDTH: f64 = 260.0;
-    pub const HEAD: f64 = 44.0;
+    pub const HEAD: f64 = MARGIN + HEADER + MAIN_TOP;
     /// The least and the most the Sidebar's edge makes it: the least keeps
     /// the head's things apart, the most is as far past the start as
     /// Herdr's most is past its own.
@@ -235,13 +239,13 @@ mod size {
     pub const ROW: f64 = 36.0;
     pub const ROW_TALL: f64 = 52.0;
     pub const ROW_GAP: f64 = 2.0;
-    pub const ROW_RADIUS: f64 = 9.0;
+    pub const ROW_RADIUS: f64 = 8.0;
     pub const ROW_X: f64 = 6.0;
     /// The square a row's icon is drawn on, its corners, and the room after
     /// it.
     pub const TILE: f64 = 26.0;
     pub const TILE_RADIUS: f64 = 7.0;
-    pub const TILE_GAP: f64 = 9.0;
+    pub const TILE_GAP: f64 = 6.0;
     /// The Status's dot, on the square's lower right corner and this far
     /// past it, in a ring of what is under the row.
     pub const DOT: f64 = 9.0;
@@ -287,7 +291,7 @@ mod size {
     /// window's buttons sit on its middle line.
     pub const STRIP: f64 = 2.0 * BUTTON_LINE;
     pub const GUTTER: f64 = 8.0;
-    pub const CARD_RADIUS: f64 = 10.0;
+    pub const CARD_RADIUS: f64 = 9.0;
     pub const HEADER: f64 = 34.0;
     pub const HEADER_X: f64 = 12.0;
     pub const HEADER_BASE: f64 = 21.5;
@@ -306,7 +310,7 @@ mod size {
     /// as a folder cut short does.
     pub const TITLE_LEAST: f64 = 28.0;
     pub const MAIN_X: f64 = 12.0;
-    pub const MAIN_TOP: f64 = 2.0;
+    pub const MAIN_TOP: f64 = 7.0;
     pub const MAIN_BOTTOM: f64 = 10.0;
     /// The least a divider dragged leaves a Pane, across or down.
     pub const LEAST: f64 = 80.0;
@@ -793,7 +797,7 @@ impl Bar {
             return self.fold_rect(line).filter(|rect| rect.contains(x, y)).map(|_| Button::Fold(line.id));
         }
         let shown = self.shown.iter().rev().find(|shown| shown.part.contains(x, y))?;
-        if !shown.header.contains(x, y) {
+        if !shown.header.contains(x, y) && !self.conversation(shown.id) {
             return None;
         }
         self.visible_buttons(shown).into_iter().find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button)
@@ -878,20 +882,27 @@ impl Bar {
             _ if over => chrome.label,
             _ => chrome.secondary,
         };
-        if matches!(button, Button::Mode(_) | Button::Agents(_)) {
-            let label = if let Button::Mode(id) = button {
+        if let Button::Agents(id) = button {
+            let mut p = super::card::Paint { marks, scale:self.scale };
+            if !over && self.selection() == Some(id) { p.fill(p.inset(at,0.,1.),7.,chrome.group); }
+            p.icon(Rect { width:px(22.),..at }, Icon::Agent, if theme.is_dark() { [172, 189, 249] } else { [69, 92, 160] });
+            p.text(Rect { x:at.x+px(21.), width:at.width-px(21.),..at },"Agents ▾", Style::Message, Align::Start, chrome.label);
+            return;
+        }
+        if let Button::Mode(id) = button {
+            let label = {
                 use crate::consult::Mode;
                 match self.mode(id) {
                     Some(Mode::Task) => "Task · Edits allowed ⇥",
                     Some(Mode::Reply) => "Reply · Advice only",
                     Some(Mode::ReplyTask) => "Reply · Edits allowed",
-                    Some(Mode::Ask) => "Ask   ⇥",
+                    Some(Mode::Ask) => "Ask · Advice only  ⇥",
                     _ => "Ask / Task   ⇥",
                 }
-            } else { "Agents ▾" };
-            let h = px(21.0);
+            };
+            let h = px(22.0);
             let rect = Rect { y: at.y + (at.height - h) / 2, height: h, ..at };
-            if matches!(button, Button::Mode(_)) && !self.fixed_mode(button) {
+            if !self.fixed_mode(button) {
                 marks.push(super::card::filled(rect, 6.0, self.scale, [r, g, b, 0x18]));
             }
             marks.push(Mark::Label {
@@ -949,8 +960,8 @@ impl Bar {
         let width = px(142.0);
         if self.facts.get(&id).is_some_and(|f| f.conversation) && end - width >= text_x + px(90.0) + reserve {
             buttons.push((Button::Mode(id), Rect { x: end - width - px(4.0), y: header.y + (header.height - side) / 2, width, height: side }));
-        } else if end - px(78.0) >= text_x + px(150.0) + reserve {
-            buttons.push((Button::Agents(id), Rect { x: end - px(78.0), y: header.y + (header.height - side) / 2, width: px(74.0), height: side }));
+        } else if end - px(92.0) >= text_x + px(136.0) + reserve {
+            buttons.push((Button::Agents(id), Rect { x: end - px(92.0), y: header.y + (header.height - side) / 2, width: px(88.0), height: side }));
         }
         buttons
     }
@@ -1582,11 +1593,12 @@ impl Bar {
             .map(|(id, rect)| {
                 let header = Rect { height: px(size::HEADER).min(rect.height), ..rect };
                 let (x, y) = (rect.x + px(size::MAIN_X), rect.y + header.height + px(size::MAIN_TOP));
+                let footer = self.conversation_footer(id, rect).map_or(0, |r| r.height);
                 let room = Rect {
                     x,
                     y,
                     width: (rect.x + rect.width - px(size::MAIN_X) - x).max(1),
-                    height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y).max(1),
+                    height: (rect.y + rect.height - px(size::MAIN_BOTTOM) - y - footer).max(1),
                 };
                 Shown { id, header, room, part: rect }
             })
@@ -1766,10 +1778,8 @@ impl Bar {
                 marks.push(Mark::Shadow { x: rect.x, y: rect.y + px(1.0), width, height, radius: px(size::ROW_RADIUS) as u16, soft: px(3.0) as u16, color: chrome.focus_shadow });
             }
             under = self.fill_row(rect, chrome.focus, under, marks);
-            let [r, g, b] = chrome.status[1];
-            let height = px(16.0).min(rect.height);
-            marks.push(Mark::Rect { x: rect.x + px(2.0), y: rect.y + (rect.height - height)/2,
-                width: px(2.5) as u16, height: height as u16, radius: px(1.25) as u16, color: [r,g,b,224] });
+        } else if pointed {
+            under = self.fill_row(rect, chrome.group, under, marks);
         }
         self.face(id, rect, true, pointed, under, theme, marks);
     }
@@ -1800,7 +1810,9 @@ impl Bar {
         let chrome = &theme.chrome;
         let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius) as u16, color };
         let tile = self.tile(rect);
-        marks.push(filled(tile, size::TILE_RADIUS, chrome.tile));
+        if self.agent(id).is_some() {
+            marks.push(filled(tile, size::TILE_RADIUS, chrome.tile));
+        }
         let (icon, [r, g, b]) = self.icon(id, theme);
         let (width, height) = icons::size(icon);
         marks.push(Mark::Icon { icon, x: tile.x + (tile.width - px(width)) / 2, y: tile.y + (tile.height - px(height)) / 2, color: [r, g, b, 255] });
@@ -1895,7 +1907,12 @@ impl Bar {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
         card_face(shown.part, self.scale, theme, marks);
+        self.draw_footer(shown, theme, marks);
         let header = shown.header;
+        if !self.conversation(shown.id) && header.height >= px(size::HEADER) {
+            let rule = Rect {x:header.x+px(12.),y:header.y+header.height,width:header.width-px(24.),height:px(0.5).max(1)};
+            marks.push(super::card::filled(rule,0.,self.scale,chrome.rule));
+        }
         let (icon, [r, g, b]) = self.icon(shown.id, theme);
         let (x, height) = (header.x + px(size::HEADER_X), icons::size(icon).1);
         marks.push(Mark::Icon { icon, x, y: header.y + (header.height - px(height)) / 2, color: [r, g, b, 255] });
@@ -1918,11 +1935,12 @@ impl Bar {
         let base = header.y + px(size::HEADER_BASE);
         let name = self.names.get(&shown.id).map_or(0, |&(_, _, width)| width);
         let name_end = match self.folder_in(shown.id, end - text_x - name - px(size::FOLDER_GAP)) {
-            Some((folder, width)) => {
-                marks.push(Mark::Label { text: Cow::Borrowed(folder), style: Style::Note, x: end - width, y: base, width: width as u16, align: Align::End, color: chrome.secondary });
-                end - width - px(size::FOLDER_GAP)
+            Some((folder, width)) if !self.conversation(shown.id) => {
+                marks.push(Mark::Label { text: Cow::Borrowed(folder), style: Style::Note, x: text_x + name + px(size::FOLDER_GAP), y: base,
+                    width: width as u16, align: Align::Start, color: chrome.secondary });
+                text_x + name
             }
-            None => end,
+            _ => end,
         };
         marks.push(Mark::Label { text: self.name(shown.id), style: Style::Heading, x: text_x, y: base, width: (name_end - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
     }
