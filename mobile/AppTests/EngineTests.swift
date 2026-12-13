@@ -200,6 +200,9 @@ struct EngineTests {
         first.profile.selected = 1
         windows.publish(a)
         #expect(first.profile.bookmarks == other.profile.bookmarks)
+        first.profile.alternate = "second.invalid"
+        windows.publish(a)
+        #expect(other.online && other.profile.alternate == "second.invalid")
         #expect(first.selected == 1 && other.selected == 2)
         #expect(other.selectedTerminal?.draft == "never share")
         #expect(first.terminals[2]?.draft.isEmpty == true)
@@ -2062,6 +2065,44 @@ struct EngineTests {
         try fleet.acceptPairing(card)
         #expect(fleet.computers.count == 2 && fleet.current !== saved)
         #expect(fleet.current?.profile.endpoint.user == "other")
+    }
+
+    @Test func pairingCanAddAnExplicitFallbackWithoutReplacingCredentialsOrOpeningAnotherComputer() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        defer { fleet.shutdown() }
+        let key = "SHA256:" + String(repeating: "A", count: 43)
+        var primary = Endpoint(host: "192.0.2.15", user: "alex", fingerprints: [key])
+        let tail = "198.51.100.5"
+        let both = Pairing(name: "Studio", endpoint: primary, alternate: tail)
+        var original = primary
+        original.host = tail
+        let known = fleet.add(Profile(name: "Work", endpoint: original))
+        known.state = .online
+        known.profile.selected = 21
+        let old = known.profile
+        let choice = try #require(fleet.pairingRoute(both))
+        #expect(choice.computer == known.id && choice.address == primary.host)
+        try fleet.acceptPairing(both)
+        #expect(fleet.current === known && fleet.computers.count == 1)
+        #expect(known.online && known.profile == old)
+        try fleet.acceptPairing(both, adding: choice)
+        #expect(known.profile.alternate == primary.host && known.profile.endpoint == original)
+        #expect(known.connectionAddresses == [original, primary])
+        #expect(known.profile.selected == 21 && known.online && fleet.pairingRoute(both) == nil)
+        #expect(throws: BridgeFailure.self) { try fleet.acceptPairing(both, adding: choice) }
+        known.profile.alternate = "manual.invalid"
+        try fleet.acceptPairing(both)
+        #expect(known.profile.alternate == "manual.invalid" && fleet.computers.count == 1)
+        known.profile.alternate = ""
+        let other = fleet.add(Profile(name: "Office", endpoint: primary))
+        #expect(fleet.pairingRoute(both) == nil)
+        try fleet.acceptPairing(both)
+        #expect(fleet.current === other)
+        primary.fingerprints = ["SHA256:" + String(repeating: "B", count: 42) + "A"]
+        other.profile.endpoint = primary
+        #expect(throws: BridgeFailure.self) { try fleet.acceptPairing(both) }
+        #expect(throws: BridgeFailure.self) { try fleet.acceptPairing(both, adding: choice) }
+        #expect(known.profile == old && known.online)
     }
 
     @Test func pairingDoesNotAcceptDisguisedNamesOrUnboundedCodes() throws {

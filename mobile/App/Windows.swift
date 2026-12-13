@@ -115,7 +115,8 @@ extension Fleet {
                 || (previous.installation != nil && previous.installation != profile.installation)
             let changedRoute =
                 previous.endpoint != profile.endpoint || previous.route != profile.route
-                || previous.alternate != profile.alternate || previous.direct != profile.direct
+                || (!previous.alternate.isEmpty && previous.alternate != profile.alternate)
+                || previous.direct != profile.direct
                 || previous.usesMosh != profile.usesMosh
             if differentSession || changedRoute {
                 panel = nil
