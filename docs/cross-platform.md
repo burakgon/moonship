@@ -39,6 +39,30 @@ speed or ease of use by performing the task under the same conditions.
   groups work in spaces and shows which agents need attention. Check
   whether a user can find the right one again with many terminals open.
 
+## Find a request across computers
+
+Start with two computers, both with a terminal numbered 7. Leave one
+group collapsed. Give one agent a question, another a permission
+request and several others completed jobs. Check these interactions
+against the same task.
+
+- [T3 Code’s thread search](https://t3.codes/docs/thread-sidebar)
+  spans connected environments. In Moonship, search once for
+  `studio codex waiting` from another computer. Verify that the
+  destination is visible before opening the terminal.
+- [Orca’s jump palette](https://orca.dev/docs/model/quick-open)
+  combines worktrees and tabs. Try a folder name, a partial path and
+  an exact terminal number. A common parent such as Developer should
+  not match every terminal when the query is `dev`.
+- [Rex for iOS](https://www.superlogical.com/rex/changelog?platform=ios)
+  describes how keyboard focus follows the selected tab. Enter a short
+  reply and verify which terminal received it. Repeat with the target
+  disconnected just before selection.
+- [Herdr desktop](https://github.com/herdrdev/herdr-app/blob/master/README.md)
+  shows agents needing attention. In a short window, check that the
+  next request and the terminal list stay reachable even with seven
+  updates. Try the shortcut and the pointer or touch path.
+
 ## Verify what changed
 
 Use the smallest supported phone, a regular phone, both Duo displays, a

@@ -79,6 +79,7 @@ as 145% and 175% work without changing the terminal font setting.
 | New Terminal, close Terminal | Ctrl+Shift+T, Ctrl+Shift+W |
 | Copy, paste | Ctrl+Shift+C, Ctrl+Shift+V |
 | Find, search commands, go to Terminal | Ctrl+Shift+F, Ctrl+Shift+P, Ctrl+Shift+O |
+| Go to the next waiting agent | Ctrl+Shift+J |
 | Split right, split below | Ctrl+Shift+D, Ctrl+Alt+Shift+D |
 | Focus a Pane, resize a split | Ctrl+Shift+arrow, Alt+Shift+arrow |
 | Toggle Browser Pane | Ctrl+Shift+B |

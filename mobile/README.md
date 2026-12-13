@@ -255,6 +255,15 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   Open **Terminal** for selection, history, moving or splitting a pane.
   The tools become a single list at accessibility text sizes. Use the
   list icon in **Settings** to jump to a section such as **Drafts**.
+- Tap the terminal title and the magnifier. Search across computers by
+  name, folder, program, agent or status. Try `studio codex waiting`,
+  `mini #7` or `projects/payments`. Search for `question` to find a
+  request for input and `permission` for approval. Turkish terms such
+  as `bekliyor`, `soru` and `izin` work in either language. Clear the
+  search to bring back the previews and close buttons.
+- Tap an entry in **Attention** to open its terminal. ⇧⌘J jumps to the
+  next agent waiting for you or opens **Activity** when none are
+  waiting. ⌘J still opens the helper list or SSH sessions.
 - Use **Commands** (⌘⇧P) to find actions and **All terminals** (⌘P) to
   switch. ⌘1 through ⌘8 select numbered terminals and ⌘9 selects the last.
   ⌘⇧E opens the composer. ⌘⇧T cancels a pending close. Customize keys,
