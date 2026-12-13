@@ -81,7 +81,9 @@ struct Welcome: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.body.weight(.medium))
-                    Text(hint).font(.subheadline).foregroundStyle(theme.muted)
+                    if type < .accessibility3 {
+                        Text(hint).font(.subheadline).foregroundStyle(theme.muted)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.leading)

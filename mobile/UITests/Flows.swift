@@ -1813,12 +1813,17 @@ final class Flows: XCTestCase {
         input.tap()
         app.typeText("bad-code")
         let review = visibleButton("pair-review")
+        XCTAssertTrue(input.isHittable, app.debugDescription)
+        XCTAssertLessThanOrEqual(input.frame.minY + 30, review.frame.minY)
+        XCTAssertGreaterThanOrEqual(input.frame.minY, app.frame.minY)
         assertAboveKeyboard(review)
         capture("Pair keyboard")
         review.tap()
         let issue = app.staticTexts["pair-error"].firstMatch
         XCTAssertTrue(issue.waitForExistence(timeout: 5), app.debugDescription)
         assertAboveKeyboard(review)
+        XCTAssertTrue(issue.isHittable, app.debugDescription)
+        XCTAssertTrue(button("pair-clear").isHittable)
         capture("Pair invalid")
         button("pair-clear").tap()
         XCTAssertFalse(review.isEnabled)
@@ -1862,6 +1867,51 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("add-first-computer").isHittable)
     }
 
+    func testPairingAnExistingComputerWithAnAlternateNetwork() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        func review(_ both: Bool) {
+            visibleButton("pair-paste").tap()
+            let field = app.descendants(matching: .any)["pair-input"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            let key = "SHA256:" + String(repeating: "A", count: 43)
+            let extra = both ? #","alternate":"198.51.100.5""# : ""
+            let payload =
+                #"{"version":1,"name":"Studio","endpoint":{"host":"192.0.2.15","port":22,"user":"alex","fingerprints":["\#(key)"]}\#(extra)}"#
+            app.typeText(payload)
+            visibleButton("pair-review").tap()
+            XCTAssertTrue(app.staticTexts["pair-destination"].firstMatch.waitForExistence(timeout: 5))
+        }
+        visibleButton("welcome-pair").tap()
+        review(false)
+        for attempt in 1...2 {
+            visibleButton("pair-continue").tap()
+            XCTAssertTrue(app.secureTextFields["ssh-password"].firstMatch.waitForExistence(timeout: 6))
+            button("Close").tap()
+            visibleButton("Manage computers").tap()
+            visibleButton("computer-pair").tap()
+            review(true)
+            let choice = app.switches["pair-add-alternate"].firstMatch
+            if attempt == 1 {
+                if !choice.isHittable { presentedContent().swipeUp() }
+                XCTAssertTrue(choice.isHittable, app.debugDescription)
+                waitForValue("0", of: choice)
+                let handle = choice.coordinate(withNormalizedOffset: .init(dx: 0.92, dy: 0.5))
+                handle.tap()
+                waitForValue("1", of: choice)
+                capture("Pair fallback")
+            } else {
+                XCTAssertFalse(choice.exists)
+                XCTAssertTrue(app.staticTexts["Already saved as Studio."].firstMatch.exists)
+                capture("Pair saved")
+            }
+        }
+    }
+
     func testManualComputerGoesStraightToSignIn() throws {
         continueAfterFailure = false
         app.launchArguments = [
@@ -1877,7 +1927,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(user.wait(for: \.isHittable, toEqual: true, timeout: 4))
         app.typeText("alex")
         button("save-computer").tap()
-        XCTAssertTrue(app.secureTextFields["ssh-password"].firstMatch.waitForExistence(timeout: 5))
+        let password = app.secureTextFields["ssh-password"].firstMatch
+        XCTAssertTrue(password.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         assertAboveKeyboard(button("submit-ssh"))
         capture("Manual sign in")
     }

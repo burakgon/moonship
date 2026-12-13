@@ -387,17 +387,32 @@ struct SignIn: View {
     @State private var copied = false
     @FocusState private var enteringPassword: Bool
 
-    var body: some View {
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var account: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if computer.profile.name != computer.profile.endpoint.host {
+                Text(verbatim: computer.profile.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(verbatim: computer.profile.endpoint.user + "@" + computer.profile.endpoint.host)
+                .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }.textSelection(.enabled)
+    }
+
+    private var credentials: some View {
         Form {
             Section {
-                Label {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: computer.profile.name).font(.headline)
-                        Text(verbatim: computer.profile.endpoint.user + "@" + computer.profile.endpoint.host)
-                            .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
-                    }.textSelection(.enabled)
-                } icon: {
-                    Image(systemName: computer.profile.endpoint.fingerprints.isEmpty ? "laptopcomputer" : "lock.shield")
+                if type.isAccessibilitySize {
+                    account
+                } else {
+                    Label {
+                        account
+                    } icon: {
+                        Image(
+                            systemName: computer.profile.endpoint.fingerprints.isEmpty
+                                ? "laptopcomputer" : "lock.shield")
+                    }
                 }
             }
             if case .verify(let key) = computer.state {
@@ -440,7 +455,7 @@ struct SignIn: View {
                                         .disabled(password.isEmpty || computer.state == .dialing)
                                 }
                             }
-                        }.padding(.top, 4)
+                        }.padding(.top, 4).id("password-row")
                     } else {
                         if let publicKey = key?.publicKey {
                             Text(verbatim: publicKey).font(.system(.caption, design: .monospaced)).textSelection(
@@ -491,20 +506,32 @@ struct SignIn: View {
             }
         }
         .safeAreaPadding(.bottom, enteringPassword ? 20 : 0)
-        .sheetTitle("Sign in")
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: method) { _, new in enteringPassword = new == 0 }
-        .onAppear {
-            if let saved = try? Vault.read(Credential.self, computer.profile.key), saved.publicKey != nil {
-                key = saved
-                method = 1
-            } else if let generated = try? Vault.read(Credential.self, computer.profile.deviceKey) {
-                key = generated
-                method = 1
-            } else if computer.state == .login {
-                enteringPassword = true
-            }
+    }
+
+    var body: some View {
+        ScrollViewReader { reader in
+            credentials
+                .onChange(of: enteringPassword) { _, active in
+                    if active { reader.scrollTo("password-row", anchor: .center) }
+                }
+                .onChange(of: method) { _, new in enteringPassword = new == 0 }
+                .onAppear {
+                    if let saved = try? Vault.read(Credential.self, computer.profile.key), saved.publicKey != nil {
+                        key = saved
+                        method = 1
+                    } else if let generated = try? Vault.read(Credential.self, computer.profile.deviceKey) {
+                        key = generated
+                        method = 1
+                    } else if computer.state == .login {
+                        // A lazy form may not have mounted this field at all at
+                        // large text sizes. Reveal the row before requesting focus.
+                        if type.isAccessibilitySize { reader.scrollTo("password-row", anchor: .center) }
+                        enteringPassword = true
+                    }
+                }
         }
+        .sheetTitle("Sign in")
         .onChange(of: computer.state) { _, state in
             if state == .online && started { dismiss() }
         }

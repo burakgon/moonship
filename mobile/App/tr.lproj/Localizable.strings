@@ -1756,3 +1756,9 @@
 "Open Moonship and choose Computers → Connect phone → Copy code." = "Moonship’te Computers → Connect phone → Copy code’u seç.";
 "The host key must match the code, even if you change the address." = "Adresi değiştirsen de bilgisayarın anahtarı koddakiyle eşleşmeli.";
 "Remove pairing code" = "Eşleme kodunu kaldır";
+"Only continue if you got this code from your computer." = "Kodu kendi bilgisayarından aldıysan devam et.";
+"Invalid code. Copy it again in Moonship." = "Kod geçersiz. Moonship’ten tekrar kopyala.";
+"Already saved as %@." = "%@ olarak kayıtlı.";
+"Add %@ as an alternate address" = "%@ adresini alternatif olarak ekle";
+"If the first address is unavailable, Moonship can try this address with the saved host key." = "İlk adrese ulaşılamazsa Moonship kayıtlı anahtarla bu adresi de deneyebilir.";
+"Saved addresses changed. Review the computer again." = "Kayıtlı adresler değişti. Bilgisayarı tekrar kontrol et.";

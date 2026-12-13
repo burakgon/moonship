@@ -141,7 +141,7 @@ struct PairingFlow: View {
             self.error =
                 data.count >= Pairing.byteLimit
                 ? String(localized: "This code is too long. Copy a new code from Moonship.")
-                : String(localized: "Invalid code. Copy a new one from Computers → Connect phone.")
+                : String(localized: "Invalid code. Copy it again in Moonship.")
             readingError = true
         }
     }
@@ -217,7 +217,9 @@ struct PairingFlow: View {
                     Text("Camera unavailable. Try again or paste the code.")
                     Button("Try again") { generation += 1 }.buttonStyle(.bordered)
                 default:
-                    Text("Paste the code here to check the computer before you sign in.")
+                    if !type.isAccessibilitySize {
+                        Text("Paste the code here to check the computer before you sign in.")
+                    }
                 }
             }
             .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -266,7 +268,9 @@ struct PairingFlow: View {
                 let layout = columns ? AnyLayout(HStackLayout(spacing: 22)) : AnyLayout(VStackLayout(spacing: 20))
                 layout {
                     if !columns { instructions }
-                    scanSurface.frame(maxWidth: columns ? max(180, min(300, space.size.height - 40)) : .infinity)
+                    if camera != .unsupported || error != nil || !type.isAccessibilitySize {
+                        scanSurface.frame(maxWidth: columns ? max(180, min(300, space.size.height - 40)) : .infinity)
+                    }
                     VStack(spacing: 16) {
                         if columns { instructions }
                         alternatives
@@ -282,49 +286,76 @@ struct PairingFlow: View {
     }
 
     private var paste: some View {
-        Form {
-            Section {
-                TextField("Pairing code", text: $text, axis: .vertical)
-                    .font(.system(.body, design: .monospaced)).lineLimit(2...5).literalInput()
-                    .focused($typing).accessibilityIdentifier("pair-input")
-                    .onChange(of: text) { previous, value in
-                        if value.utf8.count >= Pairing.byteLimit {
-                            receive(value)
-                            text = ""
-                        } else if previous.utf8.count < Pairing.byteLimit {
-                            error = nil
+        // All of the edited content remains mounted, even when a single
+        // line at the largest text size is as tall as a table row.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 8) {
+                    TextField("Pairing code", text: $text, axis: .vertical)
+                        .font(.system(.body, design: .monospaced))
+                        .lineLimit(type.isAccessibilitySize ? 1...2 : 2...5)
+                        .frame(minHeight: 44).literalInput()
+                        .focused($typing).accessibilityIdentifier("pair-input")
+                        .onChange(of: text) { previous, value in
+                            if value.utf8.count >= Pairing.byteLimit {
+                                receive(value)
+                                text = ""
+                            } else if previous.utf8.count < Pairing.byteLimit {
+                                error = nil
+                            }
                         }
-                    }
-                HStack {
-                    PasteButton(payloadType: String.self) { values in
-                        if let first = values.first { receive(first) }
-                    }
-                    Spacer()
                     if !text.isEmpty {
-                        Button("Clear") {
+                        Button {
                             text = ""
                             typing = true
-                        }.buttonStyle(.borderless).frame(minHeight: 44)
-                            .accessibilityIdentifier("pair-clear")
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").font(.title3)
+                                .frame(width: 44, height: 44).contentShape(.rect)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .accessibilityLabel("Clear").accessibilityIdentifier("pair-clear")
+                        .accessibilityShowsLargeContentViewer { Label("Clear", systemImage: "xmark.circle.fill") }
                     }
                 }
-            } header: {
-                Text("Choose Copy code in Computers → Connect phone.").textCase(nil)
-            } footer: {
+                .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 10)
+                .background(.thinMaterial, in: .rect(cornerRadius: 18))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18)
+                        .strokeBorder(error == nil ? Color.primary.opacity(0.12) : StatusInk.error.color)
+                        .allowsHitTesting(false)
+                }
                 if let error {
                     Text(verbatim: error).foregroundStyle(StatusInk.error.color).accessibilityFocused($readingError)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("pair-error")
+                } else {
+                    if !typing || !type.isAccessibilitySize {
+                        Text("Choose Copy code in Computers → Connect phone.")
+                            .font(.subheadline).foregroundStyle(theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                PasteButton(payloadType: String.self) { values in
+                    if let first = values.first { receive(first) }
+                }
+                .controlSize(.large).tint(Color.commandAccent)
             }
+            .frame(maxWidth: 480, alignment: .leading)
+            .padding(.horizontal, 16).padding(.vertical, 12)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button {
                 receive(text)
             } label: {
-                Text("Review computer").frame(maxWidth: .infinity, minHeight: 28)
+                Group {
+                    if type.isAccessibilitySize { Text("Review") } else { Text("Review computer") }
+                }.frame(maxWidth: .infinity, minHeight: 28)
             }
             .prominentAction().controlSize(.large)
             .disabled(text.isEmpty).accessibilityIdentifier("pair-review")
+            .frame(maxWidth: 480)
             .padding(.horizontal, 16).padding(.vertical, 8)
             .background(.bar)
         }
@@ -332,12 +363,16 @@ struct PairingFlow: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
-    private func accept(_ value: Pairing) {
-        if let completion {
+    @State private var chosenAlternate: Fleet.PairingRoute?
+
+    private func accept(_ value: Pairing, _ match: Fleet.PairingMatch) {
+        if case .new = match, let completion {
             completion(value)
             dismiss()
         } else {
-            do { try fleet.acceptPairing(value) } catch { self.error = error.localizedDescription }
+            do {
+                try fleet.acceptPairing(value, adding: chosenAlternate)
+            } catch { self.error = error.localizedDescription }
         }
     }
 
@@ -351,51 +386,54 @@ struct PairingFlow: View {
 
     private func review(_ value: Pairing) -> some View {
         let match = fleet.pairingMatch(value)
+        let candidate = fleet.pairingRoute(value)
         return Form {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: "laptopcomputer").font(.largeTitle).foregroundStyle(theme.tint)
-                        .accessibilityHidden(true)
+                    if !type.isAccessibilitySize {
+                        Image(systemName: "laptopcomputer").font(.largeTitle).foregroundStyle(theme.tint)
+                            .accessibilityHidden(true)
+                    }
                     Text(verbatim: value.name).font(.title2.weight(.semibold))
-                    Text(verbatim: value.endpoint.user + "@" + value.endpoint.host)
-                        .font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                        .foregroundStyle(theme.muted).accessibilityIdentifier("pair-destination")
+                    let account = value.endpoint.user + "@" + value.endpoint.host
+                    Text(verbatim: account)
+                        .font(.system(type.isAccessibilitySize ? .footnote : .body, design: .monospaced))
+                        .textSelection(.enabled).foregroundStyle(theme.muted)
+                        .accessibilityIdentifier("pair-destination")
                 }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
                 if value.endpoint.port != 22 {
                     LabeledContent("SSH port", value: String(value.endpoint.port))
                 }
                 if let alternate = value.alternate, !alternate.isEmpty {
-                    LabeledContent("Alternate address", value: alternate)
+                    LabeledContent("Alternate address", value: alternate).accessibilityIdentifier("pair-alternate")
                 }
             } footer: {
                 switch match {
                 case .new:
-                    Text("Only continue if the code came from this computer. You’ll sign in on this device.")
+                    Text("Only continue if you got this code from your computer.")
                 case .saved(let host):
-                    Text("Already saved as \(host.profile.name). Your settings will stay the same.")
+                    Text("Already saved as \(host.profile.name).")
                 case .differentIdentity:
                     Text("This computer has a different saved identity.").foregroundStyle(StatusInk.error.color)
                 }
             }
+            if let candidate {
+                Section {
+                    Toggle(
+                        isOn: Binding(
+                            get: { chosenAlternate == candidate },
+                            set: { chosenAlternate = $0 ? candidate : nil }
+                        )
+                    ) {
+                        Text("Add \(candidate.address) as an alternate address")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.accessibilityIdentifier("pair-add-alternate")
+                } footer: {
+                    Text("If the first address is unavailable, Moonship can try this address with the saved host key.")
+                }
+            }
             if case .differentIdentity = match {
-                Section {
-                    Text("Check the host key on the computer before making changes.")
-                    Button("Manage computers") { fleet.panel = .connections }
-                }
-            } else {
-                Section {
-                    Button {
-                        if case .saved = match {
-                            do { try fleet.acceptPairing(value) } catch { self.error = error.localizedDescription }
-                        } else {
-                            accept(value)
-                        }
-                    } label: {
-                        Text(actionTitle(match)).frame(maxWidth: .infinity)
-                    }.prominentAction().controlSize(.large).accessibilityIdentifier("pair-continue")
-                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                    if let error { Text(verbatim: error).foregroundStyle(StatusInk.error.color) }
-                }
+                Section { Text("Check the host key on the computer before making changes.") }
             }
             Section {
                 DisclosureGroup("SSH fingerprints") {
@@ -404,6 +442,22 @@ struct PairingFlow: View {
                     }
                 }.accessibilityIdentifier("pair-fingerprints")
             }
+        }
+        .onChange(of: candidate) { _, _ in chosenAlternate = nil }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 8) {
+                if let error { Text(verbatim: error).foregroundStyle(StatusInk.error.color) }
+                Button {
+                    if case .differentIdentity = match {
+                        fleet.panel = .connections
+                    } else {
+                        accept(value, match)
+                    }
+                } label: {
+                    Text(actionTitle(match)).frame(maxWidth: .infinity, minHeight: 28)
+                }.prominentAction().controlSize(.large).accessibilityIdentifier("pair-continue")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
         }
     }
 
@@ -425,6 +479,7 @@ struct PairingFlow: View {
                         if !editing { text = "" }
                         editing = false
                         card = nil
+                        chosenAlternate = nil
                         error = nil
                     }.accessibilityIdentifier("pair-back")
                 } else {
