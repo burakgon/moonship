@@ -3,7 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mobile/Scripts/openscreens.sh
 toolchain=1.100.1
-rustup toolchain install "$toolchain" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+# Pinned toolchains work offline. Avoid contacting the distribution server
+# on every build when both Apple targets are already present.
+installed=$(rustup target list --installed --toolchain "$toolchain" 2>/dev/null || true)
+if ! grep -qx aarch64-apple-ios <<<"$installed" || ! grep -qx aarch64-apple-ios-sim <<<"$installed"; then
+    rustup toolchain install "$toolchain" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+fi
 cargo +"$toolchain" build --locked --release -p moonship-mobile --target aarch64-apple-ios --target aarch64-apple-ios-sim
 
 # Use the same generator on every Mac without changing the system copy.

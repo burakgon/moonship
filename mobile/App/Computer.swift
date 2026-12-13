@@ -258,6 +258,13 @@ final class Computer: Identifiable {
         }
     }
 
+    // Read the addresses when opening a path. The phone can learn a
+    // second address from a reviewed QR code during a live session.
+    var connectionAddresses: [Endpoint] {
+        let current = profile.routes
+        return lastRoute == 1 && current.count == 2 ? current.reversed() : current
+    }
+
     private func run(_ credential: Credential?, token: UUID) async {
         var retry = ConnectionRetry()
         var prepared: PreparedBridge?
@@ -285,8 +292,7 @@ final class Computer: Identifiable {
             firstScreenMs = nil
             firstGridMs = nil
             waitingForGrid = nil
-            var routes = profile.routes
-            if lastRoute == 1 && routes.count == 2 { routes.reverse() }
+            let routes = connectionAddresses
             seenSidebar = false
             do {
                 let session: SSHSession?
@@ -384,7 +390,7 @@ final class Computer: Identifiable {
                     // until either that probe or a replacement succeeds.
                     if direct != nil, let access = profile.activeDirect {
                         client.hasStandby = { true }
-                        client.onQuiet = { [weak self, weak client, routes] in
+                        client.onQuiet = { [weak self, weak client] in
                             guard let self, let client, let proof = client.greeting else { return }
                             @MainActor func stillQuiet() -> Bool {
                                 !Task.isCancelled && token == generation && bridge === client && client.ready
@@ -395,6 +401,7 @@ final class Computer: Identifiable {
                             }
                             guard stillQuiet() else { return }
                             let candidate: DirectConnection?
+                            let routes = connectionAddresses
                             do {
                                 candidate = try await DirectConnection.open(
                                     using: access, routes: routes, keeper: proof.keeper, selected: selected,
@@ -431,7 +438,7 @@ final class Computer: Identifiable {
                     } else if let session, let credential, profile.route == nil, !profile.endpoint.fingerprints.isEmpty
                     {
                         client.hasStandby = { [weak self] in self?.standby.status == .ready }
-                        client.onQuiet = { [weak self, weak client, weak session, routes] in
+                        client.onQuiet = { [weak self, weak client, weak session] in
                             guard let self, let client, let session, let proof = client.greeting,
                                 token == generation, bridge === client, ssh === session, session.hasSingleChannel,
                                 showing, online, !background, !userStopped, profile.route == nil,
@@ -445,7 +452,7 @@ final class Computer: Identifiable {
                             } else {
                                 guard
                                     let fresh = try? await PreparedBridge.open(
-                                        routes: routes, credential: credential, matching: session.account,
+                                        routes: connectionAddresses, credential: credential, matching: session.account,
                                         greeting: proof)
                                 else { return }
                                 candidate = fresh
@@ -472,7 +479,8 @@ final class Computer: Identifiable {
                     client.onLatency = { [weak self, weak client] ms in
                         guard let self, let client, bridge === client, token == generation else { return }
                         if let session, let access = profile.activeDirect, access.mode == .automatic {
-                            tryDirectAgain(from: client, session: session, access: access, routes: routes) {
+                            tryDirectAgain(from: client, session: session, access: access, routes: connectionAddresses)
+                            {
                                 value, ready in
                                 upgrade = (value, ready)
                                 self.toolsEndpoint = route
@@ -487,7 +495,7 @@ final class Computer: Identifiable {
                             if !background { reconcile() }
                         }
                         if directDestination != nil, let credential, showing, !background, online, toolsRetry.due() {
-                            startTools(using: credential, routes: routes)
+                            startTools(using: credential, routes: connectionAddresses)
                         }
                         if profile.usesStandby, showing, !background, !visible.isEmpty {
                             standby.primaryAnswered()
@@ -507,12 +515,15 @@ final class Computer: Identifiable {
                         profile.keeper = hello.keeper
                         let secondary = Standby.routes(profile: profile, active: route)
                         if let credential, let session, !secondary.isEmpty {
-                            standby.configure(
-                                secondary, credential: credential, account: session.account, greeting: hello)
+                            standby.configure(credential: credential, account: session.account, greeting: hello) {
+                                [weak self] in
+                                guard let self, generation == token else { return [] }
+                                return Standby.routes(profile: profile, active: route)
+                            }
                         }
                         if recovered?.reusedLogin == true { standby.switched() }
                         if directDestination != nil, let credential, profile.activeDirect?.mode == .automatic {
-                            startTools(using: credential, routes: routes)
+                            startTools(using: credential, routes: connectionAddresses)
                         }
                         changed?()
                         seenSidebar = false

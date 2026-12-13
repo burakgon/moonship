@@ -318,10 +318,16 @@ struct App {
 }
 impl App {
     fn start(client: &Client, args: &[&str]) -> Self {
+        Self::launch(
+            client
+                .command(args)
+                .env("PATH", format!("{}:/usr/bin:/bin", client.0.display())),
+        )
+    }
+
+    fn launch(command: &mut Command) -> Self {
         use std::process::Stdio;
-        let mut child = client
-            .command(args)
-            .env("PATH", format!("{}:/usr/bin:/bin", client.0.display()))
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -1153,6 +1159,137 @@ fn maybe_save_frame(app: &mut App, dir: &std::path::Path, name: &str) {
     if let Ok(out_dir) = std::env::var("MOONSHIP_TEST_MAP_DIR") {
         let dest = PathBuf::from(out_dir).join(format!("{name}.png"));
         std::fs::copy(&frame, dest).unwrap();
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn connect_phone_shares_only_selected_routes_and_does_not_start_a_connection() {
+    for (sample, light) in [("example", false), ("example", true), ("missing", false)] {
+        let here = Client::new();
+        let id = here.ok(&["open", "--", "cat"]);
+        if light {
+            here.ok(&["bridge", "add", "builder", "demo@builder.local"]);
+            std::fs::create_dir_all(here.0.join("config")).unwrap();
+            std::fs::write(here.0.join("config/settings"), "theme = light\n").unwrap();
+        }
+        let mut app = App::launch(
+            here.command(&["app", "--control"])
+                .env("MOONSHIP_TEST_PHONE_CARD", sample),
+        );
+        until(|| app.ask("describe").contains("pane "));
+        app.ask("resize 850 480");
+        app.ask("computers");
+        let theme = if light { "light" } else { "dark" };
+        maybe_save_frame(&mut app, &here.0, &format!("devices_{theme}"));
+        app.click("phone map");
+        until(|| app.scene().contains("phone-back map "));
+        if sample == "missing" {
+            let help = app.scene();
+            assert!(
+                help.contains(" phone-help\n")
+                    && !help.contains("phone-copy")
+                    && !help.contains("phone-code"),
+                "{help}"
+            );
+            maybe_save_frame(&mut app, &here.0, "phone_help");
+            send_key(&mut app, 0x35, 0);
+            assert!(app.scene().contains(" empty\n"));
+            continue;
+        }
+        let first = app.scene();
+        assert!(!first.contains("192.0.2.") && !first.contains("SHA256:"));
+        assert!(first.contains("phone-code map ") && first.contains("phone-network map "));
+        maybe_save_frame(&mut app, &here.0, &format!("phone_{theme}"));
+        app.click("phone-copy map");
+        let original = app.ask("pasteboard");
+        assert!(
+            original.contains("192.0.2.15")
+                && original.contains("SHA256:")
+                && !original.contains("198.51."),
+            "{original}"
+        );
+        app.click("phone-network map");
+        maybe_save_frame(&mut app, &here.0, &format!("phone_tail_{theme}"));
+        app.click("phone-copy map");
+        let next = app.ask("pasteboard");
+        assert!(
+            next.contains("198.51.100.5") && !next.contains("192.0.2."),
+            "{next}"
+        );
+        app.click("phone-both map");
+        maybe_save_frame(&mut app, &here.0, &format!("phone_both_{theme}"));
+        app.click("phone-copy map");
+        let both = app.ask("pasteboard");
+        assert!(
+            both.contains("192.0.2.15") && both.contains(r#""alternate":"198.51.100.5""#),
+            "{both}"
+        );
+        app.click("phone-refresh map");
+        until(|| {
+            app.click("phone-copy map");
+            app.ask("pasteboard") == both
+        });
+        send_key(&mut app, 0x7b, 0);
+        app.click("phone-copy map");
+        assert_eq!(app.ask("pasteboard"), next);
+        app.click("phone-first map");
+        app.click("phone-copy map");
+        assert_eq!(app.ask("pasteboard"), original);
+        for (w, h) in [
+            (538, 342),
+            (414, 644),
+            (320, 340),
+            (320, 226),
+            (278, 512),
+            (440, 290),
+            (706, 318),
+        ] {
+            app.ask(&format!("resize {w} {h}"));
+            let s = app.scene();
+            let [x, y, width, height] = rect_of(&s, "map card ");
+            let mut rects: Vec<[i32; 4]> = vec![];
+            for tag in [
+                "phone-back",
+                "phone-refresh",
+                "phone-copy",
+                "phone-first",
+                "phone-network",
+                "phone-both",
+                "phone-code",
+            ] {
+                let target = format!("{tag} map ");
+                if !s.contains(&target)
+                    && matches!(
+                        tag,
+                        "phone-first" | "phone-network" | "phone-both" | "phone-code"
+                    )
+                {
+                    continue;
+                }
+                let [l, t, a, b] = rect_of(&s, &target);
+                assert!(
+                    l >= x && t >= y && l + a <= x + width && t + b <= y + height && a > 0 && b > 0,
+                    "{s}"
+                );
+                for &[r, u, c, d] in &rects {
+                    assert!(l >= r + c || t >= u + d || r >= l + a || u >= t + b, "{s}");
+                }
+                rects.push([l, t, a, b]);
+            }
+            assert!(s.contains("phone-code map ") || w < 445, "{s}");
+            maybe_save_frame(&mut app, &here.0, &format!("phone_{theme}_{w}_{h}"));
+        }
+        app.click("phone-back map");
+        let list = app.scene();
+        assert!(list.contains("phone map ") && !list.contains("phone-copy map "));
+        app.ask("key down 23 0 70 70 70");
+        until(|| app.scene().contains("phone-copy map "));
+        send_key(&mut app, 0x35, 0);
+        send_key(&mut app, 0x35, 0);
+        assert!(!app.scene().contains("map card "));
+        assert!(here.ok(&["read", id.trim()]).trim().is_empty());
+        assert!(!here.0.join("ssh_calls").exists());
     }
 }
 

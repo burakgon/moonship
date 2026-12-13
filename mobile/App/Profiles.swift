@@ -20,18 +20,31 @@ enum ConnectionMode: String, Codable, Identifiable, CaseIterable {
 }
 
 struct Pairing: Codable, Equatable {
+    static let byteLimit = 8192
     var version = 1
     var name: String
     var endpoint: Endpoint
     var alternate: String?
 
     static func decode(_ data: Data) throws -> Self {
-        guard data.count < 8192 else { throw BridgeFailure.overflow }
-        let p = try JSONDecoder().decode(Self.self, from: data)
-        guard p.version == 1, p.endpoint.valid, !p.name.isEmpty, p.name.count < 128,
-            !p.endpoint.fingerprints.isEmpty,
+        guard data.count < byteLimit else { throw BridgeFailure.overflow }
+        func safeForReview(_ value: String) -> Bool {
+            !value.unicodeScalars.contains { scalar in
+                scalar.properties.isBidiControl || scalar.properties.generalCategory == .control
+                    || scalar.properties.generalCategory == .lineSeparator
+                    || scalar.properties.generalCategory == .paragraphSeparator
+            }
+        }
+        guard let p = try? JSONDecoder().decode(Self.self, from: data),
+            p.version == 1, p.endpoint.valid, !p.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            p.name.count < 128, safeForReview(p.name), safeForReview(p.endpoint.host), safeForReview(p.endpoint.user),
+            safeForReview(p.alternate ?? ""), (1...12).contains(p.endpoint.fingerprints.count),
+            Set(p.endpoint.fingerprints).count == p.endpoint.fingerprints.count,
             p.endpoint.fingerprints.allSatisfy({ value in
-                value.hasPrefix("SHA256:") && Data(base64Encoded: String(value.dropFirst(7)) + "=")?.count == 32
+                guard value.hasPrefix("SHA256:"), let key = Data(base64Encoded: String(value.dropFirst(7)) + "="),
+                    key.count == 32
+                else { return false }
+                return key.base64EncodedString().dropLast() == value.dropFirst(7)
             })
         else { throw BridgeFailure.remote(String(localized: "Invalid Moonship pairing code.")) }
         if let other = p.alternate, !other.isEmpty {

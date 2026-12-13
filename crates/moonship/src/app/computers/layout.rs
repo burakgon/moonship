@@ -3,6 +3,9 @@ use super::*;
 
 impl Map {
     fn banner_content(&self) -> Option<(BannerTone, String)> {
+        if matches!(self.mode, Mode::Phone(_)) {
+            return None;
+        }
         if let Some(job) = &self.pending {
             return Some((BannerTone::Busy, job.label.clone()));
         }
@@ -26,7 +29,10 @@ impl Map {
         let inner_w = (w - 2 * pad_x).max(0);
         let tight_h = max_h < px(340.0);
         let short = max_h < px(284.);
-        let header_h = px(if short {
+        let phone = matches!(self.mode, Mode::Phone(_));
+        let header_h = px(if phone && short {
+            34.
+        } else if short {
             38.
         } else if tight_h {
             46.
@@ -40,7 +46,9 @@ impl Map {
         } else {
             40.
         });
-        let pad_v = px(if short {
+        let pad_v = px(if phone && short {
+            2.
+        } else if short {
             4.
         } else if tight_h {
             10.
@@ -63,6 +71,13 @@ impl Map {
         let row_gap = px(4.);
 
         let body_h = match &self.mode {
+            Mode::Phone(result) => px(if result.is_err() {
+                182.
+            } else if inner_w >= px(452.) {
+                320.
+            } else {
+                410.
+            }),
             Mode::Edit(_) => {
                 let compact_form = max_h < px(370.0) + banner_space;
                 let examples_h = if max_h < px(330.0) + banner_space {
@@ -133,12 +148,20 @@ impl Map {
             examples_box: None,
             confirm_box: None,
             empty_box: None,
+            phone_box: None,
             scrollbar: None,
         };
 
         let mode_tag = match &self.mode {
             Mode::List if self.hosts.is_empty() => "empty",
             Mode::List => "list",
+            Mode::Phone(result) => {
+                if result.is_ok() {
+                    "phone"
+                } else {
+                    "phone-help"
+                }
+            }
             Mode::Edit(e) if !e.saved => "add",
             Mode::Edit(e) if e.connect_failed => "retry",
             Mode::Edit(_) => "edit",
@@ -235,6 +258,50 @@ impl Map {
                 );
                 s.hit(Action::Save, Rect { x: right - save_w, y: btn_y, width: save_w, height: btn_h }, "save", "map");
             }
+            Mode::Phone(result) => {
+                let gap = px(if inner_w < px(330.) { 5. } else { 10. });
+                let height = px(if short { 26. } else { 32. }).min(body_avail);
+                let mut button = Rect {
+                    x: left,
+                    y: content_bottom - height,
+                    width: 0,
+                    height,
+                };
+                let cap = if result.is_err() { 2 } else { 3 };
+                let width = ((inner_w - (cap - 1) * gap) / cap).clamp(0, px(125.));
+                button.width = width;
+                s.hit(Action::Cancel, button, "phone-back", "map");
+                button.x = (right - width).max(left);
+                if result.is_ok() {
+                    s.hit(Action::CopyCard, button, "phone-copy", "map");
+                    button.x = (right - 2 * width - gap).max(left);
+                }
+                s.hit(Action::Phone, button, "phone-refresh", "map");
+                let area = Rect {
+                    x: left,
+                    y: body_top,
+                    width: inner_w,
+                    height: (body_avail - height - gap).max(0),
+                };
+                s.phone_box = Some(area);
+                if let Ok(card) = result.as_ref() {
+                    let positions = PhoneLayout::fit(area, scale, card.code.side);
+                    for (action, rect) in positions.choices(card, scale) {
+                        let id = match action {
+                            Action::PhoneNetwork(0) => "phone-first",
+                            Action::PhoneNetwork(1) => "phone-network",
+                            _ => "phone-both",
+                        };
+                        s.hit(action, rect, id, "map");
+                    }
+                    if let Some((qr, _)) = positions.qr {
+                        s.extra_describe.push(format!(
+                            "phone-code map {} {} {} {}\n",
+                            qr.x, qr.y, qr.width, qr.height
+                        ));
+                    }
+                }
+            }
             Mode::ConfirmRemove { name, .. } => {
                 let mut y = body_top + px(if short { 20. } else { 28. });
                 let box_h = px(44.0);
@@ -260,29 +327,56 @@ impl Map {
             Mode::List if self.hosts.is_empty() => {
                 let empty_rect = Rect { x: left, y: body_top, width: inner_w, height: body_avail };
                 s.empty_box = Some(empty_rect);
-                let btn_w = px(148.0).min((empty_rect.width - px(28.0)).max(px(116.0)));
-                let btn_h = px(32.0);
+                let gap = px(10.);
+                let width = px(148.).min((inner_w - gap).max(0) / 2);
+                let height = px(32.).min(body_avail);
+                let y = (body_top + body_avail - height - px(9.)).max(body_top);
+                let center = left + (inner_w - gap) / 2;
                 s.hit(
                     Action::Add,
                     Rect {
-                        x: empty_rect.x + (empty_rect.width - btn_w) / 2,
-                        y: empty_rect.y + empty_rect.height - btn_h - px(14.0),
-                        width: btn_w,
-                        height: btn_h,
+                        x: center - width,
+                        y,
+                        width,
+                        height,
                     },
                     "add",
                     "computer",
                 );
+                s.hit(
+                    Action::Phone,
+                    Rect {
+                        x: center + gap,
+                        y,
+                        width,
+                        height,
+                    },
+                    "phone",
+                    "map",
+                );
             }
             Mode::List => {
                 // Prominent "+ Add computer" primary button in header.
-                let add_w = if w < px(320.0) { px(120.0) } else { px(136.0) };
+                let add_w = if w < px(440.) { px(62.) } else { px(136.) };
+                let phone_w = if w < px(440.) { px(60.) } else { px(118.) };
                 let add_h = px(28.0);
                 s.hit(
                     Action::Add,
                     Rect { x: close_rect.x - px(8.0) - add_w, y: top + (header_h - add_h) / 2, width: add_w, height: add_h },
                     "add",
                     "computer",
+                );
+
+                s.hit(
+                    Action::Phone,
+                    Rect {
+                        x: close_rect.x - px(16.) - add_w - phone_w,
+                        y: top + (header_h - add_h) / 2,
+                        width: phone_w,
+                        height: add_h,
+                    },
+                    "phone",
+                    "map",
                 );
 
                 let list_h = (shown as i32 * row_h) + (shown.saturating_sub(1) as i32 * row_gap);
@@ -359,5 +453,114 @@ impl Scene {
             out.push_str(desc);
         }
         out
+    }
+}
+
+/// The quiet zone is part of the QR picture. Each square occupies
+/// whole backing pixels, on both Retina and fractional Linux scales.
+pub(super) struct PhoneLayout {
+    pub qr: Option<(Rect, i32)>,
+    pub details: Rect,
+    pub network: Option<Rect>,
+    pub stacked: bool,
+}
+
+impl PhoneLayout {
+    /// Use the same rectangles to draw and hit-test the route selector.
+    /// A narrow card or multiple addresses of one kind use the next
+    /// address button. Keyboard navigation stays identical in both views.
+    pub fn choices(&self, card: &phone::Card, scale: f64) -> Vec<(Action, Rect)> {
+        let Some(rect) = self.network else {
+            return Vec::new();
+        };
+        let count = card.count() as i32;
+        if count < 2 {
+            return Vec::new();
+        }
+        if count > 3
+            || rect.width < ((count * 67) as f64 * scale).ceil() as i32
+            || !card.distinct_networks()
+        {
+            return vec![(Action::PhoneNetwork(card.next(true)), rect)];
+        }
+        (0..count)
+            .map(|i| {
+                let x = rect.width * i / count;
+                let width = rect.width * (i + 1) / count - x;
+                (
+                    Action::PhoneNetwork(i as usize),
+                    Rect {
+                        x: rect.x + x,
+                        width,
+                        ..rect
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub fn fit(area: Rect, scale: f64, modules: usize) -> Self {
+        let px = |p: f64| (p * scale).round() as i32;
+        let side = modules as i32 + 8;
+        let stacked = area.width < px(452.) && area.height >= px(242.);
+        let gap = px(if area.width < px(366.) { 9. } else { 18. });
+        let available = if stacked {
+            (area.height - px(110.)).min(area.width)
+        } else {
+            (area.width - px(if area.width < px(390.) { 120. } else { 218. }) - gap)
+                .min(area.height)
+        };
+        let unit = available / side;
+        let mut details = area;
+        let qr = if unit >= 2 {
+            let width = side * unit;
+            let (x, y) = if stacked {
+                let free = (area.height - width - px(101.)).max(0);
+                let y = area.y + free / 3;
+                details.y = y + width + gap / 2;
+                details.height = area.y + area.height - details.y;
+                (area.x + (area.width - width) / 2, y)
+            } else {
+                let gutter = ((area.width - width - px(300.)) / 4).clamp(0, px(24.));
+                details.x += gutter + width + gap + gutter;
+                details.width = area.width - width - 2 * gutter - gap;
+                (area.x + gutter, area.y + (area.height - width) / 2)
+            };
+            Some((
+                Rect {
+                    x,
+                    y,
+                    width,
+                    height: width,
+                },
+                unit,
+            ))
+        } else {
+            None
+        };
+        let use_height = px(if stacked { 106. } else { 186. }).min(details.height);
+        details.y += (details.height - use_height) / 2;
+        details.height = use_height;
+        let network = (details.height >= px(46.)).then(|| {
+            let height = px(30.).min(details.height);
+            let width = details.width.min(px(264.));
+            let x = if stacked {
+                details.x + (details.width - width) / 2
+            } else {
+                details.x
+            };
+            Rect {
+                x,
+                y: details.y + details.height - height,
+                width,
+                height,
+            }
+        });
+        Self {
+            qr,
+            details,
+            network,
+            stacked,
+        }
     }
 }

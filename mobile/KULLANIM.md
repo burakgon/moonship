@@ -70,15 +70,29 @@ vazgeçebilirsin. Seçim yapana kadar hiçbir tarayıcı açılmaz.
 
 ## İlk bağlantı
 
-1. **Bilgisayarlar**’da Mac’ini seç. Bağlantı kartı yoksa **Bilgisayar ekle**’den
-   adresini ve kullanıcı adını gir. Klavyenin üstündeki oklarla adres,
-   kullanıcı adı ve SSH portu arasında geçiş yap. Portu değiştirmek için
-   alana dokunup yeni sayıyı yaz. Mac’teki oturumlarına dönmek için
-   **Moonship**’i seç. Bunun için bilgisayarda Moonship ve SSH erişimi gerekir.
-2. İlk bağlantıda görünen SSH parmak izini Mac’tekiyle karşılaştır.
-   **Açılışta bağlan**’ı açarsan uygulama bu bilgisayara otomatik bağlanır.
-   Parolanı hatırlamasını istiyorsan **Anahtar Zinciri’ne kaydet**’i seç.
-3. Doğrudan bağlandığında **Bilgisayarlar → Yedek bağlantıyı hazır tut**
+1. Mac veya Linux bilgisayarında Moonship’i aç. SSH ile giriş yapabildiğin
+   bir hesap kullan. Mac’te bu ayarın adı **Uzaktan Oturum Açma**.
+2. Bilgisayarda **Computers → Connect phone**’a tıkla. Aynı ağdaysan
+   **Local**’ı seç. Tailscale kullanıyorsan **Tailscale**’i, iki ağ
+   arasında geçiş için **Both**’u seçebilirsin. Küçük pencerelerde ağ
+   adına tıklayarak ya da sağ ve sol oklarla adresler arasında geçiş yap.
+3. Telefonda **Eşleme kodunu tara**’ya dokun. Kamerayı kullanamıyorsan
+   bilgisayarda **Copy code** ile kodu kopyala, telefona güvenli şekilde
+   aktar ve **Yapıştır**’a dokun. Bilgisayarı, adresi ve kullanıcı adını
+   kontrol et. Kodda parola yok. Hesabınla giriş yapman gerekiyor.
+4. Bilgisayarı daha önce tek adresle kaydettiysen **Both** kodunu tarayıp
+   ikinci adresi ekleyebilirsin. İki adres de aynı bilgisayara ve hesaba
+   ulaşmalı. Kayıtlı anahtar değişirse bilgisayardaki parmak izini denetle.
+
+**Bilgisayar ekle**’den adresi ve kullanıcı adını elle de girebilirsin.
+Klavyenin üstündeki oklarla adres, kullanıcı adı ve SSH portu arasında
+geçiş yap. Portu değiştirmek için alana dokunup yeni sayıyı yaz.
+Masaüstündeki oturumlarına dönmek için **Moonship**’i seç. İlk bağlantıda
+sorulursa SSH parmak izini bilgisayardakiyle karşılaştır.
+
+- **Açılışta bağlan**’ı açarsan uygulama bu bilgisayara otomatik bağlanır.
+  Parolanı hatırlamasını istiyorsan **Anahtar Zinciri’ne kaydet**’i seç.
+- Doğrudan bağlandığında **Bilgisayarlar → Yedek bağlantıyı hazır tut**
    seçeneğini kullanabilirsin. Varsayılan olarak kapalıdır. Terminal ekrandayken
    ikinci bir SSH oturumu açar, pil ve veri tüketimini artırır. **Alternatif adres**
    girdiysen önce onu dener. İki adres de aynı bilgisayara ait olmalı.

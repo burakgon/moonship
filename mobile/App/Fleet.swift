@@ -14,6 +14,7 @@ enum Panel: Identifiable {
     case savedChats(UUID)
     case computer(UUID?)
     case discover
+    case pairing
     case desktop(UUID?)
     case servers([UUID])
     case commands
@@ -221,17 +222,97 @@ final class Fleet {
         }
     }
 
+    enum PairingMatch {
+        case new
+        case saved(Computer)
+        case differentIdentity(Computer)
+    }
+
+    struct PairingRoute: Equatable {
+        let computer: UUID
+        let address: String
+    }
+
+    /// Check both addresses. A card may put a known computer second.
+    /// A conflicting identity on either address must never be hidden by
+    /// a match on the other address.
+    func pairingMatch(_ card: Pairing) -> PairingMatch {
+        var saved: Computer?
+        let account = card.endpoint
+        let keys = Set(account.fingerprints)
+        for host in computers where host.profile.mode == .moonship && host.profile.route == nil {
+            let current = host.profile.endpoint
+            guard current.user == account.user, current.port == account.port else { continue }
+            let primary = host.profile.routes.contains { $0.host.caseInsensitiveCompare(account.host) == .orderedSame }
+            let secondary = host.profile.routes.contains {
+                $0.host.caseInsensitiveCompare(card.alternate ?? "") == .orderedSame
+            }
+            guard primary || secondary else { continue }
+            guard !keys.isDisjoint(with: current.fingerprints) else { return .differentIdentity(host) }
+            if saved == nil || primary { saved = host }
+        }
+        return saved.map(PairingMatch.saved) ?? .new
+    }
+
+    /// Offer an additional route only when the two addresses belong to
+    /// a single saved profile. A scan cannot replace a manually set route.
+    func pairingRoute(_ card: Pairing) -> PairingRoute? {
+        guard let alternate = card.alternate, !alternate.isEmpty,
+            case .saved(let host) = pairingMatch(card), host.profile.alternate.isEmpty
+        else { return nil }
+        let primary = card.endpoint.host
+        let other = host.profile.endpoint.host.caseInsensitiveCompare(primary) == .orderedSame ? alternate : primary
+        guard primary.caseInsensitiveCompare(alternate) != .orderedSame,
+            !computers.contains(where: { peer in
+                peer !== host && peer.profile.mode == .moonship && peer.profile.route == nil
+                    && peer.profile.endpoint.user == card.endpoint.user
+                    && peer.profile.endpoint.port == card.endpoint.port
+                    && peer.profile.routes.contains { $0.host.caseInsensitiveCompare(other) == .orderedSame }
+            })
+        else { return nil }
+        return PairingRoute(computer: host.id, address: other)
+    }
+
+    /// Only called after the person has reviewed the account and address.
+    func acceptPairing(_ card: Pairing, adding alternate: PairingRoute? = nil) throws {
+        let validated = try Pairing.decode(JSONEncoder().encode(card))
+        if let alternate, pairingRoute(validated) != alternate {
+            throw BridgeFailure.remote(String(localized: "Saved addresses changed. Review the computer again."))
+        }
+        let target: Computer
+        switch pairingMatch(validated) {
+        case .differentIdentity:
+            throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
+        case .saved(let host):
+            target = host
+            if let alternate {
+                // Keep existing pins, account, sign-in and running channels.
+                host.profile.alternate = alternate.address
+                scheduleSave()
+            }
+        case .new:
+            let profile = Profile(
+                name: validated.name, endpoint: validated.endpoint, alternate: validated.alternate ?? "")
+            guard profile.canSave else { throw BridgeFailure.malformed }
+            target = add(profile)
+            target.state = .login
+            scheduleSave()
+        }
+        show(target)
+        panel = target.state == .login ? .login(target.id) : nil
+    }
+
     // This app-private file is delivered over the paired device service.
     // It contains public host information, never a user password or key.
     func importCard(at source: URL) throws -> Computer? {
         guard FileManager.default.fileExists(atPath: source.path) else { return nil }
         let card = try Pairing.decode(Data(contentsOf: source))
         let host: Computer
-        if let existing = computers.first(where: {
-            $0.profile.mode == .moonship && $0.profile.endpoint == card.endpoint
-        }) {
-            host = existing
-        } else {
+        switch pairingMatch(card) {
+        case .differentIdentity:
+            throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
+        case .saved(let existing): host = existing
+        case .new:
             host = add(Profile(name: card.name, endpoint: card.endpoint, alternate: card.alternate ?? ""))
             host.state = .login
             try save()

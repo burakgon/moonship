@@ -59,11 +59,16 @@ final class Standby {
         return profile.routes.filter { $0 != active } + [active]
     }
 
-    func configure(_ routes: [Endpoint], credential: Credential, account: SSHSession.Account, greeting: Greeting) {
+    func configure(
+        credential: Credential, account: SSHSession.Account, greeting: Greeting,
+        routes: @escaping @MainActor () -> [Endpoint]
+    ) {
         reset()
         make = {
-            try await PreparedBridge.open(
-                routes: routes, credential: credential, matching: account, greeting: greeting)
+            let addresses = routes()
+            guard !addresses.isEmpty else { throw CancellationError() }
+            return try await PreparedBridge.open(
+                routes: addresses, credential: credential, matching: account, greeting: greeting)
         }
     }
 

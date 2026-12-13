@@ -428,6 +428,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 3))
         field.tap()
         let submit = button("submit-ssh")
+        assertAboveKeyboard(submit)
         XCTAssertTrue(submit.isHittable && !submit.isEnabled)
         XCTAssertTrue(toggle.isHittable)
         XCTAssertTrue(field.isHittable)
@@ -1784,6 +1785,152 @@ final class Flows: XCTestCase {
         for _ in 0..<6 where !target.exists || !target.isHittable { presentedContent().swipeUp() }
         XCTAssertTrue(target.isHittable, identifier + " " + app.debugDescription)
         return target
+    }
+
+    private func assertAboveKeyboard(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout: 4), file: file, line: line)
+        let edge = keyboard.exists && !keyboard.frame.isEmpty ? keyboard.frame.minY : app.frame.maxY
+        XCTAssertGreaterThanOrEqual(control.frame.height, 44, file: file, line: line)
+        XCTAssertLessThanOrEqual(control.frame.maxY, edge - 4, file: file, line: line)
+    }
+
+    func testPairingReviewAndInvalidCodeRecovery() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR",
+        ]
+        app.launch()
+        let pair = visibleButton("welcome-pair")
+        XCTAssertEqual(pair.label, "Eşleme kodunu tara")
+        capture("Pair welcome")
+        pair.tap()
+        _ = visibleButton("pair-paste")
+        capture("Pair options")
+        visibleButton("pair-paste").tap()
+        let input = app.descendants(matching: .any)["pair-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 6))
+        input.tap()
+        app.typeText("bad-code")
+        let review = visibleButton("pair-review")
+        XCTAssertTrue(input.isHittable, app.debugDescription)
+        XCTAssertLessThanOrEqual(input.frame.minY + 30, review.frame.minY)
+        XCTAssertGreaterThanOrEqual(input.frame.minY, app.frame.minY)
+        assertAboveKeyboard(review)
+        capture("Pair keyboard")
+        review.tap()
+        let issue = app.staticTexts["pair-error"].firstMatch
+        XCTAssertTrue(issue.waitForExistence(timeout: 5), app.debugDescription)
+        assertAboveKeyboard(review)
+        XCTAssertTrue(issue.isHittable, app.debugDescription)
+        XCTAssertTrue(button("pair-clear").isHittable)
+        capture("Pair invalid")
+        button("pair-clear").tap()
+        XCTAssertFalse(review.isEnabled)
+        XCTAssertTrue(input.waitForExistence(timeout: 6))
+        input.tap()
+        let key = "SHA256:" + String(repeating: "A", count: 43)
+        let card =
+            #"{"version":1,"name":"Studio","endpoint":{"host":"192.0.2.15","port":22,"user":"alex","fingerprints":["\#(key)"]}}"#
+        app.typeText(card)
+        assertAboveKeyboard(review)
+        review.tap()
+        let proceed = visibleButton("pair-continue")
+        XCTAssertTrue(app.staticTexts["pair-destination"].firstMatch.exists)
+        capture("Pair review")
+        proceed.tap()
+        XCTAssertTrue(app.buttons["submit-ssh"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        assertAboveKeyboard(button("submit-ssh"))
+        capture("Pair sign in")
+    }
+
+    func testPairingManualPathAndBack() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        visibleButton("welcome-pair").tap()
+        visibleButton("pair-manual").tap()
+        let address = app.textFields["computer-address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("keep.local")
+        let done = app.buttons["connection-keyboard-done"].firstMatch
+        if done.isHittable { done.tap() }
+        visibleButton("editor-pair").tap()
+        _ = visibleButton("pair-paste")
+        capture("Pair editor")
+        button("pair-close").tap()
+        waitForValue("keep.local", of: address)
+        button("Cancel").tap()
+        XCTAssertTrue(button("add-first-computer").isHittable)
+    }
+
+    func testPairingAnExistingComputerWithAnAlternateNetwork() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        func review(_ both: Bool) {
+            visibleButton("pair-paste").tap()
+            let field = app.descendants(matching: .any)["pair-input"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            let key = "SHA256:" + String(repeating: "A", count: 43)
+            let extra = both ? #","alternate":"198.51.100.5""# : ""
+            let payload =
+                #"{"version":1,"name":"Studio","endpoint":{"host":"192.0.2.15","port":22,"user":"alex","fingerprints":["\#(key)"]}\#(extra)}"#
+            app.typeText(payload)
+            visibleButton("pair-review").tap()
+            XCTAssertTrue(app.staticTexts["pair-destination"].firstMatch.waitForExistence(timeout: 5))
+        }
+        visibleButton("welcome-pair").tap()
+        review(false)
+        for attempt in 1...2 {
+            visibleButton("pair-continue").tap()
+            XCTAssertTrue(app.secureTextFields["ssh-password"].firstMatch.waitForExistence(timeout: 6))
+            button("Close").tap()
+            visibleButton("Manage computers").tap()
+            visibleButton("computer-pair").tap()
+            review(true)
+            let choice = app.switches["pair-add-alternate"].firstMatch
+            if attempt == 1 {
+                if !choice.isHittable { presentedContent().swipeUp() }
+                XCTAssertTrue(choice.isHittable, app.debugDescription)
+                waitForValue("0", of: choice)
+                let handle = choice.coordinate(withNormalizedOffset: .init(dx: 0.92, dy: 0.5))
+                handle.tap()
+                waitForValue("1", of: choice)
+                capture("Pair fallback")
+            } else {
+                XCTAssertFalse(choice.exists)
+                XCTAssertTrue(app.staticTexts["Already saved as Studio."].firstMatch.exists)
+                capture("Pair saved")
+            }
+        }
+    }
+
+    func testManualComputerGoesStraightToSignIn() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        visibleButton("add-first-computer").tap()
+        let address = app.textFields["computer-address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("workstation.invalid\n")
+        let user = app.textFields["computer-user"].firstMatch
+        XCTAssertTrue(user.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        app.typeText("alex")
+        button("save-computer").tap()
+        let password = app.secureTextFields["ssh-password"].firstMatch
+        XCTAssertTrue(password.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        assertAboveKeyboard(button("submit-ssh"))
+        capture("Manual sign in")
     }
 
     func testWelcomeAndAddressInTurkish() throws {

@@ -197,7 +197,7 @@ pub fn encoded(bytes: &[u8]) -> String {
 }
 
 /// Base64 as RFC 4648 has it, padded, with no bit left over.
-fn base64(value: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn base64(value: &[u8]) -> Option<Vec<u8>> {
     if !value.len().is_multiple_of(4) {
         return None;
     }

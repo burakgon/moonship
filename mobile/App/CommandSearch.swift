@@ -247,6 +247,8 @@ extension Fleet {
             self.panel = .shortcuts
         }
         item("new-host", String(localized: "Add computer"), "plus") { self.panel = .computer(nil) }
+        item("pair", String(localized: "Scan pairing code"), "qrcode.viewfinder", "qr code pair scan connect eşle tara")
+        { self.panel = .pairing }
         item(
             "diagnostics", String(localized: "Diagnostics"), "chart.xyaxis.line",
             "debug version report latency speed ping"
