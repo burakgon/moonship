@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Test a paired QUIC terminal in the dedicated Debug simulator fixture.
+
+Cut only the loopback test path. The selected terminal must resume in the
+same app process. Never write to the terminal or inspect its contents.
+"""
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import time
+import uuid
+
+HERE = Path(__file__).resolve().parent
+base = runpy.run_path(str(HERE / "recovery.py"))
+LocalDatagrams = runpy.run_path(str(HERE / "latency.py"))["LocalDatagrams"]
+
+
+class Gate(LocalDatagrams):
+    def __init__(self, delay, backend):
+        super().__init__(delay, backend)
+        self.silent = set()
+        self.block = False
+
+    def datagram_received(self, data, sender):
+        if not self.block and sender not in self.silent:
+            super().datagram_received(data, sender)
+
+    def interrupt(self):
+        # Silence existing streams in both directions and let fresh
+        # handshakes use a different path to the same disposable server.
+        self.silent.update(self.sessions)
+        for session in self.sessions.values():
+            if session.done() and not session.cancelled() and session.exception() is None:
+                session.result()[0].close()
+        self.sessions.clear()
+
+
+async def picture(path, pid, expected, timeout=12):
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        if path.is_file():
+            row = json.loads(path.read_text())
+            if row["pid"] != pid or row["control"] or row["opens"] > expected:
+                raise RuntimeError("Unexpected process, control or extra capture")
+            if row["opens"] == expected:
+                return row
+        await asyncio.sleep(.005)
+    raise TimeoutError(f"Missing completed GPU render for capture {expected}")
+
+
+async def video_cuts(args, gate, report, pid):
+    first = await picture(report, pid, 1)
+    print("First completed draw", args.video, first["first"], "ms", flush=True)
+    if "picture" in first:
+        print("Opening ms • renderer, channel, header, decode, attach, draw",
+              *(first.get(name, "-") for name in ("renderer", "path", "header", "picture", "attached", "first")), flush=True)
+    observed = []
+    for index in range(args.count):
+        await asyncio.sleep(args.hold / 1000)
+        if not gate.sessions or json.loads(report.read_text())["opens"] != index + 1:
+            raise RuntimeError("Unexpected capture change before interruption")
+        start = time.monotonic()
+        gate.interrupt()
+        if args.outage:
+            gate.block = True
+            await asyncio.sleep(args.outage)
+            gate.block = False
+            start = time.monotonic()
+        row = await picture(report, pid, index + 2, timeout=20)
+        elapsed = (time.monotonic() - start) * 1000
+        observed.append(elapsed)
+        print(f"{index + 1} cuts • new view-only frame {elapsed:.1f} ms • capture {row['first']} ms", flush=True)
+    label = "Network available to first new draw" if args.outage else "Video recovery through renderer"
+    print(label, base["quantiles"](observed))
+
+
+async def run(args):
+    sim = str(uuid.UUID(args.simulator)).upper()
+    app = base["APP"]
+    home = Path(os.environ["MS_TEST_DIR"])
+    if not home.name.startswith(".moonship-check.") or os.environ.get("MS_DIRECT_FIXTURE") != str(home):
+        raise RuntimeError("Run integration.sh direct-fixture.sh before this test.")
+    settings = json.loads((home / "Direct" / "settings.json").read_text())
+    if settings["addresses"] != ["127.0.0.1"]:
+        raise RuntimeError("Only a disposable loopback helper may be interrupted.")
+    area = Path(subprocess.check_output(
+        ["xcrun", "simctl", "get_app_container", sim, app, "data"], text=True
+    ).strip(), "tmp")
+    if (area / "TestHost.json").exists():
+        raise RuntimeError("A different test is already running on this simulator.")
+    report = area / "MoonshipRecovery.json"
+    phase = area / "MoonshipPhase"
+    video = area / "MoonshipVideo.json"
+    if args.video:
+        video.unlink(missing_ok=True)
+    report.unlink(missing_ok=True)
+    phase.unlink(missing_ok=True)
+    loop = asyncio.get_running_loop()
+    transport, gate = await loop.create_datagram_endpoint(
+        lambda: Gate(args.delay / 2000, settings["port"]), local_addr=("127.0.0.1", 0))
+    gate.block = args.block
+    mode = "auto" if args.fallback or args.block or args.forward else "only"
+    env = dict(os.environ, MS_TEST_RECOVERY="1", MS_TEST_MODE="Moonship",
+               MS_TEST_FORWARD="1" if args.forward else "0",
+               SIMCTL_CHILD_MS_RELAY_DIRECT=str(transport.get_extra_info("sockname")[1]),
+               SIMCTL_CHILD_MS_RELAY_MODE=mode)
+    if args.video:
+        env["SIMCTL_CHILD_MS_TEST_WINDOW"] = args.video
+        env["SIMCTL_CHILD_MS_WINDOW_DELAY"] = str(args.selection_delay)
+    fixture = await asyncio.create_subprocess_exec(
+        "mobile/Scripts/simulator.sh", sim, env=env, stdin=asyncio.subprocess.PIPE)
+    try:
+        frame = base["frame"]
+        first = await frame(report, fixture)
+        print("First verified grid", first, flush=True)
+        if bool(first["direct"]) == args.block:
+            raise RuntimeError("Unexpected initial transport")
+        if args.video:
+            await video_cuts(args, gate, video, first["pid"])
+            return
+        if args.forward:
+            await asyncio.wait_for(base["check_forward"](first.get("local")), 5)
+        if args.block:
+            print("Verified SSH fallback with UDP blocked before pairing")
+            return
+        previous = first
+        results = []
+        for index in range(args.count):
+            await asyncio.sleep(.12 + args.delay / 1000)
+            if not gate.sessions:
+                raise RuntimeError("There is no active QUIC path")
+            if args.background:
+                await base["activate"](sim, "com.apple.Preferences")
+                await base["wait_for_phase"](phase, first["pid"], "background")
+            if args.fallback:
+                gate.block = True
+            start = time.monotonic()
+            gate.interrupt()
+            if args.background:
+                await asyncio.sleep(args.background)
+                start = time.monotonic()
+                await base["activate"](sim, app)
+            current = await frame(report, fixture, previous, returning=bool(args.background))
+            if bool(current["direct"]) == args.fallback:
+                raise RuntimeError("Unexpected restored transport")
+            current["observed"] = (time.monotonic()-start)*1000
+            if args.forward:
+                if first["local"] != current.get("local"):
+                    raise RuntimeError("Lost the original WebKit origin")
+                await asyncio.wait_for(base["check_forward"](current["local"]), 5)
+            results.append(current)
+            previous = current
+            if index == 0 or (index+1) % 10 == 0:
+                print(f"{index+1} cuts • verified grid after {current['observed']:.1f} ms", flush=True)
+        print("Original terminal, same app process, verified input ready", len(results))
+        if args.forward:
+            print("HTTP response verified on the same origin before and after each cut")
+        for metric in ["ssh", "sidebar", "grid", "observed"]:
+            print(metric if metric != "ssh" else "authenticated",
+                  base["quantiles"]([row[metric] for row in results]))
+    finally:
+        if fixture.returncode is None:
+            subprocess.run(["xcrun", "simctl", "terminate", sim, app], check=False)
+            fixture.stdin.write(b"\n")
+            fixture.stdin.close()
+            await fixture.wait()
+        gate.close()
+        report.unlink(missing_ok=True)
+        phase.unlink(missing_ok=True)
+        if args.video:
+            video.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("simulator")
+    parser.add_argument("--count", type=int, default=10)
+    parser.add_argument("--delay", type=int, default=0)
+    parser.add_argument("--background", type=int, default=0)
+    parser.add_argument("--forward", action="store_true", help="verify a WebKit origin kept on the same SSH session")
+    parser.add_argument("--selection-delay", type=int, default=0, help="ms to wait before choosing a test window")
+    parser.add_argument("--outage", type=float, default=0, help="seconds to block new video routes after each cut")
+    parser.add_argument("--hold", type=int, default=350, help="ms to hold each test window before a cut")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--video", choices=["sample-web", "sample-sim", "sample-mac"])
+    mode.add_argument("--fallback", action="store_true")
+    mode.add_argument("--block", action="store_true")
+    options = parser.parse_args()
+    if not (1 <= options.count <= 200 and 0 <= options.delay <= 300 and 0 <= options.background <= 180):
+        parser.error("Bad repeat count or timing")
+    if not 0 <= options.selection_delay <= 3000 or (options.selection_delay and not options.video):
+        parser.error("A selection delay needs --video and a duration between 0 and 3000 ms")
+    if not 0 <= options.outage <= 120 or (options.outage and not options.video):
+        parser.error("An outage needs --video and a duration between 0 and 120 seconds")
+    if options.video and (options.forward or options.background or not 100 <= options.hold <= 60000):
+        parser.error("Use --video alone with --hold between 100 and 60000 ms")
+    if options.fallback:
+        options.count = 1
+    asyncio.run(run(options))

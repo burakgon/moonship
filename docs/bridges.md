@@ -48,14 +48,15 @@ confirmation.
 
 ## Use a Terminal from two computers
 
-The running program has one grid of rows and columns. Moving the pointer
-over either window, even over its Sidebar, fits all visible panes to that
-window. Keyboard focus, typing and scrolling also take control. Leave the
-other window open. Receiving output alone doesn't take control. Move the
-pointer over the remaining window after closing a smaller viewer.
-Each window needs the updated viewer to reclaim the grid on pointer
-movement. A new viewer can do this with a 0.2.1 host. An older viewer
-can still take the grid by resizing its window.
+The running program has one grid of rows and columns. Click, drag,
+scroll, switch keyboard focus or type in the window you want to use.
+The visible panes fit that window. Hovering over a different viewer or
+leaving the pointer on its Sidebar keeps the active size unchanged.
+Terminal programs that request mouse movement still receive it.
+
+Update the viewers on both computers. Older viewers can still resize the
+grid on hover. With an older host, click the remaining window to fit it
+after closing a smaller viewer.
 
 On macOS the executable is also at
 `/Applications/Moonship.app/Contents/MacOS/moonship`. Linux's installer

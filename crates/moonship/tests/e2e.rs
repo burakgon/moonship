@@ -1789,7 +1789,7 @@ fn the_app_shows_the_images_a_terminal_shows_and_one_sent_again_under_its_id_ane
 }
 
 #[test]
-fn the_last_window_used_fits_even_on_hover_and_idle_windows_do_not_fight() {
+fn passive_pointer_motion_does_not_take_the_terminal_from_another_window() {
     let ms = Moonship::new();
     let id = ms.open(&["cat"]);
     let rows = || ms.ok(&["read", &id]).lines().count();
@@ -1807,13 +1807,28 @@ fn the_last_window_used_fits_even_on_hover_and_idle_windows_do_not_fight() {
     let short = rows();
     assert!(short < tall);
 
-    // Even over the Sidebar of the inactive window. No click and no
-    // change of focus or window dimensions is needed.
-    large.ask("mouse move 0 45 100");
+    // A tracking area may report the same pointer again after a redraw.
+    // Crossing the Sidebar or the grid must also leave the active view alone.
+    for _ in 0..4 {
+        large.ask("mouse move 0 45 100");
+    }
+    large.ask("mouse move 0 600 300");
+    large.settles();
+    assert_eq!(
+        rows(),
+        short,
+        "an idle viewer must keep the other viewer's size"
+    );
+    large.ask("click 600 300");
     ms.wait_for_screen(&id, |screen| screen.len() == tall);
-    small.settles();
-    assert_eq!(rows(), tall);
     small.ask("mouse move 0 600 300");
+    small.settles();
+    assert_eq!(
+        rows(),
+        tall,
+        "hover in a focused window is not input either"
+    );
+    small.ask("click 600 300");
     ms.wait_for_screen(&id, |screen| screen.len() == short);
     drop(small);
     large.ask("focus in");

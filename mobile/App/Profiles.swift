@@ -1,0 +1,137 @@
+import Foundation
+import MoonshipBridge
+import Security
+
+enum ConnectionMode: String, Codable, Identifiable, CaseIterable {
+    case moonship = "Moonship"
+    case shell = "SSH"
+    case tmux = "tmux"
+    case zellij = "Zellij"
+    case herdr = "Herdr"
+    var id: String { rawValue }
+    var multiplexer: Multiplexer? {
+        switch self {
+        case .moonship, .shell: nil
+        case .tmux: .tmux
+        case .zellij: .zellij
+        case .herdr: .herdr
+        }
+    }
+}
+
+struct Pairing: Codable, Equatable {
+    var version = 1
+    var name: String
+    var endpoint: Endpoint
+    var alternate: String?
+
+    static func decode(_ data: Data) throws -> Self {
+        guard data.count < 8192 else { throw BridgeFailure.overflow }
+        let p = try JSONDecoder().decode(Self.self, from: data)
+        guard p.version == 1, p.endpoint.valid, !p.name.isEmpty, p.name.count < 128,
+            !p.endpoint.fingerprints.isEmpty,
+            p.endpoint.fingerprints.allSatisfy({ value in
+                value.hasPrefix("SHA256:") && Data(base64Encoded: String(value.dropFirst(7)) + "=")?.count == 32
+            })
+        else { throw BridgeFailure.remote(String(localized: "Invalid Moonship pairing code.")) }
+        if let other = p.alternate, !other.isEmpty {
+            var fallback = p.endpoint
+            fallback.host = other
+            guard fallback.valid else { throw BridgeFailure.malformed }
+        }
+        return p
+    }
+}
+
+enum ConnectionRoute: Codable, Equatable {
+    case proxy(NetworkProxy)
+    case jump(UUID)
+}
+
+struct Profile: Identifiable, Equatable, Codable {
+    var id = UUID()
+    var name: String
+    var endpoint: Endpoint
+    var mode = ConnectionMode.moonship
+    var automatic = true
+    var installation: Data?
+    var keeper: Data?
+    var selected: TerminalID?
+    var receipts = [TerminalID: String]()
+    var alternate: String = ""
+    var route: ConnectionRoute?
+    var firstSession: String?
+    var standby: Bool?
+    var direct: DirectAccess?
+    var supportsStandby: Bool { route == nil && mode == .moonship && activeDirect == nil }
+    var usesStandby: Bool { standby == true && supportsStandby }
+    var mosh: Bool?
+    var usesMosh: Bool { mosh == true && route == nil && mode != .moonship }
+    var remote: ShellLayout?
+    var bookmarks: [URL]?
+    var savedTabs: [SavedTabs]?
+    var defaultSession: String { firstSession?.isEmpty == false ? firstSession ?? "moonship" : "moonship" }
+
+    var key: String { "computer." + id.uuidString }
+    var deviceKey: String { "device-key." + id.uuidString }
+    var routes: [Endpoint] {
+        var other = endpoint
+        other.host = alternate
+        return other.valid && alternate != endpoint.host ? [endpoint, other] : [endpoint]
+    }
+
+    mutating func forgetSession() {
+        keeper = nil
+        selected = nil
+        receipts = [:]
+        remote = nil
+    }
+}
+
+enum Vault {
+    private static let service = (Bundle.main.bundleIdentifier ?? "Moonship") + ".ssh"
+
+    private static func query(_ name: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: name,
+            kSecAttrSynchronizable as String: false,
+        ]
+    }
+
+    static func read<T: Decodable>(_ type: T.Type, _ name: String) throws -> T? {
+        var q = query(name)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw keychainError(status) }
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    static func save(_ value: some Encodable, _ name: String) throws {
+        var q = query(name)
+        let values: [String: Any] = [
+            kSecValueData as String: try JSONEncoder().encode(value),
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(q as CFDictionary, values as CFDictionary)
+        if status == errSecItemNotFound {
+            q.merge(values, uniquingKeysWith: { _, new in new })
+            status = SecItemAdd(q as CFDictionary, nil)
+        }
+        if status != errSecSuccess { throw keychainError(status) }
+    }
+
+    static func delete(_ name: String) throws {
+        let status = SecItemDelete(query(name) as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound { throw keychainError(status) }
+    }
+
+    private static func keychainError(_ status: OSStatus) -> Error {
+        BridgeFailure.remote(
+            (SecCopyErrorMessageString(status, nil) as String?) ?? String(localized: "Keychain unavailable."))
+    }
+}

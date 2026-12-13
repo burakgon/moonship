@@ -1,0 +1,2609 @@
+import RFBTestServer
+import XCTest
+
+/// Only run by Scripts/ui.sh against the isolated server. A missing test
+/// card fails before any input can be sent to the computer.
+@MainActor
+final class Flows: XCTestCase {
+    private let app = XCUIApplication()
+
+    private func start(turkish: Bool = false) throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-AppleLanguages", turkish ? "(tr)" : "(en)", "-AppleLocale",
+            turkish ? "tr_TR" : "en_US",
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.buttons["terminal-overview"].label.contains("Studio"), app.debugDescription)
+        // The real Keeper preserves focus across app restarts. Make every
+        // flow independent by selecting the test shell before typing.
+        if !app.buttons["terminal-overview"].label.contains("Moonship") {
+            button("terminal-overview").tap()
+            let home = button("overview-terminal-1")
+            XCTAssertTrue(home.isHittable, app.debugDescription)
+            home.tap()
+            let overview = button("terminal-overview")
+            XCTAssertTrue(overview.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 4), app.debugDescription)
+        }
+    }
+
+    private func button(_ name: String) -> XCUIElement {
+        let element = app.buttons[name].firstMatch
+        XCTAssertTrue(element.waitForExistence(timeout: 4), app.debugDescription)
+        if !element.isHittable {
+            return app.buttons.matching(identifier: name).allElementsBoundByIndex.first { $0.isHittable } ?? element
+        }
+        return element
+    }
+
+    // A sheet may live entirely on one side of a hinge. Start the swipe
+    // inside the frontmost scrollable surface instead of the screen center.
+    private func presentedContent() -> XCUIElement {
+        for containers in [app.collectionViews, app.scrollViews] {
+            if let list = containers.allElementsBoundByIndex.last(where: {
+                $0.frame.height > 120 && $0.isHittable
+            }) {
+                return list
+            }
+        }
+        return app
+    }
+
+    // A dedicated Duo simulator can change displays at selected checkpoints.
+    // For a fixed posture, attach the active display chosen by the driver.
+    // app.screenshot() can return the inactive cover as a black image.
+    private func exercisePostures(_ name: String, fold: Bool) -> (folded: Bool, image: Data?) {
+        let environment = ProcessInfo.processInfo.environment
+        let fixed = environment["MS_POSTURE_FIXED"] == "1"
+        guard fold || fixed, let request = environment["MS_POSTURE_REQUEST"], request.hasPrefix("moonship-"),
+            !request.contains("/"), let steps = environment["MS_POSTURE_STEPS"],
+            steps == "*" || steps.components(separatedBy: "|").contains(name)
+        else { return (false, nil) }
+        let directory = FileManager.default.temporaryDirectory
+        let token = UUID().uuidString
+        let marker = directory.appendingPathComponent(token)
+        do {
+            try Data("\(token)|\(name)".utf8).write(
+                to: directory.appendingPathComponent(request), options: .atomic)
+            let limit = ContinuousClock.now + .seconds(85)
+            while !FileManager.default.fileExists(atPath: marker.path) && ContinuousClock.now < limit {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            try FileManager.default.removeItem(at: marker)
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+            guard fixed else { return (true, nil) }
+            let file = marker.appendingPathExtension("png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            return (false, try Data(contentsOf: file))
+        } catch {
+            XCTFail("Duo simulator checkpoint failed at \(name) with \(error)")
+            return (false, nil)
+        }
+    }
+
+    @discardableResult
+    private func capture(_ name: String, fold: Bool = true, fullDisplay: Bool = false) -> Bool {
+        let result = exercisePostures(name, fold: fold)
+        let attachment =
+            result.image.map { XCTAttachment(data: $0, uniformTypeIdentifier: "public.png") }
+            ?? XCTAttachment(screenshot: fullDisplay ? XCUIScreen.main.screenshot() : app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return result.folded
+    }
+
+    private func waitForValue(_ value: String, of element: XCUIElement) {
+        let ready = expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: element)
+        wait(for: [ready], timeout: 5)
+    }
+
+    // Simulator attaches a virtual keyboard on demand. After a modal changes
+    // the responder chain, iOS can deliver a synthetic chord before it has
+    // registered the new commands. Connect with a modifier alone, then
+    // send the actual shortcut exactly once, as on a connected keyboard.
+    private func connectSimulatedKeyboard() {
+        app.typeKey(.command, modifierFlags: [])
+    }
+
+    private func recoverySwitch() throws -> XCUIElement {
+        connectSimulatedKeyboard()
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), app.debugDescription)
+        let toggle = app.switches["draft-recovery"].firstMatch
+        button("settings-sections").tap()
+        visibleButton("settings-drafts").tap()
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        return toggle
+    }
+
+    func testSettingsSectionMenu() throws {
+        try start()
+        connectSimulatedKeyboard()
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        func jump(_ section: String, to item: XCUIElement) {
+            button("settings-sections").tap()
+            if section == "drafts" {
+                let drafts = visibleButton("settings-drafts")
+                XCTAssertTrue(drafts.isHittable)
+                if capture("Settings sections"), !drafts.exists {
+                    XCTAssertTrue(app.navigationBars["Settings"].exists)
+                    button("settings-sections").tap()
+                }
+            }
+            visibleButton("settings-" + section).tap()
+            XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        }
+        jump("drafts", to: app.switches["draft-recovery"].firstMatch)
+        capture("Draft storage")
+        jump("shortcuts", to: app.buttons["Key bar"].firstMatch)
+        jump("privacy", to: app.switches["Lock Moonship"].firstMatch)
+        jump("about", to: app.buttons["Diagnostics"].firstMatch)
+        jump("appearance", to: app.buttons["Import Ghostty or iTerm theme"].firstMatch)
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-overview").isHittable)
+    }
+
+    func testDraftAfterColdStart() throws {
+        try start()
+        let toggle = try recoverySwitch()
+        if toggle.value as? String != "1" { toggle.coordinate(withNormalizedOffset: .init(dx: 0.89, dy: 0.5)).tap() }
+        waitForValue("1", of: toggle)
+        button("Close").tap()
+        button("compose").tap()
+        let message = app.textViews["compose-message"].firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        message.tap()
+        let text = "echo cold-start-review"
+        message.typeText(text)
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-overview").exists)
+        app.terminate()
+        try start()
+        button("compose").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(message.value as? String, text)
+        button("review-drafts").tap()
+        let restore = button("restore-draft")
+        capture("Review draft")
+        restore.tap()
+        waitForValue(text, of: message)
+        button("Close").tap()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 4))
+        XCTAssertFalse(try XCTUnwrap(grid.value as? String).contains("cold-start-review"))
+        let enabled = try recoverySwitch()
+        enabled.coordinate(withNormalizedOffset: .init(dx: 0.89, dy: 0.5)).tap()
+        button("Turn off and delete").tap()
+        waitForValue("0", of: enabled)
+        button("Close").tap()
+        app.terminate()
+        try start()
+        button("compose").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(message.value as? String, text)
+        XCTAssertFalse(app.buttons["review-drafts"].exists)
+    }
+
+    func testKeyBarRetainsSelection() throws {
+        try start()
+        func editBar() {
+            button("more-keys").tap()
+            button("edit-key-bar").tap()
+            XCTAssertTrue(app.navigationBars["Key bar"].waitForExistence(timeout: 5), app.debugDescription)
+        }
+        editBar()
+        let escape = button("bar-add-key-1")
+        if !escape.isSelected { escape.tap() }
+        XCTAssertTrue(escape.wait(for: \.isSelected, toEqual: true, timeout: 3))
+        capture("Key bar")
+        escape.tap()
+        XCTAssertTrue(escape.wait(for: \.isSelected, toEqual: false, timeout: 3))
+        button("Close").tap()
+        XCTAssertTrue(button("strip-key-3").isHittable)
+        XCTAssertFalse(app.buttons["strip-key-1"].exists)
+        app.terminate()
+        try start()
+        XCTAssertTrue(button("strip-key-3").isHittable)
+        XCTAssertFalse(app.buttons["strip-key-1"].exists)
+        editBar()
+        button("bar-reset").tap()
+        button("Reset keys").tap()
+        button("Close").tap()
+        XCTAssertTrue(button("strip-key-1").isHittable)
+    }
+
+    // Tests on the shared host outlive a simulator app relaunch. Keep
+    // scrollback bursts and close operations out of the three fixture panes.
+    private func newTestTerminal() throws -> XCUIElement {
+        connectSimulatedKeyboard()
+        app.typeKey("t", modifierFlags: .command)
+        let other = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'terminal-canvas-' AND NOT (identifier IN %@)",
+                ["terminal-canvas-1", "terminal-canvas-2", "terminal-canvas-3"])
+        ).firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 6), app.debugDescription)
+        let key = other.identifier
+        let number = try XCTUnwrap(UInt32(key.replacingOccurrences(of: "terminal-canvas-", with: "")))
+        XCTAssertGreaterThan(number, 3)
+        return app.descendants(matching: .any)[key].firstMatch
+    }
+
+    private func endTestTerminal(_ grid: XCUIElement, immediately: Bool = false) {
+        XCTAssertTrue(grid.exists)
+        app.typeKey("w", modifierFlags: .command)
+        button("confirm-close").tap()
+        // Xcode can finish waiting for the last animation after the
+        // undo window has expired. Cleanup needs the terminal gone.
+        // The close tests also exercise the explicit immediate action.
+        if immediately { button("close-now").tap() }
+        XCTAssertTrue(grid.waitForNonExistence(timeout: immediately ? 6 : 15))
+        XCTAssertTrue(button("terminal-overview").exists)
+    }
+
+    func testJumpBetweenShellPrompts() throws {
+        try start()
+        let grid = try newTestTerminal()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        app.typeText("for i in 1 2 3; do printf '\\033]133;A\\007step-%s\\n' $i; seq 1 125; done; echo reached-$i\n")
+        func check(_ text: String) {
+            let value = NSPredicate(format: "value CONTAINS %@", text)
+            wait(for: [expectation(for: value, evaluatedWith: grid)], timeout: 6)
+        }
+        check("reached-3")
+        button("keyboard").tap()
+        app.typeKey(.upArrow, modifierFlags: [.command, .alternate, .shift])
+        check("step-3")
+        button("history-previous-prompt").tap()
+        check("step-2")
+        capture("Shell prompts")
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        defer {
+            device.orientation =
+                [.landscapeLeft, .landscapeRight, .portraitUpsideDown].contains(orientation) ? orientation : .portrait
+        }
+        device.orientation = .landscapeRight
+        check("step-2")
+        XCTAssertTrue(button("history-previous-prompt").isHittable)
+        captureDisplay("Landscape history")
+        device.orientation = .portrait
+        check("step-2")
+        button("history-previous-prompt").tap()
+        check("step-1")
+        button("history-next-prompt").tap()
+        check("step-2")
+        app.typeKey(.downArrow, modifierFlags: [.command, .alternate, .shift])
+        check("step-3")
+        button("history-next-prompt").tap()
+        check("reached-3")
+        XCTAssertTrue(app.sliders["history-position"].firstMatch.waitForNonExistence(timeout: 4))
+        endTestTerminal(grid)
+    }
+
+    func testSeekInHistory() throws {
+        try start()
+        let grid = try newTestTerminal()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        app.typeText("seq 1 401\n")
+        button("keyboard").tap()
+        let tail = NSPredicate(format: "value CONTAINS %@", "401")
+        wait(for: [expectation(for: tail, evaluatedWith: grid)], timeout: 5)
+        let liveFrame = grid.frame
+        app.typeKey(.upArrow, modifierFlags: .command)
+        let slider = app.sliders["history-position"].firstMatch
+        XCTAssertTrue(slider.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertEqual(liveFrame, grid.frame)
+        XCTAssertGreaterThanOrEqual(slider.frame.minY, grid.frame.maxY - 1)
+        let original = try XCTUnwrap(grid.value as? String)
+        slider.adjust(toNormalizedSliderPosition: 0.55)
+        wait(for: [expectation(for: NSPredicate(format: "value != %@", original), evaluatedWith: grid)], timeout: 5)
+        XCTAssertFalse((grid.value as? String ?? "").contains("401"))
+        capture("History position")
+        let middle = try XCTUnwrap(grid.value as? String)
+        app.typeKey(.upArrow, modifierFlags: [.command, .shift])
+        wait(for: [expectation(for: NSPredicate(format: "value != %@", middle), evaluatedWith: grid)], timeout: 5)
+        button("history-live").tap()
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 4))
+        wait(for: [expectation(for: tail, evaluatedWith: grid)], timeout: 5)
+        endTestTerminal(grid)
+    }
+
+    func testKeyboardAndCompose() throws {
+        try start()
+        capture("Live terminal")
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
+        // With a hardware keyboard attached iOS keeps the software keyboard
+        // in the accessibility hierarchy below the visible window.
+        let p = app.keys["p"].firstMatch
+        // Asking XCTest for isHittable on an offscreen key can itself
+        // fail the test. Check its geometry before choosing the input path.
+        let frame = p.exists ? p.frame : .zero
+        let visible = !frame.isEmpty && app.frame.contains(frame)
+        capture("Keyboard")
+        if visible {
+            for key in ["p", "w", "d"] { app.keys[key].tap() }
+            app.buttons["Return"].tap()
+        } else {
+            app.typeText("pwd\n")
+        }
+        app.typeText("echo duo-direct-48\n")
+        button("keyboard").tap()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 4), app.debugDescription)
+        let output = try XCTUnwrap(grid.value as? String).filter { !$0.isWhitespace }
+        XCTAssertTrue(output.contains("Projects"), output)
+        XCTAssertTrue(output.contains("echoduo-direct-48duo-direct-48"), output)
+        button("compose").tap()
+        let editor = app.textViews["compose-message"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 4), app.debugDescription)
+        let insert = button("insert-command")
+        let send = button("send-command")
+        XCTAssertFalse(insert.isEnabled || send.isEnabled)
+        capture("Empty draft", fold: false)
+        editor.tap()
+        editor.typeText("echo duo-compose-17")
+        XCTAssertTrue(insert.isEnabled && send.isEnabled)
+        XCTAssertTrue(insert.isHittable && send.isHittable)
+        XCTAssertGreaterThanOrEqual(insert.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        capture("Ready draft", fold: false)
+        send.tap()
+        XCTAssertTrue(button("keyboard").isHittable)
+        let result = try XCTUnwrap(grid.value as? String).filter { !$0.isWhitespace }
+        XCTAssertTrue(result.contains("echoduo-compose-17duo-compose-17"), result)
+    }
+
+    func testSignInOnCover() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipTestSignIn", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        button("sign-in-ssh").tap()
+        let field = app.secureTextFields["ssh-password"]
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        let toggle = app.switches["save-ssh-login"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        field.tap()
+        let submit = button("submit-ssh")
+        XCTAssertTrue(submit.isHittable && !submit.isEnabled)
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertTrue(field.isHittable)
+        field.typeText("test")
+        XCTAssertTrue(submit.isEnabled)
+        capture("Sign in keyboard")
+        app.buttons["SSH key"].firstMatch.tap()
+        XCTAssertTrue(button("Generate device key").isHittable)
+        XCTAssertTrue(button("Import private key").isHittable)
+        capture("Device key")
+    }
+
+    func testReviewPatchInDraft() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Changes").tap()
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
+            .firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        file.tap()
+        let addition = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS 'Moonship Duo'")
+        ).firstMatch
+        XCTAssertTrue(addition.waitForExistence(timeout: 6), app.debugDescription)
+        capture("Numbered diff")
+        addition.tap()
+        let draft = button("draft-patch")
+        XCTAssertEqual(draft.label, "Add line to draft")
+        capture("Selected line")
+        draft.tap()
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        let contents = try XCTUnwrap(field.value as? String)
+        XCTAssertTrue(contents.contains("Window.swift") && contents.contains("Moonship Duo"))
+        XCTAssertFalse(contents.contains("-let title"))
+        capture("Unsent code review")
+    }
+
+    func testExportRemoteFile() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Files").tap()
+        let file = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Window.swift'")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 6), app.debugDescription)
+        file.press(forDuration: 1)
+        button("save-to-files").tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+        let save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 8), app.debugDescription)
+        capture("Export to Files")
+        cancel.tap()
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(button("Upload").isEnabled)
+    }
+
+    func testTools() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Files").tap()
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
+            .firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        capture("SFTP folder")
+        button("Close").tap()
+        button("terminal-menu").tap()
+        button("Changes").tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        capture("Working tree")
+        file.tap()
+        XCTAssertTrue(button("Stage file").exists)
+        capture("Patch")
+        let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
+        try XCTUnwrap(back).tap()
+        button("Close").tap()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("3000").tap()
+        XCTAssertTrue(button("Open tunnel").exists)
+        button("Cancel").tap()
+        button("Close").tap()
+        button("terminal-menu").tap()
+        button("terminal-actions").tap()
+        button("Copy mode").tap()
+        XCTAssertTrue(button("Start selection").exists)
+        capture("Copy mode")
+    }
+
+    func testPreviewFromTerminal() throws {
+        try start()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
+        app.typeText("echo http://localhost:4321/path\n")
+        button("keyboard").tap()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        let origin = button("terminal-preview-4321")
+        XCTAssertEqual(origin.label, "http://localhost:4321")
+        capture("Local projects")
+        origin.tap()
+        XCTAssertTrue(button("Open tunnel").exists)
+        button("Cancel").tap()
+        XCTAssertTrue(button("terminal-preview-4321").exists)
+    }
+
+    func testReviewAgentSetup() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Commands").tap()
+        let search = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("set up agents")
+        button("Set up agents").tap()
+        let agent = button("setup-codex")
+        capture("Agent integrations")
+        agent.tap()
+        let review = button("review-agent-changes")
+        if !review.isHittable { presentedContent().swipeUp() }
+        capture("Review integration")
+        review.tap()
+        XCTAssertTrue(button("Set up Moonship").exists)
+        button("Cancel").tap()
+        XCTAssertTrue(button("review-agent-changes").exists)
+    }
+
+    func testDesktopTabs() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        let option = button("desktop-tabs")
+        if !option.isHittable { presentedContent().swipeUp() }
+        option.tap()
+        button("desktop-connect").tap()
+        let item = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'desktop-page-' AND label CONTAINS 'Orbit Studio'")
+        ).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 12), app.debugDescription)
+        capture("Desktop tabs")
+        item.tap()
+        let picture = app.descendants(matching: .any)["desktop-picture"].firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 8), app.debugDescription)
+        capture("Desktop Chromium")
+        picture.doubleTap()
+        capture("Desktop zoom")
+        button("desktop-fullscreen").tap()
+        let restore = button("desktop-restore")
+        XCTAssertFalse(app.buttons["desktop-options"].exists)
+        XCTAssertTrue(picture.isHittable)
+        capture("Desktop full screen", fold: false)
+        restore.tap()
+        picture.doubleTap()
+        button("Page elements").tap()
+        let title = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'desktop-node-' AND label CONTAINS 'Story title'")
+        ).firstMatch
+        XCTAssertTrue(app.navigationBars["Page elements"].waitForExistence(timeout: 8), app.debugDescription)
+        button("desktop-elements-filter").tap()
+        let filter = app.descendants(matching: .any)["desktop-elements-field"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 4))
+        filter.tap()
+        filter.typeText("missing-xyz")
+        button("desktop-elements-clear-search").tap()
+        filter.tap()
+        filter.typeText("Story title\n")
+        XCTAssertTrue(title.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        capture("Desktop matched field")
+        XCTAssertTrue(title.isHittable, app.debugDescription)
+        title.tap()
+        let entry = app.textFields["desktop-field-value"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), app.debugDescription)
+        entry.tap()
+        entry.typeText("Last ferry")
+        capture("Desktop field")
+        let review = button("desktop-field-review")
+        if !review.isHittable { presentedContent().swipeUp() }
+        review.tap()
+        let submit = app.alerts.buttons["Replace text"].firstMatch
+        XCTAssertTrue(submit.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Desktop field review")
+        submit.tap()
+        XCTAssertTrue(entry.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button("Mark up").wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+        capture("Desktop filled")
+        button("Page elements").tap()
+        let link = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'desktop-node-' AND label CONTAINS 'Next story'")
+        ).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(filter.exists)
+        if !link.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(link.isHittable, app.debugDescription)
+        capture("Desktop elements")
+        link.tap()
+        button("Click").tap()
+        XCTAssertTrue(button("Mark up").wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+        capture("Desktop followed link")
+        button("Mark up").tap()
+        XCTAssertTrue(button("Undo").exists)
+    }
+
+    func testPreviewThisSimulator() throws {
+        try start()
+        let device = try XCTUnwrap(ProcessInfo.processInfo.environment["SIMULATOR_UDID"])
+        button("terminal-menu").tap()
+        button("Simulators").tap()
+        let row = app.descendants(matching: .any)["simulation-" + device].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12), app.debugDescription)
+        if !row.isHittable { presentedContent().swipeUp() }
+        row.tap()
+        let image = app.descendants(matching: .any)["simulator-image"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(button("simulator-control").isEnabled)
+        capture("Simulator preview")
+        XCTAssertTrue(button("simulator-back").isHittable)
+        let initial = image.frame
+        button("simulator-fullscreen").tap()
+        let restore = button("simulator-restore")
+        XCTAssertTrue(restore.isHittable)
+        XCTAssertFalse(app.buttons["simulator-control"].exists)
+        XCTAssertGreaterThanOrEqual(image.frame.height, initial.height - 2)
+        XCTAssertGreaterThanOrEqual(image.frame.width, initial.width - 2)
+        XCTAssertTrue(
+            image.frame.height > app.windows.firstMatch.frame.height * 0.8
+                || image.frame.width > app.windows.firstMatch.frame.width * 0.8)
+        capture("Full screen simulator")
+        try moveControls(restore, over: image)
+        restore.tap()
+        image.tap()
+        XCTAssertTrue(restore.waitForExistence(timeout: 4))
+        image.tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(button("simulator-control").isHittable)
+        button("Mark up").tap()
+        XCTAssertTrue(button("Undo").exists)
+    }
+
+    private func tapWrappedAddress(direct: Bool) throws {
+        if direct { try useDirectOnly() } else { try start() }
+        let grid = try newTestTerminal()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        // Put the URL at the top of a clean viewport. Use the local test
+        // website, never the network, the clipboard or a real browser.
+        app.typeText(
+            "printf '\\033[2J\\033[H  http://localhost:%s/\\n  ?week=w12&team=orange\\n  #plan.\\n' \"$(cat \"$HOME/preview-port\")\"\n"
+        )
+        button("keyboard").tap()
+        let text = expectation(for: NSPredicate(format: "value CONTAINS '#plan.'"), evaluatedWith: grid)
+        wait(for: [text], timeout: 5)
+        capture("Wrapped address in terminal", fold: false)
+        let value = app.staticTexts["link-address"].firstMatch
+        func tap(_ y: CGFloat) throws -> String {
+            grid.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: 32, dy: y)).tap()
+            XCTAssertTrue(value.waitForExistence(timeout: 3), app.debugDescription)
+            XCTAssertTrue(value.label.hasPrefix("http://localhost:"))
+            XCTAssertTrue(value.label.hasSuffix("/?week=w12&team=orange#plan"), value.label)
+            XCTAssertTrue(button("link-computer").isEnabled)
+            XCTAssertTrue(button("link-here").isHittable)
+            XCTAssertFalse(app.webViews.firstMatch.exists)
+            return value.label
+        }
+        let original = try tap(10)
+        capture("Link destination", fold: false)
+        button("link-cancel").tap()
+        XCTAssertTrue(value.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(grid.exists)
+        XCTAssertEqual(try tap(22), original)
+        button("link-computer").tap()
+        XCTAssertTrue(value.waitForNonExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(grid.exists)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        // Both test transports write only to the disposable fixture.
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        app.typeText("printf 'opened='; cat \"$HOME/opened-link\"; echo\n")
+        // The terminal's accessibility value separates physical rows. A
+        // narrow viewport can break the fixture's reply inside the URL.
+        let printed = ("opened=" + original).map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: #"\n?"#)
+        let returned = NSPredicate(format: "value MATCHES %@", "(?s).*" + printed + ".*")
+        wait(for: [expectation(for: returned, evaluatedWith: grid)], timeout: 6)
+        button("keyboard").tap()
+        XCTAssertEqual(try tap(34), original)
+        button("link-here").tap()
+        button("Open tunnel").tap()
+        XCTAssertTrue(
+            app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10),
+            app.debugDescription)
+        button("Close").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 4))
+        endTestTerminal(grid)
+    }
+
+    func testSSHWrappedWebAddress() throws { try tapWrappedAddress(direct: false) }
+    func testDirectWrappedWebAddress() throws { try tapWrappedAddress(direct: true) }
+
+    func testBrowserOverSSH() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        let first = app.webViews.staticTexts["A day near the shore"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
+        capture("Preview via SSH")
+        let link = app.webViews.links["Next story →"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        if !link.isHittable { app.webViews.firstMatch.swipeUp() }
+        link.tap()
+        XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 6))
+        button("page-options").tap()
+        button("page-capture").tap()
+        button("Capture and mark up").tap()
+        XCTAssertTrue(button("Undo").exists)
+        let center = app.coordinate(withNormalizedOffset: .init(dx: 0.42, dy: 0.46))
+        center.press(forDuration: 0.2, thenDragTo: center.withOffset(.init(dx: 52, dy: 30)))
+        XCTAssertTrue(button("Undo").isEnabled)
+        capture("Preview mark up")
+        button("Undo").tap()
+        XCTAssertFalse(button("Undo").isEnabled)
+    }
+
+    func testSaveAndRestoreTabs() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        let page = app.webViews.staticTexts["A day near the shore"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 10), app.debugDescription)
+        button("page-options").tap()
+        button("page-tabs").tap()
+        button("Tab groups").tap()
+        let field = app.textFields["tab-group-name"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Studio")
+        button("save-tab-group").tap()
+        button("open-tab-group").tap()
+        let openGroup = button("Open group")
+        capture("Confirm tab group")
+        openGroup.tap()
+        let close = app.buttons.matching(identifier: "close-browser-tab")
+        let select = app.buttons.matching(identifier: "select-browser-tab")
+        XCTAssertTrue(close.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        capture("Restored tabs")
+        XCTAssertEqual(close.count, 2, app.debugDescription)
+        XCTAssertEqual(select.count, 2)
+        XCTAssertTrue(select.element(boundBy: 1).isSelected)
+        button("page-options").tap()
+        let tabs = button("page-tabs")
+        XCTAssertTrue(tabs.isHittable)
+        // UIKit may dismiss the native menu when it changes displays.
+        // The selected page, ordering and the menu action must survive.
+        if capture("Page options"), !tabs.exists {
+            XCTAssertTrue(page.exists)
+            XCTAssertEqual(select.count, 2)
+            XCTAssertTrue(select.element(boundBy: 1).isSelected)
+            button("page-options").tap()
+        }
+        button("page-tabs").tap()
+        button("Move tab left").tap()
+        XCTAssertTrue(select.element(boundBy: 0).wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertEqual(select.count, 2)
+        capture("Reordered tabs")
+        close.element(boundBy: 0).tap()
+        XCTAssertTrue(close.firstMatch.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+    }
+
+    func testPageMovie() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        let first = app.webViews.staticTexts["A day near the shore"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
+        button("page-options").tap()
+        button("page-capture").tap()
+        button("Record page").tap()
+        XCTAssertTrue(button("stop-recording").exists)
+        capture("Recording")
+        app.webViews.firstMatch.swipeUp()
+        button("stop-recording").tap()
+        let remove = button("Discard recording")
+        XCTAssertTrue(remove.isEnabled)
+        capture("Page recording")
+        remove.tap()
+        button("page-options").tap()
+        button("page-capture").tap()
+        XCTAssertFalse(app.buttons["Review recording"].firstMatch.exists)
+        XCTAssertTrue(button("Record page").exists)
+    }
+
+    func testEditRemoteFile() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Files").tap()
+        let slug = "notes-" + String(UUID().uuidString.lowercased().prefix(6)) + ".txt"
+        let starter = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
+            .firstMatch
+        XCTAssertTrue(starter.waitForExistence(timeout: 6), app.debugDescription)
+        button("File options").tap()
+        button("New text file").tap()
+        let name = app.textFields["source-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 4), app.debugDescription)
+        name.tap()
+        name.typeText(slug)
+        let source = app.textViews["source-editor"]
+        XCTAssertTrue(source.waitForExistence(timeout: 4))
+        source.tap()
+        source.typeText("A clean build\n")
+        button("source-save").tap()
+        let file = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", slug)).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 6), app.debugDescription)
+        file.press(forDuration: 1)
+        button("Edit as text").tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 4))
+        XCTAssertEqual(source.value as? String, "A clean build\n")
+        source.tap()
+        source.typeText("Duo changes")
+        let edited = try XCTUnwrap(source.value as? String)
+        XCTAssertTrue(edited.contains("Duo changes"))
+        capture("Edit source")
+        button("Close").tap()
+        XCTAssertTrue(button("resume-file").exists)
+        capture("File draft")
+        button("resume-file").tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 4))
+        XCTAssertEqual(source.value as? String, edited)
+        button("source-save").tap()
+        button("Save changes").tap()
+        XCTAssertTrue(source.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(file.waitForExistence(timeout: 6))
+        file.press(forDuration: 1)
+        button("Edit as text").tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 4))
+        XCTAssertEqual(source.value as? String, edited)
+        button("Close").tap()
+        XCTAssertFalse(app.buttons["resume-file"].exists)
+    }
+
+    func testInvalidPortsDoNotStartATunnel() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Commands").tap()
+        button("Port forwarding").tap()
+        let remote = app.textFields["forward-remote"].firstMatch
+        XCTAssertTrue(remote.waitForExistence(timeout: 4))
+        remote.tap()
+        remote.typeText("70000")
+        XCTAssertTrue(app.staticTexts["forward-invalid-remote"].waitForExistence(timeout: 3))
+        let action = button("forward-start")
+        XCTAssertFalse(action.isEnabled)
+        button("forward-hide-keyboard").tap()
+        let local = app.textFields["forward-local"].firstMatch
+        local.tap()
+        local.typeText("80")
+        XCTAssertTrue(app.staticTexts["forward-invalid-local"].waitForExistence(timeout: 3))
+        XCTAssertFalse(action.isEnabled)
+        XCTAssertFalse(app.buttons["forward-copy"].exists)
+        capture("Invalid tunnel ports")
+    }
+
+    func testForwardPort() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Commands").tap()
+        button("Port forwarding").tap()
+        let field = app.textFields["forward-remote"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        field.tap()
+        field.typeText("3000")
+        let start = button("forward-start")
+        XCTAssertTrue(start.isEnabled && start.isHittable)
+        capture("Forward over keyboard")
+        start.tap()
+        XCTAssertTrue(button("forward-copy").exists)
+        capture("Local port")
+        let close = button("forward-close")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+    }
+
+    /// Use the simulator's full display for rotations. An app-only crop
+    /// can retain portrait coordinates after UIKit has changed orientation.
+    private func captureDisplay(_ name: String) {
+        capture(name, fullDisplay: true)
+    }
+
+    private func backgroundAndReturn() {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 6))
+        let background = app.wait(for: .runningBackground, timeout: 4) || app.state == .runningBackgroundSuspended
+        XCTAssertTrue(background, "Unexpected application state \(app.state.rawValue)")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 6))
+    }
+
+    func testConnectionEditorSurvivesInterruption() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        button("add-first-computer").tap()
+        let address = app.textFields["computer-address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 4))
+        address.tap()
+        address.typeText("workstation.local")
+        backgroundAndReturn()
+        waitForValue("workstation.local", of: address)
+        XCTAssertFalse(button("save-computer").isEnabled)
+        button("Cancel").tap()
+        XCTAssertTrue(button("add-first-computer").isHittable)
+    }
+
+    func testReturnToDraftInSelectedTerminal() throws {
+        try start()
+        button("terminal-overview").tap()
+        let review = app.staticTexts["Review"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 4))
+        review.tap()
+        let title = button("terminal-overview")
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), title.label)
+        button("compose").tap()
+        let field = app.textViews["compose-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        let draft = "Review after leaving the app"
+        field.typeText(draft)
+        for _ in 0..<2 {
+            backgroundAndReturn()
+            XCTAssertTrue(field.waitForExistence(timeout: 6))
+            waitForValue(draft, of: field)
+            field.tap()
+        }
+        capture("Return to draft")
+        button("Close").tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), title.label)
+        let grid = app.descendants(matching: .any)["terminal-canvas-3"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        let body = try XCTUnwrap(grid.value as? String)
+        XCTAssertFalse(body.contains(draft))
+        button("terminal-overview").tap()
+        let first = app.staticTexts["Moonship"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        first.tap()
+    }
+
+    func testFloatingTerminal() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("floating-picker").tap()
+        button("float-3").tap()
+        let swap = button("swap-floating")
+        XCTAssertTrue(swap.isHittable)
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        XCTAssertTrue(swap.label.contains("Swap"))
+        let title = app.descendants(matching: .any)["floating-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        XCTAssertTrue(title.label.contains("Review"))
+        capture("Floating terminal")
+        let bounds = app.frame
+        let origin = title.frame.midY
+        let offset = title.coordinate(withNormalizedOffset: .init(dx: 0.65, dy: 0.48))
+        let end = app.coordinate(withNormalizedOffset: .init(dx: 0.23, dy: 0.68))
+        offset.press(forDuration: 0.14, thenDragTo: end)
+        XCTAssertTrue(title.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertGreaterThan(title.frame.midY, origin + 10)
+        XCTAssertTrue(bounds.contains(title.frame))
+        button("minimize-floating").tap()
+        XCTAssertTrue(swap.waitForNonExistence(timeout: 4))
+        capture("Minimized terminal")
+        button("minimize-floating").tap()
+        button("swap-floating").tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Review"))
+        XCTAssertTrue(title.label.contains("Moonship"))
+        button("swap-floating").tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        button("stop-floating").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(button("keyboard").isEnabled)
+    }
+
+    private func directSettings(turkish: Bool = false) {
+        let settings = app.buttons["direct-settings"].firstMatch
+        for _ in 0..<4 where !settings.exists || !settings.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(settings.isHittable, app.debugDescription)
+        settings.tap()
+        XCTAssertTrue(
+            app.navigationBars[turkish ? "Doğrudan" : "Direct"].waitForExistence(timeout: 4), app.debugDescription)
+    }
+
+    private func findTailnet() throws {
+        try start()
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
+        readTailnet()
+    }
+
+    private func readTailnet() {
+        let search = app.buttons["discover-computers"].firstMatch
+        // A lazy list may keep an offscreen row in the hierarchy after
+        // disconnecting. Its activation point is outside the sheet.
+        let content = presentedContent()
+        for _ in 0..<4 {
+            if search.exists
+                && content.frame.insetBy(dx: 0, dy: 4).contains(CGPoint(x: search.frame.midX, y: search.frame.midY))
+                && search.isHittable
+            {
+                break
+            }
+            content.swipeDown()
+        }
+        XCTAssertTrue(search.isHittable, app.debugDescription)
+        search.tap()
+        XCTAssertTrue(app.navigationBars["Find computers"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["lan-discover"].exists)
+        capture("Find computers")
+        button("Tailscale").tap()
+        button("tailnet-refresh").tap()
+        XCTAssertTrue(app.buttons["tailnet-servers"].waitForExistence(timeout: 6), app.debugDescription)
+    }
+
+    func testFindOnlineComputers() throws {
+        try findTailnet()
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Atlas'")).firstMatch
+        if !card.exists || !card.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Pocket' OR label CONTAINS 'Offline'")).firstMatch
+                .exists)
+        capture("Tailscale computers")
+        if !card.isHittable { presentedContent().swipeUp() }
+        card.tap()
+        let address = app.textFields["computer-address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(address.value as? String, "100.96.1.7")
+        XCTAssertTrue(app.textFields["computer-user"].exists)
+        capture("Discovered SSH address")
+    }
+
+    func testFindServersFromTailscale() throws {
+        try findTailnet()
+        let filter = app.switches["verified-servers"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 3), app.debugDescription)
+        filter.coordinate(withNormalizedOffset: .init(dx: 0.91, dy: 0.5)).tap()
+        waitForValue("1", of: filter)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Atlas'")).firstMatch.exists)
+        capture("Verified computers")
+        button("tailnet-servers").tap()
+        let server = button("running-server")
+        XCTAssertTrue(server.label.contains("Python"), app.debugDescription)
+        capture("Tailscale servers")
+        server.tap()
+        button("Open tunnel").tap()
+        XCTAssertTrue(
+            app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10),
+            app.debugDescription)
+        capture("Preview from Tailscale")
+    }
+
+    private func pairDirect(turkish: Bool = false) throws {
+        try start(turkish: turkish)
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 5))
+        directSettings(turkish: turkish)
+        capture("Direct pairing")
+        button("direct-pair").tap()
+        let confirm = app.buttons["direct-confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(
+            app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 8),
+            app.debugDescription)
+    }
+
+    // Decoding and counting frames alone cannot catch a black display.
+    // Sample the actual UI and look for the colored bars in the owned
+    // fixture, away from every toolbar and presentation overlay.
+    private func checkLivePattern(_ canvas: XCUIElement) throws {
+        let frame = canvas.screenshot()
+        let image = try XCTUnwrap(frame.image.cgImage)
+        let w = 120
+        let h = 120
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        try bytes.withUnsafeMutableBytes { memory in
+            let bitmap = try XCTUnwrap(
+                CGContext(
+                    data: memory.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                    bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        var tint = 0
+        var light = 0
+        var above = 0
+        var below = 0
+        for y in 10..<(h - 10) {
+            for x in 10..<(w - 10) {
+                let index = (y * w + x) * 4
+                let r = Int(bytes[index])
+                let g = Int(bytes[index + 1])
+                let b = Int(bytes[index + 2])
+                if max(r, g, b) > 148 && max(r, g, b) - min(r, g, b) > 38 { tint += 1 }
+                if min(r, g, b) > 140 { light += 1 }
+                if r > 165 && r - b > 55 && g > 95 {
+                    if y < h / 2 { above += 1 } else { below += 1 }
+                }
+            }
+        }
+        print("CHECK visible colored", tint, "light", light, "orange top", above, "bottom", below)
+        if below <= above || tint <= 35 || light <= 12 {
+            let evidence = XCTAttachment(screenshot: frame)
+            evidence.name = "Unexpected video frame"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            captureDisplay("Video presentation")
+        }
+        XCTAssertGreaterThan(below, above, "The last orange bar must be below the title")
+        XCTAssertGreaterThan(tint, 35, "No colored video frame visible")
+        XCTAssertGreaterThan(light, 12, "The fixture title is missing")
+    }
+
+    func testOpenScreensRemoteDesktop() async throws {
+        try await openDesktopFixture(turkish: false)
+    }
+
+    func testTurkishOpenScreens() async throws {
+        try await openDesktopFixture(turkish: true)
+    }
+
+    private func openDesktopFixture(turkish: Bool) async throws {
+        let prefix = turkish ? "OpenScreens TR " : "OpenScreens "
+        let title = turkish ? "Uzak masaüstü" : "Remote desktop"
+        let controls = turkish ? "Denetimleri göster" : "Show Controls"
+        let clickLabel = turkish ? "Tıkla" : "Click"
+        let closeLabel = turkish ? "Bağlantıyı kes" : "Disconnect"
+        if turkish {
+            continueAfterFailure = false
+            app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR"]
+            app.launch()
+            XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+        } else {
+            try start()
+        }
+        let desktop = try XCTUnwrap(DemoDesktop.image(width: 1280, height: 800, style: .ocean))
+        let server = RFBTestServer(image: desktop)
+        let port = try await server.start()
+        defer { server.stop() }
+        button("terminal-menu").tap()
+        button("remote-desktop").tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), app.debugDescription)
+        capture(prefix + "connect")
+        button("VNC").tap()
+        let field = app.textFields["screen-port"].firstMatch
+        if !field.exists || !field.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        field.tap()
+        field.typeText(String(port))
+        waitForValue(String(port), of: field)
+        let done = app.buttons["screen-keyboard-done"].firstMatch
+        if done.isHittable { done.tap() }
+        let open = visibleButton("screen-open")
+        XCTAssertTrue(open.isEnabled, app.debugDescription)
+        open.tap()
+        let ready = await server.waitForEvents(timeout: .seconds(7)) { events in events.contains(.authenticated) }
+        XCTAssertTrue(ready, app.debugDescription)
+        let deck = app.buttons[turkish ? "İzleme dörtgeni paneli" : "Trackpad Deck"].firstMatch
+        XCTAssertTrue(deck.waitForExistence(timeout: 6), app.debugDescription)
+        capture(prefix + "desktop")
+        if !deck.isHittable, app.buttons[controls].firstMatch.exists { button(controls).tap() }
+        if !app.buttons[clickLabel].firstMatch.exists { deck.tap() }
+        let click = app.buttons[clickLabel].firstMatch
+        XCTAssertTrue(click.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(click.isHittable, app.debugDescription)
+        server.clearEvents()
+        click.tap()
+        let clicked = await server.waitForEvents(timeout: .seconds(2)) { events in
+            events.contains { event in
+                if case .pointer(_, _, let buttons) = event { return buttons == 1 }
+                return false
+            }
+        }
+        XCTAssertTrue(clicked, "A tap on the deck did not reach the remote desktop")
+        capture(prefix + "trackpad")
+        XCTAssertTrue(click.isHittable, "The selected trackpad must survive a display change")
+        let disconnect = app.buttons[closeLabel].firstMatch
+        if !disconnect.isHittable, app.buttons[controls].firstMatch.exists { button(controls).tap() }
+        if !disconnect.isHittable, app.buttons[turkish ? "Diğer" : "More"].firstMatch.exists {
+            button(turkish ? "Diğer" : "More").tap()
+        }
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 4), app.debugDescription)
+        disconnect.tap()
+        if app.buttons[closeLabel].firstMatch.waitForExistence(timeout: 1.5) {
+            let buttons = app.buttons.matching(identifier: closeLabel).allElementsBoundByIndex.filter {
+                $0.isHittable
+            }
+            buttons.last?.tap()
+        }
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), app.debugDescription)
+        let closed = await server.waitForEvents(timeout: .seconds(4)) { events in events.contains(.disconnected) }
+        XCTAssertTrue(closed)
+    }
+    func testPairedPreviewLeavesShellStopped() throws {
+        try pairDirect()
+        let disconnect = app.buttons["Disconnect"].firstMatch
+        for _ in 0..<4 where !disconnect.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(disconnect.isHittable, app.debugDescription)
+        disconnect.tap()
+        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        readTailnet()
+        XCTAssertTrue(
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Studio' AND label CONTAINS 'Direct'")).firstMatch
+                .exists, app.debugDescription)
+        capture("Paired computers")
+        button("tailnet-servers").tap()
+        let server = app.buttons["running-server"].firstMatch
+        XCTAssertTrue(server.waitForExistence(timeout: 9), app.debugDescription)
+        server.tap()
+        button("Open tunnel").tap()
+        let first = app.webViews.staticTexts["A day near the shore"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
+        capture("Paired preview")
+        let link = app.webViews.links["Next story →"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 6), app.debugDescription)
+        if !link.isHittable { app.webViews.firstMatch.swipeUp() }
+        link.tap()
+        XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 8))
+        button("Back").tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        button("Close").tap()
+        XCTAssertTrue(app.navigationBars["Development servers"].waitForExistence(timeout: 6), app.debugDescription)
+        button("Close").tap()
+        XCTAssertTrue(
+            app.buttons["Disconnected, Read only"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["keyboard"].firstMatch.exists)
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Disconnect"].firstMatch.exists)
+    }
+
+    private func useDirectOnly(turkish: Bool = false) throws {
+        try pairDirect(turkish: turkish)
+        directSettings(turkish: turkish)
+        button(turkish ? "Yalnızca Direct" : "Direct only").tap()
+        let apply = app.buttons["direct-apply"].firstMatch
+        if !apply.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(apply.isHittable, app.debugDescription)
+        apply.tap()
+        XCTAssertTrue(app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["connection-live"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(app.buttons["Port forwarding"].exists)
+        button(turkish ? "Kapat" : "Close").tap()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    func testDirectOnlyDevelopmentServer() throws {
+        try useDirectOnly()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        let search = app.buttons["browser-find-servers"].firstMatch
+        if !search.isHittable { presentedContent().swipeUp() }
+        search.tap()
+        let server = app.buttons["running-server"].firstMatch
+        XCTAssertTrue(server.waitForExistence(timeout: 6), app.debugDescription)
+        capture("Development servers")
+        server.tap()
+        button("Open tunnel").tap()
+        let first = app.webViews.staticTexts["A day near the shore"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
+        capture("Preview over Direct")
+        let link = app.webViews.links["Next story →"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 6))
+        if !link.isHittable { app.webViews.firstMatch.swipeUp() }
+        link.tap()
+        XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    func testPairedWindowAndDesktopWithoutTerminal() throws {
+        try pairDirect()
+        let disconnect = app.buttons["Disconnect"].firstMatch
+        for _ in 0..<4 where !disconnect.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(disconnect.isHittable, app.debugDescription)
+        disconnect.tap()
+        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        let live = app.buttons["connection-live"].firstMatch
+        for _ in 0..<4 where !live.isHittable { presentedContent().swipeDown() }
+        XCTAssertTrue(live.isHittable, app.debugDescription)
+        live.tap()
+        let entry = app.buttons["live-source-sample-web"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
+        if !entry.isHittable { presentedContent().swipeUp() }
+        entry.tap()
+        let rate = app.staticTexts["live-stats"].firstMatch
+        let ready = expectation(for: NSPredicate(format: "label CONTAINS 'fps'"), evaluatedWith: rate)
+        wait(for: [ready], timeout: 8)
+        try checkLivePattern(app.descendants(matching: .any)["live-canvas"].firstMatch)
+        XCTAssertFalse(app.buttons["live-release"].exists)
+        button("live-close").tap()
+        let desktop = app.buttons["live-desktop"].firstMatch
+        for _ in 0..<4 where !desktop.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(desktop.isHittable, app.debugDescription)
+        desktop.tap()
+        XCTAssertTrue(app.navigationBars["Remote desktop"].waitForExistence(timeout: 6), app.debugDescription)
+        button("Close").tap()
+        let bar = app.buttons["Disconnected, Read only"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+        bar.tap()
+        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testLiveOptionsDuringFrameUpdates() throws {
+        try pairDirect()
+        visibleButton("connection-live").tap()
+        visibleButton("live-source-sample-mac").tap()
+        let stats = app.staticTexts["live-stats"].firstMatch
+        let ready = expectation(for: NSPredicate(format: "label CONTAINS 'fps'"), evaluatedWith: stats)
+        wait(for: [ready], timeout: 8)
+        let options = button("live-options")
+        for i in 0..<3 {
+            options.tap()
+            let choice = button(i == 1 ? "Fit screen" : "live-fill")
+            let label = choice.frame
+            // Keep the menu open across multiple stats updates. A menu
+            // that was reinstalled can momentarily survive in the AX tree
+            // but miss the tap or move the target underneath it.
+            for _ in 0..<10 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.23))
+                XCTAssertTrue(choice.exists && choice.isHittable)
+                XCTAssertEqual(choice.frame.midY, label.midY, accuracy: 2)
+            }
+            choice.tap()
+            XCTAssertTrue(choice.waitForNonExistence(timeout: 3), app.debugDescription)
+            XCTAssertTrue(options.isHittable)
+        }
+        button("live-close").tap()
+    }
+
+    func testLiveTrackpad() throws {
+        try pairDirect()
+        let live = app.buttons["connection-live"].firstMatch
+        for _ in 0..<4 where !live.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(live.isHittable, app.debugDescription)
+        live.tap()
+        let item = button("live-source-sample-mac")
+        if !item.isHittable { presentedContent().swipeUp() }
+        item.tap()
+        let pad = app.descendants(matching: .any)["live-trackpad"].firstMatch
+        let canvas = app.descendants(matching: .any)["live-canvas"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(pad.exists)
+        button("live-control").tap()
+        XCTAssertTrue(app.buttons["live-toggle-pad"].waitForExistence(timeout: 6), app.debugDescription)
+        if !pad.exists { button("live-toggle-pad").tap() }
+        XCTAssertTrue(pad.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(pad.isHittable)
+        XCTAssertFalse(pad.frame.intersects(canvas.frame))
+        let origin = pad.coordinate(withNormalizedOffset: .init(dx: 0.28, dy: 0.62))
+        let end = pad.coordinate(withNormalizedOffset: .init(dx: 0.66, dy: 0.35))
+        origin.press(forDuration: 0.03, thenDragTo: end)
+        let stats = app.staticTexts["live-stats"].firstMatch
+        let confirmed = expectation(for: NSPredicate(format: "label CONTAINS 'ms'"), evaluatedWith: stats)
+        wait(for: [confirmed], timeout: 5)
+        try checkLivePattern(canvas)
+        capture("Trackpad on live window")
+        button("live-pad-click").tap()
+        button("live-pad-right").tap()
+        XCTAssertTrue(app.buttons["live-release"].isHittable)
+        button("live-toggle-pad").tap()
+        XCTAssertTrue(pad.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(canvas.waitForExistence(timeout: 3))
+        button("live-release").tap()
+        XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 5))
+        XCTAssertFalse(pad.exists)
+        button("live-close").tap()
+    }
+
+    func testLiveWindows() throws {
+        try pairDirect()
+        let live = app.buttons["connection-live"].firstMatch
+        for _ in 0..<4 where !live.exists || !live.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(live.isHittable, app.debugDescription)
+        live.tap()
+        XCTAssertTrue(app.navigationBars["Live screens"].waitForExistence(timeout: 5), app.debugDescription)
+        for label in ["sample-web", "sample-mac", "sample-sim"] {
+            let entry = app.buttons["live-source-" + label].firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
+            if !entry.isHittable { presentedContent().swipeUp() }
+            if label == "sample-web" { capture("Live sources") }
+            entry.tap()
+            let canvas = app.descendants(matching: .any)["live-canvas"].firstMatch
+            XCTAssertTrue(canvas.waitForExistence(timeout: 7), app.debugDescription)
+            let rate = app.staticTexts["live-stats"].firstMatch
+            let ready = expectation(for: NSPredicate(format: "label CONTAINS 'fps'"), evaluatedWith: rate)
+            wait(for: [ready], timeout: 6)
+            print("CHECK viewer", label, rate.label)
+            capture("Live " + label)
+            try checkLivePattern(canvas)
+            button("live-control").tap()
+            XCTAssertTrue(app.buttons["live-release"].waitForExistence(timeout: 4), app.debugDescription)
+            canvas.coordinate(withNormalizedOffset: .init(dx: 0.74, dy: 0.5)).tap()
+            let response = expectation(for: NSPredicate(format: "label CONTAINS 'ms'"), evaluatedWith: rate)
+            wait(for: [response], timeout: 4)
+            print("CHECK control", rate.label)
+            capture(label == "sample-web" ? "Control ack" : "Control ack " + label)
+            button("live-options").tap()
+            button("cut-fixture-video").tap()
+            let control = app.buttons["live-control"].firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 6), app.debugDescription)
+            let resumed = expectation(
+                for: NSPredicate(format: "label CONTAINS 'fps' AND NOT label CONTAINS 'ms'"), evaluatedWith: rate)
+            wait(for: [resumed], timeout: 8)
+            XCTAssertTrue(control.isEnabled)
+            XCTAssertFalse(app.buttons["live-release"].exists)
+            try checkLivePattern(canvas)
+            XCTAssertTrue(control.isHittable && canvas.isHittable, app.debugDescription)
+            XCTAssertFalse(app.alerts.firstMatch.exists)
+            let note = app.staticTexts["live-notice"].firstMatch
+            XCTAssertTrue(note.waitForExistence(timeout: 3))
+            XCTAssertFalse(canvas.frame.intersects(note.frame))
+            capture(label == "sample-web" ? "Restored view only" : "Restored view only " + label)
+            control.tap()
+            XCTAssertTrue(note.waitForNonExistence(timeout: 3))
+            XCTAssertTrue(app.buttons["live-release"].waitForExistence(timeout: 5), app.debugDescription)
+            button("live-release").tap()
+            XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 4))
+            if label == "sample-web" {
+                button("live-options").tap()
+                button("Low data").tap()
+                let reduced = expectation(
+                    for: NSPredicate(format: "label CONTAINS '960' AND label CONTAINS 'fps'"), evaluatedWith: rate)
+                wait(for: [reduced], timeout: 8)
+                capture("Live low data")
+                try checkLivePattern(canvas)
+                button("live-options").tap()
+                button("live-fill").tap()
+                capture("Live filled", fold: false)
+                canvas.tap()
+                let restore = button("Show controls")
+                try moveControls(restore, over: canvas)
+                restore.tap()
+                button("live-options").tap()
+                button("Fit screen").tap()
+                try checkLivePattern(canvas)
+            }
+            button("live-close").tap()
+        }
+    }
+
+    func testDirectPairingAndRevocation() throws {
+        try pairDirect()
+        let active = app.staticTexts["Direct · QUIC"].firstMatch
+        directSettings()
+        XCTAssertTrue(active.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Direct transport")
+        let ping = visibleButton("direct-check")
+        if !ping.isHittable { presentedContent().swipeUp() }
+        ping.tap()
+        let result = expectation(
+            for: NSPredicate(format: "label CONTAINS 'Verified round trip' AND label CONTAINS 'ms'"),
+            evaluatedWith: ping)
+        wait(for: [result], timeout: 8)
+        XCTAssertTrue(ping.isHittable, app.debugDescription)
+        capture("Direct measurement")
+        let revoke = app.buttons["Revoke on Mac"].firstMatch
+        for _ in 0..<4 where !revoke.exists || !revoke.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(revoke.isHittable, app.debugDescription)
+        revoke.tap()
+        let confirmed = app.buttons.matching(identifier: "Revoke on Mac").allElementsBoundByIndex.last { $0.isHittable }
+        try XCTUnwrap(confirmed).tap()
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 8), app.debugDescription)
+        directSettings()
+        XCTAssertTrue(app.buttons["direct-pair"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(active.exists)
+    }
+
+    func testStandbyWithoutEndingMyTerminal() throws {
+        try start()
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
+        let toggle = app.switches["live-standby"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        let list = presentedContent()
+        if !toggle.isHittable || toggle.frame.maxY > list.frame.maxY {
+            list.swipeUp()
+        }
+        XCTAssertTrue(toggle.isHittable)
+        waitForValue("0", of: toggle)
+        let handle = toggle.coordinate(withNormalizedOffset: .init(dx: 0.91, dy: 0.5))
+        handle.tap()
+        waitForValue("1", of: toggle)
+        let ready = expectation(for: NSPredicate(format: "label CONTAINS 'Ready'"), evaluatedWith: toggle)
+        wait(for: [ready], timeout: 6)
+        XCTAssertTrue(toggle.isHittable)
+        capture("Standby ready")
+        handle.tap()
+        waitForValue("0", of: toggle)
+        XCTAssertFalse(toggle.label.contains("Ready"))
+        button("Close").tap()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        XCTAssertTrue(try XCTUnwrap(grid.value as? String).contains("Build succeeded"))
+        XCTAssertTrue(button("keyboard").isEnabled)
+    }
+
+    // Exercise the sidebar itself. The overview sheet follows a different
+    // navigation path and can succeed even while the compact list is stuck.
+    func testSidebarOpensSelectedTerminal() throws {
+        try start()
+        try switchFromSidebar()
+    }
+
+    func testDirectSidebarInTurkish() throws {
+        try useDirectOnly(turkish: true)
+        backgroundAndReturn()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 10), app.debugDescription)
+        try switchFromSidebar()
+    }
+
+    private func switchFromSidebar() throws {
+        func choose(_ id: Int, _ title: String) {
+            let active = app.buttons["terminal-overview"].firstMatch
+            let back = app.buttons["BackButton"].firstMatch
+            let compact = back.exists && back.isHittable
+            let row = app.buttons["terminal-\(id)"].firstMatch
+            if compact {
+                back.tap()
+                XCTAssertTrue(active.waitForNonExistence(timeout: 4), app.debugDescription)
+            } else if !row.exists || !row.isHittable {
+                connectSimulatedKeyboard()
+                app.typeKey("s", modifierFlags: [.command, .control])
+            }
+            let list = app.scrollViews["terminal-list-scroll"].firstMatch
+            let footer = app.buttons["list-computers"].firstMatch
+            XCTAssertTrue(footer.waitForExistence(timeout: 4) && list.exists, app.debugDescription)
+            XCTAssertLessThanOrEqual(list.frame.maxY, footer.frame.minY + 1)
+            // Long-lived helpers may push the next session below the fold.
+            // Reveal it before the only tap. A partially visible row can
+            // be marked hittable with its center behind a toolbar.
+            for _ in 0..<5 where row.exists && !list.frame.contains(row.frame) {
+                if row.frame.maxY > list.frame.maxY {
+                    list.swipeUp(velocity: .slow)
+                } else if row.frame.minY < list.frame.minY {
+                    list.swipeDown(velocity: .slow)
+                } else {
+                    break
+                }
+            }
+            XCTAssertTrue(row.waitForExistence(timeout: 5) && row.isHittable, app.debugDescription)
+            XCTAssertGreaterThanOrEqual(row.frame.minY + 1, list.frame.minY)
+            XCTAssertLessThanOrEqual(row.frame.maxY, footer.frame.minY + 1)
+            capture("Sidebar before " + title)
+            row.tap()
+            XCTAssertTrue(active.waitForExistence(timeout: 4), app.debugDescription)
+            XCTAssertTrue(active.wait(for: \.label, toEqual: title + ", Studio", timeout: 4), app.debugDescription)
+            if compact { XCTAssertTrue(row.waitForNonExistence(timeout: 4), app.debugDescription) }
+            let canvas = app.descendants(matching: .any)["terminal-canvas-\(id)"].firstMatch
+            XCTAssertTrue(canvas.waitForExistence(timeout: 4) && canvas.isHittable, app.debugDescription)
+            XCTAssertTrue(button("keyboard").isHittable)
+        }
+
+        choose(2, "Keyboard")
+        let token = "sidebar-" + UUID().uuidString.prefix(6)
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        app.typeText(String(token) + "\n")
+        button("keyboard").tap()
+        let echo = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
+        let received = expectation(for: NSPredicate(format: "value CONTAINS %@", String(token)), evaluatedWith: echo)
+        wait(for: [received], timeout: 5)
+        capture("Sidebar receiving terminal")
+        choose(2, "Keyboard")
+        choose(3, "Review")
+        choose(1, "Moonship")
+        let original = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertFalse(try XCTUnwrap(original.value as? String).contains(token))
+    }
+
+    // Use a real two-finger gesture. A button which presents the same
+    // destinations cannot verify the terminal recognizer or its hit areas.
+    func testPinchAcrossTerminalGroups() throws {
+        try start()
+        func canvas(_ id: Int) -> XCUIElement {
+            app.descendants(matching: .any)["terminal-canvas-\(id)"].firstMatch
+        }
+        let grid = canvas(1)
+        XCTAssertTrue(grid.waitForExistence(timeout: 6))
+        grid.pinch(withScale: 0.4, velocity: -1.6)
+        let second = button("zoom-terminal-2")
+        let first = button("zoom-terminal-1")
+        XCTAssertTrue(second.isHittable && first.isHittable)
+        XCTAssertFalse(first.frame.intersects(second.frame))
+        let roomy = min(app.frame.width, app.frame.height) >= 600
+        XCTAssertEqual(first.frame.midY, second.frame.midY, accuracy: 2)
+        XCTAssertLessThan(first.frame.midX, second.frame.midX)
+        if !roomy { XCTAssertFalse(app.buttons["zoom-split-1"].exists) }
+        capture("Pinch overview")
+        // Start on both buttons. A gesture over the seam must keep
+        // focus on the active side, including after changing selection.
+        let pair = app.descendants(matching: .any)["zoom-group-1"].firstMatch
+        XCTAssertTrue(pair.waitForExistence(timeout: 3), app.debugDescription)
+        if !roomy {
+            pair.pinch(withScale: 2.2, velocity: 2.4)
+            XCTAssertTrue(grid.waitForExistence(timeout: 4), app.debugDescription)
+            XCTAssertFalse(canvas(2).exists)
+            grid.pinch(withScale: 0.4, velocity: -1.6)
+            XCTAssertTrue(second.waitForExistence(timeout: 4))
+        }
+        second.pinch(withScale: 2.2, velocity: 2.4)
+        let title = button("terminal-overview")
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5), app.debugDescription)
+        XCTAssertTrue(canvas(2).waitForExistence(timeout: 4))
+        XCTAssertFalse(grid.exists)
+        capture("Focused pane")
+        canvas(2).pinch(withScale: 0.39, velocity: -1.7)
+        XCTAssertTrue(pair.waitForExistence(timeout: 4))
+        if !roomy {
+            pair.pinch(withScale: 2.2, velocity: 2.4)
+            XCTAssertTrue(canvas(2).waitForExistence(timeout: 4), app.debugDescription)
+            XCTAssertFalse(grid.exists)
+            canvas(2).pinch(withScale: 0.39, velocity: -1.7)
+        }
+        if roomy {
+            button("zoom-split-1").tap()
+            XCTAssertTrue(grid.waitForExistence(timeout: 5) && grid.isHittable, app.debugDescription)
+            XCTAssertTrue(canvas(2).isHittable)
+            let left = canvas(1).frame
+            let right = canvas(2).frame
+            XCTAssertFalse(left.intersects(right), "First pane \(left), second pane \(right)\n\(app.debugDescription)")
+            capture("Opened split")
+            grid.pinch(withScale: 2.1, velocity: 2.5)
+            XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 5))
+            XCTAssertTrue(canvas(2).waitForNonExistence(timeout: 4))
+            grid.pinch(withScale: 0.42, velocity: -1.6)
+        } else {
+            button("zoom-terminal-1").tap()
+            XCTAssertTrue(grid.waitForExistence(timeout: 5))
+            XCTAssertFalse(canvas(2).exists)
+            grid.pinch(withScale: 0.42, velocity: -1.6)
+            let last = app.buttons["zoom-terminal-3"].firstMatch
+            if !last.isHittable { presentedContent().swipeUp() }
+        }
+        button("zoom-terminal-3").tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 5))
+        XCTAssertTrue(canvas(3).waitForExistence(timeout: 3))
+        XCTAssertTrue(button("keyboard").isHittable)
+        canvas(3).pinch(withScale: 0.4, velocity: -1.6)
+        let review = button("zoom-terminal-3")
+        XCTAssertTrue(review.isHittable && review.isSelected, app.debugDescription)
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        let a = first.frame
+        let b = review.frame
+        XCTAssertTrue(a.maxY <= b.minY || (a.maxX <= b.minX && a.minY < b.maxY), app.debugDescription)
+        capture("Sidebar order with last selected")
+    }
+
+    func testSwipeBetweenPanes() throws {
+        try start()
+        let title = button("terminal-overview")
+        let first = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        let second = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let wasSplit = second.exists
+        if wasSplit { button("pane-fullscreen-1").tap() }
+        XCTAssertFalse(second.exists)
+        let input = app.textViews["terminal-input"].firstMatch
+        if wasSplit { first.tap() } else { button("keyboard").tap() }
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        first.swipeLeft()
+        XCTAssertTrue(second.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(first.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        capture("Swipe to adjacent pane", fold: false)
+        second.swipeRight()
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(second.waitForNonExistence(timeout: 3))
+        if wasSplit { button("pane-restore").tap() }
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 4))
+        XCTAssertTrue(button("keyboard").isHittable)
+    }
+
+    func testPanelFullScreen() throws {
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        let other = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 6))
+        let sibling = other.exists
+        let original = grid.frame
+        let maximize = button("pane-fullscreen-1")
+        XCTAssertTrue(maximize.isHittable, app.debugDescription)
+        capture("Terminal expand button")
+        maximize.tap()
+        let exit = button("pane-restore")
+        XCTAssertTrue(exit.isHittable)
+        XCTAssertFalse(other.exists)
+        XCTAssertFalse(app.buttons["keyboard"].exists)
+        XCTAssertGreaterThan(grid.frame.width * grid.frame.height, original.width * original.height)
+        capture("Full screen terminal")
+        XCTAssertTrue(exit.isHittable)
+        exit.tap()
+        XCTAssertTrue(button("keyboard").isHittable)
+        XCTAssertTrue(grid.isHittable)
+        XCTAssertEqual(other.exists, sibling)
+        capture("Restored terminal")
+        if sibling {
+            button("pane-fullscreen-2").tap()
+            XCTAssertTrue(other.isHittable)
+            XCTAssertFalse(grid.exists)
+            button("pane-restore").tap()
+            XCTAssertTrue(grid.waitForExistence(timeout: 4))
+            XCTAssertEqual(button("terminal-overview").label, "Keyboard, Studio")
+        }
+    }
+
+    func testSwitchTerminals() throws {
+        try start()
+        button("terminal-overview").tap()
+        XCTAssertTrue(app.staticTexts["Review"].waitForExistence(timeout: 4), app.debugDescription)
+        let create = button("overview-new-terminal")
+        XCTAssertTrue(create.isHittable)
+        XCTAssertGreaterThanOrEqual(create.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(create.frame.height, 44)
+        capture("Overview")
+        app.staticTexts["Review"].firstMatch.tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Review"))
+        button("terminal-overview").tap()
+        app.staticTexts["Moonship"].firstMatch.tap()
+    }
+
+    func testDrawingToCompose() throws {
+        try start()
+        button("more-keys").tap()
+        button("draw-shortcut").tap()
+        let pad = app.descendants(matching: .any)["drawing-pad"].firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 3), app.debugDescription)
+        capture("Drawing")
+        let startPoint = pad.coordinate(withNormalizedOffset: .init(dx: 0.23, dy: 0.65))
+        startPoint.press(forDuration: 0.12, thenDragTo: startPoint.withOffset(.init(dx: 118, dy: -103)))
+        XCTAssertTrue(app.textViews["compose-message"].waitForExistence(timeout: 4), app.debugDescription)
+        capture("Draw to compose")
+    }
+
+    private func visibleButton(_ identifier: String) -> XCUIElement {
+        let target = app.buttons[identifier].firstMatch
+        for _ in 0..<6 where !target.exists || !target.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(target.isHittable, identifier + " " + app.debugDescription)
+        return target
+    }
+
+    func testWelcomeAndAddressInTurkish() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR",
+        ]
+        app.launch()
+        let first = button("add-first-computer")
+        XCTAssertTrue(first.isHittable)
+        XCTAssertTrue(button("welcome-settings").isHittable)
+        XCTAssertEqual(first.label, "Bilgisayar ekle")
+        capture("Welcome TR")
+        first.tap()
+        let save = button("save-computer")
+        _ = visibleButton("computer-find")
+        let address = app.textFields["computer-address"].firstMatch
+        if !address.isHittable { presentedContent().swipeDown() }
+        let username = app.textFields["computer-user"].firstMatch
+        let port = app.textFields["computer-port"].firstMatch
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(address.waitForExistence(timeout: 4))
+        address.tap()
+        address.typeText("mac.local\n")
+        XCTAssertTrue(username.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        app.typeText("sample")
+        waitForValue("sample", of: username)
+        let accessory = app.buttons["connection-keyboard-done"].firstMatch
+        if accessory.isHittable {
+            XCTAssertLessThanOrEqual(username.frame.maxY, accessory.frame.minY - 4)
+        }
+        XCTAssertTrue(save.isEnabled)
+        capture("Connection fields TR")
+        if !port.isHittable { presentedContent().swipeUp() }
+        port.tap()
+        port.typeText("99999")
+        waitForValue("99999", of: port)
+        XCTAssertFalse(save.isEnabled)
+        let hint = app.staticTexts["connection-hint"].firstMatch
+        let range = app.staticTexts["connection-port-range"].firstMatch
+        XCTAssertTrue(range.waitForExistence(timeout: 3))
+        XCTAssertTrue(range.isHittable)
+        XCTAssertFalse(hint.exists)
+        XCTAssertGreaterThanOrEqual(range.frame.minY, port.frame.maxY - 1)
+        capture("Invalid port TR")
+        let done = app.buttons["connection-keyboard-done"].firstMatch
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+        XCTAssertTrue(hint.waitForExistence(timeout: 4))
+        XCTAssertFalse(range.exists)
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(app.staticTexts["Kullanıcı adı"].firstMatch.exists)
+    }
+
+    func testKeyboardToWorkspaceInTurkish() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR"]
+        app.launch()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+        button("keyboard").tap()
+        let escape = button("strip-key-1")
+        XCTAssertTrue(escape.isHittable)
+        XCTAssertGreaterThanOrEqual(escape.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(escape.frame.height, 44)
+        capture("Key strip TR")
+        button("terminal-menu").tap()
+        let commands = button("workspace-commands")
+        XCTAssertTrue(commands.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        capture("Workspace tools TR")
+        let settings = visibleButton("terminal-settings")
+        XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Ayarlar"].waitForExistence(timeout: 4), app.debugDescription)
+        capture("Settings TR")
+        button("Kapat").tap()
+        button("terminal-menu").tap()
+        let computers = visibleButton("Bilgisayarlar")
+        XCTAssertGreaterThanOrEqual(computers.frame.height, 44)
+        capture("Workspace destinations TR")
+        computers.tap()
+        XCTAssertTrue(app.navigationBars["Bilgisayarlar"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testDrawingGuide() throws {
+        try start()
+        button("more-keys").tap()
+        button("draw-shortcut").tap()
+        button("drawing-guide").tap()
+        XCTAssertTrue(app.navigationBars["Drawn shortcuts"].waitForExistence(timeout: 5))
+        capture("Drawn shortcuts guide")
+        button("Close").tap()
+        XCTAssertTrue(button("drawing-cancel").isHittable)
+        button("drawing-cancel").tap()
+        XCTAssertTrue(button("terminal-overview").isHittable)
+    }
+
+    func testOverviewFilter() throws {
+        try start()
+        button("terminal-overview").tap()
+        button("overview-filter").tap()
+        let field = app.descendants(matching: .any)["overview-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3), app.debugDescription)
+        field.tap()
+        field.typeText("no-such-window")
+        let reset = button("overview-clear-search")
+        XCTAssertTrue(reset.isHittable)
+        XCTAssertFalse(app.buttons["overview-new-terminal"].exists)
+        capture("No matching terminals")
+        reset.tap()
+        XCTAssertTrue(button("overview-terminal-1").exists)
+        field.tap()
+        field.typeText("review studio")
+        let result = button("overview-terminal-3")
+        XCTAssertTrue(result.isHittable, app.debugDescription)
+        XCTAssertFalse(app.buttons["overview-terminal-1"].exists)
+        capture("Filtered terminals")
+        button("overview-clear").tap()
+        XCTAssertTrue(app.buttons["overview-terminal-1"].waitForExistence(timeout: 3))
+        button("overview-filter").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        button("overview-terminal-1").tap()
+        XCTAssertTrue(button("terminal-overview").isHittable)
+    }
+
+    func testLiveSearchAndKeyboardRotation() throws {
+        let device = XCUIDevice.shared
+        let initial = device.orientation
+        defer {
+            device.orientation =
+                [.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight].contains(initial)
+                ? initial : .portrait
+        }
+        try pairDirect()
+        visibleButton("connection-live").tap()
+        XCTAssertTrue(app.buttons["live-filter"].waitForExistence(timeout: 8))
+        button("live-filter").tap()
+        let field = app.descendants(matching: .any)["live-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("nothing-matches")
+        let reset = button("live-clear-search")
+        XCTAssertTrue(reset.isHittable)
+        capture("No matching windows")
+        reset.tap()
+        XCTAssertTrue(button("live-source-sample-web").exists)
+        field.tap()
+        field.typeText("simulator")
+        let item = button("live-source-sample-sim")
+        XCTAssertTrue(item.isHittable)
+        XCTAssertFalse(app.buttons["live-source-sample-web"].exists)
+        capture("Filtered windows")
+        item.tap()
+        let canvas = app.descendants(matching: .any)["live-canvas"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 8), app.debugDescription)
+        button("live-control").tap()
+        button("live-keyboard").tap()
+        let input = app.textFields["live-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 4), app.debugDescription)
+        input.tap()
+        input.typeText("preview")
+        let send = button("live-send")
+        XCTAssertTrue(send.isHittable && send.isEnabled)
+        capture("Live text")
+        device.orientation = .landscapeLeft
+        waitForValue("preview", of: input)
+        XCTAssertTrue(send.isHittable && button("live-release").isHittable, app.debugDescription)
+        XCTAssertGreaterThan(canvas.frame.height, 50)
+        XCTAssertFalse(canvas.frame.intersects(input.frame))
+        captureDisplay("Live text landscape")
+        send.tap()
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 3))
+        device.orientation = .portrait
+        button("live-release").tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 4))
+        button("live-close").tap()
+    }
+
+    func testTerminalOptions() throws {
+        try start()
+        button("terminal-menu").tap()
+        let settings = button("Settings")
+        for item in [
+            "New terminal", "Activity", "Commands", "Files", "remote-desktop", "Simulators", "terminal-actions",
+        ] {
+            let entry = button(item)
+            XCTAssertTrue(entry.isHittable, item)
+            XCTAssertTrue(app.frame.contains(CGPoint(x: entry.frame.midX, y: entry.frame.midY)), item)
+        }
+        capture("Terminal options")
+        XCTAssertTrue(settings.isHittable)
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 4), app.debugDescription)
+    }
+
+    func testActivityFilter() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Activity").tap()
+        XCTAssertTrue(button("start-activity").exists)
+        capture("Activity")
+        let entries = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'activity-entry-'"))
+        let waiting = entries.matching(NSPredicate(format: "label CONTAINS 'Review'")).firstMatch
+        let working = entries.matching(NSPredicate(format: "label CONTAINS 'Keyboard'")).firstMatch
+        XCTAssertTrue(waiting.exists && working.exists, app.debugDescription)
+        let filter = button("activity-section-waiting")
+        filter.tap()
+        XCTAssertTrue(filter.isSelected)
+        XCTAssertTrue(working.waitForNonExistence(timeout: 3), app.debugDescription)
+        waiting.tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Review"))
+    }
+
+    func testSavedChatsAreOptInAndClearedOnBackground() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Activity").tap()
+        button("saved-chats").tap()
+        let load = button("read-chats")
+        let row = app.buttons["chat-item-0"].firstMatch
+        XCTAssertFalse(row.exists)
+        capture("Read saved chats")
+        load.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertTrue(row.label.contains("How does the sky look tonight?"), row.label)
+        capture("Select conversation")
+        for name in ["Claude", "Pi", "OpenCode"] {
+            button(name).tap()
+            XCTAssertFalse(row.exists)
+            button("read-chats").tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 7), app.debugDescription)
+            XCTAssertTrue(row.label.contains("How does the sky look tonight?"), row.label)
+        }
+        row.tap()
+        let title = app.staticTexts["Tonight"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertFalse(app.debugDescription.contains("INTERNAL-FIXTURE-CONTENT"))
+        capture("Conversation history")
+        button("chat-options").tap()
+        button("review-resume").tap()
+        XCTAssertTrue(button("confirm-resume").exists)
+        button("Close").tap()
+        button("chat-options").tap()
+        button("Follow for 5 minutes").tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 6))
+        let hidden = app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended
+        XCTAssertTrue(hidden)
+        app.activate()
+        XCTAssertTrue(load.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(row.exists)
+        XCTAssertFalse(title.exists)
+    }
+
+    func testReadUsageFromChosenAgent() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Activity").tap()
+        button("agent-usage").tap()
+        let graph = app.descendants(matching: .any)["usage-graph"].firstMatch
+        XCTAssertFalse(graph.exists)
+        capture("Usage consent")
+        button("read-usage").tap()
+        XCTAssertTrue(graph.waitForExistence(timeout: 7), app.debugDescription)
+        let overall = try XCTUnwrap(graph.value as? String)
+        XCTAssertTrue(overall.contains("All responses"), overall)
+        XCTAssertTrue(app.staticTexts["Recorded limits"].exists)
+        capture("Codex usage")
+        graph.coordinate(withNormalizedOffset: .init(dx: 0.65, dy: 0.74)).tap()
+        XCTAssertTrue(button("usage-all").exists)
+        XCTAssertNotEqual(graph.value as? String, overall)
+        capture("Single response")
+        button("usage-all").tap()
+        waitForValue(overall, of: graph)
+        button("Claude Code").tap()
+        XCTAssertFalse(graph.exists)
+        button("read-usage").tap()
+        XCTAssertTrue(graph.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Recorded limits"].exists)
+        XCTAssertNotEqual(graph.value as? String, overall)
+        capture("Claude usage")
+        button("refresh-usage").tap()
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+    }
+
+    func testVoiceReviewWithoutMicrophone() throws {
+        try start()
+        button("compose").tap()
+        let editor = app.textViews["compose-message"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
+        editor.tap()
+        editor.typeText("hello")
+        button("voice-draft").tap()
+        XCTAssertTrue(button("Start dictation").exists)
+        capture("Voice review")
+        let review = app.textViews["dictated-text"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 4))
+        review.tap()
+        review.typeText("from Duo")
+        button("insert-dictation").tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
+        XCTAssertEqual(editor.value as? String, "hello from Duo")
+        capture("Unsent command")
+    }
+
+    private func moveControls(_ button: XCUIElement, over content: XCUIElement) throws {
+        let initial = button.frame
+        let from = button.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        let to = content.coordinate(withNormalizedOffset: .init(dx: 0.18, dy: 0.67))
+        from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.08)
+        XCTAssertTrue(button.exists && button.isHittable)
+        XCTAssertLessThan(button.frame.midX, content.frame.midX)
+        XCTAssertGreaterThan(button.frame.minY, initial.maxY)
+    }
+
+    func testSingleAddressAndFullScreen() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        let page = app.webViews.firstMatch
+        let story = page.staticTexts["A day near the shore"]
+        XCTAssertTrue(story.waitForExistence(timeout: 10))
+        let location = button("browser-location")
+        let field = app.textFields["browser-address"].firstMatch
+        for _ in 0..<2 {
+            location.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 4))
+            XCTAssertTrue(try XCTUnwrap(field.value as? String).contains("localhost"))
+            XCTAssertFalse(location.exists)
+            XCTAssertEqual(app.textFields.matching(identifier: "browser-address").count, 1)
+            XCTAssertTrue(button("browser-go").isHittable)
+            XCTAssertGreaterThanOrEqual(field.frame.minY + 2, page.frame.maxY)
+            capture("Single address bar")
+            button("browser-address-clear").tap()
+            XCTAssertFalse(button("browser-go").isEnabled)
+            button("Cancel").tap()
+            XCTAssertTrue(location.waitForExistence(timeout: 4))
+            XCTAssertFalse(field.exists)
+        }
+        let initial = page.frame
+        let window = app.windows.firstMatch.frame
+        // A loaded page needs one control bar. The title and another
+        // row of browser controls took most of the space in landscape.
+        let header = app.navigationBars["Browser"].firstMatch
+        XCTAssertFalse(header.exists && header.isHittable)
+        XCTAssertLessThanOrEqual(initial.minY, window.minY + 72)
+        XCTAssertTrue(button("page-options").isHittable)
+        XCTAssertTrue(button("browser-close").isHittable)
+        capture("Browser controls", fold: false)
+        button("browser-fullscreen").tap()
+        XCTAssertTrue(location.waitForNonExistence(timeout: 4))
+        let restore = button("Show controls")
+        XCTAssertTrue(restore.isHittable)
+        XCTAssertTrue(story.exists)
+        if page.frame.width > initial.width + 30 {
+            // On the cover we recover the side strip but leave the
+            // camera clear. Check the rendered page as well as its frame.
+            XCTAssertGreaterThan(page.frame.width * page.frame.height, initial.width * initial.height * 1.15)
+            let right = page.staticTexts["Journal"].firstMatch
+            XCTAssertTrue(right.waitForExistence(timeout: 3))
+            XCTAssertGreaterThan(right.frame.maxX, initial.maxX)
+            XCTAssertFalse(right.frame.intersects(restore.frame))
+        } else {
+            XCTAssertGreaterThan(page.frame.height, initial.height + 30)
+        }
+        // On the Duo the application's accessibility frame can retain
+        // the other display's portrait height after a switch.
+        let bounds = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(page.frame.width, bounds.width * 0.80, app.debugDescription)
+        XCTAssertGreaterThan(page.frame.height, bounds.height * 0.80, app.debugDescription)
+        capture("Browser full screen")
+        try moveControls(restore, over: page)
+        capture("Browser moved controls", fold: false)
+        restore.tap()
+        XCTAssertTrue(location.waitForExistence(timeout: 4))
+        XCTAssertTrue(story.exists)
+        button("browser-new-tab").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.textFields.matching(identifier: "browser-address").count, 1)
+        XCTAssertFalse(location.exists)
+        button("Cancel").tap()
+        XCTAssertTrue(story.exists)
+        button("browser-close").tap()
+        XCTAssertTrue(button("terminal-overview").isHittable)
+    }
+
+    func testBrowserKeyboard() throws {
+        try start()
+        connectSimulatedKeyboard()
+        app.typeKey("b", modifierFlags: [.option, .command])
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        let heading = app.webViews.staticTexts["A day near the shore"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        let location = app.textFields["browser-address"]
+        app.typeKey("l", modifierFlags: .command)
+        XCTAssertTrue(location.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(try XCTUnwrap(location.value as? String).contains("localhost"))
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertFalse(try XCTUnwrap(location.value as? String).contains("localhost"))
+        button("Cancel").tap()
+        app.typeKey("m", modifierFlags: [.command, .shift])
+        XCTAssertTrue(button("Undo").exists)
+        button("Close").tap()
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(button("Reopen last tab").exists, app.debugDescription)
+        app.typeKey("t", modifierFlags: [.command, .shift])
+        XCTAssertTrue(button("Open tunnel").exists)
+        button("Open tunnel").tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 8))
+        app.typeKey("b", modifierFlags: [.option, .command])
+        XCTAssertTrue(button("terminal-overview").exists)
+    }
+
+    func testInspectPage() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        let heading = app.webViews.staticTexts["A day near the shore"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        button("page-options").tap()
+        button("inspect-page").tap()
+        XCTAssertTrue(app.staticTexts["Elements"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["private"].exists)
+        XCTAssertTrue(app.switches["Allow Safari Web Inspector"].firstMatch.exists)
+        capture("Page inspector")
+        button("Close").tap()
+        button("Close").tap()
+        button("terminal-overview").tap()
+        let page = button("browser-row-1")
+        XCTAssertTrue(page.label.contains("Orbit Studio"), app.debugDescription)
+        capture("Terminals and pages")
+        page.tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Reopened page")
+    }
+
+    func testCommandSearch() throws {
+        try start()
+        connectSimulatedKeyboard()
+        button("terminal-menu").tap()
+        button("Commands").tap()
+        let search = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        capture("Commands")
+        XCTAssertLessThan(search.frame.height, 64)
+        search.tap()
+        search.typeText("pane below")
+        XCTAssertTrue(button("Split down").exists)
+        XCTAssertFalse(app.buttons["Split up"].exists)
+        button("Close").tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 4), app.debugDescription)
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        XCTAssertTrue(search.waitForExistence(timeout: 4))
+        search.tap()
+        search.typeText("diagnostic")
+        XCTAssertTrue(button("Diagnostics").exists)
+        search.typeText("\n")
+        XCTAssertTrue(app.navigationBars["Diagnostics"].waitForExistence(timeout: 6), app.debugDescription)
+        let preview = app.buttons["preview-diagnostics"].firstMatch
+        let copy = app.buttons["Copy report"].firstMatch
+        for _ in 0..<4 where !preview.exists || !preview.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(preview.isHittable, app.debugDescription)
+        preview.tap()
+        for _ in 0..<4 where !copy.exists || !copy.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(copy.isHittable, app.debugDescription)
+        capture("Diagnostics")
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+    }
+
+    // An OSC title update in another terminal used to dismiss an
+    // unrelated submenu while its opening transition was in progress.
+    func testMoveMenuDuringFrequentTitleChanges() throws {
+        try start()
+        let producer = try newTestTerminal()
+        let id = producer.identifier.replacingOccurrences(of: "terminal-canvas-", with: "")
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        app.typeText("for n in $(seq 1 380); do printf '\\033]0;Job-%s\\007' $n; echo job=$n; sleep 0.12; done\n")
+        let running = expectation(for: NSPredicate(format: "value CONTAINS 'job=2'"), evaluatedWith: producer)
+        wait(for: [running], timeout: 6)
+        button("keyboard").tap()
+        button("terminal-overview").tap()
+        button("overview-terminal-1").tap()
+        button("terminal-menu").tap()
+        button("terminal-actions").tap()
+        button("Move").tap()
+        let option = button("Make tab")
+        XCTAssertTrue(option.isHittable)
+        capture("Move submenu with changing titles", fold: false)
+        XCTAssertTrue(option.isHittable)
+        app.coordinate(withNormalizedOffset: .init(dx: 0.05, dy: 0.07)).tap()
+        if app.buttons["terminal-actions"].exists { button("Close").tap() }
+        button("terminal-overview").tap()
+        button("overview-terminal-" + id).tap()
+        endTestTerminal(producer)
+    }
+
+    func testCloseTargetsAndCancel() throws {
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        let current = button("active-close-terminal")
+        XCTAssertTrue(current.isHittable)
+        capture("Terminal action bar")
+        func cancel(_ element: XCUIElement, _ target: Int) {
+            XCTAssertTrue(element.isHittable)
+            element.tap()
+            let selected = app.descendants(matching: .any)["closing-terminal-\(target)"].firstMatch
+            XCTAssertTrue(selected.waitForExistence(timeout: 4), app.debugDescription)
+            XCTAssertTrue(button("confirm-close").isHittable)
+            button("cancel-close").tap()
+            XCTAssertTrue(selected.waitForNonExistence(timeout: 4))
+            XCTAssertFalse(app.buttons["undo-close"].exists)
+        }
+        cancel(current, 1)
+        XCTAssertTrue(grid.waitForExistence(timeout: 4))
+        button("terminal-menu").tap()
+        cancel(button("tools-close-terminal"), 1)
+        button("Close").tap()
+
+        button("terminal-overview").tap()
+        cancel(button("overview-close-2"), 2)
+        XCTAssertTrue(button("overview-terminal-2").isHittable)
+        button("Close").tap()
+
+        grid.pinch(withScale: 0.4, velocity: -1.6)
+        cancel(button("zoom-close-2"), 2)
+        XCTAssertTrue(button("zoom-terminal-2").isHittable)
+        button("zoom-done").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        let back = app.buttons["BackButton"].firstMatch
+        let row = app.buttons["terminal-2"].firstMatch
+        if back.exists && back.isHittable {
+            back.tap()
+        } else if !row.exists || !row.isHittable {
+            connectSimulatedKeyboard()
+            app.typeKey("s", modifierFlags: [.command, .control])
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        capture("List close buttons")
+        let close = button("row-close-2")
+        XCTAssertLessThanOrEqual(row.frame.maxX, close.frame.minX + 1)
+        cancel(close, 2)
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        XCTAssertTrue(button("terminal-overview").wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 4))
+    }
+
+    func testVisibleCloseButtons() throws {
+        try start()
+        let grid = try newTestTerminal()
+        button("terminal-menu").tap()
+        let close = button("tools-close-terminal")
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(button("confirm-close").isHittable)
+        capture("Confirm terminal close")
+        button("confirm-close").tap()
+        button("undo-close").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 4))
+        XCTAssertTrue(button("keyboard").isEnabled)
+        endTestTerminal(grid, immediately: true)
+    }
+
+    func testUndoClose() throws {
+        try start()
+        let grid = try newTestTerminal()
+        app.typeKey("w", modifierFlags: .command)
+        button("confirm-close").tap()
+        XCTAssertTrue(button("undo-close").exists)
+        // Exercising all postures exceeds the intentional eight-second grace period.
+        capture("Undo close", fold: false)
+        button("undo-close").tap()
+        XCTAssertFalse(app.buttons["undo-close"].exists)
+        endTestTerminal(grid, immediately: true)
+    }
+
+    func testKeyboardShortcutReview() throws {
+        try start()
+        connectSimulatedKeyboard()
+        func assign(_ digit: String) {
+            button("more-keys").tap()
+            button("Edit shortcuts").tap()
+            button("edit-shortcut-pwd").tap()
+            let menu = button("shortcut-digit")
+            if !menu.isHittable { presentedContent().swipeUp() }
+            menu.tap()
+            button("digit-" + digit).tap()
+            button("Save").tap()
+            button("Close").tap()
+            XCTAssertTrue(button("terminal-overview").exists)
+        }
+        assign("4")
+        connectSimulatedKeyboard()
+        app.typeKey("4", modifierFlags: [.control, .command])
+        XCTAssertTrue(button("send-shortcut").isEnabled)
+        capture("Keyboard shortcut")
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-overview").exists)
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        let field = app.textFields["command-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("pwd\n")
+        XCTAssertTrue(button("send-shortcut").isEnabled)
+        button("Close").tap()
+        assign("none")
+    }
+
+    func testRotateWithDraft() throws {
+        let device = XCUIDevice.shared
+        let initial = device.orientation
+        defer {
+            if [.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight].contains(initial) {
+                device.orientation = initial
+            } else {
+                device.orientation = .portrait
+            }
+        }
+        try start()
+        button("compose").tap()
+        let field = app.textViews["compose-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        let message = "draft survives rotation"
+        field.typeText(message)
+        device.orientation = .landscapeRight
+        waitForValue(message, of: field)
+        captureDisplay("Rotate right")
+        XCTAssertGreaterThanOrEqual(field.frame.height, 38, "The draft needs a full line above the keyboard")
+        XCTAssertTrue(field.isHittable && button("send-command").isHittable)
+        device.orientation = .portrait
+        waitForValue(message, of: field)
+        captureDisplay("Rotate upright")
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        capture("Rotated workspace")
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(button("keyboard").exists)
+        captureDisplay("Rotated split")
+        button("compose").tap()
+        waitForValue(message, of: field)
+    }
+
+    func testDirectionalPaneKeys() throws {
+        try start()
+        connectSimulatedKeyboard()
+        let title = button("terminal-overview")
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        XCTAssertTrue(title.label.contains("Moonship"))
+        app.typeKey(.rightArrow, modifierFlags: [.command, .alternate])
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 3), title.label)
+        app.typeKey(.leftArrow, modifierFlags: [.command, .alternate])
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 3), title.label)
+        button("keyboard").tap()
+        let input = app.textViews["terminal-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        connectSimulatedKeyboard()
+        app.typeKey(.rightArrow, modifierFlags: [.command, .alternate])
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 3), title.label)
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        capture("Keyboard in adjacent pane")
+        let marker = Int.random(in: 1000...9999)
+        app.typeText("right-\(marker)\n")
+        app.typeKey(.leftArrow, modifierFlags: [.command, .alternate])
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 3), title.label)
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        app.typeText("echo left-$((\(marker)+1))\n")
+        button("keyboard").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
+        let left = try XCTUnwrap(grid.value as? String)
+        XCTAssertTrue(left.contains("left-\(marker + 1)"))
+        XCTAssertFalse(left.contains("right-\(marker)"))
+        app.typeKey(.rightArrow, modifierFlags: [.command, .alternate])
+        let other = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5), app.debugDescription)
+        let right = try XCTUnwrap(other.value as? String)
+        XCTAssertTrue(right.contains("right-\(marker)"))
+        XCTAssertFalse(right.contains("echo left-"))
+        app.typeKey(.leftArrow, modifierFlags: [.command, .alternate])
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 3), title.label)
+    }
+
+    func testHardwareNavigation() throws {
+        try start()
+        connectSimulatedKeyboard()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        XCTAssertTrue(try XCTUnwrap(grid.value as? String).contains("Build succeeded"))
+        app.typeKey("2", modifierFlags: .command)
+        let second = button("terminal-overview").label
+        // A wide workspace exposes several canvases at once.
+        let canvases = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'"))
+        let selected = canvases.allElementsBoundByIndex.filter(\.isSelected)
+        XCTAssertEqual(selected.count, 1, app.debugDescription)
+        let active = try XCTUnwrap(selected.first).identifier.replacingOccurrences(of: "terminal-canvas-", with: "")
+        // A test that started an agent can leave a helper between panes.
+        // Compare the shortcut with the real Sidebar order, including helpers.
+        button("terminal-overview").tap()
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-terminal-'"))
+        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 5), app.debugDescription)
+        // The AX tree can put the selected card before other cells in
+        // a grid. Check the same visual order the keyboard user sees.
+        let ordered = cards.allElementsBoundByIndex.filter { !$0.frame.isEmpty }.sorted { a, b in
+            let left = a.frame
+            let right = b.frame
+            // A title can wrap or a secondary label can change height.
+            // Overlapping vertical ranges identify cards in the same row.
+            let overlap = min(left.maxY, right.maxY) - max(left.minY, right.minY)
+            return overlap > min(left.height, right.height) * 0.5 ? left.minX < right.minX : left.minY < right.minY
+        }
+        guard ordered.count > 1 else { return XCTFail(app.debugDescription) }
+        XCTAssertEqual(ordered[1].identifier, "overview-terminal-" + active, app.debugDescription)
+        XCTAssertTrue(ordered[1].isSelected, app.debugDescription)
+        // The browser fixture can append its own shell after Review.
+        let last = try XCTUnwrap(ordered.last).identifier.replacingOccurrences(
+            of: "overview-terminal-", with: "terminal-canvas-")
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-overview").exists)
+        app.typeKey("9", modifierFlags: .command)
+        let finalCanvas = app.descendants(matching: .any)[last].firstMatch
+        XCTAssertTrue(finalCanvas.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(finalCanvas.isSelected, app.debugDescription)
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertEqual(button("terminal-overview").label, second)
+        app.typeKey("1", modifierFlags: .command)
+        button("compose").tap()
+        let editor = app.textViews["compose-message"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
+        editor.tap()
+        editor.typeText("Review")
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(editor.exists)
+        XCTAssertEqual(editor.value as? String, "Review")
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+    }
+
+    func testAddScreenToDraft() throws {
+        try start()
+        button("agents").tap()
+        button("draft-attachments").tap()
+        let add = button("attach-screen")
+        capture("Add attachment")
+        add.tap()
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3), app.debugDescription)
+        let text = try XCTUnwrap(field.value as? String)
+        XCTAssertTrue(text.contains("Build succeeded"), text)
+        XCTAssertTrue(text.contains("Tests passed"), text)
+        capture("Unsent draft")
+    }
+
+    func testFormattedAgentReply() throws {
+        try start()
+        button("agents").tap()
+        let provider = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS 'codex' OR label CONTAINS 'orbit-check' OR label CONTAINS 'claude'")
+        ).firstMatch
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        provider.tap()
+        button("orbit-check").tap()
+        XCTAssertTrue(button("Review my changes").exists)
+        capture("Agent introduction")
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("Show example")
+        button("agent-send").tap()
+        let copy = app.buttons["copy-code"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 9), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Keep the selection"].firstMatch.exists)
+        capture("Agent code")
+        button("Wrap lines").tap()
+        copy.tap()
+        XCTAssertEqual(copy.label, "Copied")
+        button("quote-answer").tap()
+        let text = app.descendants(matching: .any)["quote-source"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        text.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: 59, dy: 24)).doubleTap()
+        let selection = app.staticTexts["selected-quote"].firstMatch
+        XCTAssertTrue(selection.waitForExistence(timeout: 4), app.debugDescription)
+        let excerpt = selection.label
+        XCTAssertFalse(excerpt.isEmpty)
+        capture("Quote selection")
+        let note = app.descendants(matching: .any)["quote-comment"].firstMatch
+        note.tap()
+        note.typeText("Why?")
+        XCTAssertEqual(selection.label, excerpt)
+        button("insert-quote").tap()
+        let submitted = try XCTUnwrap(field.value as? String)
+        XCTAssertEqual(submitted, "> " + excerpt + "\n\nWhy?")
+    }
+
+    func testBrowseAndQuoteAnAnswer() throws {
+        try start()
+        button("agents").tap()
+        let provider = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS 'codex' OR label CONTAINS 'orbit-check' OR label CONTAINS 'claude'")
+        ).firstMatch
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        provider.tap()
+        button("orbit-check").tap()
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("Compare displays")
+        button("agent-send").tap()
+        let open = app.buttons["open-table"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10), app.debugDescription)
+        capture("Answer table")
+        open.tap()
+        XCTAssertTrue(app.staticTexts["24 ms"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        capture("Open table")
+        button("Close").tap()
+        button("search-conversation").tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 4), app.debugDescription)
+        search.tap()
+        search.typeText("panels")
+        let entry = button("conversation-result-1")
+        capture("Message search")
+        entry.tap()
+        let action = button("quote-answer")
+        if !action.isHittable { presentedContent().swipeUp() }
+        action.tap()
+        button("Explain this").tap()
+        capture("Quote answer")
+        button("insert-quote").tap()
+        let text = try XCTUnwrap(field.value as? String)
+        XCTAssertTrue(text.contains("> ## Display checks"), text)
+        XCTAssertTrue(text.contains("Can you explain this part?"), text)
+        XCTAssertTrue(button("agent-send").isEnabled)
+        capture("Quote draft")
+    }
+
+    func testLocalAgent() throws {
+        try start()
+        button("agents").tap()
+        let provider = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS 'codex' OR label CONTAINS 'orbit-check' OR label CONTAINS 'claude'")
+        ).firstMatch
+        XCTAssertTrue(provider.waitForExistence(timeout: 5), app.debugDescription)
+        provider.tap()
+        button("orbit-check").tap()
+        XCTAssertTrue(button("orbit-check").isHittable)
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        field.tap()
+        field.typeText("Ask for a color")
+        button("agent-send").tap()
+        XCTAssertTrue(app.staticTexts["Which color?"].waitForExistence(timeout: 8), app.debugDescription)
+        capture("Agent clarification")
+        field.tap()
+        field.typeText("Indigo")
+        button("agent-send").tap()
+        let answer = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS 'Moonship • ask •' AND label CONTAINS 'Indigo'"))
+        XCTAssertTrue(answer.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        capture("Agent answer")
+    }
+}

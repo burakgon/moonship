@@ -299,7 +299,7 @@ impl Drop for App {
 }
 
 #[test]
-fn pointer_activity_fits_both_sides_of_a_split_across_a_bridge() {
+fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
     use std::time::Duration;
     let pair = Pair::new();
     let first = pair.there.ok(&["open", "--", "cat"]);
@@ -323,9 +323,21 @@ fn pointer_activity_fits_both_sides_of_a_split_across_a_bridge() {
     remote.ask("focus out");
     std::thread::sleep(Duration::from_millis(180));
     remote.ask("mouse move 0 40 80");
+    remote.ask("mouse move 0 40 80");
+    remote.ask("mouse move 0 430 185");
+    std::thread::sleep(Duration::from_millis(180));
+    assert_eq!(
+        sizes(),
+        small,
+        "the idle computer should not take either pane"
+    );
+    remote.ask("click 430 185");
     until(|| sizes() == large);
     std::thread::sleep(Duration::from_millis(180));
     host.ask("mouse move 0 330 185");
+    std::thread::sleep(Duration::from_millis(180));
+    assert_eq!(sizes(), large);
+    host.ask("click 330 185");
     until(|| sizes() == small);
     std::thread::sleep(Duration::from_millis(180));
     remote.ask("focus in");

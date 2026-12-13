@@ -1,0 +1,881 @@
+import Foundation
+import MoonshipBridge
+import UIKit
+
+extension MSBytes {
+    var bytes: Data { count > 0 && data != nil ? Data(bytes: data, count: count) : Data() }
+    var string: String { String(decoding: bytes, as: UTF8.self) }
+}
+
+extension Data {
+    fileprivate func borrowed<R>(_ use: (MSBytes) -> R) -> R {
+        withUnsafeBytes { use(MSBytes(data: $0.baseAddress?.assumingMemoryBound(to: UInt8.self), count: $0.count)) }
+    }
+}
+
+@MainActor
+final class Screen {
+    private let handle: OpaquePointer
+    private(set) var columns, rows: UInt16
+
+    init(_ columns: UInt16, _ rows: UInt16) {
+        self.columns = columns
+        self.rows = rows
+        // Allocation failure aborts in Rust. A successful allocation is non-null.
+        handle = ms_new(columns, rows)!
+    }
+
+    isolated deinit { ms_free(handle) }
+
+    func feed(_ data: Data) { data.borrowed { ms_feed(handle, $0) } }
+    func number(_ first: UInt64) { ms_number(handle, first) }
+    var first: UInt64 { ms_first(handle) }
+    var start: UInt64 { ms_start(handle) }
+    var synchronized: Bool { ms_sync(handle) != 0 }
+    var alternate: Bool { ms_alt(handle) != 0 }
+    var tracksMouse: Bool { ms_tracks_mouse(handle) != 0 }
+    func viewport(_ top: UInt64) -> Data { ms_viewport(handle, top).bytes }
+    func prompt(from row: UInt64, forward: Bool) -> UInt64? {
+        let found = ms_prompt(handle, row, forward ? 1 : 0)
+        return found == .max ? nil : found
+    }
+    func restorePrompts(from previous: Screen) {
+        guard self !== previous else { return }
+        ms_restore_prompts(handle, previous.handle)
+    }
+    func clearPrompts() { ms_clear_prompts(handle) }
+    func keepHistory() { ms_keep_history(handle) }
+    func keepRecentHistory() { ms_recent_history(handle) }
+    func clearHistory() { ms_clear_history(handle) }
+
+    func localHistory(_ command: Request) async throws -> Reply {
+        switch command {
+        case .find(_, let query, let from, let backwards):
+            return try await search(query, from, backwards, copying: false)
+        case .copyFind(_, let from, let query, let backwards):
+            return try await search(query, from, backwards, copying: true)
+        case .copy(_, let a, let b, let shape):
+            return .text(ms_copy_text(handle, a.row, a.col, b.row, b.col, shape).string)
+        case .motion(_, let position, let tag, let count, let text):
+            let move = Data(text.utf8).borrowed { ms_motion(handle, position.row, position.col, tag, count, $0) }
+            return .moved(Position(move.row, move.col), move.start)
+        case .scroll(_, let top):
+            let row = min(first, max(start, top))
+            return .scroll(top: row, start: start, end: first, bytes: viewport(row))
+        default: throw BridgeFailure.malformed
+        }
+    }
+
+    private func search(_ query: String, _ from: Position, _ backwards: Bool, copying: Bool) async throws -> Reply {
+        guard query.utf8.count <= 65536,
+            let finder = Data(query.utf8).borrowed({
+                ms_find_start(handle, $0, from.row, from.col, backwards ? 1 : 0, copying ? 1 : 0)
+            })
+        else { throw BridgeFailure.overflow }
+        defer { ms_find_free(finder) }
+        while true {
+            try Task.checkCancellation()
+            let hit = ms_find_step(handle, finder)
+            if hit.done != 0 {
+                guard hit.found != 0 else { return .match(nil) }
+                return .match(
+                    Match(
+                        first: Position(hit.firstRow, hit.firstColumn), last: Position(hit.lastRow, hit.lastColumn),
+                        index: hit.index, total: hit.total))
+            }
+            await Task.yield()
+        }
+    }
+    func resize(_ cols: UInt16, _ lines: UInt16) {
+        columns = cols
+        rows = lines
+        ms_resize(handle, cols, lines)
+    }
+    var replies: Data { ms_replies(handle).bytes }
+    var clipboard: String { ms_clipboard(handle).string }
+    var text: String { ms_screen_text(handle).string }
+    var transcript: String { ms_transcript(handle).string }
+    var frame: MSFrame { ms_frame(handle) }
+    func link(_ p: CellPoint, older: Screen? = nil, newer: Screen? = nil) -> String {
+        withExtendedLifetime((older, newer)) {
+            ms_link(handle, p.row, p.col, older === self ? nil : older?.handle, newer === self ? nil : newer?.handle)
+                .string
+        }
+    }
+    func copy(_ start: CellPoint, _ end: CellPoint) -> String {
+        ms_copy(handle, start.row, start.col, end.row, end.col).string
+    }
+    func key(_ code: UInt16, _ modifiers: UInt8, _ text: String, _ action: UInt8) -> Data {
+        Data(text.utf8).borrowed { ms_key(handle, code, modifiers, action, $0).bytes }
+    }
+    func paste(_ text: String) -> Data { Data(text.utf8).borrowed { ms_paste(handle, $0).bytes } }
+    func mouse(_ event: UInt8, _ p: CellPoint, _ x: UInt32, _ y: UInt32) -> Data {
+        ms_mouse(handle, event, p.col, p.row, x, y, 0).bytes
+    }
+}
+
+struct CellPoint: Equatable, Comparable {
+    let row, col: UInt16
+    static func < (a: Self, b: Self) -> Bool { (a.row, a.col) < (b.row, b.col) }
+}
+
+typealias GridSize = WindowSize
+
+@Observable @MainActor
+final class Terminal: Identifiable {
+    let id: TerminalID
+    weak var host: Computer?
+    var ready = false
+    var isClosing = false
+    // OSC titles may change on every progress update. Menu destinations
+    // use the assigned name or program and a stable terminal number.
+    var menuName = ""
+    private(set) var historyPosition: ScrollbackPosition?
+    var historyTop: UInt64? { historyPosition?.top }
+    @ObservationIgnored private(set) var scrollGeneration: UInt64 = 0
+    @ObservationIgnored private(set) var inputGeneration: UInt64 = 0
+    var match: Match?
+    var clipboard: String?
+    @ObservationIgnored let recovery = DraftWriter()
+    var draft = "" { didSet { scheduleDraft(.command) } }
+    var fileDraft: FileDraft?
+    var rawPipe: (any TerminalPipe)?
+    var roaming: MoshPipe? { rawPipe as? MoshPipe }
+    var shellIssue: String?
+    @ObservationIgnored var shellReader: Task<Void, Never>?
+    let agent = AgentDraft()
+    let browser = Browser()
+    var keyboard = false
+    @ObservationIgnored weak var inputOwner: TerminalInput?
+    enum InputIssue { case unsent, unconfirmed }
+    var inputIssue: InputIssue?
+    var inputRejected: Bool { inputIssue != nil }
+    var drawing = false
+
+    /// A dropped transport must not dismiss the keyboard or resize a live
+    /// session twice. Only canType authorizes sending to the computer.
+    var keepsControls: Bool {
+        guard !isClosing else { return false }
+        if interactive { return true }
+        guard let host, visible != nil || landing != nil || (keyboard && host.online && !raw),
+            facts.exitStatus == nil, shellIssue == nil,
+            host.state == .suspended || host.state == .dialing || host.online
+        else { return false }
+        return !raw || roaming != nil || host.shells.targets[id]?.program != nil
+    }
+
+    func rejectInput() {
+        if keyboard, !inputReady, inputIssue == nil { inputIssue = .unsent }
+    }
+
+    func resumeTyping() {
+        guard inputReady else { return }
+        inputIssue = nil
+        keyboard = true
+    }
+    var modifiers: UInt8 = 0
+    var locked: UInt8 = 0
+    var grid: GridSize?
+    @ObservationIgnored var paneFrame: CGRect?
+    @ObservationIgnored var outerFrame: CGRect?
+    @ObservationIgnored private(set) var landing: Screen?
+
+    /// Retain the exact frame the user chose until its own stream is
+    /// attached. This is for drawing only and cannot supply input or links.
+    func holdPreview(_ preview: Screen) {
+        guard !ready, let host, host.terminals[id] === self else { return }
+        landing = preview
+        redraw()
+        Task { [weak self, weak preview] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, let preview, landing === preview else { return }
+            landing = nil
+            redraw()
+        }
+    }
+    var isFinding = false
+    var query = ""
+    var selection: (CellPoint, CellPoint)? { didSet { redraw() } }
+    // During a hinge transition SwiftUI can mount the new canvas before
+    // dismantling the old one. Each canvas releases only its own callback.
+    @ObservationIgnored private var observers = [ObjectIdentifier: () -> Void]()
+    func observe(_ owner: AnyObject, _ update: (() -> Void)?) {
+        observers[ObjectIdentifier(owner)] = update
+    }
+    private func redraw() { for update in observers.values { update() } }
+    @ObservationIgnored var live: Screen?
+    @ObservationIgnored private var next: Screen?
+    private var resizingLiveStream = false
+    @ObservationIgnored private var history: Screen?
+    @ObservationIgnored let pages = HistoryPages()
+    @ObservationIgnored private var remaining: UInt64 = 0
+    @ObservationIgnored private var stream: UInt32?
+    @ObservationIgnored private var resizing: Task<Void, Never>?
+    @ObservationIgnored private var lookup: Task<Void, Never>?
+    @ObservationIgnored private var scrolling: Task<Void, Never>?
+    @ObservationIgnored private var requested: GridSize?
+    @ObservationIgnored private var deferredFit = false
+    @ObservationIgnored private var claimed = false
+    @ObservationIgnored private var wantedTop: UInt64?
+    @ObservationIgnored private var inFlightTop: UInt64?
+    @ObservationIgnored private var firstKnown: UInt64 = 0
+    @ObservationIgnored private var renderTimer: Task<Void, Never>?
+
+    init(id: TerminalID, host: Computer) {
+        self.id = id
+        self.host = host
+        agent.owner = self
+    }
+
+    var visible: Screen? { history ?? live }
+    var facts: Facts { host?.facts[id] ?? Facts(id: id) }
+    private var roamingReady: Bool {
+        guard let host, host.allowsRoamingInput, let roaming else { return false }
+        return roaming.active
+    }
+    // A new grid for the same open stream can span multiple packets,
+    // especially while the keyboard is animating. Its old grid remains
+    // authoritative for keys until the new one is complete.
+    var interactive: Bool {
+        !isClosing && (ready || resizingLiveStream) && (host?.online == true || roamingReady) && facts.exitStatus == nil
+    }
+    var inputReady: Bool { !previewOnly && interactive && (roaming == nil ? host?.canInteract == true : roamingReady) }
+    var canType: Bool { inputReady && !inputRejected }
+    var showingHistory: Bool { historyTop != nil }
+    var raw: Bool { host?.profile.mode != .moonship }
+
+    // A read-only viewer borrows the host's grid. Releasing its former
+    // size before switching panes avoids shrinking a desktop terminal.
+    private(set) var previewOnly = false
+    func setPreviewOnly(_ enabled: Bool) {
+        guard previewOnly != enabled else { return }
+        previewOnly = enabled
+        if enabled {
+            if requested != nil { releaseSize() }
+            keyboard = false
+            modifiers = 0
+            locked = 0
+        } else if !raw, stream != nil, let top = historyTop {
+            scroll(to: top)
+        }
+    }
+
+    func attach() {
+        if stream != nil {
+            restoreSize()
+            return
+        }
+        guard let bridge = host?.bridge, bridge.ready else { return }
+        resizingLiveStream = false
+        ready = false
+        do {
+            stream = try bridge.subscribe(.attach(id)) { [weak self, weak bridge] result in
+                guard let self, let bridge, host?.bridge === bridge else { return }
+                switch result {
+                case .success(let reply): ingest(reply)
+                case .failure(let error):
+                    resizingLiveStream = false
+                    next = nil
+                    ready = false
+                    if let stream { bridge.discard(stream) }
+                    stream = nil
+                    requested = nil
+                    if bridge.ready && host?.online == true && host?.layout.ordered.contains(id) == true {
+                        host?.notice = error.localizedDescription
+                    }
+                }
+            }
+            if let grid { fit(grid, force: true) }
+        } catch { host?.notice = error.localizedDescription }
+    }
+
+    func detach() {
+        landing = nil
+        stopMomentum()
+        pages.reset()
+        previewOnly = false
+        drawing = false
+        shellReader?.cancel()
+        shellReader = nil
+        rawPipe?.close()
+        rawPipe = nil
+        claimed = false
+        if let stream {
+            try? host?.bridge?.present(id, size: nil)
+            host?.bridge?.discard(stream)
+        }
+        stream = nil
+        resizingLiveStream = false
+        ready = false
+        next = nil
+        requested = nil
+        deferredFit = false
+        resizing?.cancel()
+        lookup?.cancel()
+        scrolling?.cancel()
+        scrolling = nil
+        renderTimer?.cancel()
+        renderTimer = nil
+        wantedTop = nil
+        inFlightTop = nil
+        modifiers = 0
+        locked = 0
+        clipboard = nil
+    }
+
+    func purgeScreen() {
+        guard stream == nil && !raw else { return }
+        pages.reset()
+        bottom()
+        firstKnown = 0
+        live = nil
+        landing = nil
+        next = nil
+        match = nil
+    }
+
+    func releaseSize() {
+        claimed = false
+        requested = nil
+        deferredFit = false
+        resizing?.cancel()
+        try? host?.bridge?.present(id, size: nil)
+    }
+
+    func restoreSize() {
+        if let grid, requested == nil { fit(grid, force: true) }
+    }
+
+    func ingest(_ reply: Reply) {
+        switch reply {
+        case .attached(let cols, let rows, let length):
+            // The Core sends another snapshot on a height change, such
+            // as showing the keyboard. A new subscription starts unready.
+            resizingLiveStream = ready
+            ready = false
+            next = Screen(cols, rows)
+            remaining = length
+            if remaining == 0 { publish() }
+        case .numbered(let first): (next ?? live)?.number(first)
+        case .output(let bytes):
+            if let next {
+                guard bytes.count <= remaining else {
+                    host?.bridge?.close(BridgeFailure.malformed)
+                    return
+                }
+                next.feed(bytes)
+                remaining -= UInt64(bytes.count)
+                if remaining == 0 { publish() }
+            } else if let live {
+                live.feed(bytes)
+                let copied = live.clipboard
+                if !previewOnly && !copied.isEmpty { clipboard = copied }
+                if raw {
+                    let replies = live.replies
+                    if !replies.isEmpty { try? rawPipe?.writeInput(replies) }
+                }
+                if previewOnly || history == nil { drawWhenReady(live) }
+            }
+        case .exited, .done:
+            resizingLiveStream = false
+            next = nil
+            ready = false
+        default: break
+        }
+    }
+
+    private func publish() {
+        if resizingLiveStream, let live, let next, live.columns == next.columns {
+            next.restorePrompts(from: live)
+        } else {
+            firstKnown = 0
+        }
+        resizingLiveStream = false
+        pages.reset()
+        if !raw && !previewOnly { next?.keepRecentHistory() }
+        landing = nil
+        live = next
+        claimed = false
+        next = nil
+        ready = true
+        host?.receivedGrid(id)
+        selection = nil
+        if !previewOnly, let top = historyTop { scroll(to: top) } else { pages.warm(self) }
+        redraw()
+    }
+
+    private func drawWhenReady(_ screen: Screen) {
+        // UIKit coalesces redraws until the next display frame. Mode 2026
+        // may span multiple packets but must not freeze a broken program.
+        if screen.synchronized {
+            if renderTimer == nil {
+                renderTimer = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    self?.redraw()
+                    self?.renderTimer = nil
+                }
+            }
+        } else {
+            renderTimer?.cancel()
+            renderTimer = nil
+            redraw()
+        }
+    }
+
+    // Scrollback and OSC 133 marks use the host's row numbers. A width
+    // change can reflow every line, including rows not kept locally. Scale
+    // the current grid while reading and present the latest size on return.
+    private var readingHistory: Bool { pages.active || showingHistory || wantedTop != nil || inFlightTop != nil }
+
+    private func applyDeferredFit() {
+        guard deferredFit, !readingHistory, let grid else { return }
+        deferredFit = false
+        fit(grid)
+    }
+
+    func fit(_ value: GridSize, force: Bool = false) {
+        guard !previewOnly else { return }
+        if grid != value { grid = value }
+        guard force || value != requested else { return }
+        if readingHistory {
+            deferredFit = true
+            return
+        }
+        guard host?.canInteract == true, raw || stream != nil else { return }
+        requested = value
+        resizing?.cancel()
+        resizing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(force ? 0 : 65))
+            guard let self, !Task.isCancelled, let host, host.canInteract else {
+                if !Task.isCancelled { self?.requested = nil }
+                return
+            }
+            if readingHistory {
+                requested = nil
+                deferredFit = true
+                return
+            }
+            if raw {
+                resizeLocalScreen(value.columns, value.rows)
+                rawPipe?.resize(
+                    columns: Int(value.columns), rows: Int(value.rows),
+                    width: Int(value.columns) * Int(value.cellWidth), height: Int(value.rows) * Int(value.cellHeight))
+                redraw()
+                return
+            }
+            do {
+                try host.bridge?.present(id, size: value)
+            } catch {
+                if !Task.isCancelled {
+                    requested = nil
+                    host.notice = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func resizeLocalScreen(_ columns: UInt16, _ rows: UInt16) {
+        guard raw, let live, live.columns != columns || live.rows != rows else { return }
+        let previousTop = historyTop
+        lookup?.cancel()
+        pages.reset()
+        live.resize(columns, rows)
+        selection = nil
+        match = nil
+        if let previousTop, previousTop < live.first, !live.alternate {
+            showLocalHistory(live, top: max(live.start, previousTop))
+        } else {
+            bottom()
+        }
+        if isFinding && !query.isEmpty { find(fresh: true) }
+    }
+
+    func reclaimSize() {
+        guard !previewOnly, !readingHistory, !claimed, let grid, let live, let host, host.canInteract, !raw,
+            let bridge = host.bridge
+        else { return }
+        do {
+            try bridge.claim(id, size: grid, visibleColumns: live.columns, visibleRows: live.rows)
+            claimed = true
+        } catch { host.notice = error.localizedDescription }
+    }
+
+    @discardableResult
+    func send(_ data: Data, wheel: Bool = false) -> Bool {
+        guard let host, canType else {
+            if !wheel { rejectInput() }
+            return false
+        }
+        if data.isEmpty { return true }
+        inputGeneration &+= 1
+        if readingHistory || scrolling != nil { bottom() }
+        if selection != nil { selection = nil }
+        reclaimSize()
+        do {
+            if raw {
+                guard let pipe = rawPipe, pipe.active else { throw BridgeFailure.disconnected }
+                try pipe.writeInput(data)
+            } else {
+                guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
+                try bridge.write(to: id, data, wheel: wheel)
+            }
+            return true
+        } catch {
+            // A missed scroll event ends the gesture. If a keystroke
+            // failed, do not let a following Return run a partial line.
+            if !wheel {
+                if keyboard {
+                    if inputIssue == nil { inputIssue = .unsent }
+                } else {
+                    host.notice = error.localizedDescription
+                }
+            }
+            return false
+        }
+    }
+
+    /// Send one ordered write per movement, including under Reduce Motion.
+    @discardableResult
+    func sendWheel(_ steps: Int, on screen: Screen, at point: GridProjection.Hit) -> Bool {
+        guard steps != 0, screen === live, screen.tracksMouse else { return false }
+        let single = screen.mouse(steps > 0 ? 3 : 4, point.cell, point.x, point.y)
+        guard !single.isEmpty else { return false }
+        var packet = single
+        for _ in 1..<min(16, steps.magnitude) { packet.append(single) }
+        return send(packet, wheel: true)
+    }
+
+    func key(_ code: UInt16, text: String = "", extra: UInt8 = 0, action: UInt8 = 0) {
+        guard let live else { return }
+        let mods = modifiers | extra
+        let chars = mods & 1 != 0 && text.count == 1 ? text.uppercased() : text
+        if send(live.key(code, mods, chars, action)), action != 2 { modifiers = locked }
+    }
+
+    func type(_ text: String) {
+        switch text {
+        case "\n", "\r": key(2)
+        case "\t": key(3)
+        case "\u{7f}", "\u{8}": key(4)
+        default:
+            if text.count == 1 { key(0, text: text) } else { _ = paste(text) }
+        }
+    }
+
+    @discardableResult
+    func paste(_ text: String, enter: Bool = false) -> Bool {
+        guard let live, !text.isEmpty else { return false }
+        var data = live.paste(text)
+        if enter { data.append(live.key(2, 0, "", 0)) }
+        return send(data)
+    }
+
+    /// History commands must never become keyboard input to a program
+    /// using the alternate screen. A new destination cancels any fling.
+    func stopMomentum() {
+        scrollGeneration &+= 1
+        if pages.presenting {
+            pages.finish()
+            redraw()
+        }
+    }
+
+    /// A pan draws a strip of already rendered pages. Only its final
+    /// resting row is published to SwiftUI, search, copy mode and VoiceOver.
+    func beginPan() -> Bool {
+        guard ready, !previewOnly, pages.begin(self, start: firstKnown) else { return false }
+        scrollGeneration &+= 1
+        scrolling?.cancel()
+        scrolling = nil
+        wantedTop = nil
+        inFlightTop = nil
+        if selection != nil { selection = nil }
+        return true
+    }
+
+    func finishPan() {
+        guard pages.active, let live else { return }
+        let top = pages.top
+        firstKnown = max(firstKnown, pages.start)
+        if top >= pages.end || top >= live.first {
+            bottom()
+        } else if let page = pages.settled {
+            history = page
+            historyPosition = ScrollbackPosition(start: min(top, pages.start), top: top, end: live.first)
+            pages.finish(preservePosition: true)
+            redraw()
+        } else if top >= live.start && !live.alternate {
+            pages.finish(preservePosition: true)
+            showLocalHistory(live, top: top)
+        } else if !raw, host?.online == true {
+            // Hold the last painted position while the Core assembles
+            // the exact viewport, including links split over a page seam.
+            scroll(to: top)
+        } else {
+            pages.finish()
+            redraw()
+        }
+    }
+
+    func earliestOutput() {
+        stopMomentum()
+        guard let live else { return }
+        if raw {
+            guard !live.alternate, live.start < live.first else { return }
+            showLocalHistory(live, top: live.start)
+        } else {
+            scroll(to: 0)
+        }
+    }
+
+    func previousPrompt(before row: UInt64) -> UInt64? {
+        guard let live, !live.alternate,
+            let earlier = live.prompt(from: row, forward: false),
+            earlier >= (raw ? live.start : firstKnown)
+        else { return nil }
+        return earlier
+    }
+
+    // Do not synthesize arrow keys or infer commands from the user's input.
+    // Repeated jumps can get ahead of a Bridge reply, like repeated page turns.
+    func jumpPrompt(forward: Bool) {
+        guard let live, !live.alternate else { return }
+        let from = wantedTop ?? inFlightTop ?? historyTop ?? live.first
+        let target: UInt64
+        if forward {
+            guard from < live.first else { return }
+            target = live.prompt(from: from, forward: true) ?? live.first
+        } else if let previous = previousPrompt(before: from) {
+            target = previous
+        } else {
+            if !showingHistory {
+                host?.notice = String(
+                    localized:
+                        "No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this terminal is connected."
+                )
+            }
+            return
+        }
+        stopMomentum()
+        if target >= live.first {
+            bottom()
+        } else if raw {
+            showLocalHistory(live, top: target)
+        } else {
+            scroll(to: target)
+        }
+    }
+
+    func historyPage(forward: Bool) {
+        stopMomentum()
+        guard let live, !raw || !live.alternate else { return }
+        let step = max(1, Int(live.rows) - 2)
+        scroll(lines: forward ? step : -step)
+    }
+
+    func seek(_ fraction: Double, within range: ScrollbackPosition) {
+        stopMomentum()
+        guard fraction.isFinite, let live, historyTop != nil else { return }
+        if fraction >= 1 {
+            bottom()
+            return
+        }
+        let top = range.row(at: fraction)
+        if raw {
+            guard !live.alternate else { return }
+            showLocalHistory(live, top: top)
+        } else {
+            scroll(to: top)
+        }
+    }
+
+    func selectVisibleText() {
+        guard let screen = visible, screen.rows > 0, screen.columns > 0 else { return }
+        stopMomentum()
+        selection = (.init(row: 0, col: 0), .init(row: screen.rows - 1, col: screen.columns - 1))
+    }
+
+    func bottom() {
+        stopMomentum()
+        scrolling?.cancel()
+        scrolling = nil
+        history = nil
+        historyPosition = nil
+        wantedTop = nil
+        inFlightTop = nil
+        selection = nil
+        applyDeferredFit()
+        redraw()
+    }
+
+    func scroll(lines: Int) {
+        guard let live, lines != 0 else { return }
+        if pages.parked { stopMomentum() }
+        guard !raw else {
+            if live.alternate { key(lines < 0 ? 9 : 10) } else { scrollRaw(lines) }
+            return
+        }
+        let position = wantedTop ?? inFlightTop ?? historyTop ?? live.first
+        let top = max(firstKnown, ScrollbackPosition.shifted(position, by: lines))
+        if top >= live.first && !live.alternate {
+            bottom()
+            return
+        }
+        scroll(to: top)
+    }
+
+    // At most one history request travels at a time, however fast the flick.
+    private func scroll(to top: UInt64) {
+        wantedTop = top
+        guard scrolling == nil, let host, host.online, !raw else { return }
+        scrolling = Task { [weak self, weak host] in
+            guard let self, let host else { return }
+            defer {
+                if !Task.isCancelled {
+                    scrolling = nil
+                    inFlightTop = nil
+                    if pages.active {
+                        pages.finish()
+                        redraw()
+                    }
+                    applyDeferredFit()
+                }
+            }
+            while let target = wantedTop, let live, !Task.isCancelled {
+                wantedTop = nil
+                inFlightTop = target
+                do {
+                    let reply = try await host.request(.scroll(id, target))
+                    guard !Task.isCancelled, case .scroll(let first, let start, let end, let data) = reply else {
+                        return
+                    }
+                    if self.live !== live {
+                        wantedTop = wantedTop ?? target
+                        continue
+                    }
+                    guard let position = ScrollbackPosition(start: start, top: first, end: end) else {
+                        throw BridgeFailure.malformed
+                    }
+                    firstKnown = start
+                    if pages.active { pages.finish(preservePosition: first == pages.top && first < end) }
+                    if first >= end && !live.alternate {
+                        history = nil
+                        historyPosition = nil
+                    } else {
+                        let screen = Screen(live.columns, live.rows)
+                        screen.number(first)
+                        screen.feed(data)
+                        history = screen
+                        historyPosition = position
+                        if wantedTop == nil { pages.warmEdges(self, at: screen, start: start) }
+                    }
+                    selection = nil
+                    redraw()
+                } catch {
+                    if !Task.isCancelled && host.online { host.notice = error.localizedDescription }
+                    return
+                }
+            }
+        }
+    }
+
+    func readHistory(_ command: Request) async throws -> Reply {
+        guard let host else { throw BridgeFailure.disconnected }
+        if !raw { return try await host.request(command) }
+        guard let screen = live else { throw BridgeFailure.disconnected }
+        let reply = try await screen.localHistory(command)
+        guard screen === live else { throw CancellationError() }
+        return reply
+    }
+
+    func clearHistory() {
+        pages.reset()
+        endFind()
+        if raw {
+            live?.clearHistory()
+            redraw()
+        } else {
+            live?.clearHistory()
+            live?.clearPrompts()
+            firstKnown = live?.first ?? 0
+            redraw()
+            host?.perform(.clear(id))
+        }
+    }
+
+    func searchResult(backwards: Bool, after previous: Match?) async throws -> Match? {
+        // Backwards is exclusive, forwards inclusive. Advance by a single
+        // cell from the first column so overlapping occurrences are found.
+        let edge = Position(backwards ? .max : 0, 0)
+        var from = previous?.first ?? edge
+        if previous != nil, !backwards { from.col = from.col == .max ? .max : from.col + 1 }
+        let text = query
+        for start in from == edge ? [edge] : [from, edge] {
+            try Task.checkCancellation()
+            let result = try await readHistory(.find(id, text, start, backwards))
+            guard case .match(let hit) = result else { throw BridgeFailure.malformed }
+            if let hit { return hit }
+        }
+        return nil
+    }
+
+    func find(backwards: Bool = true, fresh: Bool = false) {
+        lookup?.cancel()
+        if fresh { match = nil }
+        guard !query.isEmpty, let host else {
+            match = nil
+            bottom()
+            return
+        }
+        let previous = match
+        lookup = Task { [weak self] in
+            if fresh { try? await Task.sleep(for: .milliseconds(160)) }
+            guard let self, !Task.isCancelled else { return }
+            do {
+                let result = try await searchResult(backwards: backwards, after: previous)
+                try Task.checkCancellation()
+                match = result
+                if let result, let live {
+                    if result.first.row >= live.first && !live.alternate {
+                        bottom()
+                    } else {
+                        let half = UInt64(live.rows) / 2
+                        let top = result.first.row > half ? result.first.row - half : 0
+                        if raw { showLocalHistory(live, top: top) } else { scroll(to: top) }
+                    }
+                }
+                redraw()
+            } catch { if !Task.isCancelled { host.notice = error.localizedDescription } }
+        }
+    }
+
+    func endFind() {
+        lookup?.cancel()
+        isFinding = false
+        query = ""
+        match = nil
+        bottom()
+    }
+
+    private func scrollRaw(_ lines: Int) {
+        guard let live else { return }
+        let offset = ScrollbackPosition.shifted(historyTop ?? live.first, by: lines)
+        if offset >= live.first {
+            bottom()
+            return
+        }
+        showLocalHistory(live, top: offset)
+    }
+
+    private func showLocalHistory(_ live: Screen, top requested: UInt64) {
+        let top = min(live.first, max(live.start, requested))
+        let screen = Screen(live.columns, live.rows)
+        screen.number(top)
+        screen.feed(live.viewport(top))
+        history = screen
+        selection = nil
+        historyPosition = ScrollbackPosition(start: raw ? live.start : min(firstKnown, top), top: top, end: live.first)
+        redraw()
+    }
+}

@@ -1,0 +1,508 @@
+import Foundation
+
+public typealias TerminalID = UInt32
+
+public enum BridgeFailure: Error, LocalizedError, Equatable, Sendable {
+    case malformed, incompatible
+    case hostKey(String)
+    case authentication, changedDevice, changedKeeper
+    case ended, timeout, overflow, disconnected
+    case remote(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .malformed: String(localized: "Invalid data from the computer.")
+        case .incompatible:
+            String(localized: "Couldn’t start Moonship Bridge. Check the installation and shell startup output.")
+        case .hostKey(let key): String(localized: "Verify the computer’s SSH fingerprint.\n\(key)")
+        case .authentication: String(localized: "SSH sign-in failed. Check the account and its login method.")
+        case .changedDevice:
+            String(localized: "The Moonship identity has changed. Verify this computer and pair it again.")
+        case .changedKeeper:
+            String(localized: "Moonship restarted. Choose this computer again to open its new terminals.")
+        case .ended: String(localized: "The computer closed the connection.")
+        case .timeout: String(localized: "The computer didn’t respond in time.")
+        case .overflow: String(localized: "Too much data in flight. No input was replayed.")
+        case .disconnected: String(localized: "The computer is offline. Your command was not sent.")
+        case .remote(let message): message
+        }
+    }
+}
+
+public enum Side: UInt32, Sendable, CaseIterable, Identifiable {
+    case left, right, up, down
+    public var id: Self { self }
+}
+
+public indirect enum Pane: Sendable, Equatable, Codable {
+    case terminal(TerminalID)
+    case split(horizontal: Bool, children: [Pane], weights: [UInt64])
+
+    public var ids: [TerminalID] {
+        switch self {
+        case .terminal(let id): [id]
+        case .split(_, let parts, _): parts.flatMap(\.ids)
+        }
+    }
+}
+
+public struct Sidebar: Sendable, Equatable {
+    public var rows: [Pane] = []
+    public var pins: Set<TerminalID> = []
+    public var unseen: Set<TerminalID> = []
+    public var parents: [TerminalID: TerminalID] = [:]
+    public var focus: TerminalID?
+    public init() {}
+
+    public var ordered: [TerminalID] {
+        let children = Dictionary(grouping: parents.keys.sorted(), by: { parents[$0] })
+        var result = [TerminalID]()
+        var stack = Array(rows.flatMap(\.ids).reversed())
+        while let id = stack.popLast() {
+            result.append(id)
+            if let branch = children[id] { stack.append(contentsOf: branch.reversed()) }
+        }
+        return result
+    }
+}
+
+public struct Facts: Sendable, Equatable, Identifiable {
+    public var id: TerminalID
+    public var title = "", program = "", status = "", kind = "", app = "", message = ""
+    public var folder = "", name = ""
+    public var exitStatus: Int32?
+    public var marks: UInt64 = 0
+    public var inferred = false, conversation = false
+    public init(id: TerminalID) { self.id = id }
+
+    public var displayName: String {
+        [name, title, app, program].first { !$0.isEmpty } ?? "Terminal \(id)"
+    }
+
+    public var needsAttention: Bool { ["blocked", "done", "error"].contains(status) }
+}
+
+public struct Turn: Sendable, Equatable, Identifiable {
+    public enum State: UInt32, Sendable {
+        case running, answered, failed, cancelled, queued, needsInput, paused, clarified, stopping
+    }
+    public let id: String
+    public let terminal, number, depth: UInt32
+    public let isUser, unread, ran, shortened: Bool
+    public let parent: TerminalID
+    public let agent, model: String
+    public let task: Bool
+    public let question, key: String
+    public let state: State
+    public let answer: String
+}
+
+public struct Position: Sendable, Equatable, Comparable {
+    public var row: UInt64
+    public var col: UInt32
+    public init(_ row: UInt64, _ col: UInt32) {
+        self.row = row
+        self.col = col
+    }
+    public static func < (lhs: Self, rhs: Self) -> Bool { (lhs.row, lhs.col) < (rhs.row, rhs.col) }
+}
+
+public struct Match: Sendable, Equatable {
+    public let first, last: Position
+    public let index, total: UInt32
+    public init(first: Position, last: Position, index: UInt32, total: UInt32) {
+        self.first = first
+        self.last = last
+        self.index = index
+        self.total = total
+    }
+}
+
+public struct WindowSize: Sendable, Equatable {
+    public let columns, rows, cellWidth, cellHeight: UInt16
+    public let colors: [UInt32]
+
+    public init(columns: UInt16, rows: UInt16, cellWidth: UInt16, cellHeight: UInt16, colors: [UInt32]) {
+        self.columns = columns
+        self.rows = rows
+        self.cellWidth = cellWidth
+        self.cellHeight = cellHeight
+        self.colors = colors
+    }
+
+    func resize(_ id: TerminalID) -> Request { .resize(id, columns, rows, cellWidth, cellHeight, colors) }
+}
+
+public enum Request: Sendable {
+    case open([String], String)
+    case beside(TerminalID, Side, String)
+    case helper(TerminalID, [String], String, focus: Bool = true)
+    case write(TerminalID, Data)
+    case attach(TerminalID)
+    case resize(TerminalID, UInt16, UInt16, UInt16, UInt16, [UInt32])
+    case present(TerminalID, WindowSize?, claim: Bool)
+    case scroll(TerminalID, UInt64)
+    case sidebar
+    case focus(TerminalID)
+    case focused(TerminalID, Bool)
+    case join(TerminalID, TerminalID, Side)
+    case divide(TerminalID, Side, UInt32)
+    case balance(TerminalID)
+    case tab(TerminalID, UInt32)
+    case move(TerminalID, UInt32)
+    case rename(TerminalID, String)
+    case pin(TerminalID, Bool)
+    case close(TerminalID, [TerminalID])
+    case foreground(TerminalID)
+    case find(TerminalID, String, Position, Bool)
+    case copy(TerminalID, Position, Position, UInt32)
+    case motion(TerminalID, Position, UInt32, UInt32, String)
+    case copyFind(TerminalID, Position, String, Bool)
+    case clear(TerminalID)
+    case text(TerminalID)
+    case programs
+    case models(String)
+    case restore
+    case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
+    case history(String)
+    case inbox(TerminalID)
+    case reply(TerminalID, String, String, String)
+    case resume(TerminalID, String)
+    case cancel(TerminalID, String, Bool)
+    case collected(String)
+
+    public func encode() throws -> Data {
+        var w = Writer()
+        switch self {
+        case .open(let argv, let cwd):
+            w.tag(1)
+            w.launch(argv, cwd)
+        case .write(let id, let bytes):
+            w.tag(4, id)
+            w.blob(bytes)
+        case .resize(let id, let cols, let rows, let width, let height, let colors):
+            w.tag(8, id, UInt32(cols) << 16 | UInt32(rows), UInt32(width) << 16 | UInt32(height))
+            if colors.count == 3 { for color in colors { w.u32(color) } }
+        case .present(let id, let size, let claim):
+            w.tag(42, id)
+            if let size {
+                guard size.colors.count == 3, size.columns > 0, size.rows > 0,
+                    size.cellWidth > 0, size.cellHeight > 0
+                else { throw BridgeFailure.malformed }
+                w.flag(claim)
+                w.u32(UInt32(size.columns) << 16 | UInt32(size.rows))
+                w.u32(UInt32(size.cellWidth) << 16 | UInt32(size.cellHeight))
+                for color in size.colors { w.u32(color) }
+            }
+        case .attach(let id): w.tag(9, id)
+        case .scroll(let id, let top):
+            w.tag(11, id)
+            w.u64(top)
+        case .join(let id, let other, let side): w.tag(13, id, other, side.rawValue)
+        case .tab(let id, let at): w.tag(14, id, at)
+        case .move(let id, let at): w.tag(15, id, at)
+        case .pin(let id, let on): w.tag(16, id, on ? 1 : 0)
+        case .focus(let id): w.tag(18, id)
+        case .sidebar: w.tag(19)
+        case .divide(let id, let side, let at): w.tag(20, id, side.rawValue, at)
+        case .focused(let id, let on): w.tag(21, id, on ? 1 : 0)
+        case .foreground(let id): w.tag(22, id)
+        case .restore:
+            w.tag(23)
+            w.launch([], "")
+        case .find(let id, let query, let from, let back):
+            w.tag(25, id)
+            w.string(query)
+            w.position(from)
+            w.flag(back)
+            w.flag(true)
+        case .clear(let id): w.tag(26, id)
+        case .beside(let id, let side, let cwd):
+            w.tag(27, id, side.rawValue)
+            w.launch([], cwd)
+        case .text(let id): w.tag(28, id)
+        case .rename(let id, let title):
+            w.tag(29, id)
+            w.string(title)
+        case .balance(let id): w.tag(30, id)
+        case .motion(let id, let from, let motion, let count, let text):
+            w.tag(31, id)
+            w.position(from)
+            w.u32(motion)
+            w.u32(count)
+            w.string(text)
+        case .copy(let id, let from, let to, let shape):
+            w.tag(32, id)
+            w.position(from)
+            w.position(to)
+            w.u32(shape)
+        case .copyFind(let id, let from, let text, let back):
+            w.tag(33, id)
+            w.position(from)
+            w.string(text)
+            w.flag(back)
+        case .helper(let id, let argv, let cwd, let focus):
+            w.tag(34, id)
+            w.launch(argv, cwd)
+            w.flag(focus)
+        case .close(let id, let helpers):
+            w.tag(35, id)
+            for helper in helpers { w.u32(helper) }
+        case .programs: w.tag(39)
+        case .ask(let parent, let agent, let model, let task, let text, let key):
+            w.tag(40, 1, parent)
+            w.string(agent)
+            w.string(model)
+            w.flag(task)
+            w.string(text)
+            w.string(key)
+            w.string("")
+            w.u32(0)
+        case .history(let receipt):
+            w.tag(40, 2)
+            w.string(receipt)
+            w.flag(true)
+        case .reply(let parent, let receipt, let text, let key):
+            w.tag(40, 7, parent)
+            w.string(receipt)
+            w.string(text)
+            w.string(key)
+        case .resume(let parent, let receipt):
+            w.tag(40, 8, parent)
+            w.string(receipt)
+        case .cancel(let parent, let receipt, let queued):
+            w.tag(40, 9, parent)
+            w.string(receipt)
+            w.flag(queued)
+        case .inbox(let parent): w.tag(40, 11, parent)
+        case .collected(let receipt):
+            w.tag(40, 12)
+            w.string(receipt)
+        case .models(let agent):
+            w.tag(41)
+            w.string(agent)
+        }
+        guard w.data.count <= 16 << 20 else { throw BridgeFailure.overflow }
+        return Data(little: UInt32(w.data.count)) + w.data
+    }
+}
+
+public enum Reply: Sendable, Equatable {
+    case opened(TerminalID)
+    case done
+    case failed(String)
+    case output(Data)
+    case exited(Int32)
+    case attached(UInt16, UInt16, UInt64)
+    case scroll(top: UInt64, start: UInt64, end: UInt64, bytes: Data)
+    case numbered(UInt64)
+    case sidebar(Sidebar)
+    case facts(Facts)
+    case foreground(String, Bool)
+    case restored([TerminalID])
+    case match(Match?)
+    case text(String)
+    case moved(Position, UInt64)
+    case turns([Turn])
+
+    public static func decode(_ data: Data) throws -> Self {
+        var r = Reader(data)
+        switch try r.u8() {
+        case 1: return .opened(try r.u32())
+        case 3: return .done
+        case 4: return .failed(try r.string())
+        case 6: return .output(try r.blob())
+        case 7: return .exited(Int32(bitPattern: try r.u32()))
+        case 8:
+            let size = try r.u32()
+            let len = try r.u64()
+            let columns = UInt16(size >> 16)
+            let rows = UInt16(truncatingIfNeeded: size)
+            guard 1...1024 ~= columns, 1...512 ~= rows, len <= 256 << 20 else { throw BridgeFailure.malformed }
+            return .attached(columns, rows, len)
+        case 11:
+            let top = try r.u64()
+            let start = try r.u64()
+            let end = try r.u64()
+            guard start <= top, top <= end, end <= UInt64(Int64.max) / 2 else { throw BridgeFailure.malformed }
+            return try .scroll(top: top, start: start, end: end, bytes: r.blob())
+        case 12:
+            let row = try r.u64()
+            guard row <= UInt64(Int64.max) / 2 else { throw BridgeFailure.malformed }
+            return .numbered(row)
+        case 13: return .sidebar(try r.sidebar())
+        case 14:
+            var f = Facts(id: try r.u32())
+            f.title = try r.string()
+            f.program = try r.string()
+            let ended = try r.flag()
+            let code = try r.u32()
+            f.exitStatus = ended ? Int32(bitPattern: code) : nil
+            f.status = try r.string()
+            f.kind = try r.string()
+            f.app = try r.string()
+            f.message = try r.string()
+            f.marks = try r.u64()
+            if r.available > 0 { f.inferred = try r.flag() }
+            if r.available > 0 { f.folder = try r.string() }
+            if r.available > 0 { f.name = try r.string() }
+            if r.available > 0 { f.conversation = try r.flag() }
+            return .facts(f)
+        case 15: return try .foreground(r.string(), r.flag())
+        case 16: return .restored(try r.ids())
+        case 17:
+            guard try r.flag() else { return .match(nil) }
+            let first = try r.position()
+            let last = try r.position()
+            return try .match(.init(first: first, last: last, index: r.u32(), total: r.u32()))
+        case 18: return .text(try r.string())
+        case 19:
+            let p = try r.position()
+            let start = try r.u64()
+            guard start <= p.row, p.row <= UInt64(Int64.max) / 2, p.col < 1024 else { throw BridgeFailure.malformed }
+            return .moved(p, start)
+        case 22:
+            let count = try r.count(limit: 64)
+            return .turns(try (0..<count).map { _ in try r.turn() })
+        default: throw BridgeFailure.malformed
+        }
+    }
+}
+
+extension Data {
+    init<T: FixedWidthInteger>(little value: T) {
+        self = Swift.withUnsafeBytes(of: value.littleEndian) { Data($0) }
+    }
+
+    func little<T: FixedWidthInteger>(_ type: T.Type, at offset: Int) -> T {
+        withUnsafeBytes { T(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: T.self)) }
+    }
+}
+
+struct Writer {
+    var data = Data()
+    mutating func tag(_ tag: UInt8, _ values: UInt32...) {
+        data.append(tag)
+        for v in values { u32(v) }
+    }
+    mutating func u32(_ v: UInt32) { data.append(Data(little: v)) }
+    mutating func u64(_ v: UInt64) { data.append(Data(little: v)) }
+    mutating func flag(_ v: Bool) { u32(v ? 1 : 0) }
+    mutating func blob(_ bytes: Data) {
+        u32(UInt32(clamping: bytes.count))
+        data.append(bytes)
+    }
+    mutating func string(_ s: String) { blob(Data(s.utf8)) }
+    mutating func position(_ p: Position) {
+        u64(p.row)
+        u32(p.col)
+    }
+    mutating func launch(_ argv: [String], _ cwd: String) {
+        u32(UInt32(clamping: argv.count))
+        for arg in argv { string(arg) }
+        string(cwd)
+        u32(0)
+    }
+}
+
+private struct Reader {
+    let data: Data
+    var offset = 0
+    var available: Int { data.count - offset }
+    init(_ data: Data) { self.data = data }
+
+    mutating func integer<T: FixedWidthInteger>() throws -> T {
+        let n = MemoryLayout<T>.size
+        guard available >= n else { throw BridgeFailure.malformed }
+        defer { offset += n }
+        return data.little(T.self, at: offset)
+    }
+    mutating func u8() throws -> UInt8 { try integer() }
+    mutating func u32() throws -> UInt32 { try integer() }
+    mutating func u64() throws -> UInt64 { try integer() }
+    mutating func flag() throws -> Bool { try u32() != 0 }
+    mutating func position() throws -> Position { try .init(u64(), u32()) }
+
+    mutating func count(limit: Int = 65536, stride: Int = 1) throws -> Int {
+        let n = Int(try u32())
+        guard n <= limit, n <= available / stride else { throw BridgeFailure.malformed }
+        return n
+    }
+
+    mutating func ids() throws -> [UInt32] { try (0..<count(stride: 4)).map { _ in try u32() } }
+
+    mutating func blob() throws -> Data {
+        let n = try count(limit: 64 << 20)
+        let i = data.startIndex + offset
+        offset += n
+        return data.subdata(in: i..<(i + n))
+    }
+
+    mutating func string() throws -> String {
+        guard let s = String(data: try blob(), encoding: .utf8) else { throw BridgeFailure.malformed }
+        return s
+    }
+
+    mutating func pane(_ depth: Int) throws -> Pane {
+        guard depth <= 64 else { throw BridgeFailure.malformed }
+        let kind = try u32()
+        if kind == 0 { return .terminal(try u32()) }
+        let n = try count(stride: 16)
+        guard kind <= 2, n >= 2 else { throw BridgeFailure.malformed }
+        var children: [Pane] = []
+        var weights: [UInt64] = []
+        for _ in 0..<n {
+            children.append(try pane(depth + 1))
+            let weight = try u64()
+            guard weight > 0 else { throw BridgeFailure.malformed }
+            weights.append(weight)
+        }
+        return .split(horizontal: kind == 1, children: children, weights: weights)
+    }
+
+    mutating func sidebar() throws -> Sidebar {
+        var layout = Sidebar()
+        let rows = try (0..<count(stride: 8)).map { _ in try pane(0) }
+        let all = rows.flatMap(\.ids)
+        let ids = Set(all)
+        guard all.count == ids.count else { throw BridgeFailure.malformed }
+        layout.pins = Set(try self.ids())
+        layout.unseen = Set(try self.ids())
+        for _ in 0..<(try count(stride: 8)) {
+            let child = try u32()
+            let parent = try u32()
+            guard child > parent, ids.contains(child), ids.contains(parent),
+                layout.parents.updateValue(parent, forKey: child) == nil
+            else { throw BridgeFailure.malformed }
+        }
+        layout.rows = rows.filter { row in
+            if case .terminal(let id) = row { return layout.parents[id] == nil }
+            return true
+        }
+        let focus = try u32()
+        layout.focus = focus > 0 ? focus - 1 : nil
+        guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
+        return layout
+    }
+
+    mutating func turn() throws -> Turn {
+        let id = try string()
+        let terminal = try u32()
+        let number = try u32()
+        let depth = try u32()
+        let flags = try u32()
+        let parent = try u32()
+        let agent = try string()
+        let model = try string()
+        let task = try flag()
+        let question = try string()
+        let key = try string()
+        _ = try string()
+        guard let state = Turn.State(rawValue: try u32()) else { throw BridgeFailure.malformed }
+        return try Turn(
+            id: id, terminal: terminal, number: number, depth: depth,
+            isUser: flags & 1 != 0, unread: flags & 2 != 0, ran: flags & 4 != 0,
+            shortened: flags & 8 != 0, parent: parent, agent: agent,
+            model: model, task: task, question: question, key: key, state: state, answer: string())
+    }
+}

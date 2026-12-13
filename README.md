@@ -17,6 +17,8 @@
   &nbsp;·&nbsp;
   <a href="docs/linux.md"><b>Install on Linux</b></a>
   &nbsp;·&nbsp;
+  <a href="mobile/README.md">Build for iPhone and iPad</a>
+  &nbsp;·&nbsp;
   <a href="#connect-computers">Connect computers</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/burakgon/moonship/releases">Releases</a>
@@ -35,7 +37,7 @@
 
 Click **Add computer** at the bottom of the Sidebar. Hover over a computer to open a Terminal with **+**, connect or disconnect with the power button, or edit its address with **•••**. **Computers** lists the saved addresses, connection state and incoming sessions. If a link breaks, the programs keep running there. Moonship keeps the last screen visible until it can accept input again.
 
-**One Terminal on two screens.** Move the pointer anywhere over a Moonship window to fit every visible Terminal to that window. Switching focus or typing works too. A viewer left open on another computer will keep showing the same session.
+**One Terminal on two screens.** Click, scroll, switch focus or type to fit the visible Terminals to the window you use. A pointer resting or moving over another window leaves the Terminal size alone. Both devices keep showing the same session.
 
 <p align="center">
   <img src="docs/images/computers.png" width="850" alt="The Computers list with a connected studio and an offline build host. The screenshot uses two isolated local test profiles.">
@@ -52,6 +54,14 @@ moonship --on studio app
 ```
 
 Use your LAN, a VPN or an SSH alias with a jump host. [The Bridge guide](docs/bridges.md) covers setup, the CLI, incoming connections, recovery and performance tests. The picture shows the [local test fixture](crates/moonship/tests/bridges.rs). Its time excludes the network. See [latency, recovery and CLI measurements](docs/benchmarks/bridges.md) for a real two-computer test.
+
+### iPhone, iPad and Apple Watch
+
+The [mobile client](mobile/README.md) can open this workspace over SSH
+or an optional [QUIC connection to a paired Mac](mobile/README.md#moonship-direct-on-a-mac).
+The iPhone Duo keeps the Terminal on screen while you unfold it. Switch
+to [OpenScreens or a shared window](mobile/README.md#remote-desktop-and-live-windows)
+for a desktop, browser or simulator. See the [Turkish guide](mobile/KULLANIM.md).
 
 ## Terminal benchmarks
 

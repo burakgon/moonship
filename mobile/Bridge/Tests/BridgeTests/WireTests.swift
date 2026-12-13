@@ -1,0 +1,646 @@
+import Foundation
+import Testing
+
+@testable import MoonshipBridge
+
+private let hello = Data("MOONBR01".utf8) + Data(0..<28)
+private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)) + payload }
+
+@Test func newFilePatchesMatchExactLinesAndValidateBothPaths() throws {
+    #expect(try Repository.newFilePatch(Data()) == "")
+    #expect(try Repository.newFilePatch(Data("a\r\n\r\nb\n".utf8)) == "+a\r\n+\r\n+b\n")
+    #expect(try Repository.newFilePatch(Data("a\nİstanbul".utf8)) == "+a\n+İstanbul")
+    #expect(throws: BridgeFailure.self) { try Repository.newFilePatch(Data([0, 1, 2])) }
+    #expect(throws: BridgeFailure.self) { try Repository.newFilePatch(Data([255])) }
+    for source in ["/wrong", "../outside", "a/../file"] {
+        let output = Data("R  current\0\(source)\0".utf8)
+        #expect(throws: BridgeFailure.malformed) { try Repository.parse(output, root: "/tmp") }
+    }
+}
+
+@Test func simulatorListShowsOnlyAvailableRunningDevices() throws {
+    let data = Data(
+        #"""
+        {"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4":[
+          {"udid":"DB20FE8D-CFFA-4C57-B175-8C686C5B6955","name":"Desk","state":"Booted","isAvailable":true,"deviceTypeIdentifier":"DeviceType.iPhone-Duo"},
+          {"udid":"DB20FE8D-CFFA-4C57-B175-8C686C5B6956","name":"Pad","state":"Shutdown","isAvailable":true},
+          {"udid":"DB20FE8D-CFFA-4C57-B175-8C686C5B6957","name":"Phone","state":"Booted","isAvailable":false}
+        ]}}
+        """#.utf8)
+    let devices = try RemoteSimulator.parse(data)
+    #expect(devices.count == 1)
+    let device = try #require(devices.first)
+    #expect(device.name == "Desk" && device.runtime == "iOS 27.2" && device.hasHinge)
+}
+
+@Test func desktopRequestBytes() throws {
+    #expect(try Request.sidebar.encode() == Data([1, 0, 0, 0, 19]))
+    #expect(try Request.write(42, Data([13])).encode() == Data([10, 0, 0, 0, 4, 42, 0, 0, 0, 1, 0, 0, 0, 13]))
+    #expect(try Request.open([], "").encode() == Data([13, 0, 0, 0, 1] + Array(repeating: 0, count: 12)))
+    #expect(try Request.resize(1, 80, 24, 8, 15, []).encode().suffix(8) == Data([24, 0, 80, 0, 15, 0, 8, 0]))
+    #expect(try Reply.decode(Data([8, 24, 0, 80, 0, 1, 0, 0, 0, 0, 0, 0, 0])) == .attached(80, 24, 1))
+}
+
+@Test func hostileLengthsAndPrefixes() throws {
+    let reply = Data([6, 4, 0, 0, 0, 4, 3, 2, 1])
+    for size in 0..<reply.count {
+        #expect(throws: BridgeFailure.malformed) { try Reply.decode(reply.prefix(size)) }
+    }
+    for tag: UInt8 in [6, 13, 14, 16, 18, 22] {
+        #expect(throws: BridgeFailure.malformed) { try Reply.decode(Data([tag, 255, 255, 255, 255])) }
+    }
+    var parser = Framer()
+    #expect(throws: BridgeFailure.malformed) { try parser.feed(hello + Data([2, 1, 0, 0, 0, 1, 128, 0, 0])) }
+}
+
+@Test func layoutPreservesTreeAndHelperOrder() throws {
+    var w = Writer()
+    w.tag(13, 3, 1, 2, 0, 5)
+    w.u64(3)
+    for n: UInt32 in [0, 7] { w.u32(n) }
+    w.u64(4)
+    for n: UInt32 in [0, 8, 0, 12, 1, 7, 1, 8, 2, 8, 5, 12, 8, 6] { w.u32(n) }
+    guard case .sidebar(let s) = try Reply.decode(w.data) else {
+        Issue.record("Expected Sidebar")
+        return
+    }
+    #expect(s.ordered == [5, 8, 12, 7])
+    #expect(s.focus == 5 && s.pins == [7] && s.unseen == [8])
+    #expect(s.rows == [.split(horizontal: true, children: [.terminal(5), .terminal(7)], weights: [3, 4])])
+    for n in 0..<w.data.count { #expect(throws: BridgeFailure.self) { try Reply.decode(w.data.prefix(n)) } }
+}
+
+@Test @MainActor func fragmentationAndInterleaving() throws {
+    var sent: [Data] = []
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    var replies: [Reply] = []
+    for byte in hello { try b.receive(Data([byte])) }
+    let a = try b.subscribe(.attach(7)) { if let r = try? $0.get() { replies.append(r) } }
+    let c = try b.subscribe(.sidebar) { if let r = try? $0.get() { replies.append(r) } }
+    let one = frame(Data([6, 2, 0, 0, 0, 49, 50]))
+    let data =
+        Packet.make(2, a, one.prefix(6)) + Packet.make(7, 4) + Packet.make(2, c, frame(Data([3])))
+        + Packet.make(2, a, one.suffix(5) + one)
+    for byte in data { try b.receive(Data([byte])) }
+    #expect(replies == [.done, .output(Data([49, 50])), .output(Data([49, 50]))])
+    #expect(sent.contains(Packet.make(8, 4)))
+    #expect(!sent.contains(Packet.make(4, a)))
+    b.close()
+}
+
+@Test @MainActor func initialReadsAreHeldUntilTheSelectionIsVerified() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    var replies = [Reply]()
+    #expect(throws: BridgeFailure.malformed) { try b.prepareInitialReads(7) }
+    try b.receive(hello + Packet.make(6, 1))
+    b.probe(fresh: true)
+    try b.prepareInitialReads(7)
+    #expect(sent.count == 3)
+    #expect(throws: BridgeFailure.malformed) { try b.prepareInitialReads(9) }
+    let first = frame(Data([6, 2, 0, 0, 0, 65, 66]))
+    let before = Packet.make(2, 2, first.prefix(5)) + Packet.make(2, 1, frame(Data([3])))
+    try b.receive(before + Packet.make(6, 2) + Packet.make(2, 2, first.suffix(6)))
+    let list = try b.subscribe(.sidebar) { if let r = try? $0.get() { replies.append(r) } }
+    let screen = try b.subscribe(.attach(7)) { if let r = try? $0.get() { replies.append(r) } }
+    #expect(list == 1 && screen == 2 && replies.isEmpty)
+    #expect(sent.count == 3)
+    try b.deliverInitialReads()
+    #expect(replies == [.done, .output(Data([65, 66]))])
+    try b.deliverInitialReads()
+    #expect(replies.count == 2)
+    b.close()
+}
+
+@Test @MainActor func changingTheSelectionDiscardsEarlyBytesAndClosesTheOldStream() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    try b.receive(hello)
+    try b.prepareInitialReads(2)
+    var replies = [Reply]()
+    try b.receive(Packet.make(2, 2, frame(Data([3]))))
+    try b.subscribe(.sidebar) { _ in }
+    let chosen = try b.subscribe(.attach(3)) { if let r = try? $0.get() { replies.append(r) } }
+    try b.deliverInitialReads()
+    #expect(replies.isEmpty && chosen == 3)
+    #expect(sent.contains(Packet.make(3, 2)))
+    try b.receive(Packet.make(2, 2, frame(Data([3]))) + Packet.make(2, 3, frame(Data([3]))))
+    #expect(replies == [.done])
+    b.close()
+}
+
+@Test @MainActor func abandonedReadAheadHasBoundedStorage() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    try b.receive(hello)
+    try b.prepareInitialReads(1)
+    let full = Packet.make(2, 1, Data(repeating: 0, count: 32_768))
+    for _ in 0..<64 { try b.receive(full) }
+    #expect(throws: BridgeFailure.overflow) { try b.receive(full) }
+    b.close()
+}
+
+@Test @MainActor func aSlowWriteCanBeAcknowledgedAcrossAPathChangeWithoutReplaying() throws {
+    var sent = [Data]()
+    var warnings = 0
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    b.onWriteFailure = { _, _ in warnings += 1 }
+    try b.receive(hello)
+    try b.write(to: 7, Data([13]))
+    for _ in 0..<10 { b.probe() }
+    b.tick(now: .now + .seconds(3))
+    #expect(b.ready && sent.count == 2 && b.unacknowledgedWrites == 1 && warnings == 0)
+    try b.receive(Packet.make(2, 1, frame(Data([3]))) + Packet.make(6, 1))
+    #expect(b.ready && sent.count == 2 && b.unacknowledgedWrites == 0 && warnings == 0)
+    b.probe()
+    try b.write(to: 7, Data([13]))
+    b.tick(now: .now + .seconds(6))
+    #expect(!b.ready && sent.count == 4 && warnings == 1)
+}
+
+@Test @MainActor func onlyReportUnconfirmedKeysToTheirOwnPane() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    var lost = [Set<TerminalID>]()
+    b.onWriteFailure = { affected, _ in lost.append(affected) }
+    try b.receive(hello)
+    try b.write(to: 3, Data([65]))
+    try b.write(to: 4, Data([66]))
+    try b.write(to: 4, Data([13]))
+    try b.write(to: 9, Data([27]), wheel: true)
+    try b.receive(Packet.make(2, 1, frame(Data([3]))))
+    #expect(b.unacknowledgedWrites == 3)
+    b.close()
+    #expect(lost == [[4]])
+    #expect(b.unacknowledgedWrites == 0)
+}
+
+@Test @MainActor func anIdleWriterCanCloseWithoutImplyingThatInputWasLost() throws {
+    let client = Bridge(send: { _ in }, stop: {})
+    var warnings = 0
+    client.onWriteFailure = { _, _ in warnings += 1 }
+    try client.receive(hello)
+    try client.write(to: 1, Data([65]))
+    try client.receive(Packet.make(2, 1, frame(Data([3]))))
+    #expect(client.unacknowledgedWrites == 0)
+    try client.receive(Packet.make(3, 1))
+    #expect(warnings == 0)
+    try client.write(to: 1, Data([66]))
+    try client.receive(Packet.make(3, 2))
+    #expect(warnings == 1 && client.unacknowledgedWrites == 0)
+    client.close()
+    #expect(warnings == 1)
+}
+
+@Test @MainActor func rapidScrollingLeavesRoomForTypingOnASlowTransport() throws {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    var lost = [Set<TerminalID>]()
+    bridge.onWriteFailure = { affected, _ in lost.append(affected) }
+    try bridge.receive(hello)
+    let wheel = Data("\u{1b}[<64;3;3M".utf8)
+    for _ in 0..<64 { try? bridge.write(to: 4, wheel, wheel: true) }
+    #expect(bridge.unacknowledgedWrites > 0 && bridge.unacknowledgedWrites <= 48)
+    let before = sent.count
+    for byte in "İstanbul\r".utf8 { try bridge.write(to: 7, Data([byte])) }
+    #expect(sent.count == before + "İstanbul\r".utf8.count)
+    bridge.close()
+    #expect(lost == [[7]])
+}
+
+@Test @MainActor func pendingWheelReceiptsCannotConsumeAnyOfThe64KeySlots() throws {
+    let bridge = Bridge(send: { _ in }, stop: {})
+    try bridge.receive(hello)
+    let wheel = Data("\u{1b}[<64;3;3M".utf8)
+    let done = Packet.make(2, 1, frame(Data([3])))
+    let key = Data("ş".utf8)
+    for _ in 0..<32 { try bridge.write(to: 4, wheel, wheel: true) }
+    #expect(throws: BridgeFailure.overflow) { try bridge.write(to: 4, wheel, wheel: true) }
+    for _ in 0..<64 { try bridge.write(to: 7, key) }
+    #expect(bridge.unacknowledgedWrites == 96)
+    #expect(throws: BridgeFailure.overflow) { try bridge.write(to: 7, key) }
+    for _ in 0..<32 { try bridge.receive(done) }
+    // A scroll receipt cannot release a keyboard slot.
+    #expect(bridge.unacknowledgedWrites == 64)
+    #expect(throws: BridgeFailure.overflow) { try bridge.write(to: 7, key) }
+    try bridge.receive(done)
+    try bridge.write(to: 7, key)
+    for _ in 0..<64 { try bridge.receive(done) }
+    #expect(bridge.unacknowledgedWrites == 0)
+    bridge.close()
+}
+
+@Test @MainActor func onlyADoneReplyCanConfirmInput() throws {
+    let bridge = Bridge(send: { _ in }, stop: {})
+    var lost = [Set<TerminalID>]()
+    bridge.onWriteFailure = { affected, _ in lost.append(affected) }
+    try bridge.receive(hello)
+    try bridge.write(to: 2, Data([13]))
+    try bridge.receive(Packet.make(2, 1, frame(Data([1, 2, 0, 0, 0]))))
+    #expect(lost == [[2]])
+    #expect(bridge.unacknowledgedWrites == 0)
+    bridge.close()
+    #expect(lost == [[2]])
+}
+
+@Test @MainActor func creditAndBoundedInput() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    try b.receive(hello)
+    var count = 0
+    let id = try b.subscribe(.attach(1)) { if case .success(.output(let data)) = $0 { count += data.count } }
+    let size = 129 << 10
+    var w = Writer()
+    w.tag(6)
+    w.blob(Data(repeating: 65, count: size))
+    try b.receive(Packet.request(frame(w.data), id: id, open: false))
+    #expect(count == size)
+    #expect(sent.contains(Packet.make(4, id, Data(little: UInt32(128 << 10)))))
+    for _ in 0..<64 { try b.write(to: 7, Data([13])) }
+    #expect(throws: BridgeFailure.overflow) { try b.write(to: 7, Data([13])) }
+    b.close()
+    let total = sent.count
+    #expect(throws: BridgeFailure.disconnected) { try b.write(to: 7, Data([13])) }
+    #expect(sent.count == total)
+}
+
+@Test @MainActor func identityBeforeAnyRequest() throws {
+    for (id, expected) in [(Data(), BridgeFailure.changedDevice), (Data(0..<16), .changedKeeper)] {
+        var sent = [Data]()
+        let b = Bridge(send: { sent.append($0) }, stop: {})
+        #expect(throws: expected) {
+            try b.receive(hello, device: id, keeper: Data()) { _ in Issue.record("Untrusted") }
+        }
+        #expect(!b.ready && sent.isEmpty)
+    }
+}
+
+@Test @MainActor func detectsStalledConnectionAndFailsPending() throws {
+    var stopped = false
+    var failure: BridgeFailure?
+    let b = Bridge(send: { _ in }, stop: { stopped = true })
+    try b.receive(hello)
+    try b.subscribe(.sidebar) { if case .failure(let error) = $0 { failure = error as? BridgeFailure } }
+    b.tick(now: .now + .seconds(15))
+    #expect(failure == .timeout && stopped)
+}
+
+@Test @MainActor func aRecentKeystrokeGetsTimeForItsOwnReceiptWithoutResettingThePingDeadline() {
+    func expired(_ ping: Int, lastKey: Int?, rtt: Int = 300) -> Bool {
+        Bridge.expired(
+            waiting: .milliseconds(ping), silent: .milliseconds(ping),
+            roundTrip: .milliseconds(rtt), interactive: true, awaitingInput: true,
+            sinceLastKey: lastKey.map { .milliseconds($0) })
+    }
+    // A 300 ms route starts returning ordered data just after 5 seconds,
+    // but the last letter was sent only a second ago.
+    #expect(!expired(5_300, lastKey: 1_140))
+    #expect(!expired(5_800, lastKey: 1_910))
+    #expect(expired(5_300, lastKey: 5_100))
+    #expect(expired(5_300, lastKey: nil))
+    #expect(expired(6_500, lastKey: 1))
+    #expect(expired(12_000, lastKey: 1, rtt: 2_000))
+}
+
+@Test @MainActor func adaptsDeadlineToProgressAndLatency() {
+    func expired(_ elapsed: Int, silence: Int? = nil, rtt: Int = 20, active: Bool = true) -> Bool {
+        Bridge.expired(
+            waiting: .milliseconds(elapsed), silent: .milliseconds(silence ?? elapsed),
+            roundTrip: .milliseconds(rtt), interactive: active)
+    }
+    #expect(!expired(1999))
+    #expect(expired(2000))
+    #expect(!expired(3100, rtt: 400))
+    #expect(expired(3200, rtt: 400))
+    #expect(!expired(8000, silence: 1400))
+    #expect(expired(12000, silence: 0, rtt: 8000))
+    #expect(!expired(11999, active: false))
+    #expect(expired(12000, active: false))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(12), standby: true) == .milliseconds(180))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(80), standby: true) == .milliseconds(320))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(240), standby: true) == nil)
+    #expect(Bridge.quietDelay(roundTrip: nil) == nil)
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(6)) == .milliseconds(500))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(110)) == .milliseconds(880))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(400)) == nil)
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(12), returning: true) == .milliseconds(180))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(45), returning: true) == .milliseconds(360))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(240), returning: true) == nil)
+}
+
+@Test @MainActor func verifiedReturnHasTimeForTheNewHandshakeBeforeDroppingPreviews() throws {
+    for milliseconds in [10, 45, 115, 175, 225, 275, 350] {
+        let rtt = Duration.milliseconds(milliseconds)
+        let start = try #require(Bridge.quietDelay(roundTrip: rtt, returning: true, standby: true))
+        // At least two round trips for a healthy link to answer. Leave
+        // time for a new transport plus its proof, even with radio jitter.
+        #expect(start >= rtt * 2)
+        #expect(start + rtt * 3 + .milliseconds(80) < max(.milliseconds(700), rtt * 6))
+    }
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), standby: true) == nil)
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), returning: true) == nil)
+}
+
+@Test @MainActor func onlyQuietForegroundLinksMayPrepareAnotherRoute() async throws {
+    var started = Set<Int>()
+    var cancelled = Set<Int>()
+    func active(_ index: Int) throws -> Bridge {
+        let bridge = Bridge(send: { _ in }, stop: {})
+        bridge.onQuiet = {
+            started.insert(index)
+            do { try await Task.sleep(for: .seconds(10)) } catch { cancelled.insert(index) }
+        }
+        try bridge.receive(hello)
+        try bridge.receive(Packet.make(6, 1))
+        bridge.probe()
+        return bridge
+    }
+    let links = try (0..<6).map { try active($0) }
+    defer { for bridge in links { bridge.close() } }
+    links[1].pauseHeartbeat()
+    links[2].interactive = false
+    try links[3].receive(Packet.make(6, 2))
+    try links[4].write(to: 1, Data([0x61]))
+    try links[5].subscribe(.programs, single: true) { _ in }
+    for _ in 0..<100 where started.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(started == [0])
+    try links[0].receive(Packet.make(6, 2))
+    for _ in 0..<20 where cancelled.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(cancelled == [0])
+    #expect(links.allSatisfy { $0.ready })
+}
+
+@Test @MainActor func returnCancelsRoutePreparationWhenTheOriginalLinkRecovers() async throws {
+    var started = Set<Int>()
+    var cancelled = Set<Int>()
+    let links = try (0..<5).map { index in
+        let b = Bridge(send: { _ in }, stop: {})
+        b.onQuiet = {
+            started.insert(index)
+            do { try await Task.sleep(for: .seconds(10)) } catch { cancelled.insert(index) }
+        }
+        try b.receive(hello)
+        try b.receive(Packet.make(6, 1))
+        if index == 1 { try b.write(to: 1, Data([0x62])) }
+        if index == 2 { try b.subscribe(.programs, single: true) { _ in } }
+        b.pauseHeartbeat()
+        b.probe(fresh: true)
+        return b
+    }
+    defer { for link in links { link.close() } }
+    try links[3].receive(Packet.make(6, 2))
+    links[4].pauseHeartbeat()
+    for _ in 0..<100 where started.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(started == [0])
+    try links[0].receive(Packet.make(6, 2))
+    for _ in 0..<30 where cancelled.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(cancelled == [0] && links.allSatisfy { $0.ready })
+}
+
+@Test @MainActor func oldKeeperAndLateWindowRepliesDoNotMaskSilence() async throws {
+    var started = false
+    var cancelled = false
+    let bridge = Bridge(send: { _ in }, stop: {})
+    defer { bridge.close() }
+    bridge.onQuiet = {
+        started = true
+        do { try await Task.sleep(for: .seconds(10)) } catch { cancelled = true }
+    }
+    try bridge.receive(hello)
+    try bridge.receive(Packet.make(6, 1))
+    try bridge.present(9, size: portrait)
+    try bridge.receive(Packet.make(3, 1))
+    bridge.probe()
+    try await Task.sleep(for: .milliseconds(180))
+    try bridge.receive(Packet.make(2, 2, frame(Data([3]))))
+    try bridge.present(9, size: unfolded)
+    try await Task.sleep(for: .milliseconds(360))
+    #expect(!started)
+    for _ in 0..<100 where !started { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(started)
+    try bridge.receive(Packet.make(2, 3, frame(Data([3]))))
+    for _ in 0..<20 where !cancelled { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(cancelled && bridge.ready)
+}
+
+@Test func previewRejectsChangesOutsideTheRequestedScope() throws {
+    let marker = "\nNothing was changed: --dry-run tells what would be.\n"
+    let sample = "pi\tskill\tto create\t/home/agent/.agents/skills/moonship/SKILL.md"
+    func parse(_ body: String) throws -> [AgentSetup.Step] {
+        try AgentSetup.decodePreview(Data(body.utf8), program: .pi, action: .setup)
+    }
+    #expect(try parse(sample + marker).map(\.change) == [.create])
+    for invalid in [
+        sample, sample + "\n" + sample + marker,
+        sample.replacingOccurrences(of: "pi\t", with: "claude\t") + marker,
+        sample.replacingOccurrences(of: "to create", with: "to remove") + marker,
+        sample.replacingOccurrences(of: "to create", with: "to replace") + marker,
+        sample + "\u{202e}txt" + marker,
+    ] {
+        #expect(throws: BridgeFailure.self) { try parse(invalid) }
+    }
+    #expect(throws: BridgeFailure.self) { try AgentSetup.decodeStatus(Data()) }
+}
+
+@Test @MainActor func hiddenComputerProbesLessOften() throws {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    bridge.interactive = false
+    try bridge.receive(hello)
+    try bridge.receive(Packet.make(6, 1))
+    bridge.tick(now: .now + .seconds(4))
+    #expect(sent == [Packet.make(5, 1)])
+    bridge.tick(now: .now + .seconds(5))
+    #expect(sent.last == Packet.make(5, 2))
+    try bridge.receive(Packet.make(6, 2))
+    bridge.interactive = true
+    bridge.tick(now: .now + .seconds(1))
+    #expect(sent.last == Packet.make(5, 3))
+    bridge.close()
+}
+
+@Test func keyImportRejectsMalformed() {
+    #expect(throws: BridgeFailure.self) { try Credential.importing("invalid") }
+    #expect(throws: BridgeFailure.self) {
+        try Credential.importing("-----BEGIN OPENSSH PRIVATE KEY-----\nYQ==\n-----END OPENSSH PRIVATE KEY-----")
+    }
+}
+
+@Test func quoteHostPaths() throws {
+    #expect(try Shell.pathForPaste("Duo's portrait.png") == "'Duo'\\''s portrait.png'")
+    #expect(throws: BridgeFailure.self) { try Shell.pathForPaste("two\nlines") }
+}
+
+private let portrait = WindowSize(
+    columns: 45, rows: 28, cellWidth: 23, cellHeight: 45, colors: [0xe1e1ed, 0x090912, 0xfcf4a1])
+private let unfolded = WindowSize(
+    columns: 116, rows: 41, cellWidth: 23, cellHeight: 45, colors: [0xe1e1ed, 0x090912, 0xfcf4a1])
+
+@Test @MainActor func oneWindowKeepsItsOffersTogether() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    try b.receive(hello)
+    try b.present(9, size: portrait)
+    let packet = try Request.present(9, portrait, claim: false).encode()
+    #expect(sent.last == Packet.request(packet, id: 1, open: true))
+    #expect(packet[4] == 42)
+    try b.receive(Packet.make(2, 1, frame(Data([3]))))
+    try b.present(9, size: unfolded, claim: true)
+    #expect(sent.last == Packet.request(try Request.present(9, unfolded, claim: true).encode(), id: 1, open: false))
+    try b.present(9, size: nil)
+    #expect(sent.last == Packet.request(Data([5, 0, 0, 0, 42, 9, 0, 0, 0]), id: 1, open: false))
+    b.close()
+}
+
+@Test @MainActor func typingOnOlderHostsKeepsTheMatchingGrid() throws {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    try bridge.receive(hello)
+    try bridge.present(9, size: portrait)
+    try bridge.receive(Packet.make(3, 1))
+    let initial = sent.count
+    for _ in 0..<90 {
+        try bridge.claim(9, size: portrait, visibleColumns: portrait.columns, visibleRows: portrait.rows)
+    }
+    #expect(sent.count == initial)
+    try bridge.claim(9, size: portrait, visibleColumns: unfolded.columns, visibleRows: portrait.rows)
+    try bridge.claim(9, size: portrait, visibleColumns: portrait.columns, visibleRows: unfolded.rows)
+    #expect(sent.count == initial + 2)
+    let retinted = WindowSize(
+        columns: portrait.columns, rows: portrait.rows, cellWidth: portrait.cellWidth,
+        cellHeight: portrait.cellHeight, colors: [0xffffff, 0x101010, 0xeeddcc])
+    try bridge.claim(9, size: retinted, visibleColumns: portrait.columns, visibleRows: portrait.rows)
+    #expect(sent.count == initial + 3)
+    try bridge.present(9, size: nil)
+    try bridge.claim(9, size: retinted, visibleColumns: portrait.columns, visibleRows: portrait.rows)
+    #expect(sent.count == initial + 4)
+    bridge.close()
+}
+
+@Test @MainActor func windowPriorityCanChangeWithoutAGridChange() throws {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    try bridge.receive(hello)
+    try bridge.present(9, size: portrait)
+    try bridge.receive(Packet.make(2, 1, frame(Data([3]))))
+    try bridge.claim(9, size: portrait, visibleColumns: portrait.columns, visibleRows: portrait.rows)
+    #expect(sent.last == Packet.request(try Request.present(9, portrait, claim: true).encode(), id: 1, open: false))
+    bridge.close()
+}
+
+@Test @MainActor func olderBridgeDeclinesJustTheWindowStream() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    try b.receive(hello)
+    try b.present(9, size: portrait)
+    try b.present(9, size: unfolded)
+    try b.write(to: 9, Data([65]))
+    try b.receive(Packet.make(3, 1))
+    #expect(sent.last == Packet.request(try unfolded.resize(9).encode(), id: 3, open: true))
+    #expect(b.ready && b.unacknowledgedWrites == 1)
+    try b.receive(Packet.make(2, 2, frame(Data([3]))))
+    #expect(b.unacknowledgedWrites == 0)
+    let count = sent.count
+    try b.present(9, size: nil)
+    #expect(sent.count == count)
+    b.close()
+}
+
+@Test func rejectsImpossibleScreenCoordinates() {
+    #expect(throws: BridgeFailure.malformed) { try Reply.decode(Data([12]) + Data(little: UInt64.max)) }
+    #expect(throws: BridgeFailure.malformed) { try Reply.decode(Data([19]) + Data(repeating: 255, count: 20)) }
+    var w = Writer()
+    w.tag(11)
+    w.u64(10)
+    w.u64(20)
+    w.u64(40)
+    w.blob(Data())
+    #expect(throws: BridgeFailure.malformed) { try Reply.decode(w.data) }
+}
+
+@Test @MainActor func handshakeSilenceIsRecoverable() throws {
+    var stopped = 0
+    let bridge = Bridge(send: { _ in }, stop: { stopped += 1 })
+    bridge.tick(now: .now + .seconds(13))
+    #expect(throws: BridgeFailure.timeout) { try bridge.receive(hello) }
+    #expect(stopped == 1 && !bridge.ready)
+}
+
+@Test @MainActor func pauseWhileWaitingForGreeting() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    b.pauseHeartbeat()
+    try b.receive(hello)
+    b.tick(now: .now + .seconds(90))
+    #expect(b.ready && sent.isEmpty)
+    b.probe(fresh: true)
+    #expect(sent == [Packet.make(5, 1)])
+    b.tick(now: .now + .seconds(4))
+    #expect(!b.ready)
+
+    let second = Bridge(send: { sent.append($0) }, stop: {})
+    second.pauseHeartbeat()
+    second.probe(fresh: true)
+    try second.receive(hello)
+    #expect(second.ready && sent.count == 2)
+    second.tick(now: .now + .seconds(4))
+    #expect(!second.ready)
+}
+
+@Test @MainActor func onlyFreshPongResumesInput() throws {
+    var pulses: [Double] = []
+    let b = Bridge(send: { _ in }, stop: {})
+    b.onLatency = { pulses.append($0) }
+    try b.receive(hello)
+    b.probe(fresh: true)
+    try b.receive(Packet.make(6, 1))
+    #expect(pulses.isEmpty)
+    try b.receive(Packet.make(6, 2))
+    #expect(pulses.count == 1)
+    b.close()
+}
+
+@Test func alternateCannotChangeIdentity() async {
+    let first = Endpoint(host: "127.0.0.1", user: "a", fingerprints: ["trusted"])
+    let wrong = Endpoint(host: "127.0.0.2", user: "b", fingerprints: ["unrelated"])
+    await #expect(throws: BridgeFailure.self) {
+        try await SSHSession.connect(routes: [first, wrong], using: .password(""))
+    }
+}
+
+@Test func proxyHeaderAndCoalescedBanner() throws {
+    let endpoint = Endpoint(host: "[::1]", user: "user")
+    let proxy = NetworkProxy(kind: .https, host: "proxy.example", port: 443, username: "ü", password: "demo")
+    var handshake = try ProxyHandshake(proxy, to: endpoint)
+    let header = String(decoding: handshake.preface, as: UTF8.self)
+    #expect(header.hasPrefix("CONNECT [::1]:22 HTTP/1.1\r\n"))
+    #expect(header.contains("Proxy-Authorization: Basic "))
+    let message = Data("HTTP/1.1 200 OK\r\nProxy-Agent: Test\r\n\r\n".utf8)
+    let banner = Data("SSH-2.0-test\r\n".utf8)
+    for byte in message.dropLast() {
+        _ = try handshake.receive(Data([byte]))
+        #expect(!handshake.ready)
+    }
+    let after = try handshake.receive(Data(message.suffix(1)) + banner)
+    #expect(handshake.ready && after.remainder == banner)
+    handshake = try ProxyHandshake(proxy, to: endpoint)
+    #expect(throws: BridgeFailure.self) { try handshake.receive(Data("HTTP/1.1 407 Unauthorized\r\n\r\n".utf8)) }
+    handshake = try ProxyHandshake(proxy, to: endpoint)
+    #expect(throws: BridgeFailure.overflow) { try handshake.receive(Data(repeating: 32, count: 20_000)) }
+    #expect(!Endpoint(host: "server\r\n", user: "a").valid)
+    #expect(!Endpoint(host: "malformed:22", user: "a").valid)
+}
+
+@Test func socksNegotiation() throws {
+    let proxy = NetworkProxy(kind: .socks5, host: "proxy.example", username: "user", password: "demo")
+    let target = Endpoint(host: "192.0.2.10", port: 2222, user: "ü")
+    var handshake = try ProxyHandshake(proxy, to: target)
+    #expect(handshake.preface == Data([5, 1, 2]))
+    #expect(try handshake.receive(Data([5])).reply == nil)
+    #expect(try handshake.receive(Data([2])).reply == Data([1, 4]) + Data("user".utf8) + Data([4]) + Data("demo".utf8))
+    #expect(try handshake.receive(Data([1, 0])).reply == Data([5, 1, 0, 1, 192, 0, 2, 10, 8, 174]))
+    #expect(try handshake.receive(Data([5, 0, 0, 3, 3, 97, 98, 99, 0])).remainder.isEmpty)
+    #expect(!handshake.ready)
+    #expect(try handshake.receive(Data([12, 83, 83, 72])).remainder == Data("SSH".utf8))
+    #expect(handshake.ready)
+    handshake = try ProxyHandshake(proxy, to: target)
+    #expect(throws: BridgeFailure.self) { try handshake.receive(Data([5, 0])) }
+}

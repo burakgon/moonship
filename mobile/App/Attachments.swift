@@ -1,0 +1,245 @@
+import ImageIO
+import MoonshipBridge
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct Attachment: Identifiable, Sendable {
+    let id = UUID()
+    let bytes: Data
+    let name: String
+    static let limit = 64 << 20
+
+    static func read(_ url: URL) async throws -> Attachment {
+        let opened = url.startAccessingSecurityScopedResource()
+        defer { if opened { url.stopAccessingSecurityScopedResource() } }
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true else { throw CocoaError(.fileReadUnsupportedScheme) }
+        guard (values.fileSize ?? 0) <= limit else { throw CocoaError(.fileReadTooLarge) }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var data = Data()
+        while let block = try file.read(upToCount: 1 << 20), !block.isEmpty {
+            try Task.checkCancellation()
+            guard data.count <= limit - block.count else { throw CocoaError(.fileReadTooLarge) }
+            data.append(block)
+        }
+        return Attachment(bytes: data, name: url.lastPathComponent)
+    }
+
+    static func image(_ bytes: Data, named name: String) throws -> Self {
+        guard bytes.count <= limit else { throw CocoaError(.fileReadTooLarge) }
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+            let rawType = CGImageSourceGetType(source),
+            let type = UTType(rawType as String), type.conforms(to: .image),
+            let ext = type.preferredFilenameExtension
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return Self(bytes: bytes, name: name + "." + ext)
+    }
+
+    static func photo(_ item: PhotosPickerItem) async throws -> Attachment {
+        guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadUnknown) }
+        try Task.checkCancellation()
+        return try image(data, named: "Image")
+    }
+}
+
+struct PastedImage: Transferable {
+    let image: Attachment
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { bytes in
+            try PastedImage(image: Attachment.image(bytes, named: "Clipboard"))
+        }
+    }
+}
+
+/// The agent protocol accepts text. Keep separate, removable references
+/// until Send, and always show the exact destination before uploading.
+struct AttachmentReference: Identifiable, Equatable {
+    let name, path, quoted: String
+    var id: String { path }
+
+    init(name: String, path: String) throws {
+        self.name = name
+        self.path = path
+        quoted = try Shell.pathForPaste(path)
+    }
+
+    func appending(to text: String) -> String {
+        text + (text.last?.isWhitespace == false ? " " : "") + quoted + " "
+    }
+}
+
+struct DraftAttachmentButton: View {
+    let host: Computer
+    let terminal: Terminal
+    @Binding var busy: Bool
+    let insert: (AttachmentReference) -> Void
+    var includeOutput: ((String) -> Void)? = nil
+
+    @State private var menu = false
+    @State private var files = false
+    @State private var photos = false
+    @State private var photo: PhotosPickerItem?
+    @State private var pending: Attachment?
+    @State private var task: Task<Void, Never>?
+    @State private var progress: Double?
+    @State private var issue: String?
+
+    var body: some View {
+        Button {
+            if busy { task?.cancel() } else { menu = true }
+        } label: {
+            if busy {
+                ZStack {
+                    ProgressView(value: progress).progressViewStyle(.circular)
+                    Image(systemName: "stop.fill").font(.caption2)
+                }.frame(width: 44, height: 44)
+            } else {
+                Image(systemName: "plus").font(.body.bold()).frame(width: 42, height: 42)
+                    .background(.primary.opacity(0.065), in: .circle).contentShape(.circle)
+                    .frame(width: 44, height: 44)
+            }
+        }
+        .accessibilityIdentifier("draft-attachments")
+        .accessibilityLabel(busy ? "Cancel upload" : "Add attachment")
+        .popover(isPresented: $menu) {
+            options.padding(12).frame(minWidth: 235).presentationCompactAdaptation(.popover)
+        }
+        .photosPicker(isPresented: $photos, selection: $photo, matching: .images, preferredItemEncoding: .current)
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            perform {
+                defer { photo = nil }
+                pending = try await Attachment.photo(item)
+            }
+        }
+        .fileImporter(isPresented: $files, allowedContentTypes: [.data]) { selection in
+            guard case .success(let url) = selection else { return }
+            perform { pending = try await Attachment.read(url) }
+        }
+        .dropDestination(for: PastedImage.self, isEnabled: !busy && host.canInteract) { images, _ in
+            pending = images.first?.image
+        }
+        .confirmationDialog(
+            "Upload to private folder?",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible, presenting: pending
+        ) { attachment in
+            Button("Upload and add path") { send(attachment) }.disabled(!host.canInteract)
+            Button("Cancel", role: .cancel) {}
+        } message: { attachment in
+            Text(
+                "\(attachment.name) • \(attachment.bytes.count.formatted(.byteCount(style:.file)))\n\(host.profile.name) · ~/.moonship-uploads"
+            )
+        }
+        .alert("Upload", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: issue ?? "")
+        }
+        .onDisappear { task?.cancel() }
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Group {
+                Button {
+                    menu = false
+                    photos = true
+                } label: {
+                    option("Photo", icon: "photo")
+                }.accessibilityIdentifier("attach-photo")
+                Button {
+                    menu = false
+                    files = true
+                } label: {
+                    option("Files", icon: "folder")
+                }.accessibilityIdentifier("attach-file")
+                HStack {
+                    Text("Paste image")
+                    Spacer()
+                    PasteButton(payloadType: PastedImage.self) { images in
+                        menu = false
+                        pending = images.first?.image
+                    }.labelStyle(.iconOnly).accessibilityLabel("Paste image")
+                }.frame(minHeight: 44)
+            }.disabled(!host.canInteract)
+            if let includeOutput {
+                Divider()
+                Button {
+                    guard let screen = terminal.visible else { return }
+                    let output = terminal.selection.map { screen.copy($0.0, $0.1) } ?? screen.text
+                    menu = false
+                    includeOutput(output.trimmingCharacters(in: .whitespacesAndNewlines))
+                } label: {
+                    option(terminal.selection == nil ? "Visible terminal text" : "Selected text", icon: "terminal")
+                }.disabled(terminal.visible == nil).accessibilityIdentifier("attach-screen")
+            }
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.large)
+        .font(.body)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func option(_ title: LocalizedStringKey, icon: String) -> some View {
+        Label(title, systemImage: icon).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+
+    private func send(_ attachment: Attachment) {
+        perform {
+            guard let ssh = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
+            let path = try await ssh.upload(attachment.bytes, name: attachment.name) { count in
+                progress = Double(count) / Double(max(attachment.bytes.count, 1))
+            }
+            try Task.checkCancellation()
+            guard host.ssh === ssh else { throw BridgeFailure.disconnected }
+            insert(try AttachmentReference(name: attachment.name, path: path))
+        }
+    }
+
+    private func perform(_ work: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        progress = nil
+        task = Task {
+            defer {
+                busy = false
+                task = nil
+            }
+            do { try await work() } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
+}
+
+struct DraftReferences: View {
+    @Bindable var draft: AgentDraft
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(draft.files) { file in
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperclip").foregroundStyle(theme.tint)
+                        Text(verbatim: file.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 180)
+                        Button {
+                            draft.files.removeAll { $0.id == file.id }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(
+                                width: 37, height: 42)
+                        }
+                        .accessibilityLabel("Remove from draft")
+                        .accessibilityHint("The uploaded file stays on the computer.")
+                    }
+                    .padding(.leading, 14).background(.quinary, in: .capsule)
+                    .contextMenu {
+                        Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
+                    }
+                }
+            }.font(.subheadline)
+        }.scrollIndicators(.hidden)
+    }
+}

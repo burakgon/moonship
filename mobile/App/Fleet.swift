@@ -1,0 +1,412 @@
+import Foundation
+import LocalAuthentication
+import MoonshipBridge
+import MoonshipLink
+import Network
+import SwiftUI
+import UserNotifications
+
+enum Panel: Identifiable {
+    case settings
+    case diagnostics
+    case activity
+    case usage(UUID)
+    case savedChats(UUID)
+    case computer(UUID?)
+    case discover
+    case desktop(UUID?)
+    case servers([UUID])
+    case commands
+    case tools(UUID, TerminalID)
+    case login(UUID)
+    case floating(UUID)
+    case overview
+    case files(UUID, TerminalID)
+    case droppedFile(UUID, TerminalID, StagedDocument)
+    case changes(UUID, TerminalID)
+    case browser(UUID)
+    case simulators(UUID)
+    case live(UUID, SharedSurface.Kind?)
+    case agentSetup(UUID)
+    case desktopTabs(UUID, TerminalID)
+    case agents(UUID, TerminalID)
+    case compose(UUID, TerminalID)
+    case rename(UUID, TerminalID)
+    case close(UUID, TerminalID)
+    case history(UUID, TerminalID)
+    case connections
+    case forwards(UUID)
+    case sessions(UUID, TerminalID?, Side?)
+    case copyMode(UUID, TerminalID)
+    case keyBar
+    case shortcuts
+    case reviewShortcut(UUID, TerminalID, UUID)
+    case open(UUID)
+
+    enum Presentation { case sheet, fullScreen }
+
+    var presentation: Presentation {
+        switch self {
+        case .browser, .simulators, .desktopTabs, .live: .fullScreen
+        default: .sheet
+        }
+    }
+
+    var ownsNavigation: Bool {
+        switch self {
+        case .compose, .live: true
+        default: false
+        }
+    }
+
+    var id: String { String(describing: self) }
+}
+
+/// Handoff state and all Terminal objects live above the split view. A new
+/// safe area or size class must never create a different SSH destination.
+@MainActor @Observable
+final class Fleet {
+    var computers = [Computer]()
+    var focused: UUID?
+    var current: Computer? { computers.first { $0.id == focused } }
+    var currentTerminal: Terminal? { current?.selectedTerminal }
+    var pendingClose: DeferredClose?
+    @ObservationIgnored private var returnFromClose: Panel?
+    var panel: Panel? {
+        didSet {
+            if panel != nil && pendingClose != nil { cancelClose() }
+            returnFromClose = nil
+            if case .close = panel {
+                switch oldValue {
+                case .overview, .tools: returnFromClose = oldValue
+                default: break
+                }
+            }
+        }
+    }
+
+    func cancelCloseConfirmation() {
+        guard case .close = panel else { return }
+        panel = returnFromClose
+    }
+    var notice: String?
+    var compactColumn: NavigationSplitViewColumn = .sidebar {
+        didSet { if oldValue != compactColumn { updateVisibility() } }
+    }
+    var showsDetail: Bool { expanded || compactColumn == .detail }
+
+    private func updateVisibility() {
+        guard let host = current, host.showing != showsDetail else { return }
+        host.showing = showsDetail
+        if !showsDetail { host.selectedTerminal?.keyboard = false }
+        host.reconcile()
+    }
+    var visibility: NavigationSplitViewVisibility = .automatic
+    var locked = Preferences.shared.lock
+    var expanded = false
+    var roomForPanes = false {
+        didSet {
+            guard oldValue != roomForPanes else { return }
+            current?.roomForPanes = roomForPanes
+            current?.reconcile()
+        }
+    }
+    var started = false
+    var loadFailure: String?
+    var suspended = false
+    private var activeScene = false
+    var acceptsNavigation: Bool { activeScene && started && !finished && !locked && !suspended }
+    private(set) var finished = false
+    @ObservationIgnored private var authentication: LAContext?
+    @ObservationIgnored private let target: WorkspaceTarget?
+    @ObservationIgnored let windows: ProfileWindows
+    @ObservationIgnored private var registered = false
+    @ObservationIgnored private let monitor = NWPathMonitor()
+    @ObservationIgnored private var persistence: Task<Void, Never>?
+    @ObservationIgnored var panelDismissed: (() -> Void)?
+
+    init(target: WorkspaceTarget? = nil, windows: ProfileWindows = .shared) {
+        self.target = target
+        self.windows = windows
+    }
+
+    func shutdown() {
+        guard !finished else { return }
+        finished = true
+        cancelClose()
+        authentication?.invalidate()
+        authentication = nil
+        monitor.cancel()
+        if registered && persistence != nil { try? save() }
+        persistence?.cancel()
+        persistence = nil
+        windows.detach(self)
+        registered = false
+        for host in computers {
+            host.flushDrafts()
+            host.changed = nil
+            host.lookup = nil
+            host.onSelect = nil
+            host.onStatus = nil
+            host.disconnect()
+        }
+    }
+
+    var attention: [(Computer, Facts)] {
+        computers.flatMap { host in
+            host.layout.ordered.compactMap { id -> (Computer, Facts)? in
+                guard let f = host.facts[id], f.needsAttention, f.status == "blocked" || host.layout.unseen.contains(id)
+                else { return nil }
+                return (host, f)
+            }
+        }
+    }
+
+    func start() {
+        guard !locked, !started, !finished else { return }
+        loadFailure = nil
+        do {
+            #if DEBUG && targetEnvironment(simulator)
+                if try openFixtureIfRequested() { return }
+            #endif
+            let other = windows.active
+            let profiles = try other?.computers.map(\.profile) ?? Vault.read([Profile].self, "profiles") ?? []
+            for p in profiles {
+                let host = add(p)
+                if !p.automatic, p.activeDirect == nil, try Vault.read(Credential.self, p.key) == nil {
+                    host.state = .login
+                }
+            }
+            windows.attach(self)
+            registered = true
+            var paired: Computer?
+            do { paired = try importCard(at: URL.documentsDirectory.appending(path: "MoonshipConnection.json")) } catch
+            { notice = error.localizedDescription }
+            started = true
+            let last = UserDefaults.standard.string(forKey: "last-computer")
+            let requested = computers.first { target?.resolves($0.profile) == true }
+            requested?.selected = target?.terminal
+            focused =
+                requested?.id ?? paired?.id ?? computers.first { $0.id.uuidString == last }?.id ?? computers.first?.id
+            if let paired, requested == nil {
+                // Bring the delivered computer into view on both displays.
+                // A window explicitly opened on another terminal keeps its target.
+                UserDefaults.standard.set(paired.id.uuidString, forKey: "last-computer")
+                compactColumn = .detail
+            }
+            for host in computers {
+                host.showing = host.id == focused && showsDetail
+                // Do not start extra raw shells in a second window.
+                let wanted = requested != nil ? requested === host : (other == nil || host.profile.mode == .moonship)
+                if wanted && host.profile.automatic && host.state != .login { host.connect() }
+            }
+            if let current, current.selected != nil, current.state != .login {
+                compactColumn = .detail
+            }
+            monitor.pathUpdateHandler = { [weak self] path in
+                let available = path.status == .satisfied
+                let constrained = !available || path.isConstrained
+                Task { @MainActor in
+                    guard let self, !self.finished else { return }
+                    for host in self.computers {
+                        host.constrainedPath = constrained
+                        if available && !self.locked { host.retryIfWaiting() }
+                    }
+                }
+            }
+            monitor.start(queue: DispatchQueue(label: "com.bgnresearch.moonship.paths", qos: .utility))
+        } catch {
+            computers.removeAll()
+            loadFailure = error.localizedDescription
+        }
+    }
+
+    // This app-private file is delivered over the paired device service.
+    // It contains public host information, never a user password or key.
+    func importCard(at source: URL) throws -> Computer? {
+        guard FileManager.default.fileExists(atPath: source.path) else { return nil }
+        let card = try Pairing.decode(Data(contentsOf: source))
+        let host: Computer
+        if let existing = computers.first(where: {
+            $0.profile.mode == .moonship && $0.profile.endpoint == card.endpoint
+        }) {
+            host = existing
+        } else {
+            host = add(Profile(name: card.name, endpoint: card.endpoint, alternate: card.alternate ?? ""))
+            host.state = .login
+            try save()
+        }
+        try FileManager.default.removeItem(at: source)
+        return host
+    }
+
+    @discardableResult
+    func add(_ profile: Profile) -> Computer {
+        let host = Computer(profile)
+        host.constrainedPath = monitor.currentPath.isConstrained
+        host.expanded = expanded
+        host.roomForPanes = roomForPanes
+        host.changed = { [weak self] in self?.scheduleSave() }
+        host.lookup = { [weak self] id in self?.computers.first { $0.id == id } }
+        host.onSelect = { [weak self, weak host] in
+            guard let self, let host else { return }
+            show(host)
+        }
+        host.onStatus = { [weak self, weak host] facts in
+            guard let self, let host else { return }
+            alert(for: facts, on: host)
+        }
+        computers.append(host)
+        return host
+    }
+
+    func show(_ host: Computer) {
+        guard !finished, computers.contains(where: { $0 === host }) else { return }
+        if current !== host {
+            current?.selectedTerminal?.keyboard = false
+            current?.showing = false
+            current?.reconcile()
+            focused = host.id
+            if registered { UserDefaults.standard.set(host.id.uuidString, forKey: "last-computer") }
+        }
+        host.showing = true
+        host.expanded = expanded
+        host.roomForPanes = roomForPanes
+        host.reconcile()
+        compactColumn = .detail
+    }
+
+    func select(_ host: Computer, _ id: TerminalID) {
+        if host.overview.visible { host.overview.interrupt(host: host) }
+        if host.terminals[id] != nil {
+            host.select(id)
+        } else {
+            show(host)
+        }
+    }
+
+    func resize(_ expanded: Bool) {
+        self.expanded = expanded
+        current?.expanded = expanded
+        current?.roomForPanes = roomForPanes
+        updateVisibility()
+        current?.reconcile()
+    }
+
+    func remove(_ host: Computer) {
+        do {
+            try Vault.delete(host.profile.key)
+            try Vault.delete(host.profile.deviceKey)
+            if let generation = Preferences.shared.draftGeneration {
+                let id = host.id
+                Task {
+                    do { try await DraftArchive.shared.forget(id, generation: generation) } catch {
+                        notice = String(localized: "Saved drafts couldn’t be deleted. Try again in Settings.")
+                    }
+                }
+            }
+            host.disconnect()
+            for target in computers where target.profile.route == .jump(host.id) {
+                target.disconnect()
+                target.state = .stopped(String(localized: "Select a verified SSH jump host."))
+            }
+            computers.removeAll { $0 === host }
+            if host.id == focused {
+                focused = nil
+                if let first = computers.first { show(first) }
+                compactColumn = .sidebar
+            }
+            try save()
+        } catch { notice = error.localizedDescription }
+    }
+
+    func save() throws {
+        guard registered else { return }
+        windows.publish(self)
+        try Vault.save(computers.map(\.profile), "profiles")
+    }
+
+    func scheduleSave() {
+        guard registered, !finished else { return }
+        windows.publish(self)
+        persistence?.cancel()
+        persistence = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self, !self.finished, !Task.isCancelled else { return }
+            persistence = nil
+            do { try save() } catch { notice = error.localizedDescription }
+        }
+    }
+
+    func scene(_ phase: ScenePhase) {
+        guard !finished else { return }
+        activeScene = phase == .active
+        if phase != .active {
+            cancelClose()
+            for host in computers { host.flushDrafts() }
+        }
+        switch phase {
+        case .background:
+            suspended = true
+            authentication?.invalidate()
+            authentication = nil
+            if started { try? save() }
+            for host in computers { host.active(false) }
+            if Preferences.shared.lock {
+                locked = true
+                panel = nil
+            }
+        case .active:
+            suspended = false
+            if locked {
+                unlock()
+                return
+            }
+            start()
+            for host in computers { host.active(true) }
+        default: break
+        }
+    }
+
+    func unlock() {
+        guard locked, !finished, !suspended, authentication == nil else { return }
+        let context = LAContext()
+        authentication = context
+        Task { [weak self] in
+            defer { if self?.authentication === context { self?.authentication = nil } }
+            do {
+                guard
+                    try await context.evaluatePolicy(
+                        .deviceOwnerAuthentication,
+                        localizedReason: String(localized: "Unlock Moonship")),
+                    let self, self.authentication === context, !finished, !suspended
+                else { return }
+                locked = false
+                start()
+                for host in computers { host.active(true) }
+            } catch {
+                // Keep the lock screen visible when authentication is cancelled.
+            }
+        }
+    }
+
+    private func alert(for facts: Facts, on host: Computer) {
+        guard !finished, Preferences.shared.alerts, facts.needsAttention, !windows.isViewing(host.id, facts.id),
+            suspended || !showsDetail || current !== host || host.selected != facts.id
+        else { return }
+        let message = UNMutableNotificationContent()
+        message.title = "Moonship"
+        message.body =
+            switch facts.status {
+            case "blocked": String(localized: "An agent is waiting for you.")
+            case "error": String(localized: "An agent reported an error.")
+            default: String(localized: "An agent finished a task.")
+            }
+        message.sound = .default
+        if let token = Destination.token(profile: host.profile, id: facts.id) {
+            message.userInfo = ["target": token]
+        }
+        let id = host.id.uuidString + "-" + String(facts.id)
+        UNUserNotificationCenter.current().add(.init(identifier: id, content: message, trigger: nil))
+    }
+}

@@ -11,6 +11,7 @@ mod input;
 mod output;
 mod paint;
 mod parser;
+mod prompts;
 mod status;
 mod unicode;
 mod unicode_data;
@@ -192,6 +193,7 @@ impl Screen {
             grid: Grid {
                 cells: vec![Row::from(vec![Cell::BLANK; cols as usize]); rows as usize],
                 history: History::default(),
+                prompts: prompts::Prompts::default(),
                 row: 0,
                 col: 0,
                 pen: Style::DEFAULT,
@@ -303,6 +305,8 @@ impl Screen {
             return;
         }
         if cols != old_cols {
+            // After reflow a row number may refer to another command.
+            g.prompts.forget_from(0);
             // The main screen's lines are laid out anew, its history's too;
             // the alternate screen's rows are cut, or get blanks after them:
             // its program draws it anew.
@@ -582,6 +586,7 @@ impl Screen {
     pub fn number_history_from(&mut self, start: u64) {
         // By the rows that entered the history, as the snapshot had them,
         // though it may keep fewer.
+        self.grid.prompts.offset(start);
         self.grid.history_total += start;
         self.grid.history_epoch += 1;
     }
@@ -700,8 +705,8 @@ impl Screen {
         // holds, as a wide character's second half; with where each came
         // from.
         let (mut text, mut at) = (Vec::new(), Vec::new());
-        for r in first..=last {
-            for (c, cell) in g.cells[r].iter().enumerate() {
+        for (r, line) in g.cells.iter().enumerate().take(last + 1).skip(first) {
+            for (c, cell) in line.iter().enumerate() {
                 text.push(cell.unwrapped().as_ascii().unwrap_or(0));
                 at.push((r, c));
             }
@@ -1388,6 +1393,7 @@ pub struct Cursor {
 struct Grid {
     cells: Vec<Row>,
     history: History,
+    prompts: prompts::Prompts,
     row: usize,
     /// One past the last column means a wrap is pending: the grid wraps
     /// only when more text follows.
@@ -2009,6 +2015,7 @@ impl Grid {
     fn full_reset(&mut self) {
         let (cols, rows) = (self.cols(), self.cells.len());
         self.underneath = None;
+        self.prompts.forget_from(self.history_total);
         self.cells = vec![Row::from(vec![Cell::BLANK; cols]); rows];
         (self.row, self.col, self.pen, self.last) = (0, 0, Style::DEFAULT, None);
         (self.top, self.bottom) = (0, rows - 1);
@@ -2479,13 +2486,19 @@ impl Grid {
                 match how {
                     // Clearing the screen clears its images, so that `clear`
                     // does; the history's stay, as kitty keeps them.
-                    2 => self.images.clear_shown(rows),
+                    2 => {
+                        if self.underneath.is_none() {
+                            self.prompts.forget_from(self.history_total);
+                        }
+                        self.images.clear_shown(rows);
+                    }
                     _ => self.erase_line(how),
                 }
             }
             // The history, and the places in it, of the main screen's
             // images, whichever is shown.
             3 => {
+                self.prompts.forget_from(0);
                 self.history.clear();
                 self.history_epoch += 1;
                 self.images_of(Rows::Main).prune(0);
@@ -2931,6 +2944,10 @@ impl Actions for Grid {
             }
             // A shell's prompt begins: the program before it is gone.
             b"133" if text.first() == Some(&b'A') && matches!(text.get(1), None | Some(b';')) => {
+                if self.underneath.is_none() {
+                    self.prompts
+                        .record(self.history_total.saturating_add(self.row as u64));
+                }
                 self.drop_unfinished_records();
             }
             b"8" => self.set_link(text),

@@ -1,0 +1,15 @@
+"%lld" = "%lld";
+"Activity" = "Etkinlik";
+"Commands" = "Komutlar";
+"Done" = "Bitti";
+"Last update" = "Son durum";
+"Moonship" = "Moonship";
+"Moonship screen" = "Moonship ekranı";
+"Moonship shortcuts" = "Moonship kestirmeleri";
+"Open Moonship" = "Moonship’i aç";
+"Open terminals, activity or command search." = "Terminalleri, etkinliği veya komut aramasını aç.";
+"Screen" = "Ekran";
+"Terminals" = "Terminaller";
+"Waiting" = "Bekliyor";
+"Working" = "Çalışıyor";
+"Working %lld, waiting %lld, done %lld" = "%lld çalışıyor, %lld bekliyor, %lld bitti";

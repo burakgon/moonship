@@ -1,0 +1,86 @@
+#!/bin/bash
+# Use with integration.sh. Test fixtures belong only to a debug simulator.
+set -euo pipefail
+: "$MS_TEST_DIR" "$MS_TEST_BIN" "$MS_TEST_PORT" "$MS_TEST_HOST_KEY" "$MS_TEST_USER"
+sim=$1
+shift
+app=com.bgnresearch.moonship.mobile
+original_home=$HOME
+output_script="$PWD/mobile/Scripts/output.py"
+export HOME="$MS_TEST_DIR" SHELL=/bin/sh XDG_CONFIG_HOME="$MS_TEST_DIR/.config"
+# Run the fixture at the same command path used by the real Bridge. The
+# actual app and sshd still use the developer's HOME, so isolate the profile
+# with the explicit MOONSHIP_* variables installed by integration.sh.
+fixture() {
+    (cd "$MS_TEST_DIR" && "$MS_TEST_BIN" "$@")
+}
+mkdir -p "$MS_TEST_DIR/Projects"
+cd "$MS_TEST_DIR/Projects"
+git init -q
+printf 'let title = "Moonship"\n' >Window.swift
+git add Window.swift
+printf 'let title = "Moonship Duo"\n' >Window.swift
+if [[ -n "${MS_TEST_LOAD:-}" ]]; then
+    first=$("$MS_TEST_BIN" open --tab -- "$(command -v python3)" -I -B -u "$output_script" "$MS_TEST_DIR" "$MS_TEST_LOAD")
+else
+    first=$("$MS_TEST_BIN" open --tab -- /bin/sh -c 'printf "\033[38;2;137;157;255m  ✦   Moonship\033[0m  /  iOS\n\n  \033[32m✓\033[0m  Build succeeded\n  \033[32m✓\033[0m  Tests passed\n\n"; export PS1="❯ "; exec /bin/sh -i')
+fi
+second=$("$MS_TEST_BIN" open --tab -- /bin/sh -c 'printf "\033]7501;state=working:app=codex\033\\\\\033[36m›\033[0m Checking keyboard shortcuts…\n  Türkçe • 日本語 • 🚀\n"; exec /bin/cat')
+third=$("$MS_TEST_BIN" open --tab -- /bin/sh -c 'printf "\033]7501;state=blocked:kind=question:app=claude\033\\\\Review the changes?\n"; exec /bin/cat')
+fixture rename "$first" "Moonship"
+fixture rename "$second" "Keyboard"
+fixture rename "$third" "Review"
+fixture pin "$first"
+fixture join "$second" "$first" right
+# Exercise a short screen with helper rows between the pinned terminal
+# and its sibling. Keep the three stable test IDs and their split tree.
+if [[ "${MS_TEST_LONG_LIST:-}" == 1 ]]; then
+    for n in 1 2 3; do
+        child=$("$MS_TEST_BIN" open --parent "$first" -- /bin/cat)
+        fixture rename "$child" "Helper $n"
+    done
+fi
+fixture focus "$first"
+cd - >/dev/null
+export HOME="$original_home"
+unset XDG_CONFIG_HOME
+container=$(xcrun simctl get_app_container "$sim" "$app" data)
+target="$container/tmp/TestHost.json"
+preview=
+cleanup() {
+    if [[ -n "$preview" ]]; then
+        kill "$preview" 2>/dev/null || true
+        wait "$preview" 2>/dev/null || true
+    fi
+    # Reinstallation during an XCTest run may move the data container.
+    local current
+    current=$(xcrun simctl get_app_container "$sim" "$app" data 2>/dev/null) || current=
+    for card in "$target" "$current/tmp/TestHost.json"; do
+        if [[ -n "$current" && -f "$card" ]] && grep -qF "$MS_TEST_HOST_KEY" "$card"; then
+            unlink "$card"
+        fi
+    done
+}
+trap cleanup EXIT
+python3 -I mobile/Scripts/preview.py >"$MS_TEST_DIR/preview-port" &
+preview=$!
+for _ in {1..100}; do
+    if [[ -s "$MS_TEST_DIR/preview-port" ]]; then break; fi
+    if ! kill -0 "$preview" 2>/dev/null; then exit 1; fi
+    sleep .05
+done
+python3 -I - "$target" <<'PY'
+import json,os,sys,pathlib
+env=os.environ
+card=dict(port=int(env["MS_TEST_PORT"]),user=env["MS_TEST_USER"],name="Studio",mode=env.get("MS_TEST_MODE","Moonship"),
+          preview=int(pathlib.Path(env["MS_TEST_DIR"],"preview-port").read_text()),
+          fingerprint=env["MS_TEST_HOST_KEY"],key=pathlib.Path(env["MS_TEST_DIR"],"viewer").read_text())
+pathlib.Path(sys.argv[1]).write_text(json.dumps(card))
+PY
+arguments=(-MoonshipTestHost)
+if [[ "${MS_TEST_MOSH:-}" == 1 ]]; then arguments+=(-MoonshipTestMosh); fi
+if [[ "${MS_TEST_RECOVERY:-}" == 1 ]]; then arguments+=(-MoonshipMeasureRecovery); fi
+if [[ "${MS_TEST_STANDBY:-}" == 1 ]]; then arguments+=(-MoonshipTestStandby); fi
+if [[ "${MS_TEST_FORWARD:-}" == 1 ]]; then arguments+=(-MoonshipTestForward); fi
+xcrun simctl launch --terminate-running-process "$sim" "$app" "${arguments[@]}"
+if [[ "$#" -gt 0 ]]; then "$@"; else read -r -p "Press Return to close the temporary computer. " answer; fi

@@ -317,7 +317,7 @@ pub struct Pane {
     /// once the Core answers.
     asked: Option<(u16, u16)>,
     /// The screen resize we already answered, even if the reply is still
-    /// crossing a bridge. Pointer motion must not queue a resize per pixel.
+    /// crossing a bridge. Dragging must not queue a resize per pixel.
     fitted_at: u64,
     /// When the program began the synchronized frame it is drawing.
     synchronized: Option<Instant>,

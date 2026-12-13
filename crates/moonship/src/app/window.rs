@@ -1065,7 +1065,18 @@ impl Handler for Viewer {
 
 impl Viewer {
     fn handle(&mut self, view: View, event: Event) {
-        if matches!(&event, Event::Focus(true) | Event::Mouse(_) | Event::Scroll(_) | Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Drop { .. }) {
+        // Tracking areas report motion even when a pointer was parked
+        // over a window before its last redraw. Keep hover feedback and
+        // terminal mouse reporting independent of who sizes the PTY.
+        let interacting = match &event {
+            Event::Mouse(mouse) => matches!(mouse.kind, MouseKind::Down | MouseKind::Dragged),
+            Event::Scroll(scroll) => scroll.dx != 0.0 || scroll.dy != 0.0,
+            Event::Key(key) => key.kind == Some(KeyKind::Down),
+            Event::Focus(focused) => *focused && !self.key,
+            Event::Text(_) | Event::Paste(_) | Event::Drop { .. } => true,
+            _ => false,
+        };
+        if interacting {
             for pane in &mut self.panes {
                 pane.reclaim_size();
             }
