@@ -1,0 +1,55 @@
+# Design a task across desktop and mobile
+
+Start with a task someone can finish. Describe how a first-time user
+recognizes the next action and how an experienced user repeats it with
+the keyboard. Use the same names for the computer, workspace, agent and
+terminal throughout the task. Keep platform-specific conventions for
+touch, pointer, shortcuts and window management.
+
+## Walk through the whole task
+
+| Goal | On the desktop | On a phone or tablet | What to check |
+| --- | --- | --- | --- |
+| Connect a computer | Open Computers and choose the computer or Connect phone | Scan, paste or type the address, review it and sign in | No account is added on cancel. The address, account and permissions are clear. Local access works without a VPN. |
+| Start work | Open a terminal or pick an agent in the current folder | Find the same computer, folder and tool by name | The destination is visible before any input is sent. An empty screen offers a next step. |
+| Switch tasks | Use the Sidebar, a shortcut or a pane | Open the list or swipe between panes | The same item opens with one selection. A passive viewer never steals the terminal size. |
+| Answer an agent | Read the question in context, then type or compose a reply | Check the active agent, scroll the transcript and send once | A short drag stays short during an open question. A held key stops on a switch. A missing acknowledgement never silently repeats a command. |
+| Review a result | Inspect a change, browser or running service | Open the result with a full-size preview or follow a link | Clearly show which computer handles the action. Keep private links and file data on the intended device. |
+| Finish or recover | Close one terminal, detach or disconnect | See the target, cancel, or undo a close | A network failure and a stopped process have different recovery actions. No other terminal is closed. |
+
+When a feature only makes sense on one platform, record the reason and
+the path to the same outcome on the other. Include a real screenshot or
+short recording with synthetic content when the interaction changes.
+
+## Compare specific interactions
+
+Use public product guides to choose a scenario. Check any claims about
+speed or ease of use by performing the task under the same conditions.
+
+- [T3 Code remote access](https://t3.codes/docs/remote-access) separates
+  local pairing from hosted access. Check how someone connecting for the
+  first time knows which route they need.
+- [Orca mobile](https://orca.dev/docs/mobile) puts running work and its
+  status in the context of a worktree. Look for unnecessary navigation
+  between a waiting agent, its files and the next reply.
+- [Rex on iOS](https://www.superlogical.com/rex/changelog?platform=ios)
+  covers sessions, composing and handling files on a touch screen.
+  Compare reach, continuous feedback and the cost of correcting a mistake.
+- [Herdr desktop](https://github.com/herdrdev/herdr-app/blob/master/README.md)
+  groups work in spaces and shows which agents need attention. Check
+  whether a user can find the right one again with many terminals open.
+
+## Verify what changed
+
+Use the smallest supported phone, a regular phone, both Duo displays, a
+tablet and narrow and wide desktop windows. Try Turkish and English,
+large text, VoiceOver, keyboard-only input, light and dark appearance.
+Interrupt the task with a fold, a keyboard change, a background return or
+a network switch. Verify both the visible result and the receiving
+terminal. An action can be hittable while part of its label is obscured.
+
+Report measurements with the device, network and sample count. Separate
+simulator results from physical-device results, and server echo from
+end-to-end interaction latency. Use the [Bridge guide](bridges.md)
+and [mobile verification steps](../mobile/README.md#verification) to
+reproduce the relevant paths.

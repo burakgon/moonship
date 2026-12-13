@@ -61,10 +61,13 @@ on a valid signing profile.
    must be installed on that computer and support `moonship bridge serve`.
    Use **SSH** for a plain shell, or choose a named tmux, Zellij or Herdr
    session. The named program must be installed there.
-2. Tap **Add a computer**. Enter its address and username, import a
-   connection card or scan its QR code. The optional alternate address
-   must lead to the same SSH service. A jump host must already be verified.
-   SOCKS5, HTTP CONNECT and HTTPS CONNECT are also available.
+2. On a Mac or Linux desktop running Moonship 0.4.0 or later, open
+   [**Computers → Connect phone**](../docs/bridges.md#connect-a-phone-or-ipad).
+   Tap **Scan pairing code** on the phone, aim at the code and review the
+   computer and username. Without a camera, select **Copy code** on the
+   computer and **Paste** on the phone, or import the connection file.
+   **Add a computer** supports manual entry, a verified jump host, SOCKS5,
+   HTTP CONNECT and HTTPS CONNECT.
 3. Verify a new host's SHA256 fingerprint on the computer. A card made
    there includes its public fingerprints. Sign in with a password, an
    on-device key or an unencrypted Ed25519 OpenSSH or P-256 PEM key.
@@ -75,7 +78,18 @@ on a valid signing profile.
    automatically. If a host key or computer identity changes, investigate
    it before pairing again. Review replacement Keeper sessions explicitly.
 
-Generate a card on the destination Mac with Remote Login already enabled.
+### Use a second address when changing networks
+
+Choose **Both** on a computer with a local and a Tailscale address. If
+you've already saved one of them, scan again and enable **Add … as an
+alternate address** to add the other. A saved manual alternate is kept.
+The phone checks the same account and host key at each address. Local
+access works without installing Tailscale. If neither path reaches the
+computer, the app waits for a usable network.
+
+### Generate a connection file from the command line
+
+On the destination Mac, enable Remote Login for the intended account.
 The optional second address can be a LAN address for the same Mac.
 
 ```sh

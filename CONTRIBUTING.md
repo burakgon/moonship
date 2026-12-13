@@ -5,3 +5,5 @@ Moonship is dual-licensed: the AGPL for everyone, and a commercial license sold 
 The CLA text will be published here before we accept the first outside pull request. Until then, issues and discussion are very welcome.
 
 Read [GLOSSARY.md](GLOSSARY.md) first: code, docs and issues use its terms. Decisions that are hard to reverse live in [docs/adr](docs/adr); to change one, propose a new ADR.
+
+For a change users can see or feel, [walk through the task on desktop and mobile](docs/cross-platform.md).

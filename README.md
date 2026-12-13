@@ -57,8 +57,12 @@ Use your LAN, a VPN or an SSH alias with a jump host. [The Bridge guide](docs/br
 
 ### iPhone, iPad and Apple Watch
 
-The [mobile client](mobile/README.md) can open this workspace over SSH
-or an optional [QUIC connection to a paired Mac](mobile/README.md#moonship-direct-on-a-mac).
+On your Mac or Linux desktop, open **Computers → Connect phone**. Tap
+**Scan pairing code** in [Moonship on your phone](mobile/README.md#connect-a-computer).
+Check the computer and account, then sign in with SSH. You can use your
+local network, Tailscale or both. You can also pair a Mac for
+[Direct over QUIC](mobile/README.md#moonship-direct-on-a-mac).
+
 The iPhone Duo keeps the Terminal on screen while you unfold it. Switch
 to [OpenScreens or a shared window](mobile/README.md#remote-desktop-and-live-windows)
 for a desktop, browser or simulator. See the [Turkish guide](mobile/KULLANIM.md).

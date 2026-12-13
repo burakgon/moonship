@@ -46,6 +46,32 @@ toggles its connection. **Open** or Enter opens a separate window for
 that computer. Escape goes back. Removing a saved route requires
 confirmation.
 
+## Connect a phone or iPad
+
+On the computer you want to use, make sure the intended account can
+sign in over SSH. On macOS this setting is called **Remote Login**.
+On Linux check that your SSH server is running. Moonship reads the
+public Ed25519 and ECDSA host keys from `/etc/ssh` to prepare the code.
+
+1. In **Computers**, click **Connect phone** or press P.
+2. Choose the address the phone can reach. When both networks are
+   available, **Local** shares one local address, **Tailscale** shares
+   the tailnet address and **Both** includes the local address first
+   and the tailnet address as a fallback. In a narrow window or with
+   more addresses, click the network name or use the left and right
+   arrows to cycle. Press R to refresh the list after a network change.
+3. In the [mobile app](../mobile/README.md#connect-a-computer), tap
+   **Scan pairing code**. Check the name, account and address before
+   signing in. If the camera is unavailable, choose **Copy code** on the
+   computer, transfer the text privately and tap **Paste** on the phone.
+
+The code contains the displayed host details and public key fingerprints.
+It grants no access. Showing it leaves your SSH settings, running
+Terminals and network listeners alone. The first sign-in still requires
+an authorized account. The code assumes port 22. For a DNS name, IPv6,
+a different port or a jump host, choose **Add a computer** on the phone.
+When you have both addresses, use the same server and host keys on both.
+
 ## Use a Terminal from two computers
 
 The running program has one grid of rows and columns. Click, drag,
