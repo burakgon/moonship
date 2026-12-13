@@ -53,7 +53,13 @@ extension Facts {
             let word: String =
                 switch status {
                 case "working": String(localized: "Working")
-                case "blocked": String(localized: "Waiting for you")
+                case "blocked":
+                    switch kind {
+                    case "question": String(localized: "Needs a reply")
+                    case "permission": String(localized: "Needs approval")
+                    case "auth": String(localized: "Sign in required")
+                    default: String(localized: "Waiting for you")
+                    }
                 case "done": String(localized: "Done")
                 case "idle": String(localized: "Idle")
                 case "error": String(localized: "Error")
@@ -174,6 +180,72 @@ struct CloseTerminalButton: View {
     }
 }
 
+/// Keep status updates out of the terminal list's layout and menu state.
+/// Multiple computers can have a terminal with the same number.
+private struct SidebarAttention: View {
+    let narrow: Bool
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        let items = fleet.attention
+        if !items.isEmpty {
+            let limit = narrow || type.isAccessibilitySize ? 1 : 2
+            let multiple = fleet.computers.count > 1
+            HStack(spacing: 6) {
+                Text("Attention").font(.caption.weight(.semibold)).foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if items.count > limit {
+                    Button {
+                        fleet.panel = .activity
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(verbatim: items.count.formatted()).monospacedDigit()
+                            Image(systemName: "chevron.right").font(.caption2)
+                        }.font(.caption.weight(.semibold)).foregroundStyle(theme.tint)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Activity")
+                    .accessibilityValue(Text(verbatim: items.count.formatted()))
+                    .accessibilityIdentifier("attention-all")
+                }
+            }.padding(.leading, 12).padding(.top, 6)
+            ForEach(items.prefix(limit)) { row in
+                let f = row.facts
+                Button {
+                    fleet.openActivity(row)
+                } label: {
+                    HStack(spacing: 9) {
+                        if !type.isAccessibilitySize {
+                            Image(systemName: f.glyph).foregroundStyle(f.accent)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: f.displayName).font(.subheadline.weight(.medium))
+                                .lineLimit(type.isAccessibilitySize ? nil : 1)
+                            let note =
+                                f.message.isEmpty || f.message == f.displayName
+                                ? f.statusLine(includeApp: false) : f.message
+                            let detail = [multiple ? row.host.profile.name : "", note]
+                                .filter { !$0.isEmpty }.joined(separator: " · ")
+                            Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(type.isAccessibilitySize ? nil : 2)
+                        }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if !type.isAccessibilitySize {
+                            Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }.padding(.horizontal, 12).padding(.vertical, 7)
+                        .frame(minHeight: 44).background(f.accent.opacity(0.09), in: .rect(cornerRadius: 14))
+                        .contentShape(.rect)
+                }.buttonStyle(.plain).accessibilityIdentifier("attention-entry-\(row.id)")
+                    .accessibilityValue(Text(verbatim: f.subtitle))
+            }
+        }
+    }
+}
+
 struct TerminalList: View {
     var narrow = false
     @Environment(Fleet.self) private var fleet
@@ -198,27 +270,7 @@ struct TerminalList: View {
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
-                        if !fleet.attention.isEmpty {
-                            Text("Attention").font(.caption.weight(.semibold)).foregroundStyle(theme.muted)
-                                .padding(.leading, 12).padding(.top, 6)
-                            ForEach(fleet.attention.indices, id: \.self) { index in
-                                if fleet.attention.indices.contains(index) {
-                                    let (host, f) = fleet.attention[index]
-                                    Button {
-                                        fleet.select(host, f.id)
-                                    } label: {
-                                        HStack {
-                                            Image(systemName: f.glyph).foregroundStyle(f.accent)
-                                            Text(verbatim: f.message.isEmpty ? f.displayName : f.message).lineLimit(2)
-                                            Spacer()
-                                            Image(systemName: "arrow.up.right").font(.caption2)
-                                        }
-                                        .font(.subheadline).padding(12).background(
-                                            f.accent.opacity(0.09), in: .rect(cornerRadius: 16))
-                                    }.buttonStyle(.plain)
-                                }
-                            }
-                        }
+                        SidebarAttention(narrow: narrow)
                         ForEach(fleet.computers) { host in
                             ComputerHeading(host: host, folded: folded.contains(host.id), narrow: narrow) {
                                 if folded.remove(host.id) == nil { folded.insert(host.id) }
@@ -313,7 +365,8 @@ struct TerminalList: View {
         .toolbar {
             if !narrow { ToolbarItem(placement: .topBarLeading) { MoonMark().frame(width: 39) } }
             ToolbarItem(placement: narrow ? .topBarLeading : .topBarTrailing) {
-                Button("Find a command", systemImage: "magnifyingglass") { fleet.panel = .commands }
+                Button("Find a command or terminal", systemImage: "magnifyingglass") { fleet.panel = .commands }
+                    .accessibilityIdentifier("list-search")
             }
         }
     }

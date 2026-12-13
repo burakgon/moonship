@@ -247,8 +247,8 @@ final class WindowTests: XCTestCase {
         fleet.panel = .commands
         try await Task.sleep(for: .milliseconds(85))
         field.text = "debug version report"
-        // Simulate the final edit still being inside UIKit.
-        XCTAssertFalse(field.textFieldShouldReturn(field))
+        // Simulate the final edit still being inside UIKit on hardware Return.
+        try await press("\r")
         guard case .diagnostics = fleet.panel else { return XCTFail("Lost final edit") }
     }
 

@@ -94,6 +94,9 @@ struct CommandField: UIViewRepresentable {
                 where key.modifierFlags.intersection([.command, .shift, .alternate, .control]) == [.command, .shift]:
                     onClose?()
                     return
+                case .keyboardReturnOrEnter, .keypadEnter:
+                    _ = textFieldShouldReturn(self)
+                    return
                 case .keyboardEscape:
                     onClose?()
                     return
@@ -124,7 +127,7 @@ struct CommandField: UIViewRepresentable {
                 (UIKeyCommand.inputUpArrow, []), (UIKeyCommand.inputDownArrow, []),
                 (UIKeyCommand.inputPageUp, []), (UIKeyCommand.inputPageDown, []),
                 ("\t", []), ("\t", .shift), (UIKeyCommand.inputEscape, []),
-                ("p", [.command, .shift]),
+                ("\r", []), ("p", [.command, .shift]),
             ]
             return keys.map { input, flags in
                 let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(navigate))
@@ -137,6 +140,7 @@ struct CommandField: UIViewRepresentable {
             guard markedTextRange == nil else { return }
             switch key.input {
             case UIKeyCommand.inputEscape, "p": onClose?()
+            case "\r": _ = textFieldShouldReturn(self)
             case UIKeyCommand.inputPageUp: onMove?(-6)
             case UIKeyCommand.inputPageDown: onMove?(6)
             case UIKeyCommand.inputUpArrow: onMove?(-1)

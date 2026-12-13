@@ -292,26 +292,51 @@ impl Viewer {
         }
     }
 
-    pub(super) fn show_waiting(&mut self, view: View) {
-        if let Some(id) = self.bar.as_ref().and_then(Bar::first_waiting) {
-            if let Some(bar) = &mut self.bar {
-                bar.expand_active();
+    pub(super) fn terminal_switcher(&self) -> Option<Switcher> {
+        let bar = self.bar.as_ref()?;
+        let mut entries = Vec::new();
+        let mut include = |route: &Connection, source: &Bar| {
+            entries.extend(
+                source
+                    .ids()
+                    .into_iter()
+                    .map(|id| super::super::switcher::Terminal::new(route, source, id)),
+            );
+        };
+        // This is the sidebar order even if a computer is collapsed.
+        for name in std::iter::once("local").chain(self.fleet.hosts.iter().map(|h| h.name.as_str()))
+        {
+            if name == self.connection.name() {
+                include(&self.connection, bar);
+            } else if let Some(other) = self.fleet.others.get(name).filter(|p| p.ready()) {
+                include(&other.connection, &other.bar);
             }
-            self.look_at(view, id);
-            return;
         }
-        let found = std::iter::once("local")
+        Some(Switcher::terminals(entries))
+    }
+
+    pub(super) fn show_waiting(&mut self, view: View) {
+        let next = |route: &Connection, bar: &Bar| {
+            let id = bar.attention().first().copied()?;
+            Some((!bar.needs_reply(id), route.clone(), id))
+        };
+        let current = self
+            .bar
+            .as_ref()
+            .filter(|_| !self.connection.stale())
+            .and_then(|bar| next(&self.connection, bar));
+        let others = std::iter::once("local")
             .chain(self.fleet.hosts.iter().map(|h| h.name.as_str()))
-            .find_map(|name| {
+            .filter_map(|name| {
                 let p = self.fleet.others.get(name).filter(|p| p.ready())?;
-                Some((name.to_owned(), p.bar.first_waiting()?))
+                next(&p.connection, &p.bar)
             });
-        if let Some((name, id)) = found {
-            self.activate(view, &name, Some(id));
+        if let Some((_, route, id)) = current.into_iter().chain(others).min_by_key(|e| e.0) {
+            self.visit_terminal(view, &route, id);
         }
     }
 
-    pub(super) fn visit_notification(&mut self, view: View, route: &Connection, id: u32) {
+    pub(super) fn visit_terminal(&mut self, view: View, route: &Connection, id: u32) {
         if self.machine_blocked() || route.stale() {
             return;
         }

@@ -5,30 +5,38 @@ import UserNotifications
 
 struct ActivityRow: Identifiable {
     enum Section: Int, CaseIterable {
-        case waiting, working, finished
+        case waiting, working, finished, offline
         var title: LocalizedStringKey {
             switch self {
             case .waiting: "Attention"
             case .working: "Working"
             case .finished: "Done"
+            case .offline: "Offline"
             }
         }
     }
     let host: Computer
     let facts: Facts
     let section: Section
-    var id: String { host.id.uuidString + "-" + String(facts.id) }
+    let id: String
+    let terminal: Terminal?
+    let connection: UUID
 
-    init?(host: Computer, facts: Facts) {
+    @MainActor init?(host: Computer, facts: Facts) {
         guard facts.exitStatus == nil else { return nil }
+        let status: Section
         switch facts.status {
-        case "blocked", "error": section = .waiting
-        case "working": section = .working
-        case "done": section = .finished
+        case "blocked", "error": status = .waiting
+        case "working": status = .working
+        case "done": status = .finished
         default: return nil
         }
+        section = host.online ? status : .offline
         self.host = host
         self.facts = facts
+        terminal = host.terminals[facts.id]
+        connection = host.connectionID
+        id = host.id.uuidString + "-" + connection.uuidString + "-" + String(facts.id)
     }
 }
 
@@ -39,6 +47,50 @@ extension Fleet {
                 host.facts[id].flatMap { ActivityRow(host: host, facts: $0) }
             }
         }
+    }
+
+    // Questions come first, even when a completed job appeared earlier in
+    // the sidebar. Preserve the sidebar's order within each group.
+    var attention: [ActivityRow] {
+        var waiting = [ActivityRow]()
+        var unread = [ActivityRow]()
+        for host in computers where host.online {
+            for id in host.layout.ordered {
+                guard let facts = host.facts[id], facts.needsAttention,
+                    facts.status == "blocked" || host.layout.unseen.contains(id),
+                    let row = ActivityRow(host: host, facts: facts), row.terminal != nil
+                else { continue }
+                if row.section == .waiting { waiting.append(row) } else { unread.append(row) }
+            }
+        }
+        return waiting + unread
+    }
+
+    // Recheck the target when a finger lifts. A connection or a terminal
+    // could have been replaced since SwiftUI drew the button.
+    @discardableResult
+    func openActivity(_ entry: ActivityRow) -> Bool {
+        let host = entry.host
+        guard started, !finished, !locked, !suspended, computers.contains(where: { $0 === host }),
+            entry.connection == host.connectionID, let terminal = entry.terminal,
+            host.terminals[entry.facts.id] === terminal, let facts = host.facts[entry.facts.id],
+            facts.exitStatus == nil, facts.status == entry.facts.status,
+            host.online == (entry.section != .offline)
+        else { return false }
+        select(host, facts.id)
+        return true
+    }
+
+    func nextWaitingAgent() {
+        let entries = attention.filter { $0.section == .waiting }
+        guard !entries.isEmpty else {
+            panel = .activity
+            return
+        }
+        let index = entries.firstIndex { $0.host === current && $0.facts.id == current?.selected }
+        let entry = entries[index.map { ($0 + 1) % entries.count } ?? 0]
+        let keyboard = currentTerminal?.keyboard == true
+        if openActivity(entry), keyboard { currentTerminal?.keyboard = true }
     }
 
     var snapshot: FleetActivity.ContentState {
@@ -52,6 +104,7 @@ extension Fleet {
                 case .waiting: counts.waiting += 1
                 case .working: counts.working += 1
                 case .finished: counts.finished += 1
+                case .offline: break
                 }
             }
         }
@@ -162,40 +215,39 @@ struct ActivityList: View {
 
     var body: some View {
         let all = fleet.activityRows
+        let search = CommandSearch(query)
         let rows = all.filter { entry in
-            let text = [
-                entry.host.profile.name, entry.facts.displayName, entry.facts.app, entry.facts.folder,
-                entry.facts.message,
-            ]
-            return (filter == nil || entry.section == filter)
-                && (query.isEmpty || text.contains { $0.localizedStandardContains(query) })
+            (filter == nil || entry.section == filter) && search.score(entry.facts, on: entry.host) != nil
         }
         List {
-            Section {
-                let layout =
-                    stacked
-                    ? AnyLayout(VStackLayout(spacing: 8))
-                    : AnyLayout(HStackLayout(spacing: 8))
-                layout {
-                    metric(
-                        .waiting, count: all.filter { $0.section == .waiting }.count, color: StatusInk.waiting.color,
-                        icon: "hand.raised.fill")
-                    metric(
-                        .working, count: all.filter { $0.section == .working }.count, color: theme.tint,
-                        icon: "waveform")
-                    metric(
-                        .finished, count: all.filter { $0.section == .finished }.count, color: StatusInk.finished.color,
-                        icon: "checkmark")
-                }.padding(.vertical, 4)
-            }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            if search.isEmpty || filter != nil {
+                Section {
+                    let layout =
+                        stacked
+                        ? AnyLayout(VStackLayout(spacing: 8))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        metric(
+                            .waiting, count: all.filter { $0.section == .waiting }.count,
+                            color: StatusInk.waiting.color,
+                            icon: "hand.raised.fill")
+                        metric(
+                            .working, count: all.filter { $0.section == .working }.count, color: theme.tint,
+                            icon: "waveform")
+                        metric(
+                            .finished, count: all.filter { $0.section == .finished }.count,
+                            color: StatusInk.finished.color,
+                            icon: "checkmark")
+                    }.padding(.vertical, 4)
+                }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
             ForEach(ActivityRow.Section.allCases, id: \.rawValue) { section in
                 let entries = rows.filter { $0.section == section }
                 if !entries.isEmpty {
                     Section(section.title) {
                         ForEach(entries) { entry in
                             Button {
-                                fleet.select(entry.host, entry.facts.id)
-                                dismiss()
+                                if fleet.openActivity(entry) { dismiss() }
                             } label: {
                                 HStack(spacing: 14) {
                                     if !type.isAccessibilitySize {

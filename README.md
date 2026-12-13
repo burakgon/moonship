@@ -212,9 +212,13 @@ own account and may incur charges. Send only the context it needs.
 
 `open` prints the new terminal’s ID. If a tool drops `MOONSHIP_TERMINAL`, use `moonship open --parent <id> -- <command>` with the opener’s ID. `moonship help` tells the rest.
 
-## Find a command
+## Find a terminal or a command
 
-Press **⇧⌘P** or click the magnifying glass above the Sidebar. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. Escape dismisses the palette. **⌘P** searches terminals and browser panes by title, folder or agent. Search for `browser` to find open browser panes.
+Press **⇧⌘P** or click the magnifying glass above the Sidebar. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. Escape dismisses the palette.
+
+**⌘P** on macOS or **Ctrl+Shift+O** on Linux searches terminals on every connected computer in the window, including collapsed groups. Try `studio codex waiting` or `payments #7`. Each result names its computer. Select it and press Return to start typing there. Search for `browser` to find open browser panes.
+
+**⌘J** on macOS or **Ctrl+Shift+J** on Linux goes to the next unread request. Questions, approval requests and errors take priority over completed work. **View all** in the Sidebar lists the active computer’s unread terminals. [More ways to find a terminal](docs/bridges.md#find-a-terminal).
 
 ## Chromium in Moonship
 

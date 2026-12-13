@@ -83,6 +83,7 @@ impl Bar {
                 }
             }
             Button::Computers => "Computers",
+            Button::Unread => "Show all unread terminals on this computer",
             Button::Commands => {
                 if cfg!(target_os = "linux") {
                     "Search Commands (Ctrl+Shift+P)"

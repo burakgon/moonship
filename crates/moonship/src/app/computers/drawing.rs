@@ -83,7 +83,6 @@ impl Scene {
         let left = f.x + self.pad_x;
         let right = f.x + f.width - self.pad_x;
         let bottom = f.y + f.height;
-        let busy = model.pending.is_some();
         let spin_step = model
             .pending
             .as_ref()
@@ -290,6 +289,7 @@ impl Scene {
 
         // Draw every interactive control (rows, inputs, buttons).
         for &(action, r, _) in &self.hits {
+            let busy = !model.enabled(action);
             let hot = !busy && Some(action) == model.hover;
             let down = !busy && Some(action) == model.pressed;
             match action {
@@ -613,6 +613,7 @@ impl Scene {
             (Some(Action::Phone), Mode::List) => {
                 "Show a QR code to set up this computer on your phone.".into()
             }
+            (_, Mode::Phone(_)) if model.pending.is_some() => "Refreshing addresses…".into(),
             (Some(Action::PhoneNetwork(_)), _) => {
                 if hint_w >= px(355.) {
                     "Use ← or → to choose which addresses to share.".into()
@@ -647,7 +648,6 @@ impl Scene {
                 Mode::Phone(_) => match &model.feedback {
                     Feedback::Info { .. } if hint_w < px(230.) => "Copied. Paste on your phone.".into(),
                     Feedback::Info { text, .. } | Feedback::Error(text) => text.clone(),
-                    _ if model.pending.is_some() => "Refreshing addresses…".into(),
                     _ if matches!(&model.mode, Mode::Phone(result) if result.is_err()) => {
                         "You can still add a computer manually on your phone.".into()
                     }

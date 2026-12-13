@@ -400,7 +400,7 @@ impl Map {
                 if let Mode::Edit(e) = &mut self.mode {
                     e.dragging = None;
                 }
-                self.pressed = hit_action;
+                self.pressed = hit_action.filter(|&action| self.enabled(action));
                 self.hover = hit_action;
             }
             MouseKind::Dragged => {
@@ -470,7 +470,7 @@ impl Map {
         let mut choose = None;
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => {
-                if self.pending.is_some() {
+                if self.pending.is_some() && !matches!(self.mode, Mode::Phone(_)) {
                     if key.code == KEY_ESCAPE && matches!(self.mode, Mode::List) {
                         return false;
                     }

@@ -1056,6 +1056,263 @@ fn sidebar_switches_computers_without_confusing_identical_terminal_numbers() {
 }
 
 #[test]
+fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
+    let here = Client::new();
+    here.ok(&["open", "--", "cat"]);
+    for n in 0..7 {
+        let state = match n {
+            1 | 4 => "blocked:kind=permission",
+            3 => "blocked:kind=question",
+            _ => "done",
+        };
+        let script = format!(
+            r"printf '\033]7501;state=working:app=codex\033\\'; read x; printf '\033]7501;state={state}\033\\'; exec cat"
+        );
+        let id = here.ok(&["open", "--", "sh", "-c", &script]);
+        let title = [
+            "Sync docs",
+            "Deploy preview",
+            "Build release",
+            "Review changes",
+            "Run tests",
+            "Archive",
+            "Publish docs",
+        ][n];
+        here.ok(&["rename", id.trim(), title]);
+    }
+    here.ok(&["focus", "1"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    app.ask("resize 960 544");
+    until(|| app.scene().contains("\nrow 8 "));
+    for id in 2..=8 {
+        here.ok(&["write", &id.to_string(), "\r"]);
+    }
+    until(|| app.ask("badge").trim() == "ok 7");
+    for (w, h, preview) in [(960, 544, 3), (520, 348, 2), (490, 239, 1)] {
+        app.ask(&format!("resize {w} {h}"));
+        let scene = app.scene();
+        let layout = scene.trim_start_matches("ok ");
+        assert_eq!(
+            layout.lines().filter(|s| s.starts_with("strip ")).count(),
+            preview,
+            "{scene}"
+        );
+        let [_, y, _, height] = rect_of(layout, "row 1 ");
+        let [_, toolbar, _, _] = rect_of(layout, "add-computer sidebar ");
+        assert!(y + height <= toolbar, "{scene}");
+        maybe_save_frame(&mut app, &here.0, &format!("jump_backlog_{w}_{h}"));
+    }
+    app.ask("resize 960 544");
+    let scene = app.scene();
+    let ids: Vec<_> = scene
+        .trim_start_matches("ok ")
+        .lines()
+        .filter_map(|s| s.strip_prefix("strip ")?.split_whitespace().next())
+        .collect();
+    assert_eq!(ids, ["3", "5", "6"], "{scene}");
+    app.click("button unread");
+    let list = app.scene();
+    maybe_save_frame(&mut app, &here.0, "jump_backlog_all");
+    assert!(
+        list.lines()
+            .any(|s| s.starts_with("choice 3 ") && s.ends_with(" chosen")),
+        "{list}"
+    );
+    assert!(!list.contains("choice 1 "));
+    app.ask("commit izin");
+    let filtered = app.scene();
+    assert!(
+        filtered.contains("choice 3 ") && filtered.contains("choice 6 "),
+        "{filtered}"
+    );
+    assert_eq!(filtered.matches("\nchoice ").count(), 2);
+    app.click("choice 6");
+    until(|| app.scene().contains("\npane 6 "));
+    app.ask("show-waiting-agent");
+    until(|| app.scene().contains("\npane 3 "));
+}
+
+#[test]
+fn terminal_search_prioritizes_a_remote_question_over_a_local_completion() {
+    let pair = Pair::new();
+    pair.here.ok(&["open", "--", "cat"]);
+    for (client, state) in [(&pair.here, "done"), (&pair.there, "blocked:kind=question")] {
+        let script = format!(
+            r"printf '\033]7501;state=working:app=codex\033\\'; read x; printf '\033]7501;state={state}\033\\'; exec cat"
+        );
+        client.ok(&["open", "--", "sh", "-c", &script]);
+    }
+    pair.here.ok(&["focus", "1"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains("machine-row studio.1 "));
+    app.click("machine-fold studio");
+    pair.here.ok(&["write", "2", "\r"]);
+    pair.there.ok(&["write", "1", "\r"]);
+    until(|| app.ask("badge").trim() == "ok 2");
+    app.ask("show-waiting-agent");
+    until(|| app.scene().contains("active-computer studio "));
+    app.ask("commit remote-answer");
+    until(|| pair.there.ok(&["read", "1"]).contains("remote-answer"));
+    assert!(!pair.here.ok(&["read", "2"]).contains("remote-answer"));
+    until(|| app.ask("badge").trim() == "ok 1");
+    app.ask("show-waiting-agent");
+    until(|| app.scene().contains("active-computer local ") && app.scene().contains("\npane 2 "));
+}
+
+#[test]
+fn terminal_search_fits_short_and_narrow_windows_at_each_scale() {
+    let here = Client::new();
+    let runner = r"printf '\033]7501;state=working:app=codex\033\\'; exec cat";
+    let waiting = r"printf '\033]7501;state=blocked:kind=question:app=claude\033\\'; exec cat";
+    for (title, script) in [
+        ("Check iPhone layout", runner),
+        ("Review build", waiting),
+        ("Test the new search on Linux and macOS", runner),
+    ] {
+        let id = here.ok(&["open", "--", "sh", "-c", script]);
+        here.ok(&["rename", id.trim(), title]);
+    }
+    std::fs::create_dir_all(here.0.join("config")).unwrap();
+    std::fs::write(here.0.join("config/settings"), "theme = light\n").unwrap();
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.scene().contains("row 3 "));
+    app.ask("go-to-terminal");
+    for (w, h) in [
+        (960, 544),
+        (640, 318),
+        (492, 620),
+        (332, 480),
+        (320, 220),
+        (278, 215),
+        (720, 185),
+    ] {
+        app.ask(&format!("resize {w} {h}"));
+        let scene = app.scene();
+        maybe_save_frame(&mut app, &here.0, &format!("jump_{w}_{h}"));
+        let [x, y, width, height] = rect_of(&scene, "switcher card ");
+        for choice in scene.lines().filter(|s| s.starts_with("choice ")) {
+            let [left, top, wide, high] = rect_of(choice, "choice ");
+            assert!(
+                left >= x
+                    && left + wide <= x + width
+                    && wide > 0
+                    && high > 0
+                    && top >= y
+                    && top + high <= y + height,
+                "{scene}"
+            );
+        }
+        send_key(&mut app, 0x77, 0);
+        assert!(
+            app.scene()
+                .lines()
+                .any(|s| s.starts_with("choice 3 ") && s.ends_with(" chosen"))
+        );
+        send_key(&mut app, 0x73, 0);
+    }
+    app.ask("commit waiting");
+    let filtered = app.scene();
+    assert_eq!(filtered.matches("\nchoice ").count(), 1, "{filtered}");
+    assert!(filtered.contains("choice 2 "), "{filtered}");
+    app.ask("commit  soru");
+    assert!(app.scene().contains("choice 2 "));
+    app.ask("resize 320 220");
+    app.ask("commit  a long search across computers and agents #275");
+    let scene = app.scene();
+    assert!(
+        scene.contains("agents #275") && !scene.contains("choice "),
+        "{scene}"
+    );
+    maybe_save_frame(&mut app, &here.0, "jump_tail");
+    send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("switcher card "));
+    let [x, y, w, h] = rect_of(&app.scene(), "button commands ");
+    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
+    let scene = app.scene();
+    assert!(scene.contains("choice "), "{scene}");
+    let [_, _, width, _] = rect_of(&scene, "switcher card ");
+    assert!(width > 215, "{scene}");
+    maybe_save_frame(&mut app, &here.0, "jump_commands");
+}
+
+#[test]
+fn terminal_search_crosses_computers_without_retargeting_equal_numbers() {
+    let pair = Pair::new();
+    let this = pair.here.ok(&["open", "--", "cat"]);
+    let there = pair.there.ok(&[
+        "open",
+        "--",
+        "sh",
+        "-c",
+        r"printf '\033]7501;state=blocked:kind=question:app=codex\033\\'; exec cat",
+    ]);
+    let (a, b) = (this.trim(), there.trim());
+    assert_eq!(a, b);
+    pair.here.ok(&["rename", a, "Payment review"]);
+    pair.there.ok(&["rename", b, "Ödeme review"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains(&format!("machine-row studio.{b} ")));
+    app.click("machine-fold studio");
+    app.ask("resize 990 600");
+    app.ask("go-to-terminal");
+    let list = app.scene();
+    assert!(list.contains(&format!("choice {a} ")), "{list}");
+    assert!(list.contains(&format!("choice studio.{b} ")), "{list}");
+    maybe_save_frame(&mut app, &pair.here.0, "jump_all");
+    app.ask(&format!("commit studio codex bekliyor odeme #{b}"));
+    let matching = app.scene();
+    assert_eq!(matching.matches("\nchoice ").count(), 1, "{matching}");
+    assert!(
+        matching.contains(&format!("choice studio.{b} ")),
+        "{matching}"
+    );
+    maybe_save_frame(&mut app, &pair.here.0, "jump_waiting");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("active-computer studio "));
+    app.ask("commit on-studio");
+    until(|| pair.there.ok(&["read", b]).contains("on-studio"));
+    assert!(pair.here.ok(&["read", a]).trim().is_empty());
+    assert!(!pair.there.ok(&["read", b]).contains("bekliyor"));
+    app.ask("go-to-terminal");
+    let remote = app.scene();
+    assert!(remote.find("choice local.").unwrap() < remote.find(&format!("choice {b} ")).unwrap());
+    app.ask("commit local payment");
+    app.click(&format!("choice local.{a}"));
+    until(|| app.scene().contains("active-computer local "));
+    app.ask("commit on-local");
+    until(|| pair.here.ok(&["read", a]).contains("on-local"));
+    assert!(!pair.there.ok(&["read", b]).contains("on-local"));
+    app.ask("go-to-terminal");
+    app.ask("commit review");
+    send_key(&mut app, 0x7d, 0);
+    assert!(
+        app.scene()
+            .lines()
+            .any(|l| l.starts_with("choice studio.") && l.ends_with(" chosen"))
+    );
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| {
+        app.scene()
+            .lines()
+            .any(|l| l.starts_with("machine studio ") && l.contains("offline"))
+    });
+    send_key(&mut app, 0x24, 0);
+    assert!(app.scene().contains("switcher card "));
+    assert!(app.scene().contains("active-computer local "));
+    maybe_save_frame(&mut app, &pair.here.0, "jump_disconnected");
+    send_key(&mut app, 0x35, 0);
+    app.ask("go-to-terminal");
+    app.ask("commit studio");
+    let offline = app.scene();
+    assert!(!offline.contains("choice studio."), "{offline}");
+    assert!(
+        pair.here
+            .ok(&["bridge", "status", "studio"])
+            .contains("offline")
+    );
+}
+
+#[test]
 fn listing_offline_computers_never_dials_and_plus_connects_only_the_chosen_host() {
     let pair = Pair::new();
     pair.run(&["bridge", "disconnect", "studio"]);
@@ -1226,10 +1483,9 @@ fn connect_phone_shares_only_selected_routes_and_does_not_start_a_connection() {
             "{both}"
         );
         app.click("phone-refresh map");
-        until(|| {
-            app.click("phone-copy map");
-            app.ask("pasteboard") == both
-        });
+        until(|| !app.scene().contains("phone-refreshing map"));
+        app.click("phone-copy map");
+        assert_eq!(app.ask("pasteboard"), both);
         send_key(&mut app, 0x7b, 0);
         app.click("phone-copy map");
         assert_eq!(app.ask("pasteboard"), next);
@@ -1291,6 +1547,59 @@ fn connect_phone_shares_only_selected_routes_and_does_not_start_a_connection() {
         assert!(here.ok(&["read", id.trim()]).trim().is_empty());
         assert!(!here.0.join("ssh_calls").exists());
     }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn phone_route_changes_and_back_work_during_refresh() {
+    let here = Client::new();
+    here.ok(&["open", "--", "cat"]);
+    let gate = here.0.join("hold-refresh");
+    let mut app = App::launch(
+        here.command(&["app", "--control"])
+            .env("MOONSHIP_TEST_PHONE_CARD", "example")
+            .env("MOONSHIP_TEST_PHONE_GATE", &gate),
+    );
+    until(|| app.scene().contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+    app.click("phone map");
+    until(|| app.scene().contains("phone-copy map "));
+    app.click("phone-copy map");
+    let local = app.ask("pasteboard");
+    assert!(local.contains("192.0.2.15") && !local.contains("198.51.100.5"));
+
+    for by_keyboard in [true, false] {
+        std::fs::write(&gate, []).unwrap();
+        app.click("phone-refresh map");
+        assert!(app.scene().contains("phone-refreshing map"));
+        if by_keyboard {
+            send_key(&mut app, 0x7c, 0);
+        } else {
+            app.click("phone-both map");
+        }
+        app.click("phone-copy map");
+        assert_eq!(app.ask("pasteboard"), local);
+        std::fs::remove_file(&gate).unwrap();
+        until(|| !app.scene().contains("phone-refreshing map"));
+        app.click("phone-copy map");
+        let updated = app.ask("pasteboard");
+        assert!(updated.contains("198.51.100.5"));
+        assert_eq!(updated.contains("192.0.2.15"), !by_keyboard);
+        app.click("phone-first map");
+        app.click("phone-copy map");
+        assert_eq!(app.ask("pasteboard"), local);
+    }
+
+    std::fs::write(&gate, []).unwrap();
+    app.click("phone-refresh map");
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains(" empty\n"));
+    std::fs::remove_file(&gate).unwrap();
+    app.click("phone map");
+    until(|| app.scene().contains("phone-copy map "));
+    app.click("phone-copy map");
+    assert_eq!(app.ask("pasteboard"), local);
 }
 
 #[test]

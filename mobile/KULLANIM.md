@@ -13,6 +13,20 @@ türüne ve etkin bölmeye göre seçenekler değişir.
 kestirmeler, gizlilik veya taslaklar bölümüne geç. Yazı boyutunu
 büyüttüğünde çalışma araçları tek sütunda listelenir.
 
+## Yanıt bekleyen terminali bul
+
+- Üstteki terminal adına dokunup büyüteci aç. Bir bilgisayarı, klasörü,
+  ajanı veya durumu yaz. Örneğin `studio codex bekliyor` araması,
+  Studio’da yanıt bekleyen Codex oturumlarını bulur.
+- `soru` ile soruları, `izin` ile onay isteklerini ara. `#7` yalnızca
+  7 numaralı terminali bulur. Aynı numara iki bilgisayarda varsa
+  bilgisayar adına bak veya `mini #7` yaz.
+- Klasörün son adını ya da `projeler/odeme` gibi yolun bir bölümünü
+  kullan. Türkçe harfleri İngilizce klavyeyle de yazabilirsin.
+- Sonuca dokununca terminal açılır. Aramayı temizleyince önizlemeler ve
+  kapatma düğmeleri geri gelir. Sol listedeki bekleyen işe dokunarak
+  da doğrudan o terminale geçebilirsin.
+
 ## Oturumlar, bölmeler ve kapatma
 
 - Terminalde iki parmağını birbirine yaklaştır. Uygulama parmaklarını
@@ -291,6 +305,7 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
 | ⌘F · ⇧⌘C | Bul · Kopyalama modu |
 | ⇧⌘M · ⇧⌘E | Yüzen terminal · Yaz |
 | ⌘J | Moonship’te Asistanlar, SSH’ta Oturumlar ve sekmeler |
+| ⇧⌘J | Sıradaki yanıt bekleyen ajana geç veya Etkinlik’i aç |
 | ⌘O · ⇧⌘G · ⇧⌘B | Dosyalar · Değişiklikler · Tarayıcı |
 | ⇧⌘A | Etkinlik |
 

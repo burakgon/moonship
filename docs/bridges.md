@@ -46,6 +46,35 @@ toggles its connection. **Open** or Enter opens a separate window for
 that computer. Escape goes back. Removing a saved route requires
 confirmation.
 
+## Find a terminal
+
+Open **Window → Go to Terminal** with ⌘P on Mac or Ctrl+Shift+O on
+Linux. Start with the computer, agent, folder or terminal name. Add
+another word to narrow the list. Use the arrows to choose and Return
+to focus the terminal. Escape closes the list.
+
+| Try | What it finds |
+| --- | --- |
+| `studio codex waiting` | Codex terminals waiting on a computer named Studio |
+| `question` or `soru` | Agents asking a question |
+| `permission` or `izin` | Requests for approval |
+| `#7` | Terminal 7 on each computer, excluding 70 and 71 |
+| `projects/payments` | A folder path containing both names |
+| `pinned` or `unread` | Pinned terminals or ones with a new update |
+
+A word can also match the title or the short status message. Search
+uses the computer and terminal information already in the window.
+It does not read scrollback, send keystrokes to a shell or open an
+offline connection. The list stays in place while you choose. If a
+computer disconnects, its rows become unavailable. Closing and
+reopening the list picks up newly connected computers and terminals.
+
+The **Attention** section shows up to three unread items on the
+active computer. Choose **View all** to filter the full list. Press
+⌘J on Mac or Ctrl+Shift+J on Linux to visit the next unread agent,
+even on a collapsed computer. An unanswered request or error gets
+priority over a completed task.
+
 ## Connect a phone or iPad
 
 On the computer you want to use, make sure the intended account can

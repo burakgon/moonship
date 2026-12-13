@@ -2126,6 +2126,87 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 4), app.debugDescription)
     }
 
+    func testFindWaitingAgentInTurkish() throws {
+        try start(turkish: true)
+        let active = button("terminal-overview")
+        active.tap()
+        button("overview-filter").tap()
+        let field = app.descendants(matching: .any)["overview-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("studio bekliyor")
+        let review = button("overview-terminal-3")
+        XCTAssertTrue(review.isHittable)
+        XCTAssertFalse(app.buttons["overview-terminal-1"].exists)
+        XCTAssertFalse(app.buttons["overview-terminal-2"].exists)
+        XCTAssertFalse(app.buttons["overview-close-3"].exists)
+        capture("Waiting search TR")
+        review.tap()
+        XCTAssertTrue(active.wait(for: \.label, toEqual: "Review, Studio", timeout: 5), app.debugDescription)
+
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        let search = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+        search.tap()
+        search.typeText("studio calisiyor")
+        let working = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Keyboard'")).firstMatch
+        XCTAssertTrue(working.waitForExistence(timeout: 5) && working.isHittable, app.debugDescription)
+        capture("Agent search TR")
+        search.typeText("\n")
+        XCTAssertTrue(search.waitForNonExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(active.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5), app.debugDescription)
+        // typeText uses the on-screen keyboard. Switch the simulator back to hardware keys.
+        connectSimulatedKeyboard()
+        app.typeKey("j", modifierFlags: [.shift, .command])
+        XCTAssertTrue(active.wait(for: \.label, toEqual: "Review, Studio", timeout: 5), app.debugDescription)
+        capture("Waiting terminal TR")
+    }
+
+    func testWaitingAgentHardwareShortcut() throws {
+        try start()
+        connectSimulatedKeyboard()
+        app.typeKey("j", modifierFlags: [.command, .shift])
+        let title = button("terminal-overview")
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), app.debugDescription)
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 4), app.debugDescription)
+        app.typeKey("j", modifierFlags: [.command, .shift])
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), app.debugDescription)
+    }
+
+    func testActivitySearchAndSidebarTarget() throws {
+        try start()
+        let active = button("terminal-overview")
+        button("terminal-menu").tap()
+        button("Activity").tap()
+        button("activity-filter").tap()
+        let field = app.descendants(matching: .any)["activity-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("studio working")
+        let result = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'activity-entry-' AND label CONTAINS 'Keyboard'")
+        ).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 4) && result.isHittable, app.debugDescription)
+        capture("Activity search")
+        result.tap()
+        XCTAssertTrue(active.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5), app.debugDescription)
+        let back = app.buttons["BackButton"].firstMatch
+        if back.exists && back.isHittable {
+            back.tap()
+        } else if !app.buttons["list-computers"].isHittable {
+            connectSimulatedKeyboard()
+            app.typeKey("s", modifierFlags: [.control, .command])
+        }
+        let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'attention-entry-'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5) && entry.label.contains("Review"), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(entry.frame.height + 0.001, 44)
+        capture("Attention drawer")
+        entry.tap()
+        XCTAssertTrue(active.wait(for: \.label, toEqual: "Review, Studio", timeout: 5), app.debugDescription)
+    }
+
     func testActivityFilter() throws {
         try start()
         button("terminal-menu").tap()

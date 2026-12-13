@@ -1,7 +1,13 @@
 //! The switcher: ⌘P's card over the Main area, where the user types to
 //! choose among the Sidebar's Terminals the one to show.
 
+mod terminals;
+
+use super::connection::Connection;
 use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::sync::Arc;
+pub(super) use terminals::Terminal;
 
 use super::card;
 use super::glyphs::Style;
@@ -19,12 +25,12 @@ mod size {
     /// The field the user types in: its height, its text's baseline, its
     /// text's gap from the card's edge, and the caret's width and height.
     pub const FIELD: f64 = 48.0;
-    pub const FIELD_BASE: f64 = 30.0;
     pub const PAD: f64 = 18.0;
     pub const CARET: (f64, f64) = (1.5, 19.0);
     /// The list under it: its padding, and its rows' as the Sidebar's are.
     pub const LIST_PAD: f64 = 6.0;
     pub const ROW: f64 = 36.0;
+    pub const TERMINAL_ROW: f64 = 48.;
     pub const ROW_GAP: f64 = 2.0;
     /// The most rows shown at once: more scroll with the one chosen.
     pub const ROWS: usize = 8;
@@ -37,8 +43,11 @@ const NONE: &str = "No Terminal matches";
 
 /// The switcher's state: what is typed, and which of what it matches is
 /// chosen, counted from the first.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Switcher {
+    terminals: Vec<Terminal>,
+    unread: bool,
+    filtered: OnceCell<Arc<[u32]>>,
     pub text: String,
     pub parent: Option<u32>,
     pub commands: bool,
@@ -47,12 +56,46 @@ pub struct Switcher {
 }
 
 impl Switcher {
+    pub fn terminals(terminals: Vec<Terminal>) -> Self {
+        Self {
+            terminals,
+            ..Self::default()
+        }
+    }
+
+    pub fn unread(terminals: Vec<Terminal>) -> Self {
+        Self {
+            terminals,
+            unread: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn targets(&self) -> Arc<[u32]> {
+        self.filtered
+            .get_or_init(|| Terminal::rank(&self.terminals, &self.text).into())
+            .clone()
+    }
+
+    pub fn target(&self, index: u32) -> Option<&Terminal> {
+        self.terminals.get(index as usize)
+    }
+
     pub fn commands() -> Self {
         Self { commands: true, ..Self::default() }
     }
 
     pub fn scroll(&mut self, dy: f64, precise: bool, count: usize) {
-        self.scroll -= if precise { dy / size::ROW } else { dy };
+        let row = if self.commands || self.parent.is_some() {
+            size::ROW
+        } else {
+            size::TERMINAL_ROW
+        };
+        self.scroll -= if precise {
+            dy / (row + size::ROW_GAP)
+        } else {
+            dy
+        };
         let step = self.scroll.trunc();
         self.scroll -= step;
         self.step(step as isize, count);
@@ -65,6 +108,7 @@ impl Switcher {
     /// What is typed is now `text`: the first match is chosen.
     pub fn set_text(&mut self, text: String) {
         self.text = text;
+        self.filtered.take();
         self.chosen = 0;
         self.scroll = 0.0;
     }
@@ -80,9 +124,13 @@ impl Switcher {
         self.chosen = index;
     }
 
+    pub fn chosen_index(&self, count: usize) -> usize {
+        self.chosen.min(count.saturating_sub(1))
+    }
+
     /// The Terminal chosen among `matches`.
     pub fn chosen(&self, matches: &[u32]) -> Option<u32> {
-        matches.get(self.chosen.min(matches.len().saturating_sub(1))).copied()
+        matches.get(self.chosen_index(matches.len())).copied()
     }
 }
 
@@ -148,26 +196,94 @@ pub struct Card {
     scale: f64,
     pub helpers: bool,
     pub commands: bool,
+    pub unavailable: Vec<u32>,
+    row_height: i32,
 }
 
 impl Card {
+    // A narrow window can be almost entirely sidebar. In that case
+    // center the same picker over the window without moving any panes.
+    pub fn area(main: Rect, window: (usize, usize), scale: f64) -> Rect {
+        if main.width >= (420. * scale).round() as i32 {
+            return main;
+        }
+        Rect {
+            x: 0,
+            width: window.0 as i32,
+            ..main
+        }
+    }
+
     /// The card over a Main area at `main`, `scale` pixels to a point,
     /// showing of `matches` those around the one `chosen`.
-    pub fn new(main: Rect, scale: f64, matches: &[u32], chosen: usize) -> Card {
+    pub fn new(main: Rect, scale: f64, matches: &[u32], chosen: usize, details: bool) -> Card {
         let px = |points: f64| (points * scale).round() as i32;
-        let width = px(size::WIDTH).min(main.width - 2 * px(size::MARGIN)).max(0);
-        let (x, y) = (main.x + (main.width - width) / 2, main.y + px(size::TOP));
-        let field = Rect { x, y, width, height: px(size::FIELD) };
-        let room = main.height - px(size::TOP + size::FIELD + size::LIST_PAD * 2.0 + 12.0);
-        let footer = if room >= px(size::FOOTER + size::ROW * 2.0) && width >= px(250.0) { px(size::FOOTER) } else { 0 };
-        let capacity = ((room - footer) / px(size::ROW + size::ROW_GAP).max(1)).clamp(1, size::ROWS as i32) as usize;
+        let row_height = px(if details {
+            size::TERMINAL_ROW
+        } else {
+            size::ROW
+        });
+        let margin = px(if main.width < px(390.) {
+            8.
+        } else {
+            size::MARGIN
+        });
+        let width = px(size::WIDTH).min(main.width - 2 * margin).max(0);
+        let x = main.x + (main.width - width) / 2;
+        let short = main.height < px(275.);
+        let field_height = px(if short { 38. } else { size::FIELD });
+        let padding = 2 * px(size::LIST_PAD);
+        let gap = px(size::ROW_GAP);
+        let top = if short { px(6.) } else { px(size::TOP) };
+        let field = Rect {
+            x,
+            y: main.y + top,
+            width,
+            height: field_height,
+        };
+        let room = main.height - top - field_height - padding - px(6.);
+        let footer = if room >= px(size::FOOTER) + 2 * row_height + gap && width >= px(250.) {
+            px(size::FOOTER)
+        } else {
+            0
+        };
+        let capacity = ((room + gap - footer) / (row_height + gap).max(1))
+            .clamp(1, size::ROWS as i32) as usize;
         let shown = matches.len().clamp(1, capacity);
-        let first = chosen.saturating_sub(capacity - 1).min(matches.len().saturating_sub(shown));
-        let (left, top) = (x + px(size::LIST_PAD), y + px(size::FIELD) + px(size::LIST_PAD));
-        let row = |i: usize| Rect { x: left, y: top + i as i32 * (px(size::ROW) + px(size::ROW_GAP)), width: width - 2 * px(size::LIST_PAD), height: px(size::ROW) };
-        let rows: Vec<(u32, Rect)> = matches.iter().skip(first).take(shown).enumerate().map(|(i, &id)| (id, row(i))).collect();
-        let height = px(size::FIELD) + 2 * px(size::LIST_PAD) + shown as i32 * px(size::ROW) + (shown as i32 - 1) * px(size::ROW_GAP);
-        Card { card: Rect { x, y, width, height: height + footer }, field, rows, first, total: matches.len(), footer, scale, helpers: false, commands: false }
+        let first = chosen
+            .saturating_sub(capacity - 1)
+            .min(matches.len().saturating_sub(shown));
+        let row = |i: usize| Rect {
+            x: x + px(size::LIST_PAD),
+            y: field.y + field.height + px(size::LIST_PAD) + i as i32 * (row_height + gap),
+            width: (width - padding).max(0),
+            height: row_height,
+        };
+        let rows = matches
+            .iter()
+            .skip(first)
+            .take(shown)
+            .enumerate()
+            .map(|(i, &id)| (id, row(i)))
+            .collect();
+        let height = field_height + padding + shown as i32 * (row_height + gap) - gap + footer;
+        Card {
+            card: Rect { height, ..field },
+            field,
+            rows,
+            first,
+            total: matches.len(),
+            footer,
+            scale,
+            helpers: false,
+            commands: false,
+            unavailable: Vec::new(),
+            row_height,
+        }
+    }
+
+    pub fn visible(&self) -> std::ops::Range<usize> {
+        self.first..self.first + self.rows.len()
     }
 
     pub fn page_size(&self) -> isize {
@@ -203,11 +319,24 @@ impl Card {
 
     /// The card, as lines: where it is and what is typed; then each row
     /// shown, its Terminal and where, the chosen one marked.
-    pub fn describe(&self, text: &str, chosen: Option<u32>) -> String {
-        let mut lines = format!("switcher card {} text {text}\n", self.card);
+    pub fn describe(
+        &self,
+        switcher: &Switcher,
+        active: &Connection,
+        chosen: Option<u32>,
+    ) -> String {
+        let mut lines = format!("switcher card {} text {}\n", self.card, switcher.text);
         for (id, rect) in &self.rows {
             let mark = if Some(*id) == chosen { " chosen" } else { "" };
-            lines += &format!("choice {id} {rect}{mark}\n");
+            let available = if self.unavailable.contains(id) {
+                " unavailable"
+            } else {
+                ""
+            };
+            let key = switcher
+                .target(*id)
+                .map_or_else(|| id.to_string(), |t| t.label(active));
+            lines += &format!("choice {key} {rect}{available}{mark}\n");
         }
         lines
     }
@@ -216,14 +345,36 @@ impl Card {
     /// the caret after it, or the prompt; a hairline under it; and each
     /// match shown as its row in the Sidebar is, the chosen one filled, or a
     /// note that none matches.
-    pub fn marks<'a>(&self, bar: &'a Bar, theme: &Theme, text: Cow<'a, str>, width: i32, chosen: Option<u32>, marks: &mut Vec<Mark<'a>>) {
+    pub fn marks<'a>(
+        &self,
+        source: (&'a Bar, &Switcher),
+        theme: &Theme,
+        text: Cow<'a, str>,
+        width: i32,
+        chosen: Option<u32>,
+        marks: &mut Vec<Mark<'a>>,
+    ) {
+        let (bar, switcher) = source;
         let chrome = &theme.chrome;
         card::frame(self.card, self.scale, theme, marks);
         let (x, room) = self.text_room();
-        let base = self.field.y + self.px(size::FIELD_BASE);
+        let base = self.field.y + self.field.height / 2 + self.px(5.);
         let label = |text, color| Mark::Label { text, style: Style::Heading, x, y: base, width: room.max(0) as u16, align: Align::Start, color };
         match text.is_empty() {
-            true => marks.push(label(Cow::Borrowed(if self.commands { "Search commands" } else if self.helpers { "Go to a Helper" } else { PROMPT }), chrome.secondary)),
+            true => {
+                let hint = if self.commands {
+                    "Search commands"
+                } else if self.helpers {
+                    "Go to a Helper"
+                } else if switcher.unread {
+                    "Search unread terminals"
+                } else if room < self.px(315.) {
+                    PROMPT
+                } else {
+                    "Find a terminal by computer, agent, folder or status"
+                };
+                marks.push(label(Cow::Borrowed(hint), chrome.secondary));
+            }
             false => marks.push(label(text, chrome.label)),
         }
         let [r, g, b] = theme.cursor;
@@ -234,18 +385,50 @@ impl Card {
             let top = self.card.y + self.card.height - self.footer;
             marks.push(card::filled(Rect { x: self.card.x, y: top, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
             let y = top + self.footer / 2 + self.px(4.0);
-            let position = self.rows.iter().position(|&(id, _)| chosen == Some(id)).map_or(0, |index| self.first + index + 1);
-            let hint = if self.rows.is_empty() { "Esc  Close" }
-                else if room < self.px(344.0) { "↑↓    ↩    Esc" }
-                else if self.commands { "↑↓  Select      ↩  Run      Esc  Close" }
-                else { "↑↓  Select      ↩  Open      Esc  Close" };
+            let position = self
+                .rows
+                .iter()
+                .position(|&(id, _)| chosen == Some(id))
+                .map_or(0, |index| self.first + index + 1);
+            let hint = if self.rows.is_empty() {
+                "Esc  Close"
+            } else if chosen.is_some_and(|index| self.unavailable.contains(&index)) {
+                if room < self.px(344.) {
+                    "↑↓  Select another"
+                } else {
+                    "Choose another terminal      Esc  Close"
+                }
+            } else if room < self.px(344.0) {
+                "↑↓    ↩    Esc"
+            } else if self.commands {
+                "↑↓  Select      ↩  Run      Esc  Close"
+            } else {
+                "↑↓  Select      ↩  Open      Esc  Close"
+            };
             let count = self.px(78.0);
             marks.push(Mark::Label { text: Cow::Borrowed(hint), style: Style::Note, x, y, width: (room-count).max(0) as u16, align: Align::Start, color: chrome.secondary });
             marks.push(Mark::Label { text: Cow::Owned(format!("{position} / {}", self.total)), style: Style::Note, x: x+room-count, y, width: count as u16, align: Align::End, color: chrome.secondary });
         }
         if self.rows.is_empty() {
-            let at = Rect { x: self.card.x, y: self.field.y + self.field.height + self.px(size::LIST_PAD), width: self.card.width, height: self.px(size::ROW) };
-            marks.push(Mark::Label { text: Cow::Borrowed(if self.commands { "No matching command" } else { NONE }), style: Style::Title, x: at.x, y: at.y + self.px(size::ROW / 2.0 + 4.5), width: at.width.max(0) as u16, align: Align::Center, color: chrome.secondary });
+            let at = Rect {
+                x: self.card.x,
+                y: self.field.y + self.field.height + self.px(size::LIST_PAD),
+                width: self.card.width,
+                height: self.row_height,
+            };
+            marks.push(Mark::Label {
+                text: Cow::Borrowed(if self.commands {
+                    "No matching command"
+                } else {
+                    NONE
+                }),
+                style: Style::Title,
+                x: at.x,
+                y: at.y + self.row_height / 2 + self.px(4.5),
+                width: at.width.max(0) as u16,
+                align: Align::Center,
+                color: chrome.secondary,
+            });
             return;
         }
         for &(id, rect) in &self.rows {
@@ -253,6 +436,17 @@ impl Card {
                 if let Some(action) = actions().find(|a| a.id == id) {
                     self.action_row(action, rect, Some(id) == chosen, theme, marks);
                 }
+            } else if let Some(terminal) = switcher.target(id) {
+                terminal.draw(
+                    rect,
+                    Some(id) == chosen,
+                    !self.unavailable.contains(&id),
+                    theme,
+                    &mut card::Paint {
+                        marks,
+                        scale: self.scale,
+                    },
+                );
             } else {
                 bar.choice(id, rect, Some(id) == chosen, chrome.card, theme, marks);
             }
@@ -401,6 +595,55 @@ mod tests {
         (5, "htop", "~", ""),
     ];
 
+    #[test]
+    fn every_picker_keeps_the_active_row_and_the_caret_inside_a_small_window() {
+        let choices: Vec<_> = (0..40).collect();
+        for scale in [1., 1.25, 1.5, 2., 3.] {
+            let px = |n: f64| (n * scale).round() as i32;
+            for (w, h) in [
+                (270., 175.),
+                (320., 215.),
+                (480., 230.),
+                (720., 185.),
+                (950., 620.),
+            ] {
+                let (width, height) = (px(w), px(h));
+                let main = Rect {
+                    x: px(260.),
+                    y: px(8.),
+                    width: width - px(270.),
+                    height: height - px(16.),
+                };
+                let area = Card::area(main, (width as usize, height as usize), scale);
+                for details in [true, false] {
+                    for current in [0, 9, 21, 39] {
+                        let card = Card::new(area, scale, &choices, current, details);
+                        let bounds = card.card;
+                        assert!(
+                            bounds.x >= 0
+                                && bounds.x + bounds.width <= width
+                                && bounds.width > px(218.)
+                        );
+                        assert!(bounds.y >= 0 && bounds.y + bounds.height <= height);
+                        assert!(card.visible().contains(&current));
+                        assert!(card.page_size() >= 1 && card.page_size() <= 8);
+                        let caret = card.caret(i32::MAX);
+                        assert!(caret.x + caret.width <= card.field.x + card.field.width);
+                        for (_, row) in card.rows {
+                            assert!(
+                                row.y >= card.field.y + card.field.height
+                                    && row.y + row.height <= bounds.y + bounds.height - card.footer
+                            );
+                            assert!(
+                                row.x >= bounds.x && row.x + row.width <= bounds.x + bounds.width
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn ranked(query: &str) -> Vec<u32> {
         rank(query, TERMINALS.iter().copied())
     }
@@ -470,10 +713,10 @@ mod tests {
     fn the_card_shows_eight_rows_at_most_scrolling_with_the_choice() {
         let main = Rect { x: 0, y: 0, width: 1200, height: 900 };
         let matches: Vec<u32> = (1..=12).collect();
-        let card = Card::new(main, 1.0, &matches, 0);
+        let card = Card::new(main, 1.0, &matches, 0, false);
         assert_eq!(card.rows.len(), 8);
         assert_eq!(card.rows[0].0, 1);
-        let card = Card::new(main, 1.0, &matches, 10);
+        let card = Card::new(main, 1.0, &matches, 10, false);
         assert_eq!(card.rows.first().unwrap().0, 4);
         assert_eq!(card.rows.last().unwrap().0, 11, "the chosen row is the last shown");
         assert_eq!(card.row_at(f64::from(card.rows[0].1.x + 1), f64::from(card.rows[0].1.y + 1)), Some(3));
@@ -481,8 +724,19 @@ mod tests {
         assert_eq!(card.card.width, 540);
         assert_eq!(card.card.x, (1200 - 540) / 2);
         assert_eq!(card.card.y, 56);
-        // A narrow Main area: the card keeps its margins.
-        let card = Card::new(Rect { x: 300, y: 10, width: 400, height: 600 }, 2.0, &matches, 0);
-        assert_eq!((card.card.x, card.card.width), (300 + 48, 400 - 96));
+        // On a narrow screen leave more of the width for the query.
+        let card = Card::new(
+            Rect {
+                x: 300,
+                y: 10,
+                width: 400,
+                height: 600,
+            },
+            2.0,
+            &matches,
+            0,
+            false,
+        );
+        assert_eq!((card.card.x, card.card.width), (300 + 16, 400 - 32));
     }
 }
