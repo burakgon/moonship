@@ -25,6 +25,16 @@ use os::{MAP_ANON, NSIG, O_NOCTTY, O_NONBLOCK, SIG_SETMASK, TIOCGWINSZ, TIOCSCTT
 
 pub type Pid = i32;
 
+// Leading fields shared by Darwin and Linux. The rest of each linked
+// entry belongs to getifaddrs and is never read or copied.
+#[repr(C)]
+struct Interface {
+    next: *const Interface,
+    name: *const c_char,
+    flags: c_uint,
+    address: *const u8,
+}
+
 /// `struct winsize`: a terminal's size in cells and pixels.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -113,6 +123,9 @@ unsafe extern "C" {
     fn cfmakeraw(termios: *mut Termios);
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
     fn getuid() -> u32;
+    fn getifaddrs(first: *mut *mut Interface) -> c_int;
+    fn freeifaddrs(first: *mut Interface);
+    fn gethostname(name: *mut c_char, len: usize) -> c_int;
     fn access(path: *const c_char, mode: c_int) -> c_int;
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
@@ -210,6 +223,61 @@ unsafe impl std::alloc::GlobalAlloc for Memory {
             moved
         }
     }
+}
+
+/// Only addresses already assigned here. Never sends a packet.
+pub fn local_addresses() -> Vec<(String, std::net::IpAddr)> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let mut first = ptr::null_mut();
+    // SAFETY: first is a valid out pointer. On success getifaddrs owns
+    // the list and all its strings and addresses until freeifaddrs.
+    if unsafe { getifaddrs(&mut first) } != 0 || first.is_null() {
+        return Vec::new();
+    }
+    let mut interfaces = Vec::new();
+    let mut cursor = first.cast_const();
+    // SAFETY: traverse only next pointers supplied by getifaddrs and
+    // copy the name and address before freeing the list. Both platforms
+    // use a 16-byte sockaddr_in with four address bytes at offset 4,
+    // and a 28-byte sockaddr_in6 with sixteen address bytes at offset 8.
+    unsafe {
+        while let Some(item) = cursor.as_ref() {
+            cursor = item.next;
+            let address = item.address;
+            if item.flags & 1 == 0
+                || item.flags & 8 != 0
+                || address.is_null()
+                || item.name.is_null()
+            {
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            let (family, length, inet6) = (*address.add(1) as u16, *address, 30);
+            #[cfg(target_os = "linux")]
+            let (family, length, inet6) = (address.cast::<u16>().read_unaligned(), u8::MAX, 10);
+            let ip = if family == 2 && length >= 16 {
+                IpAddr::V4(Ipv4Addr::from(address.add(4).cast::<[u8; 4]>().read()))
+            } else if family == inet6 && length >= 28 {
+                IpAddr::V6(Ipv6Addr::from(address.add(8).cast::<[u8; 16]>().read()))
+            } else {
+                continue;
+            };
+            let name = CStr::from_ptr(item.name).to_string_lossy().into_owned();
+            interfaces.push((name, ip));
+        }
+        freeifaddrs(first);
+    }
+    interfaces
+}
+
+pub fn host_name() -> Option<String> {
+    let mut name = [0u8; 256];
+    // SAFETY: gethostname may write at most the length supplied.
+    if unsafe { gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+        return None;
+    }
+    let end = name.iter().position(|&c| c == 0)?;
+    std::str::from_utf8(&name[..end]).ok().map(str::to_owned)
 }
 
 /// The user this process runs as.

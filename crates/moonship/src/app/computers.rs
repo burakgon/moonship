@@ -5,6 +5,8 @@
 mod drawing;
 mod input;
 mod layout;
+mod phone;
+mod qr;
 
 use super::{
     card,
@@ -46,6 +48,9 @@ const KEY_UP: u16 = 0x7e;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
     Add,
+    Phone,
+    PhoneNetwork(usize),
+    CopyCard,
     Name,
     Address,
     Save,
@@ -447,6 +452,7 @@ impl Editor {
 #[derive(Clone, Debug)]
 enum Mode {
     List,
+    Phone(Box<Result<phone::Card, phone::Problem>>),
     Edit(Editor),
     ConfirmRemove { name: String, address: String, connected: bool },
 }
@@ -476,6 +482,7 @@ enum JobEvent {
 }
 
 enum JobOutcome {
+    Card(Box<Result<phone::Card, phone::Problem>>),
     AddedAndConnected { name: String },
     AddFailed(String),
     SavedConnectFailed { name: String, reason: String },
@@ -778,6 +785,16 @@ impl Map {
                         self.pending = None;
                         force_reload = true;
                         match outcome {
+                            JobOutcome::Card(mut result) => {
+                                if let Mode::Phone(previous) = &self.mode
+                                    && let (Ok(fresh), Ok(old)) =
+                                        (result.as_mut(), previous.as_ref())
+                                {
+                                    fresh.keep_selection(old);
+                                }
+                                self.mode = Mode::Phone(result);
+                                self.hover = None;
+                            }
                             JobOutcome::AddedAndConnected { name } => {
                                 self.mode = Mode::List;
                                 prefer_name = Some(name.clone());
@@ -993,6 +1010,32 @@ impl Map {
             return true;
         }
         match action {
+            Action::Phone => {
+                self.start_job(view, "Preparing this computer…", None, |tx, _| {
+                    let _ = tx.send(JobEvent::Finished(JobOutcome::Card(Box::new(
+                        phone::Card::local(),
+                    ))));
+                });
+            }
+            Action::PhoneNetwork(index) => {
+                if let Mode::Phone(result) = &mut self.mode
+                    && let Ok(card) = result.as_mut()
+                {
+                    card.choose(index);
+                    self.clear_feedback();
+                }
+            }
+            Action::CopyCard => {
+                if let Mode::Phone(result) = &self.mode
+                    && let Ok(card) = result.as_ref()
+                {
+                    if view.set_pasteboard_text(&card.json).is_ok() {
+                        self.set_info("Copied. Tap Paste on your phone.");
+                    } else {
+                        self.set_error("Couldn’t copy the code. Scan it from your phone instead.");
+                    }
+                }
+            }
             Action::Add => {
                 self.clear_feedback();
                 self.mode = Mode::Edit(Editor::adding());
@@ -1131,6 +1174,7 @@ pub struct Scene {
     examples_box: Option<Rect>,
     confirm_box: Option<Rect>,
     empty_box: Option<Rect>,
+    phone_box: Option<Rect>,
     scrollbar: Option<(Rect, Rect)>,
 }
 

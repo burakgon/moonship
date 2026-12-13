@@ -283,6 +283,9 @@ impl Map {
                 }
             }
             _ if mods == 0 => {
+                if key.base.eq_ignore_ascii_case("p") {
+                    return Some(Action::Phone);
+                }
                 if key.characters == "+" || key.base.eq_ignore_ascii_case("a") {
                     return Some(Action::Add);
                 }
@@ -475,6 +478,22 @@ impl Map {
                 }
                 match &self.mode {
                     Mode::Edit(_) => choose = self.handle_edit_key(view, key),
+                    Mode::Phone(result) => {
+                        choose = match key.code {
+                            KEY_ESCAPE => Some(Action::Cancel),
+                            KEY_TAB | KEY_LEFT | KEY_RIGHT => {
+                                result.as_ref().as_ref().ok().map(|card| {
+                                    Action::PhoneNetwork(card.next(
+                                        key.code != KEY_LEFT
+                                            && key.modifiers & modifiers::SHIFT == 0,
+                                    ))
+                                })
+                            }
+                            KEY_RETURN | KEY_KP_ENTER if result.is_err() => Some(Action::Phone),
+                            _ if key.base.eq_ignore_ascii_case("r") => Some(Action::Phone),
+                            _ => None,
+                        };
+                    }
                     Mode::ConfirmRemove { .. } => match key.code {
                         KEY_ESCAPE => choose = Some(Action::Cancel),
                         KEY_RETURN | KEY_KP_ENTER => choose = Some(Action::ConfirmRemove),
@@ -531,6 +550,7 @@ impl Map {
                         self.set_info(format!("Copied SSH route for {}", h.name));
                     }
                 }
+                Mode::Phone(_) => choose = Some(Action::CopyCard),
                 Mode::ConfirmRemove { .. } => {}
             },
             Event::Command(n) => {

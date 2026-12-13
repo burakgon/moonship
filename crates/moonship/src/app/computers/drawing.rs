@@ -96,6 +96,7 @@ impl Scene {
         // Header icon, title, subtle live summary, and divider.
         let heading = match &model.mode {
             Mode::List => "Computers",
+            Mode::Phone(_) => "Connect phone",
             Mode::Edit(e) if !e.saved => "Add computer",
             Mode::Edit(e) if e.connect_failed => "Connect computer",
             Mode::Edit(_) => "Edit route",
@@ -103,13 +104,35 @@ impl Scene {
         };
         let title = if f.width < px(355.) { Style::Heading } else { Style::Dialog };
         let heading_right = match &model.mode {
-            Mode::List if !model.hosts.is_empty() => right - px(if f.width < px(320.) { 156. } else { 180. }),
+            Mode::List if !model.hosts.is_empty() => self
+                .hits
+                .iter()
+                .find(|(action, ..)| *action == Action::Phone)
+                .map_or(right - px(176.), |(_, rect, _)| rect.x - px(8.)),
             _ => right - px(36.),
         };
-        out.push(label(heading, title, left, f.y + self.header_h / 2 + px(5.), heading_right - left, ink, Align::Start));
-        if matches!(model.mode, Mode::List) && !model.hosts.is_empty() && f.width >= px(465.) {
-            let online = model.hosts.iter().filter(|h| matches!(h.state.as_str(), "online" | "incoming")).count();
-            let caption = format!("{online} online · {} saved", model.hosts.iter().filter(|h| h.state != "incoming").count());
+        out.push(label(
+            heading,
+            title,
+            left,
+            f.y + self.header_h / 2 + px(5.),
+            heading_right - left,
+            ink,
+            Align::Start,
+        ));
+        if matches!(model.mode, Mode::List)
+            && !model.hosts.is_empty()
+            && heading_right - left >= px(270.)
+        {
+            let online = model
+                .hosts
+                .iter()
+                .filter(|h| matches!(h.state.as_str(), "online" | "incoming"))
+                .count();
+            let caption = format!(
+                "{online} online · {} saved",
+                model.hosts.iter().filter(|h| h.state != "incoming").count()
+            );
             out.push(label(
                 &caption,
                 Style::Note,
@@ -156,6 +179,9 @@ impl Scene {
             }
         }
 
+        if let Some(area) = self.phone_box {
+            draw_phone(area, model, theme, &mut card::Paint { marks: out, scale });
+        }
         if let Some(empty) = self.empty_box {
             let mut p = card::Paint { marks: out, scale };
             let mut y = empty.y;
@@ -165,8 +191,22 @@ impl Scene {
                 p.icon(device, Icon::Server, pal.accent_text);
                 y += px(48.);
             }
-            p.text(Rect { y, height: px(24.), ..empty }, "Connect another computer", Style::Heading, Align::Center, ink);
-            let intro = "Use an SSH alias or address to open a terminal on a Mac or Linux computer running Moonship.";
+            p.text(
+                Rect {
+                    y,
+                    height: px(24.),
+                    ..empty
+                },
+                "Connect your devices",
+                Style::Heading,
+                Align::Center,
+                ink,
+            );
+            let intro = if empty.width < px(370.) {
+                "Open a remote terminal or connect this computer to your phone."
+            } else {
+                "Open a terminal on another computer or use your phone to work on this one."
+            };
             let lines = model.metrics.wrap_lines(intro, empty.width.min(px(340.)), scale, 2, false);
             for (index, line) in lines.iter().enumerate() {
                 p.text(Rect { y: y + px(29. + index as f64 * 18.), height: px(18.), ..empty }, line, Style::Message, Align::Center, dim);
@@ -448,9 +488,38 @@ impl Scene {
                         color: tint(if hot { ink } else { dim }, 255),
                     });
                 }
-                Action::Add | Action::Save | Action::Cancel | Action::ConfirmRemove | Action::Open(_) | Action::Toggle(_) => {
+                Action::PhoneNetwork(_) => {} // Drawn with the QR card.
+                Action::Add
+                | Action::Save
+                | Action::Cancel
+                | Action::ConfirmRemove
+                | Action::Open(_)
+                | Action::Toggle(_)
+                | Action::Phone
+                | Action::CopyCard => {
                     let (title, style) = match action {
                         Action::Add => (if r.width < px(125.) { "+ Add" } else { "+  Add computer" }, ButtonStyle::Primary),
+                        Action::Phone => {
+                            let caption = if matches!(&model.mode, Mode::Phone(result) if result.is_err())
+                            {
+                                "Try again"
+                            } else if matches!(model.mode, Mode::Phone(_)) {
+                                "Refresh"
+                            } else if r.width < px(103.) {
+                                "Phone"
+                            } else {
+                                "Connect phone"
+                            };
+                            (caption, ButtonStyle::Secondary)
+                        }
+                        Action::CopyCard => {
+                            let caption = match &model.feedback {
+                                Feedback::Info { .. } => "Copied",
+                                _ if r.width < px(85.) => "Copy",
+                                _ => "Copy code",
+                            };
+                            (caption, ButtonStyle::Primary)
+                        }
                         Action::Save => {
                             let text = match &model.mode {
                                 Mode::Edit(e) if busy => {
@@ -468,6 +537,7 @@ impl Scene {
                         Action::Cancel => {
                             let text = match &model.mode {
                                 Mode::Edit(e) => e.cancel_label(),
+                                Mode::Phone(_) => "Back",
                                 _ => "Cancel",
                             };
                             (text, ButtonStyle::Secondary)
@@ -540,9 +610,27 @@ impl Scene {
         let hint_w = (right - left - count_w).max(0);
 
         let footer_hint = match (&model.hover, &model.mode) {
-            (Some(Action::Edit(i)), _) => format!("Edit SSH settings for {}", model.hosts.get(*i).map_or("", |h| &h.name)),
-            (Some(Action::Remove(i)), _) => format!("Remove {} from this computer", model.hosts.get(*i).map_or("", |h| &h.name)),
-            (Some(Action::Select(i)), _) if model.hosts.get(*i).is_some_and(|h| !h.detail.is_empty()) => {
+            (Some(Action::Phone), Mode::List) => {
+                "Show a QR code to set up this computer on your phone.".into()
+            }
+            (Some(Action::PhoneNetwork(_)), _) => {
+                if hint_w >= px(355.) {
+                    "Use ← or → to choose which addresses to share.".into()
+                } else {
+                    "← →  Change network".into()
+                }
+            }
+            (Some(Action::Edit(i)), _) => format!(
+                "Edit SSH settings for {}",
+                model.hosts.get(*i).map_or("", |h| &h.name)
+            ),
+            (Some(Action::Remove(i)), _) => format!(
+                "Remove {} from this computer",
+                model.hosts.get(*i).map_or("", |h| &h.name)
+            ),
+            (Some(Action::Select(i)), _)
+                if model.hosts.get(*i).is_some_and(|h| !h.detail.is_empty()) =>
+            {
                 clean_single_paragraph(&model.hosts[*i].detail)
             }
             _ => match &model.mode {
@@ -556,6 +644,16 @@ impl Scene {
                 Mode::Edit(e) if e.connect_failed => {
                     format!("{ret} {}    Esc Back to list", e.submit_label())
                 }
+                Mode::Phone(_) => match &model.feedback {
+                    Feedback::Info { .. } if hint_w < px(230.) => "Copied. Paste on your phone.".into(),
+                    Feedback::Info { text, .. } | Feedback::Error(text) => text.clone(),
+                    _ if model.pending.is_some() => "Refreshing addresses…".into(),
+                    _ if matches!(&model.mode, Mode::Phone(result) if result.is_err()) => {
+                        "You can still add a computer manually on your phone.".into()
+                    }
+                    _ if hint_w < px(355.) => "Sign in on your phone.".into(),
+                    _ => "This code contains the address and host key fingerprints. Sign in on your phone.".into(),
+                },
                 Mode::Edit(_) => format!("{ret} Save    Esc Cancel"),
                 Mode::ConfirmRemove { .. } => format!("{ret} Remove    Esc Cancel"),
                 Mode::List if model.hosts.is_empty() => {
@@ -595,6 +693,244 @@ impl Scene {
                 dim,
                 Align::End,
             ));
+        }
+    }
+}
+
+// Draw solid horizontal runs of dark modules. Keeping the white border
+// inside the same square makes the code independent of the app theme.
+fn draw_code(paint: &mut card::Paint<'_, '_>, code: &qr::Code, square: Rect, unit: i32) {
+    paint.fill(square, 0., [255; 4]);
+    for (y, row) in code.modules.chunks_exact(code.side).enumerate() {
+        let mut x = 0;
+        while x < row.len() {
+            if !row[x] {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < row.len() && row[x] {
+                x += 1;
+            }
+            paint.fill(
+                Rect {
+                    x: square.x + (start as i32 + 4) * unit,
+                    y: square.y + (y as i32 + 4) * unit,
+                    width: (x - start) as i32 * unit,
+                    height: unit,
+                },
+                0.,
+                [0, 0, 0, 255],
+            );
+        }
+    }
+}
+
+fn draw_phone(area: Rect, model: &Map, theme: &Theme, p: &mut card::Paint<'_, '_>) {
+    let Mode::Phone(result) = &model.mode else {
+        return;
+    };
+    let chrome = &theme.chrome;
+    let (ink, dim) = (chrome.label, chrome.secondary);
+    let scale = p.scale;
+    let px = |v: f64| (v * scale).round() as i32;
+    let card = match result.as_ref() {
+        Err(problem) => {
+            let (title, explanation) = problem.instructions();
+            let room = area.width.min(px(404.));
+            let lines = model.metrics.wrap_lines(
+                explanation,
+                room,
+                scale,
+                ((area.height - px(36.)) / px(18.)).max(0) as usize,
+                false,
+            );
+            let y = area.y + ((area.height - px(32.) - lines.len() as i32 * px(18.)) / 2).max(0);
+            p.text(
+                Rect {
+                    y,
+                    height: px(24.),
+                    ..area
+                },
+                title,
+                Style::Dialog,
+                Align::Center,
+                ink,
+            );
+            for (i, text) in lines.iter().enumerate() {
+                p.text(
+                    Rect {
+                        y: y + px(32.) + i as i32 * px(18.),
+                        height: px(18.),
+                        ..area
+                    },
+                    text,
+                    Style::Message,
+                    Align::Center,
+                    dim,
+                );
+            }
+            return;
+        }
+        Ok(card) => card,
+    };
+    let layout = layout::PhoneLayout::fit(area, scale, card.code.side);
+    let text = layout.details;
+    let align = if layout.stacked {
+        Align::Center
+    } else {
+        Align::Start
+    };
+    if let Some((square, unit)) = layout.qr {
+        draw_code(p, &card.code, square, unit);
+    }
+    let title = if layout.qr.is_none() {
+        "Use Copy code"
+    } else if text.width < px(136.) {
+        "On your phone"
+    } else {
+        "Scan with Moonship"
+    };
+    let sub = if layout.qr.is_none() {
+        "Tap Paste on your phone, or make this window larger to see the QR code."
+    } else if card.alternate().is_some() {
+        "Tap Scan pairing code on your phone. Use the local network here and Tailscale when away."
+    } else {
+        "Open Moonship on your phone and tap Scan pairing code. Check the address, then sign in."
+    };
+    let network_top = layout.network.map_or(text.y + text.height, |r| r.y);
+    let room = network_top - text.y;
+    let mut y = text.y;
+    if room >= px(42.) {
+        let height = px(24.);
+        let style = if text.width < px(210.) {
+            Style::Heading
+        } else {
+            Style::Dialog
+        };
+        p.text(Rect { height, ..text }, title, style, align, ink);
+        y += height;
+    }
+    if room >= px(90.) {
+        y += px(4.);
+        let short = if layout.qr.is_none() {
+            "Tap Paste on your phone."
+        } else if text.width < px(136.) {
+            "Tap Scan pairing code."
+        } else {
+            "Tap Scan pairing code on your phone."
+        };
+        let body = if text.width < px(198.) || room < px(114.) {
+            short
+        } else {
+            sub
+        };
+        let lines = model
+            .metrics
+            .wrap_lines(body, text.width - px(8.), scale, 3, false);
+        for line in &lines {
+            p.text(
+                Rect {
+                    y,
+                    height: px(18.),
+                    ..text
+                },
+                line,
+                Style::Message,
+                align,
+                dim,
+            );
+            y += px(18.);
+        }
+    }
+    let alt = card.alternate();
+    if room >= px(138.) || (room >= px(70.) && room < px(90.)) {
+        y = network_top - px(50.);
+        let account = card.address();
+        p.text(
+            Rect {
+                y,
+                height: px(20.),
+                ..text
+            },
+            if alt.is_some() { &account } else { &card.name },
+            if alt.is_some() {
+                Style::Code
+            } else {
+                Style::Heading
+            },
+            align,
+            ink,
+        );
+    }
+    if room >= px(20.) {
+        let address = match alt {
+            Some(other) if room >= px(138.) || (room >= px(70.) && room < px(90.)) => {
+                format!("+ {other}")
+            }
+            Some(other) => format!("{} + {other}", card.address()),
+            None => card.address(),
+        };
+        p.text(
+            Rect {
+                y: network_top - px(24.),
+                height: px(19.),
+                ..text
+            },
+            &address,
+            Style::Code,
+            align,
+            dim,
+        );
+    }
+    if let Some(r) = layout.network {
+        let choices = layout.choices(card, scale);
+        let accent = Palette::for_theme(theme).accent_text;
+        p.fill(r, 9., chrome.group);
+        if choices.len() < 2 {
+            let caption = if choices.is_empty() {
+                card.network(card.selected).to_owned()
+            } else {
+                format!(
+                    "{}   {}/{}   ⇄",
+                    card.network(card.selected),
+                    card.selected + 1,
+                    card.count()
+                )
+            };
+            let active = choices.first().is_some_and(|&(action, _)| {
+                model.hover == Some(action) || model.pressed == Some(action)
+            });
+            if active {
+                p.fill(r, 9., chrome.focus);
+            }
+            p.text(
+                r,
+                &caption,
+                Style::Message,
+                Align::Center,
+                if choices.is_empty() { ink } else { accent },
+            );
+        } else {
+            for (index, (action, rect)) in choices.into_iter().enumerate() {
+                let selected = index == card.selected;
+                if selected || model.hover == Some(action) || model.pressed == Some(action) {
+                    let inner = p.inset(rect, 2., 2.);
+                    p.fill(inner, 7., if selected { chrome.focus } else { chrome.tile });
+                }
+                let title = card.network(index);
+                p.text(
+                    rect,
+                    title,
+                    if selected {
+                        Style::Title
+                    } else {
+                        Style::Message
+                    },
+                    Align::Center,
+                    if selected { accent } else { ink },
+                );
+            }
         }
     }
 }
