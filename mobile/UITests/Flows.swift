@@ -335,22 +335,29 @@ final class Flows: XCTestCase {
         try start()
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
-        let keyboard = app.keyboards.firstMatch
-        let backspace = keyboard.keys["delete"].firstMatch
-        guard backspace.waitForExistence(timeout: 3), !backspace.frame.isEmpty,
-            app.frame.contains(backspace.frame)
-        else {
-            throw XCTSkip("This check requires the on-screen iOS keyboard.")
-        }
+        // The split keyboard on a Duo can publish a key for each display.
+        // Only the key under a real touch on the active screen is useful.
+        let keys = app.keyboards.keys.matching(identifier: "delete")
+        _ = keys.firstMatch.waitForExistence(timeout: 4)
+        let bounds = app.windows.firstMatch.frame
+        let backspace = try XCTUnwrap(
+            keys.allElementsBoundByIndex.first(where: { key in
+                let rect = key.frame
+                return !rect.isEmpty && bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) && key.isHittable
+            }),
+            "Need a visible delete key in \(bounds). Keys \(keys.allElementsBoundByIndex.map(\.frame)). \(app.debugDescription)"
+        )
         // A harmless shell comment keeps the fixture clean for the next
         // launch. A marker after release detects lingering repeats.
         app.typeText(": #q" + String(repeating: "z", count: 24))
         // typeText temporarily attaches a hardware keyboard. Wait for
         // the key to return on screen before sending an actual touch.
-        let onscreen = NSPredicate { [frame = app.frame] element, _ in
+        let onscreen = NSPredicate { element, _ in
             guard let key = element as? XCUIElement else { return false }
             return MainActor.assumeIsolated {
-                key.exists && !key.frame.isEmpty && frame.contains(key.frame)
+                guard key.exists && key.isHittable else { return false }
+                let rect = key.frame
+                return !rect.isEmpty && bounds.contains(CGPoint(x: rect.midX, y: rect.midY))
             }
         }
         wait(for: [expectation(for: onscreen, evaluatedWith: backspace)], timeout: 5)
@@ -2511,8 +2518,19 @@ final class Flows: XCTestCase {
         XCTAssertTrue(option.isHittable)
         capture("Move submenu with changing titles", fold: false)
         XCTAssertTrue(option.isHittable)
-        app.coordinate(withNormalizedOffset: .init(dx: 0.05, dy: 0.07)).tap()
-        if app.buttons["terminal-actions"].exists { button("Close").tap() }
+        // A native submenu and its parent can dismiss separately on a
+        // regular-width display. Do not tap through the menu into the sheet.
+        let tools = app.buttons["terminal-actions"].firstMatch
+        let close = app.buttons["Close"].firstMatch
+        let heading = app.navigationBars["Workspace tools"].firstMatch
+        for _ in 0..<2 where tools.exists && !close.isHittable {
+            heading.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        }
+        if tools.exists {
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 3), app.debugDescription)
+            close.tap()
+            XCTAssertTrue(tools.waitForNonExistence(timeout: 4))
+        }
         button("terminal-overview").tap()
         button("overview-terminal-" + id).tap()
         endTestTerminal(producer)
