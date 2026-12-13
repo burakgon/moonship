@@ -287,6 +287,16 @@ yavaşladığında Moonship son tuşun onayı için ek süre tanır. **Tuş
 iletilmedi** uyarısını görürsen satırda eksik harf olabilir. Devam
 ettiğinde satırı düzeltip Enter’a kendin bas.
 
+**Otomatik** modda Direct’e ulaşılamazsa terminal SSH ile çalışabilir.
+Direct yeniden erişilebilir olduğunda Moonship, SSH oturumunu açık
+tutarak aynı bilgisayarı ve seçili terminali doğrular. Yeni ekran
+hazır olduğunda yazıya veya kaydırmaya ara vermeni bekler. Geçişte
+açık SSH tünelleri ve web önizlemesinin yerel adresi korunur.
+
+Evde Wi‑Fi, dışarıda VPN kullanıyorsan aynı Mac’in iki adresini kaydet.
+İkisinin de denenmesi için **Direct adresi** alanını boş bırak.
+**Yalnızca SSH** seçiliyse Moonship kendiliğinden Direct’e geçmez.
+
 Uygulamaya dönünce Moonship önce açık oturumu doğrular. Direct’te
 yanıt gecikirse mevcut bağlantıyı açık tutarak aynı bilgisayara yeni
 bir yol dener. Bu sırada açık web önizlemesinin adresi korunur.

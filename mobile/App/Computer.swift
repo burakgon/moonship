@@ -90,6 +90,8 @@ final class Computer: Identifiable {
     @ObservationIgnored private var auxiliary: Task<Void, Never>?
     @ObservationIgnored private var toolsEndpoint: Endpoint?
     @ObservationIgnored private var toolsRetry = StandbyRetry()
+    @ObservationIgnored private var upgrading: Task<Void, Never>?
+    @ObservationIgnored private var directRetry = DirectRetry()
     var bridge: Bridge?
     private let standaloneBrowser = Browser()
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
@@ -254,19 +256,23 @@ final class Computer: Identifiable {
         var retry = ConnectionRetry()
         var prepared: PreparedBridge?
         var nextDirect: DirectConnection?
+        var upgrade: (DirectConnection, Bridge)?
         while !Task.isCancelled && token == generation && !userStopped {
             // A retry delay can end after the user has switched apps.
             // Leave the next login for active(_:) on foreground return.
             if background {
                 prepared?.session.close()
                 nextDirect?.pipe.close()
+                upgrade?.1.close()
                 state = .suspended
                 link = nil
                 return
             }
             let recovered = prepared
             prepared = nil
-            var direct = nextDirect
+            let returning = upgrade
+            upgrade = nil
+            var direct = returning?.0 ?? nextDirect
             nextDirect = nil
             started = recovered?.started ?? direct?.started ?? .now
             authenticatedMs = nil
@@ -357,7 +363,10 @@ final class Computer: Identifiable {
                         pipe.close()
                         return
                     }
-                    let client = recovered?.bridge ?? Bridge(pipe)
+                    let client = returning?.1 ?? recovered?.bridge ?? Bridge(pipe)
+                    if returning != nil, let ssh, let toolsEndpoint {
+                        retainTools(ssh, endpoint: toolsEndpoint)
+                    }
                     bridge = client
                     client.interactive = showing
                     if background { client.pauseHeartbeat() }
@@ -373,7 +382,7 @@ final class Computer: Identifiable {
                             guard let self, let client, let proof = client.greeting else { return }
                             @MainActor func stillQuiet() -> Bool {
                                 !Task.isCancelled && token == generation && bridge === client && client.ready
-                                    && client.unacknowledgedWrites == 0 && showing && online && !background
+                                    && !client.hasPendingKeys && showing && online && !background
                                     && !userStopped
                                     && profile.activeDirect == access && profile.installation == proof.device
                                     && profile.keeper == proof.keeper
@@ -385,7 +394,8 @@ final class Computer: Identifiable {
                                     using: access, routes: routes, keeper: proof.keeper, selected: selected,
                                     budget: DirectConnection.handshakeBudget(
                                         for: access.mode, rtt: roundTrips.percentile(90),
-                                        hasLogin: credential != nil, ready: ssh?.active == true))
+                                        hasLogin: credential != nil, ready: ssh?.active == true,
+                                        switchingAddress: access.routes(routes).count > 1))
                             } catch {
                                 // Do not switch paths on an explicit identity error.
                                 return
@@ -436,7 +446,7 @@ final class Computer: Identifiable {
                             }
                             guard !Task.isCancelled, token == generation, bridge === client, ssh === session,
                                 session.hasSingleChannel,
-                                client.ready, client.unacknowledgedWrites == 0, showing, online, !background,
+                                client.ready, !client.hasPendingKeys, showing, online, !background,
                                 !userStopped,
                                 profile.route == nil, profile.routes.contains(candidate.endpoint),
                                 !candidate.reusedLogin || profile.usesStandby,
@@ -453,8 +463,16 @@ final class Computer: Identifiable {
                         guard let self, token == generation, online, visible.contains(id) else { return }
                         notice = error.localizedDescription
                     }
-                    client.onLatency = { [weak self] ms in
-                        guard let self, token == generation else { return }
+                    client.onLatency = { [weak self, weak client] ms in
+                        guard let self, let client, bridge === client, token == generation else { return }
+                        if let session, let access = profile.activeDirect, access.mode == .automatic {
+                            tryDirectAgain(from: client, session: session, access: access, routes: routes) {
+                                value, ready in
+                                upgrade = (value, ready)
+                                self.toolsEndpoint = route
+                                client.close()
+                            }
+                        }
                         if checking {
                             checking = false
                             healthCheck?.cancel()
@@ -524,6 +542,19 @@ final class Computer: Identifiable {
                 throw BridgeFailure.ended
             } catch {
                 guard !Task.isCancelled, token == generation else { return }
+                if upgrade != nil, !background, let session = ssh, session.active {
+                    // The SSH child has ended. Keep the login, live previews,
+                    // layout, drafts, keyboard and screen while handing the
+                    // subscriptions to a verified, already buffered bridge.
+                    upgrading = nil
+                    earlyScreen = nil
+                    focusedTerminal = nil
+                    for id in visible { terminals[id]?.switchStream() }
+                    bridge = nil
+                    continue
+                }
+                upgrade?.1.close()
+                upgrade = nil
                 let wasLive = online
                 let liveFor = liveSince?.duration(to: .now)
                 if wasLive {
@@ -588,6 +619,9 @@ final class Computer: Identifiable {
                     state = .stopped(String(localized: "SSH shell ended. Open a new shell to continue."))
                     return
                 }
+                if direct != nil, nextDirect == nil, let liveFor, liveFor < .seconds(10) {
+                    directRetry.deferRetry(until: .now + .seconds(15))
+                }
                 errorCount += 1
                 state = .suspended
                 if background {
@@ -621,6 +655,61 @@ final class Computer: Identifiable {
                     constrainedPath || profile.route != nil || ProcessInfo.processInfo.isLowPowerModeEnabled
                 let delay = retry.delay(liveFor: liveFor, outage: outage, conserving: conserving)
                 if delay > .zero { try? await Task.sleep(for: delay) }
+            }
+        }
+    }
+
+    private func cancelUpgrade() {
+        upgrading?.cancel()
+        upgrading = nil
+    }
+
+    /// Automatic can land on SSH while UDP is still finding a route.
+    /// Try the paired endpoints in parallel with the live fallback.
+    /// Only an idle, unchanged workspace may adopt a complete new grid.
+    private func tryDirectAgain(
+        from current: Bridge, session: SSHSession, access: DirectAccess, routes: [Endpoint],
+        commit: @escaping @MainActor (DirectConnection, Bridge) -> Void
+    ) {
+        guard upgrading == nil, let proof = current.greeting, let selected, let terminal = selectedTerminal else {
+            return
+        }
+        let revision = terminal.inputGeneration
+        let savedLayout = layout
+        func eligible() -> Bool {
+            !Task.isCancelled && bridge === current && current.allowsUpgrade && canInteract && showing && !userStopped
+                && directDestination == nil && ssh === session && session.active
+                && profile.activeDirect == access && profile.installation == proof.device
+                && profile.keeper == proof.keeper
+                && self.selected == selected && selectedTerminal === terminal && layout == savedLayout
+                && terminal.inputGeneration == revision && terminal.canType && !overview.visible
+                && visible.contains(selected) && visible.allSatisfy { terminals[$0]?.canSwitchStream == true }
+        }
+        guard eligible(),
+            directRetry.begin(conserving: constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled)
+        else { return }
+        upgrading = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { upgrading = nil } }
+            do {
+                guard
+                    let candidate = try await DirectConnection.open(
+                        using: access, routes: routes, keeper: proof.keeper, selected: selected, budget: .seconds(2))
+                else { return }
+                guard eligible() else {
+                    candidate.pipe.close()
+                    return
+                }
+                let ready = try await Bridge.prepareUpgrade(candidate.pipe, matching: proof, terminal: selected)
+                guard eligible() else {
+                    ready.close()
+                    return
+                }
+                commit(candidate, ready)
+            } catch let error as BridgeFailure where error == .changedDevice || error == .changedKeeper {
+                if !Task.isCancelled { directRetry.deferRetry(until: .now + .seconds(120)) }
+            } catch {
+                // An optional check never interrupts the primary.
             }
         }
     }
@@ -684,22 +773,26 @@ final class Computer: Identifiable {
                     return
                 }
                 auxiliary = nil
-                toolsRetry = StandbyRetry()
-                toolsEndpoint = endpoint
-                ssh = session
-                session.onClose { [weak self, weak session] in
-                    Task { @MainActor in
-                        guard let self, let session, self.ssh === session, self.directDestination != nil else { return }
-                        self.ssh = nil
-                        self.toolsEndpoint = nil
-                        self.toolsRetry.failed(BridgeFailure.disconnected)
-                    }
-                }
+                retainTools(session, endpoint: endpoint)
                 if online { resumeTools() }
             } catch {
                 guard let self, !Task.isCancelled, connectionID == current else { return }
                 auxiliary = nil
                 toolsRetry.failed(error)
+            }
+        }
+    }
+
+    private func retainTools(_ session: SSHSession, endpoint: Endpoint) {
+        toolsRetry = StandbyRetry()
+        toolsEndpoint = endpoint
+        ssh = session
+        session.onClose { [weak self, weak session] in
+            Task { @MainActor in
+                guard let self, let session, self.ssh === session, self.directDestination != nil else { return }
+                self.ssh = nil
+                self.toolsEndpoint = nil
+                self.toolsRetry.failed(BridgeFailure.disconnected)
             }
         }
     }
@@ -817,6 +910,7 @@ final class Computer: Identifiable {
         didSet {
             bridge?.interactive = showing
             if !showing {
+                cancelUpgrade()
                 overview.interrupt(host: self)
                 waitingForGrid = nil
                 lostAt = nil
@@ -918,6 +1012,7 @@ final class Computer: Identifiable {
         link = nil
         teardown(keepingMosh: !permanent && profile.usesMosh && state == .suspended)
         if permanent {
+            directRetry = DirectRetry()
             floating = nil
             closeForwards()
             lostAt = nil
@@ -935,6 +1030,7 @@ final class Computer: Identifiable {
     }
 
     private func teardown(keepingMosh: Bool = false, keepingTools: Bool = false) {
+        cancelUpgrade()
         standby.reset(clearCount: userStopped)
         connectionID = UUID()
         earlyScreen?.detach()
@@ -974,6 +1070,7 @@ final class Computer: Identifiable {
         background = !active
         for terminal in terminals.values { terminal.roaming?.setBackground(!active) }
         if !active {
+            cancelUpgrade()
             overview.interrupt(host: self)
             for page in browsers.flatMap(\.pages) where page.inspectable { page.inspectable = false }
             waitingForGrid = nil
@@ -1026,7 +1123,7 @@ final class Computer: Identifiable {
                 } catch { if !Task.isCancelled, self?.ssh === ssh { ssh.close() } }
             }
         }
-        let pendingInput = (bridge?.unacknowledgedWrites ?? 0) > 0
+        let pendingInput = bridge?.hasPendingKeys == true
         let grace = pendingInput ? 5_000 : min(2500, max(700, Int((latency ?? 80) * 6)))
         healthCheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(grace))
@@ -1040,6 +1137,7 @@ final class Computer: Identifiable {
             if state == .suspended {
                 connect()
             } else if online, !checking {
+                if directDestination == nil { directRetry.pathChanged() }
                 // A satisfied path notification can just be an update
                 // from a VPN. Keep the authenticated stream usable and
                 // don't restart its outstanding ping or its deadline.

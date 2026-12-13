@@ -316,7 +316,8 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(expired(12000, active: false))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(12), standby: true) == .milliseconds(180))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(80), standby: true) == .milliseconds(320))
-    #expect(Bridge.quietDelay(roundTrip: .milliseconds(240), standby: true) == nil)
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(240), standby: true) == .milliseconds(720))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(400), standby: true) == nil)
     #expect(Bridge.quietDelay(roundTrip: nil) == nil)
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(6)) == .milliseconds(500))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(110)) == .milliseconds(880))
@@ -335,7 +336,7 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
         #expect(start >= rtt * 2)
         #expect(start + rtt * 3 + .milliseconds(80) < max(.milliseconds(700), rtt * 6))
     }
-    #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), standby: true) == nil)
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), standby: true) == .milliseconds(825))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), returning: true) == nil)
 }
 
@@ -643,4 +644,84 @@ private let unfolded = WindowSize(
     #expect(handshake.ready)
     handshake = try ProxyHandshake(proxy, to: target)
     #expect(throws: BridgeFailure.self) { try handshake.receive(Data([5, 0])) }
+}
+
+@Test @MainActor func aScrollReceiptCannotBlockRecoveryOrConsumeKeyboardGrace() async throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    defer { b.close() }
+    var starts = 0
+    b.hasStandby = { true }
+    b.onQuiet = { starts += 1 }
+    try b.receive(hello + Packet.make(6, 1))
+    b.probe()
+    try b.write(to: 1, Data([27]), wheel: true)
+    #expect(b.unacknowledgedWrites == 1 && !b.hasPendingKeys && !b.allowsUpgrade)
+    for _ in 0..<100 where starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(starts == 1 && b.ready)
+    try b.write(to: 1, Data([13]))
+    #expect(b.hasPendingKeys)
+    try b.receive(Packet.make(2, 1, frame(Data([3]))))
+    #expect(b.hasPendingKeys)
+    try b.receive(Packet.make(2, 1, frame(Data([3]))))
+    #expect(!b.hasPendingKeys)
+}
+
+@Test @MainActor func promotionWaitsUntilTheLastKeyAndCommandFinish() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    #expect(!b.allowsUpgrade)
+    try b.receive(hello + Packet.make(6, 1))
+    try b.subscribe(.sidebar) { _ in }
+    try b.subscribe(.attach(7)) { _ in }
+    #expect(b.allowsUpgrade)
+    let command = try b.subscribe(.programs, single: true) { _ in }
+    #expect(!b.allowsUpgrade)
+    b.discard(command)
+    #expect(b.allowsUpgrade)
+    try b.write(to: 7, Data([42]))
+    #expect(!b.allowsUpgrade)
+    try b.receive(Packet.make(2, 4, frame(Data([3]))))
+    #expect(!b.allowsUpgrade)
+    #expect(b.allowsUpgrade(at: .now + .seconds(1)))
+    b.pauseHeartbeat()
+    #expect(!b.allowsUpgrade(at: .now + .seconds(1)))
+    b.close()
+}
+
+@Test @MainActor func returningDirectNeedsTheSameWorkspaceAndAFinishedGrid() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    let proof = try Greeting(hello)
+    try b.receive(hello, device: proof.device, keeper: proof.keeper) { _ in
+        try b.prepareInitialReads(7, alreadySent: true, checking: true)
+    }
+    var list = Writer()
+    list.tag(13, 1, 0, 7, 0, 0, 0, 8)
+    try b.receive(Packet.make(2, 1, frame(list.data)))
+    let attach = frame(Data([8, 24, 0, 80, 0, 2, 0, 0, 0, 0, 0, 0, 0]))
+    let text = frame(Data([6, 2, 0, 0, 0, 97, 98]))
+    try b.receive(Packet.make(2, 2, attach + text.dropLast()))
+    #expect(!b.upgradeReady)
+    try b.receive(Packet.make(2, 2, text.suffix(1)))
+    #expect(!b.upgradeReady)
+    try b.receive(Packet.make(6, 1))
+    #expect(b.upgradeReady)
+    var replies = [Reply]()
+    try b.subscribe(.sidebar) { _ in }
+    try b.subscribe(.attach(7)) { if let r = try? $0.get() { replies.append(r) } }
+    try b.deliverInitialReads()
+    #expect(replies == [.attached(80, 24, 2), .output(Data([97, 98]))])
+    b.close()
+}
+
+@Test @MainActor func promotionRejectsAClosedOrDifferentTerminal() throws {
+    for wrong in [true, false] {
+        let b = Bridge(send: { _ in }, stop: {})
+        try b.receive(hello + Packet.make(6, 1))
+        try b.prepareInitialReads(7, alreadySent: true, checking: true)
+        var list = Writer()
+        list.tag(13, 1, 0, 8, 0, 0, 0, 9)
+        let packet = wrong ? Packet.make(2, 1, frame(list.data)) : Packet.make(3, 2)
+        #expect(throws: BridgeFailure.self) { try b.receive(packet) }
+        #expect(!b.upgradeReady)
+        b.close()
+    }
 }

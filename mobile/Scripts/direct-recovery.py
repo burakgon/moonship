@@ -39,6 +39,56 @@ class Gate(LocalDatagrams):
         self.sessions.clear()
 
 
+async def check_routes(args, gates, report, fixture, first):
+    """Switch only the disposable loopback endpoints. The SSH preview stays live."""
+    previous = first
+    samples = []
+    if bool(first["direct"]) == args.restore:
+        raise RuntimeError("Unexpected initial path")
+    checks = 0
+
+    async def preview():
+        nonlocal checks
+        await asyncio.wait_for(base["check_forward"](first["local"]), timeout=5)
+        checks += 1
+
+    await preview()
+    for index in range(args.count):
+        await asyncio.sleep(.75)
+        before, after = gates if index % 2 == 0 else reversed(gates)
+        if not args.restore and not before.sessions:
+            raise RuntimeError("The selected path was not in use")
+        start = time.monotonic()
+        before.block = True
+        before.interrupt()
+        after.block = False
+        if args.restore:
+            # QUIC becomes available while the original SSH terminal is
+            # still usable. A fresh login or an error must fail this test.
+            while time.monotonic() - start < 14:
+                row = json.loads(report.read_text())
+                if fixture.returncode is not None or row["pid"] != first["pid"] or row["terminal"] != first["terminal"]:
+                    raise RuntimeError("The app or the selected terminal changed during upgrade")
+                if row["errors"] != first["errors"]:
+                    raise RuntimeError("The app tore down the fallback to change routes")
+                if row["direct"]:
+                    break
+                await preview()
+                await asyncio.sleep(.05)
+            else:
+                raise TimeoutError("Direct did not return after UDP was restored")
+        else:
+            row = await base["frame"](report, fixture, previous)
+        samples.append((time.monotonic() - start) * 1000)
+        if not after.sessions or not row["direct"] or row["local"] != first["local"]:
+            raise RuntimeError("The new route did not preserve the terminal and preview")
+        await preview()
+        previous = row
+    print("Verified the same terminal and HTTP origin • responses", checks, "• path changes", len(samples))
+    print("Direct ready", base["quantiles"](samples))
+    return previous
+
+
 async def picture(path, pid, expected, timeout=12):
     start = time.monotonic()
     while time.monotonic() - start < timeout:
@@ -100,9 +150,11 @@ async def run(args):
     report.unlink(missing_ok=True)
     phase.unlink(missing_ok=True)
     loop = asyncio.get_running_loop()
+    switching = args.switch or args.restore
+    initial_delay = .002 if switching else args.delay / 2000
     transport, gate = await loop.create_datagram_endpoint(
-        lambda: Gate(args.delay / 2000, settings["port"]), local_addr=("127.0.0.1", 0))
-    gate.block = args.block
+        lambda: Gate(initial_delay, settings["port"]), local_addr=("127.0.0.1", 0))
+    gate.block = args.block or args.restore
     mode = "auto" if args.fallback or args.block or args.forward else "only"
     env = dict(os.environ, MS_TEST_RECOVERY="1", MS_TEST_MODE="Moonship",
                MS_TEST_FORWARD="1" if args.forward else "0",
@@ -111,12 +163,33 @@ async def run(args):
     if args.video:
         env["SIMCTL_CHILD_MS_TEST_WINDOW"] = args.video
         env["SIMCTL_CHILD_MS_WINDOW_DELAY"] = str(args.selection_delay)
-    fixture = await asyncio.create_subprocess_exec(
-        "mobile/Scripts/simulator.sh", sim, env=env, stdin=asyncio.subprocess.PIPE)
+    receipt = area / "MoonshipOutput"
+    if args.stream:
+        receipt.unlink(missing_ok=True)
+        marker = uuid.uuid4().hex[:10]
+        (home / "output-marker").write_text(marker)
+        env["SIMCTL_CHILD_MS_TEST_OUTPUT_MARKER"] = marker
+        env["MS_TEST_LOAD"] = "3600"
+    other = fixture = None
     try:
+        if switching:
+            port = transport.get_extra_info("sockname")[1]
+            _, other = await loop.create_datagram_endpoint(
+                lambda: Gate(args.delay / 2000, settings["port"]), local_addr=("::1", port))
+            other.block = True
+            env["SIMCTL_CHILD_MS_TEST_OFFLINE_ALTERNATE"] = "1"
+        fixture = await asyncio.create_subprocess_exec(
+            "mobile/Scripts/simulator.sh", sim, env=env, stdin=asyncio.subprocess.PIPE)
         frame = base["frame"]
         first = await frame(report, fixture)
         print("First verified grid", first, flush=True)
+        if switching:
+            if args.stream:
+                (home / "start-output").touch()
+            row = await check_routes(args, (gate, other), report, fixture, first)
+            if args.stream:
+                await base["finish_output"](home, receipt, report, row)
+            return
         if bool(first["direct"]) == args.block:
             raise RuntimeError("Unexpected initial transport")
         if args.video:
@@ -163,12 +236,16 @@ async def run(args):
             print(metric if metric != "ssh" else "authenticated",
                   base["quantiles"]([row[metric] for row in results]))
     finally:
-        if fixture.returncode is None:
+        if fixture is not None and fixture.returncode is None:
             subprocess.run(["xcrun", "simctl", "terminate", sim, app], check=False)
             fixture.stdin.write(b"\n")
             fixture.stdin.close()
             await fixture.wait()
         gate.close()
+        if other is not None:
+            other.close()
+        if args.stream:
+            receipt.unlink(missing_ok=True)
         report.unlink(missing_ok=True)
         phase.unlink(missing_ok=True)
         if args.video:
@@ -185,10 +262,13 @@ if __name__ == "__main__":
     parser.add_argument("--selection-delay", type=int, default=0, help="ms to wait before choosing a test window")
     parser.add_argument("--outage", type=float, default=0, help="seconds to block new video routes after each cut")
     parser.add_argument("--hold", type=int, default=350, help="ms to hold each test window before a cut")
+    parser.add_argument("--stream", action="store_true", help="keep terminal output running across address changes")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--video", choices=["sample-web", "sample-sim", "sample-mac"])
     mode.add_argument("--fallback", action="store_true")
     mode.add_argument("--block", action="store_true")
+    mode.add_argument("--restore", action="store_true", help="restore QUIC on the second address after SSH fallback")
+    mode.add_argument("--switch", action="store_true", help="alternate a fast local and a delayed second address")
     options = parser.parse_args()
     if not (1 <= options.count <= 200 and 0 <= options.delay <= 300 and 0 <= options.background <= 180):
         parser.error("Bad repeat count or timing")
@@ -198,6 +278,12 @@ if __name__ == "__main__":
         parser.error("An outage needs --video and a duration between 0 and 120 seconds")
     if options.video and (options.forward or options.background or not 100 <= options.hold <= 60000):
         parser.error("Use --video alone with --hold between 100 and 60000 ms")
-    if options.fallback:
+    if options.stream and not (options.restore or options.switch):
+        parser.error("Use --stream with --restore or --switch")
+    if options.restore or options.switch:
+        if options.background:
+            parser.error("Use the address changes with a visible workspace")
+        options.forward = True
+    if options.fallback or options.restore:
         options.count = 1
     asyncio.run(run(options))

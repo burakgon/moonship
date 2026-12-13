@@ -100,6 +100,8 @@ public final class Bridge {
         var packets = [Packet]()
         var bytes = 0
 
+        var check: UpgradeCheck?
+
         init(terminal: TerminalID, list: UInt32, screen: UInt32) {
             self.terminal = terminal
             self.list = list
@@ -120,7 +122,60 @@ public final class Bridge {
             guard packet.id == list || packet.id == screen else { throw BridgeFailure.malformed }
             bytes += packet.body.count
             guard packets.count < 512, bytes <= 2 << 20 else { throw BridgeFailure.overflow }
+            if let check { try check.accept(packet, list: packet.id == list, terminal: terminal) }
             packets.append(packet)
+        }
+    }
+
+    /// During an optional SSH → Direct switch, the old viewer can still
+    /// take input. Require the complete new screen before giving that up.
+    /// Only inspect the two bounded, read-only subscriptions above.
+    private final class UpgradeCheck {
+        private var sidebar = Data()
+        private var screen = Data()
+        private var listed = false
+        private var remaining: UInt64?
+        var complete: Bool { listed && remaining == 0 && sidebar.isEmpty && screen.isEmpty }
+
+        func accept(_ packet: Packet, list: Bool, terminal: TerminalID) throws {
+            guard packet.kind == 2, !packet.body.isEmpty else { throw BridgeFailure.ended }
+            if list {
+                try Self.decode(packet.body, into: &sidebar) { reply in
+                    switch reply {
+                    case .sidebar(let state):
+                        guard state.ordered.contains(terminal) else { throw BridgeFailure.ended }
+                        listed = true
+                    case .facts(let value):
+                        if value.id == terminal && value.exitStatus != nil { throw BridgeFailure.ended }
+                    default: throw BridgeFailure.malformed
+                    }
+                }
+            } else {
+                try Self.decode(packet.body, into: &screen) { reply in
+                    switch reply {
+                    case .attached(_, _, let size): remaining = size
+                    case .numbered: break
+                    case .output(let data):
+                        guard let left = remaining else { throw BridgeFailure.malformed }
+                        if left != 0 {
+                            guard data.count <= left else { throw BridgeFailure.malformed }
+                            remaining = left - UInt64(data.count)
+                        }
+                    default: throw BridgeFailure.ended
+                    }
+                }
+            }
+        }
+
+        private static func decode(_ data: Data, into tail: inout Data, visit: (Reply) throws -> Void) throws {
+            tail.append(data)
+            while tail.count >= 4 {
+                let size = Int(tail.little(UInt32.self, at: 0))
+                guard (1...(2 << 20)).contains(size) else { throw BridgeFailure.overflow }
+                guard tail.count >= size + 4 else { return }
+                try visit(Reply.decode(tail.dropFirst(4).prefix(size)))
+                tail.removeFirst(size + 4)
+            }
         }
     }
     private var initialReads: InitialReads?
@@ -130,12 +185,13 @@ public final class Bridge {
             + Packet.request(Request.attach(terminal).encode(), id: 2, open: true)
     }
 
-    func prepareInitialReads(_ terminal: TerminalID, alreadySent: Bool = false) throws {
+    func prepareInitialReads(_ terminal: TerminalID, alreadySent: Bool = false, checking: Bool = false) throws {
         guard ready, next == 1, streams.isEmpty, initialReads == nil else { throw BridgeFailure.malformed }
         let list = try reserve()
         let screen = try reserve()
         let request = try Self.initialPackets(terminal)
         initialReads = InitialReads(terminal: terminal, list: list, screen: screen)
+        if checking { initialReads?.check = UpgradeCheck() }
         if alreadySent { sentBytes &+= UInt64(request.count) } else { transmit(request) }
     }
 
@@ -190,6 +246,46 @@ public final class Bridge {
     public var onWriteFailure: ((Set<TerminalID>, Error) -> Void)?
     public var ready: Bool { greeting != nil && failure == nil }
     public var unacknowledgedWrites: Int { writes.count }
+    public var hasPendingKeys: Bool { writes.contains { $0.destination != nil } }
+
+    public var allowsUpgrade: Bool { allowsUpgrade(at: .now) }
+    func allowsUpgrade(at now: ContinuousClock.Instant) -> Bool {
+        ready && interactive && !paused && !preparing && writes.isEmpty
+            && !streams.values.contains(where: { $0.blocksRecovery })
+            && lastWrite.map { now - $0 >= .milliseconds(650) } != false
+    }
+
+    var upgradeReady: Bool {
+        ready && lastPong != nil && initialReads?.check?.complete == true
+    }
+
+    /// The returned bridge owns the consumed framing prefix. run() installs
+    /// the real subscriptions and drains the retained packets exactly once.
+    public static func prepareUpgrade(_ pipe: DirectPipe, matching proof: Greeting, terminal: TerminalID) async throws
+        -> Bridge
+    {
+        guard pipe.preview == terminal else { throw BridgeFailure.malformed }
+        let bridge = Bridge(pipe)
+        let timer = Task {
+            try await Task.sleep(for: .seconds(2))
+            pipe.close()
+        }
+        defer { timer.cancel() }
+        do {
+            for try await event in pipe.output {
+                try Task.checkCancellation()
+                guard case .bytes(let bytes) = event else { throw BridgeFailure.malformed }
+                try bridge.receive(bytes, device: proof.device, keeper: proof.keeper) { _ in
+                    try bridge.prepareInitialReads(terminal, alreadySent: true, checking: true)
+                }
+                if bridge.upgradeReady { return bridge }
+            }
+            throw BridgeFailure.disconnected
+        } catch {
+            bridge.close()
+            throw error
+        }
+    }
 
     init(send: @escaping (Data) -> Void, stop: @escaping () -> Void) {
         self.send = send
@@ -363,6 +459,9 @@ public final class Bridge {
         if returning && standby && roundTrip < .milliseconds(400) {
             return max(.milliseconds(180), roundTrip * 2)
         }
+        if standby && roundTrip >= .milliseconds(240) && roundTrip < .milliseconds(400) {
+            return max(.milliseconds(720), roundTrip * 3)
+        }
         guard roundTrip < .milliseconds(240) else { return nil }
         // During foreground validation input is already paused. A quick
         // network should answer well before the normal path timeout.
@@ -389,7 +488,7 @@ public final class Bridge {
             while !Task.isCancelled {
                 do { try await Task.sleep(until: until, clock: .continuous) } catch { return }
                 guard let self, !Task.isCancelled, ready, !paused, interactive, serial == probe,
-                    pingTime != nil, writes.isEmpty, !streams.values.contains(where: { $0.blocksRecovery })
+                    pingTime != nil, !hasPendingKeys, !streams.values.contains(where: { $0.blocksRecovery })
                 else { return }
                 until = lastProgress + delay
                 // A single late pong between keystrokes is not enough
@@ -436,7 +535,7 @@ public final class Bridge {
         if let pingTime {
             if Self.expired(
                 waiting: now - pingTime, silent: now - lastProgress, roundTrip: roundTrip, interactive: interactive,
-                awaitingInput: !writes.isEmpty,
+                awaitingInput: hasPendingKeys,
                 sinceLastKey: writes.last(where: { $0.destination != nil })?.sent.duration(to: now))
             {
                 close(BridgeFailure.timeout)
@@ -582,7 +681,9 @@ public final class Bridge {
             throw BridgeFailure.overflow
         }
         let frame = try Request.write(terminal, bytes).encode()
-        cancelQuietCheck()
+        // A fling can continue after the route has died. Do not restart
+        // the quiet timer for scroll events that will never be replayed.
+        if !wheel { cancelQuietCheck() }
         let opening = writer == nil
         if opening {
             let id = try reserve()
@@ -591,7 +692,7 @@ public final class Bridge {
         }
         guard let writer else { throw BridgeFailure.disconnected }
         let sent = ContinuousClock.now
-        lastWrite = sent
+        if !wheel { lastWrite = sent }
         writes.append((wheel ? nil : terminal, bytes.count, sent))
         outstanding += bytes.count
         transmit(Packet.request(frame, id: writer, open: opening))
