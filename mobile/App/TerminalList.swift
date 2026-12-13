@@ -67,6 +67,25 @@ extension Facts {
     }
 }
 
+struct TerminalStatusLine: View {
+    let facts: Facts
+    var includeApp = true
+    var lines: Int? = 2
+
+    var body: some View {
+        let full = facts.subtitle
+        let compact = facts.statusLine(includeApp: false)
+        ViewThatFits(in: .horizontal) {
+            if includeApp && full != compact {
+                Text(verbatim: full).lineLimit(1).fixedSize()
+            }
+            Text(verbatim: compact).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
+        }
+        .multilineTextAlignment(.leading)
+        .accessibilityLabel(Text(verbatim: full))
+    }
+}
+
 struct TerminalRow: View {
     let host: Computer
     let id: TerminalID
@@ -108,8 +127,8 @@ struct TerminalRow: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: f.displayName).font(.subheadline.weight(selected ? .semibold : .medium)).lineLimit(1)
-                    Text(verbatim: f.statusLine(includeApp: !narrow)).font(.caption).lineLimit(1).foregroundStyle(
-                        f.status.isEmpty ? theme.muted : f.accent)
+                    TerminalStatusLine(facts: f, lines: f.status.isEmpty ? 1 : 2)
+                        .font(.caption).foregroundStyle(f.status.isEmpty ? theme.muted : f.accent)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if host.layout.pins.contains(id) {
                     Image(systemName: "pin.fill").font(.caption2).foregroundStyle(theme.muted).accessibilityLabel(

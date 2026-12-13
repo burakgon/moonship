@@ -50,9 +50,7 @@ struct FloatingPicker: View {
                                     .primary.opacity(0.06), in: .rect(cornerRadius: 10))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: f.displayName).font(.headline).lineLimit(2)
-                                Text(verbatim: f.statusLine(includeApp: true)).font(.caption).foregroundStyle(
-                                    .secondary
-                                ).lineLimit(2)
+                                TerminalStatusLine(facts: f).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Image(systemName: host.floating === item ? "checkmark" : "pip.enter")

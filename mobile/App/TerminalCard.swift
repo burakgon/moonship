@@ -56,14 +56,10 @@ struct TerminalCard: View {
                     .frame(maxWidth: .infinity, minHeight: 85, alignment: .leading)
             }
             HStack(spacing: 4) {
-                let status = facts.statusLine(includeApp: host.terminals[id]?.visible != nil)
-                let compact = facts.statusLine(includeApp: false)
-                ViewThatFits(in: .horizontal) {
-                    Text(verbatim: status).lineLimit(1).fixedSize()
-                    Text(verbatim: compact).lineLimit(textSize.isAccessibilitySize ? nil : 2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityLabel(Text(verbatim: status))
+                TerminalStatusLine(
+                    facts: facts, includeApp: host.terminals[id]?.visible != nil,
+                    lines: textSize.isAccessibilitySize ? nil : 2
+                )
                 .foregroundStyle(facts.status.isEmpty ? Color.primary : accent)
                 Spacer(minLength: 0)
                 Text(verbatim: "#\(id)").monospacedDigit().foregroundStyle(.primary).fixedSize()

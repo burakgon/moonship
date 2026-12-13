@@ -12,7 +12,7 @@ frameworks. The desktop browser is covered by [ADR-0008](adr/0008-chromium-in-th
 
 [ADR-0011](adr/0011-ios.md) proposes an exception for SSH, Mosh and
 OpenScreens on the phone. These numbers come from the arm64 Release
-link map for 0.2.3 (43) built with Xcode 27.2. Run
+link map for 0.2.3 (44) built with Xcode 27.2. Run
 `python3 -I mobile/Scripts/size.py` to count live symbols attributed to
 the object files. Inlining and shared specializations can move bytes
 between objects.
@@ -34,8 +34,8 @@ between objects.
 | swift-system | 1.9.1 | System interfaces | 0 |
 
 The attributed package symbols total 14,090,247 bytes. The signed phone
-executable was 25,510,592 bytes. Bundle files including the watch app,
-extension and resources totaled 32,692,162 bytes. See the
+executable was 25,510,608 bytes. Bundle files including the watch app,
+extension and resources totaled 32,692,179 bytes. See the
 [Bridge](../mobile/Bridge/Package.resolved) and [Screens](../mobile/Screens/Package.resolved)
 pins and the [bundled notices](../mobile/App/Acknowledgements.txt).
 [OpenScreens 1.6.6](https://github.com/burakgon/OpenScreens/tree/846874a0260d109282f5fb338650cfcdcd14148a)
