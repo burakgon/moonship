@@ -25,7 +25,7 @@ else
     runner=(xcodebuild)
     set -- "$@" -skip-testing:MoonshipUITests/Flows/testDesktopTabs
 fi
-if [[ -n "${MS_TEST_POSTURES:-}" ]]; then
+if [[ -n "${MS_TEST_POSTURES:-}" || -n "${MS_TEST_FIXED_POSTURE:-}" ]]; then
     runner=(python3 -I mobile/Scripts/duo.py "$sim" "${runner[@]}")
 fi
 swift build --package-path mobile/Host --disable-automatic-resolution

@@ -51,14 +51,15 @@ final class Flows: XCTestCase {
     }
 
     // A dedicated Duo simulator can change displays at selected checkpoints.
-    // The external driver records the actual active display, then folds back.
-    @discardableResult
-    private func exercisePostures(_ name: String) -> Bool {
+    // For a fixed posture, attach the active display chosen by the driver.
+    // app.screenshot() can return the inactive cover as a black image.
+    private func exercisePostures(_ name: String, fold: Bool) -> (folded: Bool, image: Data?) {
         let environment = ProcessInfo.processInfo.environment
-        guard let request = environment["MS_POSTURE_REQUEST"], request.hasPrefix("moonship-"),
+        let fixed = environment["MS_POSTURE_FIXED"] == "1"
+        guard fold || fixed, let request = environment["MS_POSTURE_REQUEST"], request.hasPrefix("moonship-"),
             !request.contains("/"), let steps = environment["MS_POSTURE_STEPS"],
             steps == "*" || steps.components(separatedBy: "|").contains(name)
-        else { return false }
+        else { return (false, nil) }
         let directory = FileManager.default.temporaryDirectory
         let token = UUID().uuidString
         let marker = directory.appendingPathComponent(token)
@@ -71,21 +72,26 @@ final class Flows: XCTestCase {
             }
             try FileManager.default.removeItem(at: marker)
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
-            return true
+            guard fixed else { return (true, nil) }
+            let file = marker.appendingPathExtension("png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            return (false, try Data(contentsOf: file))
         } catch {
             XCTFail("Duo simulator checkpoint failed at \(name) with \(error)")
-            return false
+            return (false, nil)
         }
     }
 
     @discardableResult
-    private func capture(_ name: String, fold: Bool = true) -> Bool {
-        let folded = fold && exercisePostures(name)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+    private func capture(_ name: String, fold: Bool = true, fullDisplay: Bool = false) -> Bool {
+        let result = exercisePostures(name, fold: fold)
+        let attachment =
+            result.image.map { XCTAttachment(data: $0, uniformTypeIdentifier: "public.png") }
+            ?? XCTAttachment(screenshot: fullDisplay ? XCUIScreen.main.screenshot() : app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        return folded
+        return result.folded
     }
 
     private func waitForValue(_ value: String, of element: XCUIElement) {
@@ -316,7 +322,10 @@ final class Flows: XCTestCase {
         // With a hardware keyboard attached iOS keeps the software keyboard
         // in the accessibility hierarchy below the visible window.
         let p = app.keys["p"].firstMatch
-        let visible = p.exists && p.wait(for: \.isHittable, toEqual: true, timeout: 2)
+        // Asking XCTest for isHittable on an offscreen key can itself
+        // fail the test. Check its geometry before choosing the input path.
+        let frame = p.exists ? p.frame : .zero
+        let visible = !frame.isEmpty && app.frame.contains(frame)
         capture("Keyboard")
         if visible {
             for key in ["p", "w", "d"] { app.keys[key].tap() }
@@ -854,11 +863,7 @@ final class Flows: XCTestCase {
     /// Use the simulator's full display for rotations. An app-only crop
     /// can retain portrait coordinates after UIKit has changed orientation.
     private func captureDisplay(_ name: String) {
-        exercisePostures(name)
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        capture(name, fullDisplay: true)
     }
 
     private func backgroundAndReturn() {

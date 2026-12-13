@@ -583,6 +583,13 @@ and flat, then folds back before the next step. A missing checkpoint
 fails the run. Review the images in the printed `target/duo-ui-*` folder
 locally. A test terminal can show the Mac account name and paths.
 
+To run the entire flow on a single display, set
+`MS_TEST_FIXED_POSTURE=cover`, `book` or `flat` with the same hinge tool.
+With this option the driver takes all checkpoints by default, including
+those where folding would dismiss a menu. Use `MS_TEST_POSTURES` to
+select a subset. The driver attaches the active display to the test
+result, even when XCTest would capture the inactive cover.
+
 The regular integration run skips optional environments. For the Mosh,
 tmux and Zellij cases point `MS_TEST_MUX_BIN` at a folder with their
 executable tools. Include `herdr` there for its session and tab checks.

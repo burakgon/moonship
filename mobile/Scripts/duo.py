@@ -19,7 +19,11 @@ def run(sim, args):
         raise SystemExit("Set MS_HINGE_TOOL to a local devicehubctl executable.")
     dest = Path(tempfile.mkdtemp(prefix="duo-ui-", dir="target")).resolve()
     print("Duo images", dest, flush=True)
-    selected = os.environ["MS_TEST_POSTURES"].strip()
+    postures = {"cover": (1, 0), "book": (3, 122), "flat": (3, 180)}
+    fixed = os.environ.get("MS_TEST_FIXED_POSTURE", "").strip()
+    if fixed and fixed not in postures:
+        raise SystemExit("Choose cover, book or flat for MS_TEST_FIXED_POSTURE.")
+    selected = os.environ.get("MS_TEST_POSTURES", "*" if fixed else "").strip()
     if not selected:
         raise SystemExit("Name one or more checkpoints, or use * for all.")
     request = "moonship-" + uuid.uuid4().hex
@@ -28,7 +32,7 @@ def run(sim, args):
     data = plistlib.loads(original.read_bytes())
     host = data["MoonshipUITests"]
     host.setdefault("EnvironmentVariables", {}).update(
-        MS_POSTURE_REQUEST=request, MS_POSTURE_STEPS=selected
+        MS_POSTURE_REQUEST=request, MS_POSTURE_STEPS=selected, MS_POSTURE_FIXED="1" if fixed else "0"
     )
 
     def hinge(angle):
@@ -40,8 +44,9 @@ def run(sim, args):
 
     def capture(step, label):
         slug = re.sub(r"[^a-zA-Z0-9-]+", "-", label).strip("-")[:80]
-        for posture, screen, angle in (("cover", 1, None), ("book", 3, 122), ("flat", 3, 180)):
-            if angle is not None:
+        for posture in ([fixed] if fixed else postures):
+            screen, angle = postures[posture]
+            if not fixed and angle:
                 hinge(angle)
             file = dest / f"{step:03}-{slug}-{posture}.png"
             subprocess.run(
@@ -49,8 +54,10 @@ def run(sim, args):
                  "--mask=black", str(file)],
                 check=True, timeout=12, stderr=subprocess.DEVNULL,
             )
-        hinge(0)
-        print("Captured cover, book and flat", step, label, flush=True)
+        if not fixed:
+            hinge(0)
+        print("Captured", fixed or "cover, book and flat", step, label, flush=True)
+        return file
 
     # Put the private copy beside the original so __TESTROOT__ is the
     # same. Never write a path supplied by the simulator into the host.
@@ -61,7 +68,7 @@ def run(sim, args):
         plistlib.dump(data, tmp)
         tmp.flush()
         args[index] = tmp.name
-        hinge(0)
+        hinge(postures[fixed or "cover"][1])
         child = subprocess.Popen(args)
         try:
             while child.poll() is None:
@@ -84,7 +91,12 @@ def run(sim, args):
                     raise ValueError("Bad simulator request")
                 note.unlink()
                 step += 1
-                capture(step, label)
+                picture = capture(step, label)
+                if fixed:
+                    # XCTest can read the dormant cover even with the app
+                    # on display 3. Finish writing before signalling the test.
+                    with (directory / f"{token}.png").open("xb") as output:
+                        output.write(picture.read_bytes())
                 seen.add(label)
                 (directory / token).touch(exist_ok=False)
         finally:
