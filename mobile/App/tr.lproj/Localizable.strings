@@ -793,6 +793,7 @@
 "Navigation" = "Gezinme";
 "Nearby" = "Yakında";
 "Needs a reply" = "Yanıt bekliyor";
+"Needs approval" = "Onay bekliyor";
 "Negotiating protocol…" = "Protokol belirleniyor…";
 "Negotiating security…" = "Güvenlik yöntemi belirleniyor…";
 "Network" = "Ağ";
@@ -1296,6 +1297,7 @@
 "Sign In to Browse Files" = "Dosyalara göz atmak için giriş yap";
 "Sign In to the Secure Tunnel" = "Güvenli tünelde oturum aç";
 "Sign in" = "Giriş yap";
+"Sign in required" = "Giriş gerekli";
 "Sign in on the computer" = "Bilgisayarda giriş yap";
 "Sign in to your jump host first." = "Önce ara sunucuda giriş yap.";
 "Sign in with" = "Giriş yöntemi";

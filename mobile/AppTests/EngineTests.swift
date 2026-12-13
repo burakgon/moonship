@@ -481,6 +481,7 @@ struct EngineTests {
                 facts.app = "codex"
                 facts.folder = "/Projects/Ödeme"
                 facts.status = "blocked"
+                facts.kind = id == 7 ? "question" : "permission"
                 facts.message = "Confirm migration"
                 host.facts[id] = facts
             }
@@ -494,13 +495,25 @@ struct EngineTests {
         #expect(OverviewGroup(studio, query: CommandSearch(query)) == nil)
         #expect(OverviewGroup(mini, query: CommandSearch(query))?.terminals == [7])
         #expect(OverviewGroup(studio, query: CommandSearch("waiting studyo"))?.terminals == [70, 7])
+        #expect(OverviewGroup(studio, query: CommandSearch("projects")) == nil)
+        #expect(OverviewGroup(studio, query: CommandSearch("projects/odeme"))?.terminals == [70, 7])
+        #expect(OverviewGroup(studio, query: CommandSearch("soru"))?.terminals == [7])
+        #expect(OverviewGroup(studio, query: CommandSearch("izin"))?.terminals == [70])
         #expect(OverviewGroup(mini, query: CommandSearch("migration codex"))?.terminals == [70, 7])
         #expect(OverviewGroup(studio, query: CommandSearch(""))?.terminals == [70, 7])
         #expect(Set(fleet.attention.map(\.id)).count == 4)
         let open = try #require(results.first)
         fleet.panel = nil
+        fleet.locked = true
+        open.action()
+        #expect(fleet.current === studio)
+        fleet.locked = false
         open.action()
         #expect(fleet.current === mini && mini.selected == 7)
+        fleet.show(studio)
+        mini.terminals[7] = Terminal(id: 7, host: mini)
+        open.action()
+        #expect(fleet.current === studio)
     }
 
     @Test func sidebarAttentionUsesLiveRowsAndResolvesTheExactComputer() throws {

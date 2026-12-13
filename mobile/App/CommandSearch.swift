@@ -46,7 +46,7 @@ struct CommandSearch {
         } else {
             status =
                 switch facts.status {
-                case "blocked": "blocked waiting attention question yanıtını bekliyor soru"
+                case "blocked": "blocked waiting attention yanıtını bekliyor"
                 case "working": "working running çalışıyor"
                 case "done": "done finished completed bitti tamamlandı"
                 case "error": "error failed attention hata başarısız"
@@ -56,9 +56,19 @@ struct CommandSearch {
         }
         let unread = host.layout.unseen.contains(facts.id) ? "unread okunmamış" : ""
         let pinned = host.layout.pins.contains(facts.id) ? "pinned sabitlenmiş" : ""
+        let reason: String =
+            switch facts.kind {
+            case "question": "question reply soru yanıt"
+            case "permission": "permission approval izin onay"
+            case "auth": "auth sign in giriş"
+            default: facts.kind
+            }
+        // A shared parent like ~/Developer shouldn't match every terminal
+        // when looking for "dev". A slash opts into matching the full path.
+        let folder = query.contains("/") ? facts.folder : (facts.folder as NSString).lastPathComponent
         let details = [
-            host.profile.name, "#" + number, facts.folder, facts.app, facts.program, facts.message,
-            status, unread, pinned,
+            host.profile.name, "#" + number, folder, facts.app, facts.program, facts.message,
+            status, host.online && facts.exitStatus == nil && facts.status == "blocked" ? reason : "", unread, pinned,
         ]
         return score(facts.displayName, details.joined(separator: " "))
     }
@@ -312,14 +322,19 @@ extension Fleet {
                 let facts = host.facts[id] ?? Facts(id: id)
                 let detail = host.profile.name + " · #" + String(id)
                 if let target = host.terminals[id], let score = query.score(facts, on: host) {
+                    let connection = host.connectionID
+                    let online = host.online
                     let context = [detail, host.online ? facts.subtitle : String(localized: "Offline")]
                         .joined(separator: " · ")
                     items.append(
                         .init(
-                            id: "terminal-\(host.id)-\(host.connectionID)-\(id)", title: facts.displayName,
+                            id: "terminal-\(host.id)-\(connection)-\(id)", title: facts.displayName,
                             symbol: facts.glyph, detail: context, shortcut: "", score: score
                         ) {
-                            guard host.terminals[id] === target else { return }
+                            guard self.started, !self.finished, !self.locked, !self.suspended,
+                                self.computers.contains(where: { $0 === host }),
+                                host.connectionID == connection, host.online == online, host.terminals[id] === target
+                            else { return }
                             self.select(host, id)
                         })
                 }

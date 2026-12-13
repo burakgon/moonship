@@ -53,7 +53,13 @@ extension Facts {
             let word: String =
                 switch status {
                 case "working": String(localized: "Working")
-                case "blocked": String(localized: "Waiting for you")
+                case "blocked":
+                    switch kind {
+                    case "question": String(localized: "Needs a reply")
+                    case "permission": String(localized: "Needs approval")
+                    case "auth": String(localized: "Sign in required")
+                    default: String(localized: "Waiting for you")
+                    }
                 case "done": String(localized: "Done")
                 case "idle": String(localized: "Idle")
                 case "error": String(localized: "Error")
@@ -218,12 +224,13 @@ private struct SidebarAttention: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: f.displayName).font(.subheadline.weight(.medium))
                                 .lineLimit(type.isAccessibilitySize ? nil : 1)
-                            if multiple || !f.message.isEmpty {
-                                let detail = [multiple ? row.host.profile.name : "", f.message]
-                                    .filter { !$0.isEmpty }.joined(separator: " · ")
-                                Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
-                                    .lineLimit(type.isAccessibilitySize ? nil : 2)
-                            }
+                            let note =
+                                f.message.isEmpty || f.message == f.displayName
+                                ? f.statusLine(includeApp: false) : f.message
+                            let detail = [multiple ? row.host.profile.name : "", note]
+                                .filter { !$0.isEmpty }.joined(separator: " · ")
+                            Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(type.isAccessibilitySize ? nil : 2)
                         }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         if !type.isAccessibilitySize {
