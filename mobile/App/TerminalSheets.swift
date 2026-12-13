@@ -172,6 +172,32 @@ private struct DraftLayout: Layout {
     }
 }
 
+/// Keep both actions legible and the same size as a draft becomes sendable.
+private struct DraftButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.theme) private var theme
+    let send: Bool
+    let inline: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let ink = enabled ? (send ? Color.white : theme.tint) : theme.muted
+        configuration.label
+            .font(.body.weight(send ? .semibold : .medium))
+            .foregroundStyle(ink)
+            .padding(.horizontal, inline ? 10 : 16)
+            .frame(minWidth: 44, minHeight: inline ? 44 : 48)
+            .background {
+                if enabled {
+                    Capsule().fill(send ? Color.commandAccent : theme.tint.opacity(0.13))
+                } else {
+                    Capsule().strokeBorder(theme.muted.opacity(0.3))
+                }
+            }
+            .contentShape(.capsule)
+            .opacity(configuration.isPressed ? 0.65 : enabled ? 1 : 0.82)
+    }
+}
+
 struct Composer: View {
     @Environment(\.dynamicTypeSize) private var type
     @Bindable var terminal: Terminal
@@ -204,9 +230,13 @@ struct Composer: View {
                     .scrollContentBackground(.hidden)
                     .overlay(alignment: .topLeading) {
                         if terminal.draft.isEmpty {
-                            Text("Write a command or paste text").foregroundStyle(theme.muted).lineLimit(2)
-                                .padding(.horizontal, 5).padding(.vertical, 8)
-                                .allowsHitTesting(false).accessibilityHidden(true)
+                            ViewThatFits(in: .vertical) {
+                                Text("Write a command or paste text").fixedSize(horizontal: false, vertical: true)
+                                Text("Command").lineLimit(1).minimumScaleFactor(0.75)
+                            }
+                            .foregroundStyle(theme.muted)
+                            .padding(.horizontal, 5).padding(.vertical, 8)
+                            .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
                     .padding(.horizontal, 10).padding(.vertical, inline ? 1 : 10).background(
@@ -238,7 +268,8 @@ struct Composer: View {
                             Image(systemName: "text.insert").accessibilityLabel("Insert").frame(
                                 minWidth: 28, minHeight: 36)
                         }
-                    }.buttonStyle(.glass).controlSize(inline ? .regular : .large)
+                    }.buttonStyle(DraftButton(send: false, inline: inline))
+                        .accessibilityIdentifier("insert-command")
                         .accessibilityHint("Paste into the terminal without pressing Return.")
                         .disabled(uploading || terminal.draft.isEmpty || !terminal.canType)
                     Button {
@@ -248,7 +279,7 @@ struct Composer: View {
                             Label("Send", systemImage: "arrow.up").fixedSize()
                             Image(systemName: "arrow.up").accessibilityLabel("Send").frame(minWidth: 28, minHeight: 36)
                         }
-                    }.prominentAction().controlSize(inline ? .regular : .large)
+                    }.buttonStyle(DraftButton(send: true, inline: inline))
                         .accessibilityHint("Paste into the terminal and press Return.")
                         .keyboardShortcut(.return, modifiers: .command).accessibilityIdentifier("send-command")
                         .disabled(uploading || terminal.draft.isEmpty || !terminal.canType)

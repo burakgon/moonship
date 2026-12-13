@@ -150,9 +150,11 @@ struct ComputerEditor: View {
             }.contentShape(.rect).onTapGesture { field = .port }.id(ConnectionField.port)
         } footer: {
             if let issue = edited.saveIssue {
-                Text(issue.guidance)
-                    .foregroundStyle(issue == .address || issue == .account ? theme.muted : StatusInk.waiting.color)
-                    .accessibilityIdentifier("connection-hint")
+                if issue != .port || field != .port {
+                    Text(issue.guidance)
+                        .foregroundStyle(issue == .address || issue == .account ? theme.muted : StatusInk.waiting.color)
+                        .accessibilityIdentifier("connection-hint")
+                }
             } else if host == nil {
                 Text("You’ll verify the computer before signing in.")
             }

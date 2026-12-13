@@ -211,7 +211,9 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
   bellekten gelir. Çok eski satırlar için bilgisayara erişmek gerekebilir.
   İki satır arasında durduğunda okuduğun yer korunur. Codex gibi fare
   tekerleğini kullanan programlarda hareket eden satırları uygulama
-  kendi belirler. İstem ve durum çubuğu yerinde kalabilir.
+  kendi belirler. İstem ve durum çubuğu yerinde kalabilir. Ekrana
+  dokunduğunda telefon yeni kaydırma komutu göndermez. Yavaş ağlarda
+  daha önce istenmiş satırlar kısa bir süre daha gelebilir.
 - **+ → Terminal geçmişi → İlk çıktıya git** ile en eski çıktıyı aç.
   Zaman çizgisini sürükleyip bırak. Önceki ve sonraki komuta geçiş
   için kabuğun OSC 133 işaretlerini göndermesi gerekir. Geçmişe bakarken

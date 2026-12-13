@@ -51,6 +51,9 @@ struct ConnectionAccessory: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 12)
         .background(.bar).overlay(alignment: .top) { Divider() }
+        // Leave room for the insertion caret when Passwords expands
+        // the keyboard after the new field has taken focus.
+        .padding(.top, 12)
     }
 }
 

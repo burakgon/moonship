@@ -334,9 +334,18 @@ final class Flows: XCTestCase {
         button("compose").tap()
         let editor = app.textViews["compose-message"]
         XCTAssertTrue(editor.waitForExistence(timeout: 4), app.debugDescription)
+        let insert = button("insert-command")
+        let send = button("send-command")
+        XCTAssertFalse(insert.isEnabled || send.isEnabled)
+        capture("Empty draft", fold: false)
         editor.tap()
         editor.typeText("echo duo-compose-17")
-        button("send-command").tap()
+        XCTAssertTrue(insert.isEnabled && send.isEnabled)
+        XCTAssertTrue(insert.isHittable && send.isHittable)
+        XCTAssertGreaterThanOrEqual(insert.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        capture("Ready draft", fold: false)
+        send.tap()
         XCTAssertTrue(button("keyboard").isHittable)
         let result = try XCTUnwrap(grid.value as? String).filter { !$0.isWhitespace }
         XCTAssertTrue(result.contains("echoduo-compose-17duo-compose-17"), result)
@@ -1129,9 +1138,8 @@ final class Flows: XCTestCase {
         waitForValue(String(port), of: field)
         let done = app.buttons["screen-keyboard-done"].firstMatch
         if done.isHittable { done.tap() }
-        let open = app.buttons["screen-open"].firstMatch
-        if !open.isHittable { presentedContent().swipeDown() }
-        XCTAssertTrue(open.isHittable && open.isEnabled, app.debugDescription)
+        let open = visibleButton("screen-open")
+        XCTAssertTrue(open.isEnabled, app.debugDescription)
         open.tap()
         let ready = await server.waitForEvents(timeout: .seconds(7)) { events in events.contains(.authenticated) }
         XCTAssertTrue(ready, app.debugDescription)
@@ -1754,14 +1762,18 @@ final class Flows: XCTestCase {
         port.typeText("99999")
         waitForValue("99999", of: port)
         XCTAssertFalse(save.isEnabled)
-        XCTAssertTrue(app.staticTexts["connection-hint"].waitForExistence(timeout: 4))
+        let hint = app.staticTexts["connection-hint"].firstMatch
         let range = app.staticTexts["connection-port-range"].firstMatch
         XCTAssertTrue(range.waitForExistence(timeout: 3))
         XCTAssertTrue(range.isHittable)
+        XCTAssertFalse(hint.exists)
         XCTAssertGreaterThanOrEqual(range.frame.minY, port.frame.maxY - 1)
         capture("Invalid port TR")
         let done = app.buttons["connection-keyboard-done"].firstMatch
-        if done.isHittable { done.tap() }
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+        XCTAssertTrue(hint.waitForExistence(timeout: 4))
+        XCTAssertFalse(range.exists)
         XCTAssertFalse(save.isEnabled)
         XCTAssertTrue(app.staticTexts["Kullanıcı adı"].firstMatch.exists)
     }

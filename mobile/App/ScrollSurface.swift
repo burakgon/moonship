@@ -58,6 +58,7 @@ struct RowTranslation: Equatable {
 /// Keep the wheel's integer position separate from the finger. Applying
 /// a reply changes which image is visible, never the finger's position.
 struct WheelTravel {
+    static let window = 8
     private(set) var residual: CGFloat = 0
     private(set) var offset: CGFloat = 0
     private(set) var pending = 0
@@ -72,7 +73,7 @@ struct WheelTravel {
         if direction != sign {
             // A program at its boundary may ignore every notch. Don't
             // make the user drag all of that distance back to reverse.
-            if direction != 0 && (!confirmed || abs(pending) == 8) {
+            if direction != 0 && (!confirmed || abs(pending) == Self.window) {
                 residual = 0
                 pending = 0
             }
@@ -85,7 +86,7 @@ struct WheelTravel {
         // leaves time for the application to send real text for the edge.
         let units = residual * signValue / stride
         guard units >= 0.22 else { return 0 }
-        let limit = max(0, 8 - abs(pending))
+        let limit = max(0, Self.window - abs(pending))
         let steps = sign * min(6, limit, Int(units + 0.78))
         residual -= CGFloat(steps) * stride
         pending += steps
@@ -116,6 +117,60 @@ struct WheelTravel {
 
     mutating func settle(_ dt: TimeInterval) {
         offset *= exp(-dt * 35)
+    }
+}
+
+/// Several real wheel replies can arrive together on a high-latency link.
+/// Reuse a pair of overlapping grids to keep the leading edge filled while
+/// presenting those rows over multiple ticks. Retain at most one intermediate
+/// grid so replacing the older one never reveals a gap.
+struct WheelFrames<Frame> {
+    private var anchor: (frame: Frame, distance: Int)?
+    private var middle: (frame: Frame, distance: Int)?
+    private(set) var offset: CGFloat = 0
+
+    var previous: Frame? { anchor?.frame }
+    var previousOffset: CGFloat { offset + CGFloat(anchor?.distance ?? 0) }
+
+    mutating func accept(_ old: Frame, shift: Int, rows: Int) {
+        guard shift != 0 else { return }
+        let sign: CGFloat = shift < 0 ? -1 : 1
+        let behind = -offset * sign
+        if behind <= 0 || (anchor?.distance ?? 0) * shift <= 0 {
+            anchor = (old, 0)
+            middle = nil
+        } else if let middle, CGFloat(abs(middle.distance)) >= behind {
+            anchor = middle
+            self.middle = nil
+        }
+        let span = abs(anchor?.distance ?? 0)
+        if span + abs(shift) >= rows {
+            anchor = middle ?? (old, 0)
+            middle = nil
+            if abs(anchor?.distance ?? 0) + abs(shift) >= rows { anchor = (old, 0) }
+        } else if middle == nil && span >= min(6, max(1, rows / 3)) {
+            middle = (old, 0)
+        }
+        anchor?.distance += shift
+        middle?.distance += shift
+        offset -= CGFloat(shift)
+    }
+
+    mutating func position(
+        finger: CGFloat, coasting: Bool, latency: TimeInterval, dt: TimeInterval, stopping: Bool = false
+    ) {
+        guard coasting, latency > 0.075, let anchor else {
+            offset = finger
+            return
+        }
+        // Leave enough real rows for the interval before another window of
+        // wheel replies arrives. An exponential tail lands on the live grid.
+        let sign: CGFloat = anchor.distance < 0 ? -1 : 1
+        let left = min(CGFloat(abs(anchor.distance)), max(0, -offset * sign))
+        let seconds = max(0, min(0.05, dt))
+        let speed = max(15, CGFloat(WheelTravel.window) * 0.96 / max(0.075, latency))
+        let step = min((stopping ? 46 : speed) * seconds, -expm1(-seconds * (stopping ? 25 : 13)) * left)
+        offset = -sign * (left - step)
     }
 }
 

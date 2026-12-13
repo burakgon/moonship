@@ -337,7 +337,7 @@ final class GridView: UIView {
         terminal.observe(self) { [weak self, weak terminal] in
             guard let self else { return }
             program?.outputChanged()
-            if program?.presenting != true && terminal?.pages.active != true { setNeedsDisplay() }
+            if program == nil && terminal?.pages.active != true { setNeedsDisplay() }
         }
         if self.active != active {
             self.active = active
@@ -418,7 +418,10 @@ final class GridView: UIView {
         guard let ctx = UIGraphicsGetCurrentContext(), let painter, let terminal else { return }
         ctx.setFillColor(UIColor(rgb: painter.theme.background).cgColor)
         ctx.fill(bounds)
-        guard let screen = terminal.landing ?? terminal.visible, !area.isEmpty else { return }
+        guard let screen = terminal.landing ?? terminal.visible, !area.isEmpty else {
+            scrollSurface.clear()
+            return
+        }
         if terminal.pages.presenting {
             if !terminal.pages.active { updateReadingValue(screen) }
             showHistory(terminal)
@@ -481,14 +484,14 @@ final class GridView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         stoppedByTouch = clock != nil && !dragging
-        if stoppedByTouch { cancelGlide(settle: true) }
+        if stoppedByTouch && program?.stopSending() != true { cancelGlide(settle: true) }
         super.touchesBegan(touches, with: event)
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
         if stoppedByTouch || clock != nil || terminal?.pages.active == true {
             stoppedByTouch = false
-            cancelGlide(settle: true)
+            if program?.stopSending() != true { cancelGlide(settle: true) }
             return
         }
         guard let terminal else { return }
@@ -579,7 +582,8 @@ final class GridView: UIView {
         if dragging { interrupted = true }
         if program != nil {
             program = nil
-            scrollSurface.clear()
+            // Remove the overlay in draw(_:) together with its replacement.
+            // The UIView backing store can still contain the pre-drag grid.
             setNeedsDisplay()
         }
         dragging = false
@@ -714,7 +718,7 @@ final class GridView: UIView {
                 }
                 dragging = false
                 let speed = pan.velocity(in: self).y
-                program.release(speed: reduceMotion || abs(speed) < 78 ? 0 : speed)
+                program.release(speed: abs(speed) < 78 ? 0 : speed, reduceMotion: reduceMotion)
                 return
             }
             guard dragging, panTicket == terminal.scrollGeneration else { return }

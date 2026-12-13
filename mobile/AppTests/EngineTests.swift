@@ -1302,51 +1302,103 @@ struct EngineTests {
         #expect(t.pages.link(.init(row: 0, col: 0), in: first, live: screen).isEmpty)
     }
 
-    @Test func wheelStopsAtAModeChangeAndDoesNotBecomeKeyboardInput() throws {
+    @MainActor private struct WheelSession {
         let fleet = Fleet(windows: ProfileWindows())
-        fleet.started = true
-        fleet.locked = false
-        let host = fleet.add(
-            Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
-        defer { fleet.shutdown() }
-        host.state = .online
-        _ = host.shells.add(.init(program: nil, session: ""))
-        host.syncShells()
-        fleet.show(host)
-        let terminal = try #require(host.selectedTerminal)
+        let terminal: Terminal
         let pipe = CapturePipe()
         let screen = Screen(24, 6)
-        terminal.ready = true
-        terminal.live = screen
-        terminal.rawPipe = pipe
         let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
         let area = CGRect(x: 8, y: 4, width: 280, height: 132)
-        let point = GridProjection.Hit(cell: .init(row: 1, col: 2), x: 49, y: 37)
-        func start() -> ProgramScroll? {
-            ProgramScroll(terminal, grid: screen, hit: point, painter: painter, area: area, scale: 2, rowHeight: 18)
+        let canvas = UIView()
+        let surface = ScrollSurface()
+
+        init() throws {
+            fleet.started = true
+            fleet.locked = false
+            let host = fleet.add(
+                Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
+            host.state = .online
+            host.latency = 300
+            _ = host.shells.add(.init(program: nil, session: ""))
+            host.syncShells()
+            fleet.show(host)
+            terminal = try #require(host.selectedTerminal)
+            terminal.ready = true
+            terminal.live = screen
+            terminal.rawPipe = pipe
+            canvas.frame = area
         }
-        #expect(start() == nil)
-        screen.feed(Data("\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h".utf8))
-        try #require(screen.tracksMouse && screen.alternate)
-        let wheel = try #require(start())
-        #expect(wheel.valid(for: terminal, painter: painter, area: area))
+
+        func start() -> ProgramScroll? {
+            let point = GridProjection.Hit(cell: .init(row: 1, col: 2), x: 49, y: 37)
+            return ProgramScroll(
+                terminal, grid: screen, hit: point, painter: painter, area: area, scale: 2, rowHeight: 18)
+        }
+
+        func display(_ wheel: ProgramScroll, after seconds: Double = 0) -> Bool {
+            wheel.frame(
+                on: canvas, surface: surface, terminal: terminal, dt: 1 / 60, now: CACurrentMediaTime() + seconds)
+        }
+    }
+
+    @Test func wheelStopsAtAModeChangeAndDoesNotBecomeKeyboardInput() throws {
+        let view = try WheelSession()
+        defer { view.fleet.shutdown() }
+        let terminal = view.terminal
+        #expect(view.start() == nil)
+        view.screen.feed(Data("\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h".utf8))
+        try #require(view.screen.tracksMouse && view.screen.alternate)
+        let wheel = try #require(view.start())
+        #expect(wheel.valid(for: terminal, painter: view.painter, area: view.area))
         #expect(wheel.move(8, terminal: terminal))
-        #expect(pipe.received == [Data("\u{1b}[<64;3;2M".utf8)])
-        #expect(wheel.valid(for: terminal, painter: painter, area: area))
-        #expect(!wheel.valid(for: terminal, painter: painter, area: area.insetBy(dx: 0, dy: 3)))
-        screen.feed(Data("\u{1b}[?1002l".utf8))
-        #expect(!screen.tracksMouse && screen.alternate)
-        #expect(!wheel.valid(for: terminal, painter: painter, area: area))
+        #expect(view.pipe.received == [Data("\u{1b}[<64;3;2M".utf8)])
+        #expect(wheel.valid(for: terminal, painter: view.painter, area: view.area))
+        #expect(!wheel.valid(for: terminal, painter: view.painter, area: view.area.insetBy(dx: 0, dy: 3)))
+        view.screen.feed(Data("\u{1b}[?1002l".utf8))
+        #expect(!view.screen.tracksMouse && view.screen.alternate)
+        #expect(!wheel.valid(for: terminal, painter: view.painter, area: view.area))
         #expect(!wheel.move(65, terminal: terminal))
-        #expect(pipe.received.count == 1)
-        screen.feed(Data("\u{1b}[?1002h".utf8))
-        let another = try #require(start())
+        #expect(view.pipe.received.count == 1)
+        view.screen.feed(Data("\u{1b}[?1002h".utf8))
+        let another = try #require(view.start())
         terminal.type("a")
-        #expect(!another.valid(for: terminal, painter: painter, area: area))
-        let last = try #require(start())
+        #expect(!another.valid(for: terminal, painter: view.painter, area: view.area))
+        let last = try #require(view.start())
         terminal.stopMomentum()
-        #expect(!last.valid(for: terminal, painter: painter, area: area))
-        #expect(pipe.received.count == 2)
+        #expect(!last.valid(for: terminal, painter: view.painter, area: view.area))
+        #expect(view.pipe.received.count == 2)
+    }
+
+    @Test func aSlowWheelReplyDoesNotExposeTheBackingStoreOrSendExtraInput() throws {
+        let view = try WheelSession()
+        defer { view.fleet.shutdown() }
+        view.screen.feed(Data("\u{1B}[?1002h\u{1B}[?1006h".utf8))
+        let wheel = try #require(view.start())
+        #expect(view.display(wheel))
+        #expect(wheel.presenting)
+        #expect(view.canvas.layer.sublayers?.isEmpty == false)
+        #expect(wheel.move(8, terminal: view.terminal))
+        wheel.release(speed: 1900)
+        let ended = try #require((1...60).first { !view.display(wheel, after: Double($0) / 60) })
+        #expect(ended > 19)
+        #expect(view.pipe.received.count == 1)
+    }
+
+    @Test func touchStopsNewWheelInputEvenWhenTheFirstReplyIsLate() throws {
+        let view = try WheelSession()
+        defer { view.fleet.shutdown() }
+        view.screen.feed(Data("\u{1B}[?1002h\u{1B}[?1006hA\r\nB\r\nC\r\nD\r\nE\r\nF".utf8))
+        let wheel = try #require(view.start())
+        #expect(view.display(wheel))
+        #expect(wheel.move(8, terminal: view.terminal))
+        wheel.release(speed: 1900)
+        #expect(wheel.stopSending())
+        view.screen.feed(Data("\u{1B}[H@\r\nA\r\nB\r\nC\r\nD\r\nE".utf8))
+        wheel.outputChanged()
+        #expect(view.display(wheel, after: 0.30))
+        let ended = try #require((1...45).first { !view.display(wheel, after: 0.30 + Double($0) / 60) })
+        #expect(ended > 1)
+        #expect(view.pipe.received.count == 1)
     }
 
     @Test func aLateHistoryPageCatchesUpGraduallyAtEitherRefreshRate() {
@@ -1426,6 +1478,45 @@ struct EngineTests {
         #expect(travel.offset < 2)
         #expect(travel.advance(-0.3) == -1)
         #expect(travel.pending == -1)
+    }
+
+    @Test func lateRowsCoastWithoutRevealingAGapOrInventingOutput() throws {
+        for sign in [-1, 1] {
+            for rate in [60.0, 120.0] {
+                var deck = WheelFrames<Int>()
+                var latest = 0
+                var previous: CGFloat = 0
+                var stalls = 0
+                let dt = 1 / rate
+                for tick in 0..<Int(2.4 * rate) {
+                    if tick % Int(0.3 * rate) == 0 && abs(latest) < 32 {
+                        for _ in 0..<4 {
+                            deck.accept(latest, shift: 2 * sign, rows: 22)
+                            latest += 2 * sign
+                        }
+                    }
+                    deck.position(finger: 0, coasting: true, latency: 0.3, dt: dt)
+                    let position = CGFloat(latest) + deck.offset
+                    let delta = (position - previous) * CGFloat(sign)
+                    #expect(delta >= -0.0001 && delta < 28 * dt)
+                    #expect(abs(position) <= CGFloat(abs(latest)))
+                    let old = try #require(deck.previous)
+                    #expect(abs(CGFloat(old) + deck.previousOffset - position) < 0.0001)
+                    #expect(deck.previousOffset * CGFloat(sign) >= 0)
+                    #expect(abs(old - latest) < 22)
+                    if tick < Int(rate) && delta == 0 { stalls += 1 }
+                    previous = position
+                }
+                #expect(stalls == 0)
+                #expect(abs(previous - CGFloat(latest)) < 0.01)
+                deck.accept(latest, shift: -sign, rows: 22)
+                #expect(deck.previous == latest)
+                deck.position(finger: 0.25, coasting: false, latency: 0.3, dt: dt)
+                #expect(deck.offset == 0.25)
+                deck.position(finger: -0.18, coasting: true, latency: 0.012, dt: dt)
+                #expect(deck.offset == -0.18)
+            }
+        }
     }
 
     @Test func inertiaIntegratesTimeRatherThanFrameCount() {

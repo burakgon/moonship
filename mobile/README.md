@@ -254,8 +254,10 @@ existing Chromium pages and **Live screens** streams pixels from a window.
 - Drag over terminal output to read at your own pace. Flick to coast
   and touch to stop. A partial row stays in place in scrollback. In
   mouse-aware programs such as Codex, the phone sends wheel events and
-  follows the rows that move, keeping fixed controls in place. These
-  programs decide which rows to send and when scrolling ends.
+  follows the rows that move, keeping fixed controls in place. A tap
+  stops new wheel events immediately. On a slow connection a program
+  may still return rows requested before that tap. The phone spreads
+  those updates across display frames.
 - Scroll into history or choose **+ → Terminal history → Earliest output**
   (⌘↑). The timeline takes the place of the key bar so every line stays
   visible. Drag to an earlier point and release to fetch that screen. Use

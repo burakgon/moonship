@@ -106,7 +106,7 @@ struct RemoteDesktop: View {
                     }.frame(width: type.isAccessibilitySize ? nil : 84, alignment: .leading).frame(minHeight: 44)
                         .contentShape(.rect).onTapGesture { field = .port }
                 }
-                if !draft.portIsValid {
+                if !draft.portIsValid && field != .port {
                     Text("Enter a port from 1 to 65535.").font(.footnote)
                         .foregroundStyle(StatusInk.waiting.color)
                 }
@@ -140,7 +140,7 @@ struct RemoteDesktop: View {
                     .listRowBackground(Color.clear).listRowInsets(.init(top: 10, leading: 0, bottom: 4, trailing: 0))
                     .accessibilityIdentifier("screen-open")
             } header: {
-                Text(verbatim: "OpenScreens")
+                Text(verbatim: "OpenScreens").lineLimit(1).minimumScaleFactor(0.65)
             } footer: {
                 if draft.kind == .mac {
                     Text(
