@@ -1,0 +1,608 @@
+import Foundation
+
+/// MOONBR01, shared with crates/moonship/src/bridge/{worker,mux}.rs.
+/// SSH verifies the host key, Direct pins the QUIC certificate.
+/// The additional pins identify an installation and
+/// an incarnation of its Keeper, which scopes every Terminal number.
+public struct Greeting: Equatable, Sendable {
+    public let device: Data
+    public let keeper: Data
+
+    public init(_ data: Data) throws {
+        guard data.count == 36, data.starts(with: "MOONBR01".utf8) else { throw BridgeFailure.incompatible }
+        device = Data(data.dropFirst(8).prefix(16))
+        keeper = Data(data.suffix(12))
+    }
+
+    public func validate(device expected: Data?, keeper previous: Data?) throws {
+        if let expected, expected != device { throw BridgeFailure.changedDevice }
+        if let previous, previous != keeper { throw BridgeFailure.changedKeeper }
+    }
+}
+
+struct Packet {
+    let kind: UInt8
+    let id: UInt32
+    let body: Data
+
+    static func make(_ kind: UInt8, _ id: UInt32, _ data: Data = Data()) -> Data {
+        var result = Data(capacity: data.count + 9)
+        result.append(kind)
+        result.append(Data(little: id))
+        result.append(Data(little: UInt32(data.count)))
+        result.append(data)
+        return result
+    }
+
+    static func request(_ encoded: Data, id: UInt32, open: Bool) -> Data {
+        var data = open ? make(1, id) : Data()
+        for i in stride(from: encoded.startIndex, to: encoded.endIndex, by: 32768) {
+            data.append(make(2, id, encoded[i..<min(i + 32768, encoded.endIndex)]))
+        }
+        return data
+    }
+}
+
+/// No dependency on SSH read boundaries. Never reserve a peer-declared size.
+struct Framer {
+    var bytes = Data()
+    var hello: Greeting?
+
+    mutating func feed(_ incoming: Data) throws -> [Packet] {
+        bytes.append(incoming)
+        if hello == nil {
+            guard bytes.count >= 36 else { return [] }
+            hello = try Greeting(bytes.prefix(36))
+            bytes.removeFirst(36)
+        }
+        var packets: [Packet] = []
+        while bytes.count >= 9 {
+            let size = Int(bytes.little(UInt32.self, at: 5))
+            guard size <= 32768 else { throw BridgeFailure.malformed }
+            guard bytes.count >= size + 9 else { break }
+            let id = bytes.little(UInt32.self, at: 1)
+            let body = Data(bytes.dropFirst(9).prefix(size))
+            packets.append(Packet(kind: bytes[bytes.startIndex], id: id, body: body))
+            bytes.removeFirst(size + 9)
+        }
+        return packets
+    }
+}
+
+@MainActor
+public final class Bridge {
+    public static let command = DesktopTool.bridge.command
+    public typealias Callback = @MainActor (Result<Reply, Error>) -> Void
+
+    private final class Stream {
+        let receive: Callback
+        let single: Bool
+        let blocksRecovery: Bool
+        var tail = Data()
+        var delivered = 0
+        var deadline: ContinuousClock.Instant?
+        init(_ single: Bool, presentation: Bool = false, _ receive: @escaping Callback) {
+            self.single = single
+            blocksRecovery = single && !presentation
+            self.receive = receive
+            if single { deadline = .now + .seconds(20) }
+        }
+    }
+
+    /// After a confirmed break, an already verified standby can ask for
+    /// the list and selected grid alongside a fresh ping. Keep early replies
+    /// private until the ping succeeds and the owner installs its callbacks.
+    /// The only eligible requests are the two read-only subscriptions below.
+    private final class InitialReads {
+        let terminal: TerminalID
+        var list: UInt32?
+        var screen: UInt32?
+        var packets = [Packet]()
+        var bytes = 0
+
+        init(terminal: TerminalID, list: UInt32, screen: UInt32) {
+            self.terminal = terminal
+            self.list = list
+            self.screen = screen
+        }
+        func claim(_ request: Request) -> UInt32? {
+            switch request {
+            case .sidebar:
+                defer { list = nil }
+                return list
+            case .attach(let id) where id == terminal:
+                defer { screen = nil }
+                return screen
+            default: return nil
+            }
+        }
+        func hold(_ packet: Packet) throws {
+            guard packet.id == list || packet.id == screen else { throw BridgeFailure.malformed }
+            bytes += packet.body.count
+            guard packets.count < 512, bytes <= 2 << 20 else { throw BridgeFailure.overflow }
+            packets.append(packet)
+        }
+    }
+    private var initialReads: InitialReads?
+
+    nonisolated static func initialPackets(_ terminal: TerminalID) throws -> Data {
+        try Packet.request(Request.sidebar.encode(), id: 1, open: true)
+            + Packet.request(Request.attach(terminal).encode(), id: 2, open: true)
+    }
+
+    func prepareInitialReads(_ terminal: TerminalID, alreadySent: Bool = false) throws {
+        guard ready, next == 1, streams.isEmpty, initialReads == nil else { throw BridgeFailure.malformed }
+        let list = try reserve()
+        let screen = try reserve()
+        let request = try Self.initialPackets(terminal)
+        initialReads = InitialReads(terminal: terminal, list: list, screen: screen)
+        if alreadySent { sentBytes &+= UInt64(request.count) } else { transmit(request) }
+    }
+
+    func deliverInitialReads() throws {
+        guard let reads = initialReads else { return }
+        initialReads = nil
+        // Selection or visibility can change during the ping. Stop any
+        // unclaimed stream; later packets on it follow normal close rules.
+        if let list = reads.list { transmit(Packet.make(3, list)) }
+        if let screen = reads.screen { transmit(Packet.make(3, screen)) }
+        try dispatch(reads.packets)
+    }
+
+    private let send: (Data) -> Void
+    private let stop: () -> Void
+    private var framing = Framer()
+    private var streams: [UInt32: Stream] = [:]
+    private var next: UInt32 = 1
+    private var pendingBytes = 0
+    private var window: UInt32?
+    private var supportsPresent: Bool?
+    private var offers = [TerminalID: WindowSize]()
+    private var windowPending: [TerminalID] = []
+    public var onSizeFailure: ((TerminalID, Error) -> Void)?
+    private var writer: UInt32?
+    // Receipts are ordered across panes. Keep only the destination and
+    // byte count, never typed bytes. A wheel tick has no text to repeat.
+    private var writes: [(destination: TerminalID?, size: Int)] = []
+    private var lastWrite: ContinuousClock.Instant?
+    private var outstanding = 0
+    private var serial: UInt32 = 0
+    private var pingTime: ContinuousClock.Instant?
+    private var lastProgress = ContinuousClock.now
+    private var paused = false
+    private var lastPong: ContinuousClock.Instant?
+    private var roundTrip: Duration?
+    /// Keep a hidden computer's sidebar up to date at lower radio cost.
+    public var interactive = true {
+        didSet { if !interactive { cancelQuietCheck() } }
+    }
+    public var onQuiet: (@MainActor () async -> Void)?
+    public var hasStandby: (@MainActor () -> Bool)?
+    private var accelerated: Bool { interactive && !paused && hasStandby?() == true }
+    private var quietCheck: Task<Void, Never>?
+    private var preparing = false
+    private var lastAttempt: ContinuousClock.Instant?
+    private var failure: Error?
+    public private(set) var greeting: Greeting?
+    public private(set) var receivedBytes: UInt64 = 0
+    public private(set) var sentBytes: UInt64 = 0
+    public var onLatency: ((Double) -> Void)?
+    public var onWriteFailure: ((Set<TerminalID>, Error) -> Void)?
+    public var ready: Bool { greeting != nil && failure == nil }
+    public var unacknowledgedWrites: Int { writes.count }
+
+    init(send: @escaping (Data) -> Void, stop: @escaping () -> Void) {
+        self.send = send
+        self.stop = stop
+    }
+
+    public convenience init(_ pipe: any BridgePipe) {
+        self.init(send: pipe.write, stop: pipe.close)
+    }
+
+    /// The owner starts subscriptions inside onReady. A verification failure
+    /// aborts the transport before the first application request.
+    public func run(
+        _ pipe: any BridgePipe, device: Data?, keeper: Data?,
+        onReady: @MainActor (Greeting) throws -> Void
+    ) async throws {
+        let heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                let interval: Duration = self?.accelerated == true ? .milliseconds(500) : .seconds(1)
+                try await Task.sleep(for: interval)
+                self?.tick()
+            }
+        }
+        defer {
+            heartbeat.cancel()
+            close()
+        }
+        if let greeting {
+            try Task.checkCancellation()
+            try greeting.validate(device: device, keeper: keeper)
+            try onReady(greeting)
+            try deliverInitialReads()
+        }
+        var stderr = Data()
+        for try await event in pipe.output {
+            try Task.checkCancellation()
+            switch event {
+            case .bytes(let data):
+                try receive(data, device: device, keeper: keeper) { hello in
+                    if let terminal = (pipe as? DirectPipe)?.preview {
+                        try prepareInitialReads(terminal, alreadySent: true)
+                    }
+                    try onReady(hello)
+                    try deliverInitialReads()
+                }
+            case .stderr(let bytes):
+                if stderr.count < 4096 { stderr.append(bytes.prefix(4096)) }
+            case .status(let status):
+                if status != 0, greeting == nil {
+                    throw BridgeFailure.remote(
+                        String(decoding: stderr, as: UTF8.self).isEmpty
+                            ? String(localized: "Moonship Bridge exited with code \(status).")
+                            : String(decoding: stderr, as: UTF8.self))
+                }
+            }
+        }
+        throw failure ?? (greeting == nil ? BridgeFailure.incompatible : .disconnected)
+    }
+
+    func receive(
+        _ data: Data, device: Data? = nil, keeper: Data? = nil,
+        onReady: (Greeting) throws -> Void = { _ in }
+    ) throws {
+        if let failure { throw failure }
+        // A late response to an earlier window resize might arrive after
+        // our ping. Restart the quiet interval in the existing timer without
+        // allocating a new task on every output frame.
+        if preparing { cancelQuietCheck() }
+        lastProgress = .now
+        receivedBytes &+= UInt64(data.count)
+        let packets = try framing.feed(data)
+        if greeting == nil, let hello = framing.hello {
+            try hello.validate(device: device, keeper: keeper)
+            greeting = hello
+            try onReady(hello)
+            probe()
+        }
+        try dispatch(packets)
+    }
+    private func dispatch(_ packets: [Packet]) throws {
+        for packet in packets {
+            if let initialReads, packet.kind == 2 || packet.kind == 3 {
+                try initialReads.hold(packet)
+                continue
+            }
+            let id = packet.id
+            let body = packet.body
+            switch packet.kind {
+            case 2 where !body.isEmpty:
+                guard let stream = streams[id] else { continue }  // Crossed a close.
+                pendingBytes += body.count
+                guard pendingBytes <= 80 << 20 else { throw BridgeFailure.overflow }
+                stream.tail.append(body)
+                while stream.tail.count >= 4 {
+                    let size = Int(stream.tail.little(UInt32.self, at: 0))
+                    guard (1...(64 << 20)).contains(size) else { throw BridgeFailure.malformed }
+                    guard stream.tail.count >= size + 4 else { break }
+                    let result = try Reply.decode(stream.tail.dropFirst(4).prefix(size))
+                    stream.tail.removeFirst(4 + size)
+                    pendingBytes -= size + 4
+                    if stream.single { discard(id) }
+                    if case .failed(let message) = result {
+                        stream.receive(.failure(BridgeFailure.remote(message)))
+                    } else {
+                        stream.receive(.success(result))
+                    }
+                    if streams[id] == nil { break }
+                }
+                stream.delivered += body.count
+                if stream.delivered >= 128 << 10, streams[id] != nil {
+                    transmit(Packet.make(4, id, Data(little: UInt32(stream.delivered))))
+                    stream.delivered = 0
+                }
+            case 3 where body.isEmpty:
+                if let stream = streams.removeValue(forKey: id) {
+                    pendingBytes -= stream.tail.count
+                    stream.receive(.failure(BridgeFailure.ended))
+                }
+            case 6 where body.isEmpty:
+                if id == serial, let since = pingTime {
+                    let now = ContinuousClock.now
+                    let measured = since.duration(to: now)
+                    roundTrip = measured
+                    lastPong = now
+                    let elapsed = measured.components
+                    pingTime = nil
+                    cancelQuietCheck()
+                    onLatency?(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
+                }
+            case 7 where body.isEmpty: transmit(Packet.make(8, id))
+            case 9 where body.isEmpty && id == 0: throw BridgeFailure.ended
+            default: throw BridgeFailure.malformed
+            }
+        }
+    }
+
+    private func transmit(_ data: Data) {
+        guard failure == nil else { return }
+        sentBytes &+= UInt64(data.count)
+        send(data)
+    }
+
+    public func pauseHeartbeat() {
+        cancelQuietCheck()
+        paused = true
+        pingTime = nil
+    }
+
+    public func probe(fresh: Bool = false) {
+        let returning = paused
+        if fresh {
+            if paused && !ready { lastProgress = .now }
+            paused = false
+        }
+        guard !paused, ready, pingTime == nil || fresh else { return }
+        pingTime = .now
+        serial &+= 1
+        transmit(Packet.make(5, serial))
+        checkSilence(returning: returning)
+    }
+
+    /// Keep the normal timeout for slow hosts. A foreground owner can
+    /// prepare a replacement on a previously responsive but now silent
+    /// route. Any progress immediately cancels the speculative connection.
+    static func quietDelay(roundTrip: Duration?, returning: Bool = false, standby: Bool = false) -> Duration? {
+        guard let roundTrip, roundTrip < .milliseconds(240) else { return nil }
+        // During foreground validation input is already paused. A quick
+        // network should answer well before the normal path timeout.
+        // A pre-authenticated standby can be checked with just one ping.
+        // Normal links still use the longer delay before making a new login.
+        return max(.milliseconds(returning || standby ? 180 : 500), roundTrip * (standby ? 4 : 8))
+    }
+
+    private func cancelQuietCheck() {
+        quietCheck?.cancel()
+        quietCheck = nil
+        preparing = false
+    }
+
+    private func checkSilence(returning: Bool) {
+        cancelQuietCheck()
+        guard interactive, let onQuiet,
+            let delay = Self.quietDelay(roundTrip: roundTrip, returning: returning, standby: accelerated),
+            lastAttempt.map({ $0.duration(to: .now) >= .seconds(15) }) != false
+        else { return }
+        let probe = serial
+        quietCheck = Task { [weak self] in
+            var until = ContinuousClock.now + delay
+            while !Task.isCancelled {
+                do { try await Task.sleep(until: until, clock: .continuous) } catch { return }
+                guard let self, !Task.isCancelled, ready, !paused, interactive, serial == probe,
+                    pingTime != nil, writes.isEmpty, !streams.values.contains(where: { $0.blocksRecovery })
+                else { return }
+                until = lastProgress + delay
+                // A single late pong between keystrokes is not enough
+                // reason to switch a working interactive transport.
+                if !returning, let lastWrite { until = max(until, lastWrite + .seconds(1)) }
+                if until > .now { continue }
+                preparing = true
+                lastAttempt = .now
+                await onQuiet()
+                if !Task.isCancelled { preparing = false }
+                return
+            }
+        }
+    }
+
+    /// Avoid tearing down a slow but moving connection. Cap the lifetime
+    /// even if unrelated bytes keep arriving without a matching pong.
+    static func expired(
+        waiting: Duration, silent: Duration, roundTrip: Duration?, interactive: Bool, awaitingInput: Bool = false
+    ) -> Bool {
+        if waiting >= .seconds(12) { return true }
+        guard interactive else { return false }
+        // Give the ordered transport a chance to recover an in-flight
+        // write after a route change. A hard close still ends it at once.
+        let limit = max(.seconds(awaitingInput ? 5 : 2), min(.milliseconds(1500), roundTrip ?? .zero) * 8)
+        return waiting >= limit && silent >= .seconds(2)
+    }
+
+    func tick(now: ContinuousClock.Instant = .now) {
+        if paused || failure != nil { return }
+        if greeting == nil {
+            // No bytes during handshaking means the route may have gone away.
+            // A malformed greeting is still rejected by the framer itself.
+            if now - lastProgress >= .seconds(12) { close(BridgeFailure.timeout) }
+            return
+        }
+        if let pingTime {
+            if Self.expired(
+                waiting: now - pingTime, silent: now - lastProgress, roundTrip: roundTrip, interactive: interactive,
+                awaitingInput: !writes.isEmpty)
+            {
+                close(BridgeFailure.timeout)
+                return
+            }
+        } else if interactive || lastPong.map({ now - $0 >= .seconds(5) }) != false {
+            probe()
+        }
+        for (id, stream) in streams where stream.deadline.map({ now >= $0 }) == true {
+            discard(id)
+            stream.receive(.failure(BridgeFailure.timeout))
+        }
+    }
+
+    private func reserve() throws -> UInt32 {
+        guard ready else { throw BridgeFailure.disconnected }
+        guard streams.count < 192, next < UInt32.max else { throw BridgeFailure.overflow }
+        defer { next += 1 }
+        return next
+    }
+
+    @discardableResult
+    public func subscribe(_ request: Request, single: Bool = false, _ receive: @escaping Callback) throws -> UInt32 {
+        if ready, !single, let reserved = initialReads?.claim(request) {
+            streams[reserved] = Stream(false, receive)
+            return reserved
+        }
+        let id = try reserve()
+        let packet = try Packet.request(request.encode(), id: id, open: true)
+        // Older Keepers acknowledge every resize separately. It is safe
+        // to replace a connection while geometry is pending. A new attach
+        // offers the current size, never a replay of keyboard input.
+        let presentation: Bool
+        switch request {
+        case .resize, .focused: presentation = true
+        default: presentation = false
+        }
+        let stream = Stream(single, presentation: presentation, receive)
+        if stream.blocksRecovery { cancelQuietCheck() }
+        streams[id] = stream
+        transmit(packet)
+        return id
+    }
+
+    public func request(_ request: Request) async throws -> Reply {
+        try Task.checkCancellation()
+        let id = try reserve()
+        let packet = try Packet.request(request.encode(), id: id, open: true)
+        cancelQuietCheck()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                streams[id] = Stream(true) { continuation.resume(with: $0) }
+                transmit(packet)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let stream = streams[id] else { return }
+                discard(id)
+                stream.receive(.failure(CancellationError()))
+            }
+        }
+    }
+
+    /// Window-aware hosts need a priority claim even when the grid
+    /// already fits. A legacy Resize produces a new snapshot on *every*
+    /// call. Reissue it only if the offer or the actual grid changed.
+    public func claim(_ id: TerminalID, size: WindowSize, visibleColumns: UInt16, visibleRows: UInt16) throws {
+        let needsResize = size.columns != visibleColumns || size.rows != visibleRows
+        try present(id, size: size, claim: supportsPresent != false || needsResize)
+    }
+
+    /// A window has a single persistent stream. Its offers expire when
+    /// the stream closes. Hosts before tag 42 close just this stream, so
+    /// fall back to the original Resize without touching the input channel.
+    public func present(_ id: TerminalID, size: WindowSize?, claim: Bool = false) throws {
+        guard ready else { throw BridgeFailure.disconnected }
+        if size == nil && offers[id] == nil { return }
+        if !claim && offers[id] == size { return }
+        if supportsPresent == false {
+            offers[id] = size
+            if let size { try legacySize(id, size) }
+            return
+        }
+        guard windowPending.count < 128 else { throw BridgeFailure.overflow }
+        let request = Request.present(id, size, claim: claim)
+        if let window {
+            let bytes = try request.encode()
+            windowPending.append(id)
+            offers[id] = size
+            transmit(Packet.request(bytes, id: window, open: false))
+        } else {
+            let stream = try reserve()
+            let bytes = try request.encode()
+            window = stream
+            windowPending.append(id)
+            offers[id] = size
+            streams[stream] = Stream(false) { [weak self] reply in self?.presented(reply) }
+            transmit(Packet.request(bytes, id: stream, open: true))
+        }
+    }
+
+    private func presented(_ result: Result<Reply, Error>) {
+        guard ready else { return }
+        let id = windowPending.isEmpty ? nil : windowPending.removeFirst()
+        switch result {
+        case .success: supportsPresent = true
+        case .failure(let error):
+            let refused = (error as? BridgeFailure) == .remote("malformed request")
+            if (error as? BridgeFailure) == .ended || refused {
+                if let window { discard(window) }
+                window = nil
+                windowPending.removeAll()
+                supportsPresent = false
+                for (terminal, size) in offers {
+                    do { try legacySize(terminal, size) } catch { onSizeFailure?(terminal, error) }
+                }
+            } else if let id {
+                onSizeFailure?(id, error)
+            }
+        }
+    }
+
+    private func legacySize(_ id: TerminalID, _ size: WindowSize) throws {
+        try subscribe(size.resize(id), single: true) { [weak self] reply in
+            guard let self, ready, case .failure(let error) = reply else { return }
+            onSizeFailure?(id, error)
+        }
+    }
+
+    /// All keystrokes travel on the same stream, in order, with bounded
+    /// outstanding acknowledgements. Never enqueue a key for a future link.
+    public func write(to terminal: TerminalID, _ bytes: Data, wheel: Bool = false) throws {
+        guard ready else { throw BridgeFailure.disconnected }
+        guard !bytes.isEmpty else { return }
+        guard writes.count < 64, bytes.count <= (2 << 20) - outstanding else { throw BridgeFailure.overflow }
+        let frame = try Request.write(terminal, bytes).encode()
+        cancelQuietCheck()
+        let opening = writer == nil
+        if opening {
+            let id = try reserve()
+            writer = id
+            streams[id] = Stream(false) { [weak self] result in self?.written(result) }
+        }
+        guard let writer else { throw BridgeFailure.disconnected }
+        lastWrite = .now
+        writes.append((wheel ? nil : terminal, bytes.count))
+        outstanding += bytes.count
+        transmit(Packet.request(frame, id: writer, open: opening))
+    }
+
+    private func written(_ result: Result<Reply, Error>) {
+        if case .failure(let error) = result {
+            if let writer { discard(writer) }
+            writer = nil
+            let affected = Set(writes.compactMap(\.destination))
+            writes.removeAll()
+            outstanding = 0
+            if !affected.isEmpty { onWriteFailure?(affected, error) }
+        } else if !writes.isEmpty {
+            outstanding -= writes.removeFirst().size
+        }
+    }
+
+    public func discard(_ id: UInt32) {
+        guard let stream = streams.removeValue(forKey: id) else { return }
+        pendingBytes -= stream.tail.count
+        transmit(Packet.make(3, id))
+    }
+
+    public func close(_ reason: Error = BridgeFailure.disconnected) {
+        guard failure == nil else { return }
+        failure = reason
+        cancelQuietCheck()
+        onQuiet = nil
+        hasStandby = nil
+        stop()
+        initialReads = nil
+        let subscriptions = streams
+        streams.removeAll()
+        pendingBytes = 0
+        for (id, stream) in subscriptions where id != writer || !writes.isEmpty {
+            stream.receive(.failure(reason))
+        }
+    }
+}

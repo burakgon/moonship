@@ -1,0 +1,52 @@
+import Foundation
+import MoonshipLink
+
+/// The transport owns ordering and confidentiality. Both paths validate
+/// the Moonship installation and Keeper before subscribing or writing.
+public protocol BridgePipe: Sendable {
+    var output: AsyncThrowingStream<SSHOutput, Error> { get }
+    func write(_ data: Data)
+    func close()
+}
+extension SSHPipe: BridgePipe {}
+
+public final class DirectPipe: BridgePipe {
+    public let output: AsyncThrowingStream<SSHOutput, Error>
+    private let stream: DirectStream
+    let preview: TerminalID?
+    private init(_ stream: DirectStream, preview: TerminalID?) {
+        self.stream = stream
+        self.preview = preview
+        output = AsyncThrowingStream(unfolding: {
+            let bytes = try await stream.receive()
+            return SSHOutput.bytes(bytes)
+        })
+    }
+
+    public static func connect(
+        to host: String, ticket: LinkTicket, port: UInt16? = nil,
+        device: Data? = nil, keeper: Data? = nil, selected: TerminalID? = nil,
+        timeout: Duration = .seconds(2)
+    ) async throws -> DirectPipe {
+        if let device, device.count == 16, let keeper, keeper.count == 12, let selected {
+            var proof = Data("MOONBR01".utf8)
+            proof.append(device)
+            proof.append(keeper)
+            proof.append(try Bridge.initialPackets(selected))
+            do {
+                let stream = try await DirectStream.dial(
+                    host, ticket: ticket, channel: .resume,
+                    port: port, opening: proof, timeout: timeout)
+                return DirectPipe(stream, preview: selected)
+            } catch LinkFailure.changedHost { throw BridgeFailure.changedDevice } catch LinkFailure.changedKeeper {
+                throw BridgeFailure.changedKeeper
+            }
+        }
+        let stream = try await DirectStream.dial(host, ticket: ticket, channel: .terminal, port: port, timeout: timeout)
+        return DirectPipe(stream, preview: nil)
+    }
+
+    public func write(_ data: Data) { stream.write(data) }
+    public func close() { stream.close() }
+    deinit { stream.close() }
+}

@@ -1,0 +1,144 @@
+import Darwin
+import Foundation
+import MoonshipLink
+
+/// A verified client can reach exactly the same local Bridge as the
+/// desktop. No executable, arguments or environment come from the network.
+struct TerminalRelay: Sendable {
+    let executable: URL
+    let environment: [String: String]
+    let directory: URL
+
+    static func installed() throws -> Self {
+        #if DEBUG
+            if let dir = HostStore.fixtureDirectory {
+                let env = ProcessInfo.processInfo.environment
+                guard let bin = env["MS_TEST_BIN"], !bin.isEmpty else { throw LinkFailure.invalid }
+                return Self(
+                    executable: URL(filePath: bin),
+                    environment: env.merging(["HOME": dir.path, "SHELL": "/bin/sh"]) { _, new in new }, directory: dir)
+            }
+        #endif
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let candidates = [
+            "/Applications/Moonship.app/Contents/MacOS/moonship",
+            home.appending(path: "Applications/Moonship.app/Contents/MacOS/moonship").path,
+            home.appending(path: ".local/bin/moonship").path, "/usr/local/bin/moonship",
+        ]
+        guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            throw LinkFailure.unavailable
+        }
+        var env = ProcessInfo.processInfo.environment.filter {
+            ["HOME", "USER", "LOGNAME", "LANG", "LC_CTYPE", "TMPDIR", "SHELL", "SSH_AUTH_SOCK"].contains($0.key)
+        }
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+        return Self(executable: URL(fileURLWithPath: path), environment: env, directory: home)
+    }
+
+    func serve(_ stream: DirectStream, resume: Bool = false) async throws {
+        let proof: Data?
+        if resume {
+            proof = try await stream.limited(to: .seconds(3)) { try await stream.read(count: 36) }
+        } else {
+            proof = nil
+        }
+        let process = Process()
+        let incoming = Pipe()
+        let outgoing = Pipe()
+        let input = incoming.fileHandleForWriting
+        let output = outgoing.fileHandleForReading
+        process.executableURL = executable
+        process.arguments = ["bridge", "serve"]
+        process.standardInput = incoming
+        process.standardOutput = outgoing
+        process.standardError = FileHandle.nullDevice
+        process.currentDirectoryURL = directory
+        process.environment = environment
+        try process.run()
+        defer {
+            try? input.close()
+            try? output.close()
+            if process.isRunning { process.terminate() }
+        }
+
+        // A client may include only its two read subscriptions with a
+        // resume. Verify the installation and Keeper *here*, before any
+        // client data is copied into the process. The viewer checks again.
+        if let proof {
+            let greeting = try await Self.io { try Self.greeting(output) }
+            guard greeting == proof else {
+                let code: UInt8 = greeting.prefix(24) == proof.prefix(24) ? 2 : 3
+                try await stream.reply(Data([code]))
+                return
+            }
+            try await stream.send(Data([1]) + greeting)
+        } else {
+            try await stream.confirm()
+        }
+        // Block on the pipe only on a dispatch worker, never on Swift's
+        // cooperative executor. Await consumption before reading more.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                while !Task.isCancelled {
+                    let packet = try await stream.receive()
+                    try await Self.io { try input.write(contentsOf: packet) }
+                }
+            }
+            group.addTask {
+                while !Task.isCancelled {
+                    let packet = try await Self.io { try Self.readPacket(output) }
+                    guard !packet.isEmpty else { return }
+                    try await stream.send(packet)
+                }
+            }
+            defer {
+                group.cancelAll()
+                stream.close()
+                if process.isRunning { process.terminate() }
+            }
+            try await withTaskCancellationHandler {
+                _ = try await group.next()
+            } onCancel: {
+                stream.close()
+                if process.isRunning { process.terminate() }
+            }
+        }
+    }
+
+    private static func greeting(_ file: FileHandle) throws -> Data {
+        var answer = Data()
+        let stop = ContinuousClock.now + .seconds(5)
+        while answer.count < 36 && ContinuousClock.now < stop {
+            var waiting = pollfd(fd: file.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&waiting, 1, 200)
+            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+            guard ready > 0, waiting.revents & Int16(POLLIN) != 0 else { throw LinkFailure.disconnected }
+            let bytes = try readPacket(file, maximum: 36 - answer.count)
+            guard !bytes.isEmpty else { throw LinkFailure.disconnected }
+            answer.append(bytes)
+        }
+        guard answer.count == 36, answer.starts(with: "MOONBR01".utf8) else { throw LinkFailure.invalid }
+        return answer
+    }
+
+    // FileHandle.read(upToCount:) may wait for the entire count on
+    // a pipe. A Bridge can send just its 36-byte greeting and then wait.
+    static func readPacket(_ file: FileHandle, maximum: Int = 128 << 10) throws -> Data {
+        var bytes = Data(count: maximum)
+        while true {
+            let count = bytes.withUnsafeMutableBytes {
+                Darwin.read(file.fileDescriptor, $0.baseAddress, $0.count)
+            }
+            if count == -1 && errno == EINTR { continue }
+            guard count >= 0 else { throw LinkFailure.disconnected }
+            bytes.count = count
+            return bytes
+        }
+    }
+
+    static func io<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { waiting in
+            DispatchQueue.global(qos: .userInitiated).async { waiting.resume(with: Result(catching: operation)) }
+        }
+    }
+}
