@@ -22,5 +22,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonship-mobile"
+version = "0.2.3"
+dependencies = [
+ "vt",
+]
+
+[[package]]
 name = "vt"
 version = "0.2.3"

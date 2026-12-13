@@ -1,0 +1,9 @@
+.build/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+Moonship.xcodeproj/
+.swiftpm/
+*.ipa
+*.xcarchive/
+*.provisionprofile
