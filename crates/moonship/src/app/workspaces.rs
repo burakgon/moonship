@@ -5,7 +5,7 @@ mod layout;
 
 use super::{connection::Connection, search::fold, sidebar::Bar, text_field::TextField};
 use crate::review::workspaces::{
-    self, Answer, Call, Checkout, Issue, Launch, Project, Target, slug,
+    self, Answer, Browse, Call, Checkout, Folders, Issue, Launch, Project, Target, slug,
 };
 use desktop::window::View;
 use std::{path::Path, sync::mpsc};
@@ -17,6 +17,7 @@ enum Page {
     Bases,
     Programs,
     Sessions(usize),
+    Browse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,12 @@ enum Action {
     Back,
     New,
     Refresh,
+    Browse,
+    Home,
+    Here,
+    Up,
+    Folder(usize),
+    OpenFolder,
     Clear,
     Search,
     Title,
@@ -129,6 +136,10 @@ pub struct Workspaces {
     pub visible: bool,
     pending: Option<Pending>,
     project: Option<Project>,
+    places: Option<Folders>,
+    location: Browse,
+    loading: Option<Browse>,
+    filter: TextField,
     problem: Option<Issue>,
     page: Page,
     query: TextField,
@@ -144,7 +155,7 @@ pub struct Workspaces {
 }
 
 impl Workspaces {
-    pub fn open(view: View, id: u32, folder: String, connection: Connection) -> Self {
+    pub fn open(view: View, id: u32, folder: String, connection: Connection, browse: bool) -> Self {
         let mut ui = Self {
             id,
             folder,
@@ -152,6 +163,10 @@ impl Workspaces {
             visible: true,
             pending: None,
             project: None,
+            places: None,
+            location: Browse::default(),
+            loading: None,
+            filter: empty(),
             problem: None,
             page: Page::List,
             query: empty(),
@@ -165,7 +180,11 @@ impl Workspaces {
             scroll: 0.,
             at: 0,
         };
-        ui.refresh(view);
+        if browse {
+            ui.browse(view, Browse::default())
+        } else {
+            ui.refresh(view)
+        }
         ui
     }
     pub fn starting(&self) -> bool {
@@ -202,6 +221,17 @@ impl Workspaces {
         }
         view.request_frame()
     }
+    fn browse(&mut self, view: View, where_to: Browse) {
+        if self.pending.is_some() {
+            return;
+        }
+        let opening = where_to.open.is_some();
+        let call = Call::list(self.id, &self.folder).browse(where_to.clone());
+        self.loading = Some(where_to);
+        self.page = Page::Browse;
+        self.focus = Action::Search;
+        self.request(view, call, opening);
+    }
     fn refresh(&mut self, view: View) {
         if self.pending.is_some() {
             return;
@@ -232,6 +262,12 @@ impl Workspaces {
         self.pending = None;
         view.request_frame();
         match response {
+            Ok(Answer::Folders(places)) => {
+                self.page(Page::Browse);
+                self.places = Some(places);
+                self.location = self.loading.take().unwrap_or_default();
+                self.filter = empty();
+            }
             Ok(Answer::Project(p)) => {
                 self.project = Some(p);
                 self.page(Page::List)
@@ -253,6 +289,14 @@ impl Workspaces {
                 self.problem = Some(Issue::Launch);
             }
             Err(issue) => {
+                self.loading = None;
+                if self.page == Page::Browse
+                    && self.places.is_some()
+                    && matches!(issue, Issue::Access | Issue::Missing)
+                {
+                    self.problem = Some(issue);
+                    return Outcome::Stay;
+                }
                 if matches!(
                     issue,
                     Issue::Changed | Issue::Missing | Issue::Check | Issue::Old | Issue::Offline
@@ -288,6 +332,7 @@ impl Workspaces {
     fn field(&mut self) -> Option<&mut TextField> {
         match self.page {
             Page::List => Some(&mut self.query),
+            Page::Browse => Some(&mut self.filter),
             Page::Create if self.focus == Action::Title => Some(&mut self.title),
             Page::Bases => Some(&mut self.branch_query),
             _ => None,
@@ -329,6 +374,16 @@ impl Workspaces {
         self.request(view, call, true)
     }
     fn actions(&self, live: &Running) -> Vec<Action> {
+        if self.page == Page::Browse {
+            let q = fold(self.filter.value.trim());
+            return self
+                .places
+                .iter()
+                .flat_map(|p| p.items.iter().enumerate())
+                .filter(|(_, (name, _))| q.is_empty() || fold(name).contains(&q))
+                .map(|(i, _)| Action::Folder(i))
+                .collect();
+        }
         let Some(p) = &self.project else {
             return vec![];
         };
@@ -368,12 +423,15 @@ impl Workspaces {
                 }
             }
             Page::Programs => rows.extend((0..=p.agents.len()).map(Action::Use)),
-            Page::Create => {}
+            Page::Create | Page::Browse => {}
         }
         rows
     }
     fn back(&self) -> Action {
         match self.page {
+            Page::Browse if !self.filter.value.is_empty() => Action::Clear,
+            Page::Browse if !self.location.steps.is_empty() => Action::Up,
+            Page::Browse if self.project.is_none() => Action::Close,
             Page::List if self.query.value.is_empty() => Action::Close,
             Page::List => Action::Clear,
             Page::Bases if !self.branch_query.value.is_empty() => Action::Clear,
@@ -386,6 +444,47 @@ impl Workspaces {
             return Outcome::Close;
         }
         if self.pending.is_some() {
+            return Outcome::Stay;
+        }
+        if action == Browse || action == Home || action == Here {
+            self.browse(
+                view,
+                workspaces::Browse {
+                    here: action == Here,
+                    ..Default::default()
+                },
+            );
+            return Outcome::Stay;
+        }
+        if self.page == Page::Browse {
+            let mut dest = self.location.clone();
+            match action {
+                Folder(i) => {
+                    if let Some((part, _)) = self.places.as_ref().and_then(|p| p.items.get(i)) {
+                        dest.steps.push(part.clone());
+                        self.browse(view, dest)
+                    }
+                }
+                Up => {
+                    if dest.steps.pop().is_some() {
+                        self.browse(view, dest)
+                    }
+                }
+                Back if self.project.is_some() => self.page(Page::List),
+                Back => return Outcome::Close,
+                Refresh => self.browse(view, dest),
+                OpenFolder => {
+                    if let Some(p) = &self.places {
+                        dest.open = Some(p.key);
+                        self.browse(view, dest)
+                    }
+                }
+                Clear => {
+                    self.filter = empty();
+                    self.edited()
+                }
+                _ => {}
+            }
             return Outcome::Stay;
         }
         if action == Refresh {

@@ -297,10 +297,13 @@ impl Workspaces {
         let compact = h < px(430.);
         let narrow = w < px(480.);
         let gap = px(if compact || narrow { 10. } else { 20. });
+        let browsing = self.page == Page::Browse;
         let creating = self.page == Page::Create;
         let search = matches!(self.page, Page::List | Page::Bases);
         let head = px(if compact { 54. } else { 74. });
-        let input = if search {
+        let input = if browsing {
+            px(if compact { 86. } else { 96. })
+        } else if search {
             px(if compact { 42. } else { 54. })
         } else {
             0
@@ -314,7 +317,9 @@ impl Workspaces {
             _ => actions.len(),
         }
         .clamp(2, 6) as i32;
-        let desired = if self.pending.is_some() || self.project.is_none() {
+        let desired = if browsing && !self.starting() {
+            head + input + foot + 5 * height + px(8.)
+        } else if self.pending.is_some() || self.project.is_none() {
             px(240.)
         } else if creating {
             px(416.)
@@ -349,7 +354,17 @@ impl Workspaces {
         let full = (end - x).max(0);
         let y = panel.y;
         let bottom = y + high - foot;
-        let list = rect(x, y + head + input, full, bottom - y - head - input);
+        let banner = if browsing && self.problem.is_some() {
+            px(38.)
+        } else {
+            0
+        };
+        let list = rect(
+            x,
+            y + head + input + banner,
+            full,
+            bottom - y - head - input - banner,
+        );
         let row = |y, h| rect(x, y, full, h);
         let project = self.project.as_ref();
         let close = rect(end - px(30.), y + (head - px(30.)) / 2, px(30.), px(30.));
@@ -358,6 +373,7 @@ impl Workspaces {
         } else {
             match self.page {
                 Page::List => "Workspaces",
+                Page::Browse => "Open folder",
                 Page::Create => "New workspace",
                 Page::Bases => "Start from",
                 Page::Programs => "Open with",
@@ -369,7 +385,9 @@ impl Workspaces {
         } else {
             "This computer".into()
         };
-        let context = if let (Page::Sessions(i), Some(p)) = (self.page, project)
+        let context = if browsing {
+            host
+        } else if let (Page::Sessions(i), Some(p)) = (self.page, project)
             && let Some(item) = p.checkouts.get(i)
         {
             format!("{}   ·   {host}", branch(item))
@@ -380,7 +398,11 @@ impl Workspaces {
         };
         let icon = rect(x, y + (head - px(34.)) / 2, px(34.), px(34.));
         t.p.fill(icon, 11., tint(c.status[1], 32));
-        t.p.icon(icon, Icon::Branch, c.status[1]);
+        t.p.icon(
+            icon,
+            if browsing { Icon::Folder } else { Icon::Branch },
+            c.status[1],
+        );
         let label = rect(x + px(46.), y + head / 2 - px(21.), full - px(82.), px(23.));
         t.p.text(label, heading, Style::Dialog, Align::Start, c.label);
         t.p.text(
@@ -399,13 +421,150 @@ impl Workspaces {
         let by = bottom + (foot - bh) / 2;
         let left = |w: f64| rect(x, by, px(w).min(full / 2 - px(4.)), bh);
         let right = |w: f64| {
-            let width = px(w).min(full * 2 / 3);
+            let width = px(w).min((full - px(106.)).max(full / 2 - px(4.)));
             rect(end - width, by, width, bh)
         };
         let rule = rect(x, bottom, full, px(0.5).max(1));
         t.p.fill(rule, 0., c.rule);
 
-        if self.pending.is_some() || project.is_none() {
+        if browsing && !self.starting() {
+            let h = px(if compact { 34. } else { 38. });
+            let nav_y = y + head;
+            let locked = self.pending.is_some();
+            let up = !self.location.steps.is_empty();
+            let nx = if narrow { px(62.) } else { px(96.) };
+            let home = rect(x, nav_y, nx, h);
+            let here = rect(x + nx + px(6.), nav_y, nx, h);
+            t.button(Home, home, "Home", false, !locked);
+            t.button(
+                Here,
+                here,
+                if narrow { "Current" } else { "This terminal" },
+                false,
+                !locked,
+            );
+            if up {
+                t.button(
+                    Up,
+                    rect(end - px(60.), nav_y, px(60.), h),
+                    "↑  Up",
+                    false,
+                    !locked,
+                )
+            }
+            let location = if self.location.here {
+                self.folder.clone()
+            } else {
+                "~".into()
+            };
+            let short = if up {
+                format!("{location}/{}", self.location.steps.join("/"))
+            } else {
+                location
+            };
+            let path = self.places.as_ref().map_or(short.clone(), |p| {
+                if self.location.here {
+                    p.path.clone()
+                } else {
+                    short.clone()
+                }
+            });
+            let label_x = here.x + nx + px(9.);
+            let space = end - label_x - px(if up { 68. } else { 2. });
+            if !narrow {
+                t.p.text(
+                    rect(label_x, nav_y, space, h),
+                    &compact_path(&visible(&path), space, scale),
+                    Style::Code,
+                    Align::Start,
+                    c.secondary,
+                );
+            }
+            let (caret, r) = t.entry(
+                row(nav_y + h + px(8.), h),
+                Search,
+                &self.filter,
+                "Filter folders",
+            );
+            if !locked {
+                cursor = caret;
+                field = Some(r)
+            }
+            let offset = (self.scroll.clamp(
+                0.,
+                (actions.len() as f64 - list.height as f64 / height as f64).max(0.),
+            ) * height as f64)
+                .round() as i32;
+            if locked || actions.is_empty() {
+                let msg = if locked {
+                    "Reading folders…"
+                } else if !self.filter.value.is_empty() {
+                    "No matching folders"
+                } else if self.places.is_none() {
+                    "Choose a different location."
+                } else {
+                    "No subfolders"
+                };
+                t.p.text(list, msg, Style::Entry, Align::Center, c.secondary)
+            } else if let Some(places) = &self.places
+                && list.height > 0
+            {
+                let mut area = Rows {
+                    t: &mut t,
+                    p: None,
+                    live: &live,
+                    ui: self,
+                    list,
+                    offset,
+                    height,
+                };
+                area.folders(&actions, places)
+            }
+            let open = right(if narrow { 130. } else { 152. });
+            let label = if narrow {
+                "Open here"
+            } else {
+                "Open in terminal"
+            };
+            t.button(
+                Back,
+                left(74.),
+                if project.is_none() { "Cancel" } else { "Back" },
+                false,
+                !locked,
+            );
+            t.button(
+                OpenFolder,
+                open,
+                label,
+                true,
+                !locked && self.places.is_some(),
+            );
+            let info = rect(x + px(86.), by, open.x - x - px(94.), bh);
+            let name = if narrow {
+                compact_path(&visible(&path), info.width, scale)
+            } else if self.places.as_ref().is_some_and(|p| p.limited) {
+                "Showing the first folders".into()
+            } else if self.places.as_ref().is_some_and(|p| p.git) {
+                "Git project".into()
+            } else {
+                "Starts a terminal in this folder".into()
+            };
+            t.p.text(info, &name, Style::Message, Align::Start, c.secondary);
+            if let Some(e) = self.problem {
+                let y = y + head + input - px(4.);
+                let toast = row(y, px(36.));
+                t.p.fill(toast, 8., tint(c.card, 255));
+                t.p.fill(toast, 8., tint(c.status[4], 32));
+                t.p.text(
+                    t.p.inset(toast, 8., 0.),
+                    e.message(),
+                    Style::Message,
+                    Align::Start,
+                    c.status[4],
+                );
+            }
+        } else if self.pending.is_some() || project.is_none() {
             let area = rect(x, y + head, full, bottom - y - head);
             let msg = if self.starting() {
                 "You can keep working while this opens."
@@ -416,7 +575,11 @@ impl Workspaces {
             };
             t.p.text(area, msg, Style::Entry, Align::Center, c.secondary);
             if self.pending.is_none() {
-                t.button(Refresh, right(106.), "Refresh", true, true)
+                if self.problem == Some(Issue::NotRepo) {
+                    t.button(Browse, right(150.), "Choose folder…", true, true)
+                } else {
+                    t.button(Refresh, right(106.), "Refresh", true, true)
+                }
             }
             t.button(
                 Close,
@@ -569,7 +732,7 @@ impl Workspaces {
                 }
                 let mut area = Rows {
                     t: &mut t,
-                    p: project,
+                    p: Some(project),
                     live: &live,
                     ui: self,
                     list,
@@ -580,10 +743,19 @@ impl Workspaces {
                 if self.page == Page::List {
                     let can_create = !project.bases.is_empty();
                     t.button(Refresh, left(86.), "Refresh", false, true);
+                    if full >= px(308.) {
+                        t.icon(Browse, rect(x + px(93.), by, bh, bh), Icon::Folder)
+                    }
                     t.button(
                         New,
                         right(164.),
-                        if narrow { "+ New" } else { "+  New workspace" },
+                        if !can_create && narrow {
+                            "No commits yet"
+                        } else if narrow {
+                            "+ New"
+                        } else {
+                            "+  New workspace"
+                        },
                         true,
                         can_create,
                     );
@@ -596,7 +768,7 @@ impl Workspaces {
                             format!("{} workspaces", project.checkouts.len())
                         };
                         t.p.text(
-                            rect(x + px(98.), by, full - px(274.), bh),
+                            rect(x + px(140.), by, full - px(315.), bh),
                             &msg,
                             Style::Note,
                             Align::Start,
@@ -622,12 +794,17 @@ impl Workspaces {
                 }
                 if let Some(issue) = self.problem {
                     let w = if self.page == Page::List {
-                        full - px(270.)
+                        full - px(310.)
                     } else {
                         full - px(94.)
                     };
                     t.p.text(
-                        rect(x + px(94.), by, w, bh),
+                        rect(
+                            x + px(if self.page == Page::List { 134. } else { 94. }),
+                            by,
+                            w,
+                            bh,
+                        ),
                         issue.message(),
                         Style::Note,
                         Align::Start,
@@ -651,7 +828,7 @@ impl Workspaces {
 
 struct Rows<'a, 'b> {
     t: &'a mut Canvas<'b>,
-    p: &'a Project,
+    p: Option<&'a Project>,
     live: &'a Running,
     ui: &'a Workspaces,
     list: Rect,
@@ -672,7 +849,7 @@ impl Rows<'_, '_> {
         let total = actions.len() as i32 * height;
         let right = list.x + list.width - px(6.);
         let active = self.ui.at.min(actions.len().saturating_sub(1));
-        let p = self.p;
+        let Some(p) = self.p else { return };
         if list.height == 0 {
             return;
         }
@@ -738,16 +915,20 @@ impl Rows<'_, '_> {
                     }
                     let mut detail = compact_path(
                         &shorten(&entry.path, p),
-                        full - px(if entry.main || entry.locked {
-                            244.
+                        full - px(if narrow {
+                            184.
+                        } else if entry.main || entry.locked {
+                            285.
                         } else {
-                            170.
+                            206.
                         }),
                         scale,
                     );
-                    if entry.locked {
+                    if narrow && entry.locked {
+                        detail = "Locked".into()
+                    } else if entry.locked {
                         detail = format!("Locked  ·  {detail}")
-                    } else if entry.main {
+                    } else if entry.main && !narrow {
                         detail = format!("Main folder  ·  {detail}")
                     }
                     (branch(entry), detail, Icon::Branch, info)
@@ -918,6 +1099,100 @@ impl Rows<'_, '_> {
                     .round() as i32;
             t.p.fill(
                 rect(right + px(3.), y, px(3.), high),
+                2.,
+                tint(c.secondary, 102),
+            )
+        }
+    }
+}
+
+impl Rows<'_, '_> {
+    fn folders(&mut self, actions: &[Action], places: &super::Folders) {
+        let list = self.list;
+        let t = &mut self.t;
+        let c = t.theme.chrome;
+        let scale = t.p.scale;
+        let px = |n: f64| (n * scale).round() as i32;
+        let height = self.height;
+        t.p.marks.push(Mark::Clip(Some(list)));
+        for (i, &a) in actions
+            .iter()
+            .enumerate()
+            .skip((self.offset / height) as usize)
+        {
+            let y = list.y + i as i32 * height - self.offset;
+            if y >= list.y + list.height {
+                break;
+            }
+            let Action::Folder(index) = a else { continue };
+            let (name, project) = &places.items[index];
+            let r = rect(list.x, y, list.width - px(5.), height);
+            let row = t.p.inset(r, 0., 2.);
+            let hit = rect(
+                r.x,
+                y.max(list.y),
+                r.width,
+                (y + height).min(list.y + list.height) - y.max(list.y),
+            );
+            if t.hover == Some(a) || self.ui.at == i {
+                t.p.fill(
+                    row,
+                    9.,
+                    if t.hover == Some(a) {
+                        c.tile
+                    } else {
+                        tint(c.status[1], 24)
+                    },
+                )
+            }
+            let icon = rect(r.x + px(8.), y + (height - px(32.)) / 2, px(32.), px(32.));
+            let color = if *project && t.theme.is_dark() {
+                [128, 206, 173]
+            } else if *project {
+                [31, 112, 91]
+            } else {
+                c.status[1]
+            };
+            t.p.fill(icon, 9., tint(color, 26));
+            t.p.icon(
+                icon,
+                if *project { Icon::Branch } else { Icon::Folder },
+                color,
+            );
+            let w = if *project { px(80.) } else { 0 };
+            t.p.text(
+                rect(r.x + px(51.), y, r.width - px(86.) - w, height),
+                &visible(name),
+                Style::Heading,
+                Align::Start,
+                c.label,
+            );
+            if *project {
+                t.p.text(
+                    rect(r.x + r.width - w - px(38.), y, w, height),
+                    "Git project",
+                    Style::Note,
+                    Align::End,
+                    color,
+                )
+            }
+            t.p.icon(
+                rect(r.x + r.width - px(30.), y, px(24.), height),
+                Icon::Right,
+                c.secondary,
+            );
+            t.hit(a, hit);
+        }
+        t.p.marks.push(Mark::Clip(None));
+        let total = actions.len() as f64 * height as f64;
+        if total > list.height as f64 {
+            let high = ((list.height as f64).powi(2) / total).round() as i32;
+            let high = high.max(px(18.)).min(list.height);
+            let y = list.y
+                + (self.offset as f64 * (list.height - high) as f64 / (total - list.height as f64))
+                    .round() as i32;
+            t.p.fill(
+                rect(list.x + list.width - px(3.), y, px(3.), high),
                 2.,
                 tint(c.secondary, 102),
             )

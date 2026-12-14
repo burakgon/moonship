@@ -7,7 +7,9 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod folders;
 mod protocol;
+pub use folders::{Browse, Folders};
 pub use protocol::{Call, run, serve};
 
 type Key = [u8; 32];
@@ -32,10 +34,12 @@ pub enum Issue {
     TooMany,
     InProject,
     Broken,
+    Access,
 }
 impl Issue {
     pub fn message(self) -> &'static str {
         match self {
+            Self::Access => "Can’t read this folder. Choose another or check its permissions.",
             Self::NotRepo => "Choose a terminal in a Git project to see its workspaces.",
             Self::NoAccess => {
                 "Check that you can write to Moonship Workspaces in your home folder."
@@ -96,6 +100,7 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Project(Project),
+    Folders(Folders),
     Opened(u32),
     Created(Checkout),
 }

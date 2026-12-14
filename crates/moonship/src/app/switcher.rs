@@ -824,6 +824,7 @@ pub fn matching_actions(query: &str) -> Vec<u32> {
                     "find local remote dev servers localhost port preview vite node python"
                 }
                 Some(Command::ForwardedPorts) => "manage open copy stop close port forwards remote ssh tunnels",
+                Some(Command::OpenFolder) => "browse directory files project open new terminal path git",
                 Some(Command::Workspaces) => "git worktree project new workspace folder branch start agent switch",
                 Some(Command::Review) => "git diff changes staged unstaged files patch review hunk history commit notes compare",
                 Some(Command::Direct) => "quic sharing access permissions devices settings iphone mobile wifi tailscale",

@@ -2766,3 +2766,53 @@ exec /bin/cat
         assert!(host.ok(&["read",id]).trim().is_empty());
     }
 }
+
+#[test]
+fn workspace_browse_on_another_computer_without_typing_a_path_or_command(){
+    let pair=Pair::new();
+    let selected=pair.there.0.join("Developer").join("Tokyo 東京");
+    std::fs::create_dir_all(&selected).unwrap();
+    for name in ["Music","Pictures","Downloads","Library","Documents","Desktop","Things"] {
+        std::fs::create_dir(pair.there.0.join(name)).unwrap();
+    }
+    let status=Command::new("/usr/bin/git").current_dir(&selected).env_clear()
+        .env("HOME",&pair.there.0).env("PATH","/usr/bin:/bin")
+        .args(["init","-q","-b","main"]).status().unwrap();
+    assert!(status.success());
+    let id=pair.run(&["--on","studio","open","--","/bin/cat"]);
+    let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
+    app.ask("resize 1050 689");
+    until(||app.scene().contains(&format!("button {}.workspaces",id.trim())));
+    app.ask("workspaces");
+    until(||app.scene().contains("workspace browse "));
+    maybe_save_frame(&mut app,&pair.here.0,"ws-before-project");
+    app.click("workspace browse");
+    until(||app.scene().contains("workspace folder 1 "));
+    maybe_save_frame(&mut app,&pair.here.0,"ws-home");
+    app.ask("commit developer");
+    send_key(&mut app,0x24,0);
+    until(||app.scene().contains("workspace up ") && app.scene().contains("workspace folder 0 "));
+    maybe_save_frame(&mut app,&pair.here.0,"ws-projects");
+    app.click("workspace folder 0");
+    until(||app.scene().contains("workspace openfolder ")&&!app.scene().contains("workspace folder "));
+    app.ask("resize 355 423");
+    maybe_save_frame(&mut app,&pair.here.0,"ws-folder-compact");
+    app.click("workspace openfolder");
+    until(||app.scene().contains("pane 2 "));
+    app.ask("workspaces");
+    until(||app.scene().contains("workspace row 0 "));
+    assert!(!app.scene().contains("workspace new "));
+    maybe_save_frame(&mut app,&pair.here.0,"ws-unborn");
+    app.click("workspace close");
+    app.ask("resize 1000 720");
+    app.ask("browse-folders");
+    until(||app.scene().contains("workspace folder 1 "));
+    app.click("workspace here");
+    until(||app.scene().contains("workspace openfolder ")&&!app.scene().contains("workspace folder "));
+    std::fs::rename(&selected,pair.there.0.join("moved")).unwrap();
+    std::fs::create_dir(&selected).unwrap();
+    app.click("workspace openfolder");
+    until(||{let s=app.scene();s.contains("workspace-error")||!s.contains("workspaces ")});
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),2);
+    assert!(pair.there.ok(&["read",id.trim()]).trim().is_empty());
+}

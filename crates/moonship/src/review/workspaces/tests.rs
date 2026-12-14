@@ -185,3 +185,42 @@ fn distinguish_draft_titles_from_the_only_names_allowed_on_the_wire() {
         assert!(Request::decode(&trailing).is_none());
     }
 }
+
+#[test]
+fn project_browser_only_resolves_a_listed_folder_and_keeps_the_chosen_inode() {
+    use std::os::unix::fs::symlink;
+    let ex = Example::new(true);
+    let name = "Orbit 東京";
+    fs::create_dir(ex.home.join(".private")).unwrap();
+    symlink(&ex.root, ex.home.join("shortcut")).unwrap();
+    let root = Browse::default();
+    let list = root.resolve(&ex.home, &ex.root).unwrap();
+    assert!(list.items.contains(&(name.into(), true)));
+    assert!(
+        !list
+            .items
+            .iter()
+            .any(|(n, _)| n == "shortcut" || n.starts_with('.'))
+    );
+    let mut browse = Browse {
+        steps: vec![name.into()],
+        ..Default::default()
+    };
+    let result = browse.resolve(&ex.home, &ex.root).unwrap();
+    assert!(result.git);
+    assert_eq!(result.path, ex.root);
+    browse.open = Some(result.key);
+    let req = crate::wire::Request::Workspace(Call::list(7, &ex.root).browse(browse.clone()));
+    let encoded = req.encode();
+    assert_eq!(crate::wire::Request::decode(&encoded[4..]), Some(req));
+    fs::rename(&ex.root, ex.home.join("old")).unwrap();
+    fs::create_dir(&ex.root).unwrap();
+    assert_eq!(browse.resolve(&ex.home, &ex.root), Err(Issue::Changed));
+    for invalid in [".private", "shortcut", "../Documents", "/", "..", ""] {
+        let browse = Browse {
+            steps: vec![invalid.into()],
+            ..Default::default()
+        };
+        assert!(browse.resolve(&ex.home, &ex.root).is_err());
+    }
+}

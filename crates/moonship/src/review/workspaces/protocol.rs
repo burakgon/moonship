@@ -10,6 +10,7 @@ pub struct Call {
     terminal: u32,
     folder: Key,
     launch: Option<Launch>,
+    browse: Option<Browse>,
 }
 impl Call {
     pub fn list(terminal: u32, folder: &str) -> Self {
@@ -17,15 +18,28 @@ impl Call {
             terminal,
             folder: sys::sha256(folder.as_bytes()),
             launch: None,
+            browse: None,
         }
     }
+    pub fn browse(mut self, browse: Browse) -> Self {
+        self.browse = Some(browse);
+        self.launch = None;
+        self
+    }
+    fn mutating(&self) -> bool {
+        self.launch.is_some() || self.browse.as_ref().is_some_and(|b| b.open.is_some())
+    }
     pub fn launch(mut self, start: Launch) -> Self {
+        self.browse = None;
         self.launch = Some(start);
         self
     }
     pub fn write(&self, w: &mut Writer) {
         w.u32(self.terminal).bytes(&self.folder);
-        if let Some(request) = &self.launch {
+        if let Some(browse) = &self.browse {
+            w.u32(3);
+            browse.write(w);
+        } else if let Some(request) = &self.launch {
             match &request.target {
                 Target::Existing(key) => {
                     w.u32(1).bytes(key);
@@ -43,6 +57,14 @@ impl Call {
         let terminal = r.u32()?;
         let folder = r.bytes()?.try_into().ok()?;
         let number = r.u32()?;
+        if number == 3 {
+            return Some(Self {
+                terminal,
+                folder,
+                launch: None,
+                browse: Some(Browse::read(r)?),
+            });
+        }
         let launch = if number == 0 {
             None
         } else {
@@ -68,6 +90,7 @@ impl Call {
             terminal,
             folder,
             launch,
+            browse: None,
         })
     }
 }
@@ -116,6 +139,10 @@ fn encode(answer: Result<Answer>) -> Vec<u8> {
         Err(e) => {
             w.tag(0).u32(e as u32);
         }
+        Ok(Answer::Folders(rows)) => {
+            w.tag(4);
+            rows.write(&mut w);
+        }
         Ok(Answer::Project(p)) => {
             w.tag(1)
                 .str(&p.name)
@@ -163,11 +190,15 @@ fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
                 TooMany,
                 InProject,
                 Broken,
+                Access,
             ];
             let n = r.u32()?;
             Err(issues.into_iter().find(|i| *i as u32 == n)?)
         }
-        1 if call.launch.is_none() => {
+        4 if call.browse.is_some() && !call.mutating() => {
+            Ok(Answer::Folders(Folders::read(&mut r)?))
+        }
+        1 if call.launch.is_none() && call.browse.is_none() => {
             let name = r.str()?;
             let destination = r.str()?;
             let n = r.u32()?;
@@ -230,7 +261,7 @@ fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
                 agents,
             }))
         }
-        2 if call.launch.is_some() => {
+        2 if call.mutating() => {
             let id = r.u32()?;
             if id == 0 {
                 return None;
@@ -289,12 +320,21 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
     }
     let folder = super::super::transport::terminal_folder(&mut core, call.terminal, call.folder)
         .map_err(|_| Issue::Changed)?;
-    let root = repository(Path::new(&folder)).map_err(|_| Issue::NotRepo)?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .and_then(|p| p.canonicalize().ok())
         .ok_or(Issue::NoAccess)?;
+    if let Some(browse) = &call.browse {
+        let result = browse.resolve(&home, &folder)?;
+        if browse.open.is_some() {
+            let (argv, _, mut env) = cli::local_shell(&settings::current());
+            env.retain(|s| !s.starts_with("SSH_"));
+            return launch(&mut core, &result.path, argv, env).map(Answer::Opened);
+        }
+        return Ok(Answer::Folders(result));
+    }
+    let root = repository(Path::new(&folder)).map_err(|_| Issue::NotRepo)?;
     let project = describe(&root, &home)?;
     let Some(plan) = call.launch else {
         return Ok(Answer::Project(project));
@@ -339,7 +379,7 @@ pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
     if !remote {
         return local(stream, call);
     }
-    let fail = if call.launch.is_some() {
+    let fail = if call.mutating() {
         Issue::Check
     } else {
         Issue::Old

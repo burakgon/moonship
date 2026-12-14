@@ -1180,14 +1180,14 @@ impl Viewer {
         }
     }
 
-    fn open_workspaces(&mut self, view: View, id: u32) {
+    fn open_workspaces(&mut self, view: View, id: u32, browse: bool) {
         let Some(bar) = &self.bar else { return };
         let folder = bar.works_in(id).unwrap_or_default().to_owned();
         if let Some(w) = &mut self.workspaces
-            && w.connection.same(&self.connection) && (w.starting() || w.id == id && w.folder == folder) {
+            && w.connection.same(&self.connection) && (w.starting() || !browse && w.id == id && w.folder == folder) {
             w.visible = true;
         } else {
-            self.workspaces = Some(Workspaces::open(view, id, folder, self.connection.clone()));
+            self.workspaces = Some(Workspaces::open(view, id, folder, self.connection.clone(), browse));
         }
         self.pressed = None;
         view.request_frame();
@@ -1568,9 +1568,9 @@ impl Viewer {
                                 view.request_frame();
                             }
                         }
-                        Command::Workspaces => {
+                        Command::Workspaces | Command::OpenFolder => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                self.open_workspaces(view, id);
+                                self.open_workspaces(view, id, command == Command::OpenFolder);
                             }
                         }
                         Command::Review => {
@@ -2046,7 +2046,7 @@ impl Viewer {
                                 }
                                 Button::Workspaces(id) => {
                                     if self.bar.as_ref().and_then(Bar::focus) != Some(id) { self.look_at(view, id); }
-                                    self.open_workspaces(view, id);
+                                    self.open_workspaces(view, id, false);
                                 }
                                 Button::Review(id) => {
                                     if self.bar.as_ref().and_then(Bar::focus) != Some(id) { self.look_at(view, id); }
@@ -3084,6 +3084,7 @@ impl Viewer {
             (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
             (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
             (held, 0x26) if held == COMMAND | OPTION => Command::Workspaces,
+            (held, 0x1f) if held == COMMAND | OPTION => Command::OpenFolder,
             (held, 0x05) if held == COMMAND | OPTION => Command::Review,
             (CONTROL, TAB) => Command::NextTerminal,
             (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
@@ -4569,6 +4570,10 @@ impl Viewer {
             }
             ["layout", layout] => {
                 view.pretend_layout(layout);
+                reply(Ok(()));
+            }
+            ["browse-folders"] => {
+                self.handle(view, Event::Command(Command::OpenFolder as isize));
                 reply(Ok(()));
             }
             ["workspaces"] => {

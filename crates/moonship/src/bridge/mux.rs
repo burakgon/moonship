@@ -685,8 +685,9 @@ impl Link<'_> {
                                 // Resolve the Terminal on the socket already pinned to this
                                 // Keeper. Git work has its own one-shot stream, never the
                                 // interactive request queue. No upload or shell arguments.
-                                if first && ch.partial.is_empty() && frame.len() <= 256
-                                    && matches!(frame.first(), Some(&Request::REVIEW_TAG | &Request::WORKSPACE_TAG))
+                                if first && ch.partial.is_empty()
+                                    && matches!((frame.first(), frame.len()),
+                                        (Some(&Request::REVIEW_TAG), ..=256) | (Some(&Request::WORKSPACE_TAG), ..=4608))
                                     && let Some(operation @ (Request::Review(_) | Request::Workspace(_))) = Request::decode(&frame)
                                 {
                                     self.pending = self.pending - before + ch.ready.len();

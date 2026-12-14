@@ -22,6 +22,7 @@ pub enum Icon {
     Computers,
     Monitor,
     Branch,
+    Folder,
     Server,
     Pencil,
     Copy,
@@ -124,7 +125,7 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
         Icon::Computers
-        | Icon::Branch | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash | Icon::Copy
+        | Icon::Folder | Icon::Branch | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash | Icon::Copy
         | Icon::Power | Icon::More
         | Icon::Search
         | Icon::Browser
@@ -146,6 +147,10 @@ pub fn size(icon: Icon) -> (f64, f64) {
 fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
     let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
     let parts = match icon {
+        Icon::Folder => {
+            let points = [(1.1, 3.1), (1.9, 2.3), (5.5, 2.3), (7.1, 4.0), (12., 4.0), (12.9, 4.9), (12.9, 10.9), (12.1, 11.7), (1.9, 11.7), (1.1, 10.9), (1.1, 3.1)];
+            points.windows(2).map(|p| line(p[0], p[1], 1.25)).collect()
+        }
         Icon::Branch => {
             let mut path = vec![
                 line((3.5, 4.75), (3.5, 9.25), 1.35),

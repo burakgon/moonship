@@ -73,7 +73,7 @@ impl Workspaces {
         if primary && !k.repeat {
             match k.base.to_ascii_lowercase().as_str() {
                 "n" if self.page == Page::List => return Some(New),
-                "r" if self.page == Page::List => return Some(Refresh),
+                "r" if matches!(self.page, Page::List | Page::Browse) => return Some(Refresh),
                 _ => {}
             }
         }
@@ -87,8 +87,15 @@ impl Workspaces {
             }
             0x30 => self.tab(k.modifiers & modifiers::SHIFT != 0),
             0x24 | 0x4c if !k.repeat => {
-                if self.project.is_none() {
-                    return Some(Refresh);
+                if self.page == Page::Browse && primary {
+                    return Some(OpenFolder);
+                }
+                if self.project.is_none() && self.page != Page::Browse {
+                    return Some(if self.problem == Some(super::Issue::NotRepo) {
+                        Browse
+                    } else {
+                        Refresh
+                    });
                 }
                 if self.page == Page::Create {
                     return Some(if self.focus == Title {
@@ -102,6 +109,7 @@ impl Workspaces {
                     .get(self.at.min(scene.actions.len().saturating_sub(1)))
                     .copied();
             }
+            0x7b if self.page == Page::Browse && self.filter.value.is_empty() => return Some(Up),
             0x7b if self.field().is_none() && self.page != Page::Create => return Some(Back),
             0x7c if self.page == Page::List && self.query.value.is_empty() => {
                 if let Some(Row(i)) = scene.actions.get(self.at) {
