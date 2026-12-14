@@ -22,6 +22,7 @@ struct StripKeyLabel: View {
 
 struct KeyStrip: View {
     let terminal: Terminal
+    let session: UInt64
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
     @Environment(Preferences.self) private var preferences
@@ -133,7 +134,7 @@ struct KeyStrip: View {
                             if let key = layout.reveal(after: previous) { scroll.scrollTo(key) }
                         }
                 }
-                ArrowPad(terminal: terminal) {
+                ArrowPad(terminal: terminal, session: session) {
                     haptic()
                     terminal.showsArrowKeys = true
                 }.id(ObjectIdentifier(terminal))
@@ -210,9 +211,7 @@ struct KeyStrip: View {
     private func arrows(_ keys: [UInt16]) -> some View {
         ForEach(keys, id: \.self) { code in
             Button {
-                guard terminal.canType, fleet.currentTerminal === terminal, fleet.panel == nil,
-                    !fleet.locked, !fleet.suspended
-                else { return }
+                guard terminal.acceptsKeyBar(in: fleet, session: session) else { return }
                 terminal.key(code)
                 haptic()
             } label: {
@@ -224,6 +223,7 @@ struct KeyStrip: View {
                     )
                     .contentShape(.rect)
             }.buttonRepeatBehavior(code == 2 ? .disabled : .enabled)
+                .id(session)
                 .accessibilityIdentifier("arrow-key-\(code)")
         }
     }
@@ -258,11 +258,13 @@ struct KeyStrip: View {
                     }
                 case .code(let code):
                     Button {
+                        guard terminal.acceptsKeyBar(in: fleet, session: session) else { return }
                         terminal.key(code)
                         haptic()
                     } label: {
                         tile(label, width: width)
                     }.buttonRepeatBehavior(key.repeats ? .enabled : .disabled)
+                        .id(session)
                 case .modifier(let bit):
                     modifier(label, bit: bit, width: width)
                 case .control(let letter):
@@ -412,6 +414,7 @@ struct KeyBand<Keys: View>: View {
 
 struct ArrowPad: View {
     let terminal: Terminal
+    let session: UInt64
     let expand: () -> Void
     @Environment(Fleet.self) private var fleet
     @State private var moved = false
@@ -419,8 +422,7 @@ struct ArrowPad: View {
     @State private var direction: UInt16?
     @Environment(\.theme) private var theme
     private var available: Bool {
-        terminal.canType && fleet.currentTerminal === terminal && fleet.showsDetail && !fleet.suspended
-            && !fleet.locked && fleet.panel == nil && terminal.host?.overview.visible != true
+        terminal.acceptsKeyBar(in: fleet, session: session)
     }
 
     var body: some View {
@@ -461,7 +463,7 @@ struct ArrowPad: View {
                     }
                 },
                 ended: { value in
-                    if !moved && direction == nil
+                    if available && !moved && direction == nil
                         && max(abs(value.translation.width), abs(value.translation.height)) < 6
                     {
                         let dx = value.startLocation.x - 22
@@ -476,6 +478,7 @@ struct ArrowPad: View {
                 }, cancelled: { stop() })
         )
         .onDisappear { stop() }
+        .onChange(of: session) { stop() }
         .accessibilityElement().accessibilityLabel("Arrow keys").accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("arrow-pad")
         .accessibilityHint("Tap for separate keys or drag to repeat.")

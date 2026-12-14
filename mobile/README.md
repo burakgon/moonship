@@ -339,6 +339,10 @@ again. Moonship won't automatically repeat the launch.
   pastes, and **Send** also presses Return. The **Draw shortcut** guide
   sits beside the pad on a wide screen and uses the other panel when
   the display is divided.
+- Tap the center of the direction pad to show four arrow keys and Return.
+  Use them to select and confirm an answer without opening the keyboard.
+  Tap the chevron to return to the usual controls. Drag on the pad to
+  repeat a direction. Each pane has its own arrow bar.
 - Hold Backspace on the on-screen or hardware keyboard to keep deleting.
   Release it to stop. Switching panes cancels the repeat. When composing
   a character, Backspace edits that composition first.
@@ -646,7 +650,16 @@ overall limit is 12 seconds. No input is replayed when the link changes.
 line. Resume typing, correct the line and press Return when ready.
 
 **Settings → Diagnostics** separates login, terminal list, first grid,
-transport latency and observed recovery times.
+transport latency and observed recovery times. The report distinguishes
+a transport timeout from an interrupted screen or stalled input receipts.
+It includes aggregate counts, with no host names, addresses or terminal text.
+
+When other terminals are healthy, Moonship can reopen an interrupted
+screen by itself. If the automatic attempts stop, tap **Refresh terminal**
+to request a fresh copy. This keeps the program running and sends no
+keystrokes. An unconfirmed command still needs your review. If receipt
+delivery stops while heartbeats continue, only the write channel is
+retired. A lost scroll never asks you to check the last line.
 
 If a previously responsive connection goes silent, a visible
 workspace can check a new route while the original stays open. The new
@@ -782,6 +795,21 @@ MS_HINGE_TOOL=/path/to/devicehubctl \
   mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
   -only-testing:MoonshipUITests/Flows/testOpenScreensRemoteDesktop \
   -only-testing:MoonshipUITests/Flows/testSidebarOpensSelectedTerminal
+```
+
+For arrow keys and wheel events while a question is open, use the
+synthetic terminal first. The optional second test uses the installed
+Codex CLI with a disposable home and a loopback Responses provider.
+It needs a CLI that supports `default_mode_request_user_input`. Both
+commands use the hinge tool configured above.
+
+```sh
+MS_TEST_LOAD=question MS_TEST_POSTURES='*' \
+  mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testWheelAndArrowsAtAnInteractiveQuestion
+MS_TEST_LOAD=offline-question MS_TEST_FIXED_POSTURE=cover \
+  mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testOfflineInteractiveChoices
 ```
 
 Use the exact checkpoint names from `UITests/Flows.swift`, separated by

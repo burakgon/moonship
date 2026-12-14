@@ -74,6 +74,8 @@ def run(sim, args):
     host = data["MoonshipUITests"]
     if os.environ.get("MS_TEST_LOAD") == "question":
         host.setdefault("EnvironmentVariables", {})["MS_TEST_QUESTION"] = "1"
+    if os.environ.get("MS_TEST_LOAD") == "offline-question":
+        host.setdefault("EnvironmentVariables", {})["MS_TEST_OFFLINE_CHOICES"] = "1"
     if os.environ.get("MS_TEST_AGENT_TABS") == "1":
         host.setdefault("EnvironmentVariables", {})["MS_TEST_AGENT_TABS"] = "1"
     host.setdefault("EnvironmentVariables", {}).update(

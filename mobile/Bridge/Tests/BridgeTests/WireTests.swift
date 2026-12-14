@@ -915,3 +915,104 @@ private let unfolded = WindowSize(
     #expect(received == .ended)
     #expect(client.ready && writes.count == before + 1)
 }
+
+@Test @MainActor func stalledWheelWriterDoesNotOutliveItsReceiptsOnAHealthyLink() throws {
+    var sent = [Data]()
+    var complaints = 0
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    b.onWriteFailure = { _, _ in complaints += 1 }
+    try b.receive(hello)
+    let viewer = try b.subscribe(.attach(2)) { _ in }
+    try b.receive(Packet.make(2, viewer, frame(Data([8, 24, 0, 80, 0] + [UInt8](repeating: 0, count: 8)))))
+    for _ in 0..<32 { try b.write(to: 2, Data([65]), wheel: true) }
+    #expect(b.unacknowledgedWrites == 32)
+    let writer: UInt32 = 2
+    try b.receive(Packet.make(6, 1))
+    b.tick(now: .now + .seconds(4))
+    #expect(b.ready && b.unacknowledgedWrites == 0 && complaints == 0)
+    #expect(sent.contains(Packet.make(3, writer)))
+    #expect(!sent.contains(Packet.make(3, viewer)))
+    try b.write(to: 2, Data([66]), wheel: true)
+    // A crossed receipt on the discarded stream must not acknowledge a new key.
+    try b.receive(Packet.make(2, writer, frame(Data([3]))) + Packet.make(3, writer))
+    #expect(b.unacknowledgedWrites == 1)
+    try b.receive(Packet.make(2, writer + 1, frame(Data([3]))))
+    #expect(b.unacknowledgedWrites == 0 && complaints == 0)
+    #expect(sent.count(where: { $0.first == 1 }) == 3)
+}
+
+@Test @MainActor func silentWriterPreservesOtherStreamsAndWarnsOnlyOncePerAffectedPane() throws {
+    var sent = [Data]()
+    var warnings = [Set<TerminalID>]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    b.onWriteFailure = { affected, error in
+        #expect(error as? BridgeFailure == .timeout)
+        warnings.append(affected)
+    }
+    try b.receive(hello)
+    try b.write(to: 1, Data([65]))
+    try b.write(to: 2, Data([66]))
+    try b.write(to: 2, Data([13]))
+    try b.write(to: 3, Data([99]), wheel: true)
+    try b.receive(Packet.make(2, 1, frame(Data([3]))) + Packet.make(6, 1))
+    b.tick(now: .now + .seconds(4))
+    #expect(b.ready && b.hasPendingKeys && warnings.isEmpty)
+    try b.receive(Packet.make(6, 2))
+    b.tick(now: .now + .seconds(9))
+    #expect(warnings == [[2]])
+    #expect(b.ready && !b.hasPendingKeys && b.unacknowledgedWrites == 0)
+    try b.receive(Packet.make(2, 1, frame(Data([3]))) + Packet.make(3, 1))
+    #expect(sent.count(where: { $0.first == 1 || $0.first == 2 }) == 4)
+    b.close()
+    #expect(warnings == [[2]])
+}
+
+@Test @MainActor func inputGraceSurvivesSuspensionAndAStalePong() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    try b.receive(hello)
+    try b.write(to: 1, Data([13]))
+    b.pauseHeartbeat()
+    b.tick(now: .now + .seconds(300))
+    #expect(b.ready && b.unacknowledgedWrites == 1)
+    b.probe(fresh: true)
+    try b.receive(Packet.make(6, 1))
+    b.tick(now: .now + .seconds(3))
+    #expect(b.ready && b.unacknowledgedWrites == 1)
+    try b.receive(Packet.make(6, 2) + Packet.make(2, 1, frame(Data([3]))))
+    #expect(b.unacknowledgedWrites == 0 && sent.count == 3)
+}
+
+@Test @MainActor func healthyReceiptsExtendTheClockAndNewKeysGetTheirOwnGrace() throws {
+    var warnings = 0
+    var stalled = [Bool]()
+    let b = Bridge(send: { _ in }, stop: {})
+    b.onWriteFailure = { _, _ in warnings += 1 }
+    b.onReceiptTimeout = { stalled.append($0) }
+    try b.receive(hello)
+    try b.write(to: 4, Data([1]), wheel: true)
+    try b.write(to: 5, Data([2]), wheel: true)
+    try b.receive(Packet.make(6, 1) + Packet.make(2, 1, frame(Data([3]))))
+    // The last pong predates the newest ordered receipt.
+    b.tick(now: .now + .seconds(4))
+    #expect(b.ready && b.unacknowledgedWrites == 1)
+    try b.write(to: 6, Data([13]))
+    try b.receive(Packet.make(6, 2))
+    b.tick(now: .now + .seconds(4))
+    #expect(b.ready && b.unacknowledgedWrites == 2 && stalled.isEmpty)
+    try b.receive(Packet.make(2, 1, frame(Data([3])) + frame(Data([3]))) + Packet.make(6, 3))
+    b.tick(now: .now + .seconds(120))
+    #expect(b.ready && b.unacknowledgedWrites == 0 && warnings == 0 && stalled.isEmpty)
+}
+
+@Test @MainActor func aMissingPongLeavesTheWholePathInChargeOfRecovery() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    var alerts = 0
+    var stalled = 0
+    b.onWriteFailure = { _, _ in alerts += 1 }
+    b.onReceiptTimeout = { _ in stalled += 1 }
+    try b.receive(hello)
+    try b.write(to: 4, Data([13]))
+    b.tick(now: .now + .seconds(7))
+    #expect(!b.ready && alerts == 1 && stalled == 0)
+}

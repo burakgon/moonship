@@ -1966,3 +1966,8 @@
 "Request a fresh screen without sending keys." = "Tuş göndermeden güncel görüntüyü alır.";
 "Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokun, tekrarlamak için sürükle.";
 "Show key bar" = "Tuş çubuğunu göster";
+"Silence before last interruption" = "Son kesinti öncesinde yanıtsız geçen süre";
+"Interrupted terminal views" = "Görüntüsü kesilen terminal sayısı";
+"Restored terminal views" = "Görüntüsü geri gelen terminal sayısı";
+"Scroll timeouts" = "Kaydırma zaman aşımları";
+"Input timeouts" = "Giriş zaman aşımları";

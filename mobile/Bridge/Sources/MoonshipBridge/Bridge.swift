@@ -284,6 +284,29 @@ public final class Bridge {
     // Receipts are ordered across panes. Keep only the destination and
     // size and send time, never typed bytes. Wheel receipts have no key.
     private var writes: [(destination: TerminalID?, size: Int, sent: ContinuousClock.Instant)] = []
+    // Stream 1 can deliver output and the mux can answer heartbeats while
+    // Core no longer acknowledges writes on another channel. New writes
+    // do not prove progress. Only an ordered receipt restarts this clock.
+    private var receiptProgress: ContinuousClock.Instant?
+    public var onReceiptTimeout: ((_ hadKeys: Bool) -> Void)?
+
+    private func checkWriter(at now: ContinuousClock.Instant) {
+        guard let writer, let progress = receiptProgress, !writes.isEmpty,
+            let lastPong, lastPong >= progress
+        else { return }
+        let lastKey = writes.last(where: { $0.destination != nil })
+        let floor: Duration = lastKey == nil ? .milliseconds(2500) : .seconds(6)
+        let limit = max(floor, min(.milliseconds(1500), roundTrip ?? .zero) * 8)
+        guard now - progress >= limit else { return }
+        if let lastKey, now - lastKey.sent < .seconds(2), now - progress < .seconds(12) { return }
+
+        // Finish only this channel. A late receipt is ignored by stream ID.
+        // Never replay an uncertain write, even if another pane is healthy.
+        discard(writer)
+        written(.failure(BridgeFailure.timeout))
+        onReceiptTimeout?(lastKey != nil)
+    }
+
     private var lastWrite: ContinuousClock.Instant?
     private var outstanding = 0
     private var serial: UInt32 = 0
@@ -309,6 +332,13 @@ public final class Bridge {
     public var onLatency: ((Double) -> Void)?
     public var onWriteFailure: ((Set<TerminalID>, Error) -> Void)?
     public var ready: Bool { greeting != nil && failure == nil }
+    /// Idle time when a live route failed, before a replacement was ready.
+    /// Keep the report numeric. It never includes an address or a payload.
+    public var lastResponseGapMs: Int {
+        let elapsed = lastProgress.duration(to: .now).components
+        return Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)
+    }
+
     public var unacknowledgedWrites: Int { writes.count }
     public var hasPendingKeys: Bool { writes.contains { $0.destination != nil } }
 
@@ -519,6 +549,7 @@ public final class Bridge {
             if paused {
                 if !ready { lastProgress = .now }
                 for stream in streams.values { stream.progress() }
+                if !writes.isEmpty { receiptProgress = .now }
             }
             paused = false
         }
@@ -628,6 +659,7 @@ public final class Bridge {
         } else if interactive || lastPong.map({ now - $0 >= .seconds(5) }) != false {
             probe()
         }
+        checkWriter(at: now)
         let stall = max(.seconds(2), min(.seconds(1), roundTrip ?? .zero) * 6)
         for (id, stream) in streams {
             let stalled = stream.screenProgress.map { now - $0 >= stall } == true
@@ -775,6 +807,7 @@ public final class Bridge {
         guard let writer else { throw BridgeFailure.disconnected }
         let sent = ContinuousClock.now
         if !wheel { lastWrite = sent }
+        if writes.isEmpty { receiptProgress = sent }
         writes.append((wheel ? nil : terminal, bytes.count, sent))
         outstanding += bytes.count
         transmit(Packet.request(frame, id: writer, open: opening))
@@ -783,6 +816,7 @@ public final class Bridge {
     private func written(_ result: Result<Reply, Error>) {
         if case .success(.done) = result, !writes.isEmpty {
             outstanding -= writes.removeFirst().size
+            receiptProgress = writes.isEmpty ? nil : .now
             return
         }
         let reason: Error
@@ -795,6 +829,7 @@ public final class Bridge {
         writer = nil
         let affected = Set(writes.compactMap(\.destination))
         writes.removeAll()
+        receiptProgress = nil
         outstanding = 0
         if !affected.isEmpty { onWriteFailure?(affected, reason) }
     }

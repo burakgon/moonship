@@ -80,6 +80,7 @@ final class Fleet {
     @ObservationIgnored private var returnFromClose: Panel?
     var panel: Panel? {
         didSet {
+            if panel != nil, oldValue == nil { currentTerminal?.endKeyPresses() }
             if panel != nil && pendingClose != nil { cancelClose() }
             returnFromClose = nil
             if case .close = panel {

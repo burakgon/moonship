@@ -304,6 +304,10 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
   varsa uygulama bunları kat izinin iki yanına yerleştirir. Bölme açmak
   için **Komutlar**’da “böl” ara. Bir terminali diğerinin kenarına sürükle.
   Bırakmadan önce vurgulanan alan yeni konumu gösterir.
+- Yön düğmesinin ortasına dokununca dört ok ve Enter açılır. Klavye
+  kapalıyken de bir soruda seçeneği değiştirip onaylayabilirsin.
+  Soldaki oka dokununca önceki çubuk geri gelir. Bir yönü tekrarlamak
+  için yön düğmesini o tarafa doğru sürükleyip bekle.
 - Art arda silmek için ekran klavyesinde veya harici klavyede geri silme
   tuşunu basılı tut. Tuşu bırakınca veya panel değiştirince silme durur.
   Yeni panelde silmek için yeniden bas.
@@ -407,6 +411,10 @@ bilgisayarda çalışmış olabilir. **Son satırı kontrol et** uyarısı
 çıktığında o terminalde sonucu incele. **Devam et** yalnızca yeni
 tuşları gönderir. Diğer panellerde çalışmayı sürdürebilirsin.
 
+Tek bir panelin görüntüsü kesilirse Moonship o paneli yeniden yükler.
+Otomatik denemeler sonuç vermezse **Terminali yenile** ile yeni görüntü
+isteyebilirsin. Program açık kalır ve son komut yeniden gönderilmez.
+
 Hızlı kaydırdıktan sonra yanıtları beklemeden yazabilirsin. Bağlantı
 yavaşladığında Moonship son tuşun onayı için ek süre tanır. **Tuş
 iletilmedi** uyarısını görürsen satırda eksik harf olabilir. Devam
@@ -436,7 +444,11 @@ Bir sonraki denemeyi beklerken başka uygulamaya geçersen Moonship geri
 döndüğünde devam eder.
 
 **Ayarlar → Tanılama**’da giriş, ilk ekran ve toparlanma sürelerini
-ayrı görebilirsin. **Ayarlar → Gönderilmemiş taslakları kurtar** ile taslaklarını
+ayrı görebilirsin. Rapor, bağlantı kesintilerini, terminal görüntüsündeki
+kesintileri ve geciken giriş onaylarını ayrı sayar. Hesap adı, adres veya
+terminal içeriği rapora girmez.
+
+**Ayarlar → Gönderilmemiş taslakları kurtar** ile taslaklarını
 bu aygıtta yedi güne kadar şifreli tutabilirsin. Kurtarılan metin
 gözden geçirmen için açılır.
 

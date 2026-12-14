@@ -75,6 +75,7 @@ final class Computer: Identifiable {
     var providers = [String]()
     @ObservationIgnored var lastModels = [String: ModelSelection]()
     var errorCount = 0
+    var health = ConnectionHealth()
     var firstScreenMs: Int?
     var authenticatedMs: Int?
     private(set) var firstGridMs: Int?
@@ -601,6 +602,10 @@ final class Computer: Identifiable {
                         roundTrips.add(ms)
                         if latency == nil || abs((latency ?? 0) - ms) >= 0.5 { latency = ms }
                     }
+                    client.onReceiptTimeout = { [weak self, weak client] hadKeys in
+                        guard let self, let client, bridge === client, token == generation else { return }
+                        if hadKeys { health.stalledInput += 1 } else { health.stalledScroll += 1 }
+                    }
                     client.onWriteFailure = { [weak self] affected, _ in
                         guard let self, token == generation else { return }
                         for id in affected { terminals[id]?.inputIssue = .unconfirmed }
@@ -685,6 +690,7 @@ final class Computer: Identifiable {
                 let wasLive = online
                 let liveFor = liveSince?.duration(to: .now)
                 if wasLive {
+                    health.lostLink(error, silenceMs: bridge?.lastResponseGapMs)
                     // Bridge.close invalidates the stream before run returns.
                     // Measure only a previously visible, completed screen.
                     if showing && !background, let terminal = selectedTerminal, terminal.live != nil,
@@ -1133,6 +1139,7 @@ final class Computer: Identifiable {
             lostAt = nil
             if let old = selectedTerminal {
                 if old.keyboard && Preferences.shared.keyBar.keepKeyboard { terminals[id]?.keyboard = true }
+                old.endKeyPresses()
                 old.drawing = false
                 old.keyboard = false
                 old.modifiers = 0
@@ -1301,6 +1308,7 @@ final class Computer: Identifiable {
             waitingForGrid = nil
             lastRecoveryMs = nil
             errorCount = 0
+            health = ConnectionHealth()
             lastModels = [:]
             temporaryCredential = nil
             pendingStorage = nil
@@ -1373,7 +1381,10 @@ final class Computer: Identifiable {
             focusChanged()
             standby.setVisible(false)
             if floating != nil { reconcile() }
-            for id in visible { terminals[id]?.releaseSize() }
+            for id in visible {
+                terminals[id]?.endKeyPresses()
+                terminals[id]?.releaseSize()
+            }
         } else if online && returning {
             verifyPath()
         } else if state == .suspended && !userStopped {

@@ -687,7 +687,12 @@ struct EngineTests {
         host.detail = "private failure"
         host.firstScreenMs = 31
         host.authenticatedMs = 15
+        host.health.lostLink(BridgeFailure.timeout, silenceMs: 738)
+        host.health.lostView(BridgeFailure.remote("secret hostname"))
+        host.health.stalledInput = 1
         let report = Diagnostics.report([host])
+        #expect(report.contains("quiet before last link loss 738 ms") && report.contains("link timeouts=1"))
+        #expect(report.contains("receipt timeouts • scroll=0 • input=1"))
         #expect(report.contains("list 31 ms"))
         #expect(report.contains("SSH 15 ms"))
         for secret in [
@@ -1503,6 +1508,99 @@ struct EngineTests {
         try await Task.sleep(for: .milliseconds(320))
         #expect(try f.views().count == 1)
         #expect(f.host.notice == nil)
+    }
+
+    @Test func repairingOnePaneLeavesTheOtherPaneAndItsPendingWriteAlone() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        f.host.expanded = true
+        f.host.roomForPanes = true
+        f.host.layout.rows = [.split(horizontal: true, children: [.terminal(1), .terminal(2)], weights: [1, 1])]
+        f.host.reconcile()
+        let left = try #require(try f.views(1).first)
+        let right = try #require(try f.views(2).first)
+        let other = try #require(f.host.terminals[2])
+        f.screen(left)
+        f.screen(right)
+        try await f.until { f.terminal.canType && other.canType }
+        let previous = other.live
+        f.receive(left)
+        try await f.until { !f.terminal.canType }
+        #expect(other.canType && f.host.online)
+        other.key(9)
+        #expect(f.bridge.unacknowledgedWrites == 1)
+        for _ in 0..<8 { f.host.reconcile() }
+        try await f.until { try f.views().count == 2 }
+        let repair = try #require(try f.views().last)
+        f.screen(repair)
+        try await f.until { f.terminal.canType }
+        #expect(try f.views(2) == [right])
+        #expect(f.host.health.viewerClosures == 1 && f.host.health.repairedViews == 1)
+        #expect(other.live === previous && other.canType && f.bridge.unacknowledgedWrites == 1)
+        let report = Diagnostics.report([f.host])
+        #expect(report.contains("view closed=1") && report.contains("recovered=1"))
+        #expect(report.contains("ready=2") && report.contains("pending writes=1"))
+        #expect(!report.contains("studio.invalid") && !report.contains("tester"))
+    }
+
+    @Test func serverRefusalRequiresDeliberateRefreshAndDoesNotEraseAnUnconfirmedLine() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        let first = try #require(try f.views().first)
+        f.screen(first)
+        try await f.until { f.terminal.canType }
+        f.terminal.inputIssue = .unconfirmed
+        let reason = Array("sensitive refusal".utf8)
+        f.receive(first, [4, UInt8(reason.count), 0, 0, 0] + reason)
+        try await f.until { f.terminal.needsScreenRefresh }
+        for _ in 0..<4 { f.host.reconcile() }
+        try await Task.sleep(for: .milliseconds(175))
+        #expect(try f.views().count == 1)
+        #expect(f.terminal.keepsControls && !f.terminal.canType)
+        #expect(!Diagnostics.report([f.host]).contains("sensitive"))
+        f.terminal.refreshScreen()
+        let fresh = try #require(try f.views().last)
+        #expect(fresh != first)
+        f.screen(fresh)
+        try await f.until { f.terminal.inputReady }
+        #expect(f.terminal.inputIssue == .unconfirmed && !f.terminal.canType)
+        #expect(f.host.health.viewerFailures == 1 && f.host.health.manualRefreshes == 1)
+        #expect(f.host.health.repairedViews == 1 && f.bridge.unacknowledgedWrites == 0)
+        f.terminal.resumeTyping()
+        #expect(f.terminal.canType)
+        f.terminal.refreshScreen()
+        #expect(try f.views().count == 2)
+    }
+
+    @Test func toolbarInputsBelongToTheExactPresentationThatStartedThePress() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        let fleet = Fleet()
+        fleet.computers = [f.host]
+        fleet.focused = f.host.id
+        fleet.locked = false
+        fleet.compactColumn = .detail
+        let first = try #require(try f.views().first)
+        f.screen(first)
+        try await f.until { f.terminal.canType }
+        let original = f.terminal.keyBarSession
+        #expect(f.terminal.acceptsKeyBar(in: fleet, session: original))
+        f.terminal.showsArrowKeys = true
+        fleet.panel = .connections
+        #expect(!f.terminal.acceptsKeyBar(in: fleet, session: original))
+        fleet.panel = nil
+        f.receive(first)
+        try await f.until { try f.views().count == 2 }
+        let fresh = try #require(try f.views().last)
+        f.screen(fresh)
+        try await f.until { f.terminal.canType }
+        #expect(f.terminal.showsArrowKeys)
+        #expect(!f.terminal.acceptsKeyBar(in: fleet, session: original))
+        let next = f.terminal.keyBarSession
+        #expect(f.terminal.acceptsKeyBar(in: fleet, session: next))
+        f.host.select(2)
+        #expect(!f.terminal.acceptsKeyBar(in: fleet, session: next))
+        #expect(f.bridge.unacknowledgedWrites == 0)
     }
 
     @Test func openingAWorkspaceClaimsOnceWhenItGetsItsFirstMeasurement() async throws {

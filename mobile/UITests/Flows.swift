@@ -388,6 +388,36 @@ final class Flows: XCTestCase {
         try finishDeleteHold()
     }
 
+    func testOfflineInteractiveChoices() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_OFFLINE_CHOICES"] == "1" else {
+            throw XCTSkip("Use the local interactive provider.")
+        }
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        func expect(_ text: String) {
+            let found = expectation(for: NSPredicate(format: "value CONTAINS %@", text), evaluatedWith: grid)
+            wait(for: [found], timeout: 9)
+        }
+        expect("Telefonda")
+        capture("Open question")
+        let pad = app.descendants(matching: .any)["arrow-pad"].firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 4) && pad.isHittable)
+        pad.tap()
+        button("arrow-key-10").tap()
+        capture("Choose the second option")
+        let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.34))
+        let end = start.withOffset(CGVector(dx: 0, dy: 36))
+        start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.24)
+        expect("Bilgisayarda")
+        capture("After a short scroll")
+        button("arrow-key-9").tap()
+        button("arrow-key-10").tap()
+        button("arrow-key-2").tap()
+        expect("1/1 answered")
+        expect("Bilgisayarda")
+        capture("Answer accepted")
+    }
+
     func testWheelAndArrowsAtAnInteractiveQuestion() throws {
         guard ProcessInfo.processInfo.environment["MS_TEST_QUESTION"] == "1" else {
             throw XCTSkip("Use the isolated question fixture.")
@@ -3837,7 +3867,8 @@ final class Flows: XCTestCase {
             let confirm = app.buttons["agent-tab-open"].firstMatch
             for _ in 0..<6 {
                 if element.exists, element.isHittable,
-                    !confirm.exists || element.frame.midY < confirm.frame.minY - 20 {
+                    !confirm.exists || element.frame.midY < confirm.frame.minY - 20
+                {
                     break
                 }
                 presentedContent().swipeUp(velocity: .slow)
@@ -3849,7 +3880,8 @@ final class Flows: XCTestCase {
         capture(turkish ? "Sekme izinleri" : "Tab options")
         XCTAssertTrue(browser.isHittable, app.debugDescription)
         if !large, app.buttons["agent-tab-open"].firstMatch.exists {
-            XCTAssertLessThan(browser.frame.midY, app.buttons["agent-tab-open"].firstMatch.frame.minY, app.debugDescription)
+            XCTAssertLessThan(
+                browser.frame.midY, app.buttons["agent-tab-open"].firstMatch.frame.minY, app.debugDescription)
         }
         XCTAssertEqual(browser.value as? String, "0")
         browser.tap()

@@ -149,6 +149,21 @@ final class Terminal: Identifiable {
     var keyboard = false
     // A posture or keyboard change may replace the toolbar view.
     var showsArrowKeys = false
+    /// SwiftUI repeats can outlive a viewer, even when its replacement
+    /// finishes before SwiftUI draws the intermediate disabled state.
+    private(set) var keyBarSession: UInt64 = 0
+
+    func endKeyPresses() {
+        keyBarSession &+= 1
+        modifiers = locked
+    }
+
+    func acceptsKeyBar(in fleet: Fleet, session: UInt64) -> Bool {
+        keyBarSession == session && canType && fleet.currentTerminal === self && fleet.showsDetail
+            && !fleet.suspended && !fleet.locked && fleet.panel == nil
+            && host?.showing == true && host?.overview.visible == false
+    }
+
     @ObservationIgnored weak var inputOwner: TerminalInput?
     enum InputIssue { case unsent, unconfirmed }
     var inputIssue: InputIssue?
@@ -284,17 +299,20 @@ final class Terminal: Identifiable {
     @ObservationIgnored private var retryCount = 0
     @ObservationIgnored private var lastOpened: ContinuousClock.Instant?
     @ObservationIgnored private var finishedScreen = false
+    @ObservationIgnored private var repairingView = false
     private(set) var needsScreenRefresh = false
 
     private func stopRetry() {
         retry?.cancel()
         retry = nil
         retryCount = 0
+        repairingView = false
         lastOpened = nil
         needsScreenRefresh = false
     }
 
     private func releaseViewer() {
+        endKeyPresses()
         if let stream { viewer?.discard(stream) }
         stream = nil
         viewer = nil
@@ -320,6 +338,8 @@ final class Terminal: Identifiable {
     private func viewerEnded(on bridge: Bridge, error: Error) {
         releaseViewer()
         guard stillVisible(on: bridge) else { return }
+        host?.health.lostView(error)
+        repairingView = true
         if let lastOpened, .now - lastOpened > .seconds(5) { retryCount = 0 }
         lastOpened = nil
         switch error as? BridgeFailure {
@@ -348,6 +368,8 @@ final class Terminal: Identifiable {
     func refreshScreen() {
         guard let bridge = host?.bridge, stillVisible(on: bridge), !ready else { return }
         stopRetry()
+        host?.health.manualRefreshes += 1
+        repairingView = true
         releaseViewer()
         attach()
     }
@@ -395,6 +417,7 @@ final class Terminal: Identifiable {
     }
 
     func detach() {
+        endKeyPresses()
         stopRetry()
         finishedScreen = false
         landing = nil
@@ -521,6 +544,10 @@ final class Terminal: Identifiable {
         next = nil
         ready = true
         if lastOpened == nil { lastOpened = .now }
+        if repairingView {
+            repairingView = false
+            host?.health.repairedViews += 1
+        }
         host?.receivedGrid(id)
         selection = nil
         if !previewOnly, let top = historyTop { scroll(to: top) } else { pages.warm(self) }

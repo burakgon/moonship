@@ -483,7 +483,8 @@ private struct InputBar: View {
             if terminal.inputRejected || (showStatus || terminal.needsScreenRefresh) && !terminal.canType {
                 status
             } else {
-                KeyStrip(terminal: terminal).disabled(!terminal.canType)
+                KeyStrip(terminal: terminal, session: terminal.keyBarSession)
+                    .disabled(!terminal.canType)
             }
         }
         .task(id: terminal.canType) {

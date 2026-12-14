@@ -8,6 +8,10 @@ app=com.bgnresearch.moonship.mobile
 original_home=$HOME
 original_path=$PATH
 output_script="$PWD/mobile/Scripts/output.py"
+codex_script="$PWD/mobile/Scripts/offline-question.py"
+if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
+    codex_cli="$(command -v codex)" || { echo "Install Codex CLI for this optional check." >&2; exit 1; }
+fi
 export HOME="$MS_TEST_DIR" SHELL=/bin/sh XDG_CONFIG_HOME="$MS_TEST_DIR/.config"
 # Run the fixture at the same command path used by the real Bridge. The
 # actual app and sshd still use the developer's HOME, so isolate the profile
@@ -49,7 +53,9 @@ git -c user.name=Test -c user.email=fixture@example.invalid commit -qam 'Review 
 printf 'let title = "Moonship"\n' >Window.swift
 git add Window.swift
 printf 'let title = "Moonship Duo"\n' >Window.swift
-if [[ -n "${MS_TEST_LOAD:-}" ]]; then
+if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
+    first=$("$MS_TEST_BIN" open --tab -- "$(command -v python3)" -I -B -u "$codex_script" "$MS_TEST_DIR" "$codex_cli")
+elif [[ -n "${MS_TEST_LOAD:-}" ]]; then
     first=$("$MS_TEST_BIN" open --tab -- "$(command -v python3)" -I -B -u "$output_script" "$MS_TEST_DIR" "$MS_TEST_LOAD")
 else
     first=$("$MS_TEST_BIN" open --tab -- /bin/sh -c 'printf "\033[38;2;137;157;255m  ✦   Moonship\033[0m  /  iOS\n\n  \033[32m✓\033[0m  Build succeeded\n  \033[32m✓\033[0m  Tests passed\n\n"; export PS1="❯ "; exec /bin/sh -i')

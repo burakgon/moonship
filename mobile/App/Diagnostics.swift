@@ -25,6 +25,35 @@ struct TimingSamples {
     }
 }
 
+/// Session counters only, cleared on disconnect. Do not retain errors,
+/// terminal IDs or addresses, even for a transient failure.
+struct ConnectionHealth {
+    private(set) var timedOut = 0
+    private(set) var closed = 0
+    private(set) var lastSilenceMs: Int?
+    private(set) var viewerClosures = 0
+    private(set) var viewerTimeouts = 0
+    private(set) var viewerFailures = 0
+    var repairedViews = 0
+    var manualRefreshes = 0
+    var stalledScroll = 0
+    var stalledInput = 0
+
+    mutating func lostLink(_ error: Error, silenceMs: Int?) {
+        if error as? BridgeFailure == .timeout { timedOut += 1 } else { closed += 1 }
+        lastSilenceMs = silenceMs
+    }
+
+    mutating func lostView(_ error: Error) {
+        switch error as? BridgeFailure {
+        case .timeout: viewerTimeouts += 1
+        case .ended, .disconnected: viewerClosures += 1
+        default: viewerFailures += 1
+        }
+    }
+    var interruptedViews: Int { viewerClosures + viewerTimeouts + viewerFailures }
+}
+
 @MainActor
 struct Diagnostics {
     static var version: String {
@@ -49,6 +78,22 @@ struct Diagnostics {
             lines.append("#\(index+1) • \(service) • \(route)")
             lines.append(
                 "online=\(host.online) • terminals=\(host.terminals.count) • transport errors=\(host.errorCount)")
+            let health = host.health
+            let views = host.visible.compactMap { host.terminals[$0] }.filter {
+                !$0.previewOnly && !$0.isClosing && $0.facts.exitStatus == nil
+            }
+            lines.append(
+                "foreground=\(!host.inBackground) • visible=\(host.showing) • checking=\(host.checking) • pending writes=\(host.bridge?.unacknowledgedWrites ?? 0)"
+            )
+            lines.append(
+                "live views=\(views.count) • ready=\(views.count(where: \.canType)) • awaiting input review=\(views.count(where: \.inputRejected)) • refresh needed=\(views.count(where: \.needsScreenRefresh))"
+            )
+            lines.append("live link timeouts=\(health.timedOut) • other link stops=\(health.closed)")
+            if let ms = health.lastSilenceMs { lines.append("quiet before last link loss \(ms) ms") }
+            lines.append(
+                "view closed=\(health.viewerClosures) • stalled=\(health.viewerTimeouts) • other=\(health.viewerFailures) • recovered=\(health.repairedViews) • manual=\(health.manualRefreshes)"
+            )
+            lines.append("receipt timeouts • scroll=\(health.stalledScroll) • input=\(health.stalledInput)")
             if let ms = host.authenticatedMs { lines.append("\(host.transportName) \(ms) ms") }
             if let ms = host.firstScreenMs { lines.append("list \(ms) ms") }
             if let ms = host.firstGridMs { lines.append("first grid \(ms) ms") }
@@ -110,6 +155,20 @@ struct DiagnosticsView: View {
                     if let value = host.firstGridMs { LabeledContent("Time to first screen", value: "\(value) ms") }
                     if let value = host.lastRecoveryMs { LabeledContent("Last recovery", value: "\(value) ms") }
                     LabeledContent("Transport errors", value: String(host.errorCount))
+                    let health = host.health
+                    if let gap = health.lastSilenceMs {
+                        LabeledContent("Silence before last interruption", value: "\(gap) ms")
+                    }
+                    if health.interruptedViews != 0 {
+                        LabeledContent("Interrupted terminal views", value: String(health.interruptedViews))
+                        LabeledContent("Restored terminal views", value: String(health.repairedViews))
+                    }
+                    if health.stalledScroll > 0 {
+                        LabeledContent("Scroll timeouts", value: String(health.stalledScroll))
+                    }
+                    if health.stalledInput > 0 {
+                        LabeledContent("Input timeouts", value: String(health.stalledInput))
+                    }
                     if host.profile.usesStandby {
                         LabeledContent("Standby connection", value: host.standby.status.label)
                         LabeledContent("Standby switches", value: String(host.standby.switches))
