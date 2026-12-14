@@ -1325,12 +1325,36 @@ fn a_phone_and_desktop_trade_the_grid_through_hide_handoff_and_disconnect() {
     assert_eq!(rows(&first), 14);
     drop(phone);
     ms.wait_for_screen(&first, |lines| lines.len() == 53);
-    drop(desktop);
+    // Passive registrations can arrive either side of a disconnect. They
+    // must not win the delayed refit, even after a Core handoff.
     let mut following = viewer();
     present(&mut following, &first, Some((2, 45, 27)));
+    present(&mut following, &second, Some((2, 32, 18)));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    present(&mut desktop, &first, None);
     assert_eq!(rows(&first), 53);
+    drop(desktop);
+    let mut other = viewer();
+    present(&mut other, &first, Some((2, 40, 25)));
+    present(&mut other, &second, Some((2, 33, 19)));
+    drop(other);
+    assert_eq!(rows(&first), 53);
+    assert_eq!(rows(&second), 57);
+    // An actual interaction brings the whole split into this window.
     present(&mut following, &first, Some((1, 45, 27)));
     assert_eq!(rows(&first), 27);
+    assert_eq!(rows(&second), 18);
+    // Following a new pane must not demote a different claimed pane.
+    let mut passive = viewer();
+    present(&mut passive, &first, Some((0, 86, 35)));
+    present(&mut following, &second, Some((2, 45, 20)));
+    present(&mut passive, &first, Some((0, 88, 33)));
+    assert_eq!(rows(&first), 27);
+    present(&mut following, &first, Some((1, 45, 29)));
+    assert_eq!(rows(&second), 20);
+    drop(following);
+    ms.wait_for_screen(&first, |lines| lines.len() == 33);
 }
 
 /// Attaches to a Terminal as the App does, through the Core's socket.

@@ -957,8 +957,14 @@ impl Core {
                 let index = self.windows.iter().position(|w| w.client == client);
                 let mut window = index.map(|i| self.windows.remove(i))
                     .unwrap_or_else(|| handoff::Window { client, panes: BTreeMap::new() });
+                let followed = window.panes.get(&id).is_some_and(|pane| pane.passive);
                 if let Some(size) = size {
-                    window.panes.insert(id, size);
+                    let passive = match intent {
+                        wire::Presentation::Claim => false,
+                        wire::Presentation::Offer => followed,
+                        wire::Presentation::Follow => true,
+                    };
+                    window.panes.insert(id, handoff::Presentation { size, passive });
                 } else {
                     window.panes.remove(&id);
                 }
@@ -967,23 +973,26 @@ impl Core {
                 // in priority until the person there interacts.
                 let at = match intent {
                     wire::Presentation::Claim => self.windows.len(),
-                    wire::Presentation::Offer => index.unwrap_or(0),
-                    wire::Presentation::Follow => 0,
+                    wire::Presentation::Offer | wire::Presentation::Follow => index.unwrap_or(0),
                 };
                 // A single tap can activate a window with multiple
                 // splits. Switch all visible grids together, even if the
                 // viewer only sent a claim for the split receiving input.
-                let siblings = if intent == wire::Presentation::Claim && index.is_some_and(|i| i != at) {
-                    window.panes.keys().copied().filter(|&pane| pane != id).collect::<Vec<_>>()
-                } else {
-                    Vec::new()
-                };
+                let mut siblings = Vec::new();
+                if intent == wire::Presentation::Claim {
+                    for (&pane, registration) in &mut window.panes {
+                        if pane != id && (registration.passive || index != Some(at)) {
+                            registration.passive = false;
+                            siblings.push(pane);
+                        }
+                    }
+                }
                 // No longer visible. Showing this window again is a
                 // fresh offer, not a renewal of its last input priority.
                 if !window.panes.is_empty() {
                     self.windows.insert(at, window);
                 }
-                if intent != wire::Presentation::Follow {
+                if intent == wire::Presentation::Claim || (intent == wire::Presentation::Offer && !followed) {
                     self.fit_window(id);
                     for sibling in siblings {
                         self.fit_window(sibling);
@@ -1054,7 +1063,11 @@ impl Core {
         let Some(t) = self.terminals.get(&id) else {
             return;
         };
-        let Some(&size) = self.windows.iter().rev().find_map(|w| w.panes.get(&id)) else {
+        // A passive viewer can register before, during or after the last
+        // active viewer disconnects. None of those orderings grants input.
+        let Some(size) = self.windows.iter().rev()
+            .find_map(|w| w.panes.get(&id).filter(|p| !p.passive).map(|p| p.size))
+        else {
             return;
         };
         if (t.cols, t.rows) == (size.cols, size.rows)
@@ -1134,8 +1147,8 @@ impl Core {
             self.handoff = Some(None); // never answer whoever gets this number next
         }
         if let Some(index) = self.windows.iter().position(|w| w.client == fd) {
-            self.refit
-                .extend(self.windows.remove(index).panes.into_keys());
+            let removed = self.windows.remove(index);
+            self.refit.extend(removed.panes.into_iter().filter_map(|(id, pane)| (!pane.passive).then_some(id)));
         }
         for t in self.terminals.values_mut() {
             t.watchers.retain(|&w| w != fd);
