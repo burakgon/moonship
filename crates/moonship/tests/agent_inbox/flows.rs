@@ -659,8 +659,8 @@ fn delegated_work_has_two_way_links_and_reading_history_never_claims_a_result() 
         c.ok(&["inbox", "--parent", &owner, "--json"])
             .contains("Tablet layout passed")
     });
-    see(&mut app, "inbox row local 2 ");
-    app.click("inbox row local 2");
+    // A received reply follows the exact new receipt, even if sorting moves
+    // this conversation below another terminal's questions.
     see(&mut app, "inbox history ");
     app.click("inbox history");
     see(&mut app, "inbox earlier 1");

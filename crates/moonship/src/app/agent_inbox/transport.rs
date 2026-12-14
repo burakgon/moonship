@@ -73,7 +73,21 @@ fn execute(route: Connection, epoch: u64, job: Job) -> Result<Vec<Turn>, &'stati
         "Delivery unconfirmed. Check the conversation before retrying."
     };
     match request() {
-        Ok(Reply::Turns(turns)) if current() => Ok(turns),
+        Ok(Reply::Turns(turns)) if current() => {
+            if let Request::Consult(Call::HumanReply {
+                parent,
+                id,
+                text,
+                key,
+            }) = &req
+                && !matches!(turns.as_slice(),[turn] if turn.user && !turn.id.is_empty()
+                   && turn.id != *id && turn.question.parent == *parent
+                   && turn.question.text==*text && turn.question.key == *key)
+            {
+                return Err(unknown);
+            }
+            Ok(turns)
+        }
         Ok(Reply::Done) if matches!(req, Request::DismissQuestions { .. }) && current() => {
             Ok(vec![])
         }

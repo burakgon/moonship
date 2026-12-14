@@ -250,7 +250,13 @@ impl Host {
     }
     fn entries(&self, index: usize) -> Vec<Entry> {
         let mut rows = Vec::new();
-        if !self.present {
+        // The first overview replaces provisional terminal notices with the
+        // corresponding receipts and ranks questions ahead of results. Publishing
+        // both lists a frame apart could put a different agent under the pointer.
+        // Only wait for this computer. Later refreshes keep the last good list.
+        if !self.present
+            || self.revision.is_none() && self.turns.is_empty() && self.loading.is_some()
+        {
             return rows;
         }
         for turn in &self.turns {
@@ -357,6 +363,9 @@ struct Detail {
     item: Entry,
     epoch: u64,
     full: Option<Turn>,
+    // Only a verified reply can advance its own open detail. A second client
+    // or a program on this terminal cannot take over a local draft.
+    follow: Option<String>,
     history: Vec<Turn>,
     fetching_history: Option<Pending>,
     expanded: bool,
@@ -495,6 +504,9 @@ impl Inbox {
                 h.activity = None;
                 h.revision = None;
                 h.loading = None;
+                h.turns.clear();
+                h.issue = None;
+                dirty = true;
             }
             dirty |= h.update_activity(bar, index);
             if let Some(result) = h.loading.as_ref().and_then(Pending::take) {
@@ -652,14 +664,25 @@ impl Inbox {
             let replying = task.replying;
             self.sending = None;
             match done {
-                Ok(_) => {
+                Ok(turns) if replying && !self.acknowledged(&key, &turns) => {
+                    self.notice =
+                        Some("Reply unconfirmed. Check the conversation before retrying.".into());
+                }
+                Ok(turns) => {
                     if replying {
                         self.drafts.retain(|d| d.key != key);
                     }
-                    if self.detail.as_ref().is_some_and(|d| d.item.key == key) {
-                        self.detail = None;
+                    if let Some(d) = &mut self.detail
+                        && d.item.key == key
+                    {
+                        if replying {
+                            d.follow = Some(turns[0].id.clone());
+                            d.confirm = false;
+                        } else {
+                            self.detail = None;
+                        }
+                        self.notice = Some(if replying { "Reply sent" } else { "Updated" }.into());
                     }
-                    self.notice = Some(if replying { "Reply sent" } else { "Updated" }.into());
                 }
                 Err(error) => {
                     self.notice = Some(error.into());
@@ -671,7 +694,40 @@ impl Inbox {
             view.waker().wake();
             view.request_frame();
         }
+        if let Some(d) = self.detail.as_ref()
+            && let Some(receipt) = &d.follow
+            && self.visible
+            && self.hosts[d.item.key.host].epoch == d.epoch
+            && let Some(i) = self.entries.iter().position(|e| {
+                e.key.host == d.item.key.host
+                    && e.key.terminal == d.item.key.terminal
+                    && e.key.receipt == *receipt
+            })
+        {
+            self.open(view, i);
+            self.pressed = None;
+        }
     }
+
+    fn acknowledged(&self, key: &Key, turns: &[Turn]) -> bool {
+        let [next] = turns else { return false };
+        self.drafts
+            .iter()
+            .find(|d| &d.key == key)
+            .and_then(|d| d.source.turn.as_ref())
+            .is_some_and(|t| {
+                let q = &t.question;
+                let a = &next.question;
+                next.terminal == key.terminal
+                    && next.number > t.number
+                    && next.depth == t.depth
+                    && a.agent == q.agent
+                    && a.model == q.model
+                    && a.task == q.task
+                    && a.cwd == q.cwd
+            })
+    }
+
     fn filtered(&self) -> Vec<usize> {
         let q = fold(&self.query.value);
         let words = q.split_whitespace().collect::<Vec<_>>();
@@ -727,13 +783,15 @@ impl Inbox {
         let h = &self.hosts[d.item.key.host];
         h.ready()
             && d.item.activity != Activity::Saved
+            && d.follow.is_none()
             && h.epoch == d.epoch
             && self.entries.iter().any(|e| e.key == d.item.key)
             && (d.item.turn.is_none() || h.loading.is_none() && h.issue.is_none())
     }
     fn waiting(&self) -> bool {
         self.detail.as_ref().is_some_and(|d| {
-            d.item.activity == Activity::Turn(State::NeedsInput)
+            d.follow.is_none()
+                && d.item.activity == Activity::Turn(State::NeedsInput)
                 && d.full
                     .as_ref()
                     .is_some_and(|t| t.state == State::NeedsInput && t.id == d.item.key.receipt)
@@ -793,6 +851,7 @@ impl Inbox {
             epoch: host.epoch,
             loading,
             full: None,
+            follow: None,
             history: vec![],
             fetching_history: None,
             expanded: false,
