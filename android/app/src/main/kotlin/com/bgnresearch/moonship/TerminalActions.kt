@@ -205,6 +205,11 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
             }
             Rule()
             Detail(t(R.string.terminal_select), icon = G.TextCursorInput) { dismiss(); terminal.view?.selectAll() }
+            Rule()
+            Detail(t(R.string.bar_title), Modifier.testTag("edit-key-bar"), icon = G.Keyboard) {
+                dismiss()
+                state.fleet.open(Panel.KeyBar)
+            }
         }
         Section(t(R.string.workspace_tools))
         Group {

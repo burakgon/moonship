@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,6 +85,13 @@ internal fun SettingsScreen(fleet: Fleet) {
                     Detail(t(label), icon = G.TextCursorInput, hint = false,
                         end = { if (p.cursor == cursor) Glyph(G.Check) }) { p.cursor(cursor) }
                 }
+            }
+        }
+        if (match(R.string.bar_title, R.string.bar_hint, R.string.keyboard, R.string.bar_repeat, R.string.bar_symbols,
+                R.string.terminal_arrows, R.string.terminal, R.string.bar_manual)) {
+            Group {
+                Detail(t(R.string.bar_title), Modifier.testTag("edit-key-bar"), subtitle = t(R.string.bar_hint),
+                    icon = G.Keyboard) { fleet.open(Panel.KeyBar) }
             }
         }
         if (match(R.string.accessibility, R.string.reduce_motion, R.string.contrast, R.string.keep_keyboard, R.string.haptics)) {

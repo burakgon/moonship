@@ -1,0 +1,72 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.terminal.TerminalKey
+import org.junit.Assert.*
+import org.junit.Test
+
+class KeyLayoutTest {
+    @Test fun catalogHasUniqueIdentifiersAndAcceptsOnlyDefinedKeys() {
+        val ids = BarKey.all.map { it.id }
+        assertEquals(ids.distinct(), ids)
+        assertTrue(ids.none { ',' in it || ':' in it || ' ' in it })
+        assertEquals((21..55).toList(), BarKey.all.filter { it.family == KeyFamily.Functions }.map { it.code })
+        assertEquals(('a'..'z').joinToString(""),
+            BarKey.all.filter { it.family == KeyFamily.Control }.joinToString("") { it.text })
+        assertTrue(BarKey.find("key-4")!!.repeats)
+        assertFalse(BarKey.find("key-2")!!.repeats)
+        assertFalse(BarKey.find("ctrl-C")!!.repeats)
+        assertTrue(BarKey.find("mod-4")!!.switch)
+        assertFalse(BarKey.find("ctrl-C")!!.switch)
+        val all = KeyLayout(ids.take(15), ids.drop(15), 240, 90, 180, symbols = true, manual = true)
+        assertEquals(all, KeyLayout.decode(all.encode()))
+        assertEquals(KeyLayout(), KeyLayout.decode(null))
+        assertEquals(KeyLayout(), KeyLayout().safe())
+    }
+
+    @Test fun corruptedSettingsCannotInjectCommandsOrLeaveEitherSideEmpty() {
+        assertEquals(KeyLayout(), KeyLayout.decode("a".repeat(5000)))
+        assertEquals(KeyLayout(), KeyLayout.decode("key-1:key-1:330:70:70:false:false"))
+        assertEquals(KeyLayout(), KeyLayout.decode("key-1:ctrl-\n:330:70:70:X:X"))
+        val bar = KeyLayout.decode("key-1,key-999,key-1:ctrl-C,key-1,bad,key-4:5:900:4:true:true")
+        assertEquals(listOf("key-1"), bar.left)
+        assertEquals(listOf("ctrl-C", "key-4"), bar.right)
+        assertEquals(150, bar.delay)
+        assertEquals(220L, bar.interval(TerminalKey.RIGHT))
+        assertEquals(30L, bar.interval(TerminalKey.UP))
+        assertFalse(bar.canToggle("key-1"))
+        assertSame(bar, bar.toggle(false, "key-1"))
+        assertSame(bar, bar.toggle(true, "key-1"))
+        assertSame(bar, bar.toggle(false, "\u001b[2J"))
+        assertEquals(bar, KeyLayout.decode(bar.encode()))
+    }
+
+    @Test fun movingAcrossHingeRevealsOnDestinationAndPreservesPreferences() {
+        val bar = KeyLayout(horizontal = 160, symbols = true, manual = true)
+        val left = bar.toggle(true, "ctrl-C")
+        assertEquals("ctrl-C", left.revealAfter(bar))
+        assertFalse("ctrl-C" in left.right)
+        assertEquals("ctrl-C", left.left.last())
+        assertNull(left.copy(delay = 400).revealAfter(left))
+        val reordered = left.move(true, "ctrl-C", 0)
+        assertEquals("ctrl-C", reordered.left.first())
+        assertEquals(bar.left, reordered.left.drop(1))
+        assertSame(reordered, reordered.move(true, "ctrl-C", -1))
+        assertSame(reordered, reordered.move(false, "ctrl-C", 0))
+        assertFalse("ctrl-C" in reordered.toggle(true, "ctrl-C").left)
+        assertEquals(bar, reordered.restore())
+        assertEquals("key-1", bar.revealAfter(reordered))
+    }
+
+    @Test fun modifierDoubleTapIsSpecificToOneKeyAndAnInputEpoch() {
+        val latch = ModifierLatch()
+        assertEquals(4 to 0, latch.toggle(4, 0, 0, 0))
+        assertEquals(4 to 4, latch.toggle(4, 4, 0, 309))
+        assertEquals(6 to 4, latch.toggle(2, 4, 4, 400))
+        assertEquals(2 to 0, latch.toggle(4, 6, 4, 500))
+        assertEquals(0 to 0, latch.toggle(2, 2, 0, 550))
+        assertEquals(1 to 0, latch.toggle(1, 0, 0, 800))
+        assertEquals(0 to 0, latch.toggle(1, 1, 0, 1110))
+        assertEquals(1 to 0, latch.toggle(1, 0, 0, 1200))
+        assertEquals(0 to 0, ModifierLatch().toggle(1, 1, 0, 1300))
+    }
+}

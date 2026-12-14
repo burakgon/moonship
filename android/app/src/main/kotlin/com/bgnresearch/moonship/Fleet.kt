@@ -34,6 +34,7 @@ internal sealed interface Panel {
     data object Computers : Panel
     data object Add : Panel
     data object Settings : Panel
+    data object KeyBar : Panel
     data object Terms : Panel
     data object Tools : Panel
     data object Activity : Panel

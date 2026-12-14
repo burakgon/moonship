@@ -24,7 +24,7 @@ import org.junit.Rule
 /** Opt-in only. The Linux test host is a separate process with a disposable
  * HOME and a one-time SSH login and pairing card. No saved profiles allowed. */
 internal abstract class EmulatorClient {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 1) val ui = createAndroidComposeRule<MainActivity>()
     protected val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     protected val options get() = InstrumentationRegistry.getArguments()
     protected val context get() = instrumentation.targetContext
