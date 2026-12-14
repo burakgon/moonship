@@ -1,0 +1,328 @@
+//! Desktop journey. All content is synthetic and the provider is a
+//! disposable shell script. No account, API key or AI service needed.
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+fn provider(c: &Client) {
+    let bin = c.0.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let cmd = bin.join("codex");
+    std::fs::write(
+        &cmd,
+        r#"#!/bin/sh
+input=$(cat)
+case "$input" in
+ *"Which platform"*) grep -q "Tablet" <<EOF || exit 21
+$input
+EOF
+ echo 'Verified the reply. Tablet layout passed 12 checks.';;
+ *"Review the layout"*)
+ if echo "$input" | grep -q 'Wait for approval'; then
+   while [ ! -f "$HOME/release" ]; do sleep 0.05; done
+ fi
+ token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+ printf '{"moonship":"%s","clarify":"Which platform should I check first?"}\n' "$token";;
+ *) echo 'Verified all 28 parsing fixtures. The sample config accepts UTF-8.';;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(cmd, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn interactive(c: &Client, working: &str, name: &str) -> String {
+    let script = format!(
+        r#"printf '\033]2;{name}\007\033]7501;state=working:app={working}\007'
+    "$MOONSHIP_EXE" signal open f1 2 || exit 1
+    echo ready
+    read -r _
+    "$MOONSHIP_EXE" signal resolve f1 1 || exit 2
+    read -r _
+    "$MOONSHIP_EXE" signal resolve f1 || exit 3
+    echo resolved
+    exec cat"#
+    );
+    let id = c.ok(&["open", "--", "sh", "-c", &script]).trim().to_owned();
+    until(|| c.ok(&["read", &id]).contains("ready"));
+    id
+}
+
+fn background(c: &Client, parent: &str, text: &str) -> String {
+    let project = c.0.join("Orbit");
+    std::fs::create_dir_all(&project).unwrap();
+    let out = c
+        .command(&["ask", "--tab", "--async", "--parent", parent, "codex", text])
+        .current_dir(project)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[track_caller]
+fn see(app: &mut App, what: &str) {
+    until(|| app.scene().contains(what));
+}
+
+#[test]
+fn open_questions_stay_visible_and_a_human_reply_still_returns_to_the_original_agent() {
+    let c = Client::new();
+    provider(&c);
+    let parent = c.ok(&["open", "--", "cat"]);
+    let parent = parent.trim();
+    let first = background(&c, parent, "Review the layout on a phone and a tablet");
+    until(|| {
+        c.ok(&["inbox", "--parent", parent, "--json"])
+            .contains("Which platform")
+    });
+    let second = background(&c, parent, "Check the parser against the fixtures");
+    until(|| {
+        c.ok(&["inbox", "--parent", parent, "--json"])
+            .contains("28 parsing")
+    });
+    let interactive = interactive(&c, "pi", "Polish keyboard navigation");
+    c.ok(&[
+        "open",
+        "--",
+        "sh",
+        "-c",
+        r"printf '\033]2;Validate changes\007\033]7501;state=working:app=claude\007'; exec cat",
+    ]);
+    c.ok(&["focus", parent]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 1120 764");
+    see(&mut app, &format!("pane {parent} "));
+    app.ask("agent-inbox");
+    see(&mut app, "inbox row local 2 ");
+    see(&mut app, "inbox row local 3 ");
+    see(&mut app, &format!("inbox row local {interactive} "));
+    maybe_save_frame(&mut app, &c.0, "inbox-home");
+    app.ask("commit layout");
+    assert!(!app.scene().contains("inbox row local 3 "));
+    app.click("inbox row local 2");
+    see(&mut app, "inbox answer ");
+    app.ask("commit Tablet");
+    maybe_save_frame(&mut app, &c.0, "inbox-answer");
+    app.ask("resize 345 384");
+    maybe_save_frame(&mut app, &c.0, "inbox-compact");
+    let unread = c.ok(&["inbox", "--parent", parent, "--json"]);
+    assert!(
+        unread.contains(&first) && unread.contains(&second),
+        "{unread}"
+    );
+    app.click("inbox send");
+    until(|| {
+        c.ok(&["inbox", "--parent", parent, "--json"])
+            .contains("Tablet layout passed")
+    });
+    assert!(
+        !c.run(&["reply", "--parent", parent, &first, "Different"])
+            .status
+            .success()
+    );
+    let history = c.ok(&["history", "--json", &first]);
+    assert!(
+        history.contains("Tablet") && history.contains("clarified"),
+        "{history}"
+    );
+    assert!(
+        c.ok(&["inbox", "--parent", parent, "--json"])
+            .contains(&second)
+    );
+    assert!(c.ok(&["read", parent]).trim().is_empty());
+    assert!(c.ok(&["layout"]).contains(&format!("focus {parent}\n")));
+}
+
+#[test]
+fn a_folded_computers_question_targets_its_own_terminal_and_can_be_dismissed_without_input() {
+    let pair = Pair::new();
+    let id = pair.here.ok(&["open", "--", "cat"]);
+    let there = interactive(&pair.there, "pi", "Android preview");
+    assert_eq!(id.trim(), there);
+    pair.run(&["--on", "studio", "layout"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1120 710");
+    see(&mut app, "machine-fold studio");
+    app.click("machine-fold studio");
+    app.ask("agent-inbox");
+    see(&mut app, "inbox row studio 1 ");
+    app.click("inbox row studio 1");
+    see(&mut app, "inbox dismiss ");
+    maybe_save_frame(&mut app, &pair.here.0, "inbox-interactive");
+    app.click("inbox visit");
+    see(&mut app, "bridge studio 0 0 0 0 online");
+    app.ask("agent-inbox");
+    see(&mut app, "inbox row studio 1 ");
+    app.click("inbox row studio 1");
+    see(&mut app, "inbox dismiss ");
+    pair.there.ok(&["write", &there, "\n"]);
+    see(&mut app, "inbox questions 1\n");
+    app.click("inbox dismiss");
+    until(|| {
+        pair.there
+            .ok(&["agents", "--json"])
+            .contains(r#""openAsyncQuestions":0"#)
+    });
+    assert!(pair.here.ok(&["read", id.trim()]).trim().is_empty());
+    assert!(!pair.there.ok(&["read", &there]).contains("resolved"));
+}
+
+#[test]
+fn a_question_that_arrives_on_the_open_page_can_be_answered_after_hiding_the_window() {
+    let c = Client::new();
+    provider(&c);
+    let parent = c.ok(&["open", "--", "cat"]);
+    let parent = parent.trim();
+    let id = background(&c, parent, "Review the layout. Wait for approval.");
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 925 652");
+    see(&mut app, &format!("pane {parent} "));
+    app.ask("agent-inbox");
+    see(&mut app, "inbox row local 2 ");
+    app.ask("key down 24 0 - - -");
+    see(&mut app, "inbox cancel ");
+    assert!(!app.scene().contains("inbox answer "));
+    std::fs::write(c.0.join("release"), "ok").unwrap();
+    see(&mut app, "inbox answer ");
+    app.ask("commit Tablet");
+    see(&mut app, "inbox send ");
+    app.click("inbox cancel");
+    see(&mut app, "inbox confirm ");
+    app.ask("commit This should never be included");
+    app.ask("key down 35 0 - - -");
+    see(&mut app, "inbox send ");
+    app.click("inbox close");
+    assert!(!app.scene().contains("agent-inbox "));
+    app.ask("agent-inbox");
+    see(&mut app, "inbox row local 2 ");
+    app.click("inbox row local 2");
+    see(&mut app, "inbox send ");
+    app.ask("key down 24 0 - - -");
+    until(|| {
+        c.ok(&["inbox", "--parent", parent, "--json"])
+            .contains("Tablet layout passed")
+    });
+    let out = c.ok(&["history", "--json", &id]);
+    assert!(!out.contains("This should never"), "{out}");
+    assert!(c.ok(&["read", parent]).trim().is_empty());
+}
+
+#[test]
+fn another_client_answering_disables_send_but_leaves_the_local_draft_available() {
+    let c = Client::new();
+    provider(&c);
+    std::fs::create_dir_all(c.0.join("config")).unwrap();
+    std::fs::write(c.0.join("config/settings"), "theme = light\n").unwrap();
+    let parent = c.ok(&["open", "--", "cat"]);
+    let parent = parent.trim();
+    let id = background(&c, parent, "Review the layout");
+    until(|| {
+        c.ok(&["inbox", "--parent", parent, "--json"])
+            .contains("Which platform")
+    });
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 1000 705");
+    see(&mut app, &format!("pane {parent} "));
+    app.ask("agent-inbox");
+    see(&mut app, "inbox row local 2 ");
+    app.click("inbox row local 2");
+    see(&mut app, "inbox answer ");
+    app.ask("commit Check the phone first");
+    see(&mut app, "inbox send ");
+    c.ok(&["reply", "--async", "--parent", parent, &id, "Tablet"]);
+    until(|| {
+        c.ok(&["inbox", "--parent", parent, "--json"])
+            .contains("Tablet layout passed")
+    });
+    see(&mut app, "inbox discard ");
+    let s = app.scene();
+    assert!(
+        s.contains("inbox answer ") && !s.contains("inbox send "),
+        "{s}"
+    );
+    maybe_save_frame(&mut app, &c.0, "inbox-draft");
+    app.ask("key down 24 0 - - -");
+    assert!(app.scene().contains("inbox discard "));
+    app.click("inbox back");
+    see(&mut app, "inbox draft ");
+    app.click("inbox draft");
+    see(&mut app, "inbox discard ");
+    app.click("inbox discard");
+    assert!(!app.scene().contains("inbox discard "));
+    assert!(
+        !c.ok(&["history", "--json", &id])
+            .contains("Check the phone")
+    );
+    assert!(c.ok(&["read", parent]).trim().is_empty());
+}
+
+#[test]
+fn stopping_requires_confirmation_even_with_the_smallest_window() {
+    let c = Client::new();
+    provider(&c);
+    let p = c.ok(&["open", "--", "cat"]);
+    let p = p.trim();
+    let id = background(&c, p, "Review the layout. Wait for approval.");
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 320 240");
+    see(&mut app, &format!("pane {p} "));
+    app.ask("agent-inbox");
+    see(&mut app, "inbox row local 2 ");
+    app.click("inbox row local 2");
+    see(&mut app, "inbox cancel ");
+    app.click("inbox cancel");
+    see(&mut app, "inbox confirm ");
+    maybe_save_frame(&mut app, &c.0, "inbox-stop");
+    app.click("inbox confirm");
+    until(|| c.ok(&["history", "--json", &id]).contains("cancelled"));
+    assert!(c.ok(&["read", p]).trim().is_empty());
+}
+
+#[test]
+fn the_composer_can_open_a_managed_task_in_a_tab_on_the_selected_computer() {
+    let pair = Pair::new();
+    let program = pair.there.0.join(".config/moonship/agents/orbit");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncat >/dev/null\necho 'Preview ready'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let parent = pair.there.ok(&["open", "--", "cat"]);
+    let parent = parent.trim();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    let button = format!("button {parent}.agents");
+    see(&mut app, &button);
+    app.click(&button);
+    app.ask("context-choose Message orbit…");
+    see(&mut app, "composer field ");
+    app.ask("commit Preview the tablet layout on this branch");
+    app.click("composer separate");
+    see(&mut app, "composer tab on");
+    app.ask("resize 980 680");
+    maybe_save_frame(&mut app, &pair.here.0, "compose-tab");
+    app.ask("resize 320 240");
+    maybe_save_frame(&mut app, &pair.here.0, "compose-tab-compact");
+    app.click("composer send");
+    until(|| pair.there.ok(&["layout"]).contains("tab 2\n"));
+    until(|| pair.there.ok(&["read", "2"]).contains("Preview ready"));
+    assert!(!pair.there.ok(&["layout"]).contains("helper "));
+    assert!(!pair.here.ok(&["layout"]).contains("tab 2"));
+    see(&mut app, "button terminals ");
+    assert!(!app.scene().contains("edge sidebar"));
+    maybe_save_frame(&mut app, &pair.here.0, "compact-result");
+    app.click("button terminals");
+    see(&mut app, "switcher card ");
+    app.ask("commit #1");
+    maybe_save_frame(&mut app, &pair.here.0, "compact-picker");
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "pane 1 ");
+    assert!(!app.scene().contains("switcher card "));
+    app.ask("agent-inbox");
+    see(&mut app, "inbox row studio 2 ");
+}

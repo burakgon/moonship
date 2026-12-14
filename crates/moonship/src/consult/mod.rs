@@ -243,6 +243,42 @@ impl Book {
         self.pending_for(terminal).filter(|t| t.state == State::Paused)
     }
 
+    /// Overview for a human using the App. A helper's terminal can close
+    /// before its result is reviewed. Keep every open or uncollected turn
+    /// and the latest result per helper, without transferring large prompts,
+    /// keys or answers on every update. Get reads the original by receipt.
+    pub fn overview(&self) -> Vec<Turn> {
+        fn preview(text: &str) -> String {
+            let mut chars = text.chars();
+            let mut short: String = chars.by_ref().take(256).collect();
+            if chars.next().is_some() {
+                short.push('…');
+            }
+            short
+        }
+        self.0.iter().rev().filter(|t| {
+            t.open() || t.unread || self.latest(t.terminal).is_some_and(|last| last.id == t.id)
+        }).map(|t| {
+            let mut row = t.clone();
+            row.question.text = preview(&t.question.text);
+            row.question.key.clear();
+            row.answer = preview(&t.answer);
+            row
+        }).collect()
+    }
+
+    /// A Sidebar subscriber only needs a new Overview when a turn is
+    /// added, delivered or changes state. Content never rides the Sidebar.
+    pub fn revision(&self) -> u64 {
+        if self.0.is_empty() { return 0; }
+        let mut bytes = Vec::with_capacity(36 * self.0.len());
+        for turn in &self.0 {
+            bytes.extend_from_slice(turn.id.as_bytes());
+            bytes.extend([0, turn.state as u8, turn.unread.into(), turn.ran.into()]);
+        }
+        u64::from_le_bytes(*crate::sys::sha256(&bytes).first_chunk().unwrap()).max(1)
+    }
+
     pub fn inbox(&self, parent: u32) -> Vec<Turn> {
         self.0
             .iter()
@@ -443,16 +479,21 @@ pub fn receipt() -> Result<String, String> {
 #[derive(Debug, PartialEq)]
 pub enum Call {
     Ask { question: Question, env: Vec<String> },
+    AskTab { question: Question, env: Vec<String> },
+    StartTab { question: Question, env: Vec<String> },
     Start { question: Question, env: Vec<String> },
     Get { id: String, history: bool },
     Next,
     Report { id: String, state: State, answer: String, ran: bool },
     Say { task: bool, text: String, key: String },
     Reply { parent: u32, id: String, text: String, key: String },
+    HumanReply { parent: u32, id: String, text: String, key: String },
     Resume { parent: u32, id: String },
     Cancel { parent: u32, id: String, queued_only: bool },
     Pending,
     Inbox { parent: u32 },
+    WaitInbox { parent: u32, millis: u32 },
+    Overview,
     Collected { id: String },
     Watch { seen: Vec<String> },
 }
@@ -460,8 +501,14 @@ pub enum Call {
 impl Call {
     pub fn write(&self, w: &mut Writer) {
         match self {
-            Self::Ask { question, env } | Self::Start { question, env } => {
-                w.u32(if matches!(self, Self::Start { .. }) { 6 } else { 1 });
+            Self::Ask { question, env } | Self::Start { question, env } | Self::AskTab { question, env } | Self::StartTab { question, env } => {
+                w.u32(match self {
+                    Self::Ask { .. } => 1,
+                    Self::Start { .. } => 6,
+                    Self::AskTab { .. } => 15,
+                    Self::StartTab { .. } => 17,
+                    _ => unreachable!(),
+                });
                 question.write(w);
                 w.strs(env);
             }
@@ -485,8 +532,8 @@ impl Call {
             Self::Say { task, text, key } => {
                 w.u32(5).u32((*task).into()).str(text).str(key);
             }
-            Self::Reply { parent, id, text, key } => {
-                w.u32(7).u32(*parent).str(id).str(text).str(key);
+            Self::Reply { parent, id, text, key } | Self::HumanReply { parent, id, text, key } => {
+                w.u32(if matches!(self, Self::HumanReply { .. }) { 18 } else { 7 }).u32(*parent).str(id).str(text).str(key);
             }
             Self::Resume { parent, id } => {
                 w.u32(8).u32(*parent).str(id);
@@ -496,6 +543,12 @@ impl Call {
             }
             Self::Pending => {
                 w.u32(10);
+            }
+            Self::Overview => {
+                w.u32(14);
+            }
+            Self::WaitInbox { parent, millis } => {
+                w.u32(16).u32(*parent).u32(*millis);
             }
             Self::Inbox { parent } => {
                 w.u32(11).u32(*parent);
@@ -535,6 +588,11 @@ impl Call {
             11 => Self::Inbox { parent: r.u32()? },
             12 => Self::Collected { id: r.str()? },
             13 => Self::Watch { seen: r.strs()? },
+            14 => Self::Overview,
+            15 => Self::AskTab { question: Question::read(r)?, env: r.strs()? },
+            16 => Self::WaitInbox { parent: r.u32()?, millis: r.u32()? },
+            17 => Self::StartTab { question: Question::read(r)?, env: r.strs()? },
+            18 => Self::HumanReply { parent: r.u32()?, id: r.str()?, text: r.str()?, key: r.str()? },
             _ => return None,
         })
     }

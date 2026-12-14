@@ -27,7 +27,7 @@ extension Computer {
 extension Facts {
     var accent: Color {
         if exitStatus != nil { return .secondary }
-        switch status {
+        switch attentionStatus {
         case "blocked": return StatusInk.waiting.color
         case "done": return StatusInk.finished.color
         case "working": return StatusInk.working.color
@@ -37,8 +37,9 @@ extension Facts {
     }
     var glyph: String {
         if exitStatus != nil { return "stop.circle" }
+        if questions > 0 && attentionKind == "question" { return "questionmark.bubble.fill" }
         if conversation { return "bubble.left.and.bubble.right" }
-        switch status {
+        switch attentionStatus {
         case "blocked": return "hand.raised.fill"
         case "done": return "checkmark.circle"
         case "working": return "waveform"
@@ -49,12 +50,12 @@ extension Facts {
     var subtitle: String { statusLine(includeApp: true) }
     func statusLine(includeApp: Bool) -> String {
         if exitStatus != nil { return String(localized: "Exited") }
-        if !status.isEmpty {
+        if !attentionStatus.isEmpty {
             let word: String =
-                switch status {
+                switch attentionStatus {
                 case "working": String(localized: "Working")
                 case "blocked":
-                    switch kind {
+                    switch attentionKind {
                     case "question": String(localized: "Needs a reply")
                     case "permission": String(localized: "Needs approval")
                     case "auth": String(localized: "Sign in required")
@@ -107,8 +108,10 @@ struct TerminalRow: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(verbatim: f.displayName).font(.subheadline.weight(selected ? .semibold : .medium))
                         .lineLimit(3).truncationMode(.middle)
-                    Text(verbatim: f.subtitle).font(.caption).foregroundStyle(f.status.isEmpty ? theme.muted : f.accent)
-                        .lineLimit(3)
+                    Text(verbatim: f.subtitle).font(.caption).foregroundStyle(
+                        f.attentionStatus.isEmpty ? theme.muted : f.accent
+                    )
+                    .lineLimit(3)
                     HStack(spacing: 8) {
                         if helper { Image(systemName: "arrow.turn.down.right").accessibilityLabel("Helper") }
                         Text(verbatim: "#\(id)").monospacedDigit()
@@ -127,14 +130,15 @@ struct TerminalRow: View {
                 if !narrow {
                     Image(systemName: f.glyph).font(.system(size: 15, weight: .medium))
                         .frame(width: 32, height: 32)
-                        .foregroundStyle(f.status.isEmpty ? (selected ? theme.tint : .primary) : f.accent)
+                        .foregroundStyle(f.attentionStatus.isEmpty ? (selected ? theme.tint : .primary) : f.accent)
                         .background(
-                            (f.status.isEmpty ? theme.tint : f.accent).opacity(0.10), in: .rect(cornerRadius: 10))
+                            (f.attentionStatus.isEmpty ? theme.tint : f.accent).opacity(0.10),
+                            in: .rect(cornerRadius: 10))
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: f.displayName).font(.subheadline.weight(selected ? .semibold : .medium)).lineLimit(1)
-                    TerminalStatusLine(facts: f, lines: f.status.isEmpty ? 1 : 2)
-                        .font(.caption).foregroundStyle(f.status.isEmpty ? theme.muted : f.accent)
+                    TerminalStatusLine(facts: f, lines: f.attentionStatus.isEmpty ? 1 : 2)
+                        .font(.caption).foregroundStyle(f.attentionStatus.isEmpty ? theme.muted : f.accent)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if host.layout.pins.contains(id) {
                     Image(systemName: "pin.fill").font(.caption2).foregroundStyle(theme.muted).accessibilityLabel(

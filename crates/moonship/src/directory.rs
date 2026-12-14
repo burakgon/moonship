@@ -47,6 +47,8 @@ pub struct Live {
     pub inferred: bool,
     pub accepting: bool,
     pub parent: u32,
+    pub kind: String,
+    pub questions: u32,
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -111,9 +113,14 @@ pub fn available() -> Vec<String> {
 }
 
 pub fn live() -> Result<Vec<Live>, String> {
-    Ok(match crate::cli::ask_running(&Request::Directory) {
+    let reply = match crate::cli::ask_running(&Request::Activity) {
+        Ok(Some(Reply::Failed { reason })) if reason == "malformed request" => crate::cli::ask_running(&Request::Directory),
+        Err(e) if crate::bridge::selected().is_some() && matches!(e.kind(),std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::BrokenPipe) => crate::cli::ask_running(&Request::Directory),
+        result => result,
+    };
+    Ok(match reply {
         Ok(None) => Vec::new(),
-        Ok(Some(Reply::Directory(entries))) => entries,
+        Ok(Some(Reply::Activity(entries) | Reply::Directory(entries))) => entries,
         Ok(Some(Reply::Failed { reason })) if reason == "malformed request" => {
             return Err("the running Core predates agent discovery, update Moonship first".into());
         }
@@ -125,7 +132,7 @@ pub fn live() -> Result<Vec<Live>, String> {
 /// Query the other installation once for the App's menu, off the UI
 /// thread. A CLI invocation always gets a fresh list. The local PATH is
 /// irrelevant to a program that will run on the other computer.
-fn remote_programs() -> Result<Vec<(String, &'static str)>, String> {
+pub fn remote_programs() -> Result<Vec<(String, &'static str)>, String> {
     let Some(Reply::Text { text }) = crate::cli::ask_running(&Request::Programs).map_err(|e| e.to_string())? else {
         return Err("could not list the other computer's agent programs".into());
     };
@@ -161,13 +168,15 @@ pub fn show(json: bool) -> Result<(), String> {
             .iter()
             .map(|e| {
                 format!(
-                    r#"{{"terminal":{},"app":{},"status":{},"inferred":{},"accepting":{},"parent":{}}}"#,
+                    r#"{{"terminal":{},"app":{},"status":{},"inferred":{},"accepting":{},"parent":{},"kind":{},"openAsyncQuestions":{}}}"#,
                     e.terminal,
                     quoted(&e.app),
                     quoted(&e.status),
                     e.inferred,
                     e.accepting,
-                    e.parent
+                    e.parent,
+                    quoted(&e.kind),
+                    e.questions
                 )
             })
             .collect::<Vec<_>>();
@@ -180,7 +189,8 @@ pub fn show(json: bool) -> Result<(), String> {
             let source = if e.inferred { "inferred" } else { "reported" };
             let availability = if e.accepting { "accepting" } else { "status-only" };
             let parent = if e.parent == 0 { String::new() } else { format!("\t{}", e.parent) };
-            println!("live\t{}\t{}\t{}\t{source}\t{availability}{parent}", e.terminal, e.app.replace(char::is_control, " "), e.status);
+            let attention = if e.questions == 0 { String::new() } else { format!("\tquestions={}", e.questions) };
+            println!("live\t{}\t{}\t{}\t{source}\t{availability}{parent}{attention}", e.terminal, e.app.replace(char::is_control, " "), e.status);
         }
     }
     Ok(())

@@ -238,7 +238,7 @@ fn hex_pair(hex: &[u8]) -> u8 {
 }
 
 /// A UUID as agents write them: 8, 4, 4, 4 and 12 hexadecimal digits.
-fn uuid(id: &str) -> bool {
+pub(crate) fn uuid(id: &str) -> bool {
     let groups: Vec<&str> = id.split('-').collect();
     groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
 }

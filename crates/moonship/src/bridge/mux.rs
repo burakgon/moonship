@@ -910,7 +910,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
             }
             *env = vars;
         }
-        Request::Consult(Call::Ask { question, env } | Call::Start { question, env })
+        Request::Consult(Call::Ask { question, env } | Call::Start { question, env } | Call::AskTab { question, env } | Call::StartTab { question, env })
         | Request::LegacyConsult(Call::Ask { question, env } | Call::Start { question, env }) => {
             // Only the Core on the host knows the opening Terminal's folder.
             question.cwd.clear();
@@ -919,14 +919,15 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         }
         Request::LegacyConsult(Call::Get { .. })
         | Request::Consult(
-            Call::Get { .. } | Call::Inbox { .. } | Call::Reply { .. } | Call::Cancel { .. }
+            Call::Get { .. } | Call::Inbox { .. } | Call::WaitInbox { .. } | Call::Overview
+            | Call::Reply { .. } | Call::HumanReply { .. } | Call::Cancel { .. }
             | Call::Resume { .. } | Call::Collected { .. },
         ) => {}
         // Neither protocol allows a Bridge to act as the running Helper.
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
         Request::DevelopmentServers | Request::Preview { .. } | Request::Review(_) | Request::Workspace(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
-        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } => return Err(invalid()),
+        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } | Request::QuestionEvent { .. } => return Err(invalid()),
         _ => {}
     }
     Ok(request.encode())

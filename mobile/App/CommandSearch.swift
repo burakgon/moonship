@@ -99,7 +99,7 @@ struct CommandSearch {
             status = "exited stopped sonlandı durdu"
         } else {
             status =
-                switch facts.status {
+                switch facts.attentionStatus {
                 case "blocked": "blocked waiting attention yanıtını bekliyor"
                 case "working": "working running çalışıyor"
                 case "done": "done finished completed bitti tamamlandı"
@@ -111,7 +111,7 @@ struct CommandSearch {
         let unread = host.layout.unseen.contains(facts.id) ? "unread okunmamış" : ""
         let pinned = host.layout.pins.contains(facts.id) ? "pinned sabitlenmiş" : ""
         let reason: String =
-            switch facts.kind {
+            switch facts.attentionKind {
             case "question": "question reply soru yanıt"
             case "permission": "permission approval izin onay"
             case "auth": "auth sign in giriş"
@@ -122,7 +122,8 @@ struct CommandSearch {
         let folder = query.contains("/") ? facts.folder : (facts.folder as NSString).lastPathComponent
         let details = [
             host.profile.name, "#" + number, folder, facts.app, facts.program, facts.message,
-            status, host.online && facts.exitStatus == nil && facts.status == "blocked" ? reason : "", unread, pinned,
+            status, host.online && facts.exitStatus == nil && facts.attentionStatus == "blocked" ? reason : "", unread,
+            pinned,
         ]
         return score(facts.displayName, details.joined(separator: " "))
     }
@@ -139,6 +140,7 @@ extension WorkspaceKey {
         switch shortcut {
         case "⌘P": "square.grid.2x2"
         case "⇧⌘A": "waveform.path"
+        case "⌥⌘I": "tray"
         case "⇧⌘K": "laptopcomputer"
         case "⌘,": "gearshape"
         case "⌃⌘S": "sidebar.left"
@@ -175,6 +177,7 @@ extension WorkspaceKey {
     var keywords: String {
         switch shortcut {
         case "⇧⌘J": "next waiting agent question sıradaki asistan soru"
+        case "⌥⌘I": "agent inbox questions tasks replies results ajan gelen kutusu görev yanıt soru"
         case "⌘D": "split pane right bolme sag"
         case "⌃⌘D": "split best fit automatic otomatik böl"
         case "⌥⌘D": "split pane left bolme sol"

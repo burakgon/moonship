@@ -893,6 +893,36 @@ private func credentials() throws -> (Endpoint, Credential) {
         let last = try await result(second.id, expected: .answered)
         #expect(last.answer.contains("assign") && last.task)
         #expect(try await client.request(.close(first.terminal, [])) == .done)
+
+        // From the mobile bridge, a visible tab remains addressable and a
+        // human clarification still returns the answer to the opening agent.
+        let tab = Request.askTab(
+            parent: parent, agent: "orbit-check", model: "", task: true, text: "Ask for a color", key: "tab-one")
+        guard case .turns(let initial) = try await client.request(tab), let job = initial.first else {
+            throw BridgeFailure.malformed
+        }
+        let request = try await result(job.id, expected: .needsInput)
+        guard case .turns(let overview) = try await client.request(.agentOverview),
+            let preview = overview.first(where: { $0.id == job.id })
+        else { throw BridgeFailure.malformed }
+        #expect(preview.question == request.question && preview.key.isEmpty)
+        #expect(!preview.folder.isEmpty && preview.folder == request.folder)
+        #expect(preview.task && preview.state == .needsInput)
+        #expect(try await client.request(.agentTurn(job.id)) == .turns([request]))
+        let respond = Request.humanReply(parent, job.id, "Blue", "user-answered")
+        guard case .turns(let reply) = try await client.request(respond), let next = reply.first else {
+            throw BridgeFailure.malformed
+        }
+        let done = try await result(next.id, expected: .answered)
+        #expect(done.isUser && done.task && done.terminal == job.terminal && done.unread)
+        guard case .turns(let reports) = try await client.request(.inbox(parent)) else { throw BridgeFailure.malformed }
+        #expect(reports.contains(done))
+        guard case .turns(let repeated) = try await client.request(respond) else { throw BridgeFailure.malformed }
+        #expect(repeated.first?.id == done.id)
+        await #expect(throws: BridgeFailure.self) {
+            try await client.request(.humanReply(parent, job.id, "Red", "second-user"))
+        }
+        #expect(try await client.request(.close(job.terminal, [])) == .done)
     }
 
     @MainActor private func echoes(_ link: Link, _ id: TerminalID) async throws -> [Duration] {

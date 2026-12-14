@@ -68,33 +68,22 @@ fn socket() -> std::path::PathBuf {
     Runtime::locate().dir.join("browser.sock")
 }
 
-pub fn run(args: &[&str]) -> Result<(), String> {
-    if matches!(args, [] | ["help" | "--help" | "-h"]) {
-        #[cfg(target_os = "linux")]
-        println!("{}", HELP.replace("Open Moonship.app", "Start the installed desktop with 'moonship app'"));
-        #[cfg(not(target_os = "linux"))]
-        println!("{HELP}");
-        return Ok(());
-    }
-    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|id| id.parse::<u32>().ok()).unwrap_or_default();
-    // The path belongs to the CLI, never to a web page or the App.
-    let (args, output) = match args {
-        ["screenshot" | "fullpage", _, path] => (&args[..2], Some(*path)),
-        ["screenshot" | "fullpage", ..] => return Err(format!("usage: moonship browser {} <page> <path>", args[0])),
-        ["attachment", _, _, path] | ["record", _, "stop", path] => (&args[..3], Some(*path)),
-        ["attachment", ..] => return Err("usage: moonship browser attachment <page> <id> <path>".into()),
-        ["record", _, "start"] => (args, None),
-        ["record", ..] => return Err("usage: moonship browser record <page> start | stop <path>".into()),
-        _ => (args, None),
-    };
+/// Only status is a public liveness check. It does not load a page or
+/// disclose the tabs, selected window or browser profile.
+pub fn available() -> bool {
+    exchange(0, &["status"], Duration::from_millis(300)).is_ok_and(|s| s == b"available\n")
+}
+
+pub(crate) fn exchange(terminal: u32, args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> {
+    if args.iter().any(|arg| arg.contains('\0')) { return Err("invalid browser argument".into()); }
     let command = format!("{terminal}\0{}", args.join("\0"));
     if command.len() as u64 > LIMIT {
         return Err("browser command too long".into());
     }
     let exchange = || -> io::Result<(u8, Vec<u8>)> {
         let mut s = UnixStream::connect(socket()).map_err(|_| io::Error::other(UNAVAILABLE))?;
-        s.set_read_timeout(Some(Duration::from_secs(40)))?;
-        s.set_write_timeout(Some(Duration::from_secs(3)))?;
+        s.set_read_timeout(Some(timeout))?;
+        s.set_write_timeout(Some(timeout.min(Duration::from_secs(3))))?;
         s.write_all(command.as_bytes())?;
         s.shutdown(Shutdown::Write)?;
         // A short write must not create a plausible but truncated file.
@@ -114,6 +103,30 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         // Exception messages may contain text supplied by the site.
         return Err(String::from_utf8_lossy(data).replace(char::is_control, " "));
     }
+    Ok(reply)
+}
+
+pub fn run(args: &[&str]) -> Result<(), String> {
+    if matches!(args, [] | ["help" | "--help" | "-h"]) {
+        #[cfg(target_os = "linux")]
+        println!("{}", HELP.replace("Open Moonship.app", "Start the installed desktop with 'moonship app'"));
+        #[cfg(not(target_os = "linux"))]
+        println!("{HELP}");
+        return Ok(());
+    }
+    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|id| id.parse::<u32>().ok()).unwrap_or_default();
+    // The path belongs to the CLI, never to a web page or the App.
+    let (args, output) = match args {
+        ["screenshot" | "fullpage", _, path] => (&args[..2], Some(*path)),
+        ["screenshot" | "fullpage", ..] => return Err(format!("usage: moonship browser {} <page> <path>", args[0])),
+        ["attachment", _, _, path] | ["record", _, "stop", path] => (&args[..3], Some(*path)),
+        ["attachment", ..] => return Err("usage: moonship browser attachment <page> <id> <path>".into()),
+        ["record", _, "start"] => (args, None),
+        ["record", ..] => return Err("usage: moonship browser record <page> start | stop <path>".into()),
+        _ => (args, None),
+    };
+    let reply = exchange(terminal, args, Duration::from_secs(40))?;
+    let data = reply.as_slice();
     if let Some(path) = output {
         let png = data.starts_with(b"\x89PNG\r\n\x1a\n");
         let video = data.get(4..8) == Some(b"ftyp");

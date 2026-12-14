@@ -265,6 +265,7 @@ pub struct Layout {
     names: BTreeMap<u32, String>,
     /// The live Keeper holds these for the next Core. restorable() omits them.
     pub consultations: crate::consult::Book,
+    pub questions: crate::questions::Open,
 }
 
 /// The most characters a name of a Terminal has: far more than a row of the
@@ -478,12 +479,30 @@ impl Layout {
         self.tokens.remove(&id);
         self.resumes.remove(&id);
         self.names.remove(&id);
+        self.questions.clear(id);
+    }
+
+    pub fn new_questions(&mut self, id: u32, already_reported: bool) {
+        self.unseen.insert(id);
+        if !already_reported {
+            *self.marks.entry(id).or_default() += 1;
+        }
+    }
+
+    pub fn questions_ended(&mut self, id: u32) {
+        if !matches!(self.judged.get(&id), Some(vt::Status::Blocked | vt::Status::Done | vt::Status::Error)) {
+            self.unseen.remove(&id);
+        }
     }
 
     /// Judges a Terminal's Status, `None` for a program that is no Agent: a
     /// change into Blocked, Done or error marks it unseen, and counts; any
     /// other change unmarks it. Returns whether anything changed.
     pub fn judge(&mut self, id: u32, status: Option<vt::Status>) -> bool {
+        self.judge_record(id, status, None)
+    }
+
+    pub fn judge_record(&mut self, id: u32, status: Option<vt::Status>, kind: Option<vt::Kind>) -> bool {
         if self.judged.get(&id).copied() == status {
             return false;
         }
@@ -493,8 +512,9 @@ impl Layout {
         };
         if matches!(status, Some(vt::Status::Blocked | vt::Status::Done | vt::Status::Error)) {
             self.unseen.insert(id);
-            *self.marks.entry(id).or_default() += 1;
-        } else {
+            let repeated = status == Some(vt::Status::Blocked) && kind == Some(vt::Kind::Question) && self.questions.count(id) != 0;
+            if !repeated { *self.marks.entry(id).or_default() += 1; }
+        } else if self.questions.count(id) == 0 {
             self.unseen.remove(&id);
         }
         true
@@ -542,7 +562,7 @@ impl Layout {
         match self.inferred.get_mut(&id) {
             Some(inferred) if inferred.0 == vt::Status::Blocked => {
                 *inferred = (vt::Status::Idle, String::new());
-                self.unseen.remove(&id);
+                if self.questions.count(id) == 0 { self.unseen.remove(&id); }
                 true
             }
             _ => false,
@@ -559,7 +579,7 @@ impl Layout {
     /// user any more. Returns whether anything changed.
     pub fn guess_over(&mut self, id: u32) -> bool {
         let Some((status, _)) = self.inferred.remove(&id) else { return false };
-        if status == vt::Status::Blocked {
+        if status == vt::Status::Blocked && self.questions.count(id) == 0 {
             self.unseen.remove(&id);
         }
         true
@@ -617,6 +637,7 @@ impl Layout {
             unseen: self.unseen.iter().copied().collect(),
             helpers: self.helpers.clone(),
             focus: self.focus,
+            inbox_revision: self.consultations.revision(),
         }
     }
 
@@ -794,7 +815,7 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(if self.consultations.all().is_empty() { 8 } else { VERSION });
+        w.tag(if !self.questions.is_empty() { VERSION } else if self.consultations.all().is_empty() { 8 } else { 9 });
         self.helpers.write_rows(&self.rows, &mut w);
         let ids = |w: &mut Writer, ids: &BTreeSet<u32>| {
             w.u32(ids.len() as u32);
@@ -846,8 +867,11 @@ impl Layout {
         for (&id, name) in &self.names {
             w.u32(id).str(name);
         }
-        if !self.consultations.all().is_empty() {
+        if !self.consultations.all().is_empty() || !self.questions.is_empty() {
             self.consultations.write(&mut w);
+        }
+        if !self.questions.is_empty() {
+            self.questions.write(&mut w);
         }
         w.finish()
     }
@@ -944,6 +968,9 @@ impl Layout {
         if version >= 9 {
             layout.consultations = crate::consult::Book::read(&mut r)?;
         }
+        if version >= 10 {
+            layout.questions = crate::questions::Open::read(&mut r, version >= 11)?;
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -958,8 +985,10 @@ impl Layout {
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
 /// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
 /// folders, 7 the secrets and how programs may be resumed, 8 the names,
-/// 9 live consultations. A layout without them keeps the previous encoding.
-const VERSION: u8 = 9;
+/// 9 live consultations, 10 active questions and 11 recently closed item
+/// digests to ignore replayed hook messages. Write older encodings
+/// when no new data is present, in particular for the reboot file.
+const VERSION: u8 = 11;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.
@@ -1166,6 +1195,7 @@ pub struct Sidebar {
     pub unseen: Vec<u32>,
     pub helpers: Helpers,
     pub focus: Option<u32>,
+    pub inbox_revision: u64,
 }
 
 impl Sidebar {
@@ -1183,6 +1213,7 @@ impl Sidebar {
         }
         self.helpers.write(w);
         w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
+        if self.inbox_revision != 0 { w.u64(self.inbox_revision); }
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -1199,7 +1230,9 @@ impl Sidebar {
         };
         let (pinned, unseen) = (ids()?, ids()?);
         let helpers = Helpers::read(r, &mut rows)?;
-        Some(Sidebar { rows, pinned, unseen, helpers, focus: r.u32()?.checked_sub(1) })
+        let focus = r.u32()?.checked_sub(1);
+        let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision })
     }
 }
 

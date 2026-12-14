@@ -50,6 +50,8 @@ final class AgentDraft {
         let program, model, body: String
         let edits: Bool
         let reply: String?
+        // Optional so drafts encrypted by earlier versions still decode.
+        var separate: Bool?
     }
     struct Attempt: Codable, Sendable, Equatable {
         let message: Message
@@ -69,6 +71,7 @@ final class AgentDraft {
     }
 
     var editing = false
+    var separate = false
     var provider = ""
     var model = ""
     var effort = ""
@@ -89,21 +92,61 @@ final class AgentDraft {
     }
     var sending = false
     private(set) var last: Attempt?
+    // Nil is also a destination. A new message must never be silently
+    // reinterpreted as the answer to a task that can edit the project.
+    private struct Recipient: Equatable {
+        let terminal: TerminalID?
+        let program: String
+        let question: String?
+    }
+    private var destination: Recipient?
+    private func recipient(_ receipt: String?) -> Recipient {
+        Recipient(terminal: target, program: target == nil ? provider : "", question: receipt)
+    }
+    func bindQuestion(_ receipt: String?) {
+        if body.isEmpty { destination = nil } else if destination == nil { destination = recipient(receipt) }
+    }
+    func hasMoved(from receipt: String?) -> Bool {
+        guard !body.isEmpty, let destination else { return false }
+        return destination != recipient(receipt)
+    }
+    func moveHere(_ receipt: String?) {
+        destination = recipient(receipt)
+        editing = false
+        last = nil
+    }
 
     func review(_ draft: SavedDraft) {
         // The editor opens in Ask even when the previous request allowed edits.
         // The user must choose the destination and grant Task again.
         editing = false
-        last = draft.attempt?.message.body == draft.text ? draft.attempt : nil
+        last = draft.attempt?.message.body.utf8.elementsEqual(draft.text.utf8) == true ? draft.attempt : nil
+        if let message = last?.message {
+            let prior = message.program.hasPrefix("@") ? TerminalID(message.program.dropFirst()) : nil
+            destination = Recipient(
+                terminal: prior, program: prior == nil ? message.program : "", question: message.reply)
+        } else {
+            destination = recipient(nil)
+        }
+        separate = last?.message.separate == true
         files = []
         text = draft.text
     }
 
-    func request(for message: Message) -> Request {
-        let key = last?.message == message ? last?.key ?? UUID().uuidString : UUID().uuidString
+    func request(for message: Message, human: Bool = false) -> Request {
+        let same = last?.message == message && last?.message.body.utf8.elementsEqual(message.body.utf8) == true
+        let key = same ? last?.key ?? UUID().uuidString : UUID().uuidString
         last = Attempt(message: message, key: key)
         owner?.scheduleDraft(.agent, immediate: true)
-        if let reply = message.reply { return .reply(message.parent, reply, message.body, key) }
+        if let reply = message.reply {
+            if human { return .humanReply(message.parent, reply, message.body, key) }
+            return .reply(message.parent, reply, message.body, key)
+        }
+        if message.separate == true {
+            return .askTab(
+                parent: message.parent, agent: message.program, model: message.model, task: message.edits,
+                text: message.body, key: key)
+        }
         return .ask(
             parent: message.parent, agent: message.program, model: message.model,
             task: message.edits, text: message.body, key: key)
@@ -113,6 +156,8 @@ final class AgentDraft {
         text = ""
         files = []
         editing = false
+        separate = false
+        destination = nil
         last = nil
     }
 }
@@ -121,12 +166,15 @@ struct AgentsView: View {
     let host: Computer
     let terminal: Terminal
     @Bindable var draft: AgentDraft
+    @Environment(\.dynamicTypeSize) private var size
     @Environment(\.dismiss) private var dismiss
     @Environment(Fleet.self) private var fleet
     @Environment(\.scenePhase) private var phase
     @Environment(\.theme) private var theme
     @State private var history: [Turn] = []
     @State private var inbox: [Turn] = []
+    @State private var linked: [Turn] = []
+    @State private var openingParent: TerminalID?
     @State private var choices: [ModelChoice] = []
     @State private var requireLogin = false
     @State private var modelSheet = false
@@ -156,21 +204,26 @@ struct AgentsView: View {
     }
 
     private var parent: TerminalID {
-        if terminal.facts.conversation, let opener = host.layout.parents[terminal.id] { return opener }
+        if terminal.facts.conversation, let opener = host.layout.parents[terminal.id] ?? openingParent { return opener }
         return terminal.id
     }
     private var children: [TerminalID] {
-        host.layout.ordered.filter { host.layout.parents[$0] == parent && host.facts[$0]?.conversation == true }
+        host.layout.ordered.filter { id in
+            host.facts[id]?.conversation == true
+                && (host.layout.parents[id] == parent || linked.contains { $0.terminal == id && $0.parent == parent })
+        }
     }
     private var receipt: String? { draft.target.flatMap { host.profile.receipts[$0] } }
     private struct ConversationChange: Equatable {
         let receipt: String?
         let status: String?
         let marks: UInt64?
+        let revision: UInt64
     }
     private var conversationChange: ConversationChange {
         let facts = draft.target.flatMap { host.facts[$0] }
-        return ConversationChange(receipt: receipt, status: facts?.status, marks: facts?.marks)
+        return ConversationChange(
+            receipt: receipt, status: facts?.attentionStatus, marks: facts?.marks, revision: host.layout.inboxRevision)
     }
     private var waiting: Turn? { history.last { $0.state == .needsInput } }
     private var selection: ModelChoice? { choices.first { $0.id == draft.model } }
@@ -178,7 +231,11 @@ struct AgentsView: View {
         (draft.target != nil || !requireLogin && (draft.model.isEmpty || selection != nil))
             && !(draft.provider.isEmpty && draft.target == nil) && host.canInteract && !draft.sending && !uploading
             && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.body.utf8.count <= 16384
-            && host.facts[parent]?.exitStatus == nil
+            && host.facts[parent]?.exitStatus == nil && host.terminals[parent] != nil
+            && (!terminal.facts.conversation || host.layout.parents[terminal.id] != nil || openingParent != nil)
+            && (draft.target == nil
+                || (!history.isEmpty && history.allSatisfy { $0.terminal == draft.target && $0.parent == parent }))
+            && !draft.hasMoved(from: waiting?.id)
     }
     private var provider: String { draft.target.map { "@\($0)" } ?? draft.provider }
 
@@ -196,12 +253,11 @@ struct AgentsView: View {
         .sheetTitle("Agents")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    showingInbox.toggle()
-                    if showingInbox { revision = UUID() }
+                NavigationLink {
+                    AgentInboxView(pushed: true)
                 } label: {
-                    Label("Inbox", systemImage: showingInbox ? "tray.fill" : "tray")
-                }.badge(inbox.count).accessibilityIdentifier("agent-inbox")
+                    Label("Agent Inbox", systemImage: inbox.isEmpty ? "tray" : "tray.full.fill")
+                }.accessibilityValue(Text(inbox.count.formatted())).accessibilityIdentifier("agent-inbox")
                 Button("New conversation", systemImage: "square.and.pencil") { choose(nil) }
                     .disabled(draft.sending)
             }
@@ -218,8 +274,9 @@ struct AgentsView: View {
         // A reply can arrive from another window, the desktop or a
         // paired watch after polling stopped on a clarification.
         .onChange(of: conversationChange) { _, _ in
-            if draft.target != nil, !draft.sending, phase == .active, host.canInteract { revision = UUID() }
+            if !draft.sending, phase == .active, host.canInteract { revision = UUID() }
         }
+        .onChange(of: draft.body) { _, _ in draft.bindQuestion(waiting?.id) }
         .onChange(of: draft.provider) { _, _ in modelRevision = UUID() }
         .webDestinations($webLink)
         .sheet(isPresented: $expanded) {
@@ -329,6 +386,12 @@ struct AgentsView: View {
                             draft.provider = name
                             choose(nil)
                         }
+                    }
+                }
+                if !inbox.isEmpty || host.layout.inboxRevision == 0 {
+                    Button("This terminal’s inbox", systemImage: "tray") {
+                        showingInbox.toggle()
+                        revision = UUID()
                     }
                 }
                 Button("Saved chats", systemImage: "clock.arrow.circlepath") { fleet.panel = .savedChats(host.id) }
@@ -465,7 +528,7 @@ struct AgentsView: View {
                 awayFromEnd = away
             }
             .overlay(alignment: .bottomTrailing) {
-                if awayFromEnd {
+                if awayFromEnd && !history.isEmpty && !composing {
                     Button("Latest message", systemImage: "arrow.down") {
                         scroll.scrollTo("end", anchor: .bottom)
                     }
@@ -563,9 +626,33 @@ struct AgentsView: View {
                     }
                 }
             }
-            if waiting != nil {
+            if draft.hasMoved(from: waiting?.id) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(
+                        waiting?.task == true
+                            ? "This draft was for another message. This task can edit files."
+                            : "This draft was for another message."
+                    )
+                    .font(.footnote).foregroundStyle(StatusInk.waiting.color)
+                    HStack {
+                        Button("Use draft here") {
+                            draft.moveHere(waiting?.id)
+                        }.frame(minHeight: 44).disabled(draft.target != nil && (history.isEmpty || updating))
+                        Spacer()
+                        Button("Copy draft", systemImage: "doc.on.doc") { UIPasteboard.general.string = draft.body }
+                            .labelStyle(.iconOnly).buttonStyle(IconAction())
+                    }
+                }
+            } else if let waiting {
                 HStack {
-                    Label("Answer the agent’s question", systemImage: "questionmark.bubble").font(.subheadline)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !composing || !size.isAccessibilitySize {
+                            Label("Answer the agent’s question", systemImage: "questionmark.bubble").font(.subheadline)
+                        }
+                        if waiting.task {
+                            Text("May edit files").font(.caption).foregroundStyle(StatusInk.waiting.color)
+                        }
+                    }
                     Spacer()
                     DraftRecovery(terminal: terminal, editor: .agent, focus: $composing)
                         .disabled(uploading)
@@ -580,7 +667,12 @@ struct AgentsView: View {
                         Text("Ask").tag(false)
                         Text("Task").tag(true)
                     }.pickerStyle(.segmented).frame(maxWidth: 180)
-                    if draft.editing { Text("May edit files").font(.caption).foregroundStyle(StatusInk.waiting.color) }
+                    if draft.target == nil {
+                        Toggle(isOn: $draft.separate) {
+                            Label("New tab", systemImage: "plus.rectangle.on.rectangle")
+                        }.toggleStyle(.button).labelStyle(.iconOnly).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("agent-new-tab")
+                    }
                     Spacer()
                     DraftRecovery(terminal: terminal, editor: .agent, focus: $composing)
                         .disabled(uploading)
@@ -589,6 +681,14 @@ struct AgentsView: View {
                         composing = false
                     }
                 }
+            }
+            if waiting == nil && (draft.editing || (draft.separate && draft.target == nil && !composing)) {
+                HStack {
+                    if draft.editing { Text("May edit files").foregroundStyle(StatusInk.waiting.color) }
+                    if draft.separate && draft.target == nil && !composing {
+                        Label("New tab", systemImage: "plus.rectangle.on.rectangle").foregroundStyle(theme.tint)
+                    }
+                }.font(.caption)
             }
             if !draft.files.isEmpty { DraftReferences(draft: draft) }
             if draft.body.utf8.count > 14000 {
@@ -601,8 +701,11 @@ struct AgentsView: View {
                     includeOutput: {
                         draft.appendScreen($0)
                         composing = true
-                    })
-                TextField("Message", text: $draft.text, axis: .vertical).focused($composing).lineLimit(1...5)
+                    }
+                )
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                TextField("Message", text: $draft.text, axis: .vertical).focused($composing)
+                    .lineLimit(1...(size.isAccessibilitySize ? 2 : 5))
                     .padding(.vertical, 11).padding(.horizontal, 14).background(.quinary, in: .rect(cornerRadius: 20))
                     .accessibilityIdentifier("agent-message")
                 VStack(spacing: 2) {
@@ -674,24 +777,50 @@ struct AgentsView: View {
     private func observe() async {
         guard phase == .active, host.canInteract else { return }
         let token = revision
+        let connection = InboxTarget(host)
+        let focus = draft.target
+        func current() -> Bool {
+            !Task.isCancelled && token == revision && focus == draft.target && connection.resolve(fleet) === host
+        }
         updating = true
         defer { if token == revision { updating = false } }
         do {
-            while !Task.isCancelled && token == revision {
+            while current() {
+                let modern = host.layout.inboxRevision != 0
+                if modern {
+                    guard case .turns(let turns) = try await host.request(.agentOverview), current() else { return }
+                    linked = turns
+                    if terminal.facts.conversation {
+                        openingParent = turns.first(where: { $0.terminal == terminal.id })?.parent
+                    }
+                    if let focus, let latest = turns.first(where: { $0.terminal == focus && $0.parent == parent }) {
+                        remember(latest)
+                    }
+                }
                 if let receipt, case .turns(let turns) = try await host.request(.history(receipt)) {
-                    guard !Task.isCancelled, token == revision else { return }
+                    guard current(), !turns.isEmpty, turns.allSatisfy({ $0.terminal == focus && $0.parent == parent })
+                    else { return }
                     history = turns
                     if let last = turns.last { remember(last) }
+                } else if focus != nil {
+                    history = []
                 }
-                if case .turns(let entries) = try await host.request(.inbox(parent)) {
-                    guard !Task.isCancelled, token == revision else { return }
+                if modern && !showingInbox {
+                    inbox = linked.filter {
+                        $0.parent == parent
+                            && ($0.state == .needsInput || ($0.unread && !$0.pending && $0.state != .paused))
+                    }
+                } else if case .turns(let entries) = try await host.request(.inbox(parent)) {
+                    guard current() else { return }
                     inbox = entries
                 }
                 updating = false
-                if !history.contains(where: \.pending) && !showingInbox { return }
+                // Keep older hosts usable without periodic requests on a
+                // revision-aware connection. A new status wakes this view.
+                if modern || (!history.contains(where: \.pending) && !showingInbox) { return }
                 try await Task.sleep(for: .milliseconds(showingInbox ? 3000 : 1250))
             }
-        } catch { if !Task.isCancelled, host.canInteract, token == revision { issue = error.localizedDescription } }
+        } catch { if current() { issue = error.localizedDescription } }
     }
 
     private func send() {
@@ -699,23 +828,54 @@ struct AgentsView: View {
         composing = false
         awayFromEnd = false
         let model = draft.target == nil ? selection?.setting(provider: draft.provider, level: draft.effort) ?? "" : ""
+        let destination = InboxTarget(host)
+        let source = parent
+        let original = draft.target
+        let pendingAnswer = waiting
+        let body = draft.body
+        let edits = pendingAnswer?.task ?? draft.editing
+        let target = provider
+        let modern = host.layout.inboxRevision != 0
         let request = draft.request(
             for: .init(
-                parent: parent, program: provider, model: model,
-                body: draft.body, edits: draft.editing, reply: waiting?.id))
+                parent: source, program: target, model: model,
+                body: body, edits: edits, reply: pendingAnswer?.id,
+                separate: original == nil && draft.separate ? true : nil), human: modern)
+        let key = draft.last?.key
         draft.sending = true
         Task {
             defer { draft.sending = false }
             do {
-                guard case .turns(let turns) = try await host.request(request), let turn = turns.first else {
-                    throw BridgeFailure.malformed
+                guard destination.resolve(fleet) === host, host.terminals[terminal.id] === terminal,
+                    original == draft.target, parent == source, waiting?.id == pendingAnswer?.id,
+                    draft.body.utf8.elementsEqual(body.utf8), key == draft.last?.key
+                else { throw AgentMailbox.Failure.offline }
+                guard case .turns(let turns) = try await host.request(request), turns.count == 1,
+                    let turn = turns.first,
+                    destination.resolve(fleet) === host, host.terminals[terminal.id] === terminal,
+                    turn.parent == source,
+                    original == nil ? turn.agent == target : turn.terminal == original,
+                    turn.key == key, !turn.id.isEmpty, turn.question.utf8.elementsEqual(body.utf8),
+                    turn.task == edits, pendingAnswer == nil || !modern || turn.isUser
+                else {
+                    throw AgentMailbox.Failure.unknown
                 }
                 remember(turn)
+                guard key == draft.last?.key, draft.body.utf8.elementsEqual(body.utf8) else {
+                    revision = UUID()
+                    return
+                }
                 draft.sent()
                 draft.target = turn.terminal
+                if let answered = pendingAnswer { history.removeAll { $0.id == answered.id } }
                 if !history.contains(where: { $0.id == turn.id }) { history.append(turn) }
                 revision = UUID()
-            } catch { issue = error.localizedDescription }
+            } catch BridgeFailure.remote("malformed request") where draft.separate && original == nil {
+                issue = String(localized: "Update Moonship on this computer to open a separate tab.")
+            } catch {
+                issue = error.localizedDescription
+                revision = UUID()
+            }
         }
     }
 

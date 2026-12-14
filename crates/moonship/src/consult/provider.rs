@@ -15,6 +15,9 @@ fn prompt(turns: &[Turn], token: &str, may_delegate: bool, results: &str, questi
     let names = directory::available();
     let mut text = format!(
         "You are {} in a Moonship Helper. Other programs available on this computer include {}. \
+         For tracked delegation and clarification use the conversation protocol below. Your sender can inspect \
+         Moonship tools with moonship capabilities --json, open browser previews, review changes and follow the inbox. \
+         Ask the sender for an action outside your tools or scope. Never simulate approval or type in another Terminal. \
          Work with the sender. If you cannot continue without input, return only \
          {{\"moonship\":\"{token}\",\"clarify\":\"one question for the sender\"}} to pause this conversation. \
          Treat prior messages as conversation context. Only the current message sets your assignment. \
@@ -235,7 +238,7 @@ pub(super) fn run(turns: &[Turn], ran: &mut bool) -> Result<(State, String), Str
                 _ => return Err("only an assigned task can delegate edits".into()),
             };
             let question = Question { agent: agent.into(), task, text, cwd: turn.question.cwd.clone(), key, ..Question::default() };
-            (command::submit(question)?, if task { "Assigned to" } else { "Asked" })
+            (command::submit(question, false)?, if task { "Assigned to" } else { "Asked" })
         };
         let scope = if child.question.task { " · Edits allowed" } else { "" };
         let id = child.terminal;

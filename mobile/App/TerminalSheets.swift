@@ -365,7 +365,7 @@ private struct TerminalMatch: View {
 
     var body: some View {
         let facts = host.facts[id] ?? Facts(id: id)
-        let tint = host.online && !facts.status.isEmpty ? facts.accent : theme.tint
+        let tint = host.online && !facts.attentionStatus.isEmpty ? facts.accent : theme.tint
         let name = facts.displayName
         let folder = (facts.folder as NSString).lastPathComponent
         let status = host.online ? facts.subtitle : String(localized: "Offline")

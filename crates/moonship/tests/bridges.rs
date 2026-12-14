@@ -313,6 +313,9 @@ fn changing_routes_keeps_the_original_computers_identity() {
     assert!(!pair.here.run(&["--on", "studio", "shutdown"]).status.success());
 }
 
+#[path = "agent_inbox/flows.rs"]
+mod agent_inbox;
+
 struct App {
     child: std::process::Child,
     output: std::io::BufReader<std::process::ChildStdout>,
@@ -760,6 +763,18 @@ echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let entries = pair.run(&["--on", "studio", "agents"]);
     assert!(entries.contains("program\tcodex\tavailable\n"), "{entries}");
+    let caps = pair.run(&["--on", "studio", "capabilities", "--json"]);
+    for field in [
+        r#""computer":"studio","remote":true,"core":"ready""#,
+        r#""terminal":null"#,
+        r#""canSignal":false"#,
+        r#""name":"codex","availability":"available","adapter":"built-in","skill":null"#,
+        "moonship --on studio ask --parent ID",
+        "moonship --on studio inbox --parent ID",
+    ] {
+        assert!(caps.contains(field), "{field}: {caps}");
+    }
+    assert!(!caps.contains("browser open") && !caps.contains("PRIVATE_TEST_VALUE"));
     let parent = pair.run(&[
         "--on",
         "studio",
@@ -1002,7 +1017,8 @@ impl App {
     }
     fn click(&mut self, what: &str) {
         let scene = self.scene();
-        let line = scene.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
+        let lines = scene.strip_prefix("ok ").unwrap_or(&scene);
+        let line = lines.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
             .unwrap_or_else(|| panic!("missing {what}: {scene}"));
         let b: Vec<i32> = line.split_whitespace().take(4).map(|n| n.parse().unwrap()).collect();
         self.ask(&format!("click {} {}", b[0]+b[2]/2, b[1]+b[3]/2));
@@ -1572,7 +1588,7 @@ fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
         here.ok(&["write", &id.to_string(), "\r"]);
     }
     until(|| app.ask("badge").trim() == "ok 7");
-    for (w, h, preview) in [(960, 544, 3), (520, 348, 2), (490, 239, 1)] {
+    for (w, h, preview) in [(960, 544, 3), (520, 348, 2), (520, 239, 1)] {
         app.ask(&format!("resize {w} {h}"));
         let scene = app.scene();
         let layout = scene.trim_start_matches("ok ");
@@ -1586,6 +1602,16 @@ fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
         assert!(y + height <= toolbar, "{scene}");
         maybe_save_frame(&mut app, &here.0, &format!("jump_backlog_{w}_{h}"));
     }
+    app.ask("resize 490 239");
+    let narrow = app.scene();
+    assert!(!narrow.contains("row 1 ") && narrow.contains("button terminals "), "{narrow}");
+    app.click("button terminals");
+    app.ask("commit izin");
+    let compact = app.scene();
+    assert_eq!(compact.matches("\nchoice ").count(), 2, "{compact}");
+    assert!(compact.contains("choice 3 ") && compact.contains("choice 6 "), "{compact}");
+    maybe_save_frame(&mut app, &here.0, "jump_backlog_compact");
+    send_key(&mut app, 0x35, 0);
     app.ask("resize 960 544");
     let scene = app.scene();
     let ids: Vec<_> = scene
@@ -2681,7 +2707,8 @@ fn the_submit_action_stays_inside_short_windows_including_after_validation() {
     let mut app=App::start(&here,&["app","--control"]);
     until(||app.scene().contains("pane 1 "));
     app.ask("resize 320 240");
-    app.click("add-computer sidebar");
+    app.click("button computers");
+    app.click("add computer");
     for expected in [" add\n","map error "]{
         let s=app.scene();
         assert!(s.contains(expected),"{s}");
@@ -2765,6 +2792,8 @@ exec /bin/cat
         app.click("workspace create");
         ready(&mut app,"pane 2 ");
         until(||host.ok(&["read","2"]).contains(if local{"opened:local:Orbit"}else{"opened:host:Orbit"}));
+        ready(&mut app,"button terminals ");
+        save(&mut app,"compact-session");
         let list=git(&["worktree","list","--porcelain"]);
         assert!(list.contains("better-search\nHEAD")&&list.contains("refs/heads/ms/better-search"),"{list}");
         assert_eq!(git(&["worktree","list","--porcelain"]).matches("worktree ").count(),3);

@@ -389,7 +389,7 @@ struct TerminalShelf: View {
 
     private func pane(_ id: TerminalID, selected: Bool, size: CGSize) -> some View {
         let facts = host.facts[id] ?? Facts(id: id)
-        let accent = facts.status.isEmpty ? theme.tint : facts.accent
+        let accent = facts.attentionStatus.isEmpty ? theme.tint : facts.accent
         return Button {
             zoom.choose(id, split: false, on: host, reduce: reduce)
         } label: {

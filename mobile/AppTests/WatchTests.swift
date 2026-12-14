@@ -31,7 +31,9 @@ struct WatchTests {
         #expect(!malformed.valid)
     }
 
-    private func history(_ state: Turn.State, answer: String, task: Bool = false) throws -> Reply {
+    private func history(
+        _ state: Turn.State, answer: String, task: Bool = false, response: (String, String)? = nil, parent: UInt32 = 1
+    ) throws -> Reply {
         var data = Data([22])
         func number(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
         func text(_ value: String) {
@@ -39,17 +41,17 @@ struct WatchTests {
             data.append(contentsOf: value.utf8)
         }
         number(1)
-        text("turn-1")
+        text(response == nil ? "turn-1" : "turn-2")
         number(2)
+        number(response == nil ? 1 : 2)
         number(1)
-        number(1)
-        number(4)
-        number(1)
+        number(response == nil ? 4 : 5)
+        number(parent)
         text("lab")
         text("")
         number(task ? 1 : 0)
-        text("previous question")
-        text("request-key")
+        text(response?.0 ?? "previous question")
+        text(response?.1 ?? "request-key")
         text("")
         number(state.rawValue)
         text(answer)
@@ -95,7 +97,11 @@ struct WatchTests {
         let inbox = WatchInbox { _, request in
             if case .history = request { return scenario.current }
             scenario.writes.append(request)
-            return completed
+            switch request {
+            case .reply(_, _, let text, let key), .ask(_, _, _, _, let text, let key):
+                return try self.history(.answered, answer: "Mavi", response: (text, key))
+            default: return completed
+            }
         }
         Preferences.shared.watch = false
         let list = WatchMessage(action: .list)
@@ -145,6 +151,43 @@ struct WatchTests {
         host.profile.keeper = Data(repeating: 9, count: 12)
         #expect(await inbox.handle(reply, active: { fleet }).status == .changed)
         #expect(scenario.writes.count == 2)
+    }
+
+    @Test func aWatchCanReplyToASeparateTabOnlyWhileItsParentAndReceiptMatch() async throws {
+        let old = Preferences.shared.watch
+        defer { Preferences.shared.watch = old }
+        Preferences.shared.watch = true
+        let (fleet, host) = setup()
+        host.layout.parents.removeAll()
+        host.layout.rows = [.terminal(1), .terminal(2)]
+        host.layout.inboxRevision = 44
+        host.profile.receipts.removeAll()
+        let waiting = try history(.needsInput, answer: "Which branch?", task: true)
+        let key = UUID()
+        let ack = try history(.running, answer: "", task: true, response: ("feature", key.uuidString))
+        let scenario = Scenario()
+        scenario.current = waiting
+        let inbox = WatchInbox { _, command in
+            if case .agentOverview = command { return scenario.current }
+            if case .history("turn-1") = command { return waiting }
+            scenario.writes.append(command)
+            return ack
+        }
+        let rows = await inbox.handle(.init(action: .list), active: { fleet })
+        let token = try #require(rows.rows.first?.id)
+        let item = try #require(await inbox.handle(.init(action: .read, target: token), active: { fleet }).detail)
+        #expect(item.action == .clarifyTask)
+        let reply = WatchMessage(action: .respond, target: token, revision: item.revision, body: "feature", key: key)
+        scenario.current = try history(.needsInput, answer: "Which branch?", task: true, parent: 3)
+        #expect(await inbox.handle(reply, active: { fleet }).status == .unavailable)
+        #expect(scenario.writes.isEmpty)
+        scenario.current = waiting
+        #expect(await inbox.handle(reply, active: { fleet }).status == .sent)
+        guard case .humanReply(1, "turn-1", "feature", key.uuidString) = scenario.writes.first else {
+            Issue.record("Expected an explicit human clarification in the original conversation")
+            return
+        }
+        #expect(scenario.writes.count == 1 && host.profile.receipts[2] == "turn-2")
     }
 
     @Test func lockingDuringVerificationAbortsWatchReplyAndDeliveryIsNeverRetried() async throws {
