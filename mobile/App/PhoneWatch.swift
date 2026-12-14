@@ -85,7 +85,7 @@ final class WatchInbox {
                     let token = Destination.token(profile: host.profile, id: id)
                 else { continue }
                 let phase: WristActivity.Phase
-                switch facts.status {
+                switch facts.attentionStatus {
                 case "blocked": phase = .waiting
                 case "working": phase = .working
                 case "done": phase = .done
@@ -154,12 +154,17 @@ final class WatchInbox {
         let connection = host.connectionID
         // Only a Moonship Helper can receive a reply. A status reported by
         // a shell is not a request for keyboard input or permission.
-        guard item.facts.conversation, let parent = host.layout.parents[id] else { return .status(.unavailable) }
+        guard item.facts.conversation else { return .status(.unavailable) }
+        let attached = host.layout.parents[id]
+        let modern = host.layout.inboxRevision != 0
+        let device = InboxDevice(host)
+        guard attached != nil || modern else { return .status(.unavailable) }
         func matches() -> Bool {
             Preferences.shared.watch && active() === fleet && !fleet.locked && !fleet.suspended && !fleet.finished
                 && fleet.computers.contains(where: { $0 === host }) && host.connectionID == connection
                 && host.canInteract && host.facts[id]?.conversation == true && host.facts[id]?.exitStatus == nil
-                && host.layout.parents[id] == parent && Destination.token(profile: host.profile, id: id) == token
+                && host.layout.parents[id] == attached && InboxDevice(host) == device
+                && Destination.token(profile: host.profile, id: id) == token
         }
         if call.action == .respond {
             guard sending.insert(token).inserted else { return .status(.busy) }
@@ -168,6 +173,17 @@ final class WatchInbox {
         var attempted = false
         do {
             var receipt = host.profile.receipts[id]
+            var opener = attached
+            if modern && (opener == nil || receipt == nil) {
+                guard case .turns(let turns) = try await perform(host, .agentOverview), matches(),
+                    let latest = turns.first(where: { $0.terminal == id }), attached == nil || attached == latest.parent
+                else { return .status(.changed) }
+                opener = latest.parent
+                receipt = latest.id
+            }
+            guard let parent = opener, let openerFacts = host.facts[parent], openerFacts.exitStatus == nil else {
+                return .status(.unavailable)
+            }
             if receipt == nil, case .turns(let inbox) = try await perform(host, .inbox(parent)) {
                 receipt = inbox.last(where: { $0.terminal == id && $0.parent == parent })?.id
             }
@@ -179,20 +195,25 @@ final class WatchInbox {
             let preview = detail(turn, target: token, paused: blocked)
             if call.action == .read { return WatchResult(status: .ok, detail: preview) }
             guard preview.revision == call.revision, preview.action != .readOnly,
-                let key = call.key, let body = call.body, matches()
+                let key = call.key, let body = call.body, matches(), let latest = host.facts[parent],
+                latest.exitStatus == nil
             else { return .status(.changed) }
             let request: Request =
                 preview.action == .ask
                 ? .ask(parent: parent, agent: "@\(id)", model: "", task: false, text: body, key: key.uuidString)
-                : .reply(parent, turn.id, body, key.uuidString)
+                : modern
+                    ? .humanReply(parent, turn.id, body, key.uuidString) : .reply(parent, turn.id, body, key.uuidString)
             attempted = true
             guard case .turns(let response) = try await perform(host, request),
-                let updated = response.first, updated.terminal == id, updated.parent == parent
+                response.count == 1, let updated = response.first, updated.terminal == id, updated.parent == parent,
+                updated.agent == turn.agent, updated.model == turn.model, updated.depth == turn.depth,
+                updated.task == (preview.action == .clarifyTask), updated.folder.utf8.elementsEqual(turn.folder.utf8),
+                updated.key == key.uuidString, updated.question.utf8.elementsEqual(body.utf8),
+                !updated.id.isEmpty, updated.id != turn.id, updated.number > turn.number,
+                !modern || preview.action == .ask || updated.isUser, matches()
             else { return .status(.unknown) }
-            if matches() {
-                host.profile.receipts[id] = updated.id
-                host.changed?()
-            }
+            host.profile.receipts[id] = updated.id
+            host.changed?()
             return .status(.sent)
         } catch { return .status(attempted ? .unknown : .unavailable) }
     }

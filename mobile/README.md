@@ -388,6 +388,20 @@ again. Moonship won't automatically repeat the launch.
   or upload a file. Review the draft before sending. **Ask** and **Task**
   use providers installed on the host. Agent availability and permissions
   depend on the computer.
+- Open **Agent Inbox** from **Activity** or the tray in **Agents**, or
+  press ⌥⌘I. Choose **Needs you** to see questions and approvals across
+  connected computers. Open a managed question to review the request and
+  the agent’s permissions. Type a reply and tap the arrow or press ⌘Return.
+  **Reply sent** opens the new turn when it arrives. For interactive
+  questions and approvals, go directly to the requesting terminal.
+- In **Agents**, choose **New tab** to put a new conversation in its own
+  tab. The opening terminal can still collect its results. Changing phones,
+  windows or agents cannot automatically send a draft. If the destination
+  changes while you type, review the new request before choosing **Use
+  draft here**. Inbox drafts stay in the current app window. Update the
+  project computer to Moonship 0.11 or later for separate tabs and live
+  Inbox updates. A paired Apple Watch can reply to these conversations
+  when watch access is enabled on the phone.
 - In **Agents**, use the magnifier to search the prompts and replies of
   the current conversation. Tap a result to jump to its prompt. Open a
   table to scroll it on its own. Use **Quote answer** to select a passage,

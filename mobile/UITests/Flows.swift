@@ -3704,6 +3704,68 @@ final class Flows: XCTestCase {
         capture("Quote draft")
     }
 
+    private func inboxFlow(turkish: Bool, large: Bool) throws {
+        try start(turkish: turkish, large: large)
+        button("agents").tap()
+        let provider = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS 'codex' OR label CONTAINS 'orbit-check' OR label CONTAINS 'claude'")
+        ).firstMatch
+        XCTAssertTrue(provider.waitForExistence(timeout: 5), app.debugDescription)
+        provider.tap()
+        button("orbit-check").tap()
+        let toggle = app.descendants(matching: .any)["agent-new-tab"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
+        toggle.tap()
+        capture(turkish ? "Yeni sohbet" : "Agent tab")
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.tap()
+        field.typeText("Ask for a color")
+        button("agent-send").tap()
+        XCTAssertTrue(app.staticTexts["Which color?"].waitForExistence(timeout: 12), app.debugDescription)
+        let inbox = app.descendants(matching: .any)["agent-inbox"].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 4), app.debugDescription)
+        inbox.tap()
+        let labels = NSPredicate(format: "identifier BEGINSWITH 'inbox-row-' AND label CONTAINS 'Which color?'")
+        let row = app.buttons.matching(labels).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6), app.debugDescription)
+        capture(turkish ? "Gelen kutusu" : "Agent Inbox")
+        XCTAssertTrue(row.isHittable, app.debugDescription)
+        row.tap()
+        let reply = app.descendants(matching: .any)["inbox-reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(button("inbox-send").isEnabled)
+        capture(turkish ? "Soru" : "Agent pending")
+        reply.tap()
+        reply.typeText(turkish ? "Lila" : "Violet")
+        let send = button("inbox-send")
+        XCTAssertTrue(send.isEnabled, app.debugDescription)
+        capture(turkish ? "Taslak" : "Agent draft")
+        XCTAssertTrue(send.isHittable)
+        send.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["inbox-notice"].firstMatch.waitForExistence(timeout: 8),
+            app.debugDescription)
+        let output = turkish ? "Lila" : "Violet"
+        let answer = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'inbox-row-' AND label CONTAINS %@", output)
+        ).firstMatch
+        let follow = app.buttons["inbox-notice"].firstMatch
+        XCTAssertTrue(follow.waitForExistence(timeout: 8), app.debugDescription)
+        if !answer.isHittable {
+            for _ in 0..<5 where !answer.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        }
+        XCTAssertTrue(answer.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(answer.isHittable, app.debugDescription)
+        capture(turkish ? "Sonuç" : "Agent results")
+        for _ in 0..<5 where !follow.isHittable { app.collectionViews.firstMatch.swipeDown() }
+        follow.tap()
+        XCTAssertTrue(app.staticTexts[output].waitForExistence(timeout: 6), app.debugDescription)
+    }
+
+    func testAgentInbox() throws { try inboxFlow(turkish: false, large: false) }
+    func testAgentInboxLargeText() throws { try inboxFlow(turkish: true, large: true) }
+
     func testLocalAgent() throws {
         try start()
         button("agents").tap()

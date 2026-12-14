@@ -42,9 +42,11 @@ struct FloatingPicker: View {
                         dismiss()
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: f.glyph).foregroundStyle(f.status.isEmpty ? theme.tint : f.accent)
-                                .frame(width: 36, height: 36).background(
-                                    .primary.opacity(0.06), in: .rect(cornerRadius: 10))
+                            Image(systemName: f.glyph).foregroundStyle(
+                                f.attentionStatus.isEmpty ? theme.tint : f.accent
+                            )
+                            .frame(width: 36, height: 36).background(
+                                .primary.opacity(0.06), in: .rect(cornerRadius: 10))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: f.displayName).font(.headline).lineLimit(2)
                                 TerminalStatusLine(facts: f).font(.caption).foregroundStyle(.secondary)
@@ -153,7 +155,8 @@ struct FloatingOverlay: View {
 
     private func title(narrow: Bool) -> some View {
         HStack(spacing: 7) {
-            StatusDot(color: host.canInteract && !item.facts.status.isEmpty ? item.facts.accent : host.statusColor)
+            StatusDot(
+                color: host.canInteract && !item.facts.attentionStatus.isEmpty ? item.facts.accent : host.statusColor)
             if !narrow {
                 Text(verbatim: item.facts.displayName).lineLimit(1).truncationMode(.middle)
                     .font(.footnote.weight(.semibold))

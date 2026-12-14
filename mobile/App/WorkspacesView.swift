@@ -265,7 +265,7 @@ private struct WorkspaceList: View {
     }
 
     private func row(_ item: Checkout, _ sessions: [Facts]) -> some View {
-        let waiting = sessions.first { $0.status == "blocked" }
+        let waiting = sessions.first { $0.attentionStatus == "blocked" }
         let target = waiting ?? sessions.first { $0.id == terminal.id } ?? sessions.first
         let color: Color =
             item.missing

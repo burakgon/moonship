@@ -68,6 +68,7 @@ extension Fleet {
         }
         bind(String(localized: "All terminals"), "p") { self.panel = .overview }
         bind(String(localized: "Activity"), "a", [.command, .shift]) { self.panel = .activity }
+        bind(String(localized: "Agent Inbox"), "i", [.alternate, .command]) { self.panel = .agentInbox }
         bind(String(localized: "Next waiting agent"), "j", [.command, .shift]) { self.nextWaitingAgent() }
         bind(String(localized: "Settings"), ",") { self.panel = .settings }
         bind(String(localized: "Computers"), "k", [.command, .shift]) { self.panel = .connections }

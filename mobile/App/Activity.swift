@@ -25,7 +25,7 @@ struct ActivityRow: Identifiable {
     @MainActor init?(host: Computer, facts: Facts) {
         guard facts.exitStatus == nil else { return nil }
         let status: Section
-        switch facts.status {
+        switch facts.attentionStatus {
         case "blocked", "error": status = .waiting
         case "working": status = .working
         case "done": status = .finished
@@ -57,7 +57,7 @@ extension Fleet {
         for host in computers where host.online {
             for id in host.layout.ordered {
                 guard let facts = host.facts[id], facts.needsAttention,
-                    facts.status == "blocked" || host.layout.unseen.contains(id),
+                    facts.attentionStatus == "blocked" || host.layout.unseen.contains(id),
                     let row = ActivityRow(host: host, facts: facts), row.terminal != nil
                 else { continue }
                 if row.section == .waiting { waiting.append(row) } else { unread.append(row) }
@@ -74,7 +74,8 @@ extension Fleet {
         guard started, !finished, !locked, !suspended, computers.contains(where: { $0 === host }),
             entry.connection == host.connectionID, let terminal = entry.terminal,
             host.terminals[entry.facts.id] === terminal, let facts = host.facts[entry.facts.id],
-            facts.exitStatus == nil, facts.status == entry.facts.status,
+            facts.exitStatus == nil, facts.attentionStatus == entry.facts.attentionStatus,
+            facts.attentionKind == entry.facts.attentionKind, facts.questionRevision == entry.facts.questionRevision,
             host.online == (entry.section != .offline)
         else { return false }
         select(host, facts.id)
@@ -240,6 +241,16 @@ struct ActivityList: View {
                             icon: "checkmark")
                     }.padding(.vertical, 4)
                 }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
+            if search.isEmpty && filter == nil {
+                Section {
+                    NavigationLink {
+                        AgentInboxView(pushed: true)
+                    } label: {
+                        Label("Agent Inbox", systemImage: "tray").font(.body.weight(.medium))
+                            .frame(minHeight: 40)
+                    }.accessibilityIdentifier("activity-inbox")
+                }
             }
             ForEach(ActivityRow.Section.allCases, id: \.rawValue) { section in
                 let entries = rows.filter { $0.section == section }
