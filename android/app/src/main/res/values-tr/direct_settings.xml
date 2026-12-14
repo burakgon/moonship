@@ -1,0 +1,19 @@
+<resources>
+    <string name="direct_checks">Adres ve gecikme</string>
+    <string name="direct_paired">Bu bilgisayarla eşleştirildi</string>
+    <string name="direct_expired">Eşleşmenin süresi doldu</string>
+    <string name="direct_expires">Son geçerlilik · %1$s</string>
+    <string name="direct_only_note">Yalnızca Direct ile bağlan. SSH bağlantı noktası yönlendirmesini kapalı tut.</string>
+    <string name="direct_ssh_note">Terminallerde SSH kullan ve bu Direct eşleşmesini koru.</string>
+    <string name="direct_address">Direct adresi (isteğe bağlı)</string>
+    <string name="direct_address_error">Bağlantı noktası veya URL ön eki olmadan bir bilgisayar adı ya da IP adresi girin.</string>
+    <string name="direct_address_note">Kayıtlı adresleri kullanmak için boş bırakın veya Direct için bir yerel ağ, VPN ya da Tailscale adresi girin.</string>
+    <string name="direct_test">Direct bağlantısını dene</string>
+    <string name="direct_response">%1$s, %2$s içinde yanıt verdi</string>
+    <string name="direct_apply">Uygula ve bağlan</string>
+    <string name="direct_apply_note">Moonship, çalışan terminalden ayrılmadan önce yeni bağlantıyı doğrular.</string>
+    <string name="direct_ports">Yalnızca Direct’e geçmeden önce etkin SSH yönlendirmelerini ve yerel SSH önizlemelerini kapatın.</string>
+    <string name="direct_changed">Bilgisayar veya etkin oturumu değişti. Açık terminalinizi kontrol edip tekrar deneyin.</string>
+    <string name="direct_forget_note">%1$s için Direct eşleşmesini bu cihazdan kaldırın. Direct bağlantıları kapanır. Hatırlanmasını seçtiğiniz SSH girişi korunur. Bilgisayardaki izin geri alınana veya süresi dolana kadar geçerli kalır.</string>
+    <string name="direct_unconfirmed">Bilgisayar iznin kaldırıldığını doğrulamadı. Eşleşme bu cihazda korundu. Yeniden denemeden önce Mac’inizde Direct ayarlarını kontrol edin.</string>
+</resources>

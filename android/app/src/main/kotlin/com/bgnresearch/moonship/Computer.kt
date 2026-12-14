@@ -117,6 +117,11 @@ internal class Computer(
     private var verificationAt: Long? = null
     private var replacement: Job? = null
     private var upgrade: Job? = null
+    private var applyingTransport = false
+    var revoking by mutableStateOf(false)
+        private set
+    var revocationUnconfirmed by mutableStateOf(false)
+        private set
     private var directRetry = DirectRetry()
     private var enrollment: Job? = null
     var enrolling by mutableStateOf(false)
@@ -193,6 +198,7 @@ internal class Computer(
             temporary = null
             selected = saved.selected
         }
+        if (profile.access != saved.access) revocationUnconfirmed = false
         profile = saved
         hasLogin = saved.login != null || temporary != null
         if (refreshStandby) {
@@ -210,6 +216,7 @@ internal class Computer(
 
     private fun persist(value: Profile) {
         if (value == profile || retired || app.profiles.value?.none { it.id == id } != false) return
+        if (profile.access != value.access) revocationUnconfirmed = false
         profile = value
         app.update(value)
     }
@@ -439,7 +446,7 @@ internal class Computer(
      * A fresh ping alone cannot authorize that. Require the full replacement
      * grid and recheck all active input, IME and layout state after the dial. */
     private fun tryDirectUpgrade(source: Connected) {
-        if (upgrade?.isActive == true || replacement?.isActive == true || profile.route != Route.Automatic ||
+        if (applyingTransport || upgrade?.isActive == true || replacement?.isActive == true || profile.route != Route.Automatic ||
             !canUseDirect || source.login == null
         ) return
         val client = source.bridge ?: return
@@ -477,6 +484,60 @@ internal class Computer(
             }
             upgrade = null
             adoptRoute(source, candidate, started)
+        }
+    }
+
+    /** Commit the reviewed policy only after a fresh, read-only proof. No
+     * login, address, current terminal or transfer is replaced on failure. */
+    suspend fun applyTransport(reviewed: Profile, mode: Route, address: String, approved: () -> Boolean) {
+        val candidate = reviewed.withTransport(mode, address) ?: throw LinkException(Failure.Invalid)
+        val source = link
+        val client = source?.bridge
+        val token = connectionId
+        val owner = selectedSession
+        val selectedId = selected
+        val active = visibleViews
+        val revision = client?.inputRevision
+        val inputEpoch = owner?.inputEpoch
+        val layout = sidebar.rows
+        val started = now()
+        fun current(): Boolean = !retired && !background && !connecting && token == connectionId &&
+            source === link && !revoking && reviewed.sameConfiguration(profile) && approved() &&
+            selectedId == selected && owner === selectedSession && pendingClose == null && !overview &&
+            (mode != Route.Direct || browser.ports.none { !it.direct }) &&
+            (source == null || interactive && client != null && client.active && client.canReplace &&
+                client.pendingWrites == 0 && client.inputRevision == revision && owner?.inputEpoch == inputEpoch &&
+                active == visibleViews && layout == sidebar.rows && active.all {
+                    val target = sessions[it]
+                    target?.canSwitch == true || target?.ended == true
+                })
+        if (applyingTransport || !current()) throw LinkException(Failure.Conflict)
+        applyingTransport = true
+        upgrade?.cancel()
+        upgrade = null
+        var prepared: Connected? = null
+        try {
+            val reserve = owner?.takeIf { source != null && !it.ended }?.id
+            val setup = dialer(candidate.copy(selected = reserve))
+            val next = when {
+                mode == Route.SSH -> setup.overSSH()
+                mode == Route.Direct || candidate.access?.address != reviewed.access?.address ->
+                    setup.direct(timeoutMillis = 5_000)
+                else -> setup.connect()
+            }
+            prepared = next
+            val bridge = next.bridge ?: throw LinkException(Failure.Incompatible)
+            if (reserve != null) bridge.proveUpgrade(5_000, reserve) else bridge.proveRoute(5_000)
+            if (!current() || !bridge.active || client != null && client.greeting != bridge.greeting)
+                throw LinkException(Failure.Conflict)
+            cancelAlternative()
+            persist(candidate.keepActivity(profile))
+            prepared = null
+            if (source == null) start(prepared = next)
+            else adoptRoute(source, next, started)
+        } finally {
+            prepared?.close()
+            applyingTransport = false
         }
     }
 
@@ -1005,16 +1066,29 @@ internal class Computer(
 
     fun revoke(localOnly: Boolean) {
         val access = profile.access ?: return
+        if (!profile.canEnroll || background || retired || revoking || applyingTransport) return
+        if (!localOnly && (!interactive || !canUseSSH)) return
+        val token = connectionId
+        revoking = true
+        revocationUnconfirmed = false
         scope.launch {
             try {
-                if (!localOnly) Direct.revoke(service(), access.ticket)
+                if (!localOnly) {
+                    val session = service()
+                    if (profile.access != access || connectionId != token || !interactive) return@launch
+                    Direct.revoke(session, access.ticket)
+                }
                 if (profile.access != access) return@launch
                 if (link?.direct != null) disconnect() else browser.clearDirect()
                 persist(profile.copy(direct = null, route = Route.SSH, preferDirect = false))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                notice = error.failure().message()
+                // The helper may have applied the action before the transport
+                // failed. Keep this grant and never retry a stateful command.
+                if (profile.access == access) revocationUnconfirmed = true
+            } finally {
+                revoking = false
             }
         }
     }

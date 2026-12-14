@@ -299,7 +299,7 @@ internal class PortsPage(val host: Computer) : TaskPanel() {
     var keep by mutableStateOf(false)
     var creating by mutableStateOf<ForwardRequest?>(null)
     var removing by mutableStateOf<WebPort?>(null)
-    val ssh get() = host.interactive && host.canUseSSH
+    val ssh get() = host.interactive && host.canUseSSH && host.profile.route != Route.Direct
     val valid get() = ssh && remote.toIntOrNull() in 1..65535 && (local.isEmpty() || local.toIntOrNull() in 1024..65535)
 
     fun review() {
