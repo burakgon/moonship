@@ -15007,6 +15007,7 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
         ms.wait_for_screen(id, |rows| rows[0] == "ready");
     }
     let [a, b, c, t, e] = [&ids[0], &ids[1], &ids[2], &ids[3], &ids[4]];
+    let cell = Picture::render(&ms, t, 80, 24).cell;
     ms.ok(&["join", b, a, "right"]);
     ms.ok(&["join", c, b, "down"]);
     ms.ok(&["focus", t]);
@@ -15014,7 +15015,9 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     let tab_desc = app.describe_until(|d| d.find("pane", t).is_some() && d.find("pane", a).is_none());
     let full_pane = tab_desc.find("pane", t).unwrap();
     let full_header = tab_desc.find("header", t).unwrap();
-    // Wait until title "same" has reached the Sidebar so header text matches.
+    // The pane bounds can arrive before the resized terminal grid.
+    // Require the full rendered content on each side of the comparison.
+    app.shows_as_rendered(&ms, t, full_pane, cell);
     let (w, h, tab_pixels) = app.frame(&ms);
 
     // Window menu has "Zoom Pane" with ⇧⌘↩ (tag 40).
@@ -15057,6 +15060,7 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     // Zoom is App state alone: Core's layout did not change.
     assert_eq!(ms.ok(&["layout"]), layout_before);
     // Main area pixels of zoomed Pane a match standalone Tab t (no extra indicator).
+    app.shows_as_rendered(&ms, a, full_pane, cell);
     let (zw, zh, zoomed_pixels) = app.frame(&ms);
     assert_eq!((zw, zh), (w, h));
     let main_x = full_header[0];
