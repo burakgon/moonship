@@ -17,7 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -27,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.AgentMessage
 import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.bridge.open
 import com.bgnresearch.moonship.bridge.pending
@@ -70,6 +73,9 @@ internal fun AgentScreen(fleet: Fleet, page: AgentPage) {
         page.dialog == AgentDialog.Expand -> ExpandedMessage(page, back)
         else -> TwoPanes(
             showDetail = !page.inbox,
+            // Use the window size before IME insets. Changing the pane structure
+            // as the keyboard opens would restart the active text field.
+            allowSideBySide = LocalWindowInfo.current.containerDpSize.height >= 480.dp,
             master = { wide ->
                 SideEffect { page.wide = wide }
                 AgentInbox(page, if (wide) fleet::back else back, wide)
@@ -181,6 +187,13 @@ internal fun TurnStatus(turn: Turn) {
 private fun AgentStatus(page: AgentPage) {
     if (page.loading || page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     val host = page.host
+    if (host.interactive && !page.sourceChanged && page.draft.editable && !page.options.signIn && page.missingModel) {
+        Detail(t(R.string.prompt_review_model), Modifier.testTag("agent-missing-model"),
+            subtitle = t(R.string.prompt_missing_model), icon = G.Bot, tone = ink.warning, enabled = !page.busy) {
+            page.dialog = AgentDialog.Models
+        }
+        return
+    }
     val issue = when {
         !host.interactive -> t(if (host.connecting) R.string.reconnecting else R.string.offline)
         page.sourceChanged -> t(R.string.prompt_reselect)
@@ -198,13 +211,6 @@ private fun AgentStatus(page: AgentPage) {
 
 @Composable
 private fun AgentConversation(fleet: Fleet, page: AgentPage, back: () -> Unit, wide: Boolean) {
-    val host = page.host
-    val title = when {
-        page.isNew -> t(R.string.agent_new)
-        page.program.isNotBlank() -> page.program.agentTitle()
-        else -> t(R.string.agent_thread)
-    }
-    val owner = page.source?.let { "  ·  #$it" }.orEmpty()
     val draft = page.draft
     val focus = LocalFocusManager.current
     fun send() {
@@ -213,7 +219,7 @@ private fun AgentConversation(fleet: Fleet, page: AgentPage, back: () -> Unit, w
         if (envelope.message.task || envelope.start || draft.uncertain) page.delivery = envelope
         else page.submit(fleet, envelope)
     }
-    Column(Modifier.fillMaxSize().background(ink.base).onPreviewKeyEvent {
+    BoxWithConstraints(Modifier.fillMaxSize().background(ink.base).onPreviewKeyEvent {
         val event = it.nativeKeyEvent
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || !(event.isCtrlPressed || event.isMetaPressed)) false
         else when (event.keyCode) {
@@ -222,32 +228,68 @@ private fun AgentConversation(fleet: Fleet, page: AgentPage, back: () -> Unit, w
             else -> false
         }
     }) {
-        if (page.isNew && page.origin != null) {
-            NewMessageHeader(page, back, wide)
-        } else {
-            Top(title, host.profile.name + owner, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
-                if (!wide) Tool(G.MessagesSquare, t(R.string.inbox), Modifier.testTag("agent-inbox")) {
-                    focus.clearFocus()
-                    page.inbox = true
+        // A landscape keyboard can leave less than 100 dp in this pane.
+        // Reflow in place so the IME keeps the same input connection.
+        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val typing = keyboard &&
+            maxHeight < if (largeText) 236.dp else 194.dp
+        Column(Modifier.fillMaxSize()) {
+            if (!typing) AgentTitle(page, back, wide)
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val short = maxHeight < 340.dp
+                Column(Modifier.fillMaxSize()) {
+                    if (!short) AgentStatus(page)
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                        if (keyboard && page.isNew && (typing || maxHeight < 64.dp)) {
+                            val folder = page.launch?.folder ?: page.folder
+                            val leaf = folder.trimEnd('/').substringAfterLast('/').ifBlank { "/" }
+                            val identity = page.origin?.let { "#${it.id} · " }.orEmpty()
+                            val message = when {
+                                page.sourceChanged -> t(R.string.prompt_reselect)
+                                page.missingModel -> t(R.string.prompt_missing_model)
+                                draft.size > AgentMessage.MAX_BYTES -> t(R.string.agent_too_long)
+                                !typing -> t(if (draft.task) R.string.prompt_compact_edit else R.string.prompt_compact_read)
+                                else -> listOfNotNull("$leaf · $identity${page.host.profile.name}",
+                                    page.modelSummary?.label()).joinToString("  ·  ")
+                            }
+                            if (maxHeight >= with(LocalDensity.current) { 17.sp.toDp() }) {
+                                Text(message, color = ink.muted, fontSize = 13.sp, lineHeight = 17.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else key(page.destination) { ConversationHistory(page, short) }
+                    }
+                    if (page.isNew || page.shown != null || draft.text.isNotBlank()) {
+                        MessageEditor(page, short, typing, ::send)
+                    } else CopyText(t(R.string.agent_closed), Modifier.padding(16.dp))
                 }
-                Tool(G.Search, t(R.string.agent_search), Modifier.testTag("agent-search")) {
-                    focus.clearFocus()
-                    page.dialog = AgentDialog.Search
-                }
-                Tool(G.Ellipsis, t(R.string.more), Modifier.testTag("agent-options")) { page.dialog = AgentDialog.More }
             }
         }
-        BoxWithConstraints(Modifier.weight(1f)) {
-            val short = maxHeight < 340.dp
-            Column(Modifier.fillMaxSize()) {
-                if (!short) AgentStatus(page)
-                Box(Modifier.weight(1f)) {
-                    key(page.destination) { ConversationHistory(page, short) }
-                }
-                if (page.isNew || page.shown != null || draft.text.isNotBlank()) {
-                    MessageEditor(page, short, ::send)
-                } else CopyText(t(R.string.agent_closed), Modifier.padding(16.dp))
+    }
+}
+
+@Composable
+private fun AgentTitle(page: AgentPage, back: () -> Unit, wide: Boolean) {
+    val host = page.host
+    val title = when {
+        page.isNew -> t(R.string.agent_new)
+        page.program.isNotBlank() -> page.program.agentTitle()
+        else -> t(R.string.agent_thread)
+    }
+    val owner = page.source?.let { "  ·  #$it" }.orEmpty()
+    val focus = LocalFocusManager.current
+    if (page.isNew && page.origin != null) {
+        NewMessageHeader(page, back, wide)
+    } else {
+        Top(title, host.profile.name + owner, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
+            if (!wide) Tool(G.MessagesSquare, t(R.string.inbox), Modifier.testTag("agent-inbox")) {
+                focus.clearFocus()
+                page.inbox = true
             }
+            Tool(G.Search, t(R.string.agent_search), Modifier.testTag("agent-search")) {
+                focus.clearFocus()
+                page.dialog = AgentDialog.Search
+            }
+            Tool(G.Ellipsis, t(R.string.more), Modifier.testTag("agent-options")) { page.dialog = AgentDialog.More }
         }
     }
 }

@@ -178,7 +178,9 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
                 Detail(host.profile.name, subtitle = request.folder, icon = G.Laptop)
                 Rule()
                 val destination = message.target?.let { "#$it" } ?: t(if (message.tab) R.string.agent_tab else R.string.agent_helper)
-                Detail(message.program.agentTitle(), subtitle = destination, icon = G.Bot)
+                val model = request.modelSummary?.label() ?: t(R.string.prompt_default_model)
+                val detail = if (message.target == null) "$model · $destination" else destination
+                Detail(message.program.agentTitle(), Modifier.testTag("agent-confirm-target"), subtitle = detail, icon = G.Bot)
             }
             if (again) CopyText(t(R.string.agent_uncertain), color = ink.warning)
             if (message.task) CopyText(t(R.string.agent_task_hint), color = ink.warning)
@@ -234,7 +236,7 @@ internal fun AgentModels(fleet: Fleet, page: AgentPage, back: () -> Unit) {
         Top(t(R.string.prompt_agent), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
             Tool(G.Check, t(R.string.done), Modifier.testTag("agent-model-save"),
                 enabled = current && rows != null && rows?.signIn != true) {
-                rows?.let { page.selectModel(program, choice, it, link) }
+                rows?.let { page.selectModel(program, choice, it, link, failed) }
             }
         }
         LazyColumn(Modifier.weight(1f).testTag("agent-models-list"), contentPadding = PaddingValues(16.dp),
@@ -243,9 +245,13 @@ internal fun AgentModels(fleet: Fleet, page: AgentPage, back: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (name in host.programs) {
                         FilterChip(name == program, { program = name }, { Text(name.agentTitle()) },
-                            Modifier.testTag("agent-program-$name"), enabled = host.interactive && link == host.connectionId)
+                            Modifier.testTag("agent-program-$name"), enabled = host.interactive && link == host.connectionId,
+                            leadingIcon = if (name == program) { { Glyph(G.Check, size = 16.dp) } } else null)
                     }
                 }
+            }
+            if (program != page.program && page.draft.task) item {
+                CopyText(t(R.string.prompt_change_provider), Modifier.testTag("agent-edit-reset"), color = ink.warning)
             }
             if (host.programs.isEmpty()) item { CopyText(t(R.string.agent_no_programs)) }
             else if (!current) item { ErrorNote(t(R.string.agent_changed)) }
@@ -254,7 +260,7 @@ internal fun AgentModels(fleet: Fleet, page: AgentPage, back: () -> Unit) {
             else if (failed) item { ErrorNote(t(R.string.agent_model_missing)) { attempts++ } }
             else if (options.isEmpty()) item { CopyText(t(R.string.prompt_no_models)) }
             else {
-                item { Section(t(R.string.agent_model)) }
+                item { Section(t(R.string.agent_model, program.agentTitle())) }
                 if (options.size > 6) item {
                     Field(query, t(R.string.agent_model_search), icon = G.Search) { query = it.take(180) }
                 }
@@ -273,7 +279,11 @@ internal fun AgentModels(fleet: Fleet, page: AgentPage, back: () -> Unit) {
                             Section(t(R.string.agent_reasoning))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 for (level in listOf("") + active.efforts) {
-                                    val label = if (level.isEmpty()) t(R.string.agent_default) else level
+                                    val label = when {
+                                        level.isNotEmpty() -> effortLabel(level)
+                                        active.standard.isNotEmpty() -> t(R.string.prompt_model_default_effort, effortLabel(active.standard))
+                                        else -> t(R.string.agent_default)
+                                    }
                                     FilterChip(choice.effort == level, { choice = choice.copy(effort = level) }, { Text(label) },
                                         Modifier.testTag("agent-effort-$level"))
                                 }

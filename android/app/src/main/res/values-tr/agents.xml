@@ -22,7 +22,7 @@
     <string name="agent_history_short">Bazı eski mesajlara artık ulaşılamıyor.</string>
     <string name="agent_choose">Ajan seçin</string>
     <string name="agent_choose_hint">%1$s üzerinde kullanılabilir</string>
-    <string name="agent_model">Model</string>
+    <string name="agent_model">%1$s modelleri</string>
     <string name="agent_sign_in">Bilgisayarda bu ajana giriş yapın ve modelleri yenileyin.</string>
     <string name="agent_models_retry">Modelleri yenile</string>
     <string name="agent_model_search">Model ara</string>

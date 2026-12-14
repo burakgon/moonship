@@ -22,16 +22,34 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.AgentMessage
 import com.bgnresearch.moonship.bridge.waiting
+
+@Composable
+internal fun effortLabel(value: String): String = when (value) {
+    "none", "off" -> t(R.string.prompt_effort_none)
+    "minimal" -> t(R.string.prompt_effort_minimal)
+    "low" -> t(R.string.prompt_effort_low)
+    "medium" -> t(R.string.prompt_effort_medium)
+    "high" -> t(R.string.prompt_effort_high)
+    "xhigh" -> t(R.string.prompt_effort_xhigh)
+    "max" -> t(R.string.prompt_effort_max)
+    "auto" -> t(R.string.prompt_effort_auto)
+    else -> value
+}
+
+@Composable
+internal fun ModelSummary.label(): String = if (effort.isBlank()) title else "$title · ${effortLabel(effort)}"
 
 @Composable
 internal fun NewMessageHeader(page: AgentPage, back: () -> Unit, wide: Boolean) {
@@ -99,7 +117,7 @@ internal fun AgentIntro(page: AgentPage, compact: Boolean) {
                 fleet.open(AgentLibrary(host, LibrarySection.Setup))
             }
         }
-        if (page.modelError) Detail(t(R.string.agent_models_retry), icon = G.RefreshCw,
+        if (page.modelError && !page.missingModel) Detail(t(R.string.agent_models_retry), icon = G.RefreshCw,
             subtitle = t(R.string.agent_model_missing), onClick = page::models)
         if (draft.text.isNotEmpty() || compact && draft.task) return@Column
         if (origin != null && origin.facts.conversation && recent.none { it.terminal == origin.id }) {
@@ -159,7 +177,7 @@ internal fun AgentIntro(page: AgentPage, compact: Boolean) {
 }
 
 @Composable
-internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
+internal fun MessageEditor(page: AgentPage, short: Boolean, typing: Boolean, send: () -> Unit) {
     val draft = page.draft
     val waiting = page.waiting
     val stale = draft.stale(waiting)
@@ -171,6 +189,7 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
         task -> R.string.prompt_task_hint
         else -> R.string.prompt_ask_hint
     })
+    val focus = LocalFocusManager.current
     val frame = RoundedCornerShape(24.dp)
     val tone = if (task) ink.warning else ink.tint
     BoxWithConstraints(
@@ -180,28 +199,40 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
         val font = LocalDensity.current.fontScale
         val narrow = maxWidth.value / font < 305f
         val tiny = maxWidth.value / font < 236f
+        // Keep the text field at the same composition position as in portrait.
+        // Two full rows do not fit above many landscape keyboards.
+        val inline = typing && maxHeight < 134.dp && maxWidth >= 411.dp
+        val providerWidth = (maxWidth * .24f).coerceAtMost(if (largeText) 192.dp else 154.dp)
+        val permissionWidth = (maxWidth * .31f).coerceAtMost(208.dp)
+        val condensed = typing && maxHeight < 179.dp
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()
             .border(1.dp, if (task) tone.copy(alpha = .64f) else ink.hairline, frame)
-            .background(ink.layer, frame).padding(horizontal = 7.dp, vertical = 5.dp)) {
-            if (draft.uncertain || stale) {
+            .background(ink.layer, frame).padding(horizontal = 7.dp, vertical = if (condensed) 1.dp else 5.dp)) {
+            if (!condensed && (draft.uncertain || stale)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (stale && !short) CopyText(t(R.string.agent_reply_stale), Modifier.weight(1f), color = ink.warning)
                     TextButton({ page.dialog = if (draft.uncertain) AgentDialog.Discard else AgentDialog.Readdress }) {
                         Text(t(if (draft.uncertain) R.string.agent_discard else R.string.agent_readdress))
                     }
                 }
-            } else if (draft.recalled != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            } else if (!condensed && draft.recalled != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ draft.recalled?.let(draft::restore) }, Modifier.weight(1f),
                     enabled = draft.text.isEmpty() && waiting == null && editable) { Text(t(R.string.agent_recalled)) }
                 Tool(G.Trash, t(R.string.agent_discard), color = ink.danger) { page.dialog = AgentDialog.DiscardRecall }
             }
-            References(draft.references, draft.text, editable) { draft.change(it, page.waiting) }
-            if (draft.size > AgentMessage.MAX_BYTES) CopyText(t(R.string.agent_too_long), color = ink.danger)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Tool(G.Paperclip, t(R.string.agent_attach), Modifier.testTag("agent-add"), enabled = editable) {
-                    page.dialog = AgentDialog.Insert
+            if (!condensed) References(draft.references, draft.text, editable) { draft.change(it, page.waiting) }
+            if (!condensed && draft.size > AgentMessage.MAX_BYTES) CopyText(t(R.string.agent_too_long), color = ink.danger)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = if (condensed) Alignment.CenterVertically else Alignment.Bottom) {
+                if (typing) {
+                    Tool(G.KeyboardOff, t(R.string.terminal_keyboard_hide), Modifier.testTag("agent-hide-ime")) {
+                        focus.clearFocus()
+                    }
+                } else {
+                    Tool(G.Paperclip, t(R.string.agent_attach), Modifier.testTag("agent-add"), enabled = editable) {
+                        page.dialog = AgentDialog.Insert
+                    }
                 }
-                DraftReview(draft.recovery, draft.text.isEmpty() && page.ready) {
+                if (!typing) DraftReview(draft.recovery, draft.text.isEmpty() && page.ready) {
                     if (draft === page.draft && draft.editable && draft.text.isEmpty() && page.ready) {
                         draft.review(it)
                         true
@@ -210,14 +241,14 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
                 Box(
                     Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (draft.text.isEmpty()) Text(prompt, maxLines = 2, color = ink.muted,
+                    if (draft.text.isEmpty()) Text(prompt, maxLines = if (condensed) 1 else 2, color = ink.muted,
                         fontSize = 16.sp, lineHeight = 21.sp, overflow = TextOverflow.Ellipsis)
                     BasicTextField(
                         draft.input, Modifier.fillMaxWidth().testTag("agent-text").semantics { contentDescription = prompt }
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = if (condensed) 2.dp else 10.dp),
                         readOnly = !editable, inputTransformation = InputTransformation.maxLengthReject(AgentMessage.MAX_BYTES * 2),
                         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = when {
-                            short && tiny -> 1
+                            condensed || short && tiny -> 1
                             short -> 2
                             else -> 6
                         }),
@@ -226,7 +257,11 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
                     )
                 }
-                if ('\n' in draft.text || draft.text.length > 80) {
+                if (inline) {
+                    Spacer(Modifier.padding(horizontal = 3.dp).width(1.dp).height(24.dp).background(ink.hairline))
+                    ProviderButton(page, editable, Modifier.width(providerWidth), compact = true)
+                    PermissionChoice(page, editable, narrow = true, Modifier.width(permissionWidth))
+                } else if ('\n' in draft.text || draft.text.length > 80) {
                     Tool(G.Expand, t(R.string.agent_draft_full), enabled = !draft.sending) { page.dialog = AgentDialog.Expand }
                 } else {
                     Tool(G.Mic, t(R.string.voice), Modifier.testTag("agent-voice"), enabled = editable && page.ready) {
@@ -249,6 +284,7 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
                     }
                 }
             }
+            if (inline) return@Column
             if (tiny && !short) {
                 ProviderButton(page, editable, Modifier.fillMaxWidth())
                 PermissionChoice(page, editable, narrow, Modifier.fillMaxWidth())
@@ -266,25 +302,33 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
 }
 
 @Composable
-private fun ProviderButton(page: AgentPage, editable: Boolean, modifier: Modifier) {
+private fun ProviderButton(page: AgentPage, editable: Boolean, modifier: Modifier, compact: Boolean = false) {
     val focus = LocalFocusManager.current
     val name = page.program.agentTitle().ifEmpty { t(R.string.agent_choose) }
-    val detail = if (!page.isNew) "#${page.destination}"
-        else listOfNotNull(page.model?.title, page.draft.model.effort.takeIf(String::isNotEmpty)).joinToString(" · ")
+    val detail = when {
+        !page.isNew -> "#${page.destination}"
+        page.missingModel -> t(R.string.prompt_review_model)
+        page.program.isBlank() -> ""
+        else -> page.modelSummary?.label() ?: t(R.string.prompt_default_model)
+    }
     val enabled = if (page.isNew) editable else !page.draft.sending
     val action = t(if (page.isNew) R.string.prompt_agent else R.string.agent_choose)
+    val label = if (detail.isBlank()) action else t(R.string.prompt_selection_label, action, name, detail)
+    val concise = compact && largeText && page.program == "claude"
     Row(
         modifier.heightIn(min = 48.dp).testTag("agent-program").clip(RoundedCornerShape(14.dp))
+            .semantics { contentDescription = label }
             .clickable(enabled, role = Role.Button, onClickLabel = action) {
                 focus.clearFocus()
                 page.dialog = if (page.isNew) AgentDialog.Models else AgentDialog.Program
             }.padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Column(Modifier.weight(1f, fill = false)) {
-            Text(name, maxLines = 1, fontWeight = FontWeight.SemiBold, color = if (enabled) ink.text else ink.muted,
+        Column(Modifier.weight(1f, fill = false).clearAndSetSemantics { }) {
+            Text(if (concise) "Claude" else name, maxLines = 1, fontWeight = FontWeight.SemiBold,
+                color = if (enabled) ink.text else ink.muted,
                 overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 18.sp)
-            if (detail.isNotEmpty()) Text(detail, maxLines = 1, color = ink.muted, fontSize = 12.sp,
+            if (detail.isNotEmpty() && !compact) Text(detail, maxLines = 1, color = ink.muted, fontSize = 12.sp,
                 lineHeight = 16.sp, overflow = TextOverflow.Ellipsis)
         }
         if (page.fetching) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
@@ -331,7 +375,7 @@ private fun PermissionChoice(page: AgentPage, editable: Boolean, narrow: Boolean
                     !chosen -> ink.muted
                     edit -> ink.warning
                     else -> ink.tint
-                }, maxLines = 2, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                }, maxLines = 2, textAlign = TextAlign.Center, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
                     fontSize = 13.sp, lineHeight = 17.sp, overflow = TextOverflow.Ellipsis)
             }
         }

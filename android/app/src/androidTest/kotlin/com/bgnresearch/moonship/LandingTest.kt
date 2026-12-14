@@ -225,6 +225,8 @@ internal class LandingTest : EmulatorClient() {
         press("agent-mode")
         press("agent-program")
         click("agent-program-$target")
+        ui.onNodeWithTag("agent-models-list").performScrollToNode(hasTestTag("agent-edit-reset"))
+        ui.onNodeWithTag("agent-edit-reset").assertIsDisplayed()
         back()
         ui.runOnUiThread {
             assertSame(page, fleet.panel)
