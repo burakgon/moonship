@@ -7,12 +7,17 @@ import XCTest
 final class Flows: XCTestCase {
     private let app = XCUIApplication()
 
-    private func start(turkish: Bool = false) throws {
+    private func start(turkish: Bool = false, large: Bool = false) throws {
         continueAfterFailure = false
         app.launchArguments = [
             "-MoonshipTestHost", "-AppleLanguages", turkish ? "(tr)" : "(en)", "-AppleLocale",
             turkish ? "tr_TR" : "en_US",
         ]
+        if large {
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
+            ]
+        }
         app.launch()
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
         XCTAssertTrue(app.buttons["terminal-overview"].label.contains("Studio"), app.debugDescription)
@@ -921,8 +926,105 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("lan-discover").exists)
     }
 
+    func testReturnToPreviewFromPorts() throws {
+        try start()
+        // Connect before entering WebKit. On a dual-display simulator
+        // attaching a keyboard after a full-screen preview can send the
+        // first chord to SpringBoard before the app receives any keys.
+        connectSimulatedKeyboard()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        let link = app.webViews.links["Next story →"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)
+        if !link.isHittable { app.webViews.firstMatch.swipeUp() }
+        link.tap()
+        let story = app.webViews.staticTexts["After the last ferry"].firstMatch
+        XCTAssertTrue(story.waitForExistence(timeout: 8))
+        button("browser-close").tap()
+        button("terminal-overview").tap()
+        let other = app.staticTexts["Review"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 4))
+        other.tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Review"))
+
+        func ports() {
+            connectSimulatedKeyboard()
+            app.typeKey("p", modifierFlags: [.command, .shift])
+            let search = app.textFields["command-search"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+            search.typeText("forwarded ports\n")
+            XCTAssertTrue(app.navigationBars["Forwarded ports"].waitForExistence(timeout: 5), app.debugDescription)
+        }
+
+        ports()
+        let tab = button("preview-port-tab")
+        XCTAssertTrue(tab.isHittable)
+        XCTAssertFalse(app.buttons["forward-close-listed"].exists)
+        capture("Open preview ports", fold: false)
+        button("ports-filter").tap()
+        let filter = app.descendants(matching: .any)["ports-field"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 4))
+        filter.typeText("studio moonship orbit\n")
+        XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(button("ports-filter").label, "Close search")
+        button("ports-filter").tap()
+        XCTAssertTrue(filter.waitForNonExistence(timeout: 4))
+        button("preview-port-copy").tap()
+        XCTAssertEqual(button("preview-port-copy").label, "Copied")
+        button("preview-port-close").tap()
+        let alert = app.alerts["Close this preview?"].firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        alert.buttons["Cancel"].tap()
+        tab.tap()
+        XCTAssertTrue(story.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Open tunnel"].exists)
+        button("browser-close").tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        ports()
+        button("preview-port-close").tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        alert.buttons["Close tab"].tap()
+        XCTAssertTrue(app.staticTexts["No forwarded ports"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.buttons["ports-filter"].exists)
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-menu").isHittable)
+    }
+
+    func testPreviewPortsInLargeTurkishText() throws {
+        try start(turkish: true, large: true)
+        button("terminal-menu").tap()
+        visibleButton("Tarayıcı").tap()
+        visibleButton("browser-bookmark").tap()
+        button("Tüneli aç").tap()
+        XCTAssertTrue(app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10))
+        button("browser-close").tap()
+        button("terminal-menu").tap()
+        visibleButton("Bilgisayarlar").tap()
+        visibleButton("computer-forwards").tap()
+        let tab = visibleButton("preview-port-tab")
+        let copy = visibleButton("preview-port-copy")
+        let close = visibleButton("preview-port-close")
+        XCTAssertGreaterThanOrEqual(copy.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(copy.frame.minY, tab.frame.maxY)
+        XCTAssertGreaterThanOrEqual(close.frame.minX, copy.frame.maxX)
+        capture("Preview ports AX TR", fold: false)
+        copy.tap()
+        XCTAssertEqual(button("preview-port-copy").label, "Kopyalandı")
+        tab.tap()
+        XCTAssertTrue(app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 6))
+    }
+
     func testManageOnlyListedPorts() throws {
         try start()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        XCTAssertTrue(app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10))
+        button("browser-close").tap()
         button("terminal-menu").tap()
         button("Commands").tap()
         button("Port forwarding").tap()
@@ -944,6 +1046,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.typeText("close port\n")
         XCTAssertTrue(app.navigationBars["Forwarded ports"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(button("preview-port-tab").isHittable)
         capture("Forwarded ports", fold: false)
         button("ports-filter").tap()
         let filter = app.descendants(matching: .any)["ports-field"].firstMatch
@@ -951,6 +1054,8 @@ final class Flows: XCTestCase {
         filter.typeText("studio remote:30\n")
         XCTAssertTrue(app.staticTexts["Remote port 3000"].waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertFalse(app.staticTexts["Remote port 8080"].exists)
+        XCTAssertFalse(app.buttons["preview-port-tab"].exists)
+        XCTAssertEqual(visibleButton("forward-close-listed").label, "Close 2 ports")
         visibleButton("forward-close-listed").tap()
         let alert = app.alerts["Close these ports?"].firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
@@ -964,11 +1069,11 @@ final class Flows: XCTestCase {
         visibleButton("ports-clear-search").tap()
         XCTAssertTrue(app.staticTexts["Remote port 8080"].waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertEqual(app.buttons.matching(identifier: "forward-copy").count, 1)
-        button("forward-close").tap()
-        XCTAssertTrue(app.staticTexts["No forwarded ports"].waitForExistence(timeout: 4), app.debugDescription)
-        XCTAssertFalse(app.buttons["ports-filter"].exists)
-        button("Close").tap()
-        XCTAssertTrue(button("terminal-menu").isHittable)
+        visibleButton("forward-close").tap()
+        XCTAssertFalse(app.buttons["forward-copy"].exists)
+        button("preview-port-tab").tap()
+        XCTAssertTrue(app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Open tunnel"].exists)
     }
 
     func testForwardPort() throws {
@@ -1581,6 +1686,16 @@ final class Flows: XCTestCase {
         if !link.isHittable { app.webViews.firstMatch.swipeUp() }
         link.tap()
         XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 8))
+        button("browser-close").tap()
+        button("terminal-menu").tap()
+        button("Commands").tap()
+        let field = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("forwarded ports\n")
+        button("preview-port-tab").tap()
+        XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Open tunnel"].exists)
     }
 
     func testPairedWindowAndDesktopWithoutTerminal() throws {

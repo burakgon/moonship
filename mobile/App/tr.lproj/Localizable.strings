@@ -151,6 +151,11 @@
 "Browse Files…" = "Dosyalara göz at…";
 "Browse changes" = "Değişiklikleri incele";
 "Browser" = "Tarayıcı";
+"Browser previews" = "Tarayıcı önizlemeleri";
+"Computer, tab or port" = "Bilgisayar, sekme veya port";
+"Return to tab" = "Sekmeye dön";
+"Close this preview?" = "Bu önizleme kapatılsın mı?";
+"This closes the tab and its private port. Unsaved changes in the tab will be lost." = "Sekme ve ona ait özel port kapanır. Sekmedeki kaydedilmemiş değişiklikler kaybolur.";
 "Browsers" = "Tarayıcılar";
 "Cached" = "Önbellek";
 "Can you check this and show the evidence?" = "Bunu kontrol edip kanıtlarını gösterir misin?";
@@ -224,7 +229,7 @@
 "Close Connection" = "Bağlantıyı kapat";
 "Close Window" = "Pencereyi kapat";
 "Close a browser tab to make room." = "Yer açmak için tarayıcı sekmelerinden birini kapat.";
-"Close listed ports" = "Listelenen portları kapat";
+"Close %lld ports" = "%lld portu kapat";
 "Close these ports?" = "Bu portlar kapatılsın mı?";
 "Close ports" = "Portları kapat";
 "Close an SSH tab before opening another one." = "Yeni bir sekme açmak için önce bir SSH sekmesini kapat.";
@@ -702,6 +707,8 @@
 "Local network" = "Yerel ağ";
 "Local network or Tailscale" = "Yerel ağ veya Tailscale";
 "Local port" = "Yerel port";
+"Local %@" = "Yerel %@";
+"Remote %@" = "Uzak %@";
 "Local ports" = "Yerel portlar";
 "Lock" = "Kilitle";
 "Lock Moonship" = "Moonship’i kilitle";
@@ -727,6 +734,7 @@
 "Make tab" = "Sekmeye dönüştür";
 "Manage computers" = "Bilgisayarları yönet";
 "Manual" = "Elle";
+"Manual forwards" = "Elle açılan portlar";
 "Manual port forwarding requires an SSH session." = "Elle port yönlendirmek için bir SSH oturumu aç.";
 "Mark up" = "İşaretle";
 "Match Client" = "Aygıta uydur";

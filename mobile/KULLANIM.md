@@ -192,7 +192,7 @@ bağlanmaz, sunucuları yeniden sorgulamaz ve önizleme açmaz.
 `tailscale` yazarak bilgisayar bulma ekranına ulaşabilirsin. Hangi ağı
 kullanacağını sen seçersin.
 
-### Elle port yönlendirme
+### Yönlendirilen portlar
 
 SSH bağlantısı açıkken **Komutlar → Port yönlendirme**’yi aç.
 Bilgisayarda çalışan uygulamanın portunu gir. Telefonun boş bir yerel
@@ -202,12 +202,19 @@ kopyalama düğmesinden al. İşin bitince aynı satırdan portu kapat.
 
 Başka bir oturumdayken **Komutlar → Yönlendirilen portlar** veya
 **Bilgisayarlar → Yönlendirilen portlar**’ı aç. Bilgisayar, hesap,
-yerel port veya uzak port ile ara. Sadece 30 ile başlayan uzak portları
-görmek için `uzak:30`, yerel portlar için `yerel:30` yaz.
-**Listelenen portları kapat**’a
-dokunduğunda onay ekranında bilgisayarın adını ve portları görürsün.
-Yalnızca bu listedeki portlar kapanır. Diğer bilgisayarlar, aramada
-gizlenen portlar ve tarayıcı önizlemeleri açık kalır.
+terminal, sekme başlığı veya port ile ara. Sadece 30 ile başlayan uzak
+portları görmek için `uzak:30`, yerel portlar için `yerel:30` yaz.
+
+**Tarayıcı önizlemeleri** bölümünde bir sayfaya dokununca o sayfanın
+açık olduğu terminale ve sekmeye dönersin. Adresin yanındaki kopyalama
+düğmesi yerel adresi kopyalar. Önizlemeyi kapatmayı onayladığında sekme
+ve ona ait port birlikte kapanır. Kaydetmediğin değişiklikler kaybolur.
+
+Elle açtığın birden fazla port varsa kapatma düğmesi kaç portun
+kapanacağını gösterir. Örneğin **2 portu kapat**’a dokunup bilgisayarı
+ve portları kontrol et. Onayladığında yalnızca bu listedeki portlar
+kapanır. Diğer bilgisayarlar, aramada gizlenen portlar ve tarayıcı
+önizlemeleri açık kalır.
 
 ## OpenScreens ile masaüstü
 

@@ -376,15 +376,17 @@ struct ForwardsView: View {
     }
 }
 
-/// Lists only manually created forwards. Browser previews manage their
-/// tunnels with their tabs and never appear among these close actions.
+/// Browser previews have their own section and lifetime. The bulk
+/// action below always operates on manual forwards alone.
 struct ForwardedPorts: View {
     @Environment(Fleet.self) private var fleet
+    @Environment(\.theme) private var theme
     @State private var query = ""
 
     private struct Group: Identifiable {
         let host: Computer
         let ports: [PortForward]
+        let previews: [PreviewPort]
         var id: UUID { host.id }
     }
 
@@ -394,13 +396,15 @@ struct ForwardedPorts: View {
             let ports = host.forwards.filter { forward in
                 search.matches(host.profile, localPort: forward.localPort, remotePort: forward.remotePort)
             }
-            return ports.isEmpty ? nil : Group(host: host, ports: ports)
+            let previews = host.previewPorts.filter { $0.matches(search, on: host) }
+            guard !ports.isEmpty || !previews.isEmpty else { return nil }
+            return Group(host: host, ports: ports, previews: previews)
         }
     }
 
     var body: some View {
         let matches = groups
-        let hasPorts = fleet.computers.contains { !$0.forwards.isEmpty }
+        let hasPorts = fleet.computers.contains(where: \.hasForwardedPorts)
         return List {
             if !hasPorts {
                 ContentUnavailableView("No forwarded ports", systemImage: "point.3.connected.trianglepath.dotted")
@@ -409,17 +413,28 @@ struct ForwardedPorts: View {
             }
             ForEach(matches) { group in
                 Section {
-                    PortRows(host: group.host, ports: group.ports)
+                    if !group.previews.isEmpty {
+                        PreviewPortRows(host: group.host, previews: group.previews)
+                    }
+                    if !group.ports.isEmpty {
+                        if !group.previews.isEmpty {
+                            Text("Manual forwards").font(.subheadline.weight(.semibold)).foregroundStyle(theme.muted)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        PortRows(host: group.host, ports: group.ports)
+                    }
                 } header: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: group.host.profile.name).font(.headline)
                         Text(verbatim: group.host.profile.accountLabel).font(.caption.monospaced())
-                            .lineLimit(2).truncationMode(.middle)
-                    }.textCase(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityLabel("Computer")
+                            .accessibilityValue(Text(verbatim: group.host.profile.spokenAccount))
+                    }.textCase(nil).foregroundStyle(theme.muted)
                 }
             }
         }
-        .listFilter("Computer or port", text: $query, id: "ports", enabled: hasPorts)
+        .listFilter("Computer, tab or port", text: $query, id: "ports", enabled: hasPorts)
         .scrollDismissesKeyboard(.immediately)
         .sheetTitle("Forwarded ports")
     }
@@ -444,11 +459,12 @@ private struct PortRows: View {
     var body: some View {
         ForEach(ports, id: \.id) { forward in row(forward) }
         if ports.count > 1 {
-            Button("Close listed ports", role: .destructive) {
+            Button("Close \(ports.count) ports", role: .destructive) {
                 review = Review(
                     account: host.profile.name + " · " + host.profile.accountLabel,
                     ports: ports, labels: ports.map { "127.0.0.1:\($0.localPort) → \($0.remotePort)" })
             }
+            .foregroundStyle(StatusInk.error.color)
             .accessibilityIdentifier("forward-close-listed")
             .alert(item: $review) { target in
                 Alert(
@@ -471,17 +487,18 @@ private struct PortRows: View {
         return layout {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: address).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
+                    .accessibilityLabel("Local port")
+                    .accessibilityValue(Text(verbatim: String(forward.localPort)))
                 Label("Remote port \(String(forward.remotePort))", systemImage: "arrow.turn.down.right")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(theme.muted)
                 if !host.online || !forward.active {
-                    Label("Port reserved", systemImage: "pause.circle").font(.caption).foregroundStyle(.secondary)
+                    Label("Port reserved", systemImage: "pause.circle").font(.caption).foregroundStyle(theme.muted)
                 }
             }
             if !stacked { Spacer(minLength: 0) }
-            HStack(spacing: 8) {
-                Button("Copy address", systemImage: "doc.on.doc") { UIPasteboard.general.string = address }
-                    .accessibilityValue(Text(verbatim: address))
-                    .accessibilityIdentifier("forward-copy").foregroundStyle(theme.tint)
+            HStack(spacing: stacked ? 20 : 8) {
+                PortAddressButton(forward: forward) { host.forwards.contains(where: { $0 === forward }) }
+                    .accessibilityIdentifier("forward-copy")
                 Button("Close port", systemImage: "xmark.circle", role: .destructive) {
                     forward.close()
                 }.accessibilityValue(Text(verbatim: host.profile.name + " · " + address))

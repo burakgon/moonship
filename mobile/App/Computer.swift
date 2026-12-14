@@ -96,6 +96,23 @@ final class Computer: Identifiable {
     private let standaloneBrowser = Browser()
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
     private var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }
+
+    // Same order as the drawer. Preview listeners belong to individual
+    // tabs, never to the list of manually opened forwards.
+    var previewPorts: [PreviewPort] {
+        let tabs = layout.ordered.flatMap { id -> [PreviewPort] in
+            guard let terminal = terminals[id] else { return [] }
+            return terminal.browser.pages.compactMap {
+                PreviewPort(page: $0, browser: terminal.browser, terminal: id)
+            }
+        }
+        return tabs
+            + standaloneBrowser.pages.compactMap {
+                PreviewPort(page: $0, browser: standaloneBrowser, terminal: nil)
+            }
+    }
+
+    var hasForwardedPorts: Bool { !forwards.isEmpty || !previewPorts.isEmpty }
     var shells = ShellLayout()
     private(set) var forwards = [PortForward]()
 

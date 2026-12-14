@@ -127,17 +127,11 @@ struct Connections: View {
     }
 
     private func account(_ profile: Profile) -> some View {
-        let endpoint = profile.endpoint
-        var spoken = [
-            String(localized: "Username"), endpoint.user,
-            String(localized: "Hostname or IP address"), endpoint.host,
-        ]
-        if endpoint.port != 22 { spoken += [String(localized: "SSH port"), String(endpoint.port)] }
-        return Text(verbatim: profile.accountLabel)
+        Text(verbatim: profile.accountLabel)
             .font(.system(.footnote, design: .monospaced)).foregroundStyle(theme.muted)
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             .accessibilityLabel("Computer")
-            .accessibilityValue(Text(verbatim: spoken.joined(separator: ", ")))
+            .accessibilityValue(Text(verbatim: profile.spokenAccount))
     }
 
     private func summary(_ host: Computer) -> some View {
@@ -281,7 +275,7 @@ struct Connections: View {
             } else if filter.isEmpty {
                 Section {
                     shortcuts
-                    if fleet.computers.contains(where: { !$0.forwards.isEmpty }) {
+                    if fleet.computers.contains(where: \.hasForwardedPorts) {
                         Button("Forwarded ports", systemImage: "point.3.connected.trianglepath.dotted") {
                             fleet.panel = .forwardedPorts
                         }.labelStyle(FormActionLabel()).accessibilityIdentifier("computer-forwards")
@@ -466,7 +460,7 @@ struct PreferencesView: View {
                 } footer: {
                     Text(
                         "Alerts use live status reports. If iOS suspends the connection, new reports arrive the next time you open Moonship."
-                    )
+                    ).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 DraftSettings()
                 if PhoneWatch.supported {
@@ -476,7 +470,7 @@ struct PreferencesView: View {
                     } footer: {
                         Text(
                             "While Moonship is open and unlocked, your paired watch can request agent updates and send replies you confirm. No SSH keys are shared."
-                        )
+                        ).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Section("Workspace") {
