@@ -8,6 +8,107 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalHistoryTest {
+    @Test fun everyDisplayPixelMovesWithoutASeamOnScaledHistoryPages() = onMain {
+        TerminalScreen(36, 10, history = TerminalHistory.FULL).use { screen ->
+            val colors = listOf(31, 55, 121)
+            val lines = (0..99).joinToString("\r\n") { i ->
+                "\u001b[48;5;" + colors[i % colors.size] + "m" + " line $i".padEnd(36) + "\u001b[0m"
+            }
+            screen.feed(("\u001b[?25l" + lines).encodeToByteArray())
+            val view = terminalView(screen, Events())
+            for (width in listOf(313, 487, 731)) {
+                view.fit(width, 724)
+                val grid = checkNotNull(view.projection)
+                val x = (grid.right - 4f).toInt()
+                val bottom = grid.bottom.toInt()
+                val height = grid.rowHeight
+                val accepted = (0..2).map { index -> view.render().getPixel(x, ((index + 0.5f) * height).toInt()) }
+                assertEquals(3, accepted.toSet().size)
+                val pages = view.pages
+                assertTrue(pages.begin())
+                val bitmap = view.render()
+                val canvas = android.graphics.Canvas(bitmap)
+                val prior = IntArray(bottom) { bitmap.getPixel(x, it) }
+                repeat((2.25f * height).toInt().coerceAtLeast(12)) { i ->
+                    pages.move(-1.0 / height)
+                    view.draw(canvas)
+                    for (y in 1 until bottom) {
+                        val color = bitmap.getPixel(x, y)
+                        assertTrue("gap at width=$width y=$y pixel=$i value=$color palette=$accepted" +
+                            " prior=" + prior[y - 1] + " height=$height", color in accepted)
+                        assertEquals("width=$width y=$y pixel=$i", prior[y - 1], color)
+                    }
+                    for (y in prior.indices) prior[y] = bitmap.getPixel(x, y)
+                }
+                pages.bottom()
+            }
+        }
+    }
+
+    @Test fun aFailedExactRequestCannotReplaceVisibleHistoryWithLiveOutput() = onMain {
+        TerminalScreen(24, 4, 600, "live only".encodeToByteArray()).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val pages = view.pages
+            assertTrue(pages.begin())
+            events.requests.single().second(TerminalPage(596, 0, 600,
+                "first\r\nsecond\r\nthird\r\nfourth".encodeToByteArray()))
+            pages.move(-2.125)
+            pages.finish()
+            fun position(): Float {
+                var top = 0f
+                pages.draw { page, dy -> top = (600 - page.first) + dy }
+                return top
+            }
+            assertEquals(2.125f, position(), 0f)
+            assertTrue(view.visibleText.startsWith("third\nfourth"))
+            events.requests.single { it.first == 598L }.second(null)
+            assertEquals(2.125f, position(), 0f)
+            assertTrue(view.readingHistory)
+            assertEquals(598L, view.historyPosition?.top)
+            assertFalse(view.canSelect)
+            assertTrue(view.createAccessibilityNodeInfo().text.startsWith("third\nfourth"))
+            assertTrue(pages.begin())
+            pages.move(0.125)
+            assertEquals(2f, position(), 0f)
+            pages.finish()
+            events.requests.last().second(TerminalPage(598, 0, 600, "third\r\nfourth".encodeToByteArray()))
+            assertTrue(view.canSelect)
+            assertTrue(view.visibleText.startsWith("third"))
+        }
+    }
+
+    @Test fun shortRepeatedPansAndReversalsNeverRoundAwayTheirFractionalRows() = onMain {
+        val first = (1L shl 55) + 75
+        TerminalScreen(18, 7, first, history = TerminalHistory.FULL).use { screen ->
+            screen.feed((0..100).joinToString("\r\n") { "row $it" }.encodeToByteArray())
+            val view = terminalView(screen, Events())
+            val pages = view.pages
+            val initial = screen.first
+            var distance = 0.0
+            fun checkPosition() {
+                var count = 0
+                pages.draw { page, dy ->
+                    count++
+                    assertEquals("expected $distance", distance, (initial - page.first) + dy.toDouble(), 0.0001)
+                }
+                assertTrue(count in 1..2)
+            }
+            repeat(250) {
+                assertTrue(pages.begin())
+                checkPosition()
+                val delta = if (it % 10 < 6) 0.1875 else -0.125
+                distance += delta
+                pages.move(-delta)
+                checkPosition()
+                pages.finish()
+                checkPosition()
+                if (it % 17 == 0) screen.feed("\r\nmore".encodeToByteArray())
+                checkPosition()
+            }
+        }
+    }
+
     @Test fun selectionNeverFallsThroughToLiveTextWhileTheExactViewportIsInFlight() = onMain {
         fun page(top: Long) = TerminalPage(top, 0, 600, (top..top + 3).joinToString("\r\n") {
             "history $it"

@@ -30,10 +30,17 @@ internal class HistoryPages(private val view: TerminalView) {
         private set
 
     val reading get() = position != null || wanted != null || moving || parked
-    val visible get() = position?.let { pages[it.top] } ?: live
-    // A fractional pan can show two cached pages while an exact viewport
-    // is still on the wire. In that interval visible can still be the live screen.
-    val settled get() = !moving && wanted == null
+    // Never answer text or selection queries from the live grid while
+    // two history slices are covering it and the exact page is missing.
+    val visible: TerminalScreen? get() {
+        if (moving || parked && wanted != null) return null
+        val top = position?.top ?: return live
+        return pages[top]
+    }
+    val firstDrawn: TerminalScreen? get() = if (moving || parked)
+        pages.floorEntry(origin + floor(offset).toLong())?.value else visible
+    val settled get() = !moving && wanted == null && (!parked || visible != null)
+    val onRow get() = abs(offset - offset.roundToLong()) < 0.0001
     val currentTop get() = wanted ?: position?.top ?: live?.first ?: 0
     val start: Long get() = live?.let {
         if (it.history == TerminalHistory.RECENT) maxOf(knownStart, it.historyFloor) else it.start
@@ -150,7 +157,9 @@ internal class HistoryPages(private val view: TerminalView) {
                 return
             }
             wanted = null
-            parked = false
+            // The exact page is for copying and accessibility. Its failure
+            // must not discard the two valid slices under the finger.
+            if (parked) position = TerminalHistoryPosition(top, minOf(start, top), screen.first)
             view.historyChanged()
             return
         }
@@ -186,13 +195,22 @@ internal class HistoryPages(private val view: TerminalView) {
         pages[top] = page
     }
 
-    private fun trim(center: Long) {
+    private fun trim(center: Long, added: Long = center) {
         val screen = live ?: return
         val limit = (128000 / (screen.columns * screen.rows)).coerceIn(4, 8)
+        if (pages.size <= limit) return
+        val upper = if (moving || parked) pages.floorKey(origin + floor(offset).toLong()) else position?.top
+        val lower = if (upper != null && (moving || parked) && difference(upper) < offset)
+            pages.higherKey(upper) else null
         while (pages.size > limit) {
-            val remove = pages.keys.asSequence()
-                .filter { it != position?.top && it != center && it != wanted }
-                .maxByOrNull { abs(it - center) } ?: return
+            // Repeated short pans produce many overlapping exact viewports.
+            // Drop redundant interiors before evicting the next full page.
+            val candidates = pages.keys.filter { it != upper && it != lower && it != added && it != wanted }
+            val remove = candidates.filter {
+                val before = pages.lowerKey(it)
+                val after = pages.higherKey(it)
+                before != null && after != null && after - before <= screen.rows
+            }.ifEmpty { candidates }.maxByOrNull { abs(it - center) } ?: return
             pages.remove(remove)?.close()
         }
     }
@@ -202,7 +220,7 @@ internal class HistoryPages(private val view: TerminalView) {
         if (top in pages || top in pending || top in failed) return
         if (top in screen.start..screen.first) {
             store(top, screen.viewport(top))
-            trim(if (moving || parked) origin + offset.roundToLong() else currentTop)
+            trim(if (moving || parked) origin + offset.roundToLong() else currentTop, top)
         } else if (screen.history == TerminalHistory.RECENT && pending.size < 2) request(top)
     }
 
@@ -228,7 +246,7 @@ internal class HistoryPages(private val view: TerminalView) {
             store(page.top, page.bytes)
             if (page.top in pages) knownStart = maxOf(knownStart, page.start)
             else failed.add(requested)
-            trim(if (moving || parked) origin + offset.roundToLong() else wanted ?: currentTop)
+            trim(if (moving || parked) origin + offset.roundToLong() else wanted ?: currentTop, page.top)
         } else failed.add(requested)
         if (wanted != null) resolve()
         else if (moving) view.wakeScroll()
@@ -250,7 +268,8 @@ internal class HistoryPages(private val view: TerminalView) {
         parked = false
         moving = true
         val range = range()
-        if (range.first > start) load(maxOf(start, range.first - screen.rows))
+        if (range.first > start && offset - difference(range.first) < screen.rows * 1.4)
+            load(maxOf(start, range.first - screen.rows))
         return true
     }
 
@@ -321,6 +340,21 @@ internal class HistoryPages(private val view: TerminalView) {
         }
     }
 
+    /** On-demand reading for an incomplete remote viewport. Never expose
+     * the unrelated live text or a hidden run through accessibility. */
+    fun sliceText(): String? {
+        if (!moving && !parked) return null
+        val rows = live?.rows ?: return null
+        val lines = Array(rows) { "" }
+        draw { page, dy ->
+            val first = dy.roundToLong().toInt()
+            AccessibleGrid(page.frame).text.lineSequence().forEachIndexed { row, line ->
+                if (row + first in lines.indices) lines[row + first] = line
+            }
+        }
+        return lines.joinToString("\n").take(65536).dropLastWhile { it.isHighSurrogate() }
+    }
+
     fun draw(drawPage: (TerminalScreen, Float) -> Unit) {
         if (moving || parked) {
             val upper = pages.floorEntry(origin + floor(offset).toLong())
@@ -340,7 +374,7 @@ internal class HistoryPages(private val view: TerminalView) {
     /** Prefer a one-row overlap, which preserves a wrap at a page seam. */
     fun link(hit: GridHit, visualRow: Float): String? {
         val screen = live ?: return null
-        var page = visible ?: return null
+        var page = visible
         var row = hit.row
         if (parked || moving) {
             val absolute = origin + floor(offset + visualRow).toLong()
@@ -350,6 +384,7 @@ internal class HistoryPages(private val view: TerminalView) {
                 row = (absolute - entry.key).toInt()
             }
         }
+        page ?: return null
         if (screen.alternate || screen.columns * screen.rows > 65536) return page.link(row, hit.col)
         val top = page.first
         val step = maxOf(1, screen.rows - 1)

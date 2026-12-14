@@ -218,18 +218,17 @@ internal class TerminalAccessibility(private val view: TerminalView) {
     fun initialize(info: AccessibilityNodeInfo) {
         val context = view.context
         val position = view.historyPosition
-        val page = view.pages.visible
         val grid = grid()
         info.className = "android.widget.TextView"
-        info.text = grid?.text
+        info.text = grid?.text ?: view.pages.sliceText()
         info.hintText = context.getString(when {
             view.previewOnly -> R.string.terminal_preview
-            position != null -> R.string.terminal_scrollback
+            view.readingHistory -> R.string.terminal_scrollback
             else -> R.string.terminal_name
         })
         info.isMultiLine = true
         info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, context.getString(R.string.terminal_activate)))
-        if (view.previewOnly || page == null) return
+        if (view.previewOnly || view.screen == null) return
         if (view.canSelect) {
             info.movementGranularities = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER or
                 AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE
@@ -238,9 +237,9 @@ internal class TerminalAccessibility(private val view: TerminalView) {
             info.addAction(AccessibilityAction.ACTION_SET_SELECTION)
             info.addAction(AccessibilityAction(android.R.id.selectAll, context.getString(R.string.terminal_select_all)))
         }
-        if (cursor >= 0) {
+        if (cursor >= 0 && grid != null) {
             if (view.selection == null) info.setTextSelection(cursor, cursor)
-            if (grid != null && link(grid) != null)
+            if (link(grid) != null)
                 info.addAction(AccessibilityAction(R.id.terminal_open_link, context.getString(R.string.terminal_open_link)))
         }
         view.selection?.let { selection ->

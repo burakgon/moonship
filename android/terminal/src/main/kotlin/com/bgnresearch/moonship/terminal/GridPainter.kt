@@ -39,6 +39,9 @@ internal class GridPainter(
     val cellHeight = ceil((fm.descent - fm.ascent) * style.lineSpacing.coerceIn(0.8f, 3f)).toInt().coerceAtLeast(1)
     val baseline = ((cellHeight - (fm.descent - fm.ascent)) * 0.5f - fm.ascent).roundToInt()
     private val stroke = max(1, (pixels / 15).roundToInt())
+    // Adjacent cells share a boundary. Blending each edge separately
+    // exposes the pane background between opaque rows on scaled grids.
+    private val paperFill = Paint().apply { isAntiAlias = false }
     private val fill = Paint()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke.toFloat() }
     private val wave = Path()
@@ -73,8 +76,8 @@ internal class GridPainter(
 
     fun drawGrid(canvas: Canvas, screen: TerminalScreen, frame: TerminalFrame, blink: Boolean) {
         val base = base(frame)
-        fill.color = base
-        canvas.drawRect(0f, 0f, (frame.columns * cellWidth).toFloat(), (frame.rows * cellHeight).toFloat(), fill)
+        paperFill.color = base
+        canvas.drawRect(0f, 0f, (frame.columns * cellWidth).toFloat(), (frame.rows * cellHeight).toFloat(), paperFill)
         if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = true)
         drawRuns(canvas, frame, 0, frame.runCount, blink)
         if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = false)
@@ -101,8 +104,8 @@ internal class GridPainter(
             var ink = if (inverse) secondary else primary
             val paper = if (inverse) primary else secondary
             if (paper != base) {
-                fill.color = paper
-                canvas.drawRect(left, top, right, bottom, fill)
+                paperFill.color = paper
+                canvas.drawRect(left, top, right, bottom, paperFill)
             }
             if (flags and TerminalFrame.HIDDEN != 0 || !blink && flags and TerminalFrame.BLINK != 0) continue
             if (style.improveContrast && foreground != backdrop) {

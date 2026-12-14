@@ -41,6 +41,12 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var contactRow = 0f
     private var remainder = 0f
     private var genericRemainder = 0f
+    private var precisionPan = false
+    private val endPrecisionPan = Runnable {
+        if (!precisionPan) return@Runnable
+        precisionPan = false
+        if (pages.recovering) wake() else if (!pages.waiting) pages.finish()
+    }
     private var scheduled = false
     private var previousFrame = 0L
     val navigating get() = mode == Mode.SWIPE || mode == Mode.PINCH || mode == Mode.TWO
@@ -294,16 +300,33 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     }
 
     fun onGenericMotion(e: MotionEvent): Boolean {
-        if (e.actionMasked != MotionEvent.ACTION_SCROLL || view.previewOnly || view.awaitingScreen) return false
+        if (e.actionMasked != MotionEvent.ACTION_SCROLL || view.previewOnly || view.awaitingScreen || mode != Mode.IDLE)
+            return false
         val wheel = e.getAxisValue(MotionEvent.AXIS_VSCROLL).takeIf { it != 0f } ?: e.getAxisValue(MotionEvent.AXIS_SCROLL)
         if (!wheel.isFinite() || wheel == 0f) return false
-        stop()
+        val live = view.screen ?: return false
+        val programWheel = !view.readingHistory && view.programScrollEnabled && view.acceptsPointer &&
+            (live.tracksMouse || live.alternate)
+        if (!precisionPan) stop()
+        // A touchpad reports a stream of fractional axis values. Keep the
+        // two page slices alive between samples, including at a reversal.
+        if (!programWheel && (precisionPan || wheel % 1f != 0f && pages.canScroll)) {
+            view.clearSelection()
+            if (pages.moving || pages.begin()) {
+                genericRemainder = 0f
+                precisionPan = true
+                view.removeCallbacks(endPrecisionPan)
+                pages.move(-3.0 * wheel)
+                if (pages.onRow && !pages.waiting) endPrecisionPan.run()
+                else view.postDelayed(endPrecisionPan, 72)
+                return true
+            }
+        }
         genericRemainder = (genericRemainder + wheel).coerceIn(-16f, 16f)
         val steps = genericRemainder.toInt()
         if (steps == 0) return true
         genericRemainder -= steps
-        val live = view.screen ?: return false
-        if (!view.readingHistory && view.programScrollEnabled && view.acceptsPointer && (live.tracksMouse || live.alternate)) {
+        if (programWheel) {
             val point = view.projection?.hit(e.x, e.y, true) ?: return false
             return view.sendWheel(steps, point, e.modifiers())
         }
@@ -345,6 +368,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
 
     fun stop() {
         settledBand = null
+        precisionPan = false
+        view.removeCallbacks(endPrecisionPan)
         if (scheduled) Choreographer.getInstance().removeFrameCallback(this)
         scheduled = false
         previousFrame = 0L
@@ -378,7 +403,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
                 settledBand = program.settledBand
             } else if (program.needsFrame) wake()
         } else if (pages.moving) {
-            val dragging = mode == Mode.PAN
+            val dragging = mode == Mode.PAN || precisionPan
             val delta = if (!dragging && isGliding()) -velocity.travel(dt) / rowHeight else 0.0
             pages.move(delta, dt)
             if (pages.atEdge && !pages.waiting) velocity.stop()

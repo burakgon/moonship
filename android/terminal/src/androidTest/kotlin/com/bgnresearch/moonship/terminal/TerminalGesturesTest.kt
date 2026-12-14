@@ -115,7 +115,12 @@ class TerminalGesturesTest {
             val events = Events()
             val view = terminalView(screen, events)
             view.programScrollEnabled = false
-            repeat(4) { assertTrue(mouse(view, MotionEvent.ACTION_SCROLL, 50f, 50f, 0.25f)) }
+            repeat(4) { index ->
+                assertTrue(mouse(view, MotionEvent.ACTION_SCROLL, 50f, 50f, 0.25f))
+                var shown: Float? = null
+                view.pages.draw { page, offset -> shown = (screen.first - page.first) + offset }
+                assertEquals("precision event $index", 0.75f * (index + 1), checkNotNull(shown), 0.0001f)
+            }
             assertEquals(screen.first - 3, view.historyPosition?.top)
             view.scrollToBottom()
             view.awaitingScreen = true

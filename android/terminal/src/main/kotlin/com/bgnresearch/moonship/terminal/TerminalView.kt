@@ -162,6 +162,7 @@ class TerminalView @JvmOverloads constructor(
         }
     var programScrollEnabled = true
         set(value) {
+            if (field == value) return
             if (!value) touch.stop()
             field = value
         }
@@ -198,7 +199,11 @@ class TerminalView @JvmOverloads constructor(
             if (lo < source.start || hi - source.first >= source.rows) return null
             return source.copyText(range.first, range.last, range.shape)
         }
-    val visibleText get() = pages.visible?.text.orEmpty()
+    val visibleText: String get() {
+        val page = pages.visible ?: return pages.sliceText().orEmpty()
+        return if (page.synchronizedDrawing) page.displayFrame?.let { AccessibleGrid(it).text }.orEmpty()
+            else page.text
+    }
     val historyPosition get() = pages.position
     val readingHistory get() = pages.reading
     /** A route upgrade must wait for local IME composition to finish. */
@@ -317,7 +322,7 @@ class TerminalView @JvmOverloads constructor(
             canvas.drawColor(painter.background)
             return
         }
-        val visible = pages.visible ?: live
+        val visible = pages.firstDrawn ?: live
         val frame = visible.displayFrame
         if (frame == null) {
             canvas.drawColor(painter.background)
