@@ -17,6 +17,7 @@ internal class HistoryPages(private val view: TerminalView) {
     private val pending = mutableMapOf<Long, Any>()
     private val failed = mutableSetOf<Long>()
     private var pendingLink: LinkWindow? = null
+    private var activateOnMiss = false
     private var linkRequests = 0
     private val expireLink = Runnable { cancelLink() }
     private var knownStart = 0L
@@ -407,6 +408,7 @@ internal class HistoryPages(private val view: TerminalView) {
     fun cancelLink() {
         if (pendingLink != null) view.removeCallbacks(expireLink)
         pendingLink = null
+        activateOnMiss = false
         linkRequests = 0
     }
 
@@ -415,10 +417,11 @@ internal class HistoryPages(private val view: TerminalView) {
         advance(window)
         val top = window.request
         if (top == null) {
+            val activate = activateOnMiss
             cancelLink()
             val url = window.result
             if (url != null) view.callbacks.onLink(url)
-            else if (!reading && live?.tracksMouse == false) view.performClick()
+            else if (activate && !reading && live?.tracksMouse == false) view.performClick()
         } else if (top !in pending && pending.size < 2) {
             if (++linkRequests > 8) return cancelLink()
             failed.remove(top)
@@ -426,17 +429,29 @@ internal class HistoryPages(private val view: TerminalView) {
         }
     }
 
-    /** Only an explicit tap can request missing context. Merely examining
-     * an accessibility node must not start I/O or open a URL. */
-    fun tapLink(hit: GridHit, visualRow: Float): Boolean {
+    private fun canFetch(window: LinkWindow, accessibility: Boolean): Boolean {
+        val screen = live ?: return false
+        if (!view.acceptsPointer || !settled || screen.history != TerminalHistory.RECENT) return false
+        if (!reading && screen.tracksMouse) return false
+        return reading && !accessibility || window.likelyAddress
+    }
+
+    /** Inspecting a node cannot start I/O. Expose the explicit action for
+     * a plausible address even when its tail is outside the cache. */
+    fun offersLink(hit: GridHit): Boolean {
+        var candidate = false
+        val url = link(hit, hit.row + 0.5f) { candidate = canFetch(it, accessibility = true) }
+        return url != null || candidate
+    }
+
+    fun tapLink(hit: GridHit, visualRow: Float, accessibility: Boolean = false): Boolean {
         cancelLink()
         var deferred = false
         val url = link(hit, visualRow) { window ->
-            val screen = live ?: return@link
-            if (!view.acceptsPointer || !settled || screen.history != TerminalHistory.RECENT ||
-                !reading && (screen.tracksMouse || !window.likelyAddress)) return@link
+            if (!canFetch(window, accessibility)) return@link
             deferred = true
             pendingLink = window
+            activateOnMiss = !accessibility
             view.postDelayed(expireLink, 2000)
             continueLink(window)
         }

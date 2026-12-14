@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship.terminal
 
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo as Node
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
 import org.junit.Test
@@ -8,6 +10,74 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class TerminalLinkTest {
     private val url = "https://example.org/area/şirket/日本/parse?next=%2Fhome&team=blue#section"
+
+    @Test fun anOverlappingSnapshotCannotReplaceTheTappedDestinationWithAnOscLink() = onMain {
+        val original = "https://example.org/abcdefghijklmnopqrstuvwxyz0123456789"
+        val head = original.take(36)
+        val overlap = head.takeLast(12)
+        val replacement = "$head?different=1"
+        val later = "\u001b]8;;$replacement\u001b\\$overlap\u001b]8;;\u001b\\"
+        TerminalScreen(12, 3, first = 10).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            view.scrollToTop()
+            events.requests.single().second(TerminalPage(0, 0, 10, head.encodeToByteArray()))
+            val grid = checkNotNull(view.projection)
+            view.tapAt(grid.colWidth * 1.5f, grid.rowHeight * 2.5f)
+            assertEquals(2L, events.requests.last().first)
+            events.requests.last().second(TerminalPage(2, 0, 10, later.encodeToByteArray()))
+            assertTrue("unexpected link " + events.links, events.links.isEmpty())
+            assertTrue(events.writes.isEmpty())
+            view.release()
+        }
+    }
+
+    @Test fun explicitAccessibilityActionCanFinishAWrappedRemoteUrlWithoutPassiveRequests() = onMain {
+        val target = "https://example.org/abcdefghijklmnopqrstuvwxyz0123456789"
+        TerminalScreen(12, 3, history = TerminalHistory.FULL).use { host ->
+            host.feed((target + "\r\n\r\n" + "tail\r\n".repeat(7)).encodeToByteArray())
+            TerminalScreen(12, 3, host.first, host.viewport(host.first)).use { screen ->
+                val events = Events()
+                val view = terminalView(screen, events)
+                view.scrollToTop()
+                events.requests.single().second(TerminalPage(0, 0, host.first, host.viewport(0)))
+                assertTrue(view.performAccessibilityAction(Node.ACTION_SET_SELECTION, Bundle().apply {
+                    putInt(Node.ACTION_ARGUMENT_SELECTION_START_INT, 2)
+                    putInt(Node.ACTION_ARGUMENT_SELECTION_END_INT, 2)
+                }))
+                repeat(4) {
+                    assertTrue(view.createAccessibilityNodeInfo().actionList.any { it.id == R.id.terminal_open_link })
+                }
+                assertEquals(1, events.requests.size)
+                assertTrue(events.links.isEmpty())
+                assertTrue(view.performAccessibilityAction(R.id.terminal_open_link, null))
+                var answered = 1
+                while (answered < events.requests.size && answered < 8) {
+                    val (top, reply) = events.requests[answered++]
+                    reply(TerminalPage(top, 0, host.first, host.viewport(top)))
+                }
+                assertEquals(listOf(target), events.links)
+                assertEquals(0L, view.historyPosition?.top)
+                assertEquals(0, events.activated)
+                assertTrue(events.writes.isEmpty())
+                view.release()
+            }
+        }
+    }
+
+    @Test fun aOneRowSplitCanFollowAnAddressAcrossItsNumberedSnapshots() = onMain {
+        val target = "https://sample.test/path/longer/than/a/row?a=1&b=2"
+        TerminalScreen(12, 1, history = TerminalHistory.FULL).use { screen ->
+            screen.feed(target.encodeToByteArray())
+            val view = terminalView(screen, Events())
+            assertTrue(screen.first > 1)
+            for (row in 0..screen.first) {
+                view.scrollToRow(row)
+                assertEquals("row=$row", target, view.pages.link(GridHit(0, 0, 0, 0), 0.5f))
+            }
+            view.release()
+        }
+    }
 
     @Test fun splitSchemeAndFinalFragmentAlongsideProseKeepTheirCellBoundaries() = onMain {
         val target = "https://example.org/a/cell"

@@ -173,7 +173,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         return true
     }
 
-    private fun link(grid: AccessibleGrid): String? {
+    private fun linkHit(grid: AccessibleGrid): GridHit? {
         if (!view.canSelect || cursor < 0 || grid.text.isEmpty()) return null
         var i = minOf(cursor, anchor).coerceIn(0, grid.text.lastIndex)
         if (cursor == anchor && i > 0 && grid.text[i].isWhitespace()) i--
@@ -181,11 +181,12 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         val point = grid.at(i)
         val first = view.pages.visible?.first ?: return null
         val row = (point.row - first).toInt()
-        return view.pages.link(GridHit(row, point.col, 0, 0), row + 0.5f)
+        return GridHit(row, point.col, 0, 0)
     }
 
     private fun select(grid: AccessibleGrid, a: Int, b: Int): Boolean {
         if (!view.canSelect || a !in 0..grid.text.length || b !in 0..grid.text.length) return false
+        view.pages.cancelLink()
         view.pages.snap()
         val selection = if (a == b) null else TerminalSelection(grid.at(minOf(a, b)), grid.at(maxOf(a, b) - 1))
         anchor = a
@@ -286,7 +287,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         }
         if (cursor >= 0 && grid != null) {
             if (view.selection == null) info.setTextSelection(cursor, cursor)
-            if (link(grid) != null)
+            if (linkHit(grid)?.let(view.pages::offersLink) == true)
                 info.addAction(AccessibilityAction(R.id.terminal_open_link, context.getString(R.string.terminal_open_link)))
         }
         view.selection?.let { selection ->
@@ -335,8 +336,8 @@ internal class TerminalAccessibility(private val view: TerminalView) {
             AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY,
             AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY -> return traverse(action, args)
             R.id.terminal_open_link -> {
-                val url = link(grid() ?: return false) ?: return false
-                view.callbacks.onLink(url)
+                val hit = linkHit(grid() ?: return false) ?: return false
+                return view.pages.tapLink(hit, hit.row + 0.5f, accessibility = true)
             }
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> return scroll(false)
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> return scroll(true)
@@ -346,6 +347,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
                 val a = args?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, -1) ?: -1
                 val b = args?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, -1) ?: -1
                 if (a == -1 && b == -1) {
+                    view.pages.cancelLink()
                     anchor = -1
                     cursor = -1
                     selected = null

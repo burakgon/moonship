@@ -16,7 +16,9 @@ internal class LinkWindow private constructor(
     private val direct: String?,
     private var above: Boolean,
 ) {
-    private class Part(val first: Long, val lines: List<String>, val bytes: ByteArray)
+    private class Part(val first: Long, val lines: List<String>, val bytes: ByteArray) {
+        fun namesDestination(url: String) = bytes.decodeToString().contains("\u001b]8;;" + url + "\u001b\\")
+    }
     private val parts = ArrayDeque<Part>().apply { add(original) }
     private val step = maxOf(1, rows - 1)
     private var bytes = original.bytes.size
@@ -45,7 +47,7 @@ internal class LinkWindow private constructor(
                 above = false
                 link = resolve()
             }
-            if (!older && (last >= end || !needsMore(after))) return
+            if (!older && (last >= end || !needsMore(after.lines, link))) return
             val top = if (older) maxOf(start, first - step) else last + minOf(end - last, step.toLong())
             val count = maxOf(last, top) - minOf(first, top) + rows
             if (count > 511 || count * columns > 128 * 1024 || parts.size >= 32 || bytes > MAX_BYTES) {
@@ -85,20 +87,6 @@ internal class LinkWindow private constructor(
         return true
     }
 
-    private fun needsMore(after: Part): Boolean {
-        val last = after.lines.last().trim { it.isWhitespace() || it in BORDERS }
-        if (last.isEmpty()) return false
-        val token = last.takeLastWhile { !it.isWhitespace() && it !in BORDERS }
-        val address = link
-        if (address == null) {
-            // The scheme or authority can itself straddle a tiny pane.
-            return partialScheme(after.lines.takeLast(8).joinToString(""))
-        }
-        return address.endsWith(token) || token.endsWith(address) ||
-            token.trimEnd('.', ',', ':', ';', '!', '?', '\'', ')', ']', '}', '。', '，', '！', '？')
-                .let { it.isNotEmpty() && address.endsWith(it) }
-    }
-
     private fun resolve(): String? {
         if (parts.size == 1) return direct
         val first = parts.first().first
@@ -119,11 +107,31 @@ internal class LinkWindow private constructor(
                 return null
             }
             val resolved = grid.link((tap - first).toInt(), col) ?: return null
+            // Replaying a later viewport restores the shared row's wrap
+            // flag. It must never supply a new explicit destination for
+            // the same visible label, even when the URL shares a prefix.
+            if (parts.any { it.first > original.first && it.first <= tap && it.namesDestination(resolved) }) {
+                done = true
+                return null
+            }
             return resolved.takeIf { direct == null || it.startsWith(direct) }
         }
     }
 
     companion object {
+        private fun needsMore(lines: List<String>, address: String?): Boolean {
+            val last = lines.last().trim { it.isWhitespace() || it in BORDERS }
+            if (last.isEmpty()) return false
+            val token = last.takeLastWhile { !it.isWhitespace() && it !in BORDERS }
+            if (address == null) {
+                // The scheme or authority can itself straddle a tiny pane.
+                return partialScheme(lines.takeLast(8).joinToString(""))
+            }
+            return address.endsWith(token) || token.endsWith(address) ||
+                token.trimEnd('.', ',', ':', ';', '!', '?', '\'', ')', ']', '}', '。', '，', '！', '？')
+                    .let { it.isNotEmpty() && address.endsWith(it) }
+        }
+
         private const val MAX_BYTES = 2 shl 20
         private const val BORDERS = "│┃┆┊║╎▏|"
         private fun hasScheme(line: String) = line.contains("https://", true) || line.contains("http://", true)
@@ -174,10 +182,14 @@ internal class LinkWindow private constructor(
                     if (!hasScheme(line) && !partialScheme(line)) return null
                 }
             }
-            val source = part(page)
-            if (source.bytes.size > MAX_BYTES || source.lines.size != page.rows) return null
-            if (direct != null && source.bytes.decodeToString().contains("\u001b]8;;" + direct + "\u001b\\")) return null
-            above = above && source.lines.take(row).all { possibleFragment(it) && !hasScheme(it) }
+            val lines = page.text.split('\n')
+            if (lines.size != page.rows) return null
+            above = above && (0 until row).all { possibleFragment(lines[it]) && !hasScheme(lines[it]) }
+            // A URL wholly inside a historical page needs no serialized
+            // VT snapshot, nor does unrelated text between hard breaks.
+            if (!above && !needsMore(lines, direct)) return null
+            val source = Part(page.first, lines, page.viewport(page.first))
+            if (source.bytes.size > MAX_BYTES || direct != null && source.namesDestination(direct)) return null
             return LinkWindow(page.columns, page.rows, page.first + row, col, source, direct, above)
         }
     }
