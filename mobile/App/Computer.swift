@@ -91,6 +91,9 @@ final class Computer: Identifiable {
     @ObservationIgnored private var toolsEndpoint: Endpoint?
     @ObservationIgnored private var toolsRetry = StandbyRetry()
     @ObservationIgnored private var upgrading: Task<Void, Never>?
+    // Scoped to the current sign-in attempt, including host-key confirmation.
+    // Never persist a request or send it from a different scene.
+    @ObservationIgnored var requestDirect = false
     @ObservationIgnored private var enrollment: Task<Void, Never>?
     @ObservationIgnored private var directRetry = DirectRetry()
     var bridge: Bridge?
@@ -718,6 +721,7 @@ final class Computer: Identifiable {
                     return
                 case .authentication:
                     state = .login
+                    requestDirect = false
                     temporaryCredential = nil
                     pendingStorage = nil
                     return
@@ -784,11 +788,10 @@ final class Computer: Identifiable {
     /// Never block first paint, re-authorize a removed grant, or interrupt
     /// the live Bridge. Its next quiet heartbeat can promote the new path.
     private func enrollIfRequested(_ session: SSHSession, proof: Greeting, token: UUID) {
-        guard enrollment == nil, profile.requestDirect == true, profile.supportsDirect, profile.direct == nil,
+        guard enrollment == nil, requestDirect, profile.supportsDirect, profile.direct == nil,
             token == generation, ssh === session
         else { return }
-        profile.requestDirect = false
-        changed?()
+        requestDirect = false
         let endpoint = profile.endpoint
         enrollment = Task { [weak self] in
             defer { if self?.generation == token { self?.enrollment = nil } }
@@ -1270,6 +1273,7 @@ final class Computer: Identifiable {
         link = nil
         teardown(keepingMosh: !permanent && profile.usesMosh && state == .suspended)
         if permanent {
+            requestDirect = false
             detail = nil
             directRetry = DirectRetry()
             floating = nil

@@ -1015,6 +1015,47 @@ private func credentials() throws -> (Endpoint, Credential) {
         #expect(try await session.download(path) == replacement)
     }
 
+    @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
+    func reviewExactlyTheDisplayedDiffOnOneBridgeStream() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let dir = try #require(env["MS_TEST_DIR"]) + "/Git review"
+        let file = ":(glob)* 🪐.swift"
+        _ = try await link.session.run("git init -q -- " + Shell.quote(dir))
+        let path = try await link.session.upload(Data("first\n".utf8), name: file, folder: dir)
+        guard case .opened(let id) = try await client.request(.open(["/bin/cat"], dir)) else {
+            throw BridgeFailure.malformed
+        }
+        try await link.wait { link.facts[id]?.folder == dir }
+        await #expect(throws: BridgeFailure.self) { try await client.repository(terminal: id, in: dir + "/stale") }
+        let repo = try await client.repository(terminal: id, in: dir)
+        #expect(repo.root == dir && repo.usesBridge && repo.changes.count == 1)
+        let selected = try #require(repo.changes.first)
+        #expect(selected.path == file && selected.untracked)
+        let stale = try await client.preview(selected, in: repo)
+        #expect(stale.text.contains("+first\n"))
+        _ = try await link.session.run("echo next >> " + Shell.quote(path))
+        await #expect(throws: BridgeFailure.self) { try await client.apply(stale) }
+        #expect(try await link.session.repository(in: dir).changes.first?.untracked == true)
+        let preview = try await client.preview(selected, in: repo)
+        #expect(preview.text.contains("+next\n"))
+        try await client.apply(preview)
+        _ = try await link.session.run("echo later >> " + Shell.quote(path))
+        let both = try await client.repository(terminal: id, in: dir)
+        #expect(both.changes.count == 2 && Set(both.changes.map(\.id)).count == 2)
+        let staged = try #require(both.changes.first { $0.staged })
+        let modified = try #require(both.changes.first { $0.modified })
+        let work = try await client.preview(modified, in: both)
+        #expect(work.text.contains("+later\n"))
+        let index = try await client.preview(staged, in: both)
+        #expect(!index.text.contains("+later\n"))
+        try await client.apply(index)
+        #expect(try await link.session.repository(in: dir).changes.first?.untracked == true)
+        #expect(try await link.session.download(path) == Data("first\nnext\nlater\n".utf8))
+        #expect(try await client.request(.close(id, [])) == .done)
+    }
+
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil))
     func repositoryWithUnbornBranch() async throws {
         let (endpoint, credential) = try credentials()

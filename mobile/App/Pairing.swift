@@ -333,7 +333,6 @@ struct ComputerEditor: View {
             // Keep changes from other scenes and the current handshake.
             profile.endpoint.fingerprints = host.profile.endpoint.fingerprints
             profile.direct = accountChanged ? nil : host.profile.direct
-            profile.requestDirect = accountChanged ? nil : host.profile.requestDirect
             profile.bookmarks = host.profile.bookmarks
             profile.savedTabs = host.profile.savedTabs
             profile.installation = accountChanged ? nil : host.profile.installation
@@ -386,7 +385,7 @@ struct SignIn: View {
     private var offersDirect: Bool {
         let profile = computer.profile
         return profile.mode == .moonship && profile.route == nil && profile.direct == nil
-            && profile.requestDirect == nil && profile.installation == nil
+            && profile.installation == nil
     }
     @State private var key: Credential?
     @State private var importing = false
@@ -427,7 +426,7 @@ struct SignIn: View {
                 Verification(host: computer, key: key)
             } else {
                 Section {
-                    if offersDirect {
+                    if offersDirect && (method == 1 || remember) {
                         Toggle("Use Direct when available", isOn: $requestDirect)
                             .accessibilityIdentifier("prefer-direct")
                         if requestDirect {
@@ -570,9 +569,7 @@ struct SignIn: View {
         started = true
         enteringPassword = false
         error = nil
-        if offersDirect {
-            computer.profile.requestDirect = requestDirect
-        }
+        computer.requestDirect = offersDirect && requestDirect && (method == 1 || remember)
         fleet.show(computer)
         computer.connect(credential: method == 0 ? .password(password) : key, remember: method == 1 || remember)
         password = ""

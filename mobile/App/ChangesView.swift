@@ -106,9 +106,19 @@ struct ChangesView: View {
         let token = revision
         failure = nil
         do {
-            guard let session = host.ssh, host.online else { throw BridgeFailure.disconnected }
-            let result = try await session.repository(in: folder.isEmpty ? terminal.facts.folder : folder)
-            guard token == revision, !Task.isCancelled, session === host.ssh else { return }
+            guard host.online, host.terminals[terminal.id] === terminal else { throw BridgeFailure.disconnected }
+            let path = folder.isEmpty ? terminal.facts.folder : folder
+            let result: Repository
+            if host.directDestination != nil {
+                guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
+                result = try await bridge.repository(terminal: terminal.id, in: path)
+                guard host.bridge === bridge else { throw BridgeFailure.disconnected }
+            } else {
+                guard let session = host.ssh else { throw BridgeFailure.disconnected }
+                result = try await session.repository(in: path)
+                guard session === host.ssh else { throw BridgeFailure.disconnected }
+            }
+            guard token == revision, !Task.isCancelled, host.terminals[terminal.id] === terminal else { return }
             repo = result
         } catch { if token == revision && !Task.isCancelled { failure = error.localizedDescription } }
     }
@@ -126,6 +136,7 @@ private struct PatchView: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var patch: ReviewPatch?
+    @State private var reviewed: ReviewedChange?
     @State private var selected: Int?
     @State private var failure: String?
     @State private var revision = UUID()
@@ -174,14 +185,30 @@ private struct PatchView: View {
             failure = nil
             selected = nil
             patch = nil
+            reviewed = nil
             do {
-                guard let session = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
-                let text = try await session.patch(file, in: repo, staged: staged)
-                let result = try await Self.parse(text, untracked: file.untracked)
-                try Task.checkCancellation()
-                guard session === host.ssh, host.terminals[terminal.id] === terminal else {
+                guard host.canInteract, host.terminals[terminal.id] === terminal else {
                     throw BridgeFailure.disconnected
                 }
+                let result: ReviewPatch
+                let preview: ReviewedChange?
+                if repo.usesBridge {
+                    guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
+                    let value = try await bridge.preview(file, in: repo)
+                    // The host sends a full unified diff, including for new files.
+                    result = try await Self.parse(value.text, untracked: false)
+                    guard bridge === host.bridge else { throw BridgeFailure.disconnected }
+                    preview = value
+                } else {
+                    guard let session = host.ssh else { throw BridgeFailure.disconnected }
+                    let text = try await session.patch(file, in: repo, staged: staged)
+                    result = try await Self.parse(text, untracked: file.untracked)
+                    guard session === host.ssh else { throw BridgeFailure.disconnected }
+                    preview = nil
+                }
+                try Task.checkCancellation()
+                guard host.terminals[terminal.id] === terminal else { throw BridgeFailure.disconnected }
+                reviewed = preview
                 patch = result
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
@@ -335,22 +362,40 @@ private struct PatchView: View {
     private func stage() {
         guard let patch, !busy else { return }
         busy = true
+        let approval = reviewed
         Task {
             defer { busy = false }
             do {
-                guard let session = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
-                let latest = try await session.patch(file, in: repo, staged: staged)
-                guard patch.matches(latest) else {
-                    revision = UUID()
-                    throw BridgeFailure.remote(String(localized: "The file changed. Review the latest version first."))
-                }
-                guard session === host.ssh, host.canInteract, host.terminals[terminal.id] === terminal else {
+                guard host.canInteract, host.terminals[terminal.id] === terminal else {
                     throw BridgeFailure.disconnected
                 }
-                try await session.setStaged(!staged, file: file, in: repo)
+                if repo.usesBridge {
+                    guard let approval, let bridge = host.bridge, patch.matches(approval.text) else {
+                        throw BridgeFailure.disconnected
+                    }
+                    try await bridge.apply(approval)
+                } else {
+                    guard let session = host.ssh else { throw BridgeFailure.disconnected }
+                    let latest = try await session.patch(file, in: repo, staged: staged)
+                    guard patch.matches(latest) else {
+                        revision = UUID()
+                        throw BridgeFailure.remote(
+                            String(localized: "The file changed. Review the latest version first."))
+                    }
+                    guard session === host.ssh, host.canInteract, host.terminals[terminal.id] === terminal else {
+                        throw BridgeFailure.disconnected
+                    }
+                    try await session.setStaged(!staged, file: file, in: repo)
+                }
                 dismiss()
                 refresh()
-            } catch { issue = error.localizedDescription }
+            } catch {
+                if repo.usesBridge {
+                    revision = UUID()
+                    refresh()
+                }
+                issue = error.localizedDescription
+            }
         }
     }
 }

@@ -1,0 +1,168 @@
+import CryptoKit
+import Foundation
+
+/// A repository is tied to one terminal and one incarnation of the
+/// computer's Keeper. Only the host resolves file paths or runs Git.
+public struct GitReview: Sendable {
+    let greeting: Greeting
+    let terminal: TerminalID
+    let folder: Data
+    var selection: Data?
+    var digest: Data?
+
+    init(_ terminal: TerminalID, folder: String, greeting: Greeting) throws {
+        guard folder.hasPrefix("/"), !folder.utf8.contains(0) else { throw BridgeFailure.malformed }
+        self.greeting = greeting
+        self.terminal = terminal
+        self.folder = Self.hash(Data(folder.utf8))
+    }
+
+    func encode(into w: inout Writer) {
+        w.tag(45, terminal)
+        w.blob(folder)
+        if let selection { w.blob(selection) }
+        if let digest { w.blob(digest) }
+    }
+
+    static func hash(_ bytes: Data) -> Data { Data(SHA256.hash(data: bytes)) }
+
+    // Each file is a row in one section. A rename in the index can
+    // have an independent edit with a different source in the worktree.
+    static func row(_ r: inout Reader, root: String, branch: String) throws -> Change {
+        func valid(_ path: String) -> Bool {
+            path.utf8.count <= 4096 && !path.utf8.contains(0)
+                && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
+                    !$0.isEmpty && $0 != ".." && $0 != "."
+                }
+        }
+        let path = try r.string()
+        let source = try r.string()
+        let index = try r.u32()
+        let status = try r.u32()
+        guard valid(path), source.isEmpty || valid(source), index <= 1,
+            let scalar = Unicode.Scalar(status), "?MADRCUT".unicodeScalars.contains(scalar),
+            index == 0 || scalar != "?"
+        else { throw BridgeFailure.malformed }
+        let code = String(scalar)
+        let staged = index == 1
+        var w = Writer()
+        w.tag(1)
+        w.string(root)
+        w.string(branch)
+        w.string(path)
+        w.string(source)
+        w.u32(index)
+        w.u32(status)
+        let key = hash(Data(little: UInt32(w.data.count)) + w.data)
+        let pair = code == "?" ? "??" : (staged ? code + " " : " " + code)
+        return Change(selector: key, path: path, status: pair, from: source.isEmpty ? nil : source)
+    }
+
+    func response(_ bytes: Data, _ expected: UInt8) throws -> Reader {
+        var r = Reader(bytes)
+        switch try r.u8() {
+        case 0:
+            let reason = try r.string()
+            guard r.available == 0 else { throw BridgeFailure.malformed }
+            switch reason {
+            case "The change has moved on. Refresh to review it again.":
+                throw BridgeFailure.remote(String(localized: "The file changed. Review the latest version first."))
+            case "No Git repository in this terminal’s folder.":
+                throw BridgeFailure.remote(String(localized: "No Git repository in this terminal’s folder."))
+            case "This patch is too large to preview.":
+                throw BridgeFailure.remote(String(localized: "This patch is too large to preview."))
+            case "Use Git to review this file type.":
+                throw BridgeFailure.remote(String(localized: "Use Git to review this file type."))
+            case "Resolve the merge conflict before staging this file.":
+                throw BridgeFailure.remote(String(localized: "Resolve the merge conflict before staging this file."))
+            case "Terminal folder changed. Reopen Changes from the terminal.":
+                throw BridgeFailure.remote(
+                    String(localized: "Terminal folder changed. Reopen Changes from the terminal."))
+            default:
+                throw BridgeFailure.remote(String(localized: "Check Git and folder access, then refresh Changes."))
+            }
+        case expected: return r
+        default: throw BridgeFailure.malformed
+        }
+    }
+
+    @concurrent func list(_ bytes: Data) async throws -> Repository {
+        var r = try response(bytes, 1)
+        let root = try r.string()
+        let branch = try r.string()
+        guard root.hasPrefix("/"), !root.utf8.contains(0), root.utf8.count <= 65536, branch.utf8.count <= 8192 else {
+            throw BridgeFailure.malformed
+        }
+        let n = try r.count(limit: 10000, stride: 17)
+        var changes = [Change]()
+        var keys = Set<Data>()
+        for _ in 0..<n {
+            try Task.checkCancellation()
+            let file = try Self.row(&r, root: root, branch: branch)
+            guard let key = file.selector, keys.insert(key).inserted else { throw BridgeFailure.malformed }
+            changes.append(file)
+        }
+        guard r.available == 0 else { throw BridgeFailure.malformed }
+        return Repository(root: root, branch: branch, changes: changes, review: self)
+    }
+
+    @concurrent func preview(_ bytes: Data, in repo: Repository, file: Change) async throws -> ReviewedChange {
+        var r = try response(bytes, 2)
+        let echoed = try Self.row(&r, root: repo.root, branch: repo.branch)
+        let text = try r.string()
+        let hash = try r.blob()
+        guard r.available == 0, echoed == file, echoed.selector == selection, text.hasPrefix("diff --git "),
+            text.utf8.count <= 2 << 20, hash.count == 32,
+            hash == Self.hash(Data(repo.root.utf8) + Data([0, file.staged ? 1 : 0]) + Data(text.utf8))
+        else { throw BridgeFailure.malformed }
+        var approval = self
+        approval.digest = hash
+        return ReviewedChange(text: text, approval: approval)
+    }
+}
+
+public struct ReviewedChange: Sendable {
+    public let text: String
+    fileprivate let approval: GitReview
+}
+
+extension Bridge {
+    private func sendReview(_ call: GitReview) async throws -> Data {
+        guard greeting == call.greeting else { throw BridgeFailure.changedKeeper }
+        do {
+            guard case .review(let bytes) = try await request(.review(call)) else { throw BridgeFailure.malformed }
+            return bytes
+        } catch {
+            // Never resubmit a mutation, even if only its reply was lost.
+            if call.digest != nil {
+                throw BridgeFailure.remote(String(localized: "Update not confirmed. Refresh before trying again."))
+            }
+            if case BridgeFailure.ended = error {
+                throw BridgeFailure.remote(
+                    String(localized: "Update Moonship on the computer to review changes over Direct."))
+            }
+            throw error
+        }
+    }
+
+    public func repository(terminal: TerminalID, in folder: String) async throws -> Repository {
+        guard let greeting else { throw BridgeFailure.disconnected }
+        let call = try GitReview(terminal, folder: folder, greeting: greeting)
+        return try await call.list(sendReview(call))
+    }
+
+    public func preview(_ file: Change, in repo: Repository) async throws -> ReviewedChange {
+        guard var call = repo.review, let key = file.selector, repo.changes.contains(file) else {
+            throw BridgeFailure.malformed
+        }
+        call.selection = key
+        return try await call.preview(sendReview(call), in: repo, file: file)
+    }
+
+    public func apply(_ review: ReviewedChange) async throws {
+        let call = review.approval
+        guard call.digest != nil, call.selection != nil else { throw BridgeFailure.malformed }
+        let r = try await call.response(sendReview(call), 3)
+        guard r.available == 0 else { throw BridgeFailure.malformed }
+    }
+}

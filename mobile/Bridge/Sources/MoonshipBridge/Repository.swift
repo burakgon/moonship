@@ -1,7 +1,8 @@
 import Foundation
 
 public struct Change: Identifiable, Sendable, Hashable {
-    public var id: String { path }
+    public var id: String { selector?.base64EncodedString() ?? path }
+    var selector: Data?
     public let path, status: String
     public let from: String?
     public var staged: Bool { status.first != " " && !untracked }
@@ -12,6 +13,8 @@ public struct Change: Identifiable, Sendable, Hashable {
 public struct Repository: Sendable {
     public let root, branch: String
     public let changes: [Change]
+    var review: GitReview?
+    public var usesBridge: Bool { review != nil }
 
     static func parse(_ data: Data, root: String) throws -> Self {
         var pieces = data.split(separator: 0).makeIterator()

@@ -256,7 +256,6 @@ final class Fleet {
             access.preferred = offer.host
         }
         profile.direct = access
-        profile.requestDirect = false
         guard profile.canSave, profile.activeDirect == access else { throw BridgeFailure.malformed }
         // Commit to this device before moving the active view to a new transport.
         var profiles = computers.map(\.profile)
@@ -267,6 +266,7 @@ final class Fleet {
         }
         if registered { try Vault.save(profiles, "profiles") }
         let target = saved ?? add(profile)
+        target.requestDirect = false
         target.profile = profile
         if registered { windows.publish(self) }
         panel = nil

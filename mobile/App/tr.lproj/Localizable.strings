@@ -154,17 +154,21 @@
 "Browse changes" = "Değişiklikleri incele";
 "Browser" = "Tarayıcı";
 "Browser previews" = "Tarayıcı önizlemeleri";
+"Check Git and folder access, then refresh Changes." = "Git’i ve klasöre erişimini kontrol edip Değişiklikler’i yenile.";
 "Check your network and scan a new code in Moonship on your Mac." = "Ağını kontrol et ve Mac’indeki Moonship’ten yeni bir kod tara.";
 "Computer, tab or port" = "Bilgisayar, sekme veya port";
 "Confirm a matching code on this Mac to connect without an SSH password." = "SSH parolası girmeden bağlanmak için aynı kodu Mac’inde onayla.";
 "Confirm on your Mac" = "Mac’inde onayla";
 "Connecting…" = "Bağlanıyor…";
 "Couldn’t pair. Open Moonship on this Mac and check Direct in the Moonship menu." = "Eşleştirilemedi. Bu Mac’te Moonship’i aç ve Moonship menüsünde Direct’i kontrol et.";
+"No Git repository in this terminal’s folder." = "Bu terminalin klasöründe Git deposu yok.";
 "On your Mac, choose Computers → Connect phone in Moonship. Or authorize this device using a verified SSH connection." = "Mac’inde Moonship’ten Computers → Connect phone’u seç. Bu aygıta doğrulanmış bir SSH bağlantısıyla da izin verebilirsin.";
 "Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup." = "Bu Mac’te Moonship ile 90 güne kadar eşleştir. Gerekirse SSH ile de bağlanabilirsin.";
+"Resolve the merge conflict before staging this file." = "Dosyayı hazırlamadan önce birleştirme çakışmasını çöz.";
 "Return to tab" = "Sekmeye dön";
 "Close this preview?" = "Bu önizleme kapatılsın mı?";
 "Scan again" = "Yeniden tara";
+"Terminal folder changed. Reopen Changes from the terminal." = "Terminalin klasörü değişti. Değişiklikler’i terminalden yeniden aç.";
 "This closes the tab and its private port. Unsaved changes in the tab will be lost." = "Sekme ve ona ait özel port kapanır. Sekmedeki kaydedilmemiş değişiklikler kaybolur.";
 "Browsers" = "Tarayıcılar";
 "Cached" = "Önbellek";
@@ -1396,6 +1400,7 @@
 "Switch to scrolling" = "Kaydırmaya geç";
 "System" = "Sistem";
 "This code has expired. Choose New code on your Mac." = "Kodun süresi doldu. Mac’inde Yeni kod’u seç.";
+"This patch is too large to preview." = "Bu değişiklik önizleme için çok büyük.";
 "TLS protects the connection to the proxy. SSH verifies the computer." = "TLS, proxy bağlantısını korur. SSH, bilgisayarın kimliğini doğrular.";
 "Tab" = "Sekme";
 "Tab %lld" = "Sekme %lld";
@@ -1612,6 +1617,8 @@
 "Types what your keyboard types, whichever keyboard layout Windows uses. Option works as Alt, except where your keyboard layout needs it to type a symbol such as @ or {." = "Windows klavye düzeni ne olursa olsun aygıtta yazdığın karakterleri gönderir. Option, @ veya { gibi simgeleri yazmak için gerektiği durumlar dışında Alt olarak çalışır.";
 "Types what your keyboard types, whichever keyboard layout the remote Mac uses." = "Uzaktaki Mac’in klavye düzeni ne olursa olsun aygıtta yazdığın karakterleri gönderir.";
 "Typing" = "Yazma";
+"Update Moonship on the computer to review changes over Direct." = "Değişiklikleri Direct üzerinden incelemek için bilgisayardaki Moonship’i güncelle.";
+"Update not confirmed. Refresh before trying again." = "Güncelleme doğrulanamadı. Yeniden denemeden önce yenile.";
 "URL or port" = "Adres veya port";
 "Unavailable" = "Kullanılamıyor";
 "Underline" = "Alt çizgi";
@@ -1642,6 +1649,7 @@
 "Usage by response" = "Yanıta göre kullanım";
 "Use Control and Command with a number. When review is off, the shortcut goes straight to the active terminal." = "Control ve Command tuşlarıyla birlikte bir rakama bas. İnceleme kapalıyken kısayol doğrudan etkin terminale gönderilir.";
 "Use Direct when available" = "Mümkünse Direct kullan";
+"Use Git to review this file type." = "Bu dosya türünü incelemek için Git’i kullan.";
 "Use HTTPS" = "HTTPS kullan";
 "Use Mosh for shells" = "Kabuklarda Mosh kullan";
 "Use OpenScreens for the desktop. To share one window, turn on screen sharing in Moonship Direct on the Mac." = "Masaüstü için OpenScreens’i kullan. Tek pencere paylaşmak için Mac’te Moonship Direct’in ekran paylaşımını aç.";

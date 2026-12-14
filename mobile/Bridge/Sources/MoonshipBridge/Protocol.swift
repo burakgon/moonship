@@ -162,6 +162,7 @@ public enum Request: Sendable {
     case text(TerminalID)
     case programs
     case models(String)
+    case review(GitReview)
     case restore
     case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case history(String)
@@ -278,6 +279,8 @@ public enum Request: Sendable {
         case .collected(let receipt):
             w.tag(40, 12)
             w.string(receipt)
+        case .review(let call):
+            call.encode(into: &w)
         case .models(let agent):
             w.tag(41)
             w.string(agent)
@@ -304,6 +307,7 @@ public enum Reply: Sendable, Equatable {
     case text(String)
     case moved(Position, UInt64)
     case turns([Turn])
+    case review(Data)
 
     public static func decode(_ data: Data) throws -> Self {
         var r = Reader(data)
@@ -405,7 +409,7 @@ struct Writer {
     }
 }
 
-private struct Reader {
+struct Reader {
     let data: Data
     var offset = 0
     var available: Int { data.count - offset }

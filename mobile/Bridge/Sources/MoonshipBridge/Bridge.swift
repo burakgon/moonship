@@ -79,11 +79,13 @@ public final class Bridge {
         let single: Bool
         let blocksRecovery: Bool
         let blocksUpgrade: Bool
+        let review: Bool
         var tail = Data()
         var delivered = 0
         var deadline: ContinuousClock.Instant?
         init(_ single: Bool, request: Request? = nil, _ receive: @escaping Callback) {
             self.single = single
+            if case .review = request { review = true } else { review = false }
             // Fresh subscriptions re-offer size and focus. A speculative
             // history page or program list must not strand a silent path.
             // Leave all other commands and reads alone on a healthy path.
@@ -99,7 +101,7 @@ public final class Bridge {
                 blocksUpgrade = single
             }
             self.receive = receive
-            if single { deadline = .now + .seconds(20) }
+            if single { deadline = .now + .seconds(review ? 35 : 20) }
         }
     }
 
@@ -398,7 +400,20 @@ public final class Bridge {
                     let size = Int(stream.tail.little(UInt32.self, at: 0))
                     guard (1...(64 << 20)).contains(size) else { throw BridgeFailure.malformed }
                     guard stream.tail.count >= size + 4 else { break }
-                    let result = try Reply.decode(stream.tail.dropFirst(4).prefix(size))
+                    // A review is a one-shot host stream with its own reply
+                    // tags. A malformed patch must not close a terminal.
+                    let frame = stream.tail.dropFirst(4).prefix(size)
+                    let result: Reply
+                    if stream.review {
+                        guard size <= 6 << 20 else {
+                            discard(id)
+                            stream.receive(.failure(BridgeFailure.overflow))
+                            break
+                        }
+                        result = .review(frame)
+                    } else {
+                        result = try Reply.decode(frame)
+                    }
                     stream.tail.removeFirst(4 + size)
                     pendingBytes -= size + 4
                     if stream.single { discard(id) }

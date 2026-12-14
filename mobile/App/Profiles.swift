@@ -76,9 +76,6 @@ struct Profile: Identifiable, Equatable, Codable {
     var firstSession: String?
     var standby: Bool?
     var direct: DirectAccess?
-    /// Set only by a reviewed login to a new Moonship computer. A
-    /// missing value on an older profile never opts it into new grants.
-    var requestDirect: Bool?
     var supportsStandby: Bool { route == nil && mode == .moonship && activeDirect == nil }
     var usesStandby: Bool { standby == true && supportsStandby }
     var mosh: Bool?

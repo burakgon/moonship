@@ -64,18 +64,21 @@ struct DirectSettings: View {
                 }
             }
             if let access = host.profile.directAccess, access.ticket.valid {
-                Section {
-                    Picker("Transport", selection: $mode) {
-                        Text("Automatic").tag(DirectAccess.Mode.automatic)
-                        Text("Direct only").tag(DirectAccess.Mode.direct)
-                        Text("SSH only").tag(DirectAccess.Mode.ssh)
-                    }.pickerStyle(.inline)
-                } footer: {
-                    switch mode {
-                    case .automatic:
-                        Text("Try Direct first. Use SSH for files, tunnels and as a backup when UDP is unavailable.")
-                    case .direct: Text("Use only QUIC. SSH tools such as files and tunnels stay offline.")
-                    case .ssh: Text("Keep the pairing on this device and connect using SSH.")
+                if host.profile.supportsDirect {
+                    Section {
+                        Picker("Transport", selection: $mode) {
+                            Text("Automatic").tag(DirectAccess.Mode.automatic)
+                            Text("Direct only").tag(DirectAccess.Mode.direct)
+                            Text("SSH only").tag(DirectAccess.Mode.ssh)
+                        }.pickerStyle(.inline)
+                    } footer: {
+                        switch mode {
+                        case .automatic:
+                            Text(
+                                "Try Direct first. Use SSH for files, tunnels and as a backup when UDP is unavailable.")
+                        case .direct: Text("Use only QUIC. SSH tools such as files and tunnels stay offline.")
+                        case .ssh: Text("Keep the pairing on this device and connect using SSH.")
+                        }
                     }
                 }
                 Section {
@@ -85,7 +88,12 @@ struct DirectSettings: View {
                         if mode != .ssh { updated.preferred = selectedAddress }
                         updated.mode = mode
                         apply(updated)
-                    }.disabled(!valid && mode != .ssh).accessibilityIdentifier("direct-apply")
+                    }
+                    .disabled(
+                        (!valid && mode != .ssh)
+                            || (isLive && mode == access.mode && selectedAddress == access.preferred)
+                    )
+                    .accessibilityIdentifier("direct-apply")
                 } footer: {
                     if mode != .ssh { addressHelp }
                 }
@@ -247,8 +255,8 @@ struct DirectSettings: View {
     private func apply(_ access: DirectAccess?) {
         guard fleet.computers.contains(where: { $0 === host }) else { return }
         let old = host.profile.direct
-        let pending = host.profile.requestDirect
-        host.profile.requestDirect = false
+        let pending = host.requestDirect
+        host.requestDirect = false
         host.profile.direct = access
         do {
             try fleet.save()
@@ -256,7 +264,7 @@ struct DirectSettings: View {
             dismiss()
         } catch {
             host.profile.direct = old
-            host.profile.requestDirect = pending
+            host.requestDirect = pending
             feedback = error.localizedDescription
         }
     }
