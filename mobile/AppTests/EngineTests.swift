@@ -1228,6 +1228,45 @@ struct EngineTests {
         #expect(capture.preview.isEmpty)
     }
 
+    @Test func aTapOrStraightLineCoversPixelsIncludingAtTheEdges() throws {
+        let size = CGSize(width: 100, height: 60)
+        let capture = Capture(image: referenceImage(size))
+        capture.tool = .cover
+        capture.draw(.init(x: 0, y: 0), in: size)
+        capture.finishDrawing()
+        #expect(capture.marks.count == 1)
+        capture.draw(.init(x: 100, y: 60), in: size)
+        capture.finishDrawing(interrupted: true)
+        capture.draw(.init(x: 88.7, y: 25.2), in: size)
+        capture.draw(.init(x: 10.2, y: 25.2), in: size)
+        capture.finishDrawing()
+        let exported = try #require(try capture.rendered().pngData())
+        let pixels = try #require(UIImage(data: exported)?.cgImage)
+        for (x, y) in [(0, 0), (199, 119), (20, 50), (90, 50), (177, 50)] {
+            #expect(try colorSample(pixels, x: x, y: y) == [0, 0, 0, 255])
+        }
+        #expect(try colorSample(pixels, x: 100, y: 74) == [255, 0, 0, 255])
+        capture.undo()
+        #expect(try colorSample(try #require(try capture.rendered().cgImage), x: 90, y: 50) == [255, 0, 0, 255])
+        capture.restore()
+        #expect(capture.marks.count == 3)
+    }
+
+    @Test func everyTouchedPixelInAFractionalCoverIsFullyOpaque() throws {
+        let size = CGSize(width: 100, height: 60)
+        let capture = Capture(image: referenceImage(size))
+        capture.tool = .cover
+        capture.draw(.init(x: 72.1, y: 49.05), in: size)
+        capture.draw(.init(x: 21.45, y: 11.4), in: size)
+        capture.finishDrawing()
+        let pixels = try #require(try capture.rendered().cgImage)
+        for (x, y) in [(42, 22), (144, 98), (144, 22), (42, 98)] {
+            #expect(try colorSample(pixels, x: x, y: y) == [0, 0, 0, 255])
+        }
+        #expect(try colorSample(pixels, x: 145, y: 80) == [255, 0, 0, 255])
+        #expect(capture.summary.contains("cover (42, 22) → (145, 99)"))
+    }
+
     @Test func markupExportsOpaqueRedactionsAndPixelCoordinates() throws {
         let size = CGSize(width: 100, height: 60)
         let capture = Capture(image: referenceImage(size))

@@ -45,7 +45,29 @@ struct Mark {
         points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
     }
 
+    // Round out at the source resolution so a scaled preview, exported
+    // pixels and the coordinates sent to an agent all describe one box.
+    // A click or a horizontal drag still leaves a visible opaque mark.
+    func cover(in pixels: CGSize) -> CGRect {
+        guard let a = points.first, let b = points.last else { return .zero }
+        let minimum = max(4, (min(pixels.width, pixels.height) * 0.025).rounded())
+        func span(_ start: CGFloat, _ end: CGFloat, _ limit: CGFloat) -> (CGFloat, CGFloat) {
+            let lower = floor(min(start, end) * limit)
+            let upper = ceil(max(start, end) * limit)
+            let length = max(min(minimum, limit), upper - lower)
+            let origin = floor((lower + upper - length) / 2)
+            return (max(0, min(origin, limit - length)), length)
+        }
+        let (x, width) = span(a.x, b.x, pixels.width)
+        let (y, height) = span(a.y, b.y, pixels.height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     func summary(number: Int, size: CGSize) -> String {
+        if tool == .cover {
+            let box = cover(in: size)
+            return "cover (\(Int(box.minX)), \(Int(box.minY))) → (\(Int(box.maxX)), \(Int(box.maxY)))"
+        }
         let xy = coordinates(in: size)
         func point(_ value: CGPoint) -> String {
             let x = max(0, min(Int(size.width) - 1, Int(value.x.rounded())))
@@ -109,7 +131,7 @@ final class Capture: Identifiable {
 
     func append(_ mark: Mark) {
         guard !mark.points.isEmpty else { return }
-        if mark.tool != .pen && mark.tool != .pin && mark.points.count < 2 { return }
+        if (mark.tool == .box || mark.tool == .arrow) && mark.points.count < 2 { return }
         marks.append(mark)
         redo = []
     }
@@ -137,6 +159,8 @@ private struct MarkedImage: View {
         Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
             .overlay {
                 Canvas { context, size in
+                    let resolution = CGSize(
+                        width: image.size.width * image.scale, height: image.size.height * image.scale)
                     let unit = min(size.width, size.height)
                     let line = max(1.5, unit * 0.008)
                     var pin = 0
@@ -164,7 +188,13 @@ private struct MarkedImage: View {
                                 .foregroundStyle(.white), at: point)
                             continue
                         case .cover:
-                            context.fill(Path(bounds), with: .color(.black))
+                            let pixels = mark.cover(in: resolution)
+                            let scale = CGAffineTransform(
+                                scaleX: size.width / max(1, resolution.width),
+                                y: size.height / max(1, resolution.height))
+                            context.fill(
+                                Path(pixels.applying(scale)), with: .color(.black), style: FillStyle(antialiased: false)
+                            )
                             continue
                         case .box:
                             path.addRoundedRect(in: bounds, cornerSize: CGSize(width: line * 1.7, height: line * 1.7))

@@ -419,10 +419,14 @@ image opens full screen. On a partially folded Duo, draw on one display
 and use the tools on the other. On a single screen the tools move below
 or beside the image to give you the larger drawing area.
 
-Draw, add a numbered pin or hide sensitive details with **Cover**.
-Check the result before sharing or uploading. Choose **Add a note** to
-type with the picture in view and tap the checkmark to return to the
-tools. When sharing, the note accompanies the image as separate text.
+Draw, add a numbered pin or select **Cover** and drag over sensitive
+details. A tap places a small black square. Use **Undo** or **Redo**
+to check the result. A cover hides only the pixels in the exported
+image. The live page, your note and previous copies stay unchanged.
+
+Choose **Add a note** to type with the picture in view and tap the
+checkmark to return to the tools. Your note stays open when text size
+changes. When sharing, the note accompanies the image as separate text.
 Before uploading a PNG or a recording over SSH, review the file size,
 computer, login and destination folder. Choose **Upload** to send the
 file. For a screenshot, **Add to agent draft** includes your note and
