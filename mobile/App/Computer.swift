@@ -91,6 +91,7 @@ final class Computer: Identifiable {
     @ObservationIgnored private var toolsEndpoint: Endpoint?
     @ObservationIgnored private var toolsRetry = StandbyRetry()
     @ObservationIgnored private var upgrading: Task<Void, Never>?
+    @ObservationIgnored private var enrollment: Task<Void, Never>?
     @ObservationIgnored private var directRetry = DirectRetry()
     var bridge: Bridge?
     private let standaloneBrowser = Browser()
@@ -600,6 +601,9 @@ final class Computer: Identifiable {
                         guard let self, token == generation else { throw CancellationError() }
                         profile.installation = hello.device
                         profile.keeper = hello.keeper
+                        if let session, direct == nil {
+                            enrollIfRequested(session, proof: hello, token: token)
+                        }
                         let secondary = Standby.routes(profile: profile, active: route)
                         if let credential, let session, !secondary.isEmpty {
                             standby.configure(credential: credential, account: session.account, greeting: hello) {
@@ -773,6 +777,36 @@ final class Computer: Identifiable {
                 let delay = retry.delay(liveFor: liveFor, outage: outage, conserving: conserving)
                 if delay > .zero { try? await Task.sleep(for: delay) }
             }
+        }
+    }
+
+    /// An explicitly reviewed first SSH login may bootstrap Direct.
+    /// Never block first paint, re-authorize a removed grant, or interrupt
+    /// the live Bridge. Its next quiet heartbeat can promote the new path.
+    private func enrollIfRequested(_ session: SSHSession, proof: Greeting, token: UUID) {
+        guard enrollment == nil, profile.requestDirect == true, profile.supportsDirect, profile.direct == nil,
+            token == generation, ssh === session
+        else { return }
+        profile.requestDirect = false
+        changed?()
+        let endpoint = profile.endpoint
+        enrollment = Task { [weak self] in
+            defer { if self?.generation == token { self?.enrollment = nil } }
+            guard
+                let access = try? await DirectAccess.enroll(
+                    session: session, user: endpoint.user, installation: proof.device, automatic: true)
+            else { return }
+            guard let self, !Task.isCancelled, self.generation == token, self.ssh === session,
+                self.profile.installation == proof.device, self.profile.keeper == proof.keeper,
+                self.profile.endpoint == endpoint, self.profile.direct == nil, self.profile.supportsDirect
+            else {
+                try? await access.revoke(on: session)
+                return
+            }
+            self.profile.direct = access
+            self.standby.reset(clearCount: false)
+            self.changed?()
+            self.bridge?.probe(fresh: true)
         }
     }
 
@@ -1257,6 +1291,8 @@ final class Computer: Identifiable {
     private func teardown(keepingMosh: Bool = false, keepingTools: Bool = false) {
         selectionCheck?.cancel()
         selectionCheck = nil
+        enrollment?.cancel()
+        enrollment = nil
         cancelUpgrade()
         standby.reset(clearCount: userStopped)
         connectionID = UUID()

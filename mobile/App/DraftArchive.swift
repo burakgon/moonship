@@ -11,7 +11,7 @@ struct DraftScope: Codable, Equatable, Sendable {
     let binding: Data
 
     init?(profile: Profile, terminal: TerminalID, session: ShellLayout.Target?, editor: Editor) {
-        guard !profile.endpoint.fingerprints.isEmpty else { return nil }
+        guard !profile.endpoint.fingerprints.isEmpty || profile.activeDirect != nil else { return nil }
         host = profile.id
         self.editor = editor
         var fields = [host.uuidString, profile.endpoint.user, editor.rawValue]

@@ -106,7 +106,7 @@ public final class DirectStream: Sendable {
         }
     }
 
-    private func start() async throws {
+    func start(pairing: Bool = false) async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, any Error>) in
                 let ok = state.withLock { state in
@@ -125,7 +125,10 @@ public final class DirectStream: Sendable {
                         let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
                         let negotiated = meta?.negotiatedALPN
                         let blocks = negotiated == LinkSecurity.terminalALPN
-                        guard blocks || negotiated == LinkSecurity.alpn else {
+                        guard
+                            pairing
+                                ? negotiated == LinkSecurity.pairingALPN : (blocks || negotiated == LinkSecurity.alpn)
+                        else {
                             close(.untrusted)
                             return
                         }

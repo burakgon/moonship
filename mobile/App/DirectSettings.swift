@@ -91,6 +91,9 @@ struct DirectSettings: View {
                 }
             } else {
                 Section {
+                    Button("Scan pairing code", systemImage: "qrcode.viewfinder") {
+                        fleet.panel = .pairing
+                    }.accessibilityIdentifier("direct-scan")
                     addressField
                     Button("Pair this iPhone or iPad", systemImage: "lock.shield") { question = .enroll }
                         .disabled(!canEnroll || !valid).accessibilityIdentifier("direct-pair")
@@ -99,7 +102,7 @@ struct DirectSettings: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(
-                            "Open Moonship Direct on the Mac and select an address. Connect here over SSH to authorize this device."
+                            "On your Mac, choose Computers → Connect phone in Moonship. Or authorize this device using a verified SSH connection."
                         )
                         addressHelp
                     }
@@ -244,6 +247,8 @@ struct DirectSettings: View {
     private func apply(_ access: DirectAccess?) {
         guard fleet.computers.contains(where: { $0 === host }) else { return }
         let old = host.profile.direct
+        let pending = host.profile.requestDirect
+        host.profile.requestDirect = false
         host.profile.direct = access
         do {
             try fleet.save()
@@ -251,6 +256,7 @@ struct DirectSettings: View {
             dismiss()
         } catch {
             host.profile.direct = old
+            host.profile.requestDirect = pending
             feedback = error.localizedDescription
         }
     }
@@ -274,7 +280,7 @@ struct DirectSettings: View {
             if host.profile.direct != access { try? await access.revoke(on: ssh) }
         } catch {
             feedback = String(
-                localized: "Couldn’t pair. Check that Moonship Direct is installed and set up for the same Mac account."
+                localized: "Couldn’t pair. Open Moonship on this Mac and check Direct in the Moonship menu."
             )
         }
     }

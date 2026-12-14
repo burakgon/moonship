@@ -12,6 +12,7 @@ final class LinkListener: Sendable {
     private let queue = DispatchQueue(label: "Moonship listener", qos: .userInitiated)
     private struct State {
         var streams = [ObjectIdentifier: DirectStream]()
+        var channels = [ObjectIdentifier: LinkChannel]()
         var start: CheckedContinuation<UInt16, any Error>?
         var closed = false
         var boundPort: UInt16?
@@ -93,12 +94,16 @@ final class LinkListener: Sendable {
                     }
                     Task {
                         defer {
-                            _ = self.state.withLock { $0.streams.removeValue(forKey: id) }
+                            self.state.withLock {
+                                $0.streams[id] = nil
+                                $0.channels[id] = nil
+                            }
                             stream.close()
                         }
                         do {
                             let channel = try await stream.accept()
                             guard let pin = stream.peerPin, self.store.allowed(pin) else { return }
+                            self.state.withLock { $0.channels[id] = channel }
                             try await self.handler(channel, stream, pin)
                         } catch {
                             // An invalid header, revoked peer or closed stream
@@ -117,11 +122,14 @@ final class LinkListener: Sendable {
         }
     }
 
-    func revalidate() {
+    func revalidate(settings: HostStore.Settings? = nil) {
         let members = Set((try? store.members().map(\.pin)) ?? [])
-        let active = state.withLock { Array($0.streams.values) }
-        for stream in active {
+        let active = state.withLock { state in
+            state.streams.map { ($0.value, state.channels[$0.key]) }
+        }
+        for (stream, channel) in active {
             if let pin = stream.peerPin, !members.contains(pin) { stream.close() }
+            if let settings, let channel, !settings.allows(channel) { stream.close() }
         }
     }
 

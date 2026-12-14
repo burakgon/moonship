@@ -88,6 +88,14 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
+	<key>NSBonjourServices</key>
+	<array><string>_moonship._udp</string></array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect paired devices to Moonship and open local development servers.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Share the selected display or window with a paired device.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>Allow input from a paired device while sharing a display or window.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
@@ -118,6 +126,7 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 sh "$(dirname "$0")/chromium.sh" "$made/Moonship.app" "${3:--}"
+sh "$(dirname "$0")/../mobile/Scripts/direct.sh" "$whole/Moonship.app" "${3:--}"
 codesign --force --sign - "$made/Moonship.app"
 if [ -e "$app" ]; then
 	mkdir -p "$gone"

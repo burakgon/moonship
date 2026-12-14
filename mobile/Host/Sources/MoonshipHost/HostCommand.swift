@@ -2,21 +2,14 @@ import Darwin
 import Foundation
 import MoonshipLink
 
-@main
-struct MoonshipHost {
-    @MainActor static func main() async {
+public enum HostCommand {
+    @MainActor public static func main() async {
         umask(0o077)
         signal(SIGPIPE, SIG_IGN)
         do {
             let store = HostStore.standard
             let args = Array(CommandLine.arguments.dropFirst())
-            if args.isEmpty || args.first?.hasPrefix("-psn_") == true || args.first == "start"
-                || args.first == "settings"
-            {
-                HostApplication.run(store, autostart: args.first == "start")
-            } else {
-                try await run(args, store: store)
-            }
+            try await run(args, store: store)
         } catch {
             let message = (error as? LinkFailure).map { String(describing: $0) } ?? "unavailable"
             FileHandle.standardError.write(Data("Moonship Direct · \(message)\n".utf8))
@@ -32,11 +25,16 @@ struct MoonshipHost {
             guard json.count <= 8192 else { throw LinkFailure.invalid }
             try store.configure(JSONDecoder().decode(HostStore.Settings.self, from: json))
         case "serve":
+            guard let lease = try HostLease.acquire(store: store) else { throw LinkFailure.unavailable }
+            defer { withExtendedLifetime(lease) {} }
             let runtime = HostRuntime(store: store)
             try await runtime.serve()
         case "status":
             try output(store.settings())
-        case "authorize":
+        case "authorize", "pair-if-running":
+            if command == "pair-if-running", try HostLease.acquire(store: store) != nil {
+                throw LinkFailure.unavailable
+            }
             guard args.count == 2, let data = Data(base64Encoded: args[1]), data.count == 65 else {
                 throw LinkFailure.invalid
             }

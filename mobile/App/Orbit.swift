@@ -111,7 +111,9 @@ struct Welcome: View {
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            if !computer.profile.endpoint.fingerprints.isEmpty {
+            if computer.profile.directAccess != nil {
+                Image(systemName: "lock.shield").foregroundStyle(theme.tint).accessibilityLabel("Moonship Direct")
+            } else if !computer.profile.endpoint.fingerprints.isEmpty {
                 Image(systemName: "lock.shield").foregroundStyle(theme.tint).accessibilityLabel("Pinned host key")
             }
         }

@@ -20,11 +20,13 @@ struct TerminalRelay: Sendable {
             }
         #endif
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
-            "/Applications/Moonship.app/Contents/MacOS/moonship",
-            home.appending(path: "Applications/Moonship.app/Contents/MacOS/moonship").path,
-            home.appending(path: ".local/bin/moonship").path, "/usr/local/bin/moonship",
-        ]
+        let bundled = Bundle.main.bundleIdentifier == "com.bgnresearch.moonship" ? Bundle.main.executableURL?.path : nil
+        let candidates =
+            [bundled].compactMap { $0 } + [
+                "/Applications/Moonship.app/Contents/MacOS/moonship",
+                home.appending(path: "Applications/Moonship.app/Contents/MacOS/moonship").path,
+                home.appending(path: ".local/bin/moonship").path, "/usr/local/bin/moonship",
+            ]
         guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw LinkFailure.unavailable
         }
