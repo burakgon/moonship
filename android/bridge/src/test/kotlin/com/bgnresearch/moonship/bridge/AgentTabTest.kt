@@ -1,0 +1,61 @@
+package com.bgnresearch.moonship.bridge
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class AgentTabTest {
+    private val sample = AgentTab(17, "/ışık/🛫/work", AgentProgram.Claude)
+
+    @Test fun exactWireFormatNoArgumentsOrEnvironment() {
+        for ((program, name) in AgentProgram.entries.zip(listOf("claude", "codex", "opencode", "pi"))) {
+            for (mode in 0..if (program == AgentProgram.OpenCode) 1 else 3) {
+                val tab = sample.copy(program = program, browser = mode and 1 != 0, questions = mode and 2 != 0)
+                val attempt = tab.attempt()
+                val frame = attempt.request.frame
+                val reader = Reader(frame)
+                assertEquals(frame.size - 4, reader.int())
+                assertEquals(54, reader.byte())
+                assertEquals(17, reader.int())
+                assertEquals("/ışık/🛫/work", reader.string())
+                assertEquals(name, reader.string())
+                assertEquals(mode, reader.int())
+                val key = reader.string()
+                reader.finish()
+                assertTrue(key.matches(Regex("[0-9a-f]{32}")))
+                assertNotEquals(key, tab.attempt().key)
+                assertFalse(attempt.toString().contains(key))
+                assertFalse(sample.toString().contains("work"))
+            }
+        }
+    }
+
+    @Test fun rejectInvalidFolderProviderGrantsAndReceipt() {
+        assertTrue(sample.copy(folder = "/" + "€".repeat(5461)).valid)
+        for (tab in listOf(
+            sample.copy(parent = 0), sample.copy(parent = -1), sample.copy(folder = "not/absolute"),
+            sample.copy(folder = "/p\n"), sample.copy(folder = "/x\u0000"), sample.copy(folder = "/\uD834"),
+            sample.copy(folder = "/" + "€".repeat(5461) + "z"),
+            sample.copy(program = AgentProgram.OpenCode, questions = true),
+        )) assertThrows(LinkException::class.java) { tab.attempt() }
+        for (key in listOf("0".repeat(31), "0".repeat(33), "A".repeat(32), "g".repeat(32))) {
+            assertThrows(LinkException::class.java) { TabAttempt(sample, key) }
+        }
+    }
+
+    @Test fun requireSeparateLiveReceiptAndSendExactlyOnce() = runBlocking {
+        val attempt = sample.attempt()
+        assertEquals(18, attempt.open { Reply.Opened(18) })
+        for (reply in listOf(Reply.Opened(0), Reply.Opened(17), Reply.Done)) {
+            val problem = runCatching { attempt.open { reply } }.exceptionOrNull() as LinkException
+            assertEquals(Failure.Invalid, problem.failure)
+        }
+        var calls = 0
+        val unsupported = runCatching { attempt.open {
+            calls++
+            throw LinkException(Failure.Remote, "malformed request")
+        } }.exceptionOrNull() as LinkException
+        assertEquals(Failure.Unsupported, unsupported.failure)
+        assertEquals(1, calls)
+    }
+}

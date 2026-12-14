@@ -1,0 +1,407 @@
+package com.bgnresearch.moonship.terminal
+
+import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.LinearLayout
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** This Activity lives only in the instrumentation APK. */
+class TerminalTestActivity : Activity() {
+    lateinit var top: TerminalView
+    lateinit var bottom: TerminalView
+    internal val topEvents = Events()
+    internal val bottomEvents = Events()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun add(events: Events): TerminalView {
+            val pane = TerminalView(this).apply {
+                callbacks = events
+                inputEnabled = true
+                screen = TerminalScreen(48, 15, history = TerminalHistory.FULL)
+            }
+            root.addView(pane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            return pane
+        }
+        top = add(topEvents)
+        bottom = add(bottomEvents)
+        setContentView(root)
+    }
+
+    override fun onDestroy() {
+        top.screen?.close()
+        bottom.screen?.close()
+        super.onDestroy()
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class TerminalWindowTest {
+    @Test fun longPressAndBothHandlesKeepGraphemesWholeWithoutActivatingAnotherPane() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val selected = CountDownLatch(1)
+            val events = object : Events() {
+                override fun onSelection(selection: TerminalSelection?) {
+                    if (selection != null) selected.countDown()
+                }
+            }
+            val emoji = "👩‍🔧"
+            scenario.onActivity {
+                val view = it.top
+                view.callbacks = events
+                requireNotNull(view.screen).feed(("\u001b[4;6HA" + emoji + "東e\u0301Z").encodeToByteArray())
+                assertTrue(it.bottom.requestFocus())
+                val grid = requireNotNull(view.projection)
+                view.event(MotionEvent.ACTION_DOWN, grid.colWidth * 7.5f, grid.rowHeight * 3.5f)
+                view.setPadding(view.width / 4, 0, 0, 0)
+            }
+            assertTrue(selected.await(4, TimeUnit.SECONDS))
+            scenario.onActivity {
+                val view = it.top
+                val grid = requireNotNull(view.projection)
+                assertTrue(grid.left > 0)
+                assertEquals(emoji, view.selectedText)
+                val w = grid.colWidth
+                val h = grid.rowHeight
+                fun dragTo(column: Float) {
+                    view.event(MotionEvent.ACTION_MOVE, grid.left + w * column, h * 3.5f)
+                    view.event(MotionEvent.ACTION_UP, grid.left + w * column, h * 3.5f)
+                }
+                dragTo(9.5f)
+                assertEquals(emoji + "東", view.selectedText)
+                view.event(MotionEvent.ACTION_DOWN, grid.left + w * 10, h * 4)
+                dragTo(10.5f)
+                assertEquals(emoji + "東e\u0301", view.selectedText)
+                view.event(MotionEvent.ACTION_DOWN, grid.left + w * 6, h * 3)
+                dragTo(5.5f)
+                assertEquals("A" + emoji + "東e\u0301", view.selectedText)
+                view.clearSelection()
+                assertNull(view.selectedText)
+                assertTrue(it.bottom.hasFocus())
+                assertEquals(0, events.activated)
+                assertTrue(events.writes.isEmpty())
+            }
+        }
+    }
+
+    @Test fun windowDispatchUsesTheFocusedPaneForHardwareRepeatsAndKittyReleases() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val screen = requireNotNull(activity.top.screen)
+                screen.feed("\u001b[>3u".encodeToByteArray())
+                assertTrue(activity.top.requestFocus())
+                val t = SystemClock.uptimeMillis()
+                val down = KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0, KeyEvent.META_CTRL_ON)
+                assertTrue(activity.dispatchKeyEvent(down))
+                assertTrue(activity.dispatchKeyEvent(KeyEvent.changeTimeRepeat(down, t + 15, 1)))
+                assertTrue(activity.dispatchKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP)))
+                val encoded = (TerminalKey.PRESS..TerminalKey.RELEASE).map {
+                    screen.key(TerminalKey.LEFT, TerminalKey.CTRL, action = it).decodeToString()
+                }
+                assertEquals(3, encoded.distinct().size)
+                assertEquals(encoded, activity.topEvents.writes)
+                assertTrue(activity.bottom.requestFocus())
+                fun press(code: Int, meta: Int = 0) {
+                    val event = KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, meta)
+                    assertTrue(activity.dispatchKeyEvent(event))
+                    activity.dispatchKeyEvent(KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
+                }
+                press(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON)
+                press(KeyEvent.KEYCODE_F12)
+                assertEquals(listOf("\u0003", "\u001b[24~"), activity.bottomEvents.writes)
+                if (Build.VERSION.SDK_INT >= 36) {
+                    for (code in KeyEvent.KEYCODE_F13..KeyEvent.KEYCODE_F24) press(code)
+                    assertEquals((57376..57387).map { "\u001b[${it}u" }, activity.bottomEvents.writes.drop(2))
+                }
+                press(KeyEvent.KEYCODE_NUMPAD_2)
+                press(KeyEvent.KEYCODE_NUMPAD_2, KeyEvent.META_NUM_LOCK_ON)
+                assertEquals(listOf("\u001b[B", "2"), activity.bottomEvents.writes.takeLast(2))
+                assertEquals(encoded, activity.topEvents.writes)
+            }
+        }
+    }
+
+    @Test fun firstGridFlushPrecedesIdleWarmupAndLiveTopLinksUseTheOverlappingRow() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val warmed = CountDownLatch(1)
+            val order = mutableListOf<String>()
+            val owner = object : Events() {
+                override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                    order.add("write")
+                    return super.onWrite(bytes, wheel)
+                }
+                override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) {
+                    order.add("history")
+                    super.onRequestHistory(top, complete)
+                    complete(TerminalPage(18, 0, 20, "a\r\nhttps://example.org/path".encodeToByteArray()))
+                    warmed.countDown()
+                }
+            }
+            scenario.onActivity {
+                val view = it.top
+                view.screen?.close()
+                view.callbacks = owner
+                view.awaitingScreen = true
+                assertTrue(view.paste("first"))
+                // A lone token after a completely full row is intentionally
+                // treated as a hard-wrapped URL continuation by mobile/Engine.
+                view.screen = TerminalScreen(12, 3, 20, "ple.org/path\r\nnext line".encodeToByteArray())
+                assertTrue(order.isEmpty())
+                view.awaitingScreen = false
+                assertEquals(listOf("write"), order)
+                it.bottom.previewOnly = true
+                it.bottom.screen?.close()
+                it.bottom.screen = TerminalScreen(12, 3, 20)
+            }
+            assertTrue(warmed.await(3, TimeUnit.SECONDS))
+            scenario.onActivity {
+                val g = requireNotNull(it.top.projection)
+                it.top.tapAt(g.colWidth * 2.5f, g.rowHeight * 0.5f)
+                assertEquals(listOf("write", "history"), order)
+                assertEquals(listOf("first"), owner.writes)
+                assertEquals(18L, owner.requests.single().first)
+                assertTrue(it.bottomEvents.requests.isEmpty())
+                assertEquals(listOf("https://example.org/path"), owner.links)
+                assertFalse(it.top.readingHistory)
+                assertTrue(owner.positions.isEmpty())
+            }
+        }
+    }
+
+    @Test fun userJumpDoesNotWaitForUnrelatedWarmup() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val pending = CountDownLatch(1)
+            val owner = object : Events() {
+                override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) {
+                    super.onRequestHistory(top, complete)
+                    pending.countDown()
+                }
+            }
+            scenario.onActivity {
+                it.top.screen?.close()
+                it.top.callbacks = owner
+                it.top.screen = TerminalScreen(24, 6, 500)
+            }
+            assertTrue(pending.await(3, TimeUnit.SECONDS))
+            scenario.onActivity {
+                it.top.scrollToRow(30)
+                assertEquals(listOf(495L, 30L), owner.requests.map { entry -> entry.first })
+                owner.requests[1].second(TerminalPage(30, 0, 500, "wanted".encodeToByteArray()))
+                owner.requests[0].second(TerminalPage(495, 0, 500, "old".encodeToByteArray()))
+                assertTrue(it.top.visibleText.startsWith("wanted"))
+                assertEquals(30L, it.top.historyPosition?.top)
+            }
+        }
+    }
+
+    @Test fun denseHardwareRowsPreserveNeighborsAcrossEditsEmptyLinesAndColorChanges() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            fun checkGrid(output: String, expected: (Int, Int) -> Int) {
+                val ready = CountDownLatch(1)
+                lateinit var pixels: Bitmap
+                lateinit var grid: GridProjection
+                var status = -1
+                scenario.onActivity { activity ->
+                    val view = activity.top
+                    val s = requireNotNull(view.screen)
+                    s.feed(output.encodeToByteArray())
+                    assertTrue(s.frame.runCount >= 256)
+                    // Two display callbacks let the submitted frame reach the window.
+                    view.postOnAnimation {
+                        view.postOnAnimation {
+                            val location = IntArray(2)
+                            view.getLocationInWindow(location)
+                            grid = requireNotNull(view.projection)
+                            pixels = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                            val src = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+                            PixelCopy.request(activity.window, src, pixels, {
+                                status = it
+                                ready.countDown()
+                            }, Handler(Looper.getMainLooper()))
+                        }
+                    }
+                }
+                assertTrue(ready.await(5, TimeUnit.SECONDS))
+                assertEquals(PixelCopy.SUCCESS, status)
+                for (row in 0 until grid.rows) for (col in 0 until grid.columns) {
+                    val x = (grid.left + grid.colWidth * (col + 0.5f)).toInt()
+                    val y = (grid.top + grid.rowHeight * (row + 0.5f)).toInt()
+                    assertEquals("cell ($row, $col)", expected(row, col), pixels.getPixel(x, y) and 0xffffff)
+                }
+            }
+            fun checker(row: Int, col: Int) = if ((row + col) % 2 == 0) 0xff0000 else 0x00ff00
+            fun pattern(columns: Int) = buildString {
+                append("\u001b[?25l")
+                repeat(15) { row ->
+                    if (row != 0) append("\r\n")
+                    repeat(columns) { col ->
+                        append(if (checker(row, col) == 0xff0000) "\u001b[48;2;255;0;0m " else "\u001b[48;2;0;255;0m ")
+                    }
+                }
+                append("\u001b[0m")
+            }
+            val dense = pattern(48)
+            checkGrid(dense, ::checker)
+            repeat(6) { checkGrid("\u001b[H", ::checker) }
+            checkGrid("\u001b[2;1H\u001b[2K\u001b[10;9H\u001b[48;2;0;0;255m \u001b[0m") { row, col ->
+                when {
+                    row == 1 -> TerminalTheme.Dark.background
+                    row == 9 && col == 8 -> 0x0000ff
+                    else -> checker(row, col)
+                }
+            }
+            checkGrid("\u001b[H" + dense, ::checker)
+            checkGrid("\u001b[?5h") { _, _ -> TerminalTheme.Dark.foreground }
+            checkGrid("\u001b[?5l", ::checker)
+            // A partial-width program still has hundreds of styled runs.
+            // Cached rows must lose both the old tail and newly erased cells.
+            checkGrid("\u001b[2J\u001b[H" + pattern(20)) { row, col ->
+                if (col < 20) checker(row, col) else TerminalTheme.Dark.background
+            }
+            checkGrid("\u001b[8;9H\u001b[K") { row, col ->
+                if (col < 20 && (row != 7 || col < 8)) checker(row, col) else TerminalTheme.Dark.background
+            }
+        }
+    }
+
+    @Test fun unfinishedSynchronizedOutputEventuallyPaintsEvenWithoutAnotherPacket() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val painted = CountDownLatch(1)
+            var start = 0L
+            scenario.onActivity {
+                val view = it.top
+                val s = requireNotNull(view.screen)
+                s.feed("previous".encodeToByteArray())
+                view.render()
+                start = android.os.SystemClock.uptimeMillis()
+                s.feed("\u001b[?2026h\u001b[Hcomplete".encodeToByteArray())
+                view.viewTreeObserver.addOnDrawListener {
+                    if (view.createAccessibilityNodeInfo().text.toString().contains("complete")) painted.countDown()
+                }
+                view.invalidate()
+            }
+            assertTrue(painted.await(5, TimeUnit.SECONDS))
+            assertTrue(android.os.SystemClock.uptimeMillis() - start >= 125)
+        }
+    }
+
+    @Test fun detachedViewRejectsInputAndReattachesToTheLatestScreen() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                val view = it.top
+                val screen = requireNotNull(view.screen)
+                val root = view.parent as ViewGroup
+                val params = view.layoutParams
+                val old = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+                root.removeView(view)
+                assertFalse(view.sendKey(TerminalKey.ENTER))
+                assertNull(view.onCreateInputConnection(EditorInfo()))
+                assertFalse(old.commitText("stale", 1))
+                screen.resize(27, 9)
+                screen.feed("updated".encodeToByteArray())
+                root.addView(view, 0, params)
+                assertEquals(27, view.projection?.columns)
+                assertTrue(view.visibleText.contains("updated"))
+                assertTrue(view.sendKey(TerminalKey.TAB))
+                assertEquals(listOf("\t"), it.topEvents.writes)
+                root.removeView(view)
+                screen.close()
+                root.addView(view, 0, params)
+                assertNull(view.screen)
+                assertFalse(view.onCheckIsTextEditor())
+            }
+        }
+    }
+
+    @Test fun keyboardTransferCannotLeakCompositionOrStealPaneFocus() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                val a = it.top
+                val b = it.bottom
+                assertTrue(a.isAttachedToWindow && b.isAttachedToWindow)
+                a.requestKeyboard()
+                assertTrue(a.hasFocus())
+                val old = requireNotNull(a.onCreateInputConnection(EditorInfo()))
+                assertTrue(old.setComposingText("not sent", 1))
+                a.inputEnabled = false
+                a.previewOnly = true
+                b.requestKeyboard()
+                assertTrue(b.hasFocus())
+                a.requestKeyboard()
+                assertTrue(b.hasFocus())
+                assertFalse(old.commitText("stale", 1))
+                assertFalse(old.finishComposingText())
+                val next = requireNotNull(b.onCreateInputConnection(EditorInfo()))
+                assertTrue(next.commitText("ş", 1))
+                assertEquals(listOf("ş"), it.bottomEvents.writes)
+                assertTrue(it.topEvents.writes.isEmpty())
+                old.closeConnection()
+                b.hideKeyboard()
+            }
+        }
+    }
+
+    @Test fun hardwareWindowDrawsOutputHistoryAndSelection() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val drawn = CountDownLatch(1)
+            scenario.onActivity {
+                val view = it.top
+                assertTrue(view.isHardwareAccelerated)
+                val s = requireNotNull(view.screen)
+                s.feed((terminalSpecimen() + "\r\n" + "...\r\n".repeat(25)).encodeToByteArray())
+                view.scrollToTop()
+                view.selection = TerminalSelection(TerminalPosition(3, 2), TerminalPosition(3, 8))
+                view.viewTreeObserver.addOnDrawListener { drawn.countDown() }
+                view.invalidate()
+            }
+            assertTrue(drawn.await(5, TimeUnit.SECONDS))
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            val copy = CountDownLatch(1)
+            lateinit var pixels: Bitmap
+            var status = -1
+            scenario.onActivity {
+                val view = it.top
+                val xy = IntArray(2)
+                view.getLocationInWindow(xy)
+                pixels = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                val rect = Rect(xy[0], xy[1], xy[0] + view.width, xy[1] + view.height)
+                PixelCopy.request(it.window, rect, pixels, { result ->
+                    status = result
+                    copy.countDown()
+                }, Handler(Looper.getMainLooper()))
+            }
+            assertTrue(copy.await(5, TimeUnit.SECONDS))
+            assertEquals(PixelCopy.SUCCESS, status)
+            val colors = HashSet<Int>()
+            for (y in 0 until pixels.height step 3) for (x in 0 until pixels.width step 3)
+                colors.add(pixels.getPixel(x, y))
+            assertTrue("Terminal grid must draw more than the window background", colors.size > 20)
+            scenario.onActivity {
+                assertTrue(it.top.readingHistory)
+                assertEquals(0L, it.top.historyPosition?.top)
+                it.top.scrollToBottom()
+                assertNull(it.top.selection)
+                assertFalse(it.top.readingHistory)
+            }
+        }
+    }
+}

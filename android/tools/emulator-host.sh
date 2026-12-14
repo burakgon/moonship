@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Run a temporary, loopback-only SSH + Direct host for the opt-in device tests.
+# Usage: emulator-host.sh /absolute/path/to/moonship /new/private/directory
+# The control directory contains a short-lived credential. Never print it.
+set -euo pipefail
+umask 077
+binary=${1:?expected a Linux Moonship binary}
+root=${2:?expected a fresh fixture directory}
+[[ "$binary" = /* && -x "$binary" && "$root" = /* ]]
+mkdir -m 700 -- "$root"
+mkdir -m 700 -- "$root/control" "$root/home"
+touch "$root/control/private" "$root/home/.moonship-android-fixture"
+python3 -I -S "$(dirname "$0")/agent-history.py" "$root/home"
+mkdir -m 700 -- "$root/home/bin" "$root/home/config" "$root/home/config/moonship" "$root/home/config/moonship/agents"
+# Shadow every built-in CLI, even if the host has one in /usr/bin.
+for tool in codex claude opencode agy pi; do
+    install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/bin/$tool"
+done
+install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/config/moonship/agents/orbit"
+printf 'guest:x:%s:%s:Guest:/home/guest:/bin/sh\n' "$(id -u)" "$(id -g)" > "$root/passwd"
+printf 'guest:x:%s:\n' "$(id -g)" > "$root/group"
+printf '127.0.0.1 localhost\n' > "$root/hosts"
+cd "$(dirname "$0")/../bridge/src/main/go"
+go test -mod=readonly -c -o "$root/test-host" .
+# Only this empty home, the test control files and the two executables are
+# mounted from the working tree. PID, IPC and mount namespaces are private.
+exec bwrap --unshare-all --share-net --die-with-parent --new-session \
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+    --ro-bind "$root/passwd" /etc/passwd --ro-bind "$root/group" /etc/group \
+    --ro-bind "$root/hosts" /etc/hosts --dev /dev --proc /proc --tmpfs /tmp \
+    --bind "$root/home" /home/guest --bind "$root/control" /control \
+    --ro-bind "$binary" /moonship --ro-bind "$root/test-host" /test-host \
+    --chdir /home/guest --clearenv --setenv PATH /home/guest/bin:/usr/bin --setenv HOME /home/guest \
+    --setenv MOONSHIP_RUNTIME_DIR /home/guest/runtime --setenv MOONSHIP_SETTINGS /home/guest/config/settings \
+    --setenv MOONSHIP_RESTORE /home/guest/state --setenv XDG_CONFIG_HOME /home/guest/config \
+    --setenv SHELL /bin/sh --setenv TERM xterm-256color --setenv LANG C.UTF-8 \
+    --setenv USER guest --setenv MOONSHIP_EMULATOR_FIXTURE ephemeral \
+    -- /test-host -test.run '^TestEmulatorHost$' -test.timeout=37m

@@ -1,0 +1,166 @@
+package com.bgnresearch.moonship
+
+import android.app.Application
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+
+/** The AES key cannot be exported. Bind each file name to its authentication
+ * tag so a copied draft or profile cannot be opened as another record. */
+class Vault(context: Context, private val draftKey: java.util.UUID? = null) {
+    private val folder = context.noBackupFilesDir
+    private val alias = context.packageName + (draftKey?.let { ".draft.$it.v1" } ?: ".local.v1")
+    private val io = Dispatchers.IO.limitedParallelism(1)
+    private val key: SecretKey by lazy {
+        val provider = "AndroidKeyStore"
+        val keys = KeyStore.getInstance(provider).apply { load(null) }
+        keys.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, provider)
+            .apply {
+                init(
+                    KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build(),
+                )
+            }.generateKey()
+    }
+
+    private fun file(name: String): AtomicFile {
+        require(name.matches(Regex("[A-Za-z0-9-]{1,96}")))
+        return AtomicFile(File(folder, "$name.vault"))
+    }
+
+    suspend fun read(name: String): String? = withContext(io) {
+        val store = file(name)
+        val data = try {
+            store.openRead().use { input ->
+                require(input.channel.size() in 29..(MAX + 29L))
+                input.readBytes()
+            }
+        } catch (_: java.io.FileNotFoundException) {
+            return@withContext null
+        }
+        require(data.first().toInt() == 1)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 1, 12))
+        cipher.updateAAD("$alias/$name".encodeToByteArray())
+        val plain = cipher.doFinal(data, 13, data.size - 13)
+        try { plain.decodeToString(throwOnInvalidSequence = true) } finally { plain.fill(0) }
+    }
+
+    suspend fun write(name: String, content: String?) = withContext(io) {
+        val store = file(name)
+        if (content == null) {
+            store.delete()
+            return@withContext
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD("$alias/$name".encodeToByteArray())
+        require(cipher.iv.size == 12)
+        val plain = content.encodeToByteArray()
+        val sealed = try { require(plain.size <= MAX); cipher.doFinal(plain) } finally { plain.fill(0) }
+        val output = store.startWrite()
+        try {
+            output.write(1)
+            output.write(cipher.iv)
+            output.write(sealed)
+            store.finishWrite(output)
+        } catch (error: Throwable) {
+            store.failWrite(output)
+            throw error
+        }
+    }
+
+    internal suspend fun eraseDrafts() = withContext(io) {
+        require(draftKey != null)
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (store.containsAlias(alias)) store.deleteEntry(alias)
+        file("drafts").delete()
+    }
+
+    private companion object { const val MAX = 16 * 1024 * 1024 }
+}
+
+/** Window-local sessions observe a common set of saved profiles. Serialized
+ * writes outlive an activity rotation or a desktop-mode window closing. */
+class MoonshipApp : Application() {
+    val vault by lazy { Vault(this) }
+    val settings by lazy { Preferences(this) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val drafts by lazy { DraftCenter(this, scope) }
+    private val records = MutableStateFlow<List<Profile>?>(null)
+    val profiles = records.asStateFlow()
+    val storageError = MutableStateFlow(false)
+    private var canSave = false
+
+    override fun onCreate() {
+        super.onCreate()
+        scope.launch(Dispatchers.IO) {
+            SharedDocument.prune(this@MoonshipApp)
+            Attachment.prune(this@MoonshipApp)
+            PageClip.prune(this@MoonshipApp)
+        }
+        readProfiles()
+    }
+
+    fun readProfiles() {
+        scope.launch {
+            try {
+                val json = vault.read("computers")
+                val saved = withContext(Dispatchers.Default) {
+                    val array = if (json.isNullOrBlank()) JSONArray() else JSONArray(json)
+                    List(array.length()) { Profile.restored(array.getJSONObject(it)) }
+                }
+                canSave = true
+                storageError.value = false
+                records.value = saved
+            } catch (_: Exception) {
+                // Never overwrite a vault that could not be opened.
+                storageError.value = true
+            }
+        }
+    }
+
+    fun update(profile: Profile, adding: Boolean = false) {
+        val existing = records.value ?: return
+        if (!adding && existing.none { it.id == profile.id }) return
+        val changed = if (existing.any { it.id == profile.id }) {
+            existing.map { if (it.id == profile.id) profile else it }
+        } else existing + profile
+        if (changed != existing) save(changed)
+    }
+
+    fun forget(id: String) {
+        val existing = records.value ?: return
+        drafts.forget(id)
+        save(existing.filter { it.id != id })
+    }
+
+    private fun save(values: List<Profile>) {
+        if (!canSave) return
+        records.value = values
+        scope.launch {
+            try {
+                vault.write("computers", JSONArray(values.map(Profile::storage)).toString())
+                storageError.value = false
+            } catch (_: Exception) {
+                storageError.value = true
+            }
+        }
+    }
+}

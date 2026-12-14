@@ -1,0 +1,375 @@
+package com.bgnresearch.moonship.terminal
+
+import java.lang.ref.WeakReference
+import java.util.TreeMap
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToLong
+
+/**
+ * The scrollback ring is indexed by host row IDs. Keep only small differences
+ * in floating point so even row IDs above 2^53 retain sub-cell movement.
+ * Snapshot pages belong to this controller. The live screen never does.
+ */
+internal class HistoryPages(private val view: TerminalView) {
+    private val live get() = view.screen?.takeUnless { it.isClosed }
+    private val pages = TreeMap<Long, TerminalScreen>()
+    private val pending = mutableMapOf<Long, Any>()
+    private val failed = mutableSetOf<Long>()
+    private var knownStart = 0L
+    private var wanted: Long? = null
+    private var origin = 0L
+    private var newest = 0L
+    private var offset = 0.0
+    private var target = 0.0
+    private var blocked = false
+    private var parked = false
+    var moving = false
+        private set
+    var position: TerminalHistoryPosition? = null
+        private set
+
+    val reading get() = position != null || wanted != null || moving || parked
+    val visible get() = position?.let { pages[it.top] } ?: live
+    // A fractional pan can show two cached pages while an exact viewport
+    // is still on the wire. In that interval visible can still be the live screen.
+    val settled get() = !moving && wanted == null
+    val currentTop get() = wanted ?: position?.top ?: live?.first ?: 0
+    val start: Long get() = live?.let {
+        if (it.history == TerminalHistory.RECENT) maxOf(knownStart, it.historyFloor) else it.start
+    } ?: 0
+    val canScroll get() = live?.let { it.history != TerminalHistory.NONE && !it.alternate && it.first > start } == true
+    val atEdge get() = offset == difference(start) || offset == difference(newest)
+    val recovering get() = moving && blocked && available() != offset
+
+    private fun difference(row: Long) = (row - origin).toDouble()
+
+    fun reset(notify: Boolean = true) {
+        knownStart = 0
+        bottom(notify)
+    }
+
+    fun bottom(notify: Boolean = true) {
+        val changed = reading
+        cancelRequests()
+        moving = false
+        parked = false
+        wanted = null
+        position = null
+        pages.values.forEach { it.close() }
+        pages.clear()
+        if (changed && notify) view.historyChanged()
+    }
+
+    private fun cancelRequests() {
+        view.removeCallbacks(warmLive)
+        view.removeCallbacks(warmEdges)
+        pending.clear()
+        failed.clear()
+    }
+
+    /** Allow first-grid input and measurement to finish before any speculation. */
+    fun warm() {
+        view.removeCallbacks(warmLive)
+        if (view.isAttachedToWindow && !reading && view.acceptsPointer &&
+            live?.history == TerminalHistory.RECENT) view.postDelayed(warmLive, 220)
+    }
+
+    fun cancelWarmup() {
+        view.removeCallbacks(warmLive)
+        view.removeCallbacks(warmEdges)
+        if (!reading) pending.clear()
+    }
+
+    private val warmLive = Runnable {
+        val screen = live ?: return@Runnable
+        if (!view.isShown || !view.acceptsPointer || reading || !canScroll || screen.history != TerminalHistory.RECENT ||
+            screen.columns * screen.rows > 65536) return@Runnable
+        // An overlapping row lets the VT engine retain a final soft wrap.
+        val top = maxOf(start, screen.first - maxOf(1, screen.rows - 1))
+        if (top < screen.start) load(top)
+    }
+
+    fun output() {
+        val screen = live ?: return
+        if (!reading) return
+        if (screen.alternate || position?.let { it.top > screen.first } == true) {
+            bottom()
+            return
+        }
+        // Keep a settled viewport stable while new output arrives.
+        val old = position ?: return
+        if (!moving && old.end != screen.first) {
+            position = old.copy(end = screen.first, start = minOf(old.top, start))
+            view.historyChanged()
+        }
+    }
+
+    fun scrollRows(lines: Int) {
+        if (lines != 0) seek((currentTop + lines.toLong()).coerceAtLeast(0))
+    }
+
+    fun prompt(forward: Boolean): Boolean {
+        val screen = live ?: return false
+        if (view.previewOnly || screen.alternate) return false
+        val from = currentTop
+        if (forward && from >= screen.first) return false
+        val row = screen.prompt(from, forward) ?: if (forward) screen.first else return false
+        if (row < start) return false
+        seek(row)
+        return true
+    }
+
+    fun seek(row: Long) {
+        val screen = live ?: return
+        if (view.previewOnly || screen.alternate || screen.history == TerminalHistory.NONE) return
+        val top = row.coerceIn(minOf(start, screen.first), screen.first)
+        if (top == screen.first) {
+            bottom()
+            return
+        }
+        // An explicit jump must not queue behind an unrelated speculative load.
+        if (moving || parked || wanted == null && top !in pending) cancelRequests()
+        moving = false
+        parked = false
+        wanted = top
+        failed.clear()
+        resolve()
+    }
+
+    /** Coalesce repeated slider/page/prompt requests behind one outstanding jump. */
+    private fun resolve() {
+        val screen = live ?: return
+        val row = wanted ?: return
+        val top = row.coerceIn(minOf(start, screen.first), screen.first)
+        if (top == screen.first) return bottom()
+        if (top !in pages && top >= screen.start) store(top, screen.viewport(top))
+        if (top !in pages) {
+            if (top !in failed && screen.history == TerminalHistory.RECENT) {
+                if (pending.isEmpty()) request(top)
+                return
+            }
+            wanted = null
+            parked = false
+            view.historyChanged()
+            return
+        }
+        wanted = null
+        position = TerminalHistoryPosition(top, minOf(start, top), screen.first)
+        trim(top)
+        view.historyChanged()
+        if (position?.top == top && top <= screen.start && screen.history == TerminalHistory.RECENT) {
+            view.removeCallbacks(warmEdges)
+            view.postDelayed(warmEdges, 160)
+        }
+    }
+
+    private val warmEdges = Runnable {
+        val screen = live ?: return@Runnable
+        val top = position?.top ?: return@Runnable
+        if (moving || wanted != null || !view.isShown || !view.acceptsPointer || screen.alternate ||
+            screen.columns * screen.rows > 65536) return@Runnable
+        val step = maxOf(1, screen.rows - 1)
+        if (top > start) load(maxOf(start, top - step))
+        if (top + step < screen.start) load(top + step)
+    }
+
+    private fun store(top: Long, bytes: ByteArray) {
+        val screen = live ?: return
+        if (pages.containsKey(top)) return
+        val page = TerminalScreen(screen.columns, screen.rows, top, bytes, TerminalHistory.NONE)
+        if (page.first != top) {
+            page.close()
+            failed.add(top)
+            return
+        }
+        pages[top] = page
+    }
+
+    private fun trim(center: Long) {
+        val screen = live ?: return
+        val limit = (128000 / (screen.columns * screen.rows)).coerceIn(4, 8)
+        while (pages.size > limit) {
+            val remove = pages.keys.asSequence()
+                .filter { it != position?.top && it != center && it != wanted }
+                .maxByOrNull { abs(it - center) } ?: return
+            pages.remove(remove)?.close()
+        }
+    }
+
+    private fun load(top: Long) {
+        val screen = live ?: return
+        if (top in pages || top in pending || top in failed) return
+        if (top in screen.start..screen.first) {
+            store(top, screen.viewport(top))
+            trim(if (moving || parked) origin + offset.roundToLong() else currentTop)
+        } else if (screen.history == TerminalHistory.RECENT && pending.size < 2) request(top)
+    }
+
+    private fun request(top: Long) {
+        if (view.previewOnly || top in pending) return
+        // A retry for the same row is a distinct request. Even a duplicated
+        // completion from the old request cannot take ownership of the retry.
+        val ticket = Any()
+        pending[top] = ticket
+        val owner = WeakReference(this)
+        view.callbacks.onRequestHistory(top) { page -> owner.get()?.received(ticket, top, page) }
+    }
+
+    private fun received(ticket: Any, requested: Long, page: TerminalPage?) {
+        checkTerminalThread()
+        if (pending[requested] !== ticket) return
+        pending.remove(requested)
+        val screen = live ?: return
+        if (page != null && page.start >= 0 && page.end >= page.start &&
+            requested <= page.end && page.top == maxOf(requested, page.start) && page.top <= screen.first &&
+            page.bytes.size <= 4 shl 20
+        ) {
+            store(page.top, page.bytes)
+            if (page.top in pages) knownStart = maxOf(knownStart, page.start)
+            else failed.add(requested)
+            trim(if (moving || parked) origin + offset.roundToLong() else wanted ?: currentTop)
+        } else failed.add(requested)
+        if (wanted != null) resolve()
+        else if (moving) view.wakeScroll()
+    }
+
+    fun begin(): Boolean {
+        val screen = live ?: return false
+        if (view.previewOnly || !canScroll || screen.columns * screen.rows > 65536) return false
+        cancelRequests()
+        wanted = null
+        newest = screen.first
+        if (!parked || origin + floor(offset).toLong() < start) {
+            origin = (position?.top ?: newest).coerceIn(start, newest)
+            offset = 0.0
+            if (origin !in pages) store(origin, screen.viewport(origin))
+        }
+        target = offset
+        blocked = false
+        parked = false
+        moving = true
+        val range = range()
+        if (range.first > start) load(maxOf(start, range.first - screen.rows))
+        return true
+    }
+
+    /** Never expose a gap if a remote request completes out of order. */
+    private fun range(): LongRange {
+        val count = live?.rows ?: 1
+        var low = pages.floorKey(origin + floor(offset).toLong()) ?: origin
+        var high = low
+        while (true) {
+            val before = pages.lowerKey(low) ?: break
+            if (low - before > count) break
+            low = before
+        }
+        while (true) {
+            val after = pages.higherKey(high) ?: break
+            if (after - high > count || after > newest) break
+            high = after
+        }
+        return low..high
+    }
+
+    private fun available(): Double {
+        val bounds = range()
+        return target.coerceIn(difference(bounds.first), difference(bounds.last))
+    }
+
+    fun move(delta: Double, elapsed: Double = 0.0) {
+        val screen = live ?: return
+        if (!moving || !delta.isFinite()) return
+        val reversing = (target - offset) * delta < 0
+        val reach = screen.rows * 1.5
+        target = ((if (reversing) offset else target) + delta)
+            .coerceIn(difference(minOf(start, newest)), difference(newest))
+            .coerceIn(offset - reach, offset + reach)
+        val range = range()
+        if (target < offset && range.first > start && target - difference(range.first) < screen.rows * 1.4) {
+            load(maxOf(start, range.first - screen.rows))
+        } else if (target > offset && range.last < newest && difference(range.last) - target < screen.rows * 1.4) {
+            load(minOf(newest, range.last + screen.rows))
+        }
+        val available = available()
+        offset = if (blocked && !reversing) offset + ScrollVelocity.recover(available - offset, screen.rows, elapsed)
+            else available
+        blocked = offset != target
+        view.invalidate()
+    }
+
+    /** Let a late page catch up at display rate before settling on an exact viewport. */
+    val waiting get() = moving && blocked && (pending.isNotEmpty() || recovering)
+
+    fun finish() {
+        if (!moving) return
+        val screen = live ?: return bottom()
+        if (offset >= difference(newest) - 0.0001 || newest <= start) return bottom()
+        moving = false
+        val row = (origin + offset.roundToLong()).coerceIn(start, newest - 1)
+        parked = abs(offset - difference(row)) > 0.0001 || row !in pages
+        wanted = row
+        if (row >= screen.start || row !in pending) cancelRequests()
+        resolve()
+        if (row in pages && abs(offset - difference(row)) <= 0.0001) parked = false
+    }
+
+    fun snap() {
+        if (settled && parked) {
+            parked = false
+            view.invalidate()
+        }
+    }
+
+    fun draw(drawPage: (TerminalScreen, Float) -> Unit) {
+        if (moving || parked) {
+            val upper = pages.floorEntry(origin + floor(offset).toLong())
+            if (upper != null) {
+                val dy = difference(upper.key) - offset
+                drawPage(upper.value, dy.toFloat())
+                if (dy < 0) {
+                    val lower = pages.higherEntry(origin + floor(offset).toLong())
+                    if (lower != null) drawPage(lower.value, (difference(lower.key) - offset).toFloat())
+                }
+                return
+            }
+        }
+        visible?.let { drawPage(it, 0f) }
+    }
+
+    /** Prefer a one-row overlap, which preserves a wrap at a page seam. */
+    fun link(hit: GridHit, visualRow: Float): String? {
+        val screen = live ?: return null
+        var page = visible ?: return null
+        var row = hit.row
+        if (parked || moving) {
+            val absolute = origin + floor(offset + visualRow).toLong()
+            val entry = pages.floorEntry(absolute)
+            if (entry != null && absolute - entry.key < screen.rows) {
+                page = entry.value
+                row = (absolute - entry.key).toInt()
+            }
+        }
+        if (screen.alternate || screen.columns * screen.rows > 65536) return page.link(row, hit.col)
+        val top = page.first
+        val step = maxOf(1, screen.rows - 1)
+        val temporary = mutableListOf<TerminalScreen>()
+        fun neighbor(sign: Int): TerminalScreen? {
+            val desired = top + step * sign
+            val local = desired.coerceIn(screen.start, screen.first)
+            if ((local - top) * sign in 1..screen.rows.toLong()) {
+                if (local == screen.first) return screen
+                return pages[local] ?: TerminalScreen(screen.columns, screen.rows, local,
+                    screen.viewport(local), TerminalHistory.NONE).also { temporary.add(it) }
+            }
+            val best = pages.keys.filter { (it - top) * sign in 1..screen.rows.toLong() }
+                .minByOrNull { abs(it - desired) }
+            return best?.let { pages[it] }
+        }
+        return try {
+            page.link(row, hit.col, neighbor(-1), neighbor(1))
+        } finally {
+            temporary.forEach { it.close() }
+        }
+    }
+}

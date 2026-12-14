@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13 and newer can tint the same lunar mark for themed icons. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/launcher_background" />
+    <foreground android:drawable="@drawable/moonship_mark" />
+    <monochrome android:drawable="@drawable/moonship_mono" />
+</adaptive-icon>

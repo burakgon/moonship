@@ -1,0 +1,19 @@
+<resources>
+    <string name="needs_reply">Yanıt bekliyor</string>
+    <string name="needs_input">Girdi bekliyor</string>
+    <string name="needs_approval">Onay bekliyor</string>
+    <string name="needs_auth">Giriş gerekiyor</string>
+    <string name="waiting_for_you">Sizi bekliyor</string>
+    <string name="inferred">Tahmini</string>
+    <string name="exited">Sona erdi</string>
+    <string name="next_waiting">Sıradaki bekleyen ajan</string>
+    <string name="all_computers">Tüm bilgisayarlar</string>
+    <string name="all_activity">Tüm etkinlikler</string>
+    <string name="no_attention">Bekleyen istek yok</string>
+    <string name="needs_decision">Karar bekliyor</string>
+    <string name="restart">Yeniden başlat</string>
+    <string name="attention_filter">Bilgisayar, ajan veya klasöre göre ara</string>
+    <string name="inbox">Gelen kutusu</string>
+    <string name="recent_activity">Son etkinlikler</string>
+    <string name="attention_hint">Bilgisayarlarınız bağlıyken bekleyen istekler burada görünür.</string>
+</resources>

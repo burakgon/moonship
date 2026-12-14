@@ -1,0 +1,223 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.Change
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.GitReview
+import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.ProjectException
+import com.bgnresearch.moonship.bridge.ProjectIssue
+import com.bgnresearch.moonship.bridge.Repository
+import com.bgnresearch.moonship.bridge.ReviewHistory
+import com.bgnresearch.moonship.bridge.ReviewRevision
+import com.bgnresearch.moonship.bridge.ReviewedChange
+import com.bgnresearch.moonship.bridge.ShellReview
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPatch) {
+    val file get() = reviewed.file
+    val repo get() = reviewed.repo
+    val source get() = ReviewSource(file.path, file.staged, repo.revision?.key)
+}
+
+internal class ReviewPage(val terminal: Session) : TaskPanel() {
+    val host = terminal.host
+    private val projectFolder = terminal.facts.folder
+    private var rawFolder by mutableStateOf(projectFolder.ifEmpty { "." })
+    var anchor by mutableStateOf(ProjectAnchor(terminal))
+        private set
+    val connected get() = anchor.valid && (terminal.raw || anchor.folder == projectFolder)
+    val ready get() = connected && !busy
+    val notes get() = terminal.review.notes(projectFolder)
+    val canRestore get() = terminal.review.canUndo(projectFolder)
+    var repo by mutableStateOf<Repository?>(null)
+        private set
+    var source by mutableStateOf<ReviewRevision?>(null)
+        private set
+    var history by mutableStateOf<ReviewHistory?>(null)
+        private set
+    var detail by mutableStateOf<PatchView?>(null)
+        private set
+    var comment by mutableStateOf<ReviewComment?>(null)
+    var editing by mutableStateOf("")
+    var notesVisible by mutableStateOf(false)
+    var composing by mutableStateOf(false)
+    var choosingFolder by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var confirming by mutableStateOf(false)
+    var uncertain by mutableStateOf(false)
+        private set
+    val status get() = when {
+        !host.interactive -> R.string.project_offline
+        terminal.facts.folder != projectFolder && !terminal.raw -> R.string.project_folder_changed
+        !anchor.valid -> R.string.review_unavailable
+        else -> problem
+    }
+
+    private var client: GitReview? = null
+
+    init { refresh() }
+
+    fun folder() = rawFolder
+
+    fun folder(path: String) {
+        if (!terminal.raw || path.isBlank() || busy) return
+        rawFolder = path
+        choosingFolder = false
+        client = null
+        refresh()
+    }
+
+    private fun api(): GitReview {
+        val origin = anchor
+        origin.check()
+        if (!terminal.raw && terminal.facts.folder != projectFolder) throw ProjectException(ProjectIssue.FolderChanged)
+        client?.let { return it }
+        val fresh = if (terminal.raw) {
+            ShellReview(rawFolder) { command, bytes, limit ->
+                origin.check()
+                val ssh = host.service()
+                origin.check()
+                val result = ssh.run(command, bytes, limit)
+                origin.check()
+                result
+            }
+        } else origin.project.review
+        client = fresh
+        return fresh
+    }
+
+    fun refresh(revision: ReviewRevision? = source) {
+        if (busy) return
+        var selection = revision
+        if (!anchor.valid) {
+            anchor = ProjectAnchor(terminal)
+            client = null
+            selection = null
+        }
+        if (source !== selection) query = ""
+        detail = null
+        source = selection
+        history = null
+        repo = null
+        uncertain = false
+        run(onError = { problem = it.projectMessage() }) {
+            val list = api().list(selection)
+            anchor.check()
+            repo = list
+        }
+    }
+
+    fun showHistory() {
+        if (!ready) return
+        run(onError = { problem = it.projectMessage() }) {
+            val lists = api().history()
+            anchor.check()
+            history = lists
+        }
+    }
+
+    fun preview(file: Change) {
+        if (!ready) return
+        val value = repo ?: return
+        detail = null
+        run(onError = { problem = it.projectMessage() }) {
+            val reviewed = api().preview(value, file)
+            val patch = withContext(Dispatchers.Default) { ReviewPatch(reviewed.text) }
+            anchor.check()
+            detail = PatchView(reviewed, patch)
+        }
+    }
+
+    fun apply(value: PatchView) {
+        confirming = false
+        if (!ready || detail !== value || !value.reviewed.editable) return
+        run(onError = {
+            uncertain = true
+            problem = it.projectMessage()
+        }) {
+            val service = api()
+            service.apply(value.reviewed)
+            host.notice = if (value.file.staged) R.string.review_unstaged_done else R.string.review_staged_done
+            detail = null
+            repo = null
+            val updated = service.list()
+            anchor.check()
+            repo = updated
+        }
+    }
+
+    fun back(fleet: Fleet) {
+        when {
+            notesVisible -> { notesVisible = false; problem = null }
+            history != null -> history = null
+            detail != null -> if (!busy) {
+                detail = null
+                problem = null
+                if (uncertain) refresh()
+            }
+            else -> fleet.back()
+        }
+    }
+
+    fun matches(file: Change): List<ReviewComment> {
+        val current = ReviewSource(file.path, file.staged, source?.key)
+        return notes.filter { it.source == current }
+    }
+
+    fun edit(value: ReviewComment) {
+        editing = value.text
+        comment = value
+        problem = null
+    }
+
+    fun saveNote() {
+        val value = comment ?: return
+        try {
+            terminal.review.save(projectFolder, value.copy(text = editing))
+            comment = null
+            problem = null
+        } catch (_: LinkException) {
+            problem = R.string.review_notes_full
+        }
+    }
+
+    fun remove(note: ReviewComment) = terminal.review.remove(projectFolder, note)
+    fun undo() = terminal.review.restore(projectFolder)
+
+    fun excerpt(value: PatchView, title: String, range: IntRange, addNote: Boolean) {
+        if (detail !== value) return
+        try {
+            val quote = value.patch.excerpt(title, range)
+            if (addNote) edit(ReviewComment(value.source, value.patch.fingerprint, range, quote))
+            else compose(quote)
+        } catch (_: LinkException) {
+            problem = R.string.review_too_long
+        }
+    }
+
+    /** Transfer leaves the draft unsent. The origin, terminal, folder and
+     * Keeper must all still match before consuming any collected notes. */
+    fun compose(quote: String? = null) {
+        if (!anchor.target.selected || !connected || terminal.raw) {
+            problem = R.string.project_folder_changed
+            return
+        }
+        try {
+            val draft = terminal.agent
+            if (!draft.editable) throw LinkException(Failure.Conflict)
+            val updated = if (quote == null) terminal.review.transfer(projectFolder, draft.text)
+                else appendReview(draft.text, quote)
+            draft.change(updated)
+            draft.task = false
+            problem = null
+            notesVisible = false
+            composing = true
+        } catch (error: LinkException) {
+            problem = if (error.failure == Failure.Overflow) R.string.review_draft_full else error.failure.message()
+        }
+    }
+}

@@ -1,0 +1,31 @@
+<resources>
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_oled">OLED black</string>
+    <string name="text_size">Text size</string>
+    <string name="spacing">Line height</string>
+    <string name="cursor">Cursor</string>
+    <string name="cursor_block">Block</string>
+    <string name="cursor_line">Underline</string>
+    <string name="cursor_bar">Bar</string>
+    <string name="bright">Bright bold text</string>
+    <string name="contrast">Improve contrast</string>
+    <string name="blink">Blink cursor</string>
+    <string name="reduce_motion">Reduce motion</string>
+    <string name="keep_keyboard">Keep keyboard between panes</string>
+    <string name="haptics">Touch feedback</string>
+    <string name="accessibility">Accessibility</string>
+    <string name="privacy">Privacy</string>
+    <string name="app_lock">Lock Moonship</string>
+    <string name="app_lock_hint">Unlock with your screen lock or biometrics when returning to the app.</string>
+    <string name="about">About</string>
+    <string name="licenses">Open-source licenses</string>
+    <string name="language">Language</string>
+    <string name="language_hint">Choose English or Turkish in Android settings.</string>
+    <string name="user_guide">User guide</string>
+    <string name="device_storage">Device storage</string>
+    <string name="settings_saved">Changes are saved automatically on this device.</string>
+</resources>

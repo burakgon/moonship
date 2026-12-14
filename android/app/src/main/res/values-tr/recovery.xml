@@ -1,0 +1,24 @@
+<resources>
+    <string name="draft_recovery">Taslak kurtarma</string>
+    <string name="draft_enable">Gönderilmemiş taslaklar bu cihazda saklansın mı?</string>
+    <string name="draft_explain">Gönderilmemiş en fazla 32 mesaj veya komut yedi gün boyunca bu cihazda şifreli saklanır. Aynı terminalde kullanmadan önce metni gözden geçirin.</string>
+    <string name="draft_privacy">Yalnızca mesaj düzenleyicisine girdiğiniz metin kaydedilir. Normal terminal girişi, giriş bilgileri ve adsız SSH kabukları kaydedilmez.</string>
+    <string name="draft_review">Taslakları incele</string>
+    <string name="draft_open">Düzenleyicide incele</string>
+    <string name="draft_preview">Taslağı inceleyin</string>
+    <string name="draft_keep_hint">Taslak gönderilmez. Göndermeden önce metni düzenleyebilir ve hedefi kontrol edebilirsiniz.</string>
+    <string name="draft_agent_hint">Taslak Sor modunda açılır. Düzenleme izni vermek için Görev’i tekrar seçin.</string>
+    <string name="draft_prior">Bu isteğin teslimi doğrulanmadı. Tekrar göndermeden önce gelen kutusunu kontrol edin.</string>
+    <string name="draft_delete_title">Kayıtlı taslak silinsin mi?</string>
+    <string name="draft_delete_body">Kayıtlı kopya bu cihazdan kaldırılır.</string>
+    <string name="draft_clear">Kayıtlı taslakları sil</string>
+    <string name="draft_clear_title">Bu cihazdaki kayıtlı taslaklar silinsin mi?</string>
+    <string name="draft_disable">Kurtarma kapatılıp taslaklar silinsin mi?</string>
+    <string name="draft_clear_hint">Tüm bilgisayarlar için kayıtlı kopyalar ve şifreleme anahtarı silinir. Açık düzenleyicilerdeki metin korunur.</string>
+    <string name="draft_oversize">64 KB üzerindeki taslaklar yalnızca bellekte tutulur.</string>
+    <string name="draft_failed">Taslak bu cihaza kaydedilemedi.</string>
+    <string name="draft_read_error">Cihazdaki kayıtlı taslaklar açılamadı.</string>
+    <string name="draft_changed">Taslağın süresi doldu veya başka bir pencerede açıldı.</string>
+    <string name="draft_setting_hint">Taslakları yedi gün şifreli sakla</string>
+    <string name="draft_turn_off">Kapat ve sil</string>
+</resources>

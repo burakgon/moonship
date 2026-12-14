@@ -1,0 +1,1 @@
+-keep class com.bgnresearch.moonship.bridge.Native { native <methods>; }

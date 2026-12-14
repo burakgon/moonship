@@ -1,0 +1,143 @@
+package com.bgnresearch.moonship.bridge
+
+sealed interface Reply {
+    data class Opened(val id: Int) : Reply
+    data object Done : Reply
+    data class Failed(val reason: String) : Reply
+    class Output(val data: ByteArray) : Reply
+    data class Exited(val status: Int) : Reply
+    data class Attached(val columns: Int, val rows: Int, val length: Long) : Reply
+    class Scroll(val top: Long, val start: Long, val end: Long, val data: ByteArray) : Reply
+    data class Numbered(val first: Long) : Reply
+    data class Layout(val sidebar: Sidebar) : Reply
+    data class Info(val facts: Facts) : Reply
+    data class Foreground(val program: String, val running: Boolean) : Reply
+    data class Restored(val ids: List<Int>) : Reply
+    data class Match(val hit: SearchHit?) : Reply
+    data class Text(val text: String) : Reply
+    data class Moved(val position: Position, val start: Long) : Reply
+    data class Turns(val items: List<Turn>) : Reply
+    class Project(val data: ByteArray) : Reply
+
+    companion object {
+        internal fun decode(frame: ByteArray): Reply = with(Reader(frame)) {
+            when (byte()) {
+                1 -> Opened(id())
+                3 -> Done
+                4 -> Failed(string())
+                6 -> Output(blob())
+                7 -> Exited(int())
+                8 -> {
+                    val packed = int()
+                    val columns = packed ushr 16
+                    val rows = packed and 65535
+                    val length = long()
+                    verify(columns in 1..1024 && rows in 1..512 && length in 0L..(256L * MIB))
+                    Attached(columns, rows, length)
+                }
+                11 -> {
+                    val top = row()
+                    val start = row()
+                    val end = row()
+                    verify(top in start..end)
+                    Scroll(top, start, end, blob())
+                }
+                12 -> Numbered(row())
+                13 -> Layout(sidebar())
+                14 -> Info(facts())
+                15 -> Foreground(string(), flag())
+                16 -> Restored(ids())
+                17 -> Match(if (flag()) SearchHit(position(), position(), int(), int()) else null)
+                18 -> Text(string())
+                19 -> {
+                    val p = position()
+                    val start = row()
+                    verify(start <= p.row && p.column < 1024)
+                    Moved(p, start)
+                }
+                22 -> Turns(List(count(limit = 64)) { turn() })
+                else -> throw LinkException(Failure.Invalid)
+            }
+        }
+    }
+}
+
+private fun Reader.facts(): Facts {
+    val id = id()
+    val title = string()
+    val program = string()
+    val ended = flag()
+    val code = int()
+    val base = Facts(
+        id, title, program, if (ended) code else null,
+        string(), string(), string(), string(), long(),
+        inferred = remaining > 0 && flag(),
+        folder = if (remaining > 0) string() else "",
+        name = if (remaining > 0) string() else "",
+        conversation = remaining > 0 && flag(),
+    )
+    if (remaining == 0) return base
+    val questions = int()
+    val revision = long()
+    verify(questions in 1..128 && revision != 0L)
+    return base.copy(openAsyncQuestions = questions, questionRevision = revision)
+}
+
+private fun Reader.pane(depth: Int): Pane {
+    verify(depth <= 64)
+    val kind = int()
+    if (kind == 0) return Pane.Terminal(id())
+    val n = count(stride = 16)
+    verify(kind in 1..2 && n >= 2)
+    val weights = ArrayList<Long>(n)
+    val children = List(n) {
+        val child = pane(depth + 1)
+        weights.add(long().also { verify(it > 0) })
+        child
+    }
+    return Pane.Split(kind == 1, children, weights)
+}
+
+private fun Reader.sidebar(): Sidebar {
+    val source = List(count(stride = 8)) { pane(0) }
+    val ids = HashSet<Int>()
+    for (row in source) for (id in row.ids) verify(ids.add(id) && ids.size <= 65536)
+    val pins = ids().toSet()
+    val unseen = ids().toSet()
+    val parents = mutableMapOf<Int, Int>()
+    repeat(count(stride = 8)) {
+        val child = id()
+        val parent = id()
+        verify(child > parent && child in ids && parent in ids && parents.put(child, parent) == null)
+    }
+    val rows = source.filterNot { it is Pane.Terminal && it.id in parents }
+    val focused = int()
+    val sidebar = Sidebar(
+        rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
+        inboxRevision = if (remaining > 0) long() else 0,
+    )
+    verify(sidebar.ordered.size == ids.size)
+    return sidebar
+}
+
+private fun Reader.turn(): Turn {
+    val id = string()
+    val terminal = int()
+    val number = int()
+    val depth = int()
+    val flags = int()
+    val parent = int()
+    val agent = string()
+    val model = string()
+    val task = flag()
+    val question = string()
+    val key = string()
+    val folder = string()
+    val state = Turn.State.entries.getOrNull(int()) ?: throw LinkException(Failure.Invalid)
+    return Turn(
+        id, terminal, number, depth,
+        isUser = flags and 1 != 0, unread = flags and 2 != 0,
+        ran = flags and 4 != 0, shortened = flags and 8 != 0,
+        parent, agent, model, task, question, key, state, answer = string(), folder = folder,
+    )
+}

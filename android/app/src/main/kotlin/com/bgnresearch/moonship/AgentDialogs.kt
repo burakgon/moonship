@@ -1,0 +1,252 @@
+package com.bgnresearch.moonship
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.maxLengthReject
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.AgentMessage
+
+@Composable
+internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
+    val host = page.host
+    val context = LocalContext.current
+    val draft = page.draft
+    val close = { page.dialog = null }
+    when (page.dialog) {
+        AgentDialog.Program -> Sheet(t(R.string.agent_choose), close) {
+            CopyText(t(R.string.agent_choose_hint, host.profile.name))
+            val available = host.programs
+            if (available.isEmpty()) ErrorNote(t(R.string.agent_no_programs), page::refresh)
+            if (page.origin != null) {
+                Group {
+                    for ((index, name) in available.withIndex()) {
+                        if (index > 0) Rule()
+                        val active = page.isNew && page.program == name
+                        Detail(
+                            name.agentTitle(), Modifier.testTag("agent-program-$name"), icon = G.Bot,
+                            enabled = !draft.sending, end = { if (active) Glyph(G.Check) },
+                        ) { page.choose(provider = name) }
+                    }
+                }
+            }
+            val threads = page.rows.distinctBy { it.terminal }
+            if (threads.isNotEmpty()) {
+                Section(t(R.string.continue_action))
+                Group {
+                    for ((index, item) in threads.withIndex()) {
+                        if (index > 0) Rule()
+                        Detail(item.agent.agentTitle() + " · #${item.terminal}", subtitle = item.question.take(112),
+                            icon = G.MessagesSquare, enabled = !draft.sending) { page.choose(item.terminal, item) }
+                    }
+                }
+            }
+        }
+        AgentDialog.More -> Sheet(t(R.string.options), close) {
+            Group {
+                if (page.origin != null) {
+                    Detail(t(R.string.agent_new), icon = G.SquarePen, enabled = !draft.sending) { page.choose() }
+                    Rule()
+                    NewAgentTab(fleet, page.origin, close)
+                    Rule()
+                }
+                Detail(t(R.string.agent_choose), icon = G.Bot, enabled = !draft.sending) { page.dialog = AgentDialog.Program }
+                if (page.isNew && page.modern) {
+                    Rule()
+                    Toggle(t(R.string.agent_tab), draft.tab, icon = G.PanelsTopLeft, enabled = draft.editable) { draft.tab = it }
+                }
+                if (page.isNew && page.options.models.isNotEmpty()) {
+                    Rule()
+                    Detail(t(R.string.agent_model), subtitle = page.model?.title, icon = G.SlidersHorizontal,
+                        enabled = draft.editable) { page.dialog = AgentDialog.Models }
+                }
+                Rule()
+                Detail(t(R.string.agent_draft_full), icon = G.Expand, enabled = !draft.sending) { page.dialog = AgentDialog.Expand }
+                if (page.isNew) {
+                    Rule()
+                    val request = page.envelope(start = true)
+                    Detail(t(R.string.agent_as_terminal), Modifier.testTag("agent-start"), t(R.string.agent_terminal_hint),
+                        icon = G.SquareTerminal, enabled = request != null) {
+                        close()
+                        page.delivery = request
+                    }
+                }
+            }
+            Group {
+                page.shown?.let { thread ->
+                    Detail(t(R.string.terminal) + " · #${thread.id}", icon = G.Terminal) { page.open(fleet, thread) }
+                    Rule()
+                }
+                page.parent?.let { source ->
+                    Detail(t(R.string.agent_show_owner), icon = G.CornerDownLeft, subtitle = source.facts.label) { page.open(fleet, source) }
+                    Rule()
+                }
+                Detail(t(R.string.refresh), icon = G.RefreshCw, enabled = host.interactive && !page.busy) {
+                    close()
+                    page.refresh()
+                }
+            }
+            Group {
+                Detail(t(R.string.mail_all), icon = G.MessagesSquare) { close(); fleet.open(Mailbox(fleet)) }
+                for (section in LibrarySection.entries) {
+                    Rule()
+                    Detail(t(section.title), icon = section.icon) { close(); fleet.open(AgentLibrary(host, section)) }
+                }
+            }
+            if (draft.text.isNotBlank()) Action(t(R.string.agent_discard), icon = G.Trash, danger = true,
+                enabled = !draft.sending) { page.dialog = AgentDialog.Discard }
+        }
+        AgentDialog.Voice -> VoiceDialog(remember(page) { DraftDestination.agent(page) }, close)
+        AgentDialog.Insert -> AttachmentPicker(remember(page) { DraftDestination.agent(page) }, close) {
+            val screen = page.visibleScreen ?: page.origin?.screen?.text
+            Group {
+                page.selectedText?.takeIf { it.isNotBlank() }?.let { selected ->
+                    Detail(t(R.string.agent_attach_selection), icon = G.TextCursorInput) { close(); page.append(selected) }
+                    Rule()
+                }
+                if (!screen.isNullOrBlank()) {
+                    Detail(t(R.string.agent_attach_screen), Modifier.testTag("agent-use-screen"), icon = G.Terminal) {
+                        close()
+                        page.append(screen.trimEnd())
+                    }
+                    Rule()
+                }
+                Detail(t(R.string.agent_attach_clip), icon = G.Clipboard) {
+                    close()
+                    val value = context.pasted()
+                    if (value.isNullOrEmpty()) host.notice = R.string.clipboard_empty else page.append(value)
+                }
+            }
+        }
+        AgentDialog.Discard, AgentDialog.DiscardRecall -> {
+            val recall = page.dialog == AgentDialog.DiscardRecall
+            Confirm(t(R.string.agent_discard), t(R.string.agent_discard_text), t(R.string.remove), close, danger = true) {
+                if (recall) draft.recalled = null else draft.clear()
+                page.problem = null
+                close()
+            }
+        }
+        AgentDialog.Readdress -> {
+            val question = page.waiting
+            Confirm(t(R.string.agent_readdress_title), t(R.string.agent_readdress_text), t(R.string.continue_action), close) {
+                if (page.waiting == question) draft.readdress(question)
+                close()
+            }
+        }
+        AgentDialog.Models, AgentDialog.Search, AgentDialog.Expand, null -> Unit
+    }
+    page.command?.let { request ->
+        val (title, detail, label) = when (request.action) {
+            TurnAction.Collect -> Triple(R.string.agent_collect, R.string.agent_collect_hint, R.string.confirm)
+            TurnAction.Stop -> Triple(R.string.agent_stop_title, R.string.agent_stop_hint, R.string.stop)
+            TurnAction.Recall -> Triple(R.string.agent_recall_title, R.string.agent_recall_hint, R.string.agent_recall)
+            TurnAction.Resume -> Triple(R.string.agent_resume, R.string.agent_resume_hint, R.string.agent_resume)
+        }
+        Confirm(t(title), t(detail), t(label), { page.command = null }, danger = request.action == TurnAction.Stop) {
+            page.apply(request)
+        }
+    }
+    page.delivery?.let { request ->
+        val message = request.message
+        val again = request.draft.uncertain
+        val action = when {
+            again -> R.string.agent_retry
+            request.start -> R.string.agent_as_terminal
+            message.task -> R.string.agent_send_task
+            else -> R.string.agent_send
+        }
+        val cancel = { page.delivery = null }
+        Sheet(t(if (request.start) R.string.agent_start_title else action), cancel) {
+            Group {
+                Detail(host.profile.name, subtitle = request.folder, icon = G.Laptop)
+                Rule()
+                val destination = message.target?.let { "#$it" } ?: t(if (message.tab) R.string.agent_tab else R.string.agent_helper)
+                Detail(message.program.agentTitle(), subtitle = destination, icon = G.Bot)
+            }
+            if (again) CopyText(t(R.string.agent_uncertain), color = ink.warning)
+            if (message.task) CopyText(t(R.string.agent_task_hint), color = ink.warning)
+            SelectionContainer { Text(message.body, Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())) }
+            if (page.envelope(request.start) != request) ErrorNote(t(R.string.agent_changed))
+            Action(t(action), Modifier.testTag("agent-confirm-send"), icon = G.Send,
+                enabled = page.envelope(request.start) == request) { page.submit(fleet, request) }
+            Action(t(R.string.cancel), secondary = true, onClick = cancel)
+        }
+    }
+}
+
+@Composable
+internal fun AgentModels(page: AgentPage, back: () -> Unit) {
+    BackHandler(onBack = back)
+    val options = page.options.models
+    var query by remember { mutableStateOf("") }
+    var choice by remember { mutableStateOf(page.draft.model) }
+    val active = options.firstOrNull { it.id == choice.id }
+    val filter = query.trim()
+    val filtered = options.filter { it.title.contains(filter, true) || it.id.contains(filter, true) }
+    Column(Modifier.fillMaxSize().background(ink.base)) {
+        Top(t(R.string.agent_model), page.program.agentTitle(), { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
+            Tool(G.Check, t(R.string.done), Modifier.testTag("agent-model-save"), enabled = !page.fetching) { page.selectModel(choice) }
+        }
+        Field(query, t(R.string.agent_model_search), Modifier.padding(horizontal = 16.dp), G.Search) { query = it.take(180) }
+        LazyColumn(Modifier.weight(1f).testTag("agent-models-list"), contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (active != null && active.efforts.isNotEmpty() && filter.isBlank()) item {
+                Section(t(R.string.agent_reasoning))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (level in listOf("") + active.efforts) {
+                        val label = if (level.isEmpty()) t(R.string.agent_default) else level
+                        FilterChip(choice.effort == level, { choice = choice.copy(effort = level) }, { Text(label) },
+                            Modifier.testTag("agent-effort-$level"))
+                    }
+                }
+            }
+            if (filter.isEmpty()) item {
+                Group {
+                    Detail(t(R.string.agent_default), icon = G.Bot, end = { if (choice.id.isEmpty()) Glyph(G.Check) }) {
+                        choice = ModelPick()
+                    }
+                }
+            }
+            items(filtered, key = { it.id }) { model ->
+                Group {
+                    Detail(model.title, Modifier.testTag("agent-choice-${model.id}"), model.id.takeIf { it != model.title },
+                        end = { if (choice.id == model.id) Glyph(G.Check) }) {
+                        if (choice.id != model.id) choice = ModelPick(model.id)
+                        query = ""
+                    }
+                }
+            }
+            if (filtered.isEmpty() && filter.isNotEmpty()) item { CopyText(t(R.string.no_matches)) }
+        }
+    }
+}
+
+@Composable
+internal fun ExpandedMessage(page: AgentPage, back: () -> Unit) {
+    BackHandler(onBack = back)
+    val draft = page.draft
+    Column(Modifier.fillMaxSize().background(ink.base)) {
+        Top(t(R.string.agent_draft), page.program.agentTitle()) {
+            Tool(G.Check, t(R.string.done), Modifier.testTag("agent-collapse"), onClick = back)
+        }
+        if (draft.size > AgentMessage.MAX_BYTES) ErrorNote(t(R.string.agent_too_long))
+        OutlinedTextField(
+            draft.input, Modifier.fillMaxWidth().weight(1f).padding(14.dp).testTag("agent-expanded"),
+            inputTransformation = InputTransformation.maxLengthReject(AgentMessage.MAX_BYTES * 2),
+            readOnly = !draft.editable || draft.stale(page.waiting),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
+        )
+    }
+}

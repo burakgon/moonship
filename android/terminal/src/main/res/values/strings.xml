@@ -1,0 +1,17 @@
+<resources>
+    <string name="terminal_name">Terminal</string>
+    <string name="terminal_scrollback">Terminal history</string>
+    <string name="terminal_preview">Terminal preview</string>
+    <string name="terminal_activate">Activate terminal</string>
+    <string name="terminal_copy">Copy</string>
+    <string name="terminal_paste">Paste</string>
+    <string name="terminal_select_all">Select visible text</string>
+    <string name="terminal_clear_selection">Clear selection</string>
+    <string name="terminal_live">Live output</string>
+    <string name="terminal_earliest">Earliest output</string>
+    <string name="terminal_next_prompt">Next prompt</string>
+    <string name="terminal_previous_prompt">Previous prompt</string>
+    <string name="terminal_open_link">Open link</string>
+    <string name="terminal_history_location">Row %1$d of %2$d</string>
+    <string name="terminal_show_keyboard">Show keyboard</string>
+</resources>
