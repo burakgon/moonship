@@ -260,6 +260,11 @@ struct ZoomPicture: UIViewRepresentable {
             centerInPhoto = photo.convert(CGPoint(x: bounds.midX, y: bounds.midY), from: self)
         }
 
+        override var accessibilityFrame: CGRect {
+            get { previewAccessibilityFrame(of: photo) ?? super.accessibilityFrame }
+            set { super.accessibilityFrame = newValue }
+        }
+
         override func accessibilityActivate() -> Bool {
             guard let tapped else { return super.accessibilityActivate() }
             tapped()

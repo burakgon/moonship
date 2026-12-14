@@ -2,6 +2,16 @@ import MoonshipLink
 import SwiftUI
 import UIKit
 
+extension UIScrollView {
+    /// Only the visible part of the picture accepts touches. Recompute on
+    /// demand after a zoom or rotation, including a negative content offset.
+    func previewAccessibilityFrame(of picture: UIView) -> CGRect? {
+        let visible = bounds.intersection(picture.convert(picture.bounds, to: self))
+        guard !visible.isEmpty else { return nil }
+        return UIAccessibility.convertToScreenCoordinates(visible, in: self)
+    }
+}
+
 /// Retain the point being inspected when the keyboard, toolbars or the
 /// available window size change. An explicit Fit command clears it.
 struct LiveFocus: Equatable {
@@ -95,6 +105,11 @@ struct LiveCanvas: UIViewRepresentable {
             accessibilityTraits = .image
         }
         required init?(coder: NSCoder) { fatalError() }
+
+        override var accessibilityFrame: CGRect {
+            get { previewAccessibilityFrame(of: surface) ?? super.accessibilityFrame }
+            set { super.accessibilityFrame = newValue }
+        }
 
         func configure(_ value: LiveCanvas) {
             let replace = model?.renderer !== value.renderer
