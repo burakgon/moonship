@@ -23,6 +23,22 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/** RESUMED can precede input focus on a busy or folded virtual display. */
+internal fun ActivityScenario<TerminalTestActivity>.awaitWindow() {
+    val ready = CountDownLatch(1)
+    onActivity { activity ->
+        val pane = activity.top
+        val deadline = SystemClock.uptimeMillis() + 4000
+        pane.postOnAnimation(object : Runnable {
+            override fun run() {
+                if (pane.isShown && pane.isLaidOut && pane.hasWindowFocus()) ready.countDown()
+                else if (pane.isAttachedToWindow && SystemClock.uptimeMillis() < deadline) pane.postOnAnimation(this)
+            }
+        })
+    }
+    assertTrue("Terminal test window did not receive focus", ready.await(5, TimeUnit.SECONDS))
+}
+
 /** This Activity lives only in the instrumentation APK. */
 class TerminalTestActivity : Activity() {
     lateinit var top: TerminalView
@@ -32,6 +48,10 @@ class TerminalTestActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra("stableWindow", false)) {
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun add(events: Events): TerminalView {
             val pane = TerminalView(this).apply {

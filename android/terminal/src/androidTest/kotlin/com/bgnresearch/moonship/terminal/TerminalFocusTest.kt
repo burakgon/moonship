@@ -18,6 +18,7 @@ import org.junit.runner.RunWith
 class TerminalFocusTest {
     @Test fun focusableDialogRetiresHeldKeysPreeditAndPendingFirstGridEvenWhenViewStaysFocused() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.awaitWindow()
             val lost = CountDownLatch(1)
             val returned = CountDownLatch(1)
             lateinit var dialog: Dialog
@@ -76,6 +77,7 @@ class TerminalFocusTest {
 
     @Test fun everyDirectionKeepsItsPressRepeatAndReleaseInTheFocusedPane() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.awaitWindow()
             val directions = listOf(KeyEvent.KEYCODE_DPAD_LEFT to TerminalKey.LEFT,
                 KeyEvent.KEYCODE_DPAD_RIGHT to TerminalKey.RIGHT, KeyEvent.KEYCODE_DPAD_UP to TerminalKey.UP,
                 KeyEvent.KEYCODE_DPAD_DOWN to TerminalKey.DOWN)

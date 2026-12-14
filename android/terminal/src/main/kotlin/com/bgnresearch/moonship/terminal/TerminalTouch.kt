@@ -1,10 +1,13 @@
 package com.bgnresearch.moonship.terminal
 
 import android.graphics.Canvas
+import android.os.Build
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.VelocityTracker
+import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -21,7 +24,12 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var tracker: VelocityTracker? = null
     private var startX = 0f
     private var startY = 0f
+    private var rawStartX = 0f
+    private var rawStartY = 0f
+    private var initialWidth = 0
+    private var initialHeight = 0
     private var lastY = 0f
+    private var lastMotionX = 0f
     private var lastMotionY = 0f
     private var lastTime = 0L
     private var downTime = 0L
@@ -29,9 +37,11 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var stoppedByTouch = false
     private var direction = TerminalDirection.LEFT
     private var fraction = 0f
+    private var peak = 0f
     private var focusX = 0f
     private var focusY = 0f
     private var initialSpan = 0f
+    private val fingers = FloatArray(2)
     private var twoTap = false
     private var scale = 1f
     private var anchor: TerminalPosition? = null
@@ -56,7 +66,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private val wheelHeight get() = max(rowHeight, 14f * view.density)
     private val horizontal get() = direction == TerminalDirection.LEFT || direction == TerminalDirection.RIGHT
     private val sign get() = if (direction == TerminalDirection.LEFT || direction == TerminalDirection.UP) 1 else -1
-    private val extent get() = max(1, if (horizontal) view.width else view.height).toFloat()
+    private val extent get() = max(1, if (horizontal) initialWidth else initialHeight).toFloat()
 
     private val longPress = Runnable {
         if (mode != Mode.TAP || stoppedByTouch || view.previewOnly || view.awaitingScreen || contact == null) return@Runnable
@@ -72,6 +82,12 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     }
 
     fun onTouch(e: MotionEvent): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && e.flags and MotionEvent.FLAG_CANCELED != 0 &&
+            (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_POINTER_UP)) {
+            cancel()
+            if (e.pointerCount > 1) mode = Mode.IGNORE
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> return down(e)
             MotionEvent.ACTION_CANCEL -> {
@@ -82,7 +98,12 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (e.pointerCount == 2 && !view.previewOnly) beginTwo(e) else cancel()
+                if (mode != Mode.IDLE && mode != Mode.IGNORE && e.pointerCount == 2 && !view.previewOnly)
+                    beginTwo(e)
+                else {
+                    cancel()
+                    mode = Mode.IGNORE
+                }
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -91,15 +112,28 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             }
         }
         if (mode == Mode.IDLE) return false
-        tracker?.addMovement(e)
         if (mode == Mode.TWO || mode == Mode.PINCH) {
-            if (e.pointerCount >= 2) updateTwo(e)
+            if (e.pointerCount == 2 && e.actionMasked == MotionEvent.ACTION_MOVE) updateTwo(e)
+            else cancel()
             return true
         }
         val id = e.findPointerIndex(pointer)
         if (id < 0) { cancel(); return true }
-        val x = e.getX(id)
-        val y = e.getY(id)
+        // Host animations translate the view during the swipe. Keep the
+        // original local origin and measure travel in display pixels.
+        val hitTest = mode == Mode.SELECT || mode == Mode.MOUSE
+        val x = if (hitTest) e.getX(id) else startX + (e.rawX - rawStartX)
+        val y = if (hitTest) e.getY(id) else startY + (e.rawY - rawStartY)
+        tracker?.let { velocity ->
+            if (abs(x - e.x) < 0.01f && abs(y - e.y) < 0.01f) velocity.addMovement(e)
+            else {
+                val sample = MotionEvent.obtain(e)
+                try {
+                    sample.offsetLocation(x - e.x, y - e.y)
+                    velocity.addMovement(sample)
+                } finally { sample.recycle() }
+            }
+        }
         if (e.actionMasked == MotionEvent.ACTION_MOVE) move(e, x, y)
         if (e.actionMasked == MotionEvent.ACTION_UP) up(e, x, y)
         return true
@@ -107,6 +141,11 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
 
     private fun down(e: MotionEvent): Boolean {
         if (view.width <= 0 || view.height <= 0) return false
+        // A resampled point can run beyond the actual lift and undo a
+        // partial swipe or send a wheel notch the finger never crossed.
+        // Drawing remains coalesced on Choreographer.
+        if (view.isAttachedToWindow && !view.previewOnly && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))
+            view.requestUnbufferedDispatch(e)
         pages.cancelLink()
         stoppedByTouch = pages.moving || program?.isReleased == true
         val prior = program?.takeIf { mode == Mode.IDLE && it.stopSending() }
@@ -119,7 +158,12 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         }
         startX = e.x
         startY = e.y
+        rawStartX = e.rawX
+        rawStartY = e.rawY
+        initialWidth = view.width
+        initialHeight = view.height
         lastY = e.y
+        lastMotionX = e.x
         lastMotionY = e.y
         lastTime = e.eventTime
         downTime = lastTime
@@ -155,7 +199,9 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private fun move(e: MotionEvent, x: Float, y: Float) {
         val dx = x - startX
         val dy = y - startY
-        if (abs(y - lastMotionY) >= 1.5f * view.density) {
+        if (abs(y - lastMotionY) >= 1.5f * view.density ||
+            (mode == Mode.TAP || mode == Mode.SWIPE) && abs(x - lastMotionX) >= 1.5f * view.density) {
+            lastMotionX = x
             lastMotionY = y
             lastTime = e.eventTime
         }
@@ -164,7 +210,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             view.removeCallbacks(longPress)
             if (view.previewOnly) { mode = Mode.IGNORE; return }
             lockAxis(dx, dy)
-            if (mode == Mode.PROGRAM || mode == Mode.ALT) {
+            if (mode == Mode.PROGRAM || mode == Mode.ALT || mode == Mode.PAN || mode == Mode.ROWS) {
                 // Recognition slop belongs to the gesture, not the program.
                 lastY = startY + dy.coerceIn(-config.scaledTouchSlop.toFloat(), config.scaledTouchSlop.toFloat())
             }
@@ -173,6 +219,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         when (mode) {
             Mode.SWIPE -> {
                 fraction = ((if (horizontal) dx else dy) * sign / extent).coerceIn(0f, 1f)
+                peak = max(peak, fraction)
                 view.callbacks.onSwipe(direction, fraction, TerminalGesture.UPDATE)
             }
             Mode.PAN -> pages.move(-delta.toDouble() / rowHeight)
@@ -199,13 +246,16 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         val screen = view.screen
         val ownsWheel = screen != null && view.programScrollEnabled && !view.readingHistory &&
             view.acceptsPointer && (screen.tracksMouse || screen.alternate)
-        val side = PaneSwipe.direction(dx, dy, startX, view.width, view.density,
+        val side = PaneSwipe.direction(dx, dy, startX, initialWidth, view.density,
             ownsWheel || pages.canScroll, !ownsWheel && !view.readingHistory)
-        if (side != null && view.callbacks.canSwipe(side)) {
+        val canSwipe = side != null && view.callbacks.canSwipe(side)
+        if (mode != Mode.TAP || screen !== view.screen) return
+        if (canSwipe) {
             stop()
             direction = side
             mode = Mode.SWIPE
             fraction = 0f
+            peak = 0f
             view.parent?.requestDisallowInterceptTouchEvent(true)
             view.callbacks.onSwipe(side, 0f, TerminalGesture.BEGIN)
             return
@@ -213,6 +263,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         if (view.awaitingScreen || abs(dx) > abs(dy) * 1.16f) { mode = Mode.IGNORE; return }
         if (abs(dy) <= abs(dx) * 1.16f) return
         view.clearSelection()
+        if (mode != Mode.TAP || screen !== view.screen) return
         val hit = contact
         if (program != null && (!ownsWheel || !screen.tracksMouse || hit == null)) stop()
         when {
@@ -237,7 +288,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             mode == Mode.ROWS) move(e, x, y)
         val held = e.eventTime - lastTime >= 95 && abs(y - lastMotionY) < 1.5f * view.density
         tracker?.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
-        val vx = tracker?.getXVelocity(pointer) ?: 0f
+        val vx = if (held || view.style.reduceMotion) 0f else tracker?.getXVelocity(pointer) ?: 0f
         val vy = if (held || view.style.reduceMotion) 0f else tracker?.getYVelocity(pointer) ?: 0f
         val finished = mode
         mode = Mode.IDLE
@@ -246,7 +297,10 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             Mode.TAP -> if (!stoppedByTouch && hypot(x - startX, y - startY) <= config.scaledTouchSlop)
                 view.tap(contact, contactRow)
             Mode.SWIPE -> {
-                val speed = sign * (if (horizontal) vx else vy) / extent
+                // VelocityTracker can estimate a negative derivative at the
+                // end of a slowing swipe even when every sample went forward.
+                val estimate = sign * (if (horizontal) vx else vy) / extent
+                val speed = if ((peak - fraction) * extent < 2f * view.density) max(0f, estimate) else estimate
                 val commit = PaneSwipe.commit(fraction, speed, extent / view.density)
                 view.callbacks.onSwipe(direction, fraction, if (commit) TerminalGesture.END else TerminalGesture.CANCEL)
             }
@@ -262,28 +316,51 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     }
 
     private fun beginTwo(e: MotionEvent) {
+        val owner = view.callbacks
+        val generation = view.inputGeneration
+        val tap = mode == Mode.TAP && !stoppedByTouch &&
+            e.eventTime - downTime < ViewConfiguration.getLongPressTimeout()
         cancel()
+        if (owner !== view.callbacks || generation != view.inputGeneration) return
         mode = Mode.TWO
         downTime = e.eventTime
         initialSpan = max(1f, span(e))
         startX = (e.getX(0) + e.getX(1)) / 2
         startY = (e.getY(0) + e.getY(1)) / 2
-        twoTap = true
+        rawStartX = e.rawX + fingers[0] / 2
+        rawStartY = e.rawY + fingers[1] / 2
+        twoTap = tap
         scale = 1f
     }
 
-    private fun span(e: MotionEvent) = hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0))
+    private fun span(e: MotionEvent): Float {
+        if (Build.VERSION.SDK_INT >= 29) {
+            fingers[0] = e.getRawX(1) - e.rawX
+            fingers[1] = e.getRawY(1) - e.rawY
+        } else {
+            // Older platforms expose raw coordinates for pointer 0 only.
+            fingers[0] = e.getX(1) - e.getX(0)
+            fingers[1] = e.getY(1) - e.getY(0)
+            var node: View? = view
+            while (node != null) {
+                if (!node.matrix.isIdentity) node.matrix.mapVectors(fingers)
+                node = node.parent as? View
+            }
+        }
+        return hypot(fingers[0], fingers[1])
+    }
 
     private fun updateTwo(e: MotionEvent) {
         if (e.pointerCount != 2) return
         val distance = span(e)
-        focusX = (e.getX(0) + e.getX(1)) / 2
-        focusY = (e.getY(0) + e.getY(1)) / 2
-        if (hypot(focusX - startX, focusY - startY) > config.scaledTouchSlop) twoTap = false
-        if (mode == Mode.TWO && abs(distance - initialSpan) > config.scaledTouchSlop) {
+        focusX = startX + (e.rawX + fingers[0] / 2 - rawStartX)
+        focusY = startY + (e.rawY + fingers[1] / 2 - rawStartY)
+        val panning = hypot(focusX - startX, focusY - startY) > config.scaledTouchSlop
+        if (panning) twoTap = false
+        if (mode == Mode.TWO && (panning || abs(distance - initialSpan) > config.scaledTouchSlop)) {
             mode = Mode.PINCH
             view.parent?.requestDisallowInterceptTouchEvent(true)
-            view.callbacks.onPinch(focusX, focusY, 1f, TerminalGesture.BEGIN)
+            view.callbacks.onPinch(startX, startY, 1f, TerminalGesture.BEGIN)
         }
         if (mode == Mode.PINCH) {
             scale = (distance / initialSpan).coerceIn(0.05f, 20f)

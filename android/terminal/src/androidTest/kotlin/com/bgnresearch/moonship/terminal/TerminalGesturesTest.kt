@@ -199,9 +199,76 @@ class TerminalGesturesTest {
             two(MotionEvent.ACTION_MOVE, 400f, 280f)
             two(MotionEvent.ACTION_POINTER_UP or index, 400f, 280f)
             view.event(MotionEvent.ACTION_UP, 80f, 220f)
+            assertEquals(1f to TerminalGesture.END, events.pinches.last())
             assertEquals(1, events.overviews)
             assertEquals(0, events.activated)
             assertTrue(events.writes.isEmpty())
+        }
+    }
+
+    @Test fun navigationCannotEscapeToAnOwnerInstalledByTheHostCallback() = onMain {
+        TerminalScreen(40, 10).use { screen ->
+            lateinit var view: TerminalView
+            val replacement = Events()
+            val first = object : Events() {
+                override fun canSwipe(direction: TerminalDirection): Boolean {
+                    view.callbacks = replacement
+                    return true
+                }
+            }
+            view = terminalView(screen, first)
+            view.event(MotionEvent.ACTION_DOWN, 540f, 190f)
+            view.event(MotionEvent.ACTION_MOVE, 200f, 190f)
+            assertTrue(first.swipes.isEmpty())
+            assertTrue(replacement.swipes.isEmpty())
+            assertEquals(0, replacement.activated)
+            assertTrue(replacement.writes.isEmpty())
+        }
+    }
+
+    @Test fun palmRejectionAndExtraPointersCancelExactlyOnceWithoutOpeningOverview() = onMain {
+        TerminalScreen(40, 10).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val time = SystemClock.uptimeMillis()
+            fun touch(action: Int, count: Int, spread: Float, flags: Int = 0) {
+                val props = Array(count) { MotionEvent.PointerProperties().apply {
+                    id = it
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                } }
+                val coords = Array(count) { MotionEvent.PointerCoords().apply {
+                    x = 450f + (it - 0.5f) * spread
+                    y = 200f
+                } }
+                val sample = MotionEvent.obtain(time, time + 30, action, count, props, coords, 0, 0,
+                    1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, flags)
+                try { assertTrue(view.onTouchEvent(sample)) } finally { sample.recycle() }
+            }
+            val index = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+            fun begin() {
+                events.pinches.clear()
+                view.event(MotionEvent.ACTION_DOWN, 250f, 200f)
+                touch(MotionEvent.ACTION_POINTER_DOWN or index, 2, 400f)
+                touch(MotionEvent.ACTION_MOVE, 2, 200f)
+            }
+            fun checkCancel() {
+                view.event(MotionEvent.ACTION_UP, 350f, 200f)
+                assertEquals(listOf(TerminalGesture.BEGIN, TerminalGesture.UPDATE, TerminalGesture.CANCEL),
+                    events.pinches.map { it.second })
+                assertEquals(0, events.overviews)
+                assertEquals(0, events.activated)
+                assertTrue(events.writes.isEmpty())
+            }
+            begin()
+            touch(MotionEvent.ACTION_POINTER_DOWN or (2 * index), 3, 200f)
+            touch(MotionEvent.ACTION_POINTER_UP or (2 * index), 3, 200f)
+            touch(MotionEvent.ACTION_POINTER_UP or index, 2, 200f)
+            checkCancel()
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                begin()
+                touch(MotionEvent.ACTION_POINTER_UP or index, 2, 200f, MotionEvent.FLAG_CANCELED)
+                checkCancel()
+            }
         }
     }
 

@@ -1,0 +1,239 @@
+package com.bgnresearch.moonship.terminal
+
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Deliver touches through the input dispatcher, including transformations
+ * applied to the child between events. No global settings or other windows. */
+@RunWith(AndroidJUnit4::class)
+class TerminalPointerTest {
+    private fun launch(): ActivityScenario<TerminalTestActivity> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = android.content.Intent(context, TerminalTestActivity::class.java)
+            .putExtra("stableWindow", true)
+        val scenario = ActivityScenario.launch<TerminalTestActivity>(intent)
+        try {
+            scenario.awaitWindow()
+            return scenario
+        } catch (failure: Throwable) {
+            scenario.close()
+            throw failure
+        }
+    }
+
+    private class Touches(private val scenario: ActivityScenario<TerminalTestActivity>) {
+        private val instrument = InstrumentationRegistry.getInstrumentation()
+        private var time = 0L
+        private val origin = IntArray(2)
+
+        fun send(action: Int, vararg points: Pair<Float, Float>) {
+            scenario.onActivity {
+                check(it.hasWindowFocus() && it.top.isShown && it.top.isAttachedToWindow)
+                if (action == MotionEvent.ACTION_DOWN) it.top.getLocationOnScreen(origin)
+            }
+            val now = SystemClock.uptimeMillis()
+            if (action == MotionEvent.ACTION_DOWN) time = now
+            val ids = Array(points.size) { i ->
+                MotionEvent.PointerProperties().apply { id = i + 4; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            }
+            val coords = Array(points.size) { i ->
+                MotionEvent.PointerCoords().apply {
+                    x = origin[0] + points[i].first
+                    y = origin[1] + points[i].second
+                    size = 0.2f
+                    pressure = 1f
+                }
+            }
+            val event = MotionEvent.obtain(time, now, action, points.size, ids, coords,
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { instrument.sendPointerSync(event) } finally { event.recycle() }
+        }
+    }
+
+    private data class Sample(val x: Float, val y: Float, val scale: Float, val phase: TerminalGesture)
+
+    @Test fun pinchAndPanKeepTheInitialFocalPointAsThePaneTransforms() {
+        launch().use { scenario ->
+            val samples = mutableListOf<Sample>()
+            val touches = Touches(scenario)
+            var w = 0f
+            var h = 0f
+            var sizes = 0
+            lateinit var owner: Events
+            scenario.onActivity { activity ->
+                val pane = activity.top
+                w = pane.width.toFloat()
+                h = pane.height.toFloat()
+                owner = object : Events() {
+                    override fun onPinch(x: Float, y: Float, scale: Float, phase: TerminalGesture) {
+                        samples.add(Sample(x, y, scale, phase))
+                        pane.scaleX = if (phase == TerminalGesture.UPDATE) scale else 1f
+                        pane.scaleY = pane.scaleX
+                    }
+                }
+                pane.callbacks = owner
+                sizes = owner.sizes.size
+                assertTrue(activity.bottom.requestFocus())
+            }
+            val first = 0.20f * w to 0.42f * h
+            val second = 0.80f * w to 0.42f * h
+            val idx = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+            touches.send(MotionEvent.ACTION_DOWN, first)
+            touches.send(MotionEvent.ACTION_POINTER_DOWN or idx, first, second)
+            touches.send(MotionEvent.ACTION_MOVE, w * 0.32f to h * 0.50f, w * 0.80f to h * 0.50f)
+            val lastA = w * 0.45f to h * 0.55f
+            val lastB = w * 0.75f to h * 0.55f
+            touches.send(MotionEvent.ACTION_MOVE, lastA, lastB)
+            touches.send(MotionEvent.ACTION_POINTER_UP or idx, lastA, lastB)
+            touches.send(MotionEvent.ACTION_UP, lastA)
+            scenario.onActivity {
+                assertEquals(TerminalGesture.BEGIN, samples.first().phase)
+                assertEquals(TerminalGesture.END, samples.last().phase)
+                assertEquals(1, samples.count { sample -> sample.phase == TerminalGesture.BEGIN })
+                assertEquals(1, samples.count { sample -> sample.phase == TerminalGesture.END })
+                assertEquals("initial focal X", w * 0.50f, samples.first().x, 1f)
+                assertEquals("initial focal Y", h * 0.42f, samples.first().y, 1f)
+                assertEquals(w * 0.60f, samples.last().x, 1f)
+                assertEquals(h * 0.55f, samples.last().y, 1f)
+                assertEquals(0.50f, samples.last().scale, 0.006f)
+                assertTrue(it.bottom.hasFocus())
+                assertEquals(0, owner.overviews)
+                assertEquals(0, owner.activated)
+                assertEquals(sizes, owner.sizes.size)
+                assertTrue(owner.writes.isEmpty())
+            }
+        }
+    }
+
+    @Test fun translatingThePaneCannotMoveASwipeBackwardsOrSendKeys() {
+        launch().use { scenario ->
+            val touches = Touches(scenario)
+            var w = 0f
+            var h = 0f
+            lateinit var owner: Events
+            scenario.onActivity { activity ->
+                val pane = activity.top
+                w = pane.width.toFloat()
+                h = pane.height.toFloat()
+                owner = object : Events() {
+                    override fun canSwipe(direction: TerminalDirection) = true
+                    override fun onSwipe(direction: TerminalDirection, fraction: Float, phase: TerminalGesture) {
+                        super.onSwipe(direction, fraction, phase)
+                        pane.translationX = if (phase == TerminalGesture.UPDATE) fraction * w * 0.36f else 0f
+                    }
+                }
+                pane.callbacks = owner
+                activity.bottom.requestFocus()
+            }
+            touches.send(MotionEvent.ACTION_DOWN, 0.22f * w to 0.40f * h)
+            for (part in listOf(0.20f, 0.32f, 0.40f, 0.45f))
+                touches.send(MotionEvent.ACTION_MOVE, (0.22f + part) * w to 0.40f * h)
+            touches.send(MotionEvent.ACTION_UP, 0.67f * w to 0.40f * h)
+            scenario.onActivity {
+                val steps = owner.swipes
+                assertEquals(TerminalGesture.BEGIN, steps.first().third)
+                assertTrue(steps.all { step -> step.first == TerminalDirection.LEFT })
+                assertTrue(steps.toString(), steps.zipWithNext().all { (a, b) -> a.second <= b.second + 0.001f })
+                assertEquals(0.45f, steps.last().second, 0.002f)
+                assertEquals(TerminalGesture.END, steps.last().third)
+                assertTrue(it.bottom.hasFocus())
+                assertEquals(0, owner.activated)
+                assertTrue(owner.writes.isEmpty())
+            }
+        }
+    }
+
+    @Test fun aResizeWhileDraggingPreservesTheSameFractionOfTheTouchedRow() {
+        launch().use { scenario ->
+            val touches = Touches(scenario)
+            var start = 0f to 0f
+            var moved = start
+            var top = 0L
+            var initialHeight = 0f
+            var sizeEvents = 0
+            val resized = CountDownLatch(1)
+            scenario.onActivity { activity ->
+                val pane = activity.top
+                val screen = checkNotNull(pane.screen)
+                screen.feed("line\r\n".repeat(60).encodeToByteArray())
+                top = screen.first
+                initialHeight = checkNotNull(pane.projection).rowHeight
+                start = pane.width * 0.50f to pane.height * 0.18f
+                moved = start.first to start.second + ViewConfiguration.get(pane.context).scaledTouchSlop + 4f
+                sizeEvents = activity.topEvents.sizes.size
+                activity.bottom.requestFocus()
+            }
+            touches.send(MotionEvent.ACTION_DOWN, start)
+            touches.send(MotionEvent.ACTION_MOVE, moved)
+            scenario.onActivity { activity ->
+                val pane = activity.top
+                pane.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    if (checkNotNull(pane.projection).rowHeight < initialHeight) resized.countDown()
+                }
+                pane.layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, (initialHeight * 10).toInt())
+            }
+            assertTrue(resized.await(4, TimeUnit.SECONDS))
+            touches.send(MotionEvent.ACTION_UP, moved)
+            scenario.onActivity { activity ->
+                val pane = activity.top
+                pane.pages.draw { page, dy ->
+                    val fraction = top - page.first + dy
+                    assertEquals(4f / initialHeight, fraction, 0.0001f)
+                }
+                assertTrue(pane.readingHistory)
+                assertEquals(sizeEvents, activity.topEvents.sizes.size)
+                assertTrue(activity.bottom.hasFocus())
+                pane.scrollToBottom()
+                assertEquals(sizeEvents + 1, activity.topEvents.sizes.size)
+            }
+        }
+    }
+
+    @Test fun onePixelBeyondRecognitionSlopScrollsExactlyOnePixelWithoutFlinging() {
+        launch().use { scenario ->
+            val touches = Touches(scenario)
+            var start = 0f to 0f
+            var moved = start
+            var expectedTop = 0L
+            scenario.onActivity { activity ->
+                val pane = activity.top
+                val screen = checkNotNull(pane.screen)
+                screen.feed("line\r\n".repeat(60).encodeToByteArray())
+                expectedTop = screen.first
+                start = pane.width * 0.50f to pane.height * 0.32f
+                moved = start.first to start.second + ViewConfiguration.get(pane.context).scaledTouchSlop + 1f
+                activity.bottom.requestFocus()
+            }
+            touches.send(MotionEvent.ACTION_DOWN, start)
+            touches.send(MotionEvent.ACTION_MOVE, moved)
+            touches.send(MotionEvent.ACTION_UP, moved)
+            scenario.onActivity {
+                val view = it.top
+                val height = checkNotNull(view.projection).rowHeight
+                var slices = 0
+                view.pages.draw { page, dy ->
+                    val distance = (expectedTop - page.first + dy) * height
+                    assertTrue("moved $distance pixels. height=$height", abs(distance - 1) < 0.03f)
+                    slices++
+                }
+                assertEquals(2, slices)
+                assertTrue(view.readingHistory)
+                assertFalse(view.pages.moving)
+                assertTrue(it.bottom.hasFocus())
+                assertTrue(it.topEvents.writes.isEmpty())
+            }
+        }
+    }
+}
