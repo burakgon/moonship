@@ -127,7 +127,8 @@ internal class Computer(
     private var lostAt: Long? = null
     private var connectedBefore = false
     private var pathReady = true
-    private var constrained = false
+    var constrained = false
+        private set
     private var currentRoute: String? = null
     private var lastRawId = 0
     private val recent = ArrayDeque<Int>()

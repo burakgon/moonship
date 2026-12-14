@@ -60,7 +60,7 @@ internal object RemotePicture {
 /** Pan only as far as the scaled image extends. Anchor a pinch or double
  * tap at the point the user touched, including letterboxed images. */
 @Composable
-internal fun ZoomPicture(bitmap: Bitmap, label: String, modifier: Modifier = Modifier) {
+internal fun ZoomPicture(bitmap: Bitmap, label: String, modifier: Modifier = Modifier, identity: Any = bitmap) {
     val zoomIn = t(R.string.picture_zoom_in)
     val zoomOut = t(R.string.picture_zoom_out)
     BoxWithConstraints(modifier.clipToBounds()) {
@@ -68,8 +68,8 @@ internal fun ZoomPicture(bitmap: Bitmap, label: String, modifier: Modifier = Mod
         if (extent.width < 1 || extent.height < 1) return@BoxWithConstraints
         val ratio = minOf(extent.width.toFloat() / bitmap.width, extent.height.toFloat() / bitmap.height)
         val middle = Offset(extent.width / 2f, extent.height / 2f)
-        var scale by remember(bitmap, extent) { mutableFloatStateOf(1f) }
-        var pan by remember(bitmap, extent) { mutableStateOf(Offset.Zero) }
+        var scale by remember(identity, extent) { mutableFloatStateOf(1f) }
+        var pan by remember(identity, extent) { mutableStateOf(Offset.Zero) }
         fun zoom(anchor: Offset, shift: Offset, change: Float) {
             val next = (scale * change).coerceIn(1f, 10f)
             val relative = anchor - middle
@@ -87,10 +87,10 @@ internal fun ZoomPicture(bitmap: Bitmap, label: String, modifier: Modifier = Mod
                     CustomAccessibilityAction(zoomOut) { zoom(middle, Offset.Zero, .5f); true },
                 )
             }
-            .pointerInput(bitmap, extent) {
+            .pointerInput(identity, extent) {
                 detectTapGestures(onDoubleTap = { zoom(it, Offset.Zero, if (scale == 1f) 2.5f else 1f / scale) })
             }
-            .pointerInput(bitmap, extent) {
+            .pointerInput(identity, extent) {
                 detectTransformGestures { center, move, factor, _ -> zoom(center, move, factor) }
             }
             .graphicsLayer {

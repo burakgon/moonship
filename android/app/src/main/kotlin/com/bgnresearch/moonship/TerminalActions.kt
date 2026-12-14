@@ -115,6 +115,7 @@ internal fun Tools(fleet: Fleet) {
                 DesktopTabsLink(fleet, session)
             }
         }
+        Group { SimulatorLink(fleet, host) }
         ToolLinks(fleet, host)
     }
 }
@@ -182,6 +183,7 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
     }
     Sheet(title, dismiss) {
         QuickTools(state.fleet, host, terminal, dismiss)
+        Group { SimulatorLink(state.fleet, host, dismiss) }
         if (host.profile.isBridge) Group {
             NewAgentTab(state.fleet, terminal, dismiss)
             Rule()
