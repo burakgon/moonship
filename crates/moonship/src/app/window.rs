@@ -915,6 +915,7 @@ const ROW_RENAME: isize = 5;
 const ROW_HELPER: isize = 6;
 const ROW_DETACH: isize = 7;
 const ROW_AGENT: isize = 8;
+const ROW_TOOLS: isize = 12;
 const ROW_PROVIDER: isize = 16;
 
 fn row_tag(id: u32, action: isize) -> isize {
@@ -1186,8 +1187,22 @@ impl Viewer {
         if let Some(inbox) = &mut self.inbox { inbox.reopen(); }
         else { self.inbox = Some(Inbox::new()); }
         self.pressed = None;
+        if let Some(id) = self.bar.as_ref().and_then(Bar::focus)
+            && let Some(folder) = self.bar.as_ref().and_then(|bar| bar.works_in(id))
+            && let Some(inbox) = &mut self.inbox {
+            inbox.set_source(&self.connection, id, folder);
+        }
         self.sync_inbox(view);
         view.request_frame();
+    }
+
+    fn new_agent_tab(&mut self, view: View, id: u32) {
+        self.open_agent_inbox(view);
+        if let Some(folder) = self.bar.as_ref().and_then(|bar| bar.works_in(id))
+            && let Some(inbox) = &mut self.inbox {
+            inbox.set_source(&self.connection, id, folder);
+            inbox.launch(view);
+        }
     }
 
     fn inbox_input(&mut self, view: View, event: &Event) -> bool {
@@ -1642,6 +1657,9 @@ impl Viewer {
                             view.request_frame();
                         }
                         Command::AgentInbox => self.open_agent_inbox(view),
+                        Command::AgentTab => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) { self.new_agent_tab(view, id); }
+                        }
                         Command::ShowWaitingAgent => self.show_waiting(view),
                         Command::NewPaneRight => self.new_pane(1),
                         Command::NewPaneBelow => self.new_pane(3),
@@ -3626,6 +3644,7 @@ impl Viewer {
             }
         }
         if !items.is_empty() { items.push(MenuItem::Separator); }
+        items.push(MenuItem::Command("New Agent Tab…", row_tag(id, ROW_TOOLS), "", 0));
         items.extend(self.provider_items(id));
         if matches!(items.last(), Some(MenuItem::Choice(..))) { items.push(MenuItem::Separator); }
         items.push(MenuItem::Command("Agent Inbox…", Command::AgentInbox as isize, "i", modifiers::COMMAND | modifiers::OPTION));
@@ -3644,7 +3663,7 @@ impl Viewer {
             Pressed::Button(Button::Agents(id)) => Some(self.agent_menu(id)),
             Pressed::Button(Button::NewHelper(id)) => {
                 // Look for agents only on demand, never as a header draws.
-                let mut items = vec![Do("New Helper", row_tag(id, ROW_HELPER), "", 0)];
+                let mut items = vec![Do("New Agent Tab…", row_tag(id, ROW_TOOLS), "", 0), Do("New Helper", row_tag(id, ROW_HELPER), "", 0)];
                 let choices = self.provider_items(id);
                 if !choices.is_empty() {
                     items.push(Separator);
@@ -3753,6 +3772,7 @@ impl Viewer {
             ROW_HELPER => self.new_helper(id, None),
             ROW_DETACH => self.detach_helper(id),
             ROW_FOCUS => self.look_at(view, id),
+            ROW_TOOLS => self.new_agent_tab(view, id),
             ROW_PROVIDER.. => {
                 if let Some(provider) = self.provider_choices.get((action - ROW_PROVIDER) as usize) {
                     let folder = self.bar.as_ref().and_then(|bar| bar.works_in(id)).unwrap_or("Terminal folder");
@@ -4633,6 +4653,10 @@ impl Viewer {
             }
             ["browse-folders"] => {
                 self.handle(view, Event::Command(Command::OpenFolder as isize));
+                reply(Ok(()));
+            }
+            ["agent-tab"] => {
+                self.handle(view, Event::Command(Command::AgentTab as isize));
                 reply(Ok(()));
             }
             ["agent-inbox"] => {

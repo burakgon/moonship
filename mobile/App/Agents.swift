@@ -253,6 +253,7 @@ struct AgentsView: View {
         .sheetTitle("Agents")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                AgentTabLink(host: host, terminal: terminal)
                 NavigationLink {
                     AgentInboxView(pushed: true)
                 } label: {

@@ -114,6 +114,7 @@ fn command(turn: &Turn) -> Result<Command, String> {
     // another directory, and a folder can disappear between turns.
     command
         .current_dir(&q.cwd)
+        .env("MOONSHIP_TURN", &turn.id)
         .env("PATH", crate::agents::search_path())
         .env("PWD", &q.cwd)
         .env_remove("OLDPWD")

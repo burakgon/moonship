@@ -3982,7 +3982,7 @@ fn an_agent_chosen_in_the_header_opens_as_an_interactive_helper() {
     let button = format!("{parent}.new-helper");
     let shown = app.describe_until(|d| d.find("button", &button).is_some());
     right_click(&mut app, shown.center("button", &button), "");
-    assert_eq!(context_shown(&mut app), ["New Helper", "Message Claude Code…", "Message Codex…", "Message OpenCode…", "Message Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
+    assert_eq!(context_shown(&mut app), ["New Agent Tab…", "New Helper", "Message Claude Code…", "Message Codex…", "Message OpenCode…", "Message Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
     assert_eq!(app.ask("context-choose Codex"), "ok");
     let shown = app.describe_until(|d| rows(d).len() == 2);
     let child = rows(&shown)[1].clone();
@@ -11413,7 +11413,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     named.sort_unstable();
     named.dedup();
     assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "close", "find", "focus", "help", "history",
-        "inbox", "join", "layout", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "status", "unqueue", "wait", "write"]);
+        "inbox", "join", "layout", "mcp", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "status", "unqueue", "wait", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }
@@ -14407,7 +14407,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v8.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v9.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15852,9 +15852,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v8.md");
+    let latest = include_str!("../skills/moonship-v9.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "8");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "9");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -15888,7 +15888,7 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 8", "version 9"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 9", "version 10"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);

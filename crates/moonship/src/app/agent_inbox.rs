@@ -2,6 +2,7 @@
 //! share a view. Only the latter accept a typed reply. Opening or previewing
 //! a result never collects it on behalf of the original agent.
 mod input;
+mod launcher;
 mod layout;
 mod transport;
 
@@ -60,6 +61,14 @@ enum Action {
     Resume,
     Parent,
     Help,
+    NewTab,
+    Choose(crate::agents::Agent),
+    Other,
+    ReloadApps,
+    BrowserSwitch,
+    QuestionSwitch,
+    CopyMcp,
+    StartTab,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -359,6 +368,9 @@ pub struct Inbox {
     hover: Option<Action>,
     pressed: Option<Action>,
     notice: Option<String>,
+    source: Option<launcher::Source>,
+    launcher: Option<launcher::Launcher>,
+    opened: Option<u32>,
     help: bool,
     help_scroll: f64,
 }
@@ -379,6 +391,9 @@ impl Inbox {
             hover: None,
             pressed: None,
             notice: None,
+            source: None,
+            launcher: None,
+            opened: None,
             help: false,
             help_scroll: 0.,
         }
@@ -388,6 +403,8 @@ impl Inbox {
         self.hover = None;
         self.pressed = None;
         self.help = false;
+        self.source = None;
+        self.launcher = None;
         self.detail = None;
         self.query = TextField::new(String::new(), false);
         self.filter = Filter::All;
@@ -407,6 +424,7 @@ impl Inbox {
         }
     }
     pub fn sync(&mut self, view: View, sources: &[(&Connection, &Bar)]) {
+        self.update_launcher(view, sources);
         for h in &mut self.hosts {
             h.present = false;
         }
@@ -783,8 +801,15 @@ impl Inbox {
         self.hover = None;
         self.pressed = None;
         match a {
-            Close => return Outcome::Close,
+            Close => {
+                self.launcher = None;
+                return Outcome::Close;
+            }
+            NewTab => self.launch(view),
+            Choose(_) | Other | ReloadApps | BrowserSwitch | QuestionSwitch | CopyMcp
+            | StartTab => self.launch_action(view, a),
             Back => {
+                self.launcher = None;
                 self.detail = None;
                 self.help = false;
                 self.notice = None;

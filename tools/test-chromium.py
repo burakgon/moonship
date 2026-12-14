@@ -98,8 +98,34 @@ def client(cli, path, url):
                 del env["MOONSHIP_TERMINAL"]
             elif owner:
                 env["MOONSHIP_TERMINAL"] = owner
-            result = subprocess.run([cli, "browser", *args], env=env, capture_output=True,
-                                    text=True, timeout=42)
+            if args[0] == "mcp-test":
+                # Exercise stdio from the same live PTY as the browser CLI.
+                requests = [
+                    {"id": 1, "method": "initialize", "params": {
+                        "protocolVersion": "2025-11-25", "capabilities": {},
+                        "clientInfo": {"name": "test", "version": "1"}}},
+                    {"method": "notifications/initialized"},
+                    {"id": 2, "method": "tools/list"},
+                    {"id": 3, "method": "tools/call",
+                     "params": {"name": "moonship_browser_" + args[1], "arguments": args[2]}}
+                ]
+                payload = "".join(json.dumps(dict(jsonrpc="2.0", **msg)) + "\n" for msg in requests)
+                cmd = [cli, "mcp"] + (["--browser"] if len(args) == 3 else [])
+                result = subprocess.run(cmd, input=payload, env=env, capture_output=True, text=True, timeout=47)
+                messages = [json.loads(row) for row in result.stdout.splitlines()]
+                names = [t["name"] for t in messages[1]["result"]["tools"]]
+                reply = messages[-1].get("result", {})
+                if args[1] == "screenshot" and not reply.get("isError"):
+                    import base64
+                    item = reply["content"][0]
+                    assert item["type"] == "image" and item["mimeType"] == "image/png"
+                    assert base64.b64decode(item.pop("data"), validate=True).startswith(b"\x89PNG\r\n\x1a\n")
+                value = dict(tools=names, data=reply.get("structuredContent"), failed=reply.get("isError"),
+                             error=messages[-1].get("error", {}).get("code"))
+                result.stdout = json.dumps(value)
+            else:
+                result = subprocess.run([cli, "browser", *args], env=env, capture_output=True,
+                                        text=True, timeout=42)
             link.sendall((json.dumps([result.returncode, result.stdout, result.stderr]) + "\n").encode())
 
 
@@ -683,6 +709,23 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert state()["anchor"] == int(tid)
         run("wait", tab, "#name", owner="unset")
         assert run("list")[0]["url"] == url
+        denied = run("mcp-test", "list", {}, "no-browser")
+        assert denied["error"] == -32602 and "moonship_browser_list" not in denied["tools"]
+        listed = run("mcp-test", "list", {})
+        assert listed["data"]["pages"][0]["url"] == url and "moonship_browser_act" in listed["tools"]
+        mcp_id = int(tab)
+        def mcp(op, **kwargs):
+            r = run("mcp-test", op, dict(page=mcp_id, **kwargs))
+            assert not r["failed"] and not r["error"], r
+            return r["data"]
+        assert "Gönder" in mcp("read", action="snapshot")["data"]
+        mcp("act", action="fill", selector="#name", text="Moonship 🌙")
+        assert run("eval", tab, "document.querySelector('#name').value") == "Moonship 🌙"
+        mcp("screenshot")
+        hidden = run("mcp-test", "open", {"url": url + "next"})["data"]["page"]
+        assert not next(p for p in run("list") if p["page"] == hidden)["visible"]
+        assert not run("mcp-test", "act", {"page": hidden, "action": "close"})["failed"]
+        print("MCP discovery, inspection, input, screenshot and background tab passed", flush=True)
         round_trip(tab, 8)
         assert state()["visible"] and state()["attached"]
 
@@ -956,6 +999,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("show", tab)
         retry(lambda: state()["page"] == int(tab))
         assert other("text", "current")
+        assert not other("mcp-test", "list", {})["data"]["pages"]
+        assert other("mcp-test", "read", {"page": int(tab), "action": "text"})["failed"]
+        assert other("mcp-test", "act", {"page": int(tab), "action": "close"})["failed"]
+        print("A different Terminal cannot target the visible page over MCP", flush=True)
         assert "numeric page id" in other("eval", "current", "1", deny=True)
         # A long command in one terminal must neither swallow a second
         # command nor misattribute its caller.

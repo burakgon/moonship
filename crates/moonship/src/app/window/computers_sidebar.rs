@@ -337,6 +337,11 @@ impl Viewer {
             }
         }
         inbox.sync(view, &sources);
+        if let Some(id) = inbox.opened() {
+            native::set_pointer(Pointer::Arrow);
+            let _ = self.requests.send((Request::Focus { id }, None));
+            view.request_frame();
+        }
         if !inbox.visible && !inbox.retain_drafts() { self.inbox = None; }
     }
 

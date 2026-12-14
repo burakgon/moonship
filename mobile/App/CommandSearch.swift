@@ -253,6 +253,14 @@ extension Fleet {
                 self.panel = .savedChats(host.id)
             }
             if host.profile.mode == .moonship {
+                if let terminal = host.selectedTerminal {
+                    item(
+                        "agent-tab", String(localized: "New agent tab"), "plus.bubble",
+                        "interactive agent tab tools mcp claude codex opencode pi ajan araçları yeni sekme"
+                    ) {
+                        self.panel = .agentTab(host.id, terminal.id)
+                    }
+                }
                 item(
                     "agent-setup", String(localized: "Set up agents"), "puzzlepiece.extension",
                     "skill setup hooks integration assistant asistan"

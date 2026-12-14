@@ -4,6 +4,7 @@ mod command;
 mod console;
 mod provider;
 pub use command::run;
+pub(crate) use command::{ToolClient, json};
 pub use console::helper;
 
 use crate::wire::{Reader, Writer};
@@ -285,6 +286,15 @@ impl Book {
             .filter(|t| t.question.parent == parent && (t.unread && !t.pending() || !t.user && t.state == State::NeedsInput))
             .cloned()
             .collect()
+    }
+
+    /// A program may inherit a Helper's Terminal across several turns.
+    /// Recheck the launching turn at dispatch time, including on retries.
+    pub fn matches_turn(&self, terminal: u32, turn: &str) -> bool {
+        match self.current(terminal) {
+            Some(t) => t.state == State::Running && t.id == turn && !turn.is_empty(),
+            None => turn.is_empty() && self.latest(terminal).is_none(),
+        }
     }
 
     pub fn authorize(&self, parent: u32, task: bool, cwd: &str) -> Result<(), String> {

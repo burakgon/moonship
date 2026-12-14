@@ -1,3 +1,4 @@
+mod launcher;
 use super::*;
 use crate::app::{
     card::{self, Paint, tint},
@@ -19,6 +20,7 @@ pub(super) struct Scene {
     pub field: Option<Rect>,
     pub cursor: Option<Rect>,
     pub rows: Vec<usize>,
+    pub launch_stops: Vec<(Action, Rect)>,
     hits: Vec<(Action, Rect)>,
 }
 fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
@@ -42,11 +44,26 @@ impl Scene {
         if let Some(d) = &ui.detail {
             let _ = writeln!(s, "inbox questions {}", d.item.questions);
         }
+        if let Some(l) = &ui.launcher {
+            if l.grants.questions {
+                s += "inbox grant questions\n";
+            }
+            if l.grants.browser {
+                s += "inbox grant browser\n";
+            }
+            if l.stale {
+                s += "inbox stale source\n";
+            }
+            if l.warning.is_some() {
+                s += "inbox launch warning\n";
+            }
+        }
         if ui.notice.is_some() {
             s += "inbox notice\n";
         }
         for &(action, r) in &self.hits {
             let key = match action {
+                Action::Choose(agent) => format!("choose {}", agent.name()),
                 Action::Row(i) => {
                     let e = &ui.entries[i];
                     if e.activity == Activity::Saved {
@@ -187,7 +204,7 @@ impl Canvas<'_> {
             Icon::Close,
         );
         let mut right = end - button - px(6.);
-        if !sub && !self.tight {
+        if !sub && !self.tight && r.width >= px(366.) {
             let w = px(if self.small { 50. } else { 95. });
             right -= w;
             self.button(
@@ -199,7 +216,23 @@ impl Canvas<'_> {
             );
             right -= px(8.);
         }
-        if !self.ui.help && r.width >= px(340.) {
+        if !sub && self.ui.source.is_some() {
+            let w = px(if self.small { 79. } else { 102. });
+            right -= w;
+            self.button(
+                NewTab,
+                rect(right, r.y + (r.height - button) / 2, w, button),
+                if self.small {
+                    "+  New tab"
+                } else {
+                    "+  New agent"
+                },
+                true,
+                true,
+            );
+            right -= px(9.);
+        }
+        if !self.ui.help && (sub && r.width >= px(340.) || !sub && r.width >= px(483.)) {
             let w = px(66.);
             right -= w;
             self.button(
@@ -211,7 +244,9 @@ impl Canvas<'_> {
             );
             right -= px(10.);
         }
-        let label = if self.ui.help {
+        let label = if self.ui.launcher.is_some() {
+            "New Agent Tab".to_owned()
+        } else if self.ui.help {
             "Using agents".to_owned()
         } else if let Some(d) = &self.ui.detail {
             d.item.name.clone()
@@ -853,6 +888,10 @@ impl Canvas<'_> {
         let px = |v: f64| (v * s).round() as i32;
         let items = [
             (
+                "Work together in a new tab",
+                "Choose New Agent Tab to give a client Moonship tools for one terminal. Choose Other to connect another MCP client.",
+            ),
+            (
                 "Ask for a second opinion",
                 "Choose Agents, then Message. Ask requests advice. Task allows edits in the project folder.",
             ),
@@ -905,6 +944,7 @@ struct Geometry {
     field: Option<Rect>,
     cursor: Option<Rect>,
     rows: Vec<usize>,
+    launch_stops: Vec<(Action, Rect)>,
 }
 
 #[derive(Default)]
@@ -1019,7 +1059,9 @@ impl Inbox {
         let tight = h < px(388.);
         let gap = px(if tight || w < px(420.) { 6. } else { 18. });
         let width = (w - 2 * gap).clamp(0, px(710.));
-        let wanted = if self.help {
+        let wanted = if self.launcher.is_some() {
+            if width < px(570.) { 596. } else { 424. }
+        } else if self.help {
             416.
         } else if let Some(d) = &self.detail {
             let body = d.full.as_ref().or(d.item.turn.as_ref());
@@ -1082,7 +1124,9 @@ impl Inbox {
             title.width,
             panel.height - head - px(if tight { 3. } else { 8. }),
         );
-        if self.help {
+        if let Some(l) = &self.launcher {
+            t.launcher(content, &mut g, l)
+        } else if self.help {
             t.help(content, &mut g)
         } else if let Some(d) = &self.detail {
             t.detail(content, d, &mut g)
@@ -1097,6 +1141,7 @@ impl Inbox {
             list: g.list,
             line: g.line.max(1),
             rows: g.rows,
+            launch_stops: g.launch_stops,
             limit: g.limit,
             hits,
         }

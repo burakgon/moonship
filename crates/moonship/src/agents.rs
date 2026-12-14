@@ -42,6 +42,7 @@ const REVISIONS: &[&str] = &[
     include_str!("../skills/moonship-v6.md"),
     include_str!("../skills/moonship-v7.md"),
     include_str!("../skills/moonship-v8.md"),
+    include_str!("../skills/moonship-v9.md"),
 ];
 pub const SKILL_VERSION: usize = REVISIONS.len();
 const SKILL: &str = REVISIONS[SKILL_VERSION - 1];
@@ -94,6 +95,15 @@ your Terminal, provider programs and tools without opening a tab. Run
 for examples. If a command is unavailable, explain what this installation
 supports. Respect the task, the user's choices and the provider's rules.
 A listed operation gives no permission to read or change unrelated data.
+
+If your client provides Moonship MCP tools, start with
+`moonship_capabilities` and use the named tools for this Terminal. New
+delegations open in a tab by default. Keep the key on retry. Use
+`moonship_inbox` to check for questions, `moonship_reply` to continue
+and `moonship_collect` only after verifying a result. Respect the
+client's limits. Never expand access by switching to another interface.
+An MCP client can start `moonship mcp` over stdio. See `moonship mcp --help`.
+Enabling browser tools requires the user's consent.
 
 When integrating a new agent, read `moonship capabilities signals`. Any
 program in a Terminal can report a form with `moonship signal open ID 2`,

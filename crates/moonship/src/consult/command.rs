@@ -8,11 +8,14 @@ use std::time::{Duration, Instant};
 /// Reissue a read or a keyed change lost during a Core restart. The
 /// Keeper keeps the Terminal, the receipt and the outstanding question.
 pub(super) fn exchange(call: Call) -> Result<Vec<Turn>, String> {
-    let deadline = match call {
-        Call::WaitInbox { millis, .. } => Some(Instant::now() + Duration::from_millis(millis.into())),
+    send(Request::Consult(call))
+}
+
+fn send(mut request: Request) -> Result<Vec<Turn>, String> {
+    let deadline = match &request {
+        Request::Consult(Call::WaitInbox { millis, .. }) => Some(Instant::now() + Duration::from_millis((*millis).into())),
         _ => None,
     };
-    let mut request = Request::Consult(call);
     for attempt in 0..50 {
         if let Request::Consult(Call::WaitInbox { millis, .. }) = &mut request
             && let Some(deadline) = deadline
@@ -67,7 +70,7 @@ fn cli_prefix() -> String {
     crate::bridge::selected().map_or_else(|| "moonship".into(), |host| format!("moonship --on {}", host.name))
 }
 
-fn json(t: &Turn) -> String {
+pub(crate) fn json(t: &Turn) -> String {
     let q = &t.question;
     let next = if t.state == State::NeedsInput {
         let command = format!("{} reply --parent {} {} <text>", cli_prefix(), q.parent, t.id);
@@ -92,6 +95,29 @@ fn json(t: &Turn) -> String {
 }
 
 pub(super) fn submit(question: Question, tab: bool) -> Result<Turn, String> {
+    one(submission(question, tab)?)
+}
+
+pub(crate) struct ToolClient {
+    pub terminal: u32,
+    pub turn: String,
+}
+
+impl ToolClient {
+    pub fn exchange(&self, call: Call) -> Result<Vec<Turn>, String> {
+        send(Request::ToolCall { terminal: self.terminal, turn: self.turn.clone(), call })
+    }
+
+    pub fn one(&self, call: Call) -> Result<Turn, String> {
+        self.exchange(call)?.pop().ok_or_else(|| "the Core returned no receipt".to_owned())
+    }
+
+    pub fn submit(&self, question: Question, tab: bool) -> Result<Turn, String> {
+        self.one(submission(question, tab)?)
+    }
+}
+
+fn submission(question: Question, tab: bool) -> Result<Call, String> {
     question.check()?;
     let env = match question.target()? {
         super::Target::Helper(_) => vec![],
@@ -109,7 +135,7 @@ pub(super) fn submit(question: Question, tab: bool) -> Result<Turn, String> {
             })
             .collect(),
     };
-    one(if tab { Call::AskTab { question, env } } else { Call::Ask { question, env } })
+    Ok(if tab { Call::AskTab { question, env } } else { Call::Ask { question, env } })
 }
 
 pub(super) fn wait(mut turn: Turn, seconds: u64) -> Result<Turn, String> {

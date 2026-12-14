@@ -6,6 +6,7 @@ sim=$1
 shift
 app=com.bgnresearch.moonship.mobile
 original_home=$HOME
+original_path=$PATH
 output_script="$PWD/mobile/Scripts/output.py"
 export HOME="$MS_TEST_DIR" SHELL=/bin/sh XDG_CONFIG_HOME="$MS_TEST_DIR/.config"
 # Run the fixture at the same command path used by the real Bridge. The
@@ -16,6 +17,25 @@ fixture() {
 }
 mkdir -p "$MS_TEST_DIR/Projects" "$MS_TEST_DIR/.local/bin"
 ln -s "$MS_TEST_BIN" "$MS_TEST_DIR/.local/bin/moonship"
+# Only the interactive-tab test uses fake built-in providers. Keep them
+# ahead of the developer's PATH on both sides of the local SSH fixture.
+if [[ "${MS_TEST_AGENT_TABS:-}" == 1 ]]; then
+    export PATH="$MS_TEST_DIR/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    for name in claude codex pi opencode; do
+        cat >"$MS_TEST_DIR/.local/bin/$name" <<'CLIENT'
+#!/bin/sh
+set -eu
+test "$MOONSHIP_TERMINAL" -gt 3
+test "$PWD" = "$HOME/Projects"
+case "$*" in *"moonship_tab"*) ;; *) exit 1 ;; esac
+case "$*" in *"--browser"*) exit 1 ;; esac
+test -n "$MOONSHIP_EXE"
+printf '\033]2;Orbit agent\007Ready in the project.\n'
+exec /bin/cat
+CLIENT
+        chmod 700 "$MS_TEST_DIR/.local/bin/$name"
+    done
+fi
 cd "$MS_TEST_DIR/Projects"
 git init -q
 # A root commit and a baseline let the review screen open a real read-only
@@ -51,7 +71,7 @@ if [[ "${MS_TEST_LONG_LIST:-}" == 1 ]]; then
 fi
 fixture focus "$first"
 cd - >/dev/null
-export HOME="$original_home"
+export HOME="$original_home" PATH="$original_path"
 unset XDG_CONFIG_HOME
 container=$(xcrun simctl get_app_container "$sim" "$app" data)
 target="$container/tmp/TestHost.json"

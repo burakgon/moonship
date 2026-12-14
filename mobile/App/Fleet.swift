@@ -33,6 +33,7 @@ enum Panel: Identifiable {
     case agentSetup(UUID)
     case desktopTabs(UUID, TerminalID)
     case agents(UUID, TerminalID)
+    case agentTab(UUID, TerminalID)
     case compose(UUID, TerminalID)
     case rename(UUID, TerminalID)
     case close(UUID, TerminalID)

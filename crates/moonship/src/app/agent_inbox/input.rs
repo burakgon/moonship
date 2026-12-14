@@ -104,10 +104,57 @@ impl Inbox {
                 return (!k.repeat).then(|| self.esc());
             }
             if primary && k.base.eq_ignore_ascii_case("r") {
-                return (!k.repeat).then_some(Refresh);
+                return (!k.repeat).then_some(if self.launcher.is_some() {
+                    ReloadApps
+                } else {
+                    Refresh
+                });
             }
             if primary && k.base.eq_ignore_ascii_case("w") {
                 return (!k.repeat).then_some(Close);
+            }
+        }
+        if let Some(card) = &mut self.launcher
+            && !k.composing
+        {
+            match k.code {
+                0x31 if card.focus.is_none() => return None,
+                0x24 | 0x4c | 0x31 if !k.repeat => {
+                    return card.focus.or_else(|| {
+                        if card.stale {
+                            Some(Back)
+                        } else if card.chosen.is_some() {
+                            Some(StartTab)
+                        } else {
+                            Some(CopyMcp)
+                        }
+                    });
+                }
+                0x30 | 0x7b | 0x7c | 0x7d | 0x7e => {
+                    let controls = card.controls();
+                    if controls.is_empty() {
+                        return None;
+                    }
+                    let back = if k.code == 0x30 {
+                        shift
+                    } else {
+                        matches!(k.code, 0x7b | 0x7e)
+                    };
+                    let n = controls.len();
+                    let at = controls
+                        .iter()
+                        .position(|&a| Some(a) == card.focus)
+                        .unwrap_or(0);
+                    let next = controls[if back { (at + n - 1) % n } else { (at + 1) % n }];
+                    card.focus = Some(next);
+                    if let Some((_, r)) = g.launch_stops.iter().find(|(a, _)| *a == next) {
+                        let top = (r.y - 3).max(0) as f64;
+                        let bottom = (r.y + r.height + 3 - g.list.height).max(0) as f64;
+                        self.help_scroll = self.help_scroll.max(bottom).min(top).clamp(0., g.limit);
+                    }
+                    return None;
+                }
+                _ => {}
             }
         }
         if self.detail.is_none() && !self.help {
@@ -204,6 +251,7 @@ impl Inbox {
             Event::Command(n) => match Command::numbered(*n) {
                 Some(Command::CloseTerminal | Command::AgentInbox) => act = Some(Close),
                 Some(Command::Find) => {
+                    self.launcher = None;
                     self.help = false;
                     self.detail = None;
                     self.query.select_all();
@@ -292,6 +340,9 @@ impl Inbox {
                     }
                     _ => {}
                 }
+            }
+            Event::Copy if self.launcher.as_ref().is_some_and(|l| l.chosen.is_none()) => {
+                act = Some(CopyMcp)
             }
             Event::Copy => {
                 let selection = if self.detail.is_some() {

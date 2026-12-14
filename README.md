@@ -71,6 +71,10 @@ The iPhone Duo keeps the Terminal on screen while you unfold it. Switch
 to [OpenScreens or a shared window](mobile/README.md#remote-desktop-and-live-windows)
 for a desktop, browser or simulator. See the [Turkish guide](mobile/KULLANIM.md).
 
+### Android source preview
+
+You can [build the Android client](android/README.md) and try Direct or SSH, terminal tabs, agent questions, the local browser and screen annotations. Check the [Android and iPhone comparison](android/PARITY.md) for supported workflows and gaps. Android is under development. This release includes the source and tests, with no signed APK.
+
 ## Terminal benchmarks
 
 These measurements compare Moonship 0.1.5, before Chromium was included, with Ghostty and Terminal.app on the same Mac.<sup>[1](#measured)</sup>
@@ -85,6 +89,10 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 ## Made for agents
 
 **Find the right tool.** Run `moonship capabilities` for a short list of what works here. Pick `moonship capabilities browser` to see the page controls or `moonship capabilities agents` to start visible work. Any agent can read the [same guide and JSON interface](docs/agent-tools.md). Use `moonship --on studio capabilities --json` to check a saved computer without mixing its programs with yours.
+
+**Start with tools.** Inside a terminal, choose **Agents ▾ → New Agent Tab…** or use `moonship agent NAME` with `claude`, `codex`, `opencode` or `pi`. Choose the computer and folder first. Only programs installed there appear. Question reporting and browser access are optional. For another client, choose **Other** for setup instructions.
+
+**Connect an MCP client.** Start `moonship mcp` in a Terminal to discover available tools, delegate work in visible tabs and collect replies. Browser access is optional. See [the agent guide](docs/agent-tools.md#connect-an-mcp-client) for configuration and examples.
 
 **Every agent at a glance.** Working, waiting for you, done or failed, on every row. An agent that needs you gathers at the top, with a soft tone and a badge on the Dock; Moonship stays quiet when you are already looking at it.
 
