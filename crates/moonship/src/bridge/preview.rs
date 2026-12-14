@@ -530,7 +530,18 @@ mod tests {
             assert_eq!(current.generation, id);
             assert!(current.current());
             drop(listener);
-            let _replacement = TcpListener::bind(socket).unwrap();
+            // A concurrent test can fork between bind and close. Give
+            // the child a chance to exec and release the inherited fd.
+            let until = Instant::now() + Duration::from_millis(500);
+            let _replacement = loop {
+                match TcpListener::bind(socket) {
+                    Ok(replacement) => break replacement,
+                    Err(e) if e.kind() == io::ErrorKind::AddrInUse && Instant::now() < until => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("could not rebind {socket}: {e}"),
+                }
+            };
             assert!(!current.current());
         }
     }
