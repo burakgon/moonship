@@ -2,6 +2,7 @@ package com.bgnresearch.moonship.terminal
 
 import android.icu.text.BreakIterator
 import android.os.Build
+import android.os.Handler
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
@@ -27,6 +28,7 @@ import java.util.Locale
  */
 internal class TerminalInput(private val view: TerminalView) {
     private var current: Connection? = null
+    private var offered: Connection? = null
     private val held = mutableMapOf<Long, Stroke>()
     private val buttons = SparseArray<Button>()
     private var accent = 0
@@ -42,6 +44,8 @@ internal class TerminalInput(private val view: TerminalView) {
     fun drawn() = current?.updateCursor()
 
     fun cancel() {
+        offered?.retire()
+        offered = null
         current?.retire()
         current = null
         held.clear()
@@ -60,14 +64,23 @@ internal class TerminalInput(private val view: TerminalView) {
         info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
             EditorInfo.IME_FLAG_NO_ENTER_ACTION
-        val edit = current?.snapshot()
-        current?.retire()
+        val active = current
+        val edit = active?.snapshot()
+        offered?.retire()
+        offered = null
         info.initialSelStart = edit?.start ?: (1 + composing.length)
         info.initialSelEnd = edit?.end ?: info.initialSelStart
-        return (if (Build.VERSION.SDK_INT >= 34) ModernConnection() else Connection()).also {
-            current = it
-            if (edit != null) it.restore(edit)
+        val next = if (Build.VERSION.SDK_INT >= 34) ModernConnection() else Connection()
+        if (edit != null) next.restore(edit)
+        // During window focus gain Android can ask for two connections but
+        // install only the first. Do not silence a served editor merely
+        // because a speculative replacement has been constructed.
+        if (active?.served == true) offered = next
+        else {
+            current = next
+            active?.retire()
         }
+        return next
     }
 
     private fun type(value: String, preserveModifiers: Boolean = false): Boolean {
@@ -139,7 +152,9 @@ internal class TerminalInput(private val view: TerminalView) {
             append(composing)
             Selection.setSelection(this, length)
         }
-        private val valid get() = current === this && view.acceptsKeyboard
+        var served = false
+            private set
+        private val valid get() = view.acceptsKeyboard && (current === this || takeOver())
         val cursor get() = (Selection.getSelectionEnd(buffer) - 1).coerceIn(0, composing.length)
         // Indices include the disposable boundary at 0. Mark only text we
         // still own. A keyboard cannot replace previously submitted output.
@@ -152,6 +167,25 @@ internal class TerminalInput(private val view: TerminalView) {
             markStart = edit.markStart
             markEnd = edit.markEnd
             Selection.setSelection(buffer, edit.start, edit.end)
+        }
+
+        /** The system requests the handler when binding. The first actual
+         * edit is also sufficient on clients that skip that query. */
+        override fun getHandler(): Handler? {
+            served = valid
+            return super.getHandler()
+        }
+
+        private fun takeOver(): Boolean {
+            if (offered !== this) return false
+            val old = current ?: return false
+            offered = null
+            current = this
+            // The served connection could still edit while the offer waited.
+            buffer.replace(1, buffer.length, composing)
+            restore(old.snapshot())
+            old.retire()
+            return true
         }
         private var cursorMode = 0
         private var cursorPosted = false
@@ -214,7 +248,10 @@ internal class TerminalInput(private val view: TerminalView) {
             return true
         }
 
-        override fun getEditable(): Editable = buffer
+        override fun getEditable(): Editable {
+            if (offered === this) takeOver()
+            return buffer
+        }
         override fun beginBatchEdit(): Boolean {
             if (!valid) return false
             depth++
@@ -228,7 +265,8 @@ internal class TerminalInput(private val view: TerminalView) {
         override fun closeConnection() {
             // BaseInputConnection can call finishComposingText. Retire this
             // connection first so an old IME can never commit into another pane.
-            if (current === this) {
+            if (offered === this) offered = null
+            if (current === this && offered?.takeOver() != true) {
                 current = null
                 composing = ""
                 view.invalidate()

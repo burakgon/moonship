@@ -56,6 +56,78 @@ class TerminalImeTest {
         }
     }
 
+    @Test fun anUnclaimedSecondEditorDoesNotSilenceTheOneAndroidIsServing() = onMain {
+        TerminalScreen(30, 7).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val active = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            active.getHandler() // InputMethodManager installs this one.
+            val unused = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertTrue(active.commitText("m", 1))
+            assertTrue(active.deleteSurroundingText(1, 0))
+            unused.closeConnection()
+            assertTrue(active.commitText("o", 1))
+            assertEquals(listOf("m", "\u007f", "o"), events.writes)
+            assertTrue(active.setComposingText("a", 1))
+            val next = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertTrue(active.setComposingText("ağ", 1))
+            next.getHandler()
+            assertFalse(active.commitText("late", 1))
+            active.closeConnection()
+            assertTrue(view.hasComposingText)
+            assertTrue(next.getTextBeforeCursor(4, 0)!!.endsWith("ağ"))
+            assertTrue(next.finishComposingText())
+            assertEquals("ağ", events.writes.last())
+        }
+    }
+
+    @Test fun closingTheOldEditorBeforeBindingPreservesOnlyThePendingEdit() = onMain {
+        TerminalScreen(30, 7).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val old = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            old.getHandler()
+            assertTrue(old.setComposingText("a", 1))
+            val next = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertTrue(old.setComposingText("Çiçek", 1))
+            assertTrue(old.setComposingRegion(2, 4))
+            assertTrue(old.setSelection(4, 2))
+            old.closeConnection()
+            assertTrue(events.writes.isEmpty())
+            assertFalse(old.finishComposingText())
+            next.getHandler()
+            assertEquals("iç", next.getSelectedText(0).toString())
+            assertTrue(next.commitText("ör", 1))
+            assertEquals(listOf("Çörek"), events.writes)
+            next.closeConnection()
+            assertFalse(view.hasComposingText)
+            assertFalse(next.commitText("stale", 1))
+        }
+    }
+
+    @Test fun abandoningOrAcceptingAnEditorOfferCannotReviveAFormerTarget() = onMain {
+        TerminalScreen(30, 7).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val active = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            active.getHandler()
+            val abandoned = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            val next = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertFalse(abandoned.commitText("stale", 1))
+            assertTrue(next.commitText("chosen", 1))
+            assertFalse(active.commitText("old", 1))
+            next.getHandler()
+            assertTrue(next.setComposingText("draft", 1))
+            val offered = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            view.cancelInput()
+            offered.getHandler()
+            assertFalse(next.finishComposingText())
+            assertFalse(offered.commitText("late", 1))
+            assertFalse(view.hasComposingText)
+            assertEquals(listOf("chosen"), events.writes)
+        }
+    }
+
     @Test fun keyStripHoldAndComposedGraphemesRetainTheirMeaningUnderKitty() = onMain {
         TerminalScreen(20, 8, initial = "\u001b[>11u".encodeToByteArray()).use { screen ->
             val events = Events()
