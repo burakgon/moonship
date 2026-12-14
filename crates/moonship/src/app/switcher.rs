@@ -1,6 +1,7 @@
 //! The switcher: ⌘P's card over the Main area, where the user types to
 //! choose among the Sidebar's Terminals the one to show.
 
+mod servers;
 mod terminals;
 
 use super::connection::Connection;
@@ -46,6 +47,7 @@ const NONE: &str = "No Terminal matches";
 #[derive(Default)]
 pub struct Switcher {
     terminals: Vec<Terminal>,
+    servers: Option<servers::Servers>,
     unread: bool,
     filtered: OnceCell<Arc<[u32]>>,
     pub text: String,
@@ -73,12 +75,61 @@ impl Switcher {
 
     pub fn targets(&self) -> Arc<[u32]> {
         self.filtered
-            .get_or_init(|| Terminal::rank(&self.terminals, &self.text).into())
+            .get_or_init(|| {
+                if let Some(servers) = &self.servers {
+                    servers.matches(&self.text).into()
+                } else {
+                    Terminal::rank(&self.terminals, &self.text).into()
+                }
+            })
             .clone()
     }
 
     pub fn target(&self, index: u32) -> Option<&Terminal> {
         self.terminals.get(index as usize)
+    }
+
+    pub fn servers(
+        unavailable: Option<&'static str>,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        Self {
+            servers: Some(servers::Servers::new(unavailable, wake)),
+            ..Self::default()
+        }
+    }
+
+    pub fn has_servers(&self) -> bool {
+        self.servers.is_some()
+    }
+
+    pub fn can_reload_servers(&self) -> bool {
+        self.servers
+            .as_ref()
+            .is_some_and(servers::Servers::can_reload)
+    }
+
+    pub fn refresh_servers(&mut self) -> bool {
+        if self.servers.as_mut().is_some_and(servers::Servers::poll) {
+            self.filtered.take();
+            return true;
+        }
+        false
+    }
+
+    pub fn https(&self) -> bool {
+        self.servers.as_ref().is_some_and(|s| s.secure)
+    }
+
+    pub fn set_https(&mut self, secure: bool) {
+        if let Some(servers) = &mut self.servers {
+            servers.secure = secure;
+        }
+    }
+
+    pub fn server_url(&self, id: u32) -> Option<String> {
+        let servers = self.servers.as_ref()?;
+        Some(servers.row(id)?.url(servers.secure))
     }
 
     pub fn commands() -> Self {
@@ -197,6 +248,7 @@ pub struct Card {
     pub helpers: bool,
     pub commands: bool,
     pub unavailable: Vec<u32>,
+    https: Option<bool>,
     row_height: i32,
 }
 
@@ -278,6 +330,7 @@ impl Card {
             helpers: false,
             commands: false,
             unavailable: Vec::new(),
+            https: None,
             row_height,
         }
     }
@@ -305,9 +358,56 @@ impl Card {
     }
 
     /// Where the field's text starts, and the room it has.
+    pub fn show_protocol(&mut self, switcher: &Switcher) {
+        self.https = switcher.servers.as_ref().map(|s| s.secure);
+    }
+
+    fn reload_button(&self) -> Option<Rect> {
+        let protocol = self.protocol_button()?;
+        if self.field.width < self.px(245.) {
+            return None;
+        }
+        let width = self.px(32.);
+        Some(Rect {
+            x: protocol.x - width - self.px(5.),
+            width,
+            ..protocol
+        })
+    }
+
+    pub fn reload_at(&self, x: f64, y: f64) -> bool {
+        self.reload_button().is_some_and(|r| r.contains(x, y))
+    }
+
+    fn protocol_button(&self) -> Option<Rect> {
+        self.https?;
+        let width = self.px(78.);
+        let height = self.px(29.);
+        if self.field.width < self.px(150.) {
+            return None;
+        }
+        Some(Rect {
+            x: self.field.x + self.field.width - width - self.px(9.),
+            y: self.field.y + (self.field.height - height) / 2,
+            width,
+            height,
+        })
+    }
+
+    pub fn protocol_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.protocol_button()
+            .filter(|r| r.contains(x, y))
+            .and(self.https)
+            .map(|s| !s)
+    }
+
     pub fn text_room(&self) -> (i32, i32) {
         let pad = self.px(size::PAD);
-        (self.field.x + pad, (self.field.width - 2 * pad).max(0))
+        let end = self
+            .reload_button()
+            .or_else(|| self.protocol_button())
+            .map_or(self.field.x + self.field.width - pad, |r| r.x - self.px(9.));
+        (self.field.x + pad, (end - self.field.x - pad).max(0))
     }
 
     /// The caret, after text `width` pixels wide.
@@ -326,6 +426,12 @@ impl Card {
         chosen: Option<u32>,
     ) -> String {
         let mut lines = format!("switcher card {} text {}\n", self.card, switcher.text);
+        if let (Some(servers), Some(button)) = (&switcher.servers, self.protocol_button()) {
+            lines += &format!("protocol {} {button}\n", servers.scheme());
+            if let Some(reload) = self.reload_button() {
+                lines += &format!("reload {reload}\n");
+            }
+        }
         for (id, rect) in &self.rows {
             let mark = if Some(*id) == chosen { " chosen" } else { "" };
             let available = if self.unavailable.contains(id) {
@@ -333,9 +439,11 @@ impl Card {
             } else {
                 ""
             };
-            let key = switcher
-                .target(*id)
-                .map_or_else(|| id.to_string(), |t| t.label(active));
+            let key = switcher.server_url(*id).unwrap_or_else(|| {
+                switcher
+                    .target(*id)
+                    .map_or_else(|| id.to_string(), |t| t.label(active))
+            });
             lines += &format!("choice {key} {rect}{available}{mark}\n");
         }
         lines
@@ -357,12 +465,40 @@ impl Card {
         let (bar, switcher) = source;
         let chrome = &theme.chrome;
         card::frame(self.card, self.scale, theme, marks);
+        if let (Some(servers), Some(button)) = (&switcher.servers, self.protocol_button()) {
+            let mut p = card::Paint {
+                marks,
+                scale: self.scale,
+            };
+            if let Some(reload) = self.reload_button() {
+                p.fill(reload, 9., card::tint(chrome.secondary, 24));
+                if servers.can_reload() {
+                    p.text(reload, "↻", Style::Heading, Align::Center, chrome.label);
+                } else {
+                    p.text(reload, "…", Style::Title, Align::Center, chrome.secondary);
+                }
+            }
+            p.fill(button, 9., card::tint(chrome.status[1], 30));
+            p.text(
+                button,
+                &format!("{}  ⇄", servers.scheme()),
+                Style::Caption,
+                Align::Center,
+                chrome.label,
+            );
+        }
         let (x, room) = self.text_room();
         let base = self.field.y + self.field.height / 2 + self.px(5.);
         let label = |text, color| Mark::Label { text, style: Style::Heading, x, y: base, width: room.max(0) as u16, align: Align::Start, color };
         match text.is_empty() {
             true => {
-                let hint = if self.commands {
+                let hint = if switcher.has_servers() {
+                    if room < self.px(249.) {
+                        "App or port"
+                    } else {
+                        "Find a local server by app or port"
+                    }
+                } else if self.commands {
                     "Search commands"
                 } else if self.helpers {
                     "Go to a Helper"
@@ -382,6 +518,7 @@ impl Card {
         let rule = self.px(0.5).max(1);
         marks.push(card::filled(Rect { x: self.card.x, y: self.field.y + self.field.height - rule, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
         if self.footer > 0 {
+            let room = (self.field.width - 2 * self.px(size::PAD)).max(0);
             let top = self.card.y + self.card.height - self.footer;
             marks.push(card::filled(Rect { x: self.card.x, y: top, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
             let y = top + self.footer / 2 + self.px(4.0);
@@ -390,7 +527,13 @@ impl Card {
                 .iter()
                 .position(|&(id, _)| chosen == Some(id))
                 .map_or(0, |index| self.first + index + 1);
-            let hint = if self.rows.is_empty() {
+            let hint = if switcher.has_servers() && self.rows.is_empty() && room >= self.px(270.) {
+                if cfg!(target_os = "linux") {
+                    "Ctrl+R  Refresh    Esc  Close"
+                } else {
+                    "⌘R  Refresh    Esc  Close"
+                }
+            } else if self.rows.is_empty() {
                 "Esc  Close"
             } else if chosen.is_some_and(|index| self.unavailable.contains(&index)) {
                 if room < self.px(344.) {
@@ -398,6 +541,8 @@ impl Card {
                 } else {
                     "Choose another terminal      Esc  Close"
                 }
+            } else if switcher.has_servers() && self.card.width >= self.px(428.) {
+                "↑↓  Select    ←→  HTTP / HTTPS    ↩  Open"
             } else if room < self.px(344.0) {
                 "↑↓    ↩    Esc"
             } else if self.commands {
@@ -417,7 +562,9 @@ impl Card {
                 height: self.row_height,
             };
             marks.push(Mark::Label {
-                text: Cow::Borrowed(if self.commands {
+                text: Cow::Borrowed(if let Some(servers) = &switcher.servers {
+                    servers.empty()
+                } else if self.commands {
                     "No matching command"
                 } else {
                     NONE
@@ -436,6 +583,16 @@ impl Card {
                 if let Some(action) = actions().find(|a| a.id == id) {
                     self.action_row(action, rect, Some(id) == chosen, theme, marks);
                 }
+            } else if let Some(row) = switcher.servers.as_ref().and_then(|s| s.row(id)) {
+                row.draw(
+                    rect,
+                    Some(id) == chosen,
+                    theme,
+                    &mut card::Paint {
+                        marks,
+                        scale: self.scale,
+                    },
+                );
             } else if let Some(terminal) = switcher.target(id) {
                 terminal.draw(
                     rect,
@@ -467,37 +624,61 @@ struct Action {
 
 fn actions() -> impl Iterator<Item = Action> {
     use super::menus::{APP, Command};
-    APP.into_iter().flat_map(|menu| menu.items.iter().filter_map(move |item| {
-        let &desktop::window::MenuItem::Command(mut title, tag, key, flags) = item else { return None };
-        match Command::numbered(tag)? {
-            Command::Commands | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
-            command if command.browser_action().is_some() && !desktop::browser::available() => return None,
-            Command::ToggleSidebar => title = "Toggle Sidebar",
-            _ => {}
-        }
-        Some(Action { id: tag as u32, title, menu: menu.title, key, flags })
-    }))
+    APP.into_iter().flat_map(|menu| {
+        menu.items.iter().filter_map(move |item| {
+            let &desktop::window::MenuItem::Command(mut title, tag, key, flags) = item else {
+                return None;
+            };
+            match Command::numbered(tag)? {
+                Command::Commands
+                | Command::Quit
+                | Command::ClearScrollback
+                | Command::SecureKeyboardEntry => return None,
+                command if command.needs_browser() && !desktop::browser::available() => {
+                    return None;
+                }
+                Command::ToggleSidebar => title = "Toggle Sidebar",
+                _ => {}
+            }
+            Some(Action {
+                id: tag as u32,
+                title,
+                menu: menu.title,
+                key,
+                flags,
+            })
+        })
+    })
 }
 
 pub fn matching_actions(query: &str) -> Vec<u32> {
     use super::menus::Command;
-    let rows: Vec<_> = actions().map(|a| {
-        let aliases = match Command::numbered(a.id as isize) {
-            Some(Command::Browser) => "chromium chrome web split panel",
-            Some(Command::BrowserTab) => "chromium web open link url",
-            Some(Command::Computers) => "bridge remote ssh connect network machines",
-            Some(Command::MarkupBrowser) => "annotate feedback capture draw",
-            Some(Command::RestoreBrowser) => "recover session group",
-            Some(Command::NewPaneBelow) => "split bottom horizontal",
-            Some(Command::NewPaneRight) => "split side vertical",
-            Some(Command::SetUpAgents) => "skill install codex claude",
-            Some(Command::GoToTerminal) => "switch search",
-            Some(Command::Settings) => "preferences theme font",
-            _ => "",
-        };
-        (a.id, a.title, a.menu, format!("{} {aliases}", a.key))
-    }).collect();
-    let mut matches = rank(query, rows.iter().map(|&(id, title, menu, ref keys)| (id, title, menu, keys.as_str())));
+    let rows: Vec<_> = actions()
+        .map(|a| {
+            let aliases = match Command::numbered(a.id as isize) {
+                Some(Command::Browser) => "chromium chrome web split panel",
+                Some(Command::BrowserTab) => "chromium web open link url",
+                Some(Command::DevelopmentServers) => {
+                    "find local dev servers localhost port preview vite node python"
+                }
+                Some(Command::Computers) => "bridge remote ssh connect network machines",
+                Some(Command::MarkupBrowser) => "annotate feedback capture draw",
+                Some(Command::RestoreBrowser) => "recover session group",
+                Some(Command::NewPaneBelow) => "split bottom horizontal",
+                Some(Command::NewPaneRight) => "split side vertical",
+                Some(Command::SetUpAgents) => "skill install codex claude",
+                Some(Command::GoToTerminal) => "switch search",
+                Some(Command::Settings) => "preferences theme font",
+                _ => "",
+            };
+            (a.id, a.title, a.menu, format!("{} {aliases}", a.key))
+        })
+        .collect();
+    let mut matches = rank(
+        query,
+        rows.iter()
+            .map(|&(id, title, menu, ref keys)| (id, title, menu, keys.as_str())),
+    );
     if query.trim().is_empty() {
         let first = [Command::GoToTerminal, Command::NewTerminal, Command::NewHelper, Command::Browser,
                      Command::NewPaneRight, Command::NewPaneBelow, Command::ShowWaitingAgent, Command::Settings];
@@ -570,6 +751,39 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_controls_stay_separate_from_text_and_from_the_first_result() {
+        for width in [190, 270, 380, 490, 780] {
+            let mut card = Card::new(
+                Rect {
+                    width,
+                    height: 380,
+                    ..Rect::default()
+                },
+                1.,
+                &[0, 1],
+                0,
+                true,
+            );
+            let switcher = Switcher::servers(Some("Unavailable"), || {
+                panic!("must not query the socket table")
+            });
+            card.show_protocol(&switcher);
+            let toggle = card.protocol_button().unwrap();
+            let caret = card.caret(10000);
+            let right_edge = card.reload_button().unwrap_or(toggle).x;
+            assert!(caret.x + caret.width < right_edge);
+            let (x, y) = (toggle.x as f64 + 1., toggle.y as f64 + 1.);
+            assert_eq!(card.protocol_at(x, y), Some(true));
+            assert!(!card.reload_at(x, y));
+            assert_eq!(card.row_at(x, y), None);
+            if let Some(reload) = card.reload_button() {
+                assert!(card.reload_at(reload.x as f64 + 1., y));
+                assert!(reload.x + reload.width < toggle.x);
+            }
+        }
+    }
 
     #[test]
     fn palette_search_uses_real_menu_tags_and_shortcuts() {

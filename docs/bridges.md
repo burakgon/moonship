@@ -46,6 +46,14 @@ toggles its connection. **Open** or Enter opens a separate window for
 that computer. Escape goes back. Removing a saved route requires
 confirmation.
 
+Choose the magnifier in **Computers** or press ⌘F on macOS, Ctrl+F on
+Linux or / on either platform. Combine an account, address, port and
+status, for example `dev studio 2244 offline`. Matching ignores case
+and common accents. The list stays local. Searching never opens a
+connection or looks in SSH identity paths. Use the arrows and Enter to
+open a result. In the field, Space, Backspace and Delete edit text.
+Press Escape once to leave search and again to close Computers.
+
 ## Find a terminal
 
 Open **Window → Go to Terminal** with ⌘P on Mac or Ctrl+Shift+O on

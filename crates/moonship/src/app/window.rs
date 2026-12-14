@@ -1164,7 +1164,12 @@ impl Viewer {
         }
         if let Some(map) = &mut self.computers {
             match &event {
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::SelectAll)) => {
+                Event::Command(n)
+                    if !matches!(
+                        Command::numbered(*n),
+                        Some(Command::SelectAll | Command::Find)
+                    ) =>
+                {
                     self.computers = None;
                     view.request_frame();
                     if matches!(Command::numbered(*n), Some(Command::Computers | Command::CloseTerminal)) {
@@ -1404,6 +1409,7 @@ impl Viewer {
                             }
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
+                        Command::DevelopmentServers => self.show_servers(view),
                         Command::Computers => {
                             self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
                             self.pressed = None;
@@ -2476,6 +2482,13 @@ impl Viewer {
 
     fn woken(&mut self, view: View) {
         self.refresh_machines(view);
+        if self
+            .switching
+            .as_mut()
+            .is_some_and(Switcher::refresh_servers)
+        {
+            view.request_frame();
+        }
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
         }
@@ -3277,6 +3290,27 @@ impl Viewer {
         rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
     }
 
+    fn show_servers(&mut self, view: View) {
+        let unavailable = if self.connection.remote() {
+            Some("Select a local terminal first")
+        } else if !desktop::browser::available() {
+            Some("Browser unavailable")
+        } else if self.bar.as_ref().and_then(Bar::browser_target).is_none() {
+            Some("Open a local terminal first")
+        } else {
+            None
+        };
+        let waker = view.waker();
+        let mut picker = Switcher::servers(unavailable, move || waker.wake());
+        if let Some(old) = self.switching.take().filter(Switcher::has_servers) {
+            picker.set_https(old.https());
+            picker.set_text(old.text);
+        }
+        self.switching = Some(picker);
+        self.pressed = None;
+        view.request_frame();
+    }
+
     /// The switcher's card, laid out, and the Terminals it lists: while it
     /// shows.
     fn switcher(&self) -> Option<(Card, std::sync::Arc<[u32]>)> {
@@ -3285,8 +3319,7 @@ impl Viewer {
             let mut actions = super::switcher::matching_actions(&switcher.text);
             if self.connection.remote() {
                 actions.retain(|&n| {
-                    Command::numbered(n as isize)
-                        .is_none_or(|command| command.browser_action().is_none())
+                    Command::numbered(n as isize).is_none_or(|command| !command.needs_browser())
                 });
             }
             actions.into()
@@ -3301,7 +3334,9 @@ impl Viewer {
         let details = !switcher.commands && switcher.parent.is_none();
         let main = Card::area(bar.main_area(), self.size, self.glyphs.scale);
         let mut card = Card::new(main, self.glyphs.scale, &matches, chosen, details);
-        if details {
+        if switcher.has_servers() {
+            card.show_protocol(switcher);
+        } else if details {
             for &index in &matches[card.visible()] {
                 if switcher
                     .target(index)
@@ -3615,6 +3650,17 @@ impl Viewer {
         let Some(switcher) = self.switching.take() else {
             return;
         };
+        if switcher.has_servers() {
+            if let Some(url) = id.and_then(|index| switcher.server_url(index))
+                && !self.connection.remote()
+                && let Some(anchor) = self.bar.as_ref().and_then(Bar::browser_target)
+                && let Err(error) = view.browser(&format!("open {anchor} {url}"))
+            {
+                eprintln!("moonship: {error}");
+            }
+            view.request_frame();
+            return;
+        }
         if let Some(target) = id.and_then(|index| switcher.target(index)) {
             if self.switch_available(target) {
                 self.visit_terminal(view, &target.route, target.id);
@@ -3659,6 +3705,15 @@ impl Viewer {
         }
         match key.code {
             ESCAPE => return self.switch_to(view, None),
+            LEFT | RIGHT if switcher.has_servers() && held == 0 => {
+                switcher.set_https(key.code == RIGHT)
+            }
+            0x0f if switcher.can_reload_servers()
+                && (held == modifiers::COMMAND
+                    || (cfg!(target_os = "linux") && held == modifiers::CONTROL)) =>
+            {
+                return self.show_servers(view);
+            }
             RETURN | ENTER => {
                 if let Some(id) = switcher.chosen(&matches) {
                     self.switch_to(view, Some(id));
@@ -3708,6 +3763,20 @@ impl Viewer {
                 }
             }
             MouseKind::Down if mouse.button == 0 => match row {
+                _ if card.reload_at(mouse.x, mouse.y)
+                    && self
+                        .switching
+                        .as_ref()
+                        .is_some_and(Switcher::can_reload_servers) =>
+                {
+                    self.show_servers(view)
+                }
+                _ if let Some(secure) = card.protocol_at(mouse.x, mouse.y)
+                    && let Some(switcher) = &mut self.switching =>
+                {
+                    switcher.set_https(secure);
+                    view.request_frame();
+                }
                 Some(index) => self.switch_to(view, matches.get(index).copied()),
                 None if !card.inside(mouse.x, mouse.y) => self.switch_to(view, None),
                 None => {}

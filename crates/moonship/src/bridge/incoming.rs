@@ -79,6 +79,7 @@ pub(super) fn list() -> io::Result<Vec<Computer>> {
         peers.push(Computer {
             name,
             route: address.clone(),
+            port: None,
             address,
             state: "incoming".into(),
             detail: String::new(),

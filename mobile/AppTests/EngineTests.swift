@@ -80,6 +80,43 @@ struct EngineTests {
         }
     }
 
+    @Test func forwardedPortSearchSeparatesTheRemotePortFromLocalAndLoginPorts() {
+        let profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 3000, user: "build"))
+        func matches(_ text: String) -> Bool {
+            CommandSearch(text).matches(profile, localPort: 30001, remotePort: 8080)
+        }
+        #expect(matches("istanbul build 3000"))
+        #expect(matches("127.0.0.1:30001 8080"))
+        #expect(matches("istanbul remote:80 local:300"))
+        #expect(matches("BUILD UZAK:8080 YEREL:30001"))
+        #expect(!matches("remote:30"))
+        #expect(!matches("local:8080"))
+        #expect(!matches("uzak:3000"))
+        #expect(!matches("yerel:8080"))
+    }
+
+    @Test func savedComputerStatusSearchUsesWholeWordsAndOnlyTheVisibleAccount() {
+        let profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 2244, user: "build"))
+        let host = Computer(profile)
+        host.state = .idle
+        #expect(CommandSearch("offline 2244").matches(host))
+        #expect(CommandSearch("istanbul baglanti kesildi").matches(host))
+        #expect(!CommandSearch("connected").matches(host))
+        #expect(!CommandSearch("bağlı").matches(host))
+        host.state = .online
+        #expect(CommandSearch("connected build 2244").matches(host))
+        #expect(CommandSearch("bagli atlas").matches(host))
+        #expect(!CommandSearch("disconnected").matches(host))
+        host.state = .verify("private")
+        #expect(CommandSearch("verify atlas").matches(host))
+        #expect(!CommandSearch("private").matches(host))
+        host.state = .stopped("sensitive")
+        #expect(CommandSearch("stopped").matches(host))
+        #expect(!CommandSearch("sensitive").matches(host))
+        host.state = .replaced
+        #expect(CommandSearch("terminalleri incele").matches(host))
+    }
+
     @Test func explicitConnectOpensOnlyTheIntendedAccountAndDoesNotRetryAChangedHost() {
         let fleet = Fleet(windows: ProfileWindows())
         fleet.started = true
@@ -516,6 +553,8 @@ struct EngineTests {
         #expect(fleet.results("overview").first?.shortcut == "⌘P")
         #expect(fleet.results("genel bakis").first?.shortcut == "⌘P")
         #expect(fleet.results("SFTP").contains { $0.shortcut == "⌘O" })
+        #expect(fleet.results("tailscale").first?.id == "discovery")
+        #expect(!commands.contains { $0.id == "forwarded-ports" || $0.id == "servers" })
         host.state = .suspended
         #expect(!fleet.results("").contains { $0.shortcut == "⇧⌘D" })
         fleet.locked = true

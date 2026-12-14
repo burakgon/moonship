@@ -103,44 +103,46 @@ impl Scene {
         };
         let title = if f.width < px(355.) { Style::Heading } else { Style::Dialog };
         let heading_right = match &model.mode {
-            Mode::List if !model.hosts.is_empty() => self
+            Mode::List if !model.all_hosts.is_empty() => self
                 .hits
                 .iter()
-                .find(|(action, ..)| *action == Action::Phone)
+                .find(|(action, ..)| *action == Action::Search)
                 .map_or(right - px(176.), |(_, rect, _)| rect.x - px(8.)),
             _ => right - px(36.),
         };
-        out.push(label(
-            heading,
-            title,
-            left,
-            f.y + self.header_h / 2 + px(5.),
-            heading_right - left,
-            ink,
-            Align::Start,
-        ));
-        if matches!(model.mode, Mode::List)
-            && !model.hosts.is_empty()
-            && heading_right - left >= px(270.)
-        {
-            let online = model
-                .hosts
-                .iter()
-                .filter(|h| matches!(h.state.as_str(), "online" | "incoming"))
-                .count();
-            let caption = format!(
-                "{online} online · {} saved",
-                model.hosts.iter().filter(|h| h.state != "incoming").count()
-            );
+        if !matches!(model.mode, Mode::List) || model.query.is_none() && heading_right > left {
             out.push(label(
-                &caption,
-                Style::Note,
-                left + px(114.),
-                f.y + self.header_h / 2 + px(4.5),
-                heading_right - left - px(114.),
-                dim,
+                heading,
+                title,
+                left,
+                f.y + self.header_h / 2 + px(5.),
+                heading_right - left,
+                ink,
                 Align::Start,
             ));
+            if matches!(model.mode, Mode::List)
+                && !model.hosts.is_empty()
+                && heading_right - left >= px(270.)
+            {
+                let online = model
+                    .hosts
+                    .iter()
+                    .filter(|h| matches!(h.state.as_str(), "online" | "incoming"))
+                    .count();
+                let caption = format!(
+                    "{online} online · {} saved",
+                    model.hosts.iter().filter(|h| h.state != "incoming").count()
+                );
+                out.push(label(
+                    &caption,
+                    Style::Note,
+                    left + px(114.),
+                    f.y + self.header_h / 2 + px(4.5),
+                    heading_right - left - px(114.),
+                    dim,
+                    Align::Start,
+                ));
+            }
         }
         out.push(fill(f.x, f.y + self.header_h, f.width, one, 0.0, chrome.rule));
 
@@ -181,7 +183,51 @@ impl Scene {
         if let Some(area) = self.phone_box {
             draw_phone(area, model, theme, &mut card::Paint { marks: out, scale });
         }
-        if let Some(empty) = self.empty_box {
+        if let Some(empty) = self.empty_box
+            && model.query.is_some()
+        {
+            let mut p = card::Paint { marks: out, scale };
+            let center = empty.y + empty.height / 2;
+            if empty.height >= px(104.) {
+                p.icon(
+                    Rect {
+                        x: empty.x,
+                        y: center - px(46.),
+                        width: empty.width,
+                        height: px(22.),
+                    },
+                    Icon::Search,
+                    dim,
+                );
+            }
+            p.text(
+                Rect {
+                    y: center - px(20.),
+                    height: px(21.),
+                    ..empty
+                },
+                "No matching computers",
+                Style::Heading,
+                Align::Center,
+                ink,
+            );
+            let tip = if empty.width >= px(280.) {
+                "Try a different name, account or port."
+            } else {
+                "Try another name or port."
+            };
+            p.text(
+                Rect {
+                    y: center + px(3.),
+                    height: px(19.),
+                    ..empty
+                },
+                tip,
+                Style::Message,
+                Align::Center,
+                dim,
+            );
+        } else if let Some(empty) = self.empty_box {
             let mut p = card::Paint { marks: out, scale };
             let mut y = empty.y;
             if empty.height >= px(154.) {
@@ -311,13 +357,30 @@ impl Scene {
                     let cy = if self.stacked_rows { r.y + px(31.) } else { r.y + r.height / 2 };
                     let device = Rect { x: r.x + px(12.), y: cy - px(17.), width: px(34.), height: px(34.) };
                     let online = matches!(h.state.as_str(), "online" | "incoming");
-                    p.fill(device, 10., if online { tint(dot_color, 26) } else { chrome.tile });
-                    p.icon(
-                        device,
-                        if h.state == "incoming" { Icon::Monitor } else { Icon::Server },
-                        if online { status_color } else { ink },
-                    );
-                    let x = device.x + device.width + px(11.);
+                    let narrow = self.stacked_rows && r.width < px(306.);
+                    let x = if narrow {
+                        device.x
+                    } else {
+                        p.fill(
+                            device,
+                            10.,
+                            if online {
+                                tint(dot_color, 26)
+                            } else {
+                                chrome.tile
+                            },
+                        );
+                        p.icon(
+                            device,
+                            if h.state == "incoming" {
+                                Icon::Monitor
+                            } else {
+                                Icon::Server
+                            },
+                            if online { status_color } else { ink },
+                        );
+                        device.x + device.width + px(11.)
+                    };
                     let end = r.x + r.width
                         - px(if self.stacked_rows {
                             12.
@@ -336,9 +399,18 @@ impl Scene {
                         "connecting" => "Connecting",
                         _ => "Offline",
                     };
-                    let status_w = (model.metrics.width_px(status, scale, true) + px(23.)).min(w / 2);
-                    let badge = Rect { x: end - status_w, y: cy - px(10.), width: status_w, height: px(20.) };
-                    let icon = Rect { width: px(14.), ..badge };
+                    let status_w =
+                        (model.metrics.width_px(status, scale, true) + px(23.)).min(w / 2);
+                    let badge = Rect {
+                        x: end - status_w,
+                        y: cy - px(19.),
+                        width: status_w,
+                        height: px(19.),
+                    };
+                    let icon = Rect {
+                        width: px(14.),
+                        ..badge
+                    };
                     if host_busy || matches!(h.state.as_str(), "connecting" | "retrying") {
                         p.icon(icon, Icon::Spinner(spin_step), pal.amber);
                     } else {
@@ -353,10 +425,51 @@ impl Scene {
                     );
                     let text = Rect { x, y: cy - px(19.), width: (w - status_w - px(10.)).max(0), height: px(19.) };
                     p.text(text, &name, Style::Title, Align::Start, ink);
-                    let address = if h.state == "incoming" { &h.address } else { &h.route };
-                    let detail =
-                        if h.detail.is_empty() { address.clone() } else { format!("{} · {}", address, clean_single_paragraph(&h.detail)) };
-                    p.text(Rect { y: cy + px(1.), ..text }, &detail, Style::Note, Align::Start, dim);
+                    let address = computer_address(h);
+                    let addr = Rect {
+                        x,
+                        y: cy + px(1.),
+                        width: w,
+                        height: px(19.),
+                    };
+                    if address != h.address
+                        && model.metrics.width_px(&address, scale, true) + px(4.) > w
+                        && let Some((host, port)) = address.rsplit_once(':')
+                    {
+                        // Two logins may differ only by port. Keep the
+                        // distinguishing suffix in view even on a narrow row.
+                        let suffix = format!(":{port}");
+                        let suffix_w = model.metrics.width_px(&suffix, scale, true) + px(2.);
+                        let host_w = (w - suffix_w).max(0);
+                        p.text(
+                            Rect {
+                                width: host_w,
+                                ..addr
+                            },
+                            host,
+                            Style::Note,
+                            Align::Start,
+                            dim,
+                        );
+                        p.text(
+                            Rect {
+                                x: x + host_w,
+                                width: suffix_w,
+                                ..addr
+                            },
+                            &suffix,
+                            Style::Note,
+                            Align::End,
+                            dim,
+                        );
+                    } else {
+                        let detail = if h.detail.is_empty() {
+                            address
+                        } else {
+                            format!("{} · {}", address, clean_single_paragraph(&h.detail))
+                        };
+                        p.text(addr, &detail, Style::Note, Align::Start, dim);
+                    }
                 }
                 Action::Edit(_) | Action::Remove(_) => {
                     let remove = matches!(action, Action::Remove(_));
@@ -376,34 +489,121 @@ impl Scene {
                         },
                     );
                 }
-                Action::Name | Action::Address => {
-                    let Mode::Edit(e) = &model.mode else {
-                        continue;
-                    };
-                    let is_route = action == Action::Address;
-                    let locked = !is_route && e.saved;
-                    let active = !busy && !locked && ((e.focus == FieldKind::Route) == is_route);
-                    let field = if is_route { &e.route } else { &e.name };
-
-                    // Field label and subtle right-side context hint.
-                    let field_title = if is_route { "SSH address or alias" } else { "Name" };
-                    out.push(label(field_title, Style::Title, r.x, r.y - px(6.0), r.width / 2, ink, Align::Start));
-                    if locked {
-                        let badge_w = px(82.0);
-                        let badge = Rect { x: r.x + r.width - badge_w, y: r.y - px(20.0), width: badge_w, height: px(16.0) };
-                        out.push(card::filled(badge, 8.0, scale, tint(pal.green, if dark { 32 } else { 22 })));
-                        out.push(label(
-                            "Saved Bridge",
-                            Style::Caption,
-                            badge.x,
-                            badge.y + px(12.0),
-                            badge.width,
-                            pal.green_text,
+                Action::Search | Action::ClearSearch => {
+                    let mut p = card::Paint { marks: out, scale };
+                    let clear = action == Action::ClearSearch;
+                    if hot || down || (!clear && r.width >= px(52.)) {
+                        p.fill(
+                            r,
+                            7.,
+                            if hot || down {
+                                chrome.focus
+                            } else {
+                                chrome.tile
+                            },
+                        );
+                    }
+                    if !clear && r.width >= px(67.) {
+                        let origin = r.x + (r.width - px(60.)) / 2;
+                        p.icon(
+                            Rect {
+                                x: origin,
+                                width: px(24.),
+                                ..r
+                            },
+                            Icon::Search,
+                            ink,
+                        );
+                        p.text(
+                            Rect {
+                                x: origin + px(24.),
+                                width: px(36.),
+                                ..r
+                            },
+                            "Find",
+                            Style::Entry,
                             Align::Center,
+                            ink,
+                        );
+                    } else {
+                        p.icon(
+                            r,
+                            if clear { Icon::Close } else { Icon::Search },
+                            if hot { ink } else { dim },
+                        );
+                    }
+                }
+                Action::Name | Action::Address | Action::Query => {
+                    let is_route = action == Action::Address;
+                    let searching = action == Action::Query;
+                    let locked =
+                        action == Action::Name && matches!(&model.mode, Mode::Edit(e) if e.saved);
+                    let active =
+                        !busy && model.editing().is_some_and(|(target, _)| target == action);
+                    let field = match (&model.mode, action) {
+                        (Mode::Edit(e), Action::Name) => &e.name,
+                        (Mode::Edit(e), Action::Address) => &e.route,
+                        (Mode::List, Action::Query) => {
+                            model.query.as_ref().expect("search field is visible")
+                        }
+                        _ => continue,
+                    };
+
+                    if !searching {
+                        // Field label and subtle right-side context hint.
+                        let field_title = if is_route {
+                            "SSH address or alias"
+                        } else {
+                            "Name"
+                        };
+                        out.push(label(
+                            field_title,
+                            Style::Title,
+                            r.x,
+                            r.y - px(6.0),
+                            r.width / 2,
+                            ink,
+                            Align::Start,
                         ));
-                    } else if r.width >= px(320.0) {
-                        let hint = if is_route { "Uses your ~/.ssh/config and keys" } else { "Short label in Moonship" };
-                        out.push(label(hint, Style::Note, r.x + r.width / 2, r.y - px(6.0), r.width / 2, dim, Align::End));
+                        if locked {
+                            let badge_w = px(82.0);
+                            let badge = Rect {
+                                x: r.x + r.width - badge_w,
+                                y: r.y - px(20.0),
+                                width: badge_w,
+                                height: px(16.0),
+                            };
+                            out.push(card::filled(
+                                badge,
+                                8.0,
+                                scale,
+                                tint(pal.green, if dark { 32 } else { 22 }),
+                            ));
+                            out.push(label(
+                                "Saved Bridge",
+                                Style::Caption,
+                                badge.x,
+                                badge.y + px(12.0),
+                                badge.width,
+                                pal.green_text,
+                                Align::Center,
+                            ));
+                        } else if r.width >= px(320.0) {
+                            let hint = if is_route {
+                                "Uses your ~/.ssh/config and keys"
+                            } else {
+                                "Short label in Moonship"
+                            };
+                            out.push(label(
+                                hint,
+                                Style::Note,
+                                r.x + r.width / 2,
+                                r.y - px(6.0),
+                                r.width / 2,
+                                dim,
+                                Align::End,
+                            ));
+                        }
                     }
 
                     // Input box frame.
@@ -419,6 +619,18 @@ impl Scene {
                     let field_overlay = if locked { Some(chrome.tile) } else { None };
                     outlined(r, (7.5, border_w), scale, border_color, field_bg, field_overlay, out);
 
+                    if searching {
+                        let mut p = card::Paint { marks: out, scale };
+                        p.icon(
+                            Rect {
+                                width: r.height,
+                                ..r
+                            },
+                            Icon::Search,
+                            dim,
+                        );
+                    }
+                    let r = field_bounds(action, r, field, scale);
                     let pad = px(10.0);
                     let text_x = r.x + pad;
                     let text_room = (r.width - 2 * pad).max(1);
@@ -427,14 +639,37 @@ impl Scene {
                     let caret_y = r.y + (r.height - caret_h) / 2;
 
                     let (display, display_cursor) = if active {
-                        display_with_composing(&field.value, field.cursor, &e.composing, e.composing_cursor)
+                        display_with_composing(
+                            &field.value,
+                            field.cursor,
+                            &field.composing,
+                            field.composing_cursor,
+                        )
                     } else {
                         (field.value.clone(), field.cursor)
                     };
 
                     if display.is_empty() {
-                        let placeholder = if is_route { "alice@studio.local  or  studio-alias" } else { "studio" };
-                        out.push(label(placeholder, Style::Entry, text_x, text_y, text_room, dim, Align::Start));
+                        let placeholder = if searching && text_room >= px(220.) {
+                            "Search by name, account or port"
+                        } else if searching && text_room >= px(144.) {
+                            "Search computers"
+                        } else if searching {
+                            "Search"
+                        } else if is_route {
+                            "alice@studio.local  or  studio-alias"
+                        } else {
+                            "studio"
+                        };
+                        out.push(label(
+                            placeholder,
+                            Style::Entry,
+                            text_x,
+                            text_y,
+                            text_room,
+                            dim,
+                            Align::Start,
+                        ));
                         if active {
                             out.push(fill(text_x, caret_y, px(1.5).max(1), caret_h, 0.5, tint(theme.cursor, 255)));
                         }
@@ -444,7 +679,7 @@ impl Scene {
 
                         // Selection highlight behind text.
                         if active
-                            && e.composing.is_empty()
+                            && field.composing.is_empty()
                             && let Some((sel_a, sel_b)) = field.selection()
                         {
                             let ca = sel_a.clamp(vp.start, vp.end);
@@ -458,9 +693,10 @@ impl Scene {
                         }
 
                         // IME preedit underline if composing.
-                        if active && !e.composing.is_empty() {
-                            let comp_start = clamp_char_boundary(&field.value, field.cursor).clamp(vp.start, vp.end);
-                            let comp_end = (comp_start + e.composing.len()).clamp(vp.start, vp.end);
+                        if active && !field.composing.is_empty() {
+                            let start = clamp_char_boundary(&field.value, field.cursor);
+                            let comp_start = start.clamp(vp.start, vp.end);
+                            let comp_end = (start + field.composing.len()).clamp(vp.start, vp.end);
                             if comp_end > comp_start {
                                 let ux0 = text_x + model.metrics.width_px(&display[vp.start..comp_start], scale, false);
                                 let ux1 = text_x + model.metrics.width_px(&display[vp.start..comp_end], scale, false);
@@ -471,7 +707,7 @@ impl Scene {
                         out.push(label(visible, Style::Entry, text_x, text_y, text_room, if locked { dim } else { ink }, Align::Start));
 
                         // Crisp drawn caret bar (when focused and no non-empty selection).
-                        if active && (field.selection().is_none() || !e.composing.is_empty()) {
+                        if active && (field.selection().is_none() || !field.composing.is_empty()) {
                             let cx = text_x + model.metrics.width_px(&display[vp.start..display_cursor], scale, false).min(text_room);
                             out.push(fill(cx, caret_y, px(1.5).max(1), caret_h, 0.5, tint(theme.cursor, 255)));
                         }
@@ -490,6 +726,7 @@ impl Scene {
                 }
                 Action::PhoneNetwork(_) => {} // Drawn with the QR card.
                 Action::Add
+                | Action::EndSearch
                 | Action::Save
                 | Action::Cancel
                 | Action::ConfirmRemove
@@ -498,6 +735,7 @@ impl Scene {
                 | Action::Phone
                 | Action::CopyCard => {
                     let (title, style) = match action {
+                        Action::EndSearch => ("Done", ButtonStyle::AccentTint),
                         Action::Add => (if r.width < px(125.) { "+ Add" } else { "+  Add computer" }, ButtonStyle::Primary),
                         Action::Phone => {
                             let caption = if matches!(&model.mode, Mode::Phone(result) if result.is_err())
@@ -610,6 +848,10 @@ impl Scene {
         let hint_w = (right - left - count_w).max(0);
 
         let footer_hint = match (&model.hover, &model.mode) {
+            (Some(Action::Search), _) => {
+                if cfg!(target_os = "macos") { "Find a computer    ⌘F".into() } else { "Find a computer    Ctrl F".into() }
+            }
+            (Some(Action::ClearSearch), _) => "Clear search".into(),
             (Some(Action::Phone), Mode::List) => {
                 "Show a QR code to set up this computer on your phone.".into()
             }
@@ -656,6 +898,12 @@ impl Scene {
                 },
                 Mode::Edit(_) => format!("{ret} Save    Esc Cancel"),
                 Mode::ConfirmRemove { .. } => format!("{ret} Remove    Esc Cancel"),
+                Mode::List if model.query.is_some() => {
+                    if model.hosts.is_empty() { "Esc Back to computers".into() }
+                    else if model.hosts.get(model.cursor).is_some_and(|h| h.state == "incoming") { "↑↓ Select    Esc Back".into() }
+                    else if hint_w < px(253.) { format!("↑↓    {ret} Open    Esc Back") }
+                    else { format!("↑↓ Select    {ret} Open    Esc Back to computers") }
+                }
                 Mode::List if model.hosts.is_empty() => {
                     if hint_w >= px(430.0) {
                         format!("Disconnecting keeps remote Terminals running.    {ret} or + Add    Esc Close")

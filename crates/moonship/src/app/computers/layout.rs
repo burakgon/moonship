@@ -66,6 +66,7 @@ impl Map {
 
         let mut shown = 0;
         let mut first = 0usize;
+        let mut reserve = 0;
         let stacked_rows = inner_w < px(510.);
         let row_h = px(if stacked_rows { 100. } else { 66. });
         let row_gap = px(4.);
@@ -98,7 +99,9 @@ impl Map {
                     px(188.0)
                 }
             }
-            Mode::List if self.hosts.is_empty() => px(if tight_h { 136. } else { 178. }),
+            Mode::List if self.all_hosts.is_empty() && self.query.is_none() => {
+                px(if tight_h { 136. } else { 178. })
+            }
             Mode::List => {
                 let pitch = row_h + row_gap;
                 let available_body = (max_h - header_h - footer_h - banner_space - 2 * pad_v).max(row_h);
@@ -112,12 +115,26 @@ impl Map {
                     first = self.cursor + 1 - shown;
                 }
                 first = first.min(max_first);
-                shown as i32 * row_h + shown.saturating_sub(1) as i32 * row_gap
+                // Keep the field and first row still as the result count changes.
+                let slots = self.all_hosts.len().clamp(1, capacity);
+                let full = slots as i32 * row_h + slots.saturating_sub(1) as i32 * row_gap;
+                let results = if shown == 0 {
+                    full.min(px(134.))
+                } else {
+                    shown as i32 * row_h + shown.saturating_sub(1) as i32 * row_gap
+                };
+                reserve = full - results;
+                results
             }
         };
 
         let total_h = (header_h + 2 * pad_v + banner_space + body_h + footer_h).min(max_h);
-        let frame = Rect { x: (win_w - w) / 2, y: ((win_h - total_h) / 2).max(0), width: w, height: total_h };
+        let frame = Rect {
+            x: (win_w - w) / 2,
+            y: ((win_h - total_h - reserve) / 2).max(0),
+            width: w,
+            height: total_h,
+        };
 
         let left = frame.x + pad_x;
         let right = frame.x + w - pad_x;
@@ -153,7 +170,7 @@ impl Map {
         };
 
         let mode_tag = match &self.mode {
-            Mode::List if self.hosts.is_empty() => "empty",
+            Mode::List if self.all_hosts.is_empty() && self.query.is_none() => "empty",
             Mode::List => "list",
             Mode::Phone(result) => {
                 if result.is_ok() {
@@ -187,10 +204,56 @@ impl Map {
             ));
         }
 
-        // Header close button (always present).
+        // Search replaces the header. Done returns to the list.
         let close_sz = px(26.0);
-        let close_rect = Rect { x: right - close_sz, y: top + (header_h - close_sz) / 2, width: close_sz, height: close_sz };
-        s.hit(Action::Close, close_rect, "close", "map");
+        let close_rect = Rect {
+            x: right - close_sz,
+            y: top + (header_h - close_sz) / 2,
+            width: close_sz,
+            height: close_sz,
+        };
+        if matches!(self.mode, Mode::List)
+            && let Some(query) = &self.query
+        {
+            let height = px(30.);
+            let y = top + (header_h - height) / 2;
+            let end = Rect {
+                x: right - px(54.),
+                y,
+                width: px(54.),
+                height,
+            };
+            let width = (end.x - px(8.) - left).max(0);
+            let field = Rect {
+                x: left,
+                y,
+                width,
+                height,
+            };
+            s.hit(Action::Query, field, "field", "search");
+            if !query.value.is_empty() || !query.composing.is_empty() {
+                let clear = Rect {
+                    x: left + width - height,
+                    width: height,
+                    ..field
+                };
+                s.hit(Action::ClearSearch, clear, "clear", "search");
+            }
+            s.hit(Action::EndSearch, end, "cancel", "search");
+            if self.hosts.is_empty() {
+                s.extra_describe.push(format!(
+                    "no-results map {left} {body_top} {inner_w} {body_avail}\n"
+                ));
+                s.empty_box = Some(Rect {
+                    x: left,
+                    y: body_top,
+                    width: inner_w,
+                    height: body_avail,
+                });
+            }
+        } else {
+            s.hit(Action::Close, close_rect, "close", "map");
+        }
 
         match &self.mode {
             Mode::Edit(e) => {
@@ -327,7 +390,7 @@ impl Map {
                     name,
                 );
             }
-            Mode::List if self.hosts.is_empty() => {
+            Mode::List if self.all_hosts.is_empty() && self.query.is_none() => {
                 let empty_rect = Rect { x: left, y: body_top, width: inner_w, height: body_avail };
                 s.empty_box = Some(empty_rect);
                 let gap = px(10.);
@@ -359,31 +422,47 @@ impl Map {
                 );
             }
             Mode::List => {
-                // Prominent "+ Add computer" primary button in header.
-                let add_w = if w < px(440.) { px(62.) } else { px(136.) };
-                let phone_w = if w < px(440.) { px(60.) } else { px(118.) };
-                let add_h = px(28.0);
-                s.hit(
-                    Action::Add,
-                    Rect { x: close_rect.x - px(8.0) - add_w, y: top + (header_h - add_h) / 2, width: add_w, height: add_h },
-                    "add",
-                    "computer",
-                );
-
-                s.hit(
-                    Action::Phone,
-                    Rect {
-                        x: close_rect.x - px(16.) - add_w - phone_w,
-                        y: top + (header_h - add_h) / 2,
-                        width: phone_w,
-                        height: add_h,
-                    },
-                    "phone",
-                    "map",
-                );
+                if self.query.is_none() {
+                    let gap = px(if w < px(335.) { 5. } else { 8. });
+                    let h = px(28.);
+                    let y = top + (header_h - h) / 2;
+                    let mut edge = close_rect.x;
+                    let mut button = |action, width, label, target| {
+                        edge -= width + gap;
+                        s.hit(
+                            action,
+                            Rect {
+                                x: edge,
+                                y,
+                                width,
+                                height: h,
+                            },
+                            label,
+                            target,
+                        );
+                    };
+                    button(
+                        Action::Add,
+                        px(if w < px(484.) { 62. } else { 136. }),
+                        "add",
+                        "computer",
+                    );
+                    button(
+                        Action::Phone,
+                        px(if w < px(484.) { 60. } else { 118. }),
+                        "phone",
+                        "map",
+                    );
+                    let search_w = if w < px(350.) {
+                        (inner_w - close_sz - 3 * gap - px(122.)).max(h)
+                    } else {
+                        h
+                    };
+                    button(Action::Search, search_w, "search", "computers");
+                }
 
                 let list_h = (shown as i32 * row_h) + (shown.saturating_sub(1) as i32 * row_gap);
-                let list_top = body_top + ((body_avail - list_h) / 2).max(0);
+                let list_top = body_top;
 
                 let has_scroll = self.hosts.len() > shown;
                 let scroll_gutter = if has_scroll { px(10.0) } else { 0 };

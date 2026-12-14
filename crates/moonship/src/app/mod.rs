@@ -17,6 +17,7 @@ mod hook_card;
 pub mod icons;
 mod menus;
 mod rename_card;
+mod search;
 mod settings_screen;
 mod sidebar;
 pub mod sounds;

@@ -255,7 +255,7 @@ struct Connections: View {
 
     var body: some View {
         let filter = CommandSearch(query)
-        let hosts = fleet.computers.filter { filter.matches($0.profile) }
+        let hosts = fleet.computers.filter { filter.matches($0) }
         return List {
             if fleet.computers.isEmpty {
                 Section {
@@ -279,7 +279,14 @@ struct Connections: View {
                     Button("Add computer", systemImage: "plus") { fleet.panel = .computer(nil) }
                 }
             } else if filter.isEmpty {
-                Section { shortcuts }
+                Section {
+                    shortcuts
+                    if fleet.computers.contains(where: { !$0.forwards.isEmpty }) {
+                        Button("Forwarded ports", systemImage: "point.3.connected.trianglepath.dotted") {
+                            fleet.panel = .forwardedPorts
+                        }.labelStyle(FormActionLabel()).accessibilityIdentifier("computer-forwards")
+                    }
+                }
             } else if hosts.isEmpty {
                 EmptySearch("No matching computers", text: $query, id: "computers")
             }
@@ -306,7 +313,7 @@ struct Connections: View {
             wide = $0
         }
         .scrollDismissesKeyboard(.interactively)
-        .listFilter("Filter computers", text: $query, id: "computers")
+        .listFilter("Name, port or status", text: $query, id: "computers")
         .sheetTitle("Computers")
         .toolbar {
             if !fleet.computers.isEmpty {

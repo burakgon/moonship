@@ -35,7 +35,7 @@
 
 ## Connect computers
 
-Click **Add computer** at the bottom of the Sidebar. Hover over a computer to open a Terminal with **+**, connect or disconnect with the power button, or edit its address with **•••**. **Computers** lists the saved addresses, connection state and incoming sessions. If a link breaks, the programs keep running there. Moonship keeps the last screen visible until it can accept input again.
+Click **Add computer** at the bottom of the Sidebar. Hover over a computer to open a Terminal with **+**, connect or disconnect with the power button, or edit its address with **•••**. **Computers** lists the saved addresses, connection state and incoming sessions. Use the magnifier, ⌘F on Mac or Ctrl+F on Linux to [find a computer](docs/bridges.md) by name, address, account, port or status. If a link breaks, the programs keep running there. Moonship keeps the last screen visible until it can accept input again.
 
 **One Terminal on two screens.** Click, scroll, switch focus or type to fit the visible Terminals to the window you use. Other windows scale the whole grid to keep every row and column in view. Hovering leaves the size alone. Hide or close the active window to return control to the previous viewer.
 
@@ -250,6 +250,21 @@ Moving a pane keeps its tabs and their page IDs. Closing the original terminal c
 A narrow terminal stacks its browser below it. When neither split fits, the browser fills that terminal’s card. Hide the pane to return to the terminal. Switching terminals preserves the selected page and split ratio while the app stays open. In a narrow pane, the tab titles get their own row above the page tools.
 
 Press ⇧⌘P to find commands such as “new browser tab”, “restore saved”, “annotate” and “split right”. Use Tab and ⇧Tab or the arrow keys to select a result. Page Up and Page Down jump through the list. Return runs the choice and Esc closes it.
+
+### Preview a development server
+
+On a local terminal, choose **File → Open Development Server…** on macOS
+or **Browser → Open Development Server…** on Linux. You can also search
+for `localhost` in the Command Palette. Type a tool or port, such as
+`vite 5173`, then press Return to open a new tab beside the terminal.
+Use the HTTP button or ← and → to choose HTTP or HTTPS. Refresh with
+⌘R on Mac or Ctrl+R on Linux.
+
+The picker reads your account's local listeners with `lsof` when you
+open or refresh it. It lists recognized development tools on ports
+1024 and above. A process can use a port for something other than HTTP.
+Only selecting a result opens a page. To preview a service from a
+phone or tablet, see [Find computers and servers](mobile/README.md#find-computers-and-servers).
 
 ### Work with an agent
 

@@ -146,15 +146,22 @@ helper's signing material. Never publish it in a connection card.
 ## Find computers and servers
 
 Press **⇧⌘K** or open **Computers**. Tap the magnifier or press **⌘F**
-to filter saved computers by name, account, host, port or terminal mode.
-Try `build atlas 2244` to distinguish two accounts on the same host.
-The search stays on this device. Only a port other than 22 appears
-beside the account. Select **Connect** to open the terminal or sign in.
+to filter saved computers by name, account, host, port, terminal mode
+or connection status. Try `build atlas 2244` to distinguish two accounts
+on the same host, or `offline 2244` to find a disconnected one.
+Press **⌘F** again to select the query. **Esc** closes search first.
+Search stays on this device. Only a port other than 22 appears beside
+the account. Select **Connect** to open the terminal or sign in.
 A preview on a paired computer leaves a disconnected terminal stopped.
 
 When you have several computers, tap **…** beside the one you want to
 manage. Its Direct, desktop, live screen and sign-in controls expand
 in place. With one computer, those controls are already visible.
+
+Use the magnifier or **⌘F** in discovery results and in **Servers**.
+Combine terms, for example `atlas linux` or `studio python 8080`.
+Filtering uses the results on this device. It doesn't check new addresses,
+refresh the server list or open a preview.
 
 - **Computers → Find → Local network** starts Bonjour discovery
   on request. It looks for SSH and Moonship announcements. In Remote
@@ -177,6 +184,20 @@ in place. With one computer, those controls are already visible.
   A paired Mac must allow **Preview development servers over Direct** for
   a Direct preview. A standalone preview can open while the Terminal is
   stopped. Its listener closes when dismissed or sent to the background.
+
+In **Commands** (⇧⌘P), search for `localhost` to bring up development
+servers or `Tailscale` to open discovery. You choose which network to use.
+
+### Manage forwarded ports
+
+Use **Port forwarding** in a connected SSH session to create a forward.
+In any session open **Commands → Forwarded ports** or **Computers →
+Forwarded ports** to manage existing forwards. Search by computer,
+account, local port or remote port. Type `remote:30` for remote ports
+starting with 30, or `local:30` for local ones. Copy the local address or close one
+port from the row. **Close listed ports** asks you to review the ports
+on that computer before closing them. Other computers, filtered-out
+rows and browser previews stay open.
 
 ## Remote desktop and live windows
 

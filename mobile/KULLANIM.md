@@ -152,9 +152,12 @@ iPhone’da SSH erişimin varsa **Mac’te erişimi iptal et**’i de kullanabil
 ## Bilgisayarları ve çalışan sunucuları bul
 
 **Bilgisayarlar**’ı aç ya da **⇧⌘K**’ye bas. Büyütece dokunarak veya
-**⌘F** ile kayıtlı bilgisayarları ada, kullanıcıya, adrese, porta veya
-terminal türüne göre filtreleyebilirsin. Örneğin `build atlas 2244`
-aynı adlı iki kayıttan doğru olanı bulur. Arama cihazında kalır.
+**⌘F** ile kayıtlı bilgisayarları ada, kullanıcıya, adrese, porta,
+terminal türüne veya bağlantı durumuna göre filtreleyebilirsin.
+`build atlas 2244` aynı adlı iki kayıttan doğru olanı bulur.
+`çevrimdışı 2244` o portta bağlantısı kapalı olanları gösterir.
+**⌘F**’ye tekrar basarsan arama metni seçilir. **Esc** önce aramayı
+kapatır. Arama cihazında kalır.
 SSH portu 22’den farklıysa kullanıcı ve adresin yanında görünür.
 **Bağlan**’a dokunduğunda terminal veya giriş ekranı açılır. Eşleşmiş
 bilgisayarda önizleme açmak kapalı terminali başlatmaz.
@@ -162,6 +165,11 @@ bilgisayarda önizleme açmak kapalı terminali başlatmaz.
 Birden çok bilgisayar kayıtlıysa ilgili satırdaki **…** ile Direct,
 uzak masaüstü, canlı ekran ve giriş seçeneklerini açabilirsin.
 Tek bilgisayarda bu seçenekler zaten açıktır.
+
+Bulunan bilgisayarlar ve **Sunucular** listelerinde de büyüteci veya
+**⌘F**’yi kullanabilirsin. Örneğin `atlas linux` ya da `studio python 8080`
+yazabilirsin. Arama yalnızca cihazındaki listeyi süzer. Yeni bir adrese
+bağlanmaz, sunucuları yeniden sorgulamaz ve önizleme açmaz.
 
 - **Bilgisayarlar → Bul → Yerel ağ → Bu ağda ara** ile Bonjour
   duyurularını gör. Bir bilgisayarı seçmek adresini doldurur. Adresi elle de
@@ -180,6 +188,10 @@ Tek bilgisayarda bu seçenekler zaten açıktır.
   Terminal kapalıysa önizleme kendi penceresinde açılır, çıkınca veya uygulamayı
   arka plana alınca tünel kapanır. Bu özelliği yerel ağda Tailscale olmadan da kullanabilirsin.
 
+**Komutlar**’da (⇧⌘P) `localhost` yazarak geliştirme sunucularına,
+`tailscale` yazarak bilgisayar bulma ekranına ulaşabilirsin. Hangi ağı
+kullanacağını sen seçersin.
+
 ### Elle port yönlendirme
 
 SSH bağlantısı açıkken **Komutlar → Port yönlendirme**’yi aç.
@@ -187,6 +199,15 @@ Bilgisayarda çalışan uygulamanın portunu gir. Telefonun boş bir yerel
 port seçmesi için ikinci alanı boş bırak veya 1024 ile 65535 arasında
 bir sayı yaz. **Port yönlendir**’e dokun. Oluşan yerel adresi satırdaki
 kopyalama düğmesinden al. İşin bitince aynı satırdan portu kapat.
+
+Başka bir oturumdayken **Komutlar → Yönlendirilen portlar** veya
+**Bilgisayarlar → Yönlendirilen portlar**’ı aç. Bilgisayar, hesap,
+yerel port veya uzak port ile ara. Sadece 30 ile başlayan uzak portları
+görmek için `uzak:30`, yerel portlar için `yerel:30` yaz.
+**Listelenen portları kapat**’a
+dokunduğunda onay ekranında bilgisayarın adını ve portları görürsün.
+Yalnızca bu listedeki portlar kapanır. Diğer bilgisayarlar, aramada
+gizlenen portlar ve tarayıcı önizlemeleri açık kalır.
 
 ## OpenScreens ile masaüstü
 

@@ -903,6 +903,74 @@ final class Flows: XCTestCase {
         capture("Invalid tunnel ports")
     }
 
+    func testFindServersFromCommands() throws {
+        try start()
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        let field = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        field.typeText("localhost\n")
+        XCTAssertTrue(button("running-server").label.contains("Python"))
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-menu").isHittable)
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.typeText("tailscale\n")
+        XCTAssertTrue(app.navigationBars["Find computers"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(button("lan-discover").exists)
+    }
+
+    func testManageOnlyListedPorts() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Commands").tap()
+        button("Port forwarding").tap()
+        let field = app.textFields["forward-remote"].firstMatch
+        for (index, port) in ["3000", "3010", "8080"].enumerated() {
+            if !field.isHittable { presentedContent().swipeUp() }
+            XCTAssertTrue(field.waitForExistence(timeout: 4))
+            field.tap()
+            field.typeText(port)
+            button("forward-start").tap()
+            let local = app.buttons.matching(identifier: "forward-copy").element(boundBy: index)
+            XCTAssertTrue(local.waitForExistence(timeout: 5), app.debugDescription)
+        }
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-menu").isHittable)
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        let search = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.typeText("close port\n")
+        XCTAssertTrue(app.navigationBars["Forwarded ports"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("Forwarded ports", fold: false)
+        button("ports-filter").tap()
+        let filter = app.descendants(matching: .any)["ports-field"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 4))
+        filter.typeText("studio remote:30\n")
+        XCTAssertTrue(app.staticTexts["Remote port 3000"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Remote port 8080"].exists)
+        visibleButton("forward-close-listed").tap()
+        let alert = app.alerts["Close these ports?"].firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Review listed ports", fold: false)
+        XCTAssertFalse(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS '→ 8080'")).firstMatch.exists)
+        alert.buttons["Cancel"].tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "forward-copy").count, 2)
+        visibleButton("forward-close-listed").tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        alert.buttons["Close ports"].tap()
+        visibleButton("ports-clear-search").tap()
+        XCTAssertTrue(app.staticTexts["Remote port 8080"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(identifier: "forward-copy").count, 1)
+        button("forward-close").tap()
+        XCTAssertTrue(app.staticTexts["No forwarded ports"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.buttons["ports-filter"].exists)
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-menu").isHittable)
+    }
+
     func testForwardPort() throws {
         try start()
         button("terminal-menu").tap()
@@ -990,6 +1058,37 @@ final class Flows: XCTestCase {
         first.tap()
     }
 
+    func testFindInFilesChangesAndFloatingTerminals() throws {
+        try start()
+        let file = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Window.swift'")).firstMatch
+        for (title, id, query) in [
+            ("Files", "file", "window"), ("Changes", "changes", "window"), ("floating-picker", "floating", "review"),
+        ] {
+            button("terminal-menu").tap()
+            button(title).tap()
+            let result = id == "floating" ? app.buttons["float-3"].firstMatch : file
+            XCTAssertTrue(result.waitForExistence(timeout: 8), app.debugDescription)
+            connectSimulatedKeyboard()
+            app.typeKey("f", modifierFlags: .command)
+            let field = app.descendants(matching: .any)[id + "-field"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+            field.typeText("missing-no-match")
+            let clear = button(id + "-clear-search")
+            XCTAssertTrue(clear.isHittable, app.debugDescription)
+            XCTAssertFalse(result.exists)
+            if id == "changes" { capture("No matching changes", fold: false) }
+            clear.tap()
+            XCTAssertTrue(result.waitForExistence(timeout: 4))
+            field.tap()
+            field.typeText(query + "\n")
+            XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+            button(id + "-filter").tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+            button("Close").tap()
+            XCTAssertTrue(button("terminal-menu").isHittable)
+        }
+    }
+
     func testFloatingTerminal() throws {
         try start()
         button("terminal-menu").tap()
@@ -1049,6 +1148,33 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(app.staticTexts[account].exists, app.debugDescription)
         capture("Saved computer sign in", fold: false)
+    }
+
+    func testSavedComputerSearchShortcutsStayInsideComputers() throws {
+        try startWithSavedComputers(large: false)
+        connectSimulatedKeyboard()
+        app.typeKey("f", modifierFlags: .command)
+        let field = app.descendants(matching: .any)["computers-field"].firstMatch
+        guard field.waitForExistence(timeout: 4) else {
+            capture("Computers shortcut")
+            return XCTFail(app.debugDescription)
+        }
+        field.typeText("offline 2244")
+        let host = app.staticTexts.matching(NSPredicate(format: "value CONTAINS '2244'")).firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 4), app.debugDescription)
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(field.exists)
+        XCTAssertEqual(field.value as? String, "offline 2244")
+        field.typeText("connected")
+        XCTAssertTrue(
+            app.staticTexts["Connected • Moonship"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(host.exists)
+        button("computers-filter").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Computers"].exists, app.debugDescription)
+        XCTAssertTrue(host.waitForExistence(timeout: 4))
+        button("Close").tap()
+        XCTAssertTrue(app.navigationBars["Computers"].waitForNonExistence(timeout: 5))
     }
 
     func testSavedComputerLargeText() throws {
@@ -1156,6 +1282,44 @@ final class Flows: XCTestCase {
         button("Tailscale").tap()
         button("tailnet-refresh").tap()
         XCTAssertTrue(app.buttons["tailnet-servers"].waitForExistence(timeout: 6), app.debugDescription)
+    }
+
+    func testFilterDiscoveredComputersAndServers() throws {
+        try findTailnet()
+        let atlas = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Atlas'")).firstMatch
+        button("discovery-filter").tap()
+        let query = app.descendants(matching: .any)["discovery-field"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: 4), app.debugDescription)
+        query.typeText("atlas macos\n")
+        XCTAssertFalse(atlas.exists)
+        visibleButton("discovery-clear-search").tap()
+        query.tap()
+        query.typeText("linux atlas 1.7\n")
+        XCTAssertTrue(atlas.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Orion'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["tailnet-servers"].exists)
+        capture("Filter discovered computers", fold: false)
+        button("discovery-clear").tap()
+        query.typeText("studio macos\n")
+        XCTAssertFalse(atlas.exists)
+        visibleButton("tailnet-servers").tap()
+        let server = button("running-server")
+        XCTAssertTrue(server.label.contains("Python"))
+        connectSimulatedKeyboard()
+        app.typeKey("f", modifierFlags: .command)
+        let field = app.descendants(matching: .any)["servers-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        field.typeText("atlas python\n")
+        XCTAssertFalse(server.exists)
+        visibleButton("servers-clear-search").tap()
+        XCTAssertTrue(server.waitForExistence(timeout: 4), app.debugDescription)
+        field.tap()
+        field.typeText("studio python\n")
+        XCTAssertTrue(server.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        capture("Filter development servers", fold: false)
+        server.tap()
+        XCTAssertTrue(button("Open tunnel").exists)
+        button("Cancel").tap()
     }
 
     func testFindOnlineComputers() throws {

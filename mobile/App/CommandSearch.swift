@@ -1,4 +1,5 @@
 import MoonshipBridge
+import MoonshipLink
 import SwiftUI
 
 struct CommandSearch {
@@ -30,10 +31,56 @@ struct CommandSearch {
 
     var isEmpty: Bool { terms.isEmpty }
 
-    func matches(_ profile: Profile) -> Bool {
-        // Match the visible account, including a nonstandard port. Do
-        // not inspect saved keys, sessions, forwarded ports or bookmarks.
-        isEmpty || score(profile.name, profile.accountLabel + " " + profile.mode.rawValue) != nil
+    func matches(_ profile: Profile, status: String = "") -> Bool {
+        guard !isEmpty else { return true }
+        // Only the display name, visible account (including a nonstandard
+        // port), terminal mode and public status belong in the index.
+        let label = Self.normalize(profile.name + " " + profile.accountLabel + " " + profile.mode.rawValue)
+        let words = Self.normalize(status).split(separator: " ")
+        return terms.allSatisfy { term in label.contains(term) || words.contains { $0 == term } }
+    }
+
+    @MainActor func matches(_ host: Computer) -> Bool {
+        // Whole status words keep "connected" from matching "disconnected".
+        // Never index identity prompts, failure details or hidden routes.
+        let state: String =
+            switch host.state {
+            case .online: "online connected bağlı çevrimiçi"
+            case .idle: "offline disconnected bağlantı kesildi çevrimdışı"
+            case .dialing: "connecting bağlanıyor"
+            case .suspended: "offline çevrimdışı"
+            case .verify: "verify identity kimliği doğrula"
+            case .login: "sign in giriş yap"
+            case .stopped: "stopped durduruldu"
+            case .replaced: "review terminals terminalleri incele"
+            }
+        return matches(host.profile, status: state)
+    }
+
+    func matches(_ profile: Profile, localPort: Int, remotePort: Int) -> Bool {
+        guard !isEmpty else { return true }
+        let label = Self.normalize("\(profile.name) \(profile.accountLabel) 127.0.0.1:\(localPort) \(remotePort)")
+        return terms.allSatisfy { term in
+            if let colon = term.firstIndex(of: ":") {
+                let number = term[term.index(after: colon)...]
+                switch term[..<colon] {
+                case "local", "yerel": return String(localPort).hasPrefix(number)
+                case "remote", "uzak": return String(remotePort).hasPrefix(number)
+                default: break
+                }
+            }
+            return label.contains(term)
+        }
+    }
+
+    func matches(_ computer: TailComputer) -> Bool {
+        isEmpty
+            || score(computer.name, [computer.address, computer.system, computer.dns ?? ""].joined(separator: " "))
+                != nil
+    }
+
+    func matches(_ server: DevelopmentServer, on computer: String) -> Bool {
+        isEmpty || score(server.runtime, server.endpoint + " " + computer) != nil
     }
 
     // Match only the sidebar metadata already on this device. No transcript,
@@ -213,6 +260,23 @@ extension Fleet {
                 }
             }
         }
+        let candidates = computers.filter(\.canInspectServices)
+        if !candidates.isEmpty {
+            item(
+                "servers", String(localized: "Find development servers"), "server.rack",
+                "open development server localhost vite python node preview sunucu web"
+            ) {
+                self.panel = .servers(candidates.filter { $0.canInspectServices }.map(\.id))
+            }
+        }
+        if computers.contains(where: { !$0.forwards.isEmpty }) {
+            item(
+                "forwarded-ports", String(localized: "Forwarded ports"), "point.3.connected.trianglepath.dotted",
+                "manage close port forward tunnel tunnels yönlendirme tünel portları kapat"
+            ) {
+                self.panel = .forwardedPorts
+            }
+        }
         if let host = current, let terminal = currentTerminal {
             let id = terminal.id
             item("select-grid", String(localized: "Select visible text"), "text.cursor", "select all seç ekran") {
@@ -300,6 +364,10 @@ extension Fleet {
             self.panel = .shortcuts
         }
         item("new-host", String(localized: "Add computer"), "plus") { self.panel = .computer(nil) }
+        item(
+            "discovery", String(localized: "Find computers"), "dot.radiowaves.left.and.right",
+            "local network bonjour tailscale nearby discover bilgisayar bul yerel ağ"
+        ) { self.panel = .discover }
         item("pair", String(localized: "Scan pairing code"), "qrcode.viewfinder", "qr code pair scan connect eşle tara")
         { self.panel = .pairing }
         item(

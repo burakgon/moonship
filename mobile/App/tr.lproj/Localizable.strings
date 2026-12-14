@@ -224,7 +224,9 @@
 "Close Connection" = "Bağlantıyı kapat";
 "Close Window" = "Pencereyi kapat";
 "Close a browser tab to make room." = "Yer açmak için tarayıcı sekmelerinden birini kapat.";
-"Close all ports" = "Tüm portları kapat";
+"Close listed ports" = "Listelenen portları kapat";
+"Close these ports?" = "Bu portlar kapatılsın mı?";
+"Close ports" = "Portları kapat";
 "Close an SSH tab before opening another one." = "Yeni bir sekme açmak için önce bir SSH sekmesini kapat.";
 "Close find" = "Aramayı kapat";
 "Close now" = "Şimdi kapat";
@@ -494,6 +496,8 @@
 "Fill screen" = "Ekranı doldur";
 "Filter changes" = "Değişiklikleri filtrele";
 "Filter computers" = "Bilgisayarları filtrele";
+"Name, port or status" = "Ad, port veya durum";
+"Computer, app or port" = "Bilgisayar, uygulama, port";
 "Filter files" = "Dosyaları filtrele";
 "Find" = "Bul";
 "Find Android emulators" = "Android emülatörlerini bul";
@@ -838,7 +842,10 @@
 "No matching activity" = "Eşleşen etkinlik yok";
 "No matching commands" = "Eşleşen komut yok";
 "No matching computers" = "Eşleşen bilgisayar yok";
+"No verified servers" = "Doğrulanmış sunucu yok";
+"No matching servers" = "Eşleşen sunucu yok";
 "No matching files" = "Eşleşen dosya yok";
+"No matching changes" = "Eşleşen değişiklik yok";
 "No matching messages" = "Eşleşen mesaj yok";
 "No matching models" = "Eşleşen model yok";
 "No matching page elements" = "Eşleşen sayfa öğesi yok";
@@ -996,6 +1003,10 @@
 "Pointer Speed" = "İmleç hızı";
 "Port" = "Port";
 "Port forwarding" = "Port yönlendirme";
+"Forwarded ports" = "Yönlendirilen portlar";
+"No forwarded ports" = "Yönlendirilen port yok";
+"No matching ports" = "Eşleşen port yok";
+"Computer or port" = "Bilgisayar veya port";
 "Port reserved" = "Port ayrıldı";
 "Practice" = "Deneme alanı";
 "Preparing" = "Hazırlanıyor";
