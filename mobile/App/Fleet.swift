@@ -10,6 +10,7 @@ enum Panel: Identifiable {
     case settings
     case diagnostics
     case activity
+    case agentInbox
     case usage(UUID)
     case savedChats(UUID)
     case computer(UUID?)
@@ -70,6 +71,7 @@ enum Panel: Identifiable {
 @MainActor @Observable
 final class Fleet {
     var computers = [Computer]()
+    let mailbox = AgentMailbox()
     var focused: UUID?
     var current: Computer? { computers.first { $0.id == focused } }
     var currentTerminal: Terminal? { current?.selectedTerminal }
@@ -136,6 +138,7 @@ final class Fleet {
     func shutdown() {
         guard !finished else { return }
         finished = true
+        mailbox.clear()
         cancelClose()
         authentication?.invalidate()
         authentication = nil
@@ -461,6 +464,7 @@ final class Fleet {
                 target.disconnect()
                 target.state = .stopped(String(localized: "Select a verified SSH jump host."))
             }
+            mailbox.forget(host.id)
             computers.removeAll { $0 === host }
             if host.id == focused {
                 focused = nil
@@ -548,7 +552,7 @@ final class Fleet {
         let message = UNMutableNotificationContent()
         message.title = "Moonship"
         message.body =
-            switch facts.status {
+            switch facts.attentionStatus {
             case "blocked": String(localized: "An agent is waiting for you.")
             case "error": String(localized: "An agent reported an error.")
             default: String(localized: "An agent finished a task.")

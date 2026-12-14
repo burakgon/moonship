@@ -1110,7 +1110,9 @@ final class Computer: Identifiable {
             if terminals[update.id]?.menuName != caption { terminals[update.id]?.menuName = caption }
         }
         if let old, update.needsAttention,
-            update.marks > old.marks || (old.status != update.status && update.status != "idle")
+            update.marks > old.marks
+                || (old.attentionStatus != update.attentionStatus && update.attentionStatus != "idle")
+                || (update.attentionStatus == "blocked" && update.attentionKind != old.attentionKind)
         {
             onStatus?(update)
         }

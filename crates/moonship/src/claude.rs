@@ -51,8 +51,8 @@ fn tell(deadline: Instant) -> Option<()> {
 
 /// The event Claude Code gives a hook on its input: one JSON object, taken
 /// as soon as it is whole.
-fn event(deadline: Instant) -> Option<json::Value> {
-    let (sender, chunks) = mpsc::channel();
+pub(crate) fn event(deadline: Instant) -> Option<json::Value> {
+    let (sender, chunks) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut chunk = [0u8; 4096];
         while let Ok(n @ 1..) = std::io::stdin().read(&mut chunk) {

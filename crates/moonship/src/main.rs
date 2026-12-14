@@ -7,6 +7,7 @@ mod app;
 mod attach;
 mod bridge;
 mod browser;
+mod capabilities;
 mod claude;
 mod cli;
 mod consult;
@@ -21,6 +22,7 @@ mod layout;
 mod link;
 mod models;
 mod palette;
+mod questions;
 mod restore;
 mod resume;
 mod review;
@@ -89,6 +91,7 @@ fn main() -> ExitCode {
             Err(message) => Err(message),
         },
         ["consult-helper"] => consult::helper(),
+        ["capabilities" | "tools", args @ ..] => capabilities::run(args),
         ["agents"] => directory::show(false),
         ["agents", "--json"] => directory::show(true),
         ["status"] => status(),
@@ -142,6 +145,12 @@ fn main() -> ExitCode {
         ["hooks", "remove"] => claude::hooks(Some(false)),
         ["hook", "claude"] => {
             claude::hook();
+            return ExitCode::SUCCESS;
+        }
+        ["questions", args @ ..] => questions::run(args),
+        ["signal", args @ ..] => questions::signal(args),
+        ["hook", provider @ ("codex-question" | "claude-question")] => {
+            questions::hook(if *provider == "claude-question" { questions::Provider::Claude } else { questions::Provider::Codex });
             return ExitCode::SUCCESS;
         }
         ["hook", "codex"] => {
@@ -223,19 +232,23 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship wait <id>                wait for the Terminal's program to exit, and
                                          exit the same way
        moonship resize <id> <cols> <rows> give the Terminal a new size
+       moonship capabilities [topic] [--json]
+                                         available actions, examples and limits here
        moonship agents [--json]          programs available to ask, and live Agents
        moonship ask [options] <agent|@id> <question|->
                                          ask in a new Helper or continue in one
        moonship assign [options] <agent|@id> <task|->
                                          give it a task with edits in this folder
                                          options before the target: --async, --key <key>,
+                                         --tab for a new tracked conversation in a tab,
                                          --model <name>, --parent <id>, --timeout <seconds>,
                                          --json. Use - to read a message from stdin
        moonship answer <receipt> [--timeout <seconds>] [--json]
                                          wait for that turn, leaving the Helper open
        moonship history <receipt> [--json]
                                          the conversation, in order
-       moonship inbox [--json]           unread results and questions for this Terminal
+       moonship inbox [--json] [--wait <seconds>] [--parent <id>]
+                                         unread results and questions for this Terminal
        moonship reply [options] <receipt> <text|->
                                          clarify the same Ask or Task with its permissions
        moonship cancel <receipt>         stop that turn and leave the Helper open
@@ -332,6 +345,13 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          foreign, unreadable or unsupported, and
                                          the file
        moonship skill show               the guide Moonship's skill gives agents
+       moonship questions                installed question hooks on this computer
+       moonship questions enable|disable claude|codex
+                                         optional local question hooks
+       moonship signal open <id> [count]
+       moonship signal resolve <id> [item]
+                                         any program can signal a pending question
+                                         in its own Terminal, items start at 1
        moonship hook codex               what Codex's hook runs: tells Codex where it
                                          runs, where Moonship's skill is set up
        moonship handoff                  move every Terminal to the moonship binary now

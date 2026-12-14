@@ -88,6 +88,8 @@ impl Bar {
                     "New Pane Below (⇧⌘D)"
                 }
             }
+            Button::Terminals => "Go to Terminal",
+            Button::NewTerminal => "New Terminal",
             Button::Computers => "Computers",
             Button::Unread => "Show all unread terminals on this computer",
             Button::Commands => {

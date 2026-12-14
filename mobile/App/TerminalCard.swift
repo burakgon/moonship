@@ -12,7 +12,7 @@ struct TerminalCard: View {
     private var facts: Facts { host.facts[id] ?? Facts(id: id) }
 
     var body: some View {
-        let accent = facts.status.isEmpty ? theme.tint : facts.accent
+        let accent = facts.attentionStatus.isEmpty ? theme.tint : facts.accent
         let name = facts.displayName
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -45,11 +45,11 @@ struct TerminalCard: View {
                         Label((facts.program as NSString).lastPathComponent, systemImage: "terminal").lineLimit(
                             textSize.isAccessibilitySize ? nil : 1)
                     }
-                    if !facts.folder.isEmpty && (!facts.status.isEmpty || facts.exitStatus != nil) {
+                    if !facts.folder.isEmpty && (!facts.attentionStatus.isEmpty || facts.exitStatus != nil) {
                         Label((facts.folder as NSString).lastPathComponent, systemImage: "folder").lineLimit(
                             textSize.isAccessibilitySize ? nil : 1)
                     }
-                    if !facts.status.isEmpty && !facts.app.isEmpty && facts.program != facts.app {
+                    if !facts.attentionStatus.isEmpty && !facts.app.isEmpty && facts.program != facts.app {
                         Text(verbatim: facts.app).lineLimit(textSize.isAccessibilitySize ? nil : 1)
                     }
                 }.font(.footnote.weight(.medium)).foregroundStyle(.primary)
@@ -60,7 +60,7 @@ struct TerminalCard: View {
                     facts: facts, includeApp: host.terminals[id]?.visible != nil,
                     lines: textSize.isAccessibilitySize ? nil : 2
                 )
-                .foregroundStyle(facts.status.isEmpty ? Color.primary : accent)
+                .foregroundStyle(facts.attentionStatus.isEmpty ? Color.primary : accent)
                 Spacer(minLength: 0)
                 Text(verbatim: "#\(id)").monospacedDigit().foregroundStyle(.primary).fixedSize()
             }.font(.caption.weight(.semibold))

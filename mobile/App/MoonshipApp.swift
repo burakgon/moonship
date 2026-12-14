@@ -330,6 +330,7 @@ struct PanelContent: View {
             }
         case .overview: Overview()
         case .activity: ActivityList()
+        case .agentInbox: AgentInboxView()
         case .usage(let h): if let c = host(h) { UsageView(host: c) } else { unavailable }
         case .savedChats(let h): if let c = host(h) { SavedChats(host: c) } else { unavailable }
         case .rename(let h, let id): if let c = host(h) { Rename(host: c, id: id) } else { unavailable }

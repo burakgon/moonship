@@ -35,6 +35,8 @@
 
 ## Connect computers
 
+In a narrow window, use **Terminals** at the top to jump between sessions, including those on other connected computers. The **+** button opens a tab, the two screens open **Computers** and the magnifying glass searches commands. Widen the window to restore the Sidebar.
+
 Click **Add computer** at the bottom of the Sidebar. Hover over a computer to open a Terminal with **+**, connect or disconnect with the power button, or edit its address with **•••**. **Computers** lists the saved addresses, connection state and incoming sessions. Use the magnifier, ⌘F on Mac or Ctrl+F on Linux to [find a computer](docs/bridges.md) by name, address, account, port or status. If a link breaks, the programs keep running there. Moonship keeps the last screen visible until it can accept input again.
 
 **One Terminal on two screens.** Click, scroll, switch focus or type to fit the visible Terminals to the window you use. Other windows scale the whole grid to keep every row and column in view. Hovering leaves the size alone. Hide or close the active window to return control to the previous viewer.
@@ -82,6 +84,8 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 ## Made for agents
 
+**Find the right tool.** Run `moonship capabilities` for a short list of what works here. Pick `moonship capabilities browser` to see the page controls or `moonship capabilities agents` to start visible work. Any agent can read the [same guide and JSON interface](docs/agent-tools.md). Use `moonship --on studio capabilities --json` to check a saved computer without mixing its programs with yours.
+
 **Every agent at a glance.** Working, waiting for you, done or failed, on every row. An agent that needs you gathers at the top, with a soft tone and a badge on the Dock; Moonship stays quiet when you are already looking at it.
 
 **Told by the agent, never guessed.** Claude Code reports its own status over the OSC 7501 protocol. An agent that only rings or notifies is understood too, and shown as a guess. Moonship never reads an agent's screen to decide what it is doing: a wrong status is worse than none.
@@ -99,7 +103,9 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 **Ask or Task.** Ask lets a built-in agent read project files and answer a question. Task allows edits for that turn. Moonship sends the message and recent conversation. Paste any terminal output you want the agent to see. Tab switches mode, Shift+Return inserts a line and Return sends. Custom agents use your account's permissions.
 
-The conversation opens under its Terminal. The card shows each message, its mode, progress and reply. Type a follow-up in the same card. **Queue** adds a message while the agent is busy. Use **Agents ▾ → Continue** to reopen it or click a linked @number to follow a [delegated task](docs/images/helpers-light.png).
+By default the conversation opens under its Terminal. Check **New tab** or press Shift+Tab to give the new conversation a tab of its own. The card shows each message, its mode, progress and reply. Type a follow-up in the same card. **Queue** adds a message while the agent is busy. Use **Agents ▾ → Continue** to reopen it or click a linked @number to follow a [delegated task](docs/images/helpers-light.png).
+
+**See what needs you.** Open **Agents ▾ → Agent Inbox…**, press Option+Command+I on macOS or Control+Alt+Shift+I on Linux. Review questions, approvals, active work and results from connected computers. Search by task, agent, project or computer. Press Tab to filter. Return opens the selection. Reply to a managed question in place. An unanswered draft stays in this window, and viewing a result leaves it available to the original agent. For interactive prompts or permissions, **Open terminal** takes you directly to that program. See the [optional question integrations](docs/agent-tools.md) for agents that keep working while they wait.
 
 **Manage work in flight.** Press Control-C to stop the current turn. The Helper stays open. Control-N selects the next queued message, Control-X removes it, and Control-E recalls it for editing. Return sends the edited message at the end of the queue. Control-U returns to your saved draft. Review paused messages before you press Control-R to restart the queue. Stopping a task leaves any edits it already made in place.
 
@@ -108,6 +114,8 @@ The conversation opens under its Terminal. The card shows each message, its mode
 **Agents that know where they are.** Set Up Agents… in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill that teaches them all of that, and tells Claude Code and Codex at the start of each conversation that it runs in a Moonship terminal. Your agent can discover installed programs, see which Helpers accept follow-ups and ask for help without taking your focus. It can also run a dev server or tests in a separate Helper.
 
 Moonship refreshes its installed skill on app updates and at launch. It preserves edits and leaves removed skills alone. Agents that cache skills may need a new conversation. Use `moonship skill version` for the bundled revision, `moonship skill status` for each agent and `moonship skill refresh` to repeat the check.
+
+**Delegate in a separate tab.** Run `moonship ask --tab --async codex "Review the retry path"` in a Moonship terminal. Replace `ask` with `assign` to allow edits. Keep the receipt. The new tab stays linked to the opener without changing your focus. Use `moonship inbox --wait 30 --json` to wait up to 30 seconds for questions and uncollected results. This read leaves them in the inbox. Use `moonship reply RECEIPT "your answer"` to resolve a question and `moonship answer RECEIPT` to collect a result. A plain `moonship open --tab` starts an independent program with no receipt.
 
 ### Work on two tasks at once
 

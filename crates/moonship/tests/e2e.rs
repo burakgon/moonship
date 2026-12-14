@@ -1325,12 +1325,36 @@ fn a_phone_and_desktop_trade_the_grid_through_hide_handoff_and_disconnect() {
     assert_eq!(rows(&first), 14);
     drop(phone);
     ms.wait_for_screen(&first, |lines| lines.len() == 53);
-    drop(desktop);
+    // Passive registrations can arrive either side of a disconnect. They
+    // must not win the delayed refit, even after a Core handoff.
     let mut following = viewer();
     present(&mut following, &first, Some((2, 45, 27)));
+    present(&mut following, &second, Some((2, 32, 18)));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    present(&mut desktop, &first, None);
     assert_eq!(rows(&first), 53);
+    drop(desktop);
+    let mut other = viewer();
+    present(&mut other, &first, Some((2, 40, 25)));
+    present(&mut other, &second, Some((2, 33, 19)));
+    drop(other);
+    assert_eq!(rows(&first), 53);
+    assert_eq!(rows(&second), 57);
+    // An actual interaction brings the whole split into this window.
     present(&mut following, &first, Some((1, 45, 27)));
     assert_eq!(rows(&first), 27);
+    assert_eq!(rows(&second), 18);
+    // Following a new pane must not demote a different claimed pane.
+    let mut passive = viewer();
+    present(&mut passive, &first, Some((0, 86, 35)));
+    present(&mut following, &second, Some((2, 45, 20)));
+    present(&mut passive, &first, Some((0, 88, 33)));
+    assert_eq!(rows(&first), 27);
+    present(&mut following, &first, Some((1, 45, 29)));
+    assert_eq!(rows(&second), 20);
+    drop(following);
+    ms.wait_for_screen(&first, |lines| lines.len() == 33);
 }
 
 /// Attaches to a Terminal as the App does, through the Core's socket.
@@ -4069,7 +4093,9 @@ fn what_outlives_a_closed_terminals_hangup_is_killed_a_second_later() {
     // A program that ignores the hangup, and one that leaves on it but
     // started a child of its group under nohup, which ignores it.
     let ignores = format!("trap '' HUP; echo $$ > '{d}/ignores'; echo ready; while :; do sleep 0.05; done");
-    let leaves = format!("nohup sleep 77 > /dev/null 2>&1 & echo $! > '{d}/nohup'; echo ready; wait");
+    // The child, not its parent, must announce readiness. The parent's
+    // background launch can return before nohup sets the signal disposition.
+    let leaves = format!("nohup sh -c 'echo $$ > \"$1\"; exec sleep 77' sh '{d}/nohup' > /dev/null 2>&1 & while [ ! -s '{d}/nohup' ]; do sleep 0.01; done; echo ready; wait");
     let [ignoring, leaving] = [ms.open(&["sh", "-c", &ignores]), ms.open(&["sh", "-c", &leaves])];
     for id in [&ignoring, &leaving] {
         ms.wait_for_screen(id, |rows| rows.contains(&"ready"));
@@ -4080,7 +4106,8 @@ fn what_outlives_a_closed_terminals_hangup_is_killed_a_second_later() {
     ms.ok(&["close", &leaving]);
     // As Rex does, the group is let go on its own for a second first.
     std::thread::sleep(Duration::from_millis(300));
-    assert!(still_running(&pid("ignores")) && still_running(&pid("nohup")));
+    assert!(still_running(&pid("ignores")), "ignoring process ended after {:?}", closed.elapsed());
+    assert!(still_running(&pid("nohup")), "nohup child ended after {:?}", closed.elapsed());
     wait_until_collected(&pid("ignores"));
     wait_until_collected(&pid("nohup"));
     assert!(closed.elapsed() >= Duration::from_millis(900), "{:?}", closed.elapsed());
@@ -6109,10 +6136,14 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     // As wide in a window narrowed, it is made no wider there than leaves
     // the Main area a Pane's least.
     assert_eq!(app.ask("resize 400 700"), "ok");
-    app.describe_until(|d| d.find("header", &shell).is_some_and(|header| header[0] + header[2] == 392 * scale));
-    assert_eq!(edge(&app.describe()).map(|edge| edge[0] + edge[2]), Some(340 * scale));
+    app.describe_until(|d| edge(d).is_none() && d.find("button","terminals").is_some() && d.find("header", &shell).is_some_and(|header| header[2] == 384 * scale));
+    assert_eq!(app.ask("resize 650 700"), "ok");
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 340 * scale));
     app.drag((335 * scale, height / 2), (395 * scale, height / 2));
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 312 * scale) && d.find("header", &shell).is_some_and(|header| header[2] == 80 * scale));
+    assert_eq!(app.ask("resize 600 700"), "ok");
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 312 * scale) && d.find("header", &shell).is_some_and(|header| header[2] == 280 * scale));
+    app.drag((307 * scale, height / 2), (285 * scale, height / 2));
+    app.drag((285 * scale, height / 2), (395 * scale, height / 2));
     assert_eq!(app.ask("resize 1100 700"), "ok");
     app.describe_until(|d| d.find("header", &shell).is_some_and(|header| header[0] + header[2] == 1092 * scale));
     assert_eq!(edge(&app.describe()).map(|edge| edge[0] + edge[2]), Some(312 * scale));
@@ -6124,7 +6155,7 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
         assert_eq!(app.ask(&format!("mouse up 0 {} {} {clicks}", middle.0, middle.1)), "ok");
     }
     app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 260 * scale));
-    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220\\nSidebarWidth 340\\nSidebarWidth 312\\nSidebarWidth -");
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220\\nSidebarWidth 340\\nSidebarWidth 360\\nSidebarWidth 290\\nSidebarWidth 312\\nSidebarWidth -");
     fitted_until(&|now| now == cols);
     assert!(narrower < cols);
 }
@@ -11258,10 +11289,16 @@ fn told_with_agents(id: &str, call: &str, names: &str) -> String {
     format!(
         "You're running in a Moonship Terminal, number {id}.\n\n\
          Your shell has MOONSHIP_TERMINAL={id}. Available agents here: {names}.\n\
+         Run `moonship capabilities --json` for verified actions and limits here.\n\
          Run `moonship agents --json` to refresh. Use `moonship ask --json NAME \"question\"`\n\
          for advice, then `moonship ask @NUMBER \"follow-up\"` with the returned terminal.\n\
-         Use `moonship assign` for authorized edits. Each Helper stays visible without\n\
-         taking focus. For a separate program use `moonship open -- <command>...`.\n\n\
+         When asked to delegate, use Moonship so the user can see and follow the work.\n\
+         Use `moonship assign` only for authorized edits. Add --tab for a new tab.\n\
+         For parallel work, add --async and keep the receipt. Check `moonship inbox\n\
+         --wait 30 --json` for questions and results. Reply with `moonship reply\n\
+         RECEIPT TEXT` only within your authority. Collect with `moonship answer RECEIPT`.\n\
+         Keep tracking open work. Report questions only the user can answer.\n\
+         Use `moonship open -- <command>...` for a separate interactive program.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
          to open Chromium inside Moonship. All agents can use all tabs. To work\n\
          on an existing page, use `moonship browser list` and its numeric page id.\n\
@@ -11375,8 +11412,8 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
         .filter(|word| word.starts_with(|c: char| c.is_ascii_lowercase())).collect();
     named.sort_unstable();
     named.dedup();
-    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "close", "find", "focus", "help", "history",
-        "inbox", "join", "layout", "open", "read", "rename", "reply", "resume-queue", "shutdown", "status", "unqueue", "wait", "write"]);
+    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "close", "find", "focus", "help", "history",
+        "inbox", "join", "layout", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "status", "unqueue", "wait", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }
@@ -14370,7 +14407,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v7.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v8.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15815,9 +15852,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v7.md");
+    let latest = include_str!("../skills/moonship-v8.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "7");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "8");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -15845,10 +15882,13 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     std::fs::write(&shared, include_str!("../skills/moonship-v6.md")).unwrap();
     refresh();
     assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
+    std::fs::write(&shared, include_str!("../skills/moonship-v7.md")).unwrap();
+    refresh();
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 7", "version 8"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 8", "version 9"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);

@@ -98,16 +98,16 @@ impl Terminal {
             status = if facts.exited.is_some() {
                 "exited"
             } else {
-                &facts.status
+                facts.attention_status()
             };
             app = &facts.app;
             if !status.is_empty() && status != "exited" {
                 icon = Icon::Agent;
             }
             if status == "blocked" {
-                kind = &facts.kind;
+                kind = facts.attention_kind();
             }
-            for value in [&facts.program, &facts.message, kind] {
+            for value in [&facts.program, &facts.message, kind, facts.status.as_str()] {
                 context.push(' ');
                 context.push_str(value);
             }

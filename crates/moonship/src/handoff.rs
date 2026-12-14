@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -189,7 +189,15 @@ pub struct State {
 pub struct Window {
     /// The request connection, separate from each Pane's screen stream.
     pub client: RawFd,
-    pub panes: BTreeMap<u32, crate::wire::WindowSize>,
+    pub panes: BTreeMap<u32, Presentation>,
+}
+
+/// A window can follow a remotely selected pane while retaining priority
+/// on another. Keep this per pane through a Core upgrade.
+#[derive(Clone, Copy, Debug)]
+pub struct Presentation {
+    pub size: crate::wire::WindowSize,
+    pub passive: bool,
 }
 
 #[derive(Debug)]
@@ -264,8 +272,9 @@ impl State {
         w.u32(self.windows.len() as u32);
         for window in &self.windows {
             w.u32(window.client as u32).u32(window.panes.len() as u32);
-            for (&id, size) in &window.panes {
-                size.write(w.u32(id));
+            for (&id, pane) in &window.panes {
+                pane.size.write(w.u32(id));
+                w.u32(pane.passive.into());
             }
         }
         w.finish()
@@ -346,7 +355,18 @@ impl State {
                 let client = r.u32()? as RawFd;
                 let mut panes = BTreeMap::new();
                 for _ in 0..r.u32()? {
-                    panes.insert(r.u32()?, crate::wire::WindowSize::read(r)?);
+                    let id = r.u32()?;
+                    let size = crate::wire::WindowSize::read(r)?;
+                    let passive = if version >= 8 {
+                        match r.u32()? {
+                            0 => false,
+                            1 => true,
+                            _ => return None,
+                        }
+                    } else {
+                        false
+                    };
+                    panes.insert(id, Presentation { size, passive });
                 }
                 windows.push(Window { client, panes });
             }
@@ -364,5 +384,33 @@ impl State {
             layout,
             followers,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_restore_old_offers_and_reject_an_invalid_follow_flag() {
+        fn frame(version: u32, flag: Option<u32>) -> Vec<u8> {
+            let mut w = Writer::default();
+            w.tag(TAG).u32(version).u32(2).u32(3).u32(4).bytes(&[]).bytes(&[]).u32(u32::MAX);
+            w.u32(0).u32(0).bytes(&[]).u32(0); // Terminals, clients, layout, followers.
+            w.u32(1).u32(5).u32(1).u32(1); // One window showing one pane.
+            w.u32(80 << 16 | 24).u32(9 << 16 | 18).u32(0xffffff).u32(0).u32(0xffffff);
+            if let Some(value) = flag {
+                w.u32(value);
+            }
+            w.finish()
+        }
+        let old = State::decode(&frame(7, None)).unwrap();
+        assert!(!old.windows[0].panes[&1].passive);
+        assert_eq!(old.encode(), frame(8, Some(0)));
+        let current = State::decode(&frame(8, Some(1))).unwrap();
+        assert!(current.windows[0].panes[&1].passive);
+        assert_eq!(current.encode(), frame(8, Some(1)));
+        assert!(State::decode(&frame(8, None)).is_err());
+        assert!(State::decode(&frame(8, Some(2))).is_err());
     }
 }

@@ -1,0 +1,195 @@
+//! A tracked delegation stays addressable independently of its placement.
+//! A caller can wait for any answer without polling or consuming it.
+use super::*;
+
+#[test]
+fn a_delegated_tab_returns_to_its_opener_without_changing_focus_or_running_twice() {
+    let ms = Moonship::with_agents();
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        "#!/bin/sh\ncat >/dev/null\necho run >>\"$HOME/count\"\necho 'verified result'\n",
+    )
+    .unwrap();
+    let parent = open_agent(&ms);
+    let other = ms.open(&["sleep", "120"]);
+    ms.ok(&["focus", &other]);
+    let call = [
+        "assign",
+        "--tab",
+        "--parent",
+        &parent,
+        "--async",
+        "--key",
+        "mobile-1",
+        "codex",
+        "Check the new tab.",
+    ];
+    let id = ms.ok(&call).trim().to_owned();
+    assert_eq!(ms.ok(&call).trim(), id);
+    let history = ms.ok(&["history", &id, "--json"]);
+    let target = history
+        .split(r#""terminal":"#)
+        .nth(1)
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap();
+    let layout = ms.ok(&["layout"]);
+    assert!(
+        layout.contains(&format!("tab {target}\n")) && !layout.contains("helper "),
+        "{layout}"
+    );
+    assert!(layout.contains(&format!("focus {other}\n")), "{layout}");
+    let inbox = ms.ok(&["inbox", "--parent", &parent, "--wait", "5", "--json"]);
+    assert!(
+        inbox.contains(&id) && inbox.contains("verified result"),
+        "{inbox}"
+    );
+    assert!(
+        ms.ok(&["inbox", "--parent", &parent, "--json"])
+            .contains(&id)
+    );
+    assert_eq!(ms.ok(&["inbox", "--parent", &other, "--json"]), "[]\n");
+    ms.ok(&["rename", target, "Review"]);
+    assert_eq!(ms.ok(&["answer", &id]), "verified result\n");
+    assert_eq!(ms.ok(&["inbox", "--parent", &parent, "--json"]), "[]\n");
+    assert_eq!(
+        std::fs::read_to_string(ms.dir.join("home/count")).unwrap(),
+        "run\n"
+    );
+    assert!(
+        !ms.run(&[
+            "ask",
+            "--tab",
+            "--parent",
+            &parent,
+            &format!("@{target}"),
+            "Another tab?"
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        !ms.run(&[
+            "ask",
+            "--parent",
+            &other,
+            &format!("@{target}"),
+            "Not yours"
+        ])
+        .status
+        .success()
+    );
+    assert_eq!(
+        ms.ok(&["ask", "--parent", &parent, &format!("@{target}"), "Confirm"]),
+        "verified result\n"
+    );
+}
+
+#[test]
+fn an_inbox_wait_wakes_on_an_answer_in_another_window_without_consuming_it() {
+    let (ms, parent, id, _) = delayed();
+    let mut listeners = (0..2)
+        .map(|_| {
+            ms.command(&["inbox", "--wait", "5", "--parent", &parent, "--json"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    std::thread::sleep(std::time::Duration::from_millis(160));
+    for listener in &mut listeners {
+        assert!(listener.try_wait().unwrap().is_none());
+    }
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    for child in listeners {
+        let result = child.wait_with_output().unwrap();
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            result.status.success() && text.contains(&id) && text.contains(r#""answer":"one""#),
+            "{text}"
+        );
+    }
+    assert_eq!(ms.ok(&["answer", &id]), "one\n");
+    let before = std::time::Instant::now();
+    assert_eq!(
+        ms.ok(&["inbox", "--wait", "1", "--parent", &parent, "--json"]),
+        "[]\n"
+    );
+    assert!(before.elapsed() >= std::time::Duration::from_millis(880));
+}
+
+#[test]
+fn a_waiting_opener_hears_a_question_and_a_follow_up_with_a_new_receipt() {
+    let (ms, parent, first, helper) = clarification();
+    let inbox = ms.ok(&["inbox", "--parent", &parent, "--wait", "5", "--json"]);
+    assert!(
+        inbox.contains(&first) && inbox.contains("Which file?"),
+        "{inbox}"
+    );
+    ms.ok(&["focus", &helper]);
+    assert_eq!(ms.ok(&["inbox", "--parent", &parent, "--json"]), inbox);
+    let reply = ms.ok(&[
+        "reply", "--async", "--parent", &parent, "--key", "answer1", &first, "lib.rs",
+    ]);
+    assert_ne!(reply.trim(), first);
+    assert!(
+        !ms.run(&["reply", "--parent", &parent, &first, "Different answer"])
+            .status
+            .success()
+    );
+    let ready = ms.ok(&["inbox", "--parent", &parent, "--wait", "5", "--json"]);
+    assert!(
+        ready.contains(reply.trim())
+            && ready.contains("Reviewed lib.rs")
+            && !ready.contains(&first),
+        "{ready}"
+    );
+    assert_eq!(ms.ok(&["answer", reply.trim()]), "Reviewed lib.rs\n");
+}
+
+#[test]
+fn a_wait_survives_a_core_update_and_also_wakes_when_a_helper_exits() {
+    let (ms, parent, id, helper) = delayed();
+    let mut child = ms
+        .command(&["inbox", "--parent", &parent, "--wait", "6", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(child.try_wait().unwrap().is_none());
+    let start = Instant::now();
+    ms.ok(&["close", &helper]);
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        out.status.success() && text.contains(&id) && text.contains("cancelled"),
+        "{text}"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(4));
+}
+
+#[test]
+fn only_the_opener_can_wait_and_waiting_does_not_start_a_second_task() {
+    let (ms, parent, _, _) = delayed();
+    let script = format!(
+        r#"moonship inbox --parent {parent} --wait 1 >/dev/null && exit 1; echo "own inbox"; exit 0"#
+    );
+    let other = ms.open(&["sh", "-c", &script]);
+    assert_eq!(ms.exit_code(&other), Some(0));
+    let mut child = ms
+        .command(&["inbox", "--parent", &parent, "--wait", "10"])
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(75));
+    assert!(child.try_wait().unwrap().is_none());
+    ms.ok(&["close", &parent]);
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("opening Terminal")
+    );
+}

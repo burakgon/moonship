@@ -116,6 +116,14 @@ pub enum Request {
     Attach { id: u32 },
     /// Live Agents only, without the text of any Terminal.
     Directory,
+    /// The calling program's local hook. Never forwarded by a Bridge.
+    QuestionEvent { id: u32, event: crate::questions::Event },
+    /// Dismiss a particular set of reminders without sending any input.
+    DismissQuestions { id: u32, revision: u64 },
+    /// A directory including supplemental questions for interactive agents.
+    Activity,
+    /// Query the running binary and the authority of this socket's peer.
+    Capabilities,
     Programs,
     /// A dedicated stream answered by the Bridge host, outside the Core.
     Models { agent: String },
@@ -226,6 +234,8 @@ pub enum Reply {
     /// to the Terminal's by the `len` bytes of the `Output` that follow.
     Attached { cols: u16, rows: u16, len: u64 },
     Directory(Vec<crate::directory::Live>),
+    Activity(Vec<crate::directory::Live>),
+    Capabilities(crate::capabilities::Context),
     Turns(Vec<crate::consult::Turn>),
     /// Every Agent, by Terminal id.
     Agents { agents: Vec<Agent> },
@@ -287,9 +297,26 @@ pub struct Facts {
     /// empty if none.
     pub name: String,
     pub conversation: bool,
+    /// Outstanding non-blocking prompts. Distinct from the OSC 7501 state.
+    pub questions: u32,
+    pub question_revision: u64,
 }
 
 impl Facts {
+    /// Interactive programs can wait for input while continuing to work.
+    /// Keep their own status intact for clients that track both signals.
+    pub fn attention_status(&self) -> &str {
+        if self.questions > 0 && self.exited.is_none() { "blocked" } else { &self.status }
+    }
+
+    pub fn attention_kind(&self) -> &str {
+        if self.status == "blocked" && matches!(self.kind.as_str(), "permission" | "auth") {
+            &self.kind
+        } else if self.questions > 0 && self.exited.is_none() {
+            "question"
+        } else { &self.kind }
+    }
+
     fn write(&self, w: &mut Writer) {
         w.u32(self.id).str(&self.title).str(&self.program);
         w.u32(u32::from(self.exited.is_some())).u32(self.exited.unwrap_or(0) as u32);
@@ -297,7 +324,8 @@ impl Facts {
         w.u32(u32::from(self.inferred));
         w.str(&self.folder);
         w.str(&self.name);
-        if self.conversation { w.u32(1); }
+        if self.conversation || self.questions > 0 { w.u32(self.conversation.into()); }
+        if self.questions > 0 { w.u32(self.questions).u64(self.question_revision); }
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -320,6 +348,8 @@ impl Facts {
             folder: r.str().unwrap_or_default(),
             name: r.str().unwrap_or_default(),
             conversation: r.u32() == Some(1),
+            questions: r.u32().unwrap_or_default(),
+            question_revision: r.u64().unwrap_or_default(),
         })
     }
 }
@@ -385,6 +415,10 @@ impl Request {
             }
             Request::Attach { id } => w.tag(9).u32(*id),
             Request::Directory => w.tag(37),
+            Request::QuestionEvent { id, event } => { event.write(w.tag(48).u32(*id)); &mut w }
+            Request::DismissQuestions { id, revision } => w.tag(49).u32(*id).u64(*revision),
+            Request::Activity => w.tag(50),
+            Request::Capabilities => w.tag(51),
             Request::LegacyConsult(call) => { call.write(w.tag(38)); &mut w }
             Request::Programs => w.tag(39),
             Request::Models { agent } => w.tag(41).str(agent),
@@ -515,6 +549,10 @@ impl Request {
             35 => Request::CloseWith { id: r.u32()?, helpers: (0..r.0.len() / 4).map(|_| r.u32()).collect::<Option<_>>()? },
             36 => Request::Owner { pid: r.u32()? },
             37 => Request::Directory,
+            48 => Request::QuestionEvent { id: r.u32()?, event: crate::questions::Event::read(&mut r)? },
+            49 => Request::DismissQuestions { id: r.u32()?, revision: r.u64()? },
+            50 => Request::Activity,
+            51 => Request::Capabilities,
             38 => Request::LegacyConsult(crate::consult::Call::read(&mut r)?),
             39 => Request::Programs,
             41 => Request::Models { agent: r.str()? },
@@ -557,11 +595,14 @@ impl Reply {
         match self {
             Reply::Opened { id } => w.tag(1).u32(*id),
             Reply::Owner { id } => w.tag(20).u32(*id),
+            Reply::Capabilities(context) => { context.write(w.tag(24)); &mut w }
             Reply::Turns(turns) => { crate::consult::Turn::write_all(w.tag(22), turns); &mut w }
-            Reply::Directory(entries) => {
-                w.tag(21).u32(entries.len() as u32);
+            Reply::Directory(entries) | Reply::Activity(entries) => {
+                let activity = matches!(self, Reply::Activity(_));
+                w.tag(if activity { 23 } else { 21 }).u32(entries.len() as u32);
                 for e in entries {
                     w.u32(e.terminal).str(&e.app).str(&e.status).u32(e.inferred.into()).u32(e.accepting.into()).u32(e.parent);
+                    if activity { w.str(&e.kind).u32(e.questions); }
                 }
                 &mut w
             }
@@ -629,15 +670,18 @@ impl Reply {
         let reply = match r.u8()? {
             1 => Reply::Opened { id: r.u32()? },
             20 => Reply::Owner { id: r.u32()? },
+            24 => Reply::Capabilities(crate::capabilities::Context::read(&mut r)?),
             22 => Reply::Turns(crate::consult::Turn::read_all(&mut r)?),
-            21 => {
+            tag @ (21 | 23) => {
                 let mut entries = Vec::new();
                 for _ in 0..r.u32()? {
                     entries.push(crate::directory::Live {
                         terminal: r.u32()?, app: r.str()?, status: r.str()?, inferred: r.u32()? != 0, accepting: r.u32()? != 0, parent: r.u32()?,
+                        kind: if tag == 23 { r.str()? } else { String::new() },
+                        questions: if tag == 23 { r.u32()? } else { 0 },
                     });
                 }
-                Reply::Directory(entries)
+                if tag == 23 { Reply::Activity(entries) } else { Reply::Directory(entries) }
             }
             2 => Reply::Screen { rows: r.strs()? },
             3 => Reply::Done,
@@ -1011,6 +1055,9 @@ mod tests {
             (41, Request::Models { agent: "agy".into() }),
             (43, Request::DevelopmentServers),
             (44, Request::Preview { service: [7; 16] }),
+            (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
+            (50, Request::Activity),
+            (51, Request::Capabilities),
         ] {
             let frame = request.encode();
             assert_eq!(frame[4], tag);
@@ -1056,9 +1103,15 @@ mod tests {
             folder: "/Users/someone/moonship".into(),
             name: "api server".into(),
             conversation: false,
+            questions: 0,
+            question_revision: 0,
         };
         let encoded = Reply::Facts(facts.clone()).encode();
         assert_eq!(Reply::decode(&encoded[4..]), Some(Reply::Facts(facts.clone())));
+        let questions = Facts { questions: 2, question_revision: 0x1_ffff_ffff, ..facts.clone() };
+        let now = Reply::Facts(questions.clone()).encode();
+        assert_eq!(&now[4..encoded.len()], &encoded[4..]);
+        assert_eq!(Reply::decode(&now[4..]), Some(Reply::Facts(questions)));
         // An older Core's Facts end where `folder` does: read the same,
         // with no name; one older still ends where `inferred` does, and
         // tells no folder either.

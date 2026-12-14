@@ -20,6 +20,8 @@ use std::sync::mpsc::{self, Receiver};
 pub struct FirstMessage {
     pub provider: Provider,
     pub task: bool,
+    pub separate: bool,
+    submitted: Option<(bool, crate::consult::Question)>,
     pub error: String,
     pub waiting: Option<Receiver<(Request, Reply)>>,
     folder: String,
@@ -38,6 +40,7 @@ pub enum Action {
     Close,
     Ask,
     Task,
+    Separate,
     Model,
     Effort,
     Option(usize),
@@ -64,6 +67,8 @@ impl FirstMessage {
             folder,
             host: None,
             task: false,
+            separate: false,
+            submitted: None,
             error: String::new(),
             waiting: None,
             loading: None,
@@ -90,6 +95,19 @@ impl FirstMessage {
                 wake();
             }
         });
+    }
+
+    /// A lost acknowledgement can be retried from this same sheet. Keep
+    /// the receipt key for identical work, even over a bridge interruption.
+    pub fn prepare(&mut self, mut q: crate::consult::Question) -> Result<crate::consult::Question, String> {
+        if let Some((tab, old)) = &self.submitted && self.separate == *tab {
+            q.key.clone_from(&old.key);
+            if &q == old { return Ok(q); }
+        }
+        q.key = crate::consult::receipt()?;
+        q.check()?;
+        self.submitted = Some((self.separate, q.clone()));
+        Ok(q)
     }
 
     pub fn ready(&self) -> bool {
@@ -225,6 +243,7 @@ impl FirstMessage {
         match action {
             Action::Ask => self.task = false,
             Action::Task => self.task = true,
+            Action::Separate => self.separate = !self.separate,
             Action::Model | Action::Effort => {
                 self.picker = Some(Picker { levels: action == Action::Effort, filter: String::new(), at: 0 });
                 let at = self.selected();
@@ -300,6 +319,8 @@ impl Card {
             let send = px(if narrow { 94. } else { 112. }).min(room);
             let foot = y + height - px(footer);
             add(Action::Send, x + room - send, foot, send, px(32.));
+            let toggle = px(89.).min(room);
+            add(Action::Separate, x + room - toggle, field.y + field.height + px(1.), toggle, px(24.));
             if !m.provider.custom() && m.loading.is_none() {
                 let effort = m.models.get(m.chosen).is_some_and(|m| !m.efforts.is_empty());
                 let fallback = m.models.is_empty() && !narrow && m.login.is_none();
@@ -323,6 +344,7 @@ impl Card {
         let mut text = format!("composer panel {} {} {}\n", self.panel, m.provider.agent, m.selection());
         if !m.picking() {
             text += &format!("composer field {}\n", self.field);
+            if m.separate { text += "composer tab on\n"; }
         }
         if let Some(login) = &m.login {
             text += &format!("composer login {} {login}\n", self.panel);
@@ -407,7 +429,7 @@ impl Card {
             } else if !m.error.is_empty() {
                 (m.error.as_str(), c.status[4])
             } else if m.provider.custom() {
-                ("Custom agent · Runs with your account permissions", c.status[2])
+                (if narrow { "Has your account access" } else { "Custom agent · Runs with your account permissions" }, c.status[2])
             } else if m.task {
                 ("Can edit files in this folder", if theme.is_dark() { [248, 191, 112] } else { [147, 81, 10] })
             } else if narrow {
@@ -415,7 +437,7 @@ impl Card {
             } else {
                 ("Advice only · Can read files here. Terminal output isn’t shared.", muted)
             };
-            let info = Rect { y: field.y + field.height + px(3.), height: px(26.), ..field };
+            let info = Rect { y: field.y + field.height + px(1.), height: px(24.), width: (field.width - px(94.)).max(0), ..field };
             p.text(info, hint, Style::Note, Align::Start, color);
             if m.loading.is_some() {
                 p.text(
@@ -439,6 +461,19 @@ impl Card {
                         p.fill(r, 7., c.focus);
                     }
                     p.icon(r, Icon::Close, if hot { c.label } else { muted });
+                }
+                Action::Separate => {
+                    if hot { p.fill(r, 6., c.focus); }
+                    let size=px(14.);
+                    let mark=Rect { x: r.x+px(6.), y: r.y+(r.height-size)/2, width:size, height:size };
+                    if m.separate {
+                        p.fill(mark,4.,tint(if theme.is_dark(){[59,116,211]}else{[39,91,190]},255));
+                        p.text(mark,"✓",Style::Title,Align::Center,[255;3]);
+                    } else {
+                        p.fill(mark,4.,tint(muted,184));
+                        p.fill(p.inset(mark,1.,1.),3.,tint(c.card,255));
+                    }
+                    p.text(Rect{x:r.x+px(27.),width:r.width-px(27.),..r},"New tab",Style::Title,Align::Start,if m.separate {accent} else {c.label});
                 }
                 Action::Ask | Action::Task => {
                     if action == Action::Ask {
@@ -546,6 +581,19 @@ mod tests {
         m.key(0x7d, "");
         m.key(0x24, "");
         assert_eq!(m.selection(), "model-11@high");
+    }
+
+    #[test]
+    fn sending_the_same_draft_after_a_lost_acknowledgement_reuses_its_key() {
+        let mut m = draft();
+        let q = crate::consult::Question { parent: 11, cwd: "/work".into(), agent: "codex".into(), text: "How?".into(), ..Default::default() };
+        let first = m.prepare(q.clone()).unwrap();
+        assert_eq!(m.prepare(q.clone()).unwrap().key, first.key);
+        m.act(Action::Separate);
+        let next = m.prepare(q.clone()).unwrap();
+        assert_ne!(next.key, first.key);
+        assert_eq!(m.prepare(q.clone()).unwrap().key, next.key);
+        assert_ne!(m.prepare(crate::consult::Question {text: "Which?".into(), ..q}).unwrap().key, next.key);
     }
 
     #[test]

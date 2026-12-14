@@ -1,0 +1,66 @@
+# Moonship for agents
+
+A program can discover Moonship without installing an extension or reading a terminal screen. Use `moonship` on PATH, or the executable at `$MOONSHIP_EXE`. `MOONSHIP_GUIDE` holds the name of the discovery command. Treat it as a hint. Never evaluate an environment value as shell code.
+
+```sh
+moonship capabilities
+moonship capabilities agents --json
+moonship agents --json
+moonship capabilities browser
+moonship --on studio capabilities --json
+```
+
+Replace `studio` with a saved computer. A failed remote check leaves that computer unavailable. Discovery never runs a provider, asks it to sign in or starts a local Terminal. Connecting to a named computer uses its saved route.
+
+## What to check
+
+| Field in schema 1 | How to use it |
+|---|---|
+| `computer`, `remote`, `core`, `coreVersion` | Confirm the destination and version. An older Core can still answer compatible commands such as `agents`. |
+| `terminal`, `role` | The Core checks the actual process tree. When launched outside it, use a known opening Terminal with `--parent` for agent commands that support it. Never guess a number from focus. |
+| `canAsk`, `canAssign`, `canSignal`, `browser` | Check current conditions before acting. The Core checks again on each request. Approval to change files, access private pages or share data must come from the user. |
+| `programs` | Distinguish an installed executable from settings alone. `skill` and `questionHooks` report local files. A null value means the check is inapplicable or unavailable. Hook trust and sign-in remain under the agent's control. |
+| `topics` | Each entry has a short explanation, availability, limits and command templates. Run `moonship capabilities TOPIC` for focused help. Some features only have an App interface. |
+
+## Ask for help or delegate
+
+Use advice for investigation. Delegate edits only in the intended folder and within the user's scope. Name a program the destination reports as available. Explain the expected result, what may change, who owns each file and how to verify it. The second command waits for a question or result. Neither command types keystrokes into another Terminal.
+
+```sh
+moonship ask --tab --async --json --key review-742 codex 'Review the parser tests. Identify missing cases. Do not edit.'
+moonship inbox --wait 30 --json
+```
+
+- Keep the receipt. Retry the identical command with the same key if delivery is uncertain. A different request needs its own key.
+- Read a turn with `moonship history --json RECEIPT`. Continue a clarification with `moonship reply --async --json --key KEY RECEIPT MESSAGE`. Route decisions about access, cost and scope to the user. Continue watching open work.
+- Collect a finished turn with `moonship answer --json --timeout 0 RECEIPT`. Verify what changed. This acknowledges only the matching result.
+- For another turn, use the numeric address of a Helper marked `accepting`, for example `moonship ask @7 "Which tests passed?"`. An ordinary interactive program may be working, waiting or displaying a question without accepting a tracked message.
+- `moonship assign` starts a task with edits allowed. A custom adapter is executable code provided by the user and is responsible for its own permission enforcement. Inspect it before use.
+- Use `moonship capabilities inbox` for queue and cancellation controls. Cancellation can leave changes that already happened.
+
+## Open questions during active work
+
+`moonship agents --json` reports both `status` and `openAsyncQuestions`. A working agent may still need a human answer. Authentication and permission requests have their own indicators. Return to the originating agent for interactive input. A tracked Helper uses the receipt channel instead.
+
+Any local program or plugin can emit standard OSC 7501 activity. For questions, call the executable as a child process in the same Terminal. Use an opaque, unique form id of up to 128 ASCII letters, digits, dots, underscores, colons or hyphens. Avoid human text and secrets in command arguments. Up to 128 items can be open in a Terminal.
+
+```sh
+moonship signal open form-742 2
+moonship signal resolve form-742 1
+moonship signal resolve form-742
+```
+
+Item numbers start at 1. Send each event in order. A duplicate open of an outstanding form does not double its count. An old answer cannot dismiss another program's form. The reporting process must remain alive. Emit the final resolve on dismissal, failure or cancellation. Live reminders survive a Core update. A machine reboot drops the reminders.
+
+### Optional native question adapters
+
+Inspect the setup with `moonship questions`. Installing the skill is independent from these adapters. The following commands modify the selected provider's user settings on this computer. Review with the user before enabling one. Replace `enable` with `disable` to remove Moonship's question hooks.
+
+| Command | What the local hook sees |
+|---|---|
+| `moonship questions enable claude` | [Claude Code hooks](https://code.claude.com/docs/en/hooks) for the built-in AskUserQuestion call, completion, failure, classifier denial and end of turn. An early rejection without a closing event can leave a reminder until the turn ends. |
+| `moonship questions enable codex` | [Codex hooks](https://developers.openai.com/codex/hooks/) for an accepted asynchronous question, user prompts, interruption and turn completion. This relies on the event shape emitted by supported Codex versions. The local hook receives prompts, filters matching reply envelopes in memory and discards the text. A skipped item may remain until the turn ends. |
+
+Only opaque item and conversation hashes enter the question channel. No question text, answer text, transcript or page content is sent over it. A normal conversation explicitly submitted to a Helper is separate and carries the messages needed for that work. After installation review the hooks in the provider if prompted. Moonship never sets provider trust.
+
+Use `moonship skill show` for the full local guide, including opening a program, debugging a browser, verifying output and handling lost connections. Use `moonship skill setup --dry-run` to inspect the optional startup integration for supported providers.

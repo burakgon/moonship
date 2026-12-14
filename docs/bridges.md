@@ -181,8 +181,10 @@ Terminal programs that request mouse movement still receive it.
 Other windows scale the full grid to fit, preserving the proportions of
 text and images. A wide grid in a tall pane leaves space above and below.
 When you hide, close or disconnect the active window, the last visible
-window takes over. A passive layout update or reconnect keeps the
-active viewer in control.
+window that offered its own size takes over. A window following a remote
+selection keeps the existing grid until you use it, even if the original
+viewer disconnects or the host updates. A click can activate all visible
+splits in that window together.
 
 Update the host and viewers to switch automatically when a window goes
 away. Older viewers can still resize the grid on hover. With an older

@@ -243,6 +243,8 @@ struct Core {
     followers: HashMap<RawFd, Follower>,
     /// Helpers asleep between turns, each on a dedicated client connection.
     listening: HashMap<u32, RawFd>,
+    /// Opener, deadline for each one-shot inbox read. Never consumes a result.
+    inboxes: HashMap<RawFd, (u32, Instant)>,
     /// What may have changed since the followers were last told: the
     /// layout, and the Facts of these Terminals.
     layout_changed: bool,
@@ -336,6 +338,14 @@ impl Core {
         }
         for &id in &ids {
             self.watch_front(id);
+        }
+        for (id, pid, started) in self.layout.questions.sources() {
+            if !self.live(id) || self.owner_of(pid) != Some(id)
+                || sys::process(pid).is_none_or(|p| p.started != started) || !self.hear_end(pid)
+            {
+                self.layout.questions.forget(id, pid, started);
+                if self.layout.questions.count(id) == 0 { self.layout.questions_ended(id); }
+            }
         }
         // What told how to resume it and ended while no Core ran is
         // forgotten; the end of the rest is heard.
@@ -432,6 +442,13 @@ impl Core {
     /// that number now names a process that told since.
     fn resume_owner_gone(&mut self, pid: Pid) {
         let running = sys::process(pid).map(|process| process.started);
+        for (id, owner, started) in self.layout.questions.sources() {
+            if owner == pid && Some(started) != running && self.layout.questions.forget(id, owner, started) {
+                if self.layout.questions.count(id) == 0 { self.layout.questions_ended(id); }
+                self.changed.insert(id);
+                self.keep_layout();
+            }
+        }
         if self.layout.forget_resumes(pid, |r| Some(r.started) != running) {
             self.memory_changed = true;
             self.restore_changed = true;
@@ -509,6 +526,7 @@ impl Core {
             keeper_link: link::VERSION,
             followers: HashMap::new(),
             listening: HashMap::new(),
+            inboxes: HashMap::new(),
             layout_changed: false,
             changed: BTreeSet::new(),
             memory_changed: false,
@@ -558,12 +576,13 @@ impl Core {
             if self.restore_changed {
                 self.keep_restorable();
             }
+            let inbox_timeout = self.deliver_inboxes();
             self.publish();
             for id in std::mem::take(&mut self.refit) {
                 self.fit_window(id);
             }
             let timeout =
-                (!self.finds.is_empty() || !self.refit.is_empty()).then_some(Duration::ZERO);
+                (!self.finds.is_empty() || !self.refit.is_empty()).then_some(Duration::ZERO).or(inbox_timeout);
             let n = self.kq.wait(&mut events, timeout)?;
             for ev in &events[..n] {
                 self.handle(ev)?;
@@ -861,7 +880,47 @@ impl Core {
             Request::Programs => Reply::Text {
                 text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
             },
-            Request::Directory => {
+            Request::Capabilities => {
+                let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
+                Reply::Capabilities(crate::capabilities::Context::for_caller(owner, &self.layout.consultations))
+            }
+            Request::QuestionEvent { id, event } => {
+                let Some((pid, started)) = sys::peer_pid(client)
+                    .and_then(|peer| self.terminals.get(&id).and_then(|t| event.source(peer as Pid, t.pid)))
+                    .filter(|(pid, _)| self.owner_of(*pid) == Some(id) && self.live(id) && self.hear_end(*pid))
+                else { return Reply::Failed { reason: "question source does not own this Terminal".into() } };
+                let before = self.layout.questions.count(id);
+                let changed = match self.layout.questions.apply(id, pid, started, event) {
+                    Ok(changed) => changed,
+                    Err(reason) => return Reply::Failed { reason },
+                };
+                if changed {
+                    let after = self.layout.questions.count(id);
+                    if after > before {
+                        let reported = before == 0 && self.terminals.get(&id).and_then(|t| speaking(t.screen.records()))
+                            .is_some_and(|r| r.status == vt::Status::Blocked && r.kind == Some(vt::Kind::Question));
+                        self.layout.new_questions(id, reported);
+                    }
+                    if after == 0 { self.layout.questions_ended(id); }
+                    self.changed.insert(id);
+                    self.keep_layout_now();
+                }
+                Reply::Done
+            }
+            Request::DismissQuestions { id, revision } => {
+                if revision == 0 || revision != self.layout.questions.revision(id) {
+                    return Reply::Failed { reason: "these questions have changed".into() };
+                }
+                if sys::peer_pid(client).is_none_or(|pid| self.owner_of(pid as Pid).is_some_and(|owner| owner != id)) {
+                    return Reply::Failed { reason: "this reminder belongs to another Terminal".into() };
+                }
+                self.layout.questions.dismiss(id);
+                self.layout.questions_ended(id);
+                self.changed.insert(id);
+                self.keep_layout_now();
+                Reply::Done
+            }
+            Request::Activity | Request::Directory => {
                 let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
                 let mut live: Vec<_> = self.terminals.iter().filter_map(|(&id, t)| {
                     if t.ended || t.exit_status.is_some() || self.layout.gone(id) {
@@ -870,10 +929,10 @@ impl Core {
                     let a = agent(id, t, &self.layout)?;
                     let parent = self.layout.consultations.latest(id).map_or(0, |turn| turn.question.parent);
                     let accepting = parent != 0 && owner.is_none_or(|o| o == parent) && self.live(parent);
-                    Some(crate::directory::Live { terminal: id, app: a.app, status: a.status, inferred: a.inferred, accepting, parent })
+                    Some(crate::directory::Live { terminal: id, app: a.app, status: a.status, inferred: a.inferred, accepting, parent, kind: a.kind, questions: self.layout.questions.count(id) })
                 }).collect();
                 live.sort_unstable_by_key(|e| e.terminal);
-                Reply::Directory(live)
+                if matches!(request, Request::Activity) { Reply::Activity(live) } else { Reply::Directory(live) }
             }
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
@@ -898,8 +957,14 @@ impl Core {
                 let index = self.windows.iter().position(|w| w.client == client);
                 let mut window = index.map(|i| self.windows.remove(i))
                     .unwrap_or_else(|| handoff::Window { client, panes: BTreeMap::new() });
+                let followed = window.panes.get(&id).is_some_and(|pane| pane.passive);
                 if let Some(size) = size {
-                    window.panes.insert(id, size);
+                    let passive = match intent {
+                        wire::Presentation::Claim => false,
+                        wire::Presentation::Offer => followed,
+                        wire::Presentation::Follow => true,
+                    };
+                    window.panes.insert(id, handoff::Presentation { size, passive });
                 } else {
                     window.panes.remove(&id);
                 }
@@ -908,23 +973,26 @@ impl Core {
                 // in priority until the person there interacts.
                 let at = match intent {
                     wire::Presentation::Claim => self.windows.len(),
-                    wire::Presentation::Offer => index.unwrap_or(0),
-                    wire::Presentation::Follow => 0,
+                    wire::Presentation::Offer | wire::Presentation::Follow => index.unwrap_or(0),
                 };
                 // A single tap can activate a window with multiple
                 // splits. Switch all visible grids together, even if the
                 // viewer only sent a claim for the split receiving input.
-                let siblings = if intent == wire::Presentation::Claim && index.is_some_and(|i| i != at) {
-                    window.panes.keys().copied().filter(|&pane| pane != id).collect::<Vec<_>>()
-                } else {
-                    Vec::new()
-                };
+                let mut siblings = Vec::new();
+                if intent == wire::Presentation::Claim {
+                    for (&pane, registration) in &mut window.panes {
+                        if pane != id && (registration.passive || index != Some(at)) {
+                            registration.passive = false;
+                            siblings.push(pane);
+                        }
+                    }
+                }
                 // No longer visible. Showing this window again is a
                 // fresh offer, not a renewal of its last input priority.
                 if !window.panes.is_empty() {
                     self.windows.insert(at, window);
                 }
-                if intent != wire::Presentation::Follow {
+                if intent == wire::Presentation::Claim || (intent == wire::Presentation::Offer && !followed) {
                     self.fit_window(id);
                     for sibling in siblings {
                         self.fit_window(sibling);
@@ -995,7 +1063,11 @@ impl Core {
         let Some(t) = self.terminals.get(&id) else {
             return;
         };
-        let Some(&size) = self.windows.iter().rev().find_map(|w| w.panes.get(&id)) else {
+        // A passive viewer can register before, during or after the last
+        // active viewer disconnects. None of those orderings grants input.
+        let Some(size) = self.windows.iter().rev()
+            .find_map(|w| w.panes.get(&id).filter(|p| !p.passive).map(|p| p.size))
+        else {
             return;
         };
         if (t.cols, t.rows) == (size.cols, size.rows)
@@ -1069,13 +1141,14 @@ impl Core {
         self.clients.remove(&fd);
         self.followers.remove(&fd);
         self.listening.retain(|_, client| *client != fd);
+        self.inboxes.remove(&fd);
         self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
         }
         if let Some(index) = self.windows.iter().position(|w| w.client == fd) {
-            self.refit
-                .extend(self.windows.remove(index).panes.into_keys());
+            let removed = self.windows.remove(index);
+            self.refit.extend(removed.panes.into_iter().filter_map(|(id, pane)| (!pane.passive).then_some(id)));
         }
         for t in self.terminals.values_mut() {
             t.watchers.retain(|&w| w != fd);
@@ -1468,6 +1541,8 @@ impl Core {
     /// is its work under way, reported or guessed; what it finished stays,
     /// until what runs after it asks anew.
     fn program_gone(&mut self, id: u32) {
+        // Only the reporting process owns a supplemental question. A
+        // foreground command finishing does not end its parent's work.
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let before = t.screen.records_version();
         t.screen.program_exited();
@@ -1576,10 +1651,11 @@ impl Core {
     /// Attention strip.
     fn judge(&mut self, id: u32) {
         self.changed.insert(id);
-        let status = self.terminals.get(&id).and_then(|t| speaking(t.screen.records())).map(|r| r.status);
+        let report = self.terminals.get(&id).and_then(|t| speaking(t.screen.records()));
+        let (status, kind) = (report.map(|r| r.status), report.and_then(|r| r.kind));
         // What an Agent reports needs no guess.
         let uninferred = status.is_some() && self.layout.uninfer(id);
-        if self.layout.judge(id, status) || uninferred {
+        if self.layout.judge_record(id, status, kind) || uninferred {
             self.keep_layout();
         }
     }
@@ -1608,6 +1684,7 @@ impl Core {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
         self.layout.consultations.ended(id, false);
+        if self.layout.questions.clear(id) { self.layout.questions_ended(id); }
         self.memory_changed = true;
         // Output read after the exit may have reported work under way.
         if t.exit_status.is_some() {
@@ -1789,6 +1866,9 @@ impl Core {
     fn follow_keeper(&mut self) {
         let Some(requester) = self.handoff.take() else { return };
         self.finish_finds();
+        for (fd, _) in std::mem::take(&mut self.inboxes) {
+            self.send(fd, &Reply::Done);
+        }
         // Let idle Helpers reissue the long read on the next Core.
         for (_, fd) in std::mem::take(&mut self.listening) {
             self.send(fd, &Reply::Done);
@@ -2006,7 +2086,7 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.latest(id).is_some();
-    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation }
+    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id) }
 }
 
 fn status_word(status: vt::Status) -> &'static str {
@@ -2024,6 +2104,9 @@ fn status_word(status: vt::Status) -> &'static str {
 fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
     let records = t.screen.records();
     let Some(record) = speaking(records) else {
+        if layout.questions.count(id) != 0 && layout.inferred(id).is_none() {
+            return Some(wire::Agent { id, status: "blocked".into(), kind: "question".into(), app: layout.program(id).into(), message: String::new(), inferred: false });
+        }
         let (status, asked) = layout.inferred(id)?;
         let (status, message) = (status_word(status).into(), asked.to_owned());
         return Some(wire::Agent { id, status, kind: String::new(), app: String::new(), message, inferred: true });
@@ -2101,6 +2184,7 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     env.push(("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into()));
     env.push(("MOONSHIP_RUNTIME_DIR".into(), runtime.dir.display().to_string()));
     env.push(("MOONSHIP_TERMINAL".into(), id.to_string()));
+    env.push(("MOONSHIP_GUIDE".into(), "moonship capabilities --json".into()));
     // What an agent's hook runs to tell Moonship what the agent cannot.
     env.push(("MOONSHIP_EXE".into(), exe.display().to_string()));
     // As Ghostty does: its programs find `moonship` by name, the folder of
