@@ -100,6 +100,28 @@ class TerminalModelTest {
         assertNull(RowTranslation.measure(old, next.drop(1), -1))
     }
 
+    @Test fun tinyReversalsDoNotReopenAFullWindowOrUndoOneRealNotch() {
+        for (sign in listOf(1, -1)) {
+            val wheel = WheelTravel()
+            assertEquals(sign, wheel.advance(0.4f * sign))
+            wheel.accept(sign)
+            repeat(100) {
+                assertEquals(0, wheel.advance(-0.02f * sign))
+                assertEquals(0, wheel.advance(0.02f * sign))
+            }
+            assertEquals(-sign, wheel.advance(-0.25f * sign))
+            val busy = WheelTravel()
+            repeat(10) { busy.advance(4f * sign) }
+            repeat(60) {
+                assertEquals(0, busy.advance(-0.04f * sign))
+                assertEquals(0, busy.advance(0.04f * sign))
+                assertEquals(8 * sign, busy.pending)
+            }
+            repeat(2) { assertEquals(0, busy.advance(-0.1f * sign)) }
+            assertEquals(-sign, busy.advance(-0.1f * sign))
+        }
+    }
+
     @Test fun paneChoiceRespectsScrollableInteriorAndReversals() {
         fun choose(x: Float, y: Float, start: Float = 200f, live: Boolean = false) =
             PaneSwipe.direction(x, y, start, 400, 1f, scrollable = true, atLiveBottom = live)

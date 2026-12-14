@@ -9,6 +9,25 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ProgramScrollTest {
+    @Test fun aSmallCorrectionCannotTurnIntoAnotherWheelWhenAQuestionRepaints() = onMain {
+        for (speed in listOf(420f, 2400f, 8800f)) {
+            val before = "\u001b[?1049h\u001b[?1002h\u001b[?1006hA\r\nB\r\nC\r\nQuestion\r\nAnswer\r\nEnter"
+            TerminalScreen(32, 6, initial = before.encodeToByteArray()).use { screen ->
+                val events = Events()
+                val view = terminalView(screen, events)
+                val program = ProgramScroll(view, screen, GridHit(1, 2, 40, 26), 18f * view.density)
+                for (step in listOf(8f, 5f, 4f)) assertTrue(program.move(step * view.density))
+                program.release(speed * view.density)
+                screen.feed("\u001b[H@\r\nA\r\nB\r\nQuestion\r\nAnswer\r\nEnter".encodeToByteArray())
+                program.output()
+                var frames = 0
+                while (frames < 90 && program.tick(1.0 / 60)) frames++
+                assertTrue(frames in 1..89)
+                assertEquals(listOf("\u001b[<64;3;2M"), events.writes)
+            }
+        }
+    }
+
     @Test fun responseBeforeFirstDrawInterpolatesOnlyTheMovingRowsAndSettlesWithoutExtraInput() = onMain {
         TerminalScreen(30, 10).use { screen ->
             screen.feed("\u001b[?1049h\u001b[?1002h\u001b[?1006h\u001b[?25l".encodeToByteArray())

@@ -10,6 +10,39 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalGesturesTest {
+    @Test fun tinyDragOnACompressedQuestionSendsAtMostOneNotchAndNoKeyboardFallback() = onMain {
+        for (tracking in listOf(true, false)) {
+            TerminalScreen(160, 52).use { screen ->
+                val modes = "\u001b[?1049h" + if (tracking) "\u001b[?1002h\u001b[?1006h" else ""
+                screen.feed((modes + "Question\r\n  Continue?\r\n> yes\r\n  no\r\nEnter to confirm").encodeToByteArray())
+                val events = Events()
+                val view = terminalView(screen, events)
+                view.fit(430, 380)
+                val grid = requireNotNull(view.projection)
+                val at = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + view.density * 2f
+                assertTrue(at > grid.rowHeight * 2)
+                val t = SystemClock.uptimeMillis()
+                val y = grid.rowHeight * 3.5f
+                view.event(MotionEvent.ACTION_DOWN, 160f, y, t)
+                view.event(MotionEvent.ACTION_MOVE, 160f, y + at, t + 16)
+                view.event(MotionEvent.ACTION_MOVE, 160f, y + at - 1, t + 22)
+                view.event(MotionEvent.ACTION_UP, 160f, y + at, t + 140)
+                val input = events.writes.joinToString("")
+                assertEquals("a correction at the recognition threshold must leave the prompt alone", "", input)
+                assertEquals(0, events.activated)
+                view.cancelInput()
+                val deliberate = at + 13f * view.density
+                view.event(MotionEvent.ACTION_DOWN, 160f, y, t + 200)
+                view.event(MotionEvent.ACTION_MOVE, 160f, y + deliberate, t + 250)
+                view.event(MotionEvent.ACTION_UP, 160f, y + deliberate, t + 350)
+                assertEquals(1, events.writes.joinToString("").count { it == '\u001b' })
+                assertTrue(events.wheels.all { it })
+                if (!tracking) assertEquals(listOf("\u001b[A"), events.writes)
+                view.cancelInput()
+            }
+        }
+    }
+
     @Test fun tapKeepsItsOriginalLinkAcrossRelayoutAndSkipsUnpresentedOutput() = onMain {
         TerminalScreen(64, 12).use { screen ->
             val events = Events()

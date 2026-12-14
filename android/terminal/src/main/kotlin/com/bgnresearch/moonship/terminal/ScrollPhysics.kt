@@ -73,6 +73,7 @@ internal object PaneSwipe {
 internal class WheelTravel {
     private var residual = 0f
     private var stride = 1f
+    private var retreat = 0f
     var pending = 0
         private set
     var direction = 0
@@ -86,15 +87,22 @@ internal class WheelTravel {
         if (!rows.isFinite() || rows == 0f) return 0
         val sign = if (rows < 0) -1 else 1
         val reversing = direction != sign
-        if (reversing && direction != 0 && (!confirmed || abs(pending) == WINDOW)) {
-            residual = 0f
-            pending = 0
-        }
-        direction = sign
         offset += rows
         residual = (residual + rows).coerceIn(-10 * stride, 10 * stride)
+        // A stationary finger can alternate by a pixel at every sample.
+        // Measure the net reversal before undoing a notch or clearing debt.
+        if (reversing && direction != 0) {
+            retreat += abs(rows)
+            if (retreat < FIRST_STEP) return 0
+            if (!confirmed || abs(pending) == WINDOW) {
+                residual = sign * min(retreat, 10 * stride)
+                pending = 0
+            }
+            retreat = 0f
+        } else retreat = maxOf(0f, retreat - abs(rows))
+        direction = sign
         val units = residual * sign / stride
-        val threshold = if (reversing || !confirmed && pending == 0) 0.22f else 0.5f
+        val threshold = if (reversing || !confirmed && pending == 0) FIRST_STEP else 0.5f
         if (units < threshold) return 0
         val steps = sign * minOf(6, WINDOW - abs(pending), maxOf(1, units.roundToInt()))
         residual -= steps * stride
@@ -119,7 +127,10 @@ internal class WheelTravel {
         offset = offset.coerceIn(minOf(0, -overlap) - 0.35f, maxOf(0, -overlap) + 0.35f)
     }
 
-    companion object { const val WINDOW = 8 }
+    companion object {
+        const val WINDOW = 8
+        private const val FIRST_STEP = 0.22f
+    }
 }
 
 /** Detect a moving band between a fixed title and footer. Reject isolated edits. */

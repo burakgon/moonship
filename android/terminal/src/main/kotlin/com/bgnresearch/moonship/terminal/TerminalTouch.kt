@@ -44,6 +44,9 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var previousFrame = 0L
     val navigating get() = mode == Mode.SWIPE || mode == Mode.PINCH || mode == Mode.TWO
     private val rowHeight get() = max(1f, view.projection?.rowHeight ?: 1f)
+    // A remote grid can be scaled to a fraction of its natural size. The
+    // finger still needs room to choose one menu item at a time.
+    private val wheelHeight get() = max(rowHeight, 14f * view.density)
     private val horizontal get() = direction == TerminalDirection.LEFT || direction == TerminalDirection.RIGHT
     private val sign get() = if (direction == TerminalDirection.LEFT || direction == TerminalDirection.UP) 1 else -1
     private val extent get() = max(1, if (horizontal) view.width else view.height).toFloat()
@@ -146,6 +149,10 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             view.removeCallbacks(longPress)
             if (view.previewOnly) { mode = Mode.IGNORE; return }
             lockAxis(dx, dy)
+            if (mode == Mode.PROGRAM || mode == Mode.ALT) {
+                // Recognition slop belongs to the gesture, not the program.
+                lastY = startY + dy.coerceIn(-config.scaledTouchSlop.toFloat(), config.scaledTouchSlop.toFloat())
+            }
         }
         val delta = y - lastY
         when (mode) {
@@ -158,7 +165,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
                 if (program?.move(delta) != true) stop() else wake()
             }
             Mode.ALT, Mode.ROWS -> {
-                remainder += delta / rowHeight
+                remainder += delta / if (mode == Mode.ALT) wheelHeight else rowHeight
                 val steps = remainder.toInt().coerceIn(-6, 6)
                 if (steps != 0) {
                     remainder -= steps
@@ -194,7 +201,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         when {
             ownsWheel && screen.tracksMouse && hit != null && screen.columns * screen.rows <= 65536 -> {
                 mode = Mode.PROGRAM
-                program = ProgramScroll(view, screen, hit, rowHeight)
+                program = ProgramScroll(view, screen, hit, wheelHeight)
             }
             ownsWheel && hit != null -> { mode = Mode.ALT; remainder = 0f }
             pages.begin() -> mode = Mode.PAN
