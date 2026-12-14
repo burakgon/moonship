@@ -17,10 +17,12 @@ fn any_ordinary_program_can_flag_concurrent_questions_and_resolve_them_in_place(
         read -r _
         signal resolve first 2
         signal resolve first 2
+        signal open first 2
         echo partial
         read -r _
         signal resolve first
         signal resolve second
+        signal open second
         echo finished
         read -r _
     "#,
@@ -119,4 +121,32 @@ fn integration_setup_is_explicit_and_preserves_other_event_handlers() {
         assert!(!ms.run(&["questions", "enable", name]).status.success());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{bad settings");
     }
+}
+
+#[test]
+fn a_status_update_from_one_agent_cannot_resolve_another_agents_questions() {
+    let ms = Moonship::with_agents();
+    let id = ms.open(&[
+        "sh",
+        "-c",
+        r#"
+    set -e
+    "$MOONSHIP_EXE" signal open f1
+    printf '\033]7501;state=done:app=other\007'
+    echo ready
+    read -r _
+    "$MOONSHIP_EXE" signal resolve f1
+    echo cleared
+    read -r _
+    "#,
+    ]);
+    ms.wait_for_screen(&id, |s| s.contains(&"ready"));
+    let live = ms.ok(&["agents", "--json"]);
+    assert!(live.contains(r#""openAsyncQuestions":1"#), "{live}");
+    ms.ok(&["write", &id, "\n"]);
+    ms.wait_for_screen(&id, |s| s.contains(&"cleared"));
+    assert!(
+        ms.ok(&["agents", "--json"])
+            .contains(r#""openAsyncQuestions":0"#)
+    );
 }

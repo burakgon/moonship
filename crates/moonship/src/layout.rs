@@ -482,9 +482,11 @@ impl Layout {
         self.questions.clear(id);
     }
 
-    pub fn new_questions(&mut self, id: u32) {
+    pub fn new_questions(&mut self, id: u32, already_reported: bool) {
         self.unseen.insert(id);
-        *self.marks.entry(id).or_default() += 1;
+        if !already_reported {
+            *self.marks.entry(id).or_default() += 1;
+        }
     }
 
     pub fn questions_ended(&mut self, id: u32) {
@@ -497,6 +499,10 @@ impl Layout {
     /// change into Blocked, Done or error marks it unseen, and counts; any
     /// other change unmarks it. Returns whether anything changed.
     pub fn judge(&mut self, id: u32, status: Option<vt::Status>) -> bool {
+        self.judge_record(id, status, None)
+    }
+
+    pub fn judge_record(&mut self, id: u32, status: Option<vt::Status>, kind: Option<vt::Kind>) -> bool {
         if self.judged.get(&id).copied() == status {
             return false;
         }
@@ -506,7 +512,8 @@ impl Layout {
         };
         if matches!(status, Some(vt::Status::Blocked | vt::Status::Done | vt::Status::Error)) {
             self.unseen.insert(id);
-            *self.marks.entry(id).or_default() += 1;
+            let repeated = status == Some(vt::Status::Blocked) && kind == Some(vt::Kind::Question) && self.questions.count(id) != 0;
+            if !repeated { *self.marks.entry(id).or_default() += 1; }
         } else if self.questions.count(id) == 0 {
             self.unseen.remove(&id);
         }
@@ -555,7 +562,7 @@ impl Layout {
         match self.inferred.get_mut(&id) {
             Some(inferred) if inferred.0 == vt::Status::Blocked => {
                 *inferred = (vt::Status::Idle, String::new());
-                self.unseen.remove(&id);
+                if self.questions.count(id) == 0 { self.unseen.remove(&id); }
                 true
             }
             _ => false,
@@ -572,7 +579,7 @@ impl Layout {
     /// user any more. Returns whether anything changed.
     pub fn guess_over(&mut self, id: u32) -> bool {
         let Some((status, _)) = self.inferred.remove(&id) else { return false };
-        if status == vt::Status::Blocked {
+        if status == vt::Status::Blocked && self.questions.count(id) == 0 {
             self.unseen.remove(&id);
         }
         true
@@ -962,7 +969,7 @@ impl Layout {
             layout.consultations = crate::consult::Book::read(&mut r)?;
         }
         if version >= 10 {
-            layout.questions = crate::questions::Open::read(&mut r)?;
+            layout.questions = crate::questions::Open::read(&mut r, version >= 11)?;
         }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
@@ -978,9 +985,10 @@ impl Layout {
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
 /// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
 /// folders, 7 the secrets and how programs may be resumed, 8 the names,
-/// 9 live consultations and 10 active questions. Write older encodings
+/// 9 live consultations, 10 active questions and 11 recently closed item
+/// digests to ignore replayed hook messages. Write older encodings
 /// when no new data is present, in particular for the reboot file.
-const VERSION: u8 = 10;
+const VERSION: u8 = 11;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.
@@ -1222,7 +1230,9 @@ impl Sidebar {
         };
         let (pinned, unseen) = (ids()?, ids()?);
         let helpers = Helpers::read(r, &mut rows)?;
-        Some(Sidebar { rows, pinned, unseen, helpers, focus: r.u32()?.checked_sub(1), inbox_revision: r.u64().unwrap_or_default() })
+        let focus = r.u32()?.checked_sub(1);
+        let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision })
     }
 }
 

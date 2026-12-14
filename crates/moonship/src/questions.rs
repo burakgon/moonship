@@ -6,10 +6,11 @@ pub use setup::{enabled, run};
 
 use crate::sys::{self, Pid};
 use crate::wire::{self, Reader, Writer};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 const MAX_ITEMS: usize = 128;
+const RECENT: usize = 2 * MAX_ITEMS;
 type Key = [u8; 32];
 
 #[derive(PartialEq, Eq, Debug)]
@@ -231,18 +232,36 @@ impl Pending {
 
 /// Kept only by the live Keeper. A reboot deliberately restores none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Open(BTreeMap<u32, Pending>);
+pub struct Open {
+    active: BTreeMap<u32, Pending>,
+    // A hook may be retried after the user submitted one or all of its
+    // questions. These digests refer to the originating process and item,
+    // including across a Core handoff. They never go in the reboot file.
+    closed: BTreeMap<u32, VecDeque<Key>>,
+}
+impl Source {
+    fn digest(self, item: Key) -> Key {
+        let mut w = Writer::default();
+        w.tag(1)
+            .u32(self.pid as u32)
+            .u64(self.started)
+            .u32(self.provider as u32)
+            .bytes(&self.thread)
+            .bytes(&item);
+        sys::sha256(&w.finish())
+    }
+}
 
 impl Open {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.active.is_empty() && self.closed.is_empty()
     }
     pub fn count(&self, id: u32) -> u32 {
-        self.0.get(&id).map_or(0, |p| p.count() as u32)
+        self.active.get(&id).map_or(0, |p| p.count() as u32)
     }
     pub fn sources(&self) -> Vec<(u32, Pid, u64)> {
         let mut sources: Vec<_> = self
-            .0
+            .active
             .iter()
             .flat_map(|(&id, p)| p.groups.keys().map(move |s| (id, s.pid, s.started)))
             .collect();
@@ -250,13 +269,34 @@ impl Open {
         sources
     }
     pub fn revision(&self, id: u32) -> u64 {
-        self.0.get(&id).map_or(0, |p| p.revision)
+        self.active.get(&id).map_or(0, |p| p.revision)
     }
     pub fn clear(&mut self, id: u32) -> bool {
-        self.0.remove(&id).is_some()
+        self.closed.remove(&id);
+        self.active.remove(&id).is_some()
+    }
+    fn remember(&mut self, id: u32, key: Source, items: impl IntoIterator<Item = Key>) {
+        let recent = self.closed.entry(id).or_default();
+        for item in items {
+            let hash = key.digest(item);
+            if recent.contains(&hash) {
+                continue;
+            }
+            if recent.len() == RECENT {
+                recent.pop_front();
+            }
+            recent.push_back(hash);
+        }
+    }
+    pub fn dismiss(&mut self, id: u32) {
+        if let Some(p) = self.active.remove(&id) {
+            for (k, items) in p.groups {
+                self.remember(id, k, items);
+            }
+        }
     }
     pub fn forget(&mut self, id: u32, pid: Pid, started: u64) -> bool {
-        let Some(p) = self.0.get_mut(&id) else {
+        let Some(p) = self.active.get_mut(&id) else {
             return false;
         };
         let n = p.groups.len();
@@ -264,12 +304,12 @@ impl Open {
         self.finish(id, n)
     }
     fn finish(&mut self, id: u32, before: usize) -> bool {
-        let p = self.0.get_mut(&id).unwrap();
+        let p = self.active.get_mut(&id).unwrap();
         if p.groups.len() == before {
             return false;
         }
         if p.groups.is_empty() {
-            self.clear(id);
+            self.active.remove(&id);
         } else {
             p.changed();
         }
@@ -283,13 +323,17 @@ impl Open {
             thread: event.thread,
         };
         if let Change::Opened(ids) = event.change {
-            let old = self.0.get(&id);
+            let old = self.active.get(&id);
             let mut items = old
                 .and_then(|p| p.groups.get(&key))
                 .cloned()
                 .unwrap_or_default();
             let before = items.len();
-            items.extend(ids);
+            let closed = self.closed.get(&id);
+            items.extend(
+                ids.into_iter()
+                    .filter(|&item| closed.is_none_or(|v| !v.contains(&key.digest(item)))),
+            );
             if items.len() == before {
                 return Ok(false);
             }
@@ -298,7 +342,7 @@ impl Open {
                     "a Terminal can have up to {MAX_ITEMS} open questions"
                 ));
             }
-            let p = self.0.entry(id).or_insert_with(|| Pending {
+            let p = self.active.entry(id).or_insert_with(|| Pending {
                 revision: 0,
                 groups: BTreeMap::new(),
             });
@@ -306,7 +350,7 @@ impl Open {
             p.changed();
             return Ok(true);
         }
-        let Some(p) = self.0.get_mut(&id) else {
+        let Some(p) = self.active.get_mut(&id) else {
             return Ok(false);
         };
         let n = p.groups.len();
@@ -314,24 +358,30 @@ impl Open {
             return Ok(false);
         };
         if let Change::Submitted(ids) = event.change {
-            let before = items.len();
-            for item in ids {
-                items.remove(&item);
-            }
-            if before == items.len() {
+            let retired = ids
+                .into_iter()
+                .filter(|item| items.remove(item))
+                .collect::<Vec<_>>();
+            if retired.is_empty() {
                 return Ok(false);
             }
-            if !items.is_empty() {
+            if items.is_empty() {
+                p.groups.remove(&key);
+                self.finish(id, n);
+            } else {
                 p.changed();
-                return Ok(true);
             }
+            self.remember(id, key, retired);
+            return Ok(true);
         }
-        p.groups.remove(&key);
+        if let Some(retired) = p.groups.remove(&key) {
+            self.remember(id, key, retired);
+        }
         Ok(self.finish(id, n))
     }
     pub fn write(&self, w: &mut Writer) {
-        w.u32(self.0.len() as u32);
-        for (&id, p) in &self.0 {
+        w.u32(self.active.len() as u32);
+        for (&id, p) in &self.active {
             w.u32(id).u64(p.revision).u32(p.groups.len() as u32);
             for (key, items) in &p.groups {
                 w.u32(key.pid as u32)
@@ -344,8 +394,15 @@ impl Open {
                 }
             }
         }
+        w.u32(self.closed.len() as u32);
+        for (&id, closed) in &self.closed {
+            w.u32(id).u32(closed.len() as u32);
+            for hash in closed {
+                w.bytes(hash);
+            }
+        }
     }
-    pub fn read(r: &mut Reader<'_>) -> Option<Self> {
+    pub fn read(r: &mut Reader<'_>, with_receipts: bool) -> Option<Self> {
         let mut out = Self::default();
         for _ in 0..r.u32()? {
             let (id, revision, n) = (r.u32()?, r.u64()?, r.u32()? as usize);
@@ -373,8 +430,26 @@ impl Open {
                     return None;
                 }
             }
-            if out.0.insert(id, Pending { revision, groups }).is_some() {
+            if out
+                .active
+                .insert(id, Pending { revision, groups })
+                .is_some()
+            {
                 return None;
+            }
+        }
+        if with_receipts {
+            for _ in 0..r.u32()? {
+                let (id, n) = (r.u32()?, r.u32()? as usize);
+                if id == 0 || !(1..=RECENT).contains(&n) {
+                    return None;
+                }
+                let recent = (0..n)
+                    .map(|_| r.bytes()?.try_into().ok())
+                    .collect::<Option<VecDeque<Key>>>()?;
+                if out.closed.insert(id, recent).is_some() {
+                    return None;
+                }
             }
         }
         Some(out)
@@ -384,6 +459,77 @@ impl Open {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_terminal_and_the_hook_only_call_for_attention_once_but_approvals_still_count() {
+        use vt::{Kind::*, Status::*};
+        for first in [true, false] {
+            let mut layout = crate::layout::Layout::default();
+            layout.add(8);
+            if first {
+                layout.judge_record(8, Some(Blocked), Some(Question));
+            }
+            let input = Event {
+                provider: Provider::Local,
+                thread: [6; 32],
+                change: Change::Opened(vec![[7; 32]]),
+            };
+            assert!(layout.questions.apply(8, 11, 17, input).unwrap());
+            layout.new_questions(8, first);
+            if !first {
+                layout.judge_record(8, Some(Blocked), Some(Question));
+            }
+            assert_eq!(layout.marks(8), 1);
+            layout.judge(8, Some(Working));
+            layout.judge_record(8, Some(Blocked), Some(Permission));
+            assert_eq!(layout.marks(8), 2);
+        }
+    }
+
+    #[test]
+    fn overlapping_providers_with_identical_ids_are_independent_and_closed_items_are_bounded() {
+        let mut open = Open::default();
+        let event = |provider, change| Event {
+            provider,
+            thread: [4; 32],
+            change,
+        };
+        for source in [Provider::Codex, Provider::Claude, Provider::Local] {
+            assert!(
+                open.apply(8, 3, 12, event(source, Change::Opened(vec![[1; 32]])))
+                    .unwrap()
+            );
+        }
+        assert_eq!(open.count(8), 3);
+        assert!(
+            open.apply(8, 3, 12, event(Provider::Claude, Change::End))
+                .unwrap()
+        );
+        assert_eq!(open.count(8), 2);
+        assert!(open.forget(8, 3, 12));
+        assert_eq!(open.count(8), 0);
+        for i in 0..RECENT * 2 {
+            let item = sys::sha256(&i.to_be_bytes());
+            assert!(
+                open.apply(8, 4, 11, event(Provider::Local, Change::Opened(vec![item])))
+                    .unwrap()
+            );
+            open.dismiss(8);
+            assert!(
+                !open
+                    .apply(8, 4, 11, event(Provider::Local, Change::Opened(vec![item])))
+                    .unwrap()
+            );
+        }
+        assert_eq!(open.closed.get(&8).unwrap().len(), RECENT);
+        assert_eq!(open.revision(8), 0);
+        let mut w = Writer::default();
+        open.write(w.tag(1));
+        let bytes = w.finish();
+        let saved = Open::read(&mut Reader(&bytes[5..]), true).unwrap();
+        assert_eq!(saved, open);
+        assert!(Open::read(&mut Reader(&bytes[5..bytes.len() - 1]), true).is_none());
+    }
 
     #[test]
     fn questions_are_per_item_thread_and_process_and_survive_only_a_live_handoff() {
@@ -414,6 +560,7 @@ mod tests {
         let bytes = layout.encode();
         let mut recovered = crate::layout::Layout::decode(&bytes).unwrap();
         assert_eq!(layout, recovered);
+        assert!(!recovered.questions.apply(8, 3, 12, added()).unwrap());
         assert!(
             !recovered
                 .questions
@@ -446,6 +593,12 @@ mod tests {
         );
         assert_eq!(recovered.questions.count(8), 0);
         assert_eq!(recovered.questions.revision(8), 0);
+        assert!(!recovered.questions.apply(8, 3, 12, added()).unwrap());
+        assert!(recovered.questions.apply(8, 3, 13, added()).unwrap());
+        assert!(recovered.questions.apply(8, 4, 12, added()).unwrap());
+        assert_eq!(recovered.questions.count(8), 4);
+        recovered.questions.dismiss(8);
+        assert!(!recovered.questions.apply(8, 3, 13, added()).unwrap());
         layout.remove(8);
         assert!(layout.questions.is_empty());
     }

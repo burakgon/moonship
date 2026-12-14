@@ -896,7 +896,11 @@ impl Core {
                 };
                 if changed {
                     let after = self.layout.questions.count(id);
-                    if after > before { self.layout.new_questions(id); }
+                    if after > before {
+                        let reported = before == 0 && self.terminals.get(&id).and_then(|t| speaking(t.screen.records()))
+                            .is_some_and(|r| r.status == vt::Status::Blocked && r.kind == Some(vt::Kind::Question));
+                        self.layout.new_questions(id, reported);
+                    }
                     if after == 0 { self.layout.questions_ended(id); }
                     self.changed.insert(id);
                     self.keep_layout_now();
@@ -910,7 +914,7 @@ impl Core {
                 if sys::peer_pid(client).is_none_or(|pid| self.owner_of(pid as Pid).is_some_and(|owner| owner != id)) {
                     return Reply::Failed { reason: "this reminder belongs to another Terminal".into() };
                 }
-                self.layout.questions.clear(id);
+                self.layout.questions.dismiss(id);
                 self.layout.questions_ended(id);
                 self.changed.insert(id);
                 self.keep_layout_now();
@@ -1524,7 +1528,8 @@ impl Core {
     /// is its work under way, reported or guessed; what it finished stays,
     /// until what runs after it asks anew.
     fn program_gone(&mut self, id: u32) {
-        self.layout.questions.clear(id);
+        // Only the reporting process owns a supplemental question. A
+        // foreground command finishing does not end its parent's work.
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let before = t.screen.records_version();
         t.screen.program_exited();
@@ -1633,14 +1638,11 @@ impl Core {
     /// Attention strip.
     fn judge(&mut self, id: u32) {
         self.changed.insert(id);
-        let status = self.terminals.get(&id).and_then(|t| speaking(t.screen.records())).map(|r| r.status);
-        if matches!(status, Some(vt::Status::Done | vt::Status::Error)) && self.layout.questions.clear(id) {
-            self.layout.questions_ended(id);
-            self.memory_changed = true;
-        }
+        let report = self.terminals.get(&id).and_then(|t| speaking(t.screen.records()));
+        let (status, kind) = (report.map(|r| r.status), report.and_then(|r| r.kind));
         // What an Agent reports needs no guess.
         let uninferred = status.is_some() && self.layout.uninfer(id);
-        if self.layout.judge(id, status) || uninferred {
+        if self.layout.judge_record(id, status, kind) || uninferred {
             self.keep_layout();
         }
     }
@@ -1669,7 +1671,7 @@ impl Core {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
         self.layout.consultations.ended(id, false);
-        self.layout.questions.clear(id);
+        if self.layout.questions.clear(id) { self.layout.questions_ended(id); }
         self.memory_changed = true;
         // Output read after the exit may have reported work under way.
         if t.exit_status.is_some() {
