@@ -51,11 +51,24 @@ def test(binary, base, output):
         xdo("type", "--delay", "15", "live-keys")
         xdo("key", "Return")
         wait_for(lambda: "live-keys" in ms("read", target))
-        # Compose a character and type on a non-ASCII layout through GTK.
-        xdo("key", "dead_acute", "e")
+        # Use keysyms from real layouts on this private display. On plain
+        # US, xdotool temporarily maps dead_acute to a spare keycode and can
+        # restore it before GTK processes the event under load.
+        def layout(name, variant=""):
+            run("setxkbmap", "-layout", name, "-variant", variant)
+            def active():
+                state = dict(line.split(":", 1) for line in run("setxkbmap", "-query").splitlines() if ":" in line)
+                return state.get("layout", "").strip() == name and state.get("variant", "").strip() == variant
+            wait_for(active)
+
+        layout("us", "intl")
+        xdo("key", "--delay", "80", "dead_acute", "e")
+        wait_for(lambda: "é" in ms("read", target))
+        layout("tr")
         xdo("type", "--delay", "45", "ğüşıöç")
         xdo("key", "Return")
         wait_for(lambda: "éğüşıöç" in ms("read", target))
+        layout("us")
 
         def pane():
             print("describe", file=app.stdin, flush=True)
