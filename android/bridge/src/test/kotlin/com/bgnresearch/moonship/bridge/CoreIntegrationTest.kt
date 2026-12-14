@@ -43,7 +43,7 @@ class CoreIntegrationTest {
                 put("MOONSHIP_SETTINGS", File(home, "config/settings").path)
                 put("MOONSHIP_RESTORE", File(home, "state").path)
                 put("XDG_CONFIG_HOME", File(home, "config").path)
-                put("PATH", "/usr/bin:/bin")
+                put("PATH", "${home.path}/bin:/usr/bin:/bin")
                 put("SHELL", "/bin/sh")
                 put("LANG", "C.UTF-8")
                 put("TERM", "xterm-256color")
@@ -131,6 +131,65 @@ class CoreIntegrationTest {
         assertTrue(checkNotNull(provider.parentFile).mkdirs())
         File("../tools/agent-fixture.sh").copyTo(provider)
         assertTrue(provider.setExecutable(true, true))
+    }
+
+    @Test fun interactiveTabGrantsReceiptsAndExactWorkingDirectory() = isolated {
+        installLocalProvider()
+        val bin = File(home, "bin")
+        assertTrue(bin.mkdir())
+        for (program in AgentProgram.entries) {
+            val file = File("../tools/agent-fixture.sh").copyTo(File(bin, program.command))
+            assertTrue(file.setExecutable(true, true))
+        }
+        val project = File(home, "ışık work")
+        assertTrue(project.mkdir())
+        connect().use { bridge ->
+            val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
+            bridge.start()
+            val parent = (bridge.request(Request.open(listOf("cat"), project.path)) as Reply.Opened).id
+            while (true) {
+                val info = (sidebar.receive() as? Reply.Info)?.facts ?: continue
+                if (info.id == parent && info.folder == project.path) break
+            }
+            val first = AgentTab(parent, project.path, AgentProgram.Codex, browser = true, questions = true)
+            val expected = System.getenv("MOONSHIP_TEST_TABS")?.toBooleanStrictOrNull()
+            val supported = runCatching { first.attempt().open(bridge::request) }
+            if (expected != null) assertEquals(expected, supported.isSuccess)
+            if (supported.isFailure) {
+                val failure = (supported.exceptionOrNull() as LinkException).failure
+                assertTrue(failure in setOf(Failure.Unsupported, Failure.Ended))
+                assertTrue(bridge.ping() >= 0)
+                return@use
+            }
+            suspend fun verifyGrants(id: Int, wanted: String) {
+                withTimeout(4000) {
+                    while (true) {
+                        val text = (bridge.request(Request.text(id)) as Reply.Text).text
+                        if (wanted in text) break
+                        delay(15)
+                    }
+                }
+            }
+            verifyGrants(supported.getOrThrow(), "Interactive codex B1 Q1")
+            for (program in AgentProgram.entries) {
+                val questions = program != AgentProgram.OpenCode
+                val tab = first.copy(program = program, browser = false, questions = questions)
+                val attempt = tab.attempt()
+                val id = attempt.open(bridge::request)
+                verifyGrants(id, "Interactive ${program.command} B0 Q${if (questions) 1 else 0}")
+                assertEquals(id, attempt.open(bridge::request))
+                val changedGrants = TabAttempt(tab.copy(browser = true), attempt.key)
+                val failure = runCatching { changedGrants.open(bridge::request) }.exceptionOrNull() as LinkException
+                assertEquals(Failure.Remote, failure.failure)
+                bridge.request(Request.close(id, emptyList()))
+                assertTrue(runCatching { attempt.open(bridge::request) }.isFailure)
+            }
+            val wrong = first.copy(folder = home.path).attempt()
+            val failure = runCatching { wrong.open(bridge::request) }.exceptionOrNull() as LinkException
+            assertEquals(Failure.Remote, failure.failure)
+            assertTrue(bridge.ping() >= 0)
+        }
     }
 
     @Test fun askOnceQueueRecallPauseClarifyAndCollectAcrossBridgeVersions() = isolated {

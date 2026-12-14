@@ -4,6 +4,15 @@
 set -eu
 [ -f "$HOME/.moonship-android-fixture" ] || exit 78
 case "${1:-}" in
+  --no-daemon|--mcp-config|--standalone|--extension)
+    # Report grants only. Never echo provider arguments or environment.
+    browser=${MOONSHIP_TAB_BROWSER:-0}
+    questions=${MOONSHIP_TAB_QUESTIONS:-0}
+    case " $* ${OPENCODE_CONFIG_CONTENT:-} " in *--browser*) browser=1 ;; esac
+    case " $* " in *" --settings "*|*"hooks.UserPromptSubmit="*) questions=1 ;; esac
+    printf 'Interactive %s B%s Q%s\n' "${0##*/}" "$browser" "$questions"
+    exec /bin/sh -i
+    ;;
   resume|--resume|--session)
     # Keep a synthetic resumed terminal open without starting a provider.
     test -d "$HOME/Atlas" && test "$PWD" = "$HOME/Atlas" || exit 79

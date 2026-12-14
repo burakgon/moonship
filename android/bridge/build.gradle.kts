@@ -129,10 +129,13 @@ androidComponents.onVariants { variant ->
 }
 
 val testBinary = providers.environmentVariable("MOONSHIP_TEST_BIN")
+val testTabs = providers.environmentVariable("MOONSHIP_TEST_TABS").orElse("auto")
 val testOverview = providers.environmentVariable("MOONSHIP_TEST_OVERVIEW").orElse("auto")
 tasks.withType<Test>().configureEach {
     inputs.file(rootProject.file("tools/agent-history.py"))
     if (testBinary.isPresent) {
+        inputs.property("testTabs", testTabs)
+        environment("MOONSHIP_TEST_TABS", testTabs.get())
         inputs.property("testOverview", testOverview)
         environment("MOONSHIP_TEST_OVERVIEW", testOverview.get())
         inputs.file(testBinary)
