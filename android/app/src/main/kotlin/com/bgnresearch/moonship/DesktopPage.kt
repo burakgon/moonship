@@ -154,6 +154,7 @@ internal class DesktopPage(val source: Session) : TaskPanel(), PrivatePanel {
     private suspend fun refresh(
         session: DesktopBrowser, page: ChromiumPage, entire: Boolean, after: Long? = null,
     ) {
+        if (after != null) delay((after + 48 - SystemClock.elapsedRealtime()).coerceAtLeast(0))
         rows = session.list()
         val latest = rows.singleOrNull { it.id == page.id }
         selected = latest
@@ -161,7 +162,6 @@ internal class DesktopPage(val source: Session) : TaskPanel(), PrivatePanel {
             stopTimer()
             throw LinkException(Failure.Conflict)
         }
-        if (after != null) delay((after + 34 - SystemClock.elapsedRealtime()).coerceAtLeast(0))
         val bitmap = RemotePicture.decode(session.capture(latest, entire))
         currentCoroutineContext().ensureActive()
         if (!session.connected || browser !== session) throw LinkException(Failure.Offline)

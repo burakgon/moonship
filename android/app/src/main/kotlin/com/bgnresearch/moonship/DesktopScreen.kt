@@ -201,6 +201,12 @@ private fun DesktopActions(fleet: Fleet, page: DesktopPage) {
             command(R.string.desktop_developer, "devtools", G.SquareTerminal, Command.DevTools)
             Rule()
             Detail(t(if (page.recording) R.string.movie_end else R.string.movie_start), Modifier.testTag("desktop-record"),
+                subtitle = when {
+                    page.recording -> null
+                    item.recording -> t(R.string.desktop_recording)
+                    !item.visible -> t(R.string.desktop_show_first)
+                    else -> null
+                },
                 icon = if (page.recording) G.CircleStop else G.Video,
                 enabled = page.recording || item.visible && !item.recording) {
                 close()

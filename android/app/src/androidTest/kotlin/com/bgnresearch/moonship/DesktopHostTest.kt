@@ -10,8 +10,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The desktop UI itself is replaced by a private test socket. The SSH
- * channel, Bridge, PTY, Helper identity and relay are real processes. */
+/** The SSH channel, Bridge, PTY, Helper identity and relay are real
+ * processes. The separate desktop scenario also runs Linux Chromium. */
 @RunWith(AndroidJUnit4::class)
 internal class DesktopHostTest : EmulatorClient() {
     private fun press(tag: String) {
@@ -35,7 +35,7 @@ internal class DesktopHostTest : EmulatorClient() {
                 host.sidebar.parents[page.helper] == source.id
         }
         capture("desktop-tabs")
-        press("desktop-page-73")
+        press("desktop-page-${ui.runOnUiThread { page.rows.single().id }}")
         waitFor("desktop picture") { page.photo != null && !page.busy }
         return page
     }
@@ -56,6 +56,87 @@ internal class DesktopHostTest : EmulatorClient() {
         menu("report-feedback")
         waitFor("reported $name") { page.detail?.body?.contains(name) == true && !page.busy }
         press("desktop-report-back")
+    }
+
+    @Test fun sshLiveDesktopChromium() {
+        org.junit.Assume.assumeTrue(options.getString("desktop") == "yes")
+        val page = openDesktop()
+        val helper = ui.runOnUiThread { page.helper!! }
+        assertEquals("127.0.0.1", ui.runOnUiThread { page.selected?.site })
+        fun node(name: String) {
+            press("desktop-elements")
+            waitFor("live desktop snapshot") { page.detail?.nodes?.isNotEmpty() == true && !page.busy }
+            val id = ui.runOnUiThread {
+                page.detail!!.nodes.single { it.name == name && (it.actionable || it.field != null) }.id
+            }
+            ui.onNodeWithTag("desktop-filter").performTextInput(name)
+            press("desktop-node-$id")
+        }
+        fun awaitPicture() = waitFor("live desktop response", 35_000) {
+            !page.busy && page.detail == null && page.photo != null && page.problem == null
+        }
+        menu("reload")
+        awaitPicture()
+        menu("phone")
+        awaitPicture()
+        menu("fullpage")
+        awaitPicture()
+        assertTrue(ui.runOnUiThread { page.photo!!.height >= 1720 })
+        menu("reset")
+        awaitPicture()
+        for ((name, value) in listOf("Route title" to "İzmir '26", "Transport" to "ferry")) {
+            node(name)
+            ui.onNodeWithTag("desktop-field").performTextInput(value)
+            press("desktop-edit-review")
+            press("desktop-edit-confirm")
+            awaitPicture()
+        }
+        node("Save trip")
+        press("desktop-hover")
+        awaitPicture()
+        node("Save trip")
+        press("desktop-click")
+        awaitPicture()
+        press("desktop-refresh")
+        awaitPicture()
+        capture("live-desktop")
+        menu("report-text")
+        waitFor("exactly one submitted trip") { page.detail?.body?.contains("1 / İzmir '26 / ferry") == true }
+        press("desktop-report-back")
+        menu("show")
+        awaitPicture()
+        press("desktop-refresh")
+        awaitPicture()
+        assertTrue("the page must be visible to record", ui.runOnUiThread { page.selected!!.visible })
+        menu("record")
+        press("confirm-action")
+        waitFor("live desktop recording") { page.recording && !page.busy && page.seconds >= 1 }
+        press("desktop-down")
+        awaitPicture()
+        press("desktop-record-stop")
+        waitFor("remote MP4 ready", 40_000) { (fleet.panel as? MoviePage)?.prepared == true }
+        press("movie-back")
+        waitFor("same desktop session") { fleet.panel === page && page.helper == helper && page.enabled }
+        press("desktop-back")
+        awaitPicture()
+        press("desktop-refresh")
+        awaitPicture()
+        assertEquals("Coast", ui.runOnUiThread { page.selected?.title })
+        press("desktop-forward")
+        awaitPicture()
+        press("desktop-refresh")
+        awaitPicture()
+        assertEquals("Trip saved", ui.runOnUiThread { page.selected?.title })
+        menu("reload")
+        awaitPicture()
+        menu("show")
+        awaitPicture()
+        menu("devtools")
+        awaitPicture()
+        ui.runOnUiThread { page.tabs() }
+        waitFor("back to tabs") { page.selected == null && !page.busy }
+        press("desktop-exit")
+        waitFor("only the helper closed") { page.helper == null && helper !in host.sessions && session.acceptsInput }
     }
 
     @Test fun sshInspectAndReviewElementChangesWithoutReplaying() {

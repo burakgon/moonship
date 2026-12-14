@@ -59,4 +59,5 @@
     <string name="picture_zoom_in">Yakınlaştır</string>
     <string name="picture_zoom_out">Uzaklaştır</string>
     <string name="desktop_collapsed">Daraltılmış</string>
+    <string name="desktop_show_first">Kayda başlamadan önce sekmeyi bilgisayarda gösterin.</string>
 </resources>

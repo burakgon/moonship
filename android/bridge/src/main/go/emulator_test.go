@@ -58,7 +58,11 @@ func TestEmulatorHost(t *testing.T) {
 			t.Fatal("no isolated Core greeting", err)
 		}
 	}()
-	serveTestChromium(t, ctx)
+	if _, err := os.Stat("/desktop-fixture.py"); err == nil {
+		startDesktop(t, ctx)
+	} else {
+		serveTestChromium(t, ctx)
+	}
 	password := rand.Text()
 	port, pin := testSSHServer(t, ctx, password)
 	a := authority(t)
@@ -113,6 +117,34 @@ func TestEmulatorHost(t *testing.T) {
 			}
 			if os.Remove("/control/new-card") == nil {
 				makeCard()
+			}
+		}
+	}
+}
+
+func startDesktop(t *testing.T, ctx context.Context) {
+	// The GUI and its synthetic site can only see a private loopback
+	// interface. PID namespace stays shared for terminal owner checks.
+	desktop := exec.CommandContext(ctx, "bwrap", "--unshare-net", "--die-with-parent",
+		"--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+		"--bind", "/home/guest", "/home/guest", "--bind", "/control", "/control",
+		"--", "dbus-run-session", "--", "python3", "-I", "-S", "/desktop-fixture.py")
+	desktop.Stdout, desktop.Stderr = os.Stdout, os.Stderr
+	if err := desktop.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- desktop.Wait() }()
+	deadline := time.After(45 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatal("desktop exited during launch", err)
+		case <-deadline:
+			t.Fatal("desktop did not open")
+		case <-time.After(100 * time.Millisecond):
+			if _, err := os.Stat("/control/desktop-ready"); err == nil {
+				return
 			}
 		}
 	}

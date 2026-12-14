@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run a temporary, loopback-only SSH + Direct host for the opt-in device tests.
 # Usage: emulator-host.sh /absolute/path/to/moonship /new/private/directory
+# Set MOONSHIP_TEST_XVFB to the absolute path of Xvfb and use a full
+# Linux release archive to run the opt-in desktop Chromium smoke test.
 # The control directory contains a short-lived credential. Never print it.
 set -euo pipefail
 umask 077
@@ -20,6 +22,18 @@ install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/config/moonship
 printf 'guest:x:%s:%s:Guest:/home/guest:/bin/sh\n' "$(id -u)" "$(id -g)" > "$root/passwd"
 printf 'guest:x:%s:\n' "$(id -g)" > "$root/group"
 printf '127.0.0.1 localhost\n' > "$root/hosts"
+desktop=()
+if [[ -n "${MOONSHIP_TEST_XVFB:-}" ]]; then
+    bundle=$(dirname "$(dirname "$binary")")
+    [[ "$MOONSHIP_TEST_XVFB" = /* && -x "$MOONSHIP_TEST_XVFB" &&
+       "$binary" = "$bundle/bin/moonship" && -f "$bundle/lib/moonship/browser.so" ]]
+    printf 'updates = off\n' > "$root/home/config/settings"
+    desktop=(--ro-bind "$bundle" /opt/moonship --symlink opt/moonship/bin/moonship /moonship
+        --ro-bind "$MOONSHIP_TEST_XVFB" /Xvfb --ro-bind /etc/fonts /etc/fonts
+        --ro-bind "$(cd "$(dirname "$0")" && pwd)/desktop-fixture.py" /desktop-fixture.py)
+else
+    desktop=(--ro-bind "$binary" /moonship)
+fi
 cd "$(dirname "$0")/../bridge/src/main/go"
 go test -mod=readonly -c -o "$root/test-host" .
 # Only this empty home, the test control files and the two executables are
@@ -29,7 +43,7 @@ exec bwrap --unshare-all --share-net --die-with-parent --new-session \
     --ro-bind "$root/passwd" /etc/passwd --ro-bind "$root/group" /etc/group \
     --ro-bind "$root/hosts" /etc/hosts --dev /dev --proc /proc --tmpfs /tmp \
     --bind "$root/home" /home/guest --bind "$root/control" /control \
-    --ro-bind "$binary" /moonship --ro-bind "$root/test-host" /test-host \
+    "${desktop[@]}" --ro-bind "$root/test-host" /test-host \
     --chdir /home/guest --clearenv --setenv PATH /home/guest/bin:/usr/bin --setenv HOME /home/guest \
     --setenv MOONSHIP_RUNTIME_DIR /home/guest/runtime --setenv MOONSHIP_SETTINGS /home/guest/config/settings \
     --setenv MOONSHIP_RESTORE /home/guest/state --setenv XDG_CONFIG_HOME /home/guest/config \
