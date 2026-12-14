@@ -1,0 +1,22 @@
+<resources>
+    <string name="live_open">Ekran veya pencere görüntüle</string>
+    <string name="live_intro">Tek bir uygulamayı görmek için bir pencere seçin. Bir ekranı seçerseniz üzerinde görünen her şey paylaşılır.</string>
+    <string name="live_secure">Direct · QUIC ile şifreli</string>
+    <string name="live_control_allowed">Görüntüleyerek başlayın. İzin varsa daha sonra kontrolü alın.</string>
+    <string name="live_view_only">Yalnızca görüntüleme</string>
+    <string name="live_need_direct">Moonship Direct ile eşleyin</string>
+    <string name="live_need_direct_body">Paylaşılan bir ekranı veya tek bir pencereyi görmek için bu bilgisayarı Direct ile eşleyin.</string>
+    <string name="live_no_response">Ekran listesi alınamadı</string>
+    <string name="live_no_response_body">Bilgisayarda Moonship Direct’i kontrol edip listeyi yenileyin.</string>
+    <string name="live_off">Ekran paylaşımı kapalı</string>
+    <string name="live_off_body">Mac’te Moonship Direct’i açıp ekran paylaşımını etkinleştirin.</string>
+    <string name="live_permission">Mac’te ekran kaydına izin verin</string>
+    <string name="live_permission_body">Sistem Ayarları’nda Gizlilik ve Güvenlik → Ekran ve Sistem Sesi Kaydı bölümünü açıp Moonship Direct’e izin verin. Moonship ses kaydetmez.</string>
+    <string name="live_loading">Ekranlar aranıyor…</string>
+    <string name="live_empty">Paylaşılan pencere yok. Mac’te bir pencere açıp listeyi yenileyin.</string>
+    <string name="live_filter">Ekranlarda ve pencerelerde ara</string>
+    <string name="live_displays">Ekranlar</string>
+    <string name="live_windows">Uygulama pencereleri</string>
+    <string name="live_browsers">Tarayıcı pencereleri</string>
+    <string name="live_simulators">Simülatörler</string>
+</resources>

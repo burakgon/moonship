@@ -225,6 +225,12 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                         else if (p.needsLan() && !host.online) allow { fleet.connect(host) }
                         else fleet.connect(host)
                     }
+                    if (host.canReadVideo) {
+                        Rule()
+                        Detail(t(R.string.live_screens), Modifier.testTag("computer-live-${host.id}"), icon = G.Monitor) {
+                            allow { fleet.open(LivePage(host)) }
+                        }
+                    }
                 }
             }
             Action(t(R.string.add_computer), icon = G.Plus, secondary = true) { fleet.open(Panel.Add) }
@@ -301,6 +307,12 @@ internal fun Manage(fleet: Fleet, host: Computer) {
             }
         }
         if (host.canReadServices) Group {
+            if (host.canReadVideo) {
+                Detail(t(R.string.live_screens), Modifier.testTag("manage-live"), icon = G.Monitor) {
+                    allow { fleet.open(LivePage(host)) }
+                }
+                Rule()
+            }
             Detail(t(R.string.web_apps), Modifier.testTag("manage-servers"),
                 subtitle = if (host.interactive) null else t(R.string.web_tunnel_private), icon = G.Server) {
                 allow { fleet.open(ServicesPage(host)) }
