@@ -22,11 +22,14 @@ class ProtocolTest {
         assertFalse(facts().needsAttention)
         assertFalse(facts(1).needsAttention)
         assertTrue(facts(1).conversation)
-        assertTrue(facts(0, 3).needsAttention)
-        assertEquals(3, facts(0, 3, 42).openAsyncQuestions)
+        assertTrue(facts(0, 3, 42, 0).needsAttention)
+        assertEquals(3, facts(0, 3, 42, 0).openAsyncQuestions)
+        assertThrows(LinkException::class.java) { facts(0, 3) }
+        assertThrows(LinkException::class.java) { facts(0, 3, 0, 0) }
+        assertThrows(LinkException::class.java) { facts(0, 129, 1, 0) }
         assertEquals(0, facts(1).questionRevision)
         assertEquals(0x2_0000_0003L, facts(1, 5, 3, 2, 9).questionRevision)
-        assertEquals("working", facts(0, 3).status)
+        assertEquals("working", facts(0, 3, 42, 0).status)
     }
 
     @Test fun askAndStartTabsUseTheSameQuestionPayloadButDistinctCommands() {

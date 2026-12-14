@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val packageVersion = rootDir.resolve("../Cargo.toml").readLines()
+    .dropWhile { it != "[workspace.package]" }.drop(1).takeWhile { !it.startsWith("[") }
+    .single { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
+
 android {
     namespace = "com.bgnresearch.moonship"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -14,7 +18,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.10.0"
+        versionName = packageVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

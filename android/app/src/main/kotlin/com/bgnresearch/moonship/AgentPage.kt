@@ -9,6 +9,7 @@ import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.bridge.open
 import com.bgnresearch.moonship.bridge.pending
 import com.bgnresearch.moonship.bridge.queued
+import com.bgnresearch.moonship.bridge.sameReceipt
 import com.bgnresearch.moonship.bridge.waiting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -23,6 +24,9 @@ internal data class AgentDelivery(
     val folder: String,
     val start: Boolean,
     val draft: AgentDraft,
+    val source: Session,
+    val destination: Session?,
+    val answering: Turn?,
 )
 
 internal enum class TurnAction { Stop, Recall, Resume, Collect }
@@ -257,7 +261,8 @@ internal class AgentPage(
         if (!message.valid || !modern && message.tab ||
             attempt != null && (message != attempt.message || draft.start != start)
         ) return null
-        return AgentDelivery(message, host.connectionId, folder, start, draft)
+        return AgentDelivery(message, host.connectionId, reply?.folder?.ifEmpty { folder } ?: folder, start, draft,
+            this.parent ?: return null, shown, reply)
     }
 
     fun submit(fleet: Fleet, requested: AgentDelivery) {
@@ -277,9 +282,15 @@ internal class AgentPage(
             try {
                 note.recovery?.beforeSend(note.savedBody())
                 currentCoroutineContext().ensureActive()
-                if (host.connectionId != requested.link || !live || host.sessions[message.parent] == null ||
-                    message.target != null && host.sessions[message.target] == null ||
-                    message.target == null && host.sessions[message.parent]?.facts?.folder != requested.folder
+                val answering = requested.answering
+                val original = requested.source
+                val receiver = requested.destination
+                fun Session.closed() = closing || ended || facts.exitStatus != null
+                if (host.connectionId != requested.link || !live || host.sessions[message.parent] !== original ||
+                    original.closed() || message.target != null &&
+                    (receiver == null || host.sessions[message.target] !== receiver || receiver.closed()) ||
+                    message.target == null && original.facts.folder != requested.folder ||
+                    protocol && answering != null && (!book.fresh || book.previews.none { it.waiting && it.sameReceipt(answering) })
                 ) {
                     note.failed(attempt, refused = true)
                     if (!closing) problem = R.string.agent_changed else host.notice = R.string.agent_changed
@@ -293,7 +304,7 @@ internal class AgentPage(
                         host.selectOpened(terminal)
                     }
                 } else {
-                    val sent = book.api.send(attempt, protocol)
+                    val sent = book.api.send(attempt, protocol, answering)
                     book.remember(sent)
                     note.complete(attempt)
                     if (!closing && destination == message.target && host.connectionId == requested.link) {

@@ -162,6 +162,8 @@ class CoreIntegrationTest {
                 val preview = service.overview()!!.single()
                 assertEquals(first.id, preview.id)
                 assertEquals("", preview.key)
+                assertEquals(home.canonicalPath, preview.folder)
+                assertEquals(first.id, service.detail(preview).id)
             }
             suspend fun follow(text: String) = service.send(
                 AgentMessage(parent, "orbit", text, target = helper).attempt(null), modern,
@@ -185,7 +187,7 @@ class CoreIntegrationTest {
             assertTrue(service.inbox(parent).any { it.id == first.id })
             val paused = waitFor(second.id, Turn.State.Paused)
             val response = AgentMessage(parent, "orbit", "Tablet", task = true, target = helper, replyTo = waiting.id)
-            val sent = service.send(response.attempt(null), modern)
+            val sent = service.send(response.attempt(null), modern, waiting)
             assertEquals(modern, sent.isUser)
             assertTrue(sent.unread)
             assertNotEquals(first.id, sent.id)

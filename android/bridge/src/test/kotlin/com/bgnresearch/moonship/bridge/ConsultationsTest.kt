@@ -56,6 +56,36 @@ class ConsultationsTest {
         assertEquals(listOf(14, 18, 7), commands)
     }
 
+    @Test fun inboxDetailsAndHumanReceiptsAreBoundToTheirFullIdentity() = runBlocking {
+        val row = Turn("q", 3, 5, 2, false, true, true, true, 1, "pi", "test", true,
+            "hello", "", Turn.State.NeedsInput, "which…", "/home/é")
+        val detail = row.copy(shortened = false, answer = "which option?")
+        val preview = Consultations { command ->
+            assertArrayEquals(Request.history("q").frame.apply { this[size - 4] = 0 }, command.frame)
+            Reply.Turns(listOf(detail))
+        }
+        assertEquals(detail, preview.detail(row))
+        for (bad in listOf(row.copy(agent = "claude"), row.copy(task = false), row.copy(model = "alt"),
+            row.copy(id = "other"), row.copy(isUser = true), row.copy(parent = 2), row.copy(terminal = 4),
+            row.copy(depth = 1), row.copy(number = 2), row.copy(folder = "/home/e\u0301"))) {
+            assertFalse(row.sameReceipt(bad))
+            val remote = Consultations { Reply.Turns(listOf(bad)) }
+            assertTrue(runCatching { remote.detail(row) }.exceptionOrNull() is LinkException)
+        }
+        val request = AgentMessage(1, "pi", "é", task = true, target = 3, replyTo = "q").attempt(null)
+        val answer = detail.copy(id = "r", key = request.key, question = "é", number = 6, isUser = true,
+            state = Turn.State.Running)
+        for (bad in listOf(answer.copy(number = 5), answer.copy(isUser = false), answer.copy(depth = 1),
+            answer.copy(folder = "/home/e\u0301"), answer.copy(task = false), answer.copy(agent = "claude"),
+            answer.copy(question = "e\u0301"), answer.copy(id = "q"))) {
+            val remote = Consultations { Reply.Turns(listOf(bad)) }
+            assertTrue(runCatching { remote.send(request, true, detail) }.exceptionOrNull() is LinkException)
+        }
+        val remote = Consultations { Reply.Turns(listOf(answer)) }
+        assertEquals(answer, remote.send(request, true, detail))
+        assertTrue(runCatching { remote.overview() }.exceptionOrNull() is LinkException)
+    }
+
     @Test fun historyAndReceiptMustMatchTheSelectedConversation() = runBlocking {
         val first = Turn("one", 3, 1, 1, false, true, false, false, 1, "pi", "", false,
             "hello", "key", Turn.State.Running, "")

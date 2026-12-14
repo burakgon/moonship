@@ -167,6 +167,7 @@ internal class AgentBook(private val host: Computer) {
         if (!force && modern == false) return@withLock
         val rows = api.overview()
         if (!host.interactive || host.connectionId != expected) throw LinkException(Failure.Offline)
+        if (version != host.sidebar.inboxRevision) return@withLock
         support = rows != null
         previews = rows.orEmpty()
         connection = expected

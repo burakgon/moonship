@@ -155,7 +155,8 @@ data class Facts(
     val questionRevision: Long = 0,
 ) {
     val label get() = name.ifBlank { title.ifBlank { app.ifBlank { program.ifBlank { "Terminal $id" } } } }
-    val needsAttention get() = openAsyncQuestions > 0 || status == "blocked" || status == "done" || status == "error"
+    val needsAttention get() = exitStatus == null &&
+        (openAsyncQuestions > 0 || status == "blocked" || status == "done" || status == "error")
 }
 
 data class Turn(
@@ -175,6 +176,7 @@ data class Turn(
     val key: String,
     val state: State,
     val answer: String,
+    val folder: String = "",
 ) {
     enum class State { Running, Answered, Failed, Cancelled, Queued, NeedsInput, Paused, Clarified, Stopping }
     override fun toString() = "Turn(terminal=$terminal, number=$number, state=$state)"
@@ -280,13 +282,17 @@ class Request private constructor(
             int(0)
         }
         fun history(receipt: String) = command(40, 2) { string(receipt); flag(true) }
+        fun turn(receipt: String) = command(40, 2) { string(receipt); flag(false) }
         fun reply(parent: Int, receipt: String, text: String, key: String, human: Boolean = false) =
             command(40, if (human) 18 else 7, parent) {
                 string(receipt)
                 string(text)
                 string(key)
             }
-        fun dismissQuestions(id: Int, revision: Long) = command(49, id) { long(revision) }
+        fun dismissQuestions(id: Int, revision: Long) = command(49, id) {
+            verify(id > 0 && revision != 0L)
+            long(revision)
+        }
         fun resume(parent: Int, receipt: String) = command(40, 8, parent) { string(receipt) }
         fun cancel(parent: Int, receipt: String, queued: Boolean) = command(40, 9, parent) {
             string(receipt)

@@ -78,6 +78,11 @@ data class AgentAttempt(val message: AgentMessage, val key: String) {
     override fun toString() = "AgentAttempt($message)"
 }
 
+fun Turn.sameReceipt(other: Turn) =
+    id == other.id && terminal == other.terminal && number == other.number && depth == other.depth &&
+        parent == other.parent && isUser == other.isUser && task == other.task && agent == other.agent &&
+        model == other.model && folder == other.folder
+
 val Turn.pending get() = state == Turn.State.Running || state == Turn.State.Queued || state == Turn.State.Stopping
 val Turn.waiting get() = state == Turn.State.NeedsInput
 val Turn.queued get() = state == Turn.State.Queued || state == Turn.State.Paused
@@ -99,7 +104,7 @@ class Consultations(private val exchange: suspend (Request) -> Reply) {
     /** Old bridges close just the unsupported request's substream. Never
      * follow a failed mutation with a different command on an older Core. */
     suspend fun overview(): List<Turn>? = try {
-        turns(Request.overview())
+        turns(Request.overview()).also { rows -> verify(rows.all { it.key.isEmpty() }) }
     } catch (error: LinkException) {
         if (error.failure == Failure.Ended || error.failure == Failure.Unsupported ||
             (error.failure == Failure.Remote && error.detail == "malformed request")
@@ -108,6 +113,13 @@ class Consultations(private val exchange: suspend (Request) -> Reply) {
 
     suspend fun inbox(parent: Int): List<Turn> = turns(Request.inbox(parent)).also { rows ->
         verify(rows.all { it.parent == parent })
+    }
+
+    suspend fun detail(original: Turn): Turn {
+        verify(keyName.matches(original.id))
+        val full = turns(Request.turn(original.id)).singleOrNull() ?: throw LinkException(Failure.Invalid)
+        verify(original.sameReceipt(full), Failure.Conflict)
+        return full
     }
 
     suspend fun history(id: String, target: Int? = null): List<Turn> {
@@ -132,9 +144,12 @@ class Consultations(private val exchange: suspend (Request) -> Reply) {
 
     /** Exactly one delivery attempt. The caller keeps [attempt] across a
      * lost receipt and can reuse it only on an explicit user retry. */
-    suspend fun send(attempt: AgentAttempt, modern: Boolean): Turn {
+    suspend fun send(attempt: AgentAttempt, modern: Boolean, answering: Turn? = null): Turn {
         val m = attempt.message
         verify(modern || !m.tab, Failure.Unsupported)
+        if (answering != null) verify(answering.waiting && answering.parent == m.parent &&
+            answering.terminal == m.target && answering.id == m.replyTo && answering.task == m.task &&
+            answering.agent == m.program, Failure.Conflict)
         val command = if (m.replyTo != null) {
             Request.reply(m.parent, m.replyTo, m.body, attempt.key, human = modern)
         } else {
@@ -143,6 +158,9 @@ class Consultations(private val exchange: suspend (Request) -> Reply) {
         val turn = turns(command).singleOrNull() ?: throw LinkException(Failure.Invalid)
         verify(turn.key == attempt.key && turn.parent == m.parent && turn.question == m.body &&
             turn.task == m.task && (m.target == null && turn.agent == m.program || turn.terminal == m.target))
+        if (m.replyTo != null) verify(turn.id != m.replyTo && (!modern || turn.isUser))
+        if (answering != null) verify(turn.number > answering.number && turn.depth == answering.depth &&
+            turn.agent == answering.agent && turn.model == answering.model && turn.folder == answering.folder)
         return turn
     }
 
@@ -157,7 +175,7 @@ class Consultations(private val exchange: suspend (Request) -> Reply) {
 
     private suspend fun update(request: Request, original: Turn): Turn {
         val received = turns(request).singleOrNull() ?: throw LinkException(Failure.Invalid)
-        verify(received.id == original.id && received.parent == original.parent && received.terminal == original.terminal)
+        verify(received.sameReceipt(original))
         return received
     }
 

@@ -68,16 +68,19 @@ private fun Reader.facts(): Facts {
     val program = string()
     val ended = flag()
     val code = int()
-    return Facts(
+    val base = Facts(
         id, title, program, if (ended) code else null,
         string(), string(), string(), string(), long(),
         inferred = remaining > 0 && flag(),
         folder = if (remaining > 0) string() else "",
         name = if (remaining > 0) string() else "",
         conversation = remaining > 0 && flag(),
-        openAsyncQuestions = if (remaining >= 4) int().coerceAtLeast(0) else 0,
-        questionRevision = if (remaining >= 8) long() else 0,
     )
+    if (remaining == 0) return base
+    val questions = int()
+    val revision = long()
+    verify(questions in 1..128 && revision != 0L)
+    return base.copy(openAsyncQuestions = questions, questionRevision = revision)
 }
 
 private fun Reader.pane(depth: Int): Pane {
@@ -111,7 +114,7 @@ private fun Reader.sidebar(): Sidebar {
     val focused = int()
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
-        inboxRevision = if (remaining >= 8) long() else 0,
+        inboxRevision = if (remaining > 0) long() else 0,
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar
@@ -129,12 +132,12 @@ private fun Reader.turn(): Turn {
     val task = flag()
     val question = string()
     val key = string()
-    string() // parent receipt, retained on the computer
+    val folder = string()
     val state = Turn.State.entries.getOrNull(int()) ?: throw LinkException(Failure.Invalid)
     return Turn(
         id, terminal, number, depth,
         isUser = flags and 1 != 0, unread = flags and 2 != 0,
         ran = flags and 4 != 0, shortened = flags and 8 != 0,
-        parent, agent, model, task, question, key, state, answer = string(),
+        parent, agent, model, task, question, key, state, answer = string(), folder = folder,
     )
 }
