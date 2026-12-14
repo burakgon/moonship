@@ -682,6 +682,25 @@ impl Link<'_> {
                                     super::preview::serve(write, service);
                                     return Ok(());
                                 }
+                                // Resolve the Terminal on the socket already pinned to this
+                                // Keeper. Git work has its own one-shot stream, never the
+                                // interactive request queue. No upload or shell arguments.
+                                if first && ch.partial.is_empty() && frame.len() <= 128
+                                    && frame.first() == Some(&Request::REVIEW_TAG)
+                                    && let Some(Request::Review(call)) = Request::decode(&frame)
+                                {
+                                    self.pending = self.pending - before + ch.ready.len();
+                                    let core = ch.socket.try_clone();
+                                    self.remove(id, false);
+                                    let (Ok(core), Ok((read, write))) = (core, UnixStream::pair()) else {
+                                        self.packet(CLOSE, id, &[]);
+                                        return Ok(());
+                                    };
+                                    self.add(id, read)?;
+                                    self.channels.get_mut(&id).unwrap().fresh = false;
+                                    crate::review::serve(core, write, call);
+                                    return Ok(());
+                                }
                                 // A catalog has a dedicated, one-shot stream. Keep CLI
                                 // startup off both the SSH loop and the PTY event loop.
                                 if frame.len() <= 64 && let Some(Request::Models { agent }) = Request::decode(&frame) {
@@ -900,7 +919,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         ) => {}
         // Neither protocol allows a Bridge to act as the running Helper.
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
-        Request::DevelopmentServers | Request::Preview { .. } => return Err(invalid()),
+        Request::DevelopmentServers | Request::Preview { .. } | Request::Review(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
         Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } => return Err(invalid()),
         _ => {}

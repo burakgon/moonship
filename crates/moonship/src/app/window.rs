@@ -34,6 +34,7 @@ use super::close_card::{CloseCard, CloseControl};
 use super::find_bar::{FindBar, Labels};
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
+use super::changes::{Changes, Outcome};
 use super::composer::{self, Action as Compose};
 use super::trail::Trail;
 use super::connection::Connection;
@@ -299,8 +300,18 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         // which must leave the user's defaults alone.
         window.remember_frame("Moonship")?;
         window.show();
+        #[cfg(target_os = "macos")]
+        if !remote && notify::is_app_bundle(BUNDLE_ID)
+            && let Err(reason) = crate::bridge::installation()
+                .map_err(|error| error.to_string())
+                .and_then(|id| desktop::direct::launch(&id))
+        {
+            eprintln!("moonship: Direct unavailable: {reason}");
+        }
     }
     app.run();
+    #[cfg(target_os = "macos")]
+    desktop::direct::shutdown();
     drop(window);
     Ok(())
 }
@@ -440,6 +451,7 @@ fn open(
         secured: false,
         hooking: None,
         computers: None,
+        changes: None,
         foregrounds: Arc::default(),
         copied: Arc::default(),
         opened: None,
@@ -1046,6 +1058,7 @@ struct Viewer {
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
     computers: Option<super::computers::Map>,
+    changes: Option<Changes>,
     foregrounds: pane::Foregrounds,
     app: App,
     control: bool,
@@ -1126,7 +1139,8 @@ impl Handler for Viewer {
             self.claim_size();
         }
         if let Some(bar) = &mut self.bar {
-            let covered = self.computers.is_some()
+            let covered = self.changes.is_some()
+                || self.computers.is_some()
                 || self.screen.is_some()
                 || self.switching.is_some()
                 || self.renaming.is_some()
@@ -1160,11 +1174,63 @@ impl Viewer {
         }
     }
 
+    fn open_changes(&mut self, view: View, id: u32) {
+        let Some(bar) = &self.bar else { return };
+        let folder = bar.works_in(id).unwrap_or_default().to_owned();
+        self.changes = Some(Changes::open(view, id, folder, self.connection.clone()));
+        self.pressed = None;
+        view.request_frame();
+    }
+
+    fn changes_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(changes) = &mut self.changes else { return false };
+        let current = self.connection.same(&changes.connection) && !self.connection.retired()
+            && self.bar.as_ref().is_some_and(|bar| {
+                bar.ids().contains(&changes.id) && bar.works_in(changes.id).unwrap_or_default() == changes.folder
+            });
+        if !current || self.connection.disconnected() {
+            self.changes = None;
+            view.request_frame();
+            return matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. });
+        }
+        match event {
+            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Review | Command::Find | Command::SelectAll | Command::CloseTerminal)) => {
+                self.changes = None;
+                view.request_frame();
+                return false;
+            }
+            Event::Wake => {
+                changes.wake(view);
+                return false;
+            }
+            Event::Mouse(_) | Event::Key(_) | Event::Scroll(_) | Event::Drop { .. } | Event::Paste(_) | Event::Text(_)
+                | Event::Copy | Event::Marked { .. } | Event::Command(_) | Event::Left => {}
+            _ => return false,
+        }
+        match changes.input(view, event, self.size, self.glyphs.scale, &self.theme) {
+            Outcome::Stay => {}
+            Outcome::Close => self.changes = None,
+            Outcome::Draft(provider, text) => {
+                let mut prompt = Prompt::provider(changes.id, provider, &changes.folder);
+                prompt.type_in(&text);
+                let waker = view.waker();
+                prompt.message.as_mut().unwrap().load(self.connection.clone(), move || waker.wake());
+                self.changes = None;
+                self.renaming = Some(prompt);
+            }
+        }
+        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
+            reply_text(&view.pasteboard_text().unwrap_or_default());
+        }
+        true
+    }
+
     fn handle(&mut self, view: View, event: Event) {
         #[cfg(target_os = "linux")]
         if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
             view.cancel_paste();
         }
+        if self.changes.is_some() && self.changes_input(view, &event) { return; }
         if let Some(map) = &mut self.computers {
             match &event {
                 Event::Command(n)
@@ -1223,7 +1289,7 @@ impl Viewer {
                 }
             }
             match &event {
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::ForwardedPorts)) => return,
+                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::ForwardedPorts | Command::Direct | Command::PairPhone)) => return,
                 _ if self.screen.is_some() => {},
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
                 Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
@@ -1424,6 +1490,18 @@ impl Viewer {
                             }
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
+                        Command::Direct | Command::PairPhone => {
+                            #[cfg(target_os = "macos")]
+                            if !(if command == Command::PairPhone { desktop::direct::pair() } else { desktop::direct::show() }) {
+                                self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
+                                view.request_frame();
+                            }
+                        }
+                        Command::Review => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                                self.open_changes(view, id);
+                            }
+                        }
                         Command::DevelopmentServers => self.show_servers(view),
                         Command::ForwardedPorts => {
                             self.forwards.retain_live();
@@ -1875,6 +1953,10 @@ impl Viewer {
                                         self.switching = Some(Switcher::unread(rows));
                                         view.request_frame();
                                     }
+                                }
+                                Button::Review(id) => {
+                                    if self.bar.as_ref().and_then(Bar::focus) != Some(id) { self.look_at(view, id); }
+                                    self.open_changes(view, id);
                                 }
                                 Button::Browser(id) => {
                                     self.look_at(view, id);
@@ -2898,6 +2980,7 @@ impl Viewer {
         let command = match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
             (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
             (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
+            (held, 0x05) if held == COMMAND | OPTION => Command::Review,
             (CONTROL, TAB) => Command::NextTerminal,
             (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
             (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
@@ -3304,6 +3387,7 @@ impl Viewer {
             MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
+        if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.size, self.glyphs.scale, &self.theme)); }
         if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
         rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
     }
@@ -4010,6 +4094,9 @@ impl Viewer {
                 align: Align::Center,
             });
         }
+        if let Some(changes) = &mut self.changes {
+            changes.draw(view, self.size, self.glyphs.scale, &self.theme, &mut over);
+        }
         if let Some(map) = &self.computers {
             map.scene(self.size, self.glyphs.scale).marks(map, &self.theme, self.size, &mut over);
         }
@@ -4352,6 +4439,10 @@ impl Viewer {
             }
             ["layout", layout] => {
                 view.pretend_layout(layout);
+                reply(Ok(()));
+            }
+            ["review-changes"] => {
+                self.handle(view, Event::Command(Command::Review as isize));
                 reply(Ok(()));
             }
             ["computers"] => {

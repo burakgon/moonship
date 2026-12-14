@@ -40,7 +40,7 @@ struct SourceText {
     }
 }
 
-/// One in-memory draft per terminal, scoped to the verified SSH account.
+/// One in-memory draft per terminal, scoped to the verified account.
 /// Replacing another app's file always requires an explicit save.
 @MainActor @Observable
 final class FileDraft: Identifiable {
@@ -55,7 +55,7 @@ final class FileDraft: Identifiable {
     var saving = false
     var saveUncertain = false
 
-    init(session: SSHSession, folder: String, original: RemoteRevision? = nil) throws {
+    init(session: any FileSession, folder: String, original: RemoteRevision? = nil) throws {
         guard folder.hasPrefix("/"), original?.matches(session) != false else { throw BridgeFailure.changedDevice }
         self.folder = folder
         account = session.account
@@ -73,7 +73,7 @@ final class FileDraft: Identifiable {
             && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
     }
 
-    func save(on session: SSHSession, as copy: String? = nil) async throws {
+    func save(on session: any FileSession, as copy: String? = nil) async throws {
         guard !saving, session.account == account else { throw BridgeFailure.changedDevice }
         let bytes = try source.bytes(text)
         let destination = copy ?? name

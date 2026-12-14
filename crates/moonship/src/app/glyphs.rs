@@ -115,10 +115,11 @@ pub enum Style {
     Note,
     /// A file or a command, as the user would type it: in SF Mono.
     Code,
+    Diff,
 }
 
 impl Style {
-    const ALL: [Style; 8] = [Style::Title, Style::Message, Style::Heading, Style::Caption, Style::Entry, Style::Note, Style::Code, Style::Dialog];
+    const ALL: [Style; 9] = [Style::Title, Style::Message, Style::Heading, Style::Caption, Style::Entry, Style::Note, Style::Code, Style::Dialog, Style::Diff];
 
     /// Its size in points, and its weight.
     pub(super) fn font(self) -> (f64, f64) {
@@ -131,6 +132,7 @@ impl Style {
             Style::Entry => (12.5, 0.0),
             Style::Note => (11.5, 0.0),
             Style::Code => (11.0, 0.0),
+            Style::Diff => (12.5, 0.0),
         };
         #[cfg(target_os = "linux")]
         let size = size + 0.8;
@@ -439,7 +441,7 @@ impl Glyphs {
         if self.ui[index].is_none() {
             let (size, weight) = style.font();
 
-            let font = if style == Style::Code { Font::monospaced(size) } else { Font::system(size, weight) };
+            let font = if matches!(style, Style::Code | Style::Diff) { Font::monospaced(size) } else { Font::system(size, weight) };
             self.ui[index] = Some(font.ok()?);
         }
         self.ui[index].clone()

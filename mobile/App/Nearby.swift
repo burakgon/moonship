@@ -11,7 +11,7 @@ struct ComputerHint: Equatable, Sendable {
     var system = ""
 
     func fill(_ profile: inout Profile) {
-        guard profile.endpoint.fingerprints.isEmpty else { return }
+        guard profile.endpoint.fingerprints.isEmpty, profile.direct == nil else { return }
         let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Endpoint(host: address, port: port, user: "local").valid else { return }
         profile.name = name

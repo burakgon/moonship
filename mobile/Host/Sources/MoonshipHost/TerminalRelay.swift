@@ -20,11 +20,13 @@ struct TerminalRelay: Sendable {
             }
         #endif
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
-            "/Applications/Moonship.app/Contents/MacOS/moonship",
-            home.appending(path: "Applications/Moonship.app/Contents/MacOS/moonship").path,
-            home.appending(path: ".local/bin/moonship").path, "/usr/local/bin/moonship",
-        ]
+        let bundled = Bundle.main.bundleIdentifier == "com.bgnresearch.moonship" ? Bundle.main.executableURL?.path : nil
+        let candidates =
+            [bundled].compactMap { $0 } + [
+                "/Applications/Moonship.app/Contents/MacOS/moonship",
+                home.appending(path: "Applications/Moonship.app/Contents/MacOS/moonship").path,
+                home.appending(path: ".local/bin/moonship").path, "/usr/local/bin/moonship",
+            ]
         guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw LinkFailure.unavailable
         }
@@ -42,18 +44,39 @@ struct TerminalRelay: Sendable {
         } else {
             proof = nil
         }
+        try await relay(stream, files: false, proof: proof)
+    }
+
+    /// The account's existing terminal grant includes file operations.
+    /// Use the system SFTP implementation on binary pipes with no SSH
+    /// daemon, network port, remote command, environment or path argument.
+    func files(_ stream: DirectStream) async throws {
+        try await relay(stream, files: true, proof: nil)
+    }
+
+    private func relay(_ stream: DirectStream, files: Bool, proof: Data?) async throws {
         let process = Process()
         let incoming = Pipe()
         let outgoing = Pipe()
         let input = incoming.fileHandleForWriting
         let output = outgoing.fileHandleForReading
-        process.executableURL = executable
-        process.arguments = ["bridge", "serve"]
+        if files {
+            process.executableURL = URL(filePath: "/usr/libexec/sftp-server")
+            process.arguments = [
+                "-u", "077", "-p",
+                "open,close,read,write,lstat,fstat,fsetstat,opendir,readdir,remove,mkdir,realpath,stat,rename,posix-rename,fsync",
+            ]
+        } else {
+            process.executableURL = executable
+            process.arguments = ["bridge", "serve"]
+        }
         process.standardInput = incoming
         process.standardOutput = outgoing
         process.standardError = FileHandle.nullDevice
         process.currentDirectoryURL = directory
-        process.environment = environment
+        process.environment =
+            files
+            ? ["HOME": directory.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"] : environment
         try process.run()
         defer {
             try? input.close()
@@ -90,7 +113,7 @@ struct TerminalRelay: Sendable {
                         try Self.readPacket(output, maximum: stream.terminalReadLimit)
                     }
                     guard !packet.isEmpty else { return }
-                    try await stream.send(stream.terminalOutput(packet))
+                    try await stream.send(files ? packet : stream.terminalOutput(packet))
                 }
             }
             defer {

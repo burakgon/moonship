@@ -19,5 +19,5 @@ public struct RemoteRevision: Sendable {
     public let file: RemoteFile
     public let bytes: Data
     let account: SSHSession.Account
-    public func matches(_ session: SSHSession) -> Bool { session.account == account }
+    public func matches(_ session: any FileSession) -> Bool { session.account == account }
 }

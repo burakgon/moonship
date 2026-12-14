@@ -7,7 +7,7 @@ extension Computer {
     /// Called by foreground, user-initiated service pickers only. A stopped
     /// workspace never dials SSH or opens a terminal in order to list services.
     var canInspectServices: Bool {
-        guard !inBackground, !profile.endpoint.fingerprints.isEmpty else { return false }
+        guard !inBackground, profile.activeDirect != nil || !profile.endpoint.fingerprints.isEmpty else { return false }
         if canInteract { return ssh?.active == true || directDestination != nil }
         return state == .idle && !pairedDestinations.isEmpty
     }

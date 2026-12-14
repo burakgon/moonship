@@ -42,6 +42,7 @@
                         name: "Luna", endpoint: .init(host: "luna.invalid", user: "alex"), mode: .tmux, automatic: false
                     ))
             }
+            host.requestDirect = ProcessInfo.processInfo.arguments.contains("-MoonshipTestFirstSignIn")
             host.profile.mosh = ProcessInfo.processInfo.arguments.contains("-MoonshipTestMosh")
             host.profile.standby = ProcessInfo.processInfo.arguments.contains("-MoonshipTestStandby")
             if let port = f.preview, let url = URL(string: "http://localhost:\(port)/?token=private") {

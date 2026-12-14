@@ -380,6 +380,13 @@ struct SignIn: View {
     @State private var method = 0
     @State private var password = ""
     @State private var remember = true
+    @State private var requestDirect = true
+
+    private var offersDirect: Bool {
+        let profile = computer.profile
+        return profile.mode == .moonship && profile.route == nil && profile.direct == nil
+            && profile.installation == nil
+    }
     @State private var key: Credential?
     @State private var importing = false
     @State private var error: String?
@@ -419,6 +426,14 @@ struct SignIn: View {
                 Verification(host: computer, key: key)
             } else {
                 Section {
+                    if offersDirect && (method == 1 || remember) {
+                        Toggle("Use Direct when available", isOn: $requestDirect)
+                            .accessibilityIdentifier("prefer-direct")
+                        if requestDirect {
+                            Text("Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                     Picker("Sign in with", selection: $method) {
                         Text("Password").tag(0)
                         Text("SSH key").tag(1)
@@ -444,7 +459,7 @@ struct SignIn: View {
                                     // Keep submit and the save toggle within reach.
                                     Button(action: connect) {
                                         Image(systemName: "arrow.forward.circle.fill").font(.title)
-                                            .frame(width: 44, height: 44).contentShape(.rect).accessibilityLabel(
+                                            .frame(width: 48, height: 48).contentShape(.rect).accessibilityLabel(
                                                 "Connect")
                                     }.buttonStyle(.plain)
                                         .foregroundStyle(
@@ -554,6 +569,7 @@ struct SignIn: View {
         started = true
         enteringPassword = false
         error = nil
+        computer.requestDirect = offersDirect && requestDirect && (method == 1 || remember)
         fleet.show(computer)
         computer.connect(credential: method == 0 ? .password(password) : key, remember: method == 1 || remember)
         password = ""

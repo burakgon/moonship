@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive real Duo simulator display changes at named UI test checkpoints."""
 
+import json
 import os
 import plistlib
 import re
@@ -11,6 +12,46 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+
+
+def invitation(host):
+    """The opt-in Mac UI test owns only this fixture's loopback listener."""
+    if os.environ.get("MS_TEST_INVITATION") != "1":
+        return None, None
+    root = Path(os.environ["MS_DIRECT_FIXTURE"])
+    if (root.parent != Path.home() or not root.name.startswith(".moonship-check.")
+            or root != Path(os.environ["MS_TEST_DIR"]) or Path(os.environ["MOONSHIP_RUNTIME_DIR"]) != root / "run"):
+        raise SystemExit("Requires an isolated integration.sh profile.")
+    # Reuse the same fixed installation identity as the Bridge.
+    session = subprocess.run(
+        [os.environ["MS_TEST_BIN"], "bridge", "serve"], cwd=root, env={**os.environ, "HOME": str(root)},
+        input=b"", stdout=subprocess.PIPE, timeout=10, check=True,
+    )
+    if len(session.stdout) < 36 or session.stdout[:8] != b"MOONBR01":
+        raise RuntimeError("Missing Bridge greeting.")
+    card = root / "invite.json"
+    if card.exists() or (root / "phone-code").exists():
+        raise SystemExit("The invitation test needs a new fixture.")
+    child = subprocess.Popen(
+        ["swift", "test", "--package-path", "mobile/Host", "--disable-automatic-resolution",
+         "--filter", "InvitationUITests/pairSimulatedPhone"],
+    )
+    try:
+        deadline = time.monotonic() + 120
+        while not card.is_file():
+            if child.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("The Mac could not generate a readable code.")
+            time.sleep(.1)
+        payload = card.read_text()
+        if json.loads(payload)["host"] != "127.0.0.1":
+            raise RuntimeError("The test invitation must be loopback only.")
+        host["EnvironmentVariables"]["MS_TEST_CARD"] = payload
+        return child, root
+    except BaseException:
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=15)
+        raise
 
 
 def run(sim, args):
@@ -65,12 +106,14 @@ def run(sim, args):
     step = 0
     directory = None
     with tempfile.NamedTemporaryFile(dir=original.parent, suffix=".xctestrun") as tmp:
-        plistlib.dump(data, tmp)
-        tmp.flush()
-        args[index] = tmp.name
         hinge(postures[fixed or "cover"][1])
-        child = subprocess.Popen(args)
+        helper, root = invitation(host)
+        child = None
         try:
+            plistlib.dump(data, tmp)
+            tmp.flush()
+            args[index] = tmp.name
+            child = subprocess.Popen(args)
             while child.poll() is None:
                 if directory is None or not directory.is_dir():
                     container = subprocess.run(
@@ -97,10 +140,28 @@ def run(sim, args):
                     # on display 3. Finish writing before signalling the test.
                     with (directory / f"{token}.png").open("xb") as output:
                         output.write(picture.read_bytes())
+                if root is not None and label == "Confirm Direct code":
+                    code = (directory / (request + ".code")).read_text()
+                    if not re.fullmatch("[0-9]{6}", code):
+                        raise ValueError("Missing phone confirmation")
+                    (directory / (request + ".code")).unlink()
+                    with (root / "phone-code").open("x") as answer:
+                        answer.write(code)
                 seen.add(label)
                 (directory / token).touch(exist_ok=False)
+            if helper and child.returncode == 0:
+                if helper.wait(timeout=10):
+                    raise RuntimeError("Mac pairing failed.")
         finally:
-            if child.poll() is None:
+            if helper:
+                if helper.poll() is None:
+                    helper.terminate()
+                    helper.wait(timeout=15)
+                for name in ["settings", "scan", "approval", "paired"]:
+                    image = root / (name + ".png")
+                    if image.is_file():
+                        shutil.copyfile(image, dest / ("mac-" + image.name))
+            if child and child.poll() is None:
                 child.terminate()
                 child.wait(timeout=15)
                 hinge(0)

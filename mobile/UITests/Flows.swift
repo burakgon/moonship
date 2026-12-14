@@ -506,6 +506,10 @@ final class Flows: XCTestCase {
 
     func testReviewPatchInDraft() throws {
         try start()
+        try reviewPatchInDraft()
+    }
+
+    private func reviewPatchInDraft() throws {
         button("terminal-menu").tap()
         button("Changes").tap()
         let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
@@ -1041,6 +1045,15 @@ final class Flows: XCTestCase {
 
     func testEditRemoteFile() throws {
         try start()
+        try editRemoteFile()
+    }
+
+    func testEditFileOverDirect() throws {
+        try useDirectOnly()
+        try editRemoteFile()
+    }
+
+    private func editRemoteFile() throws {
         button("terminal-menu").tap()
         button("Files").tap()
         let slug = "notes-" + String(UUID().uuidString.lowercased().prefix(6)) + ".txt"
@@ -2379,6 +2392,75 @@ final class Flows: XCTestCase {
         let edge = keyboard.exists && !keyboard.frame.isEmpty ? keyboard.frame.minY : app.frame.maxY
         XCTAssertGreaterThanOrEqual(control.frame.height, 44, file: file, line: line)
         XCTAssertLessThanOrEqual(control.frame.maxY, edge - 4, file: file, line: line)
+    }
+
+    func testScanDirectWithoutSSH() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let raw = environment["MS_TEST_CARD"], let request = environment["MS_POSTURE_REQUEST"] else {
+            throw XCTSkip("Run with MS_TEST_INVITATION=1 on an isolated Duo simulator.")
+        }
+        let card = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        continueAfterFailure = false
+        XCTAssertEqual(card["host"] as? String, "127.0.0.1")
+        XCTAssertEqual(card["version"] as? Int, 2)
+        XCTAssertFalse(request.contains("/"))
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        visibleButton("welcome-pair").tap()
+        visibleButton("pair-paste").tap()
+        let text = app.descendants(matching: .any)["pair-input"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        text.tap()
+        // Exercise the normal import path with the QR payload from Vision.
+        app.typeText(raw)
+        visibleButton("pair-review").tap()
+        let proceed = visibleButton("pair-continue")
+        XCTAssertTrue(app.staticTexts["pair-destination"].firstMatch.label.contains("alex@127.0.0.1"))
+        capture("Check Direct computer")
+        proceed.tap()
+        let identity = app.staticTexts["pair-code"].firstMatch
+        XCTAssertTrue(identity.waitForExistence(timeout: 8), app.debugDescription)
+        let code = identity.label.filter(\.isNumber)
+        XCTAssertEqual(code.count, 6)
+        XCTAssertTrue(identity.isHittable)
+        try Data(code.utf8).write(to: URL.temporaryDirectory.appending(path: request + ".code"), options: .atomic)
+        capture("Confirm Direct code")
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+        XCTAssertTrue(app.buttons["terminal-overview"].label.contains("Studio"))
+        capture("Terminal without SSH")
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 6))
+        directSettings()
+        XCTAssertTrue(app.staticTexts["Direct · QUIC"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["SSH only"].exists)
+        capture("Verified QR connection")
+        // On the Duo cover, the system places Back in the side controls.
+        let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
+        try XCTUnwrap(back, app.debugDescription).tap()
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
+        visibleButton("Close").tap()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 8))
+        try reviewPatchInDraft()
+    }
+
+    func testFirstSignInPrefersDirect() throws {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipTestFirstSignIn", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
+        directSettings()
+        XCTAssertTrue(app.staticTexts["Direct · QUIC"].firstMatch.waitForExistence(timeout: 14), app.debugDescription)
+        XCTAssertTrue(app.buttons["Automatic"].firstMatch.isSelected)
+        capture("First login prefers Direct")
     }
 
     func testPairingReviewAndInvalidCodeRecovery() throws {

@@ -119,6 +119,8 @@ pub enum Request {
     Programs,
     /// A dedicated stream answered by the Bridge host, outside the Core.
     Models { agent: String },
+    /// One Git review operation. Only the host resolves paths.
+    Review(crate::review::Call),
     /// Bridge-only. The viewer can select a previously listed service, never an address.
     DevelopmentServers,
     Preview { service: [u8; 16] },
@@ -349,6 +351,7 @@ const SHAPES: &[vt::Shape] = &[vt::Shape::Cells, vt::Shape::Rows, vt::Shape::Blo
 impl Request {
     pub const WRITE_TAG: u8 = 4;
     pub const PREVIEW_TAG: u8 = 44;
+    pub const REVIEW_TAG: u8 = 45;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -382,6 +385,7 @@ impl Request {
             Request::LegacyConsult(call) => { call.write(w.tag(38)); &mut w }
             Request::Programs => w.tag(39),
             Request::Models { agent } => w.tag(41).str(agent),
+            Request::Review(call) => { call.write(w.tag(Self::REVIEW_TAG)); &mut w }
             Request::DevelopmentServers => w.tag(43),
             Request::Preview { service } => w.tag(Self::PREVIEW_TAG).bytes(service),
             Request::Present { id, size, intent } => {
@@ -511,6 +515,7 @@ impl Request {
             39 => Request::Programs,
             41 => Request::Models { agent: r.str()? },
             43 => Request::DevelopmentServers,
+            Self::REVIEW_TAG => Request::Review(crate::review::Call::read(&mut r)?),
             Self::PREVIEW_TAG => Request::Preview { service: r.bytes()?.try_into().ok()? },
             42 => {
                 let id = r.u32()?;

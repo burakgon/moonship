@@ -1,6 +1,20 @@
 import Foundation
 import MoonshipLink
 
+extension HostStore.Settings {
+    func allows(_ channel: LinkChannel) -> Bool {
+        guard enabled != false else { return false }
+        switch channel {
+        case .terminal, .resume, .latency, .files: return true
+        case .servers, .browser: return web == true
+        case .openLink: return links == true
+        case .directory: return directory
+        case .displays, .video: return screens
+        case .input: return input && screens
+        }
+    }
+}
+
 actor HostRuntime {
     private let media = MediaHub()
     private let store: HostStore
@@ -45,44 +59,57 @@ actor HostRuntime {
 
     func synchronize() async throws {
         let settings = try store.settings()
-        let available = Set(HostInterface.available.map(\.address))
+        let interfaces = HostInterface.available
+        let available = Set(interfaces.map(\.address))
         if settings != current {
-            closeAll()
+            if settings.enabled == false || settings.port != current?.port || settings.advertise != current?.advertise {
+                closeAll()
+            }
             if settings.screens, current?.screens != true {
                 Task.detached(priority: .utility) { await LiveEncoder.prepare() }
             }
             nextCheck = .now
             current = settings
         }
+        guard settings.enabled != false else { return }
         if settings.addresses.contains("tailscale"), lastAddresses != available || nextCheck <= .now {
             tailAddress = await Tailscale.address()
             lastAddresses = available
             nextCheck = .now + .seconds(tailAddress == nil ? 8 : 90)
         }
-        let requested = Set(settings.addresses.compactMap { $0 == "tailscale" ? tailAddress : $0 })
-        let wanted = requested.intersection(available)
+        let wanted = settings.endpoints(on: interfaces, tailscale: tailAddress)
         for (address, listener) in listeners {
             if !wanted.contains(address) || listener.stopped {
                 listener.stop()
                 listeners[address] = nil
             } else {
-                listener.revalidate()
+                listener.revalidate(settings: settings)
             }
         }
         for address in wanted.sorted() where listeners[address] == nil {
             guard !Task.isCancelled, !stopped else { return }
             let store = store
             let media = media
+            // Tailscale may be enabled after a listener was bound by IP.
+            // Use the last validated address at connection time.
             let listener = try LinkListener(
                 store: store, address: address, port: settings.port,
                 advertise: settings.advertise
-                    && HostInterface.available.contains { $0.address == address && $0.privateLAN }
-            ) { channel, stream, pin in
-                guard try store.settings() == settings else { throw LinkFailure.rejected }
+                    && interfaces.contains { $0.address == address && $0.privateLAN }
+            ) { [weak self] channel, stream, pin in
+                let tail = await self?.tailAddress
+                let effective = try store.settings()
+                guard effective.enabled != false, effective.port == settings.port,
+                    effective.endpoints(on: HostInterface.available, tailscale: tail).contains(address)
+                else { throw LinkFailure.rejected }
+                guard effective.allows(channel) else {
+                    try await stream.reply(Data([0]))
+                    return
+                }
                 if channel == .video || channel == .displays || channel == .input {
-                    try await media.handle(channel, stream: stream, pin: pin, settings: settings)
+                    try await media.handle(channel, stream: stream, pin: pin, settings: effective)
                 } else {
-                    try await Self.handle(channel, stream: stream, pin: pin, settings: settings)
+                    try await Self.handle(channel, stream: stream, pin: pin, settings: effective)
                 }
             }
             do {
@@ -104,6 +131,8 @@ actor HostRuntime {
         switch channel {
         case .terminal, .resume:
             try await TerminalRelay.installed().serve(stream, resume: channel == .resume)
+        case .files:
+            try await TerminalRelay.installed().files(stream)
         case .latency:
             try await stream.confirm()
             while !Task.isCancelled {

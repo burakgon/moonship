@@ -23,6 +23,7 @@ mod models;
 mod palette;
 mod restore;
 mod resume;
+mod review;
 mod runtime;
 mod settings;
 mod sys;

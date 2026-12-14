@@ -937,6 +937,7 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
+            Request::Review(_) => Reply::Failed { reason: "review is served by the host".into() },
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::DevelopmentServers | Request::Preview { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },

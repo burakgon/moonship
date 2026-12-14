@@ -6,7 +6,7 @@ set -euo pipefail
 export MS_DIRECT_FIXTURE="$MS_TEST_DIR"
 host="$PWD/mobile/Host/.build/debug/moonship-direct"
 [[ -x "$host" ]] || { echo 'Build mobile/Host first.' >&2; exit 2; }
-tools="$MS_TEST_DIR/Library/Application Support/Moonship/Tools/Moonship Direct.app/Contents/MacOS"
+tools="$MS_TEST_DIR/Applications/Moonship.app/Contents/Helpers"
 mkdir -p "$tools" "$MS_TEST_DIR/.local/bin"
 # The UI test can request the inventory without reading a real tailnet.
 cat >"$MS_TEST_DIR/.local/bin/tailscale" <<'INVENTORY'

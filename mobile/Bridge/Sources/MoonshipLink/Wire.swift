@@ -6,7 +6,7 @@ import Foundation
 /// shell commands. Media has a separate stream and a binary framing.
 public enum LinkChannel: UInt8, Sendable, Codable {
     case terminal = 1
-    case latency, directory, displays, video, input, browser, resume, servers, openLink
+    case latency, directory, displays, video, input, browser, resume, servers, openLink, files
 
     private static let prefix = Data("MSDIRECT".utf8) + Data([1])
     public var preface: Data { Self.prefix + Data([rawValue]) }

@@ -67,8 +67,8 @@ for plist in "$app/Contents/Info.plist" "$helper/Contents/Info.plist"; do
     plutil -insert NSCameraUsageDescription -string 'Allow camera access for websites you approve in Moonship.' "$plist"
     plutil -insert NSMicrophoneUsageDescription -string 'Allow microphone access for websites you approve in Moonship.' "$plist"
     plutil -insert NSLocationUsageDescription -string 'Share your location with websites you approve in Moonship.' "$plist"
-    plutil -insert NSLocalNetworkUsageDescription -string 'Open websites and development servers on your local network.' "$plist"
 done
+plutil -insert NSLocalNetworkUsageDescription -string 'Open websites and development servers on your local network.' "$helper/Contents/Info.plist"
 compile() {
     xcrun clang -I "$sdk" -mmacosx-version-min=26.0 -DCEF_API_VERSION=15600 -O2 -Wall -Werror -fblocks "$@"
 }

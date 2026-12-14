@@ -14,12 +14,14 @@ public final class DirectStream: Sendable {
         var pending = 0
         var receiving = false
         var terminalBlocks = false
+        var workspace = false
         var waiter: CheckedContinuation<Void, any Error>?
     }
     private let state = Mutex(State())
     public var active: Bool { !state.withLock { $0.closed } && wire.state == .ready }
 
     var usesTerminalBlocks: Bool { state.withLock { $0.terminalBlocks } }
+    public var offersFileAccess: Bool { state.withLock { $0.workspace } }
 
     public var peerPin: Data? {
         guard let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata else {
@@ -106,7 +108,7 @@ public final class DirectStream: Sendable {
         }
     }
 
-    private func start() async throws {
+    func start(pairing: Bool = false) async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, any Error>) in
                 let ok = state.withLock { state in
@@ -124,13 +126,18 @@ public final class DirectStream: Sendable {
                     case .ready:
                         let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
                         let negotiated = meta?.negotiatedALPN
-                        let blocks = negotiated == LinkSecurity.terminalALPN
-                        guard blocks || negotiated == LinkSecurity.alpn else {
+                        let workspace = negotiated == LinkSecurity.workspaceALPN
+                        let blocks = workspace || negotiated == LinkSecurity.terminalALPN
+                        guard
+                            pairing
+                                ? negotiated == LinkSecurity.pairingALPN : (blocks || negotiated == LinkSecurity.alpn)
+                        else {
                             close(.untrusted)
                             return
                         }
                         let waiting = state.withLock {
                             $0.terminalBlocks = blocks
+                            $0.workspace = workspace
                             let current = $0.waiter
                             $0.waiter = nil
                             return current

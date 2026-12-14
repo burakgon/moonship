@@ -1,0 +1,313 @@
+use super::{
+    Action, Changes, Modal, Outcome,
+    layout::{Geometry, ITEM, LINE, Scene},
+};
+use crate::app::{menus::Command, renderer::Mark, theme::Theme};
+use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
+
+impl Changes {
+    fn geometry(&self, size: (usize, usize), scale: f64) -> Geometry {
+        Geometry::new(size, scale, self.detail)
+    }
+    pub fn draw(
+        &mut self,
+        view: View,
+        size: (usize, usize),
+        scale: f64,
+        theme: &Theme,
+        over: &mut Vec<Mark<'_>>,
+    ) {
+        let g = self.geometry(size, scale);
+        self.fit(g);
+        let scene = self.scene(g, theme);
+        if let Some(r) = scene.cursor {
+            view.set_text_cursor(
+                r.x.max(0) as usize,
+                r.y.max(0) as usize,
+                r.width as usize,
+                r.height as usize,
+            )
+        }
+        over.extend(scene.marks);
+    }
+    pub fn describe(&self, size: (usize, usize), scale: f64, theme: &Theme) -> String {
+        let g = self.geometry(size, scale);
+        self.scene(g, theme).describe(self.id, g.panel)
+    }
+
+    fn change_file(&mut self, view: View, g: Geometry, direction: isize) {
+        if self.filtered.is_empty() {
+            return;
+        }
+        let at = self
+            .current()
+            .unwrap_or(0)
+            .saturating_add_signed(direction)
+            .min(self.filtered.len() - 1);
+        let page = g.page(true).max(1.);
+        self.files_scroll = self
+            .files_scroll
+            .clamp((at as f64 + 1. - page).max(0.), at as f64);
+        self.choose(view, at, false)
+    }
+
+    fn move_line(&mut self, g: Geometry, direction: isize) {
+        let Some(d) = &self.diff else { return };
+        let start = self
+            .rows
+            .get(self.scroll.floor() as usize)
+            .map_or(0, |r| r.line);
+        let line = self
+            .selected
+            .map_or(start, |i| i.saturating_add_signed(direction))
+            .min(d.lines.len() - 1);
+        self.selected = Some(line);
+        let row = self.rows.partition_point(|r| r.line < line);
+        self.scroll = self.scroll.clamp(
+            (row as f64 + 1. - g.page(false).max(1.)).max(0.),
+            row as f64,
+        );
+    }
+    fn text(&mut self, view: View, text: &str, pasted: bool) {
+        if !self.searching {
+            return;
+        }
+        self.filter.clear_composing();
+        if self.filter.insert(text, pasted) {
+            self.filter_changed(view)
+        }
+    }
+
+    fn key(&mut self, view: View, key: &Key, g: Geometry) -> Option<Action> {
+        use Action::*;
+        let held = key.modifiers;
+        let shift = held & modifiers::SHIFT != 0;
+        let cmd = held & modifiers::COMMAND != 0;
+        let ctrl = held & modifiers::CONTROL != 0;
+        let word = held & modifiers::OPTION != 0 || cfg!(target_os = "linux") && ctrl;
+        let primary = cmd || cfg!(target_os = "linux") && ctrl;
+        if key.composing {
+            if self.modal == Modal::None {
+                self.text(view, &key.text, false)
+            }
+            return None;
+        }
+        if self.modal != Modal::None {
+            return match key.code {
+                0x35 => Some(Cancel),
+                0x24 | 0x4c if !key.repeat => Some(if self.modal == Modal::Confirm {
+                    Confirm
+                } else {
+                    Agent(self.agent)
+                }),
+                0x7e if self.modal == Modal::Agent => Some(Earlier),
+                0x7d if self.modal == Modal::Agent => Some(Later),
+                _ => None,
+            };
+        }
+        if key.code == 0x35 {
+            if self.searching {
+                if self.filter.value.is_empty() {
+                    self.searching = false;
+                    return None;
+                }
+                return Some(Clear);
+            }
+            return Some(if g.narrow && self.detail {
+                Files
+            } else {
+                Close
+            });
+        }
+        if self.busy() {
+            return None;
+        }
+        let base = key.base.to_ascii_lowercase();
+        if primary {
+            match base.as_str() {
+                "f" => return Some(Search),
+                "r" => return Some(Refresh),
+                "a" if self.searching => {
+                    self.filter.select_all();
+                    return None;
+                }
+                "c" if self.searching => {
+                    if let Some(text) = self.filter.selected_text() {
+                        let _ = view.set_pasteboard_text(text);
+                    }
+                    return None;
+                }
+                "c" => return Some(Copy),
+                #[cfg(target_os = "linux")]
+                "v" if self.searching => {
+                    view.read_paste();
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        if self.searching {
+            let f = &mut self.filter;
+            match key.code {
+                0x33 => {
+                    if f.backspace(word, cmd) {
+                        self.filter_changed(view)
+                    }
+                }
+                0x75 => {
+                    if f.delete_forward(word, cmd) {
+                        self.filter_changed(view)
+                    }
+                }
+                0x7b => f.move_left(shift, word, cmd),
+                0x7c => f.move_right(shift, word, cmd),
+                0x73 => f.set_cursor(0, shift),
+                0x77 => f.set_cursor(f.value.len(), shift),
+                0x7e => self.change_file(view, g, -1),
+                0x7d => self.change_file(view, g, 1),
+                0x24 | 0x4c | 0x30 => {
+                    self.searching = false;
+                    return self.current().map(File);
+                }
+                _ if !primary => self.text(view, &key.text, false),
+                _ => {}
+            }
+            return None;
+        }
+        if primary || ctrl {
+            return None;
+        }
+        let forward = matches!(key.code, 0x7d | 0x79);
+        let by = if forward { 1 } else { -1 };
+        match key.code {
+            0x24 | 0x4c | 0x7c if !self.detail => return self.current().map(File),
+            0x7b if self.detail => return Some(Files),
+            0x30 if self.detail => return Some(Files),
+            0x30 => return self.current().map(File),
+            0x7e | 0x7d if self.detail => self.move_line(g, by),
+            0x7e | 0x7d => self.change_file(view, g, by),
+            0x74 | 0x79 if self.detail => self.scroll += by as f64 * (g.page(false) - 1.).max(1.),
+            0x74 | 0x79 => {
+                self.change_file(view, g, by * (g.page(true).floor() as isize - 1).max(1))
+            }
+            0x73 | 0x77 if self.detail => {
+                self.scroll = if key.code == 0x73 {
+                    0.
+                } else {
+                    self.rows.len() as f64
+                }
+            }
+            _ if !key.repeat => match base.as_str() {
+                "[" => return Some(Previous),
+                "]" => return Some(Next),
+                "s" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Stage),
+                "a" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Draft),
+                "r" => return Some(Refresh),
+                "/" => return Some(Search),
+                _ if !key.text.is_empty() && !self.detail => {
+                    self.searching = true;
+                    self.text(view, &key.text, false)
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        None
+    }
+
+    fn hit(&self, g: Geometry, theme: &Theme, x: f64, y: f64) -> Option<Action> {
+        let scene: Scene = self.scene(g, theme);
+        scene.hit(x, y)
+    }
+
+    pub fn input(
+        &mut self,
+        view: View,
+        event: &Event,
+        size: (usize, usize),
+        scale: f64,
+        theme: &Theme,
+    ) -> Outcome {
+        use Action::*;
+        let g = self.geometry(size, scale);
+        self.fit(g);
+        let mut action = None;
+        match event {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => action = self.key(view, key, g),
+            Event::Text(t) | Event::Paste(t) if self.modal == Modal::None && !self.busy() => {
+                self.text(view, t, matches!(event, Event::Paste(_)))
+            }
+            Event::Marked { text, selected } if self.modal == Modal::None && self.searching => {
+                self.filter.composing = text.clone();
+                self.filter.composing_cursor = *selected;
+            }
+            Event::Scroll(s) if self.modal == Modal::None && !self.busy() => {
+                let files = g.list.contains(s.x, s.y);
+                if files || g.code.contains(s.x, s.y) {
+                    let delta = if s.precise {
+                        s.dy / (if files { ITEM } else { LINE })
+                    } else {
+                        s.dy
+                    };
+                    if files {
+                        self.files_scroll -= delta
+                    } else {
+                        self.scroll -= delta
+                    }
+                    self.hovering = None;
+                }
+            }
+            Event::Command(n) => match Command::numbered(*n) {
+                Some(Command::CloseTerminal | Command::Review) => action = Some(Close),
+                Some(Command::Find) if self.modal == Modal::None => action = Some(Search),
+                Some(Command::SelectAll) if self.searching => self.filter.select_all(),
+                _ => {}
+            },
+            Event::Mouse(m) => {
+                let hit = self.hit(g, theme, m.x, m.y);
+                match m.kind {
+                    MouseKind::Moved => {
+                        window::set_pointer(match hit {
+                            Some(Search) => Pointer::Text,
+                            Some(_) => Pointer::Link,
+                            None => Pointer::Arrow,
+                        });
+                        if self.hovering == hit {
+                            return Outcome::Stay;
+                        }
+                        self.hovering = hit;
+                    }
+                    MouseKind::Down if m.button == 0 => {
+                        self.pressed = hit;
+                        if hit.is_none() && !g.panel.contains(m.x, m.y) {
+                            action = Some(if self.modal == Modal::None {
+                                Close
+                            } else {
+                                Cancel
+                            })
+                        }
+                    }
+                    MouseKind::Up if m.button == 0 && self.pressed.take() == hit && m.clicks == 1 => {
+                        action = hit;
+                    }
+                    _ => {}
+                }
+            }
+            Event::Left => {
+                self.hovering = None;
+                self.pressed = None;
+            }
+            Event::Copy if self.searching => {
+                if let Some(text) = self.filter.selected_text() {
+                    let _ = view.set_pasteboard_text(text);
+                }
+            }
+            Event::Copy if self.modal == Modal::None => action = Some(Copy),
+            _ => return Outcome::Stay,
+        }
+        let outcome = action.map_or(Outcome::Stay, |a| self.activate(view, a));
+        self.fit(self.geometry(size, scale));
+        view.request_frame();
+        outcome
+    }
+}

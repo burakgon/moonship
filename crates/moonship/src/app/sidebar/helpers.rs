@@ -43,6 +43,9 @@ impl Bar {
                     "Show Browser Pane (⇧⌘B)"
                 }
             }
+            Button::Review(_) => {
+                if cfg!(target_os = "linux") { "Review Changes (Ctrl+Alt+Shift+G)" } else { "Review Changes (⌥⌘G)" }
+            }
             Button::NewHelper(_) => {
                 if cfg!(target_os = "linux") {
                     "New Helper (Ctrl+Alt+Shift+T) · Right-click to ask or start an agent"

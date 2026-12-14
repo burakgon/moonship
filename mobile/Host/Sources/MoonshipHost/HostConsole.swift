@@ -26,21 +26,30 @@ final class HostConsole {
     var failure = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var installation = Data()
+    @ObservationIgnored private var lease: HostLease?
+    private(set) var pairing: HostPairing?
+    var preferredNetwork: String?
+    var anotherWindow = false
     @ObservationIgnored private var runtime: HostRuntime?
     @ObservationIgnored private var generation = UUID()
-    @ObservationIgnored var stateChanged: (() -> Void)?
 
     #if DEBUG
-        init(preview store: HostStore, interfaces: [HostInterface]) {
+        init(preview store: HostStore, interfaces: [HostInterface], bound: [String] = [], pairing: HostPairing? = nil) {
             self.store = store
             local = interfaces
             available = true
+            self.bound = bound
+            self.running = !bound.isEmpty
+            self.pairing = pairing
+            self.preferredNetwork = bound.first
             members = (try? store.members()) ?? []
         }
     #endif
 
-    init(store: HostStore) {
+    init(store: HostStore, installation: Data = Data()) {
         self.store = store
+        self.installation = installation
         if let saved = try? store.settings() { apply(saved) }
         refresh()
         monitor = Task { [weak self] in
@@ -72,25 +81,70 @@ final class HostConsole {
     private var settings: HostStore.Settings {
         .init(
             addresses: addresses.sorted(), port: UInt16(clamping: port), advertise: advertise && localSelected,
-            screens: screens, input: screens && input, directory: directory, web: web, links: links)
+            screens: screens, input: screens && input, directory: directory, web: web, links: links, enabled: true)
     }
 
-    var partial: Bool { bound.count < addresses.count }
+    var hasEdits: Bool {
+        guard let applied, running else { return false }
+        var saved = applied
+        saved.addresses.sort()
+        saved.enabled = true
+        saved.web = saved.web == true
+        saved.links = saved.links == true
+        return settings != saved
+    }
+
+    func saveEdits() {
+        guard running, hasEdits, canStart, let applied else { return }
+        do {
+            let updated = settings
+            try store.configure(updated, replacing: applied)
+            apply(updated)
+            endPairing()
+        } catch {
+            if let saved = try? store.settings() { apply(saved) }
+            failure = true
+        }
+    }
+
+    func discardEdits() {
+        if let saved = applied {
+            applied = nil
+            apply(saved)
+        }
+    }
+
+    var partial: Bool {
+        if bound.isEmpty { return true }
+        return addresses.contains { address in
+            switch address {
+            case "local": !local.contains { $0.privateLAN && bound.contains($0.address) }
+            case "tailscale": !bound.contains(where: TailComputer.isTailAddress)
+            default: !bound.contains(address)
+            }
+        }
+    }
     var canStart: Bool { available && !addresses.isEmpty && addresses.count <= 12 && (1024...65535).contains(port) }
-    var localSelected: Bool { local.contains(where: { $0.privateLAN && addresses.contains($0.address) }) }
+    var localSelected: Bool {
+        addresses.contains("local") || local.contains(where: { $0.privateLAN && addresses.contains($0.address) })
+    }
     var extraAddresses: [String] {
         addresses.filter { item in
-            item != "tailscale" && !local.contains(where: { $0.address == item })
+            item != "tailscale" && item != "local" && !local.contains(where: { $0.address == item })
         }.sorted()
     }
     var other: [HostInterface] { local.filter { !$0.privateLAN && !$0.loopback } }
     var options: [HostInterface] { local.filter { $0.privateLAN || $0.address == "127.0.0.1" } }
 
     func refresh() {
-        if running, let saved = try? store.settings() { apply(saved) }
+        if running, let saved = try? store.settings() {
+            apply(saved)
+            if saved.enabled == false { shutdown() }
+        }
         let current = HostInterface.available
         if local != current { local = current }
         available = (try? TerminalRelay.installed()) != nil
+        if anotherWindow && !running { launch() }
         let grants = (try? store.members()) ?? []
         if members.map(\.pin) != grants.map(\.pin) { members = grants }
         if screens { permitted = CGPreflightScreenCaptureAccess() }
@@ -108,8 +162,19 @@ final class HostConsole {
         refresh()
     }
 
+    func launch() {
+        do {
+            let saved = try store.prepare()
+            if lease == nil { lease = try HostLease.acquire(store: store) }
+            anotherWindow = lease == nil
+            guard lease != nil else { return }
+            apply(saved)
+            if saved.enabled != false { try open() }
+        } catch { failure = true }
+    }
+
     func start() {
-        guard canStart else { return }
+        guard canStart, !anotherWindow else { return }
         do {
             let value = settings
             try store.configure(value)
@@ -121,7 +186,8 @@ final class HostConsole {
         let saved = try store.settings()
         _ = try store.identity()
         _ = try TerminalRelay.installed()
-        stop()
+        guard saved.enabled != false else { throw LinkFailure.rejected }
+        shutdown()
         applied = nil
         apply(saved)
         let token = generation
@@ -130,24 +196,28 @@ final class HostConsole {
                 guard let self, token == self.generation else { return }
                 if self.bound != hosts {
                     self.bound = hosts
-                    self.stateChanged?()
+                    if self.pairing != nil && !hosts.contains(self.preferredNetwork ?? "") { self.endPairing() }
                 }
             }
         }
         self.runtime = runtime
         running = true
-        stateChanged?()
         task = Task { [weak self] in
             do { try await runtime.serve() } catch {
                 guard let self, token == generation, !Task.isCancelled else { return }
                 failure = true
-                stop()
+                shutdown()
             }
         }
     }
 
     func stop() {
-        if running, let saved = try? store.settings() { apply(saved) }
+        do { try store.setEnabled(false) } catch { failure = true }
+        shutdown()
+    }
+
+    func shutdown() {
+        endPairing()
         generation = UUID()
         task?.cancel()
         task = nil
@@ -155,7 +225,44 @@ final class HostConsole {
         runtime = nil
         bound = []
         running = false
-        stateChanged?()
+    }
+
+    var networks: [String] {
+        bound.filter { ip in !local.contains(where: { $0.loopback && $0.address == ip }) }.sorted { a, b in
+            let aLocal = local.contains { $0.privateLAN && $0.address == a }
+            let bLocal = local.contains { $0.privateLAN && $0.address == b }
+            return aLocal == bLocal ? a < b : aLocal
+        }
+    }
+
+    func networkName(_ host: String) -> String {
+        if local.contains(where: { $0.privateLAN && $0.address == host }) { return String(localized: "Local network") }
+        if TailComputer.isTailAddress(host) && addresses.contains("tailscale") { return "Tailscale" }
+        return local.first(where: { $0.address == host })?.name ?? String(localized: "Network")
+    }
+
+    func beginPairing(on address: String? = nil) {
+        guard running, installation.count == 16, let host = address ?? networks.first,
+            networks.contains(host)
+        else { return }
+        endPairing()
+        preferredNetwork = host
+        let controller = HostPairing(store: store, installation: installation)
+        pairing = controller
+        // Include only an explicitly enabled Tailscale/LAN counterpart.
+        let alternate = networks.first { candidate in
+            guard candidate != host, addresses.contains("tailscale") else { return false }
+            let lan = local.filter(\.privateLAN).map(\.address)
+            return (lan.contains(host) && TailComputer.isTailAddress(candidate))
+                || (TailComputer.isTailAddress(host) && lan.contains(candidate))
+        }
+        controller.begin(
+            host: host, alternate: alternate, name: Host.current().localizedName ?? host, user: NSUserName())
+    }
+
+    func endPairing() {
+        pairing?.cancel()
+        pairing = nil
     }
 
     func forget(_ member: HostStore.Member) {
@@ -166,66 +273,15 @@ final class HostConsole {
     }
 
     func set(_ address: String, _ enabled: Bool) {
-        if enabled { addresses.insert(address) } else { addresses.remove(address) }
-    }
-}
-
-@MainActor
-final class HostApplication: NSObject, NSApplicationDelegate {
-    private let manager: HostConsole
-    private let autostart: Bool
-    private var item: NSStatusItem?
-    private var window: NSWindow?
-    private init(_ manager: HostConsole, autostart: Bool) {
-        self.manager = manager
-        self.autostart = autostart
-    }
-    static func run(_ store: HostStore, autostart: Bool) {
-        let app = NSApplication.shared
-        let delegate = HostApplication(HostConsole(store: store), autostart: autostart)
-        app.setActivationPolicy(.accessory)
-        app.delegate = delegate
-        withExtendedLifetime(delegate) { app.run() }
-    }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        self.item = item
-        item.button?.target = self
-        item.button?.action = #selector(show)
-        manager.stateChanged = { [weak self] in self?.updateItem() }
-        if autostart {
-            do { try manager.open() } catch { manager.failure = true }
+        if enabled {
+            if address == "local" {
+                addresses.subtract(local.filter(\.privateLAN).map(\.address))
+            } else if local.contains(where: { $0.privateLAN && $0.address == address }) {
+                addresses.remove("local")
+            }
+            addresses.insert(address)
+        } else {
+            addresses.remove(address)
         }
-        updateItem()
-        if !autostart || manager.failure { show() }
     }
-
-    private func updateItem() {
-        let icon = manager.bound.isEmpty ? "bolt.horizontal.circle" : "bolt.horizontal.circle.fill"
-        item?.button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: "Moonship Direct")
-        item?.button?.toolTip =
-            manager.running ? String(localized: "Moonship Direct is on") : String(localized: "Moonship Direct is off")
-    }
-
-    @objc private func show() {
-        if window == nil {
-            let view = NSHostingView(rootView: HostSettings(console: manager))
-            let panel = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 512, height: 668),
-                styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-            panel.title = "Moonship Direct"
-            panel.contentView = view
-            panel.isReleasedWhenClosed = false
-            panel.center()
-            window = panel
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-    }
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        show()
-        return true
-    }
-    func applicationWillTerminate(_ notification: Notification) { manager.stop() }
 }

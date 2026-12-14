@@ -123,6 +123,26 @@ port. A Bridge host permits up to 32 preview operations at a time.
 
 ## Connect a phone or iPad
 
+On macOS with Moonship 0.8 or later, choose **View → Connect Phone…**
+or **Computers → Connect phone**. On the phone, choose **Scan pairing
+code** and check the Mac and account. Compare the six digits on both
+devices. Click **Allow terminal access** on your Mac only if they match.
+The invitation works once and expires after two minutes. Keep the QR
+code or its copied text private. Cancel if a device you do not recognize
+asks to pair.
+
+A paired device has shell access to your account, including files. Keep
+Moonship open. **Moonship → Moonship Direct…** lets you stop connections,
+revoke one device, choose networks and grant separate access to screens,
+input, links and server previews. Fresh installs use private local
+addresses on UDP 47761. Tailscale is optional. Stopping Direct persists
+across launches. See [connection choices](../mobile/README.md#moonship-direct-on-a-mac).
+
+### SSH pairing
+
+Use this path on Linux or earlier versions of Moonship. To connect by
+SSH to a current Mac, use **Add a computer** on the phone.
+
 On the computer you want to use, make sure the intended account can
 sign in over SSH. On macOS this setting is called **Remote Login**.
 On Linux check that your SSH server is running. Moonship reads the

@@ -83,14 +83,17 @@ public enum LinkSecurity {
     public typealias Verifier = @Sendable (Data) -> Bool
     public static let alpn = "moonship-direct-1"
     static let terminalALPN = "moonship-terminal-lz4-1"
+    // Same terminal framing, with the host also providing file and Git streams.
+    static let workspaceALPN = "moonship-terminal-lz4-2"
     static let handshakes = DispatchQueue(label: "Moonship identities", qos: .userInitiated, attributes: .concurrent)
 
     /// Both ends require a pinned leaf certificate. Never accept early
     /// application data, including input that a network could replay.
     public static func parameters(
-        identity: DeviceIdentity, terminalBlocks: Bool = false, trust: @escaping Verifier
+        identity: DeviceIdentity, terminalBlocks: Bool = false, workspace: Bool = true, trust: @escaping Verifier
     ) throws -> NWParameters {
-        let protocols = terminalBlocks ? [terminalALPN, alpn] : [alpn]
+        var protocols = terminalBlocks ? [terminalALPN, alpn] : [alpn]
+        if terminalBlocks && workspace { protocols.insert(workspaceALPN, at: 0) }
         let quic = NWProtocolQUIC.Options(alpn: protocols)
         // A stream can move from a large LAN path to a tunnel which
         // silently loses bigger packets. Advertise the QUIC minimum
@@ -107,6 +110,11 @@ public enum LinkSecurity {
         sec_protocol_options_set_tls_tickets_enabled(tls, false)
         sec_protocol_options_set_peer_authentication_required(tls, true)
         sec_protocol_options_set_local_identity(tls, try identity.securityIdentity())
+        verifyCertificate(tls, trust: trust)
+        return NWParameters(quic: quic)
+    }
+
+    private static func verifyCertificate(_ tls: sec_protocol_options_t, trust: @escaping Verifier) {
         sec_protocol_options_set_verify_block(
             tls,
             { _, peer, complete in
@@ -118,6 +126,36 @@ public enum LinkSecurity {
                 }
                 complete(trust(Data(SHA256.hash(data: SecCertificateCopyData(leaf) as Data))))
             }, handshakes)
-        return NWParameters(quic: quic)
+    }
+
+    // Pairing lives on a separate, temporary socket with its own ALPN.
+    // A new phone has no certificate yet. The QR pins the Mac. Only the
+    // signed device key confirmed on that Mac can obtain a certificate.
+    static let pairingALPN = "moonship-pair-1"
+    private static func pairing() -> NWProtocolQUIC.Options {
+        let options = NWProtocolQUIC.Options(alpn: [pairingALPN])
+        options.idleTimeout = 125_000
+        options.initialMaxStreamsBidirectional = 1
+        options.initialMaxData = 32 << 10
+        options.initialMaxStreamDataBidirectionalLocal = 16 << 10
+        options.initialMaxStreamDataBidirectionalRemote = 16 << 10
+        let tls = options.securityProtocolOptions
+        sec_protocol_options_set_min_tls_protocol_version(tls, .TLSv13)
+        sec_protocol_options_set_tls_resumption_enabled(tls, false)
+        sec_protocol_options_set_tls_tickets_enabled(tls, false)
+        return options
+    }
+
+    public static func invitation(identity: DeviceIdentity) throws -> NWParameters {
+        let options = pairing()
+        sec_protocol_options_set_local_identity(options.securityProtocolOptions, try identity.securityIdentity())
+        return NWParameters(quic: options)
+    }
+
+    static func invitation(server: Data) -> NWParameters {
+        let options = pairing()
+        sec_protocol_options_set_peer_authentication_required(options.securityProtocolOptions, true)
+        verifyCertificate(options.securityProtocolOptions) { $0 == server }
+        return NWParameters(quic: options)
     }
 }

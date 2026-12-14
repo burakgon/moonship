@@ -16,6 +16,7 @@ touch, pointer, shortcuts and window management.
 | Start work | Open a terminal or pick an agent in the current folder | Find the same computer, folder and tool by name | The destination is visible before any input is sent. An empty screen offers a next step. |
 | Switch tasks | Use the Sidebar, a shortcut or a pane | Open the list or swipe between panes | The same item opens with one selection. A passive viewer never steals the terminal size. |
 | Answer an agent | Read the question in context, then type or compose a reply | Check the active agent, scroll the transcript and send once | A short drag stays short during an open question. A held key stops on a switch. A missing acknowledgement never silently repeats a command. |
+| Review a Git patch | Choose Changes, filter the file list, select a line and choose Ask agent | Open Changes and tap a line to draft a question | Check that the file, computer and line follow the draft. Edit the file externally before confirming Stage. The index must remain unchanged. |
 | Review a result | Inspect a change, browser or running service | Open the result with a full-size preview or follow a link | Clearly show which computer handles the action. Keep private links and file data on the intended device. |
 | Mark up a screenshot | Choose Mark Up Screenshot, add a note, then Share with Agents. Choose Update Share after an edit. | Choose Capture and mark up. Use Share, or review the computer and folder before uploading and adding to a draft. | Cover an edge, undo, redo and compare the exported pixels. Check the destination and note. Keep the previous revision visible to agents until an explicit update or revocation. |
 | Finish or recover | Close one terminal, detach or disconnect | See the target, cancel, or undo a close | A network failure and a stopped process have different recovery actions. No other terminal is closed. |
@@ -89,6 +90,20 @@ against the same task.
   shows agents needing attention. In a short window, check that the
   next request and the terminal list stay reachable even with seven
   updates. Try the shortcut and the pointer or touch path.
+
+## Review a patch before sending it
+
+Use the file and diff views in [T3 Code](https://t3.codes/docs/diffs)
+and [Orca](https://orca.dev/docs/review/diff-viewer) as references. Start
+with a file that has both staged and unstaged edits. Can someone tell
+which version they are reading, ask about one line and check exactly
+what will be staged? Repeat in a narrow window. Compare the path back
+to the terminal with the focus and task-switching scenarios above.
+
+In Moonship, open [Changes](images/changes.png) on a connected computer
+with the same terminal number as a local one. Confirm a stage operation,
+check both Git indexes, then unstage. Disconnect before sending a draft.
+Check the recipient before retrying.
 
 ## Verify what changed
 

@@ -86,11 +86,20 @@ final class Computer: Identifiable {
     var visible: [TerminalID] = []
     var ssh: SSHSession?
     private(set) var directDestination: DirectDestination?
+    private var directFiles: DirectFileSession?
+    var fileSession: (any FileSession)? {
+        if let directFiles { return directFiles }
+        return ssh
+    }
     var transportName: String { directDestination != nil ? "Direct · QUIC" : profile.usesMosh ? "Mosh" : "SSH" }
     @ObservationIgnored private var auxiliary: Task<Void, Never>?
     @ObservationIgnored private var toolsEndpoint: Endpoint?
     @ObservationIgnored private var toolsRetry = StandbyRetry()
     @ObservationIgnored private var upgrading: Task<Void, Never>?
+    // Scoped to the current sign-in attempt, including host-key confirmation.
+    // Never persist a request or send it from a different scene.
+    @ObservationIgnored var requestDirect = false
+    @ObservationIgnored private var enrollment: Task<Void, Never>?
     @ObservationIgnored private var directRetry = DirectRetry()
     var bridge: Bridge?
     private let standaloneBrowser = Browser()
@@ -600,6 +609,14 @@ final class Computer: Identifiable {
                         guard let self, token == generation else { throw CancellationError() }
                         profile.installation = hello.device
                         profile.keeper = hello.keeper
+                        if let direct, direct.pipe.offersFileAccess {
+                            directFiles = try? DirectFileSession(
+                                host: direct.destination.host, user: profile.endpoint.user,
+                                ticket: direct.destination.ticket, installation: hello.device)
+                        }
+                        if let session, direct == nil {
+                            enrollIfRequested(session, proof: hello, token: token)
+                        }
                         let secondary = Standby.routes(profile: profile, active: route)
                         if let credential, let session, !secondary.isEmpty {
                             standby.configure(credential: credential, account: session.account, greeting: hello) {
@@ -714,6 +731,7 @@ final class Computer: Identifiable {
                     return
                 case .authentication:
                     state = .login
+                    requestDirect = false
                     temporaryCredential = nil
                     pendingStorage = nil
                     return
@@ -773,6 +791,35 @@ final class Computer: Identifiable {
                 let delay = retry.delay(liveFor: liveFor, outage: outage, conserving: conserving)
                 if delay > .zero { try? await Task.sleep(for: delay) }
             }
+        }
+    }
+
+    /// An explicitly reviewed first SSH login may bootstrap Direct.
+    /// Never block first paint, re-authorize a removed grant, or interrupt
+    /// the live Bridge. Its next quiet heartbeat can promote the new path.
+    private func enrollIfRequested(_ session: SSHSession, proof: Greeting, token: UUID) {
+        guard enrollment == nil, requestDirect, profile.supportsDirect, profile.direct == nil,
+            token == generation, ssh === session
+        else { return }
+        requestDirect = false
+        let endpoint = profile.endpoint
+        enrollment = Task { [weak self] in
+            defer { if self?.generation == token { self?.enrollment = nil } }
+            guard
+                let access = try? await DirectAccess.enroll(
+                    session: session, user: endpoint.user, installation: proof.device, automatic: true)
+            else { return }
+            guard let self, !Task.isCancelled, self.generation == token, self.ssh === session,
+                self.profile.installation == proof.device, self.profile.keeper == proof.keeper,
+                self.profile.endpoint == endpoint, self.profile.direct == nil, self.profile.supportsDirect
+            else {
+                try? await access.revoke(on: session)
+                return
+            }
+            self.profile.direct = access
+            self.standby.reset(clearCount: false)
+            self.changed?()
+            self.bridge?.probe(fresh: true)
         }
     }
 
@@ -1236,6 +1283,7 @@ final class Computer: Identifiable {
         link = nil
         teardown(keepingMosh: !permanent && profile.usesMosh && state == .suspended)
         if permanent {
+            requestDirect = false
             detail = nil
             directRetry = DirectRetry()
             floating = nil
@@ -1257,6 +1305,8 @@ final class Computer: Identifiable {
     private func teardown(keepingMosh: Bool = false, keepingTools: Bool = false) {
         selectionCheck?.cancel()
         selectionCheck = nil
+        enrollment?.cancel()
+        enrollment = nil
         cancelUpgrade()
         standby.reset(clearCount: userStopped)
         connectionID = UUID()
@@ -1279,6 +1329,8 @@ final class Computer: Identifiable {
         }
         auxiliary?.cancel()
         auxiliary = nil
+        directFiles?.close()
+        directFiles = nil
         directDestination = nil
         if !keepingTools {
             ssh?.close()

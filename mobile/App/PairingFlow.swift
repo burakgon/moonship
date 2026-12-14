@@ -1,5 +1,6 @@
 import AVFoundation
 import MoonshipBridge
+import MoonshipLink
 import SwiftUI
 import UniformTypeIdentifiers
 import VisionKit
@@ -87,6 +88,9 @@ struct PairingFlow: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var type
     @State private var card: Pairing?
+    @State private var invitation: LinkInvitation?
+    @State private var joining: Task<Void, Never>?
+    @State private var comparison: String?
     @State private var camera: Camera = .loading
     @State private var importing = false
     @State private var editing = false
@@ -102,7 +106,7 @@ struct PairingFlow: View {
     private enum Camera { case loading, ready, denied, unsupported, unavailable }
 
     private var mayScan: Bool {
-        phase == .active && !importing && !editing && card == nil && error == nil
+        phase == .active && !importing && !editing && card == nil && invitation == nil && error == nil
     }
 
     private func prepareCamera() async {
@@ -130,13 +134,20 @@ struct PairingFlow: View {
     private func receive(_ data: Data) {
         typing = false
         do {
-            let parsed = try Pairing.decode(data)
+            if data.count < Pairing.byteLimit, let offer = try? JSONDecoder().decode(LinkInvitation.self, from: data) {
+                try offer.validate()
+                invitation = offer
+            } else {
+                card = try Pairing.decode(data)
+            }
             readingError = false
-            card = parsed
             // Keep the disappearing field stable through the keyboard transition.
             // Clearing a wrapping field here starts another layout animation.
             error = nil
             editing = false
+        } catch LinkFailure.expired {
+            self.error = String(localized: "This code has expired. Choose New code on your Mac.")
+            readingError = true
         } catch {
             self.error =
                 data.count >= Pairing.byteLimit
@@ -363,6 +374,106 @@ struct PairingFlow: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
+    private func pair(_ offer: LinkInvitation) {
+        guard joining == nil else { return }
+        let active = generation
+        error = nil
+        comparison = nil
+        joining = Task { @MainActor in
+            defer {
+                if generation == active {
+                    joining = nil
+                    comparison = nil
+                }
+            }
+            do {
+                let existing = try fleet.invitationTarget(offer)
+                let (ticket, device) = try await offer.pair { value in
+                    await MainActor.run {
+                        if generation == active && invitation == offer { comparison = value }
+                    }
+                }
+                try Task.checkCancellation()
+                guard active == generation && offer == invitation else { return }
+                try fleet.acceptDirect(offer, ticket: ticket, installation: device, expected: existing?.id)
+                dismiss()
+            } catch BridgeFailure.changedDevice {
+                error = String(localized: "This computer has a different saved identity.")
+            } catch BridgeFailure.remote(let reason) {
+                error = reason
+            } catch {
+                if !Task.isCancelled && active == generation {
+                    self.error = String(localized: "Check your network and scan a new code in Moonship on your Mac.")
+                }
+            }
+        }
+    }
+
+    private func cancelInvitation() {
+        generation += 1
+        joining?.cancel()
+        joining = nil
+        comparison = nil
+        invitation = nil
+    }
+
+    private func reviewDirect(_ offer: LinkInvitation) -> some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                if !type.isAccessibilitySize {
+                    Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 45))
+                        .foregroundStyle(theme.tint).accessibilityHidden(true)
+                }
+                VStack(spacing: 7) {
+                    Text(verbatim: offer.name).font(.title2.bold())
+                    Text(verbatim: offer.user + "@" + offer.host)
+                        .font(.system(.callout, design: .monospaced)).foregroundStyle(theme.muted)
+                        .textSelection(.enabled).accessibilityIdentifier("pair-destination")
+                    if let other = offer.alternate {
+                        Text("Backup address · \(other)").font(.footnote).foregroundStyle(theme.muted)
+                    }
+                }
+                if let comparison {
+                    Text("Confirm on your Mac").font(.headline)
+                    Text(verbatim: comparison.prefix(3) + " " + comparison.suffix(3))
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.52).padding(.vertical, 8)
+                        .accessibilityIdentifier("pair-code")
+                    Text("Allow terminal access on your Mac only if both codes match.").foregroundStyle(theme.muted)
+                } else if joining != nil {
+                    ProgressView("Connecting…")
+                } else {
+                    Label("Moonship Direct", systemImage: "bolt.horizontal.circle.fill")
+                        .font(.headline).foregroundStyle(theme.tint)
+                    Text("Confirm a matching code on this Mac to connect without an SSH password.")
+                        .foregroundStyle(theme.muted)
+                }
+                if let error {
+                    Text(verbatim: error).foregroundStyle(StatusInk.error.color).accessibilityIdentifier("pair-error")
+                }
+            }
+            .multilineTextAlignment(.center).frame(maxWidth: 440)
+            .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 24)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if joining == nil {
+                Button {
+                    if error == nil {
+                        pair(offer)
+                    } else {
+                        cancelInvitation()
+                        error = nil
+                        text = ""
+                    }
+                } label: {
+                    Text(error == nil ? "Connect" : "Scan again")
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                }.prominentAction().controlSize(.large).accessibilityIdentifier("pair-continue")
+                    .padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
+            }
+        }
+    }
+
     @State private var chosenAlternate: Fleet.PairingRoute?
 
     private func accept(_ value: Pairing, _ match: Fleet.PairingMatch) {
@@ -463,22 +574,31 @@ struct PairingFlow: View {
 
     var body: some View {
         Group {
-            if let card { review(card) } else if editing { paste } else { scan }
+            if let invitation {
+                reviewDirect(invitation)
+            } else if let card {
+                review(card)
+            } else if editing {
+                paste
+            } else {
+                scan
+            }
         }
         .navigationTitle(
-            card != nil
+            card != nil || invitation != nil
                 ? Text("Review computer")
                 : editing ? Text("Enter code") : camera == .ready ? Text("Scan pairing code") : Text("Connect computer")
         )
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                if editing || card != nil {
+                if editing || card != nil || invitation != nil {
                     Button("Back", systemImage: "chevron.backward") {
                         typing = false
                         if !editing { text = "" }
                         editing = false
                         card = nil
+                        cancelInvitation()
                         chosenAlternate = nil
                         error = nil
                     }.accessibilityIdentifier("pair-back")
@@ -487,6 +607,10 @@ struct PairingFlow: View {
                         .keyboardShortcut(.cancelAction).accessibilityIdentifier("pair-close")
                 }
             }
+        }
+        .onDisappear { if invitation != nil { cancelInvitation() } }
+        .onChange(of: phase) {
+            if phase == .background && invitation != nil { cancelInvitation() }
         }
         .task(id: mayScan ? generation : -1) { await prepareCamera() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], onCompletion: load)

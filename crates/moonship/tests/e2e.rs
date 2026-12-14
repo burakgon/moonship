@@ -6576,7 +6576,9 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
     assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
-    assert!(app_menu[at - 3].starts_with("item Settings…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Set Up Agents…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 3].starts_with("item Moonship Direct…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 4].starts_with("item Settings…\t"), "{app_menu:#?}");
     let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
     assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
     assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
@@ -6616,6 +6618,8 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
         menus.lines().skip_while(|line| line.split('\t').next() != Some(&format!("menu {title}"))).skip(1).take_while(|line| !line.starts_with("menu ")).map(str::to_owned).collect()
     };
     let has = |title: &str, start: &str| menu(title).iter().any(|line| line.starts_with(start));
+    assert!(has("View", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("View"));
+    assert!(has("File", "item Review Changes…\tcommand:\tg\t180000\t"), "{:#?}", menu("File"));
     // As every Mac app's: the App's menu offers the Services, ...
     assert!(menus.contains("submenu Services\tservices"), "{menus}");
     // ... the View menu full screen, with ⌃⌘F, for a window that may take
@@ -11741,7 +11745,11 @@ fn set_up_agents(app: &mut AppWindow) -> String {
     // Under Settings, with it: what the App itself is set up by, and what
     // it sets up.
     let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    let direct = usize::from(cfg!(target_os = "macos"));
+    if direct == 1 {
+        assert!(app_menu[at - 1].starts_with("item Moonship Direct…\tcommand:\t\t0\t"), "{app_menu:#?}");
+    }
+    assert!(app_menu[at - 1 - direct].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 
@@ -14999,6 +15007,7 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
         ms.wait_for_screen(id, |rows| rows[0] == "ready");
     }
     let [a, b, c, t, e] = [&ids[0], &ids[1], &ids[2], &ids[3], &ids[4]];
+    let cell = Picture::render(&ms, t, 80, 24).cell;
     ms.ok(&["join", b, a, "right"]);
     ms.ok(&["join", c, b, "down"]);
     ms.ok(&["focus", t]);
@@ -15006,7 +15015,9 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     let tab_desc = app.describe_until(|d| d.find("pane", t).is_some() && d.find("pane", a).is_none());
     let full_pane = tab_desc.find("pane", t).unwrap();
     let full_header = tab_desc.find("header", t).unwrap();
-    // Wait until title "same" has reached the Sidebar so header text matches.
+    // The pane bounds can arrive before the resized terminal grid.
+    // Require the full rendered content on each side of the comparison.
+    app.shows_as_rendered(&ms, t, full_pane, cell);
     let (w, h, tab_pixels) = app.frame(&ms);
 
     // Window menu has "Zoom Pane" with ⇧⌘↩ (tag 40).
@@ -15049,6 +15060,7 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     // Zoom is App state alone: Core's layout did not change.
     assert_eq!(ms.ok(&["layout"]), layout_before);
     // Main area pixels of zoomed Pane a match standalone Tab t (no extra indicator).
+    app.shows_as_rendered(&ms, a, full_pane, cell);
     let (zw, zh, zoomed_pixels) = app.frame(&ms);
     assert_eq!((zw, zh), (w, h));
     let main_x = full_header[0];
@@ -15844,6 +15856,66 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     std::fs::remove_file(&shared).unwrap();
     refresh();
     assert!(!shared.exists() && !home.join(".codex/hooks.json").exists() && !home.join(".claude/settings.json").exists());
+}
+
+#[test]
+fn review_changes_stages_only_the_preview_and_never_sends_a_draft() {
+    let ms = Moonship::with_agents();
+    let project = ms.dir.join("work");
+    std::fs::create_dir(&project).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("/usr/bin/git").current_dir(&project).env("HOME", ms.dir.join("home"))
+            .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").args(args).output().unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    let file = project.join("İstanbul.txt");
+    std::fs::write(&file, "one\n").unwrap();
+    git(&["add", "."]);
+    git(&["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "start"]);
+    std::fs::write(&file, "two\n").unwrap();
+    let opened = ms.command(&["open", "--", "/bin/cat"]).current_dir(&project).output().unwrap();
+    assert!(opened.status.success());
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 1100 740"), "ok");
+    let button = format!("{id}.changes");
+    let first = app.describe_until(|d| d.find("button", &button).is_some());
+    app.click_at(first.center("button", &button));
+    let patch = app.describe_until(|d| d.find("change", "stage").is_some());
+    assert!(app.ask("copy").contains("+two"));
+    app.click_at(patch.center("change", "stage"));
+    let confirm = app.describe_until(|d| d.find("change", "confirm").is_some());
+    assert!(git(&["diff", "--cached"]).is_empty());
+    std::fs::write(&file, "three\n").unwrap();
+    app.click_at(confirm.center("change", "confirm"));
+    let retry = app.describe_until(|d| d.find("change", "refresh").is_some() && d.find("change", "stage").is_none());
+    assert!(git(&["diff", "--cached"]).is_empty());
+    app.click_at(retry.center("change", "refresh"));
+    let patch = app.describe_until(|d| d.find("change", "stage").is_some());
+    assert!(app.ask("copy").contains("+three"));
+    app.click_at(patch.center("change", "stage"));
+    let confirm = app.describe_until(|d| d.find("change", "confirm").is_some());
+    app.click_at(confirm.center("change", "confirm"));
+    app.describe_until(|d| d.find("change", "stage").is_some() && d.find("change", "confirm").is_none());
+    assert!(git(&["diff", "--cached"]).contains("+three"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "three\n");
+    assert_eq!(app.ask("resize 470 520"), "ok");
+    let narrow = app.describe_until(|d| d.find("change-file", "0").is_some() && d.find("change", "stage").is_none());
+    app.click_at(narrow.center("change", "search"));
+    assert_eq!(app.ask("paste İstanbul"), "ok");
+    let found = app.describe_until(|d| d.find("change-file", "0").is_some() && d.find("change", "clear").is_some());
+    app.click_at(found.center("change-file", "0"));
+    let detail = app.describe_until(|d| d.find("change", "stage").is_some() && d.find("change", "files").is_some());
+    assert!(detail.find("change-file", "0").is_none());
+    app.click_at(detail.center("change", "draft"));
+    let agents = app.describe_until(|d| d.find("change-agent", "0").is_some());
+    app.click_at(agents.center("change-agent", "0"));
+    app.describe_until(|d| d.find("changes", &id).is_none());
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    assert_eq!(ms.ok(&["layout"]).trim(), format!("tab {id}"));
+    assert!(!ms.ok(&["read", &id]).contains("three"));
 }
 
 #[test]

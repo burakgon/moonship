@@ -12,7 +12,7 @@ struct HostSettings: View {
                 Image(systemName: symbol).font(.title3).frame(width: 24).foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: name)
-                    if value != "tailscale" {
+                    if value != "tailscale" && value != "local" {
                         Text(verbatim: value).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
@@ -37,9 +37,13 @@ struct HostSettings: View {
                                 Text("Waiting for a selected network")
                             } else if console.partial {
                                 Text("Some networks are unavailable")
+                            } else if console.members.isEmpty {
+                                Text("Ready to pair")
                             } else {
                                 Text("Sharing with paired devices")
                             }
+                        } else if console.anotherWindow {
+                            Text("Managed by another Moonship window")
                         } else {
                             Text("Off")
                         }
@@ -51,7 +55,8 @@ struct HostSettings: View {
                         .controlSize(.large).accessibilityIdentifier("host-stop")
                 } else {
                     Button("Start") { console.start() }.buttonStyle(.borderedProminent)
-                        .disabled(!console.canStart).controlSize(.large).accessibilityIdentifier("host-start")
+                        .disabled(!console.canStart || console.anotherWindow).controlSize(.large)
+                        .accessibilityIdentifier("host-start")
                 }
             }.padding(.horizontal, 18).padding(.vertical, 12)
             Divider()
@@ -65,6 +70,13 @@ struct HostSettings: View {
                 }
                 if console.running {
                     Section {
+                        Button {
+                            console.beginPairing()
+                        } label: {
+                            Label("Connect phone", systemImage: "qrcode").frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).controlSize(.large)
+                            .accessibilityIdentifier("direct-connect-phone")
+                            .disabled(console.networks.isEmpty || console.hasEdits)
                         ForEach(console.bound, id: \.self) { ip in
                             LabeledContent("Listening on") {
                                 Text(verbatim: "\(ip)  ·  UDP \(console.port)").monospacedDigit().textSelection(
@@ -72,24 +84,26 @@ struct HostSettings: View {
                             }
                         }
                     } footer: {
-                        Text("Stop Direct to change network and access settings.")
+                        if console.hasEdits {
+                            Text("Apply your changes before pairing a new device.")
+                        } else {
+                            Text("Scan a code on the same network. Only devices you approve can connect.")
+                        }
                     }
                 }
                 Section {
-                    ForEach(console.options) { item in
-                        if item.loopback {
-                            address(item.address, String(localized: "This Mac only"), "desktopcomputer")
-                        } else {
-                            address(item.address, String(localized: "Local network") + " · " + item.name, "network")
-                        }
-                    }
+                    address("local", String(localized: "Wi-Fi and Ethernet"), "wifi")
                     address("tailscale", "Tailscale", "point.3.connected.trianglepath.dotted")
-                    if !console.other.isEmpty || !console.extraAddresses.isEmpty {
-                        DisclosureGroup("Other VPN and network interfaces", isExpanded: $more) {
-                            ForEach(console.other) { item in address(item.address, item.name, "network") }
-                            ForEach(console.extraAddresses, id: \.self) { value in
-                                address(value, String(localized: "Unavailable"), "exclamationmark.triangle")
+                    DisclosureGroup("Choose specific addresses", isExpanded: $more) {
+                        ForEach(console.options + console.other) { item in
+                            if item.loopback {
+                                address(item.address, String(localized: "This Mac only"), "desktopcomputer")
+                            } else {
+                                address(item.address, item.name, "network")
                             }
+                        }
+                        ForEach(console.extraAddresses, id: \.self) { value in
+                            address(value, String(localized: "Unavailable"), "exclamationmark.triangle")
                         }
                     }
                     LabeledContent("UDP port") {
@@ -103,23 +117,22 @@ struct HostSettings: View {
                     Text("Networks")
                 } footer: {
                     Text(
-                        "Only selected addresses accept encrypted connections. Pair a device from its Computers menu over SSH."
+                        "Wi-Fi and Ethernet follow private network addresses as they change. Tailscale is optional."
                     )
-                }.disabled(console.running)
+                }
                 Section {
-                    Toggle("Share displays and windows", isOn: $console.screens).disabled(console.running)
+                    Toggle("Share displays and windows", isOn: $console.screens)
                     if console.screens {
                         if !console.permitted {
                             Button("Request screen recording access") { console.askForScreen() }
                         }
-                        Toggle("Allow keyboard and pointer control", isOn: $console.input).disabled(console.running)
+                        Toggle("Allow keyboard and pointer control", isOn: $console.input)
                         if console.input && !console.accessible {
                             Button("Request Accessibility access") { console.askForControl() }
                         }
                     }
-                    Toggle("Let paired devices open web links on this Mac", isOn: $console.links).disabled(
-                        console.running)
-                    Toggle("Preview development servers over Direct", isOn: $console.web).disabled(console.running)
+                    Toggle("Let paired devices open web links on this Mac", isOn: $console.links)
+                    Toggle("Preview development servers over Direct", isOn: $console.web)
                     Toggle("Share the Tailscale device list over Direct", isOn: $console.directory).disabled(
                         console.running)
                 } header: {
@@ -151,13 +164,19 @@ struct HostSettings: View {
                 } footer: {
                     Text("Match the key shown on the device before revoking access.")
                 }
-            }.formStyle(.grouped)
+            }.formStyle(.grouped).disabled(console.anotherWindow)
             Divider()
             HStack {
-                Text("Closing this window keeps Direct in the menu bar.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
+                if console.hasEdits {
+                    Button("Cancel") { console.discardEdits() }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Apply changes") { console.saveEdits() }.disabled(!console.canStart)
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("apply-direct-settings")
+                } else {
+                    Text("Direct runs while Moonship is open.").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Done") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut(.cancelAction)
+                }
             }.padding(12)
         }.frame(minWidth: 438, minHeight: 472)
             .onChange(of: console.screens) {

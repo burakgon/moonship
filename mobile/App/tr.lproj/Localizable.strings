@@ -93,6 +93,7 @@
 "Allow inspection of this tab?" = "Bu sekmenin incelenmesine izin verilsin mi?";
 "Allow microphone access in Settings to dictate." = "Sesle yazmak için Ayarlar’dan mikrofon erişimine izin ver.";
 "Allow notifications in Settings." = "Ayarlar’dan bildirimlere izin ver.";
+"Allow terminal access on your Mac only if both codes match." = "Yalnızca iki kod da aynıysa Mac’inde terminal erişimine izin ver.";
 "Allow terminal access" = "Terminal erişimine izin ver";
 "Allow this device to open terminals on the Mac for up to 90 days. Only its public key is sent. Screen sharing has separate controls on the Mac." = "Bu aygıt Mac’te 90 güne kadar terminal açabilir. Yalnızca açık anahtar gönderilir. Ekran paylaşımını Mac’ten ayrıca yönetebilirsin.";
 "Already connected to a VNC server" = "Bir VNC sunucusuna zaten bağlısın";
@@ -135,6 +136,7 @@
 "Background" = "Arka plan";
 "Backslash" = "Ters eğik çizgi";
 "Backspace" = "Geri sil";
+"Backup address · %@" = "Yedek adres · %@";
 "Balance" = "Eşitle";
 "Bar" = "Dikey çizgi";
 "Below" = "Altına";
@@ -152,9 +154,23 @@
 "Browse changes" = "Değişiklikleri incele";
 "Browser" = "Tarayıcı";
 "Browser previews" = "Tarayıcı önizlemeleri";
+"Can’t open files over Direct. Check the connection and update Moonship on the computer." = "Dosyalar Direct üzerinden açılamıyor. Bağlantıyı kontrol et ve bilgisayardaki Moonship’i güncelle.";
+"Check Git and folder access, then refresh Changes." = "Git’i ve klasöre erişimini kontrol edip Değişiklikler’i yenile.";
+"Check your network and scan a new code in Moonship on your Mac." = "Ağını kontrol et ve Mac’indeki Moonship’ten yeni bir kod tara.";
 "Computer, tab or port" = "Bilgisayar, sekme veya port";
+"Confirm a matching code on this Mac to connect without an SSH password." = "SSH parolası girmeden bağlanmak için aynı kodu Mac’inde onayla.";
+"Confirm on your Mac" = "Mac’inde onayla";
+"Connecting…" = "Bağlanıyor…";
+"Couldn’t pair. Open Moonship on this Mac and check Direct in the Moonship menu." = "Eşleştirilemedi. Bu Mac’te Moonship’i aç ve Moonship menüsünde Direct’i kontrol et.";
+"No Git repository in this terminal’s folder." = "Bu terminalin klasöründe Git deposu yok.";
+"On your Mac, choose Computers → Connect phone in Moonship. Or authorize this device using a verified SSH connection." = "Mac’inde Moonship’ten Computers → Connect phone’u seç. Bu aygıta doğrulanmış bir SSH bağlantısıyla da izin verebilirsin.";
+"Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup." = "Bu Mac’te Moonship ile 90 güne kadar eşleştir. Gerekirse SSH ile de bağlanabilirsin.";
+"Patch details" = "Yama ayrıntıları";
+"Resolve the merge conflict before staging this file." = "Dosyayı hazırlamadan önce birleştirme çakışmasını çöz.";
 "Return to tab" = "Sekmeye dön";
 "Close this preview?" = "Bu önizleme kapatılsın mı?";
+"Scan again" = "Yeniden tara";
+"Terminal folder changed. Reopen Changes from the terminal." = "Terminalin klasörü değişti. Değişiklikler’i terminalden yeniden aç.";
 "This closes the tab and its private port. Unsaved changes in the tab will be lost." = "Sekme ve ona ait özel port kapanır. Sekmedeki kaydedilmemiş değişiklikler kaybolur.";
 "Browsers" = "Tarayıcılar";
 "Cached" = "Önbellek";
@@ -331,7 +347,6 @@
 "Couldn't save %@ on this device. Everything else downloaded." = "%@ bu aygıta kaydedilemedi. Diğer öğeler indirildi.";
 "Couldn’t load" = "Yüklenemedi";
 "Couldn’t load history" = "Geçmiş yüklenemedi";
-"Couldn’t pair. Check that Moonship Direct is installed and set up for the same Mac account." = "Eşleme yapılamadı. Mac’te aynı kullanıcı hesabı için Moonship Direct’in kurulu ve ayarlanmış olduğunu denetle.";
 "Couldn’t read Tailscale status. Check that Tailscale is running on the selected computer or choose a current JSON export." = "Tailscale durumu okunamadı. Seçilen bilgisayarda Tailscale’in çalıştığını denetle veya güncel bir JSON dosyası seç.";
 "Couldn’t read listeners. Enable development previews on the Mac or connect with SSH to a computer with lsof." = "Sunucular listelenemedi. Mac’te geliştirme önizlemelerini etkinleştir veya lsof yüklü bir bilgisayara SSH ile bağlan.";
 "Couldn’t read this conversation. Check Python 3 and refresh the list." = "Bu konuşma okunamadı. Python 3 kurulumunu kontrol edip listeyi yenile.";
@@ -917,7 +932,6 @@
 "Open DevTools on computer" = "Bilgisayarda geliştirici araçlarını aç";
 "Open Local Network Settings" = "Yerel ağ ayarlarını aç";
 "Open Moonship" = "Moonship’i aç";
-"Open Moonship Direct on the Mac and select an address. Connect here over SSH to authorize this device." = "Mac’te Moonship Direct’i aç ve bir adres seç. Bu aygıta yetki vermek için buradan SSH ile bağlan.";
 "Open URL" = "Bağlantı aç";
 "Open a local session with this agent and try again after a response." = "Bu ajanla yerel bir oturum açıp yanıt aldıktan sonra tekrar dene.";
 "Open a page in Moonship on your computer, then refresh." = "Bilgisayarında Moonship’te bir sayfa aç ve listeyi yenile.";
@@ -1387,6 +1401,8 @@
 "Switch to dragging" = "Sürüklemeye geç";
 "Switch to scrolling" = "Kaydırmaya geç";
 "System" = "Sistem";
+"This code has expired. Choose New code on your Mac." = "Kodun süresi doldu. Mac’inde Yeni kod’u seç.";
+"This patch is too large to preview." = "Bu değişiklik önizleme için çok büyük.";
 "TLS protects the connection to the proxy. SSH verifies the computer." = "TLS, proxy bağlantısını korur. SSH, bilgisayarın kimliğini doğrular.";
 "Tab" = "Sekme";
 "Tab %lld" = "Sekme %lld";
@@ -1581,9 +1597,9 @@
 "Trusted before" = "Önceden güvenilen";
 "Trusted screens" = "Güvenilen ekranlar";
 "Try Again" = "Tekrar dene";
-"Try Direct first. Use SSH for files, tunnels and as a backup when UDP is unavailable." = "Önce Direct’i dene. Dosyalar ve tüneller için veya UDP kullanılamadığında SSH kullan.";
 "Try a shape" = "Bir şekil dene";
 "Try again" = "Tekrar dene";
+"Try Direct first. Keep SSH available for tunnels, older computers and backup." = "Önce Direct’i dene. Tüneller ve eski bilgisayarlar için veya gerekirse yedek olarak SSH kullan.";
 "Turn Off Curtain Mode" = "Perde modunu kapat";
 "Turn On" = "Aç";
 "Turn On Curtain Mode When Connecting" = "Bağlanırken perde modunu aç";
@@ -1603,6 +1619,8 @@
 "Types what your keyboard types, whichever keyboard layout Windows uses. Option works as Alt, except where your keyboard layout needs it to type a symbol such as @ or {." = "Windows klavye düzeni ne olursa olsun aygıtta yazdığın karakterleri gönderir. Option, @ veya { gibi simgeleri yazmak için gerektiği durumlar dışında Alt olarak çalışır.";
 "Types what your keyboard types, whichever keyboard layout the remote Mac uses." = "Uzaktaki Mac’in klavye düzeni ne olursa olsun aygıtta yazdığın karakterleri gönderir.";
 "Typing" = "Yazma";
+"Update Moonship on the computer to review changes over Direct." = "Değişiklikleri Direct üzerinden incelemek için bilgisayardaki Moonship’i güncelle.";
+"Update not confirmed. Refresh before trying again." = "Güncelleme doğrulanamadı. Yeniden denemeden önce yenile.";
 "URL or port" = "Adres veya port";
 "Unavailable" = "Kullanılamıyor";
 "Underline" = "Alt çizgi";
@@ -1632,8 +1650,11 @@
 "Uploaded" = "Yüklendi";
 "Usage by response" = "Yanıta göre kullanım";
 "Use Control and Command with a number. When review is off, the shortcut goes straight to the active terminal." = "Control ve Command tuşlarıyla birlikte bir rakama bas. İnceleme kapalıyken kısayol doğrudan etkin terminale gönderilir.";
+"Use Direct when available" = "Mümkünse Direct kullan";
+"Use Git to review this file type." = "Bu dosya türünü incelemek için Git’i kullan.";
 "Use HTTPS" = "HTTPS kullan";
 "Use Mosh for shells" = "Kabuklarda Mosh kullan";
+"Use only Direct. SSH port forwarding stays off." = "Yalnızca Direct’i kullan. SSH ile port yönlendirme kapalı kalır.";
 "Use OpenScreens for the desktop. To share one window, turn on screen sharing in Moonship Direct on the Mac." = "Masaüstü için OpenScreens’i kullan. Tek pencere paylaşmak için Mac’te Moonship Direct’in ekran paylaşımını aç.";
 "Use a hostname or IP address without a URL scheme or port." = "Yalnızca bilgisayar adını veya IP adresini gir. Adresin başına protokol, sonuna port ekleme.";
 "Use a hostname or IP address. Enter the username and port separately." = "Ağ adını veya IP adresini gir. Kullanıcı adı ve portu ayrı alanlara yaz.";
@@ -1643,7 +1664,6 @@
 "Use default site" = "Sitenin varsayılanını kullan";
 "Use direct touch" = "Doğrudan dokun";
 "Use one remote display for the lowest bandwidth and decoding load." = "En az bant genişliği ve kod çözme yükü için tek uzak ekran kullan.";
-"Use only QUIC. SSH tools such as files and tunnels stay offline." = "Yalnızca QUIC kullan. Dosyalar ve tüneller gibi SSH araçları çevrimdışı kalır.";
 "Use pane size" = "Bölme boyutuna dön";
 "Use symbols" = "Sembolleri kullan";
 "Use the Remote Desktop address and account on your Windows or Linux computer." = "Windows veya Linux bilgisayarının uzak masaüstü adresini ve hesabını kullan.";

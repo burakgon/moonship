@@ -4,8 +4,8 @@ import Foundation
 import MoonshipLink
 import Network
 
-/// All configuration changes are local actions. There is no network
-/// request for enrolling a key, picking a listener or changing access.
+/// All access changes require local authorization. A pairing invitation
+/// accepts a public key only after confirmation in the foreground window.
 struct HostStore: Sendable {
     struct Settings: Codable, Equatable {
         var addresses: [String]
@@ -16,12 +16,29 @@ struct HostStore: Sendable {
         var directory = false
         var web: Bool?
         var links: Bool?
+        // Older versions have no enabled field. Preserve their network
+        // selection and all explicit permissions during the upgrade.
+        var enabled: Bool?
+        static let initial = Self(addresses: ["local"], port: 47761, advertise: false, enabled: true)
+
+        func endpoints(on interfaces: [HostInterface], tailscale: String?) -> Set<String> {
+            let available = Set(interfaces.map(\.address))
+            var requested = Set(addresses)
+            if requested.remove("local") != nil {
+                requested.formUnion(interfaces.filter(\.privateLAN).map(\.address))
+            }
+            if requested.remove("tailscale") != nil, let tailscale { requested.insert(tailscale) }
+            return enabled == false ? [] : requested.intersection(available)
+        }
+
         func validate() throws {
             guard !addresses.isEmpty && addresses.count <= 12 && Set(addresses).count == addresses.count,
                 port >= 1024, !input || screens
             else { throw LinkFailure.invalid }
             for address in addresses {
-                guard address == "tailscale" || Self.isUnicast(address) else { throw LinkFailure.invalid }
+                guard address == "local" || address == "tailscale" || Self.isUnicast(address) else {
+                    throw LinkFailure.invalid
+                }
             }
         }
 
@@ -96,7 +113,26 @@ struct HostStore: Sendable {
         return try block()
     }
 
-    func configure(_ settings: Settings) throws {
+    /// Only a genuinely new installation receives the defaults. A damaged
+    /// or inaccessible settings file must never turn sharing back on.
+    func prepare() throws -> Settings {
+        let path = home.appending(path: "settings.json").path
+        var attributes = stat()
+        if lstat(path, &attributes) != 0 && errno == ENOENT {
+            try configure(.initial, ifAbsent: true)
+        }
+        return try settings()
+    }
+
+    func setEnabled(_ enabled: Bool) throws {
+        try locked {
+            var current = try settings()
+            current.enabled = enabled
+            try save(current, "settings.json")
+        }
+    }
+
+    func configure(_ settings: Settings, ifAbsent: Bool = false, replacing expected: Settings? = nil) throws {
         try settings.validate()
         guard geteuid() != 0 else { throw LinkFailure.rejected }
         try FileManager.default.createDirectory(
@@ -108,6 +144,19 @@ struct HostStore: Sendable {
         else { throw LinkFailure.untrusted }
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: home.path)
         try locked {
+            if let expected, try self.settings() != expected { throw LinkFailure.rejected }
+            if ifAbsent {
+                var attributes = stat()
+                guard lstat(home.appending(path: "settings.json").path, &attributes) != 0,
+                    errno == ENOENT
+                else { return }
+                // A partially deleted configuration is not a clean install.
+                for name in ["host.json", "members.json"] {
+                    guard lstat(home.appending(path: name).path, &attributes) != 0,
+                        errno == ENOENT
+                    else { throw LinkFailure.untrusted }
+                }
+            }
             if !FileManager.default.fileExists(atPath: home.appending(path: "host.json").path) {
                 let secret = P256.Signing.PrivateKey()
                 let end = Date().addingTimeInterval(86400 * 365 * 3)
@@ -143,10 +192,11 @@ struct HostStore: Sendable {
         let now = Int64(Date().timeIntervalSince1970)
         return try load([Member].self, "members.json").filter { $0.expires > now }
     }
-    func grant(_ publicKey: Data) throws -> LinkGrant {
+    func grant(_ publicKey: Data, pending: Bool = false) throws -> LinkGrant {
         let publicKey = try P256.Signing.PublicKey(x963Representation: publicKey)
         return try locked {
             let settings = try settings()
+            guard settings.enabled != false else { throw LinkFailure.rejected }
             let host = try load(HostKey.self, "host.json")
             let privateKey = try P256.Signing.PrivateKey(rawRepresentation: host.key)
             let expiry = min(Int64(Date().timeIntervalSince1970) + 90 * 86400, host.expires)
@@ -157,13 +207,32 @@ struct HostStore: Sendable {
                 for: publicKey, signedBy: privateKey,
                 expires: Date(timeIntervalSince1970: TimeInterval(expiry)))
             let client = Data(SHA256.hash(data: certificate))
-            entries.append(Member(pin: client, expires: expiry))
-            try save(entries, "members.json")
+            if !pending {
+                entries.append(Member(pin: client, expires: expiry))
+                try save(entries, "members.json")
+            }
             return LinkGrant(
                 certificate: certificate, server: Data(SHA256.hash(data: host.certificate)), port: settings.port,
                 expires: expiry)
         }
     }
+    /// Commit only after the phone has proved possession of the private
+    /// key, received the certificate and verified that they correspond.
+    func accept(_ grant: LinkGrant) throws {
+        try locked {
+            let settings = try settings()
+            guard settings.enabled != false, settings.port == grant.port, try identity().pin == grant.server,
+                grant.expires > Int64(Date().timeIntervalSince1970)
+            else { throw LinkFailure.rejected }
+            var entries = try members()
+            guard entries.count < 32 else { throw LinkFailure.overflow }
+            let pin = Data(SHA256.hash(data: grant.certificate))
+            guard !entries.contains(where: { $0.pin == pin }) else { throw LinkFailure.rejected }
+            entries.append(Member(pin: pin, expires: grant.expires))
+            try save(entries, "members.json")
+        }
+    }
+
     func revoke(_ pin: Data?) throws {
         try locked {
             try save(try members().filter { pin != nil && $0.pin != pin }, "members.json")

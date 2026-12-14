@@ -8,6 +8,7 @@ mod keys;
 mod pane;
 pub mod renderer;
 mod card;
+mod changes;
 mod close_card;
 mod computers;
 mod connection;
@@ -27,6 +28,7 @@ mod switcher;
 mod trail;
 pub mod updater;
 pub mod theme;
+mod text_field;
 pub mod window;
 
 use std::path::Path;

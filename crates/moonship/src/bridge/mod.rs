@@ -13,6 +13,10 @@ use std::sync::OnceLock;
 use std::time::Instant;
 pub use worker::Destination;
 pub(crate) use worker::Keeper;
+#[cfg(target_os = "macos")]
+pub(crate) fn installation() -> io::Result<[u8; 16]> {
+    worker::device()
+}
 use worker::Paths;
 
 const USAGE: &str =

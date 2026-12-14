@@ -18,13 +18,25 @@ struct DirectAccess: Codable, Equatable, Sendable {
 
     var expires: Date { Date(timeIntervalSince1970: TimeInterval(ticket.expires)) }
 
-    static let helper =
-        #""$HOME/Library/Application Support/Moonship/Tools/Moonship Direct.app/Contents/MacOS/moonship-direct""#
+    // A fixed command in the desktop bundle. A simulator fixture must
+    // always fail closed if its private copy is missing.
+    static var helper: String {
+        #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") {
+                return #""$HOME/Applications/Moonship.app/Contents/Helpers/moonship-direct""#
+            }
+        #endif
+        return
+            #""$(if [ -x /Applications/Moonship.app/Contents/Helpers/moonship-direct ]; then printf '%s' /Applications/Moonship.app/Contents/Helpers/moonship-direct; else printf '%s' "$HOME/Applications/Moonship.app/Contents/Helpers/moonship-direct"; fi)""#
+    }
 
-    static func enroll(session: SSHSession, user: String, installation: Data) async throws -> Self {
+    static func enroll(session: SSHSession, user: String, installation: Data, automatic: Bool = false) async throws
+        -> Self
+    {
         let key = P256.Signing.PrivateKey()
         let publicKey = key.publicKey.x963Representation.base64EncodedString()
-        let reply = try await session.run("exec \(helper) authorize '\(publicKey)'", limit: 16384, seconds: 8)
+        let command = automatic ? "pair-if-running" : "authorize"
+        let reply = try await session.run("exec \(helper) \(command) '\(publicKey)'", limit: 16384, seconds: 8)
         let issued = try JSONDecoder().decode(LinkGrant.self, from: reply)
         #if DEBUG && targetEnvironment(simulator)
             let grant: LinkGrant
@@ -62,7 +74,11 @@ extension Profile {
         mode == .moonship && route == nil && installation?.count == 16 && !endpoint.fingerprints.isEmpty
     }
     var directAccess: DirectAccess? {
-        guard supportsDirect, let direct, endpoint.user == direct.user, installation == direct.device else {
+        // Direct QR pairing pins the Mac certificate and installation.
+        // Never treat that pin as an SSH host fingerprint.
+        guard route == nil, mode == .moonship, let direct, direct.device.count == 16,
+            direct.ticket.server.count == 32, endpoint.user == direct.user, installation == direct.device
+        else {
             return nil
         }
         return direct

@@ -22,7 +22,7 @@ fn private_file(path: &Path, data: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-fn device() -> io::Result<[u8; 16]> {
+pub(super) fn device() -> io::Result<[u8; 16]> {
     let settings = crate::settings::path().ok_or_else(|| io::Error::other("no configuration directory"))?;
     let dir = settings
         .parent()
@@ -74,8 +74,8 @@ impl Keeper {
     }
 }
 
-/// The only network-facing entry point. Its stdin and stdout are carried
-/// by the user's authenticated SSH command. It never listens on TCP.
+/// SSH or the authenticated Direct relay carries the Bridge over
+/// standard input and output. This child never listens on TCP.
 pub fn serve() -> io::Result<()> {
     let identity = device()?;
     // Waiting for a real reply also orders the welcome after publication

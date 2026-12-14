@@ -4,13 +4,17 @@ import PackageDescription
 let package = Package(
     name: "MoonshipHost",
     platforms: [.macOS(.v26)],
-    products: [.executable(name: "moonship-direct", targets: ["MoonshipHost"])],
+    products: [
+        .library(name: "MoonshipDirect", type: .dynamic, targets: ["MoonshipHost"]),
+        .executable(name: "moonship-direct", targets: ["DirectTool"]),
+    ],
     dependencies: [
         .package(path: "../Bridge"),
         .package(url: "https://github.com/apple/swift-certificates.git", exact: "1.22.0"),
     ],
     targets: [
-        .executableTarget(
+        .executableTarget(name: "DirectTool", dependencies: ["MoonshipHost"]),
+        .target(
             name: "MoonshipHost",
             dependencies: [
                 .product(name: "MoonshipLink", package: "Bridge"),

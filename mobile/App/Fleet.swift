@@ -213,6 +213,67 @@ final class Fleet {
         }
     }
 
+    /// The QR authenticates the Mac's leaf, not an SSH daemon. Never add
+    /// a fingerprint, share a password or replace a saved route on scan.
+    func invitationTarget(_ offer: LinkInvitation) throws -> Computer? {
+        try offer.validate()
+        let names = [offer.host, offer.alternate].compactMap { $0 }
+        var match: Computer?
+        for host in computers
+        where host.profile.mode == .moonship && host.profile.route == nil
+            && host.profile.endpoint.user == offer.user
+        {
+            let saved = host.profile
+            let address = saved.routes.contains { endpoint in
+                names.contains { $0.caseInsensitiveCompare(endpoint.host) == .orderedSame }
+            }
+            let known = saved.directAccess?.ticket.server == offer.server
+            guard address || known else { continue }
+            guard known || (saved.direct == nil && saved.installation != nil),
+                match == nil
+            else {
+                throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
+            }
+            match = host
+        }
+        return match
+    }
+
+    func acceptDirect(_ offer: LinkInvitation, ticket: LinkTicket, installation: Data, expected: UUID?) throws {
+        let saved = try invitationTarget(offer)
+        guard !finished, !locked, ticket.valid, ticket.server == offer.server, installation.count == 16,
+            saved?.id == expected, saved?.profile.installation.map({ $0 == installation }) ?? true
+        else { throw BridgeFailure.changedDevice }
+        let original = saved?.profile
+        var profile =
+            original
+            ?? Profile(
+                name: offer.name, endpoint: Endpoint(host: offer.host, user: offer.user),
+                alternate: offer.alternate ?? "")
+        profile.installation = installation
+        var access = DirectAccess(ticket: ticket, user: offer.user, device: installation)
+        if let previous = original, !previous.routes.contains(where: { $0.host == offer.host }) {
+            access.preferred = offer.host
+        }
+        profile.direct = access
+        guard profile.canSave, profile.activeDirect == access else { throw BridgeFailure.malformed }
+        // Commit to this device before moving the active view to a new transport.
+        var profiles = computers.map(\.profile)
+        if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+            profiles[index] = profile
+        } else {
+            profiles.append(profile)
+        }
+        if registered { try Vault.save(profiles, "profiles") }
+        let target = saved ?? add(profile)
+        target.requestDirect = false
+        target.profile = profile
+        if registered { windows.publish(self) }
+        panel = nil
+        show(target)
+        target.connect()
+    }
+
     enum PairingMatch {
         case new
         case saved(Computer)
