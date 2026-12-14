@@ -1,17 +1,10 @@
-//! Local previews use the signed-in account's socket table. No probes,
-//! shell commands, process arguments, or cross-computer port guesses.
+//! Server picker for the selected computer. Network and inventory work
+//! stays off the event loop.
 use super::super::{icons::Icon, search};
-use super::{Align, Rect, Style, Theme, card};
-use std::collections::BTreeMap;
-use std::io::{self, Read};
-use std::os::fd::AsRawFd;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use super::{Align, Connection, Rect, Style, Theme, card};
+use crate::bridge::preview::{self, Report, Server, inventory};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
-
-const READ_ERROR: &str = "Could not read local servers";
-type Report = Result<Vec<Server>, &'static str>;
+const READ_ERROR: &str = "Could not read servers";
 
 #[derive(Default)]
 pub(super) struct Servers {
@@ -19,35 +12,49 @@ pub(super) struct Servers {
     pending: Option<mpsc::Receiver<Report>>,
     error: Option<&'static str>,
     pub(super) secure: bool,
+    pub(super) route: Connection,
 }
 
 impl Servers {
     pub(super) fn new(
+        route: Connection,
         unavailable: Option<&'static str>,
         wake: impl FnOnce() + Send + 'static,
     ) -> Self {
         if let Some(reason) = unavailable {
             return Self {
                 error: Some(reason),
+                route,
                 ..Self::default()
             };
         }
         let (tx, rx) = mpsc::channel();
+        let computer = route.clone();
         let worker = std::thread::Builder::new()
-            .name("local-servers".into())
+            .name("development-servers".into())
             .spawn(move || {
-                if tx.send(inventory()).is_ok() {
+                let report = if computer.remote() {
+                    computer
+                        .stream(false)
+                        .map_err(|_| "Computer disconnected")
+                        .and_then(preview::list)
+                } else {
+                    inventory()
+                };
+                if tx.send(report).is_ok() {
                     wake();
                 }
             });
         if worker.is_err() {
             return Self {
                 error: Some(READ_ERROR),
+                route,
                 ..Self::default()
             };
         }
         Self {
             pending: Some(rx),
+            route,
             ..Self::default()
         }
     }
@@ -70,6 +77,15 @@ impl Servers {
         true
     }
 
+    pub(super) fn match_port(&self, port: u16) -> Vec<u32> {
+        self.rows
+            .iter()
+            .position(|s| s.port == port)
+            .map(|i| i as u32)
+            .into_iter()
+            .collect()
+    }
+
     pub(super) fn matches(&self, query: &str) -> Vec<u32> {
         let query = search::fold(query);
         self.rows
@@ -77,10 +93,11 @@ impl Servers {
             .enumerate()
             .filter_map(|(index, row)| {
                 let name = format!(
-                    "{} localhost:{} {}",
+                    "{} localhost:{} {} {}",
                     row.runtime.to_ascii_lowercase(),
                     row.port,
-                    row.endpoint()
+                    row.endpoint(),
+                    self.route.name().to_ascii_lowercase()
                 );
                 query
                     .split_whitespace()
@@ -97,9 +114,17 @@ impl Servers {
         if let Some(error) = self.error {
             error
         } else if self.pending.is_some() {
-            "Reading local servers…"
+            if self.route.remote() {
+                "Reading remote servers…"
+            } else {
+                "Reading local servers…"
+            }
         } else if self.rows.is_empty() {
-            "No local dev servers"
+            if self.route.remote() {
+                "No remote dev servers"
+            } else {
+                "No local dev servers"
+            }
         } else {
             "No matching servers"
         }
@@ -110,32 +135,11 @@ impl Servers {
     }
 }
 
-pub(super) struct Server {
-    runtime: &'static str,
-    port: u16,
-    ipv6: bool,
-}
-
 impl Server {
-    fn endpoint(&self) -> String {
-        format!(
-            "{}:{}",
-            if self.ipv6 { "[::1]" } else { "127.0.0.1" },
-            self.port
-        )
-    }
-
-    pub(super) fn url(&self, secure: bool) -> String {
-        format!(
-            "{}://{}/",
-            if secure { "https" } else { "http" },
-            self.endpoint()
-        )
-    }
-
     pub(super) fn draw(
         &self,
         rect: Rect,
+        route: &Connection,
         chosen: bool,
         theme: &Theme,
         p: &mut card::Paint<'_, '_>,
@@ -171,15 +175,38 @@ impl Server {
             height: h,
             ..inner
         };
-        p.text(title, self.runtime, Style::Title, Align::Start, c.label);
+        let label = if route.remote() {
+            format!("{}  ·  {}", route.name(), self.runtime)
+        } else {
+            self.runtime.to_owned()
+        };
+        let indicator = chosen && inner.width > p.px(190.);
+        let text_width = if indicator {
+            inner.width - p.px(68.)
+        } else {
+            inner.width
+        };
         p.text(
-            detail,
+            Rect {
+                width: text_width,
+                ..title
+            },
+            &label,
+            Style::Title,
+            Align::Start,
+            c.label,
+        );
+        p.text(
+            Rect {
+                width: text_width,
+                ..detail
+            },
             &self.endpoint(),
             Style::Code,
             Align::Start,
             c.secondary,
         );
-        if chosen && inner.width > p.px(190.) {
+        if indicator {
             let w = p.px(64.);
             p.text(
                 Rect {
@@ -187,7 +214,11 @@ impl Server {
                     width: w,
                     ..inner
                 },
-                "Open  ↗",
+                if route.remote() {
+                    "Next  ›"
+                } else {
+                    "Open  ↗"
+                },
                 Style::Note,
                 Align::End,
                 c.label,
@@ -196,161 +227,10 @@ impl Server {
     }
 }
 
-// Keep these aliases in step with MoonshipLink.DevelopmentServer. Process
-// names are untrusted display input. Only allow fixed public labels.
-fn runtime(name: &str) -> Option<&'static str> {
-    let name = name.to_ascii_lowercase();
-    let versionless = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-    match versionless {
-        "python" => return Some("Python"),
-        "php" => return Some("PHP"),
-        "ruby" => return Some("Ruby"),
-        _ => {}
-    }
-    Some(match name.as_str() {
-        "node" | "nodejs" | "npm" => "Node.js",
-        "vite" => "Vite",
-        "next-serv" => "Next.js",
-        "bun" => "Bun",
-        "deno" => "Deno",
-        "puma" => "Ruby",
-        "java" => "Java",
-        "dotnet" => ".NET",
-        "nginx" => "nginx",
-        "uvicorn" => "Uvicorn",
-        "gunicorn" => "Gunicorn",
-        "caddy" => "Caddy",
-        "flask" => "Flask",
-        "hugo" => "Hugo",
-        "jekyll" => "Jekyll",
-        "parcel" => "Parcel",
-        "swift" => "Swift",
-        "vapor" => "Vapor",
-        "rails" => "Rails",
-        "webpack" => "webpack",
-        "http-serv" => "http-server",
-        "httpd" => "Apache",
-        "rackup" => "Rack",
-        "mix" | "elixir" | "beam.smp" => "Elixir",
-        _ => return None,
-    })
-}
-
-fn parse(data: &[u8]) -> Vec<Server> {
-    let mut tool = None;
-    let mut family = "";
-    let mut rows = BTreeMap::new();
-    let text = String::from_utf8_lossy(data);
-    for line in text.lines() {
-        let Some((key, value)) = line.split_at_checked(1) else {
-            continue;
-        };
-        match key {
-            "p" => {
-                tool = None;
-                family = "";
-            }
-            "c" => tool = runtime(value),
-            "t" => family = value,
-            "n" => {
-                let (Some(runtime), Some((addr, raw))) = (tool, value.rsplit_once(':')) else {
-                    continue;
-                };
-                let Ok(port) = raw.parse::<u16>() else {
-                    continue;
-                };
-                if port < 1024 || !raw.bytes().all(|b| b.is_ascii_digit()) {
-                    continue;
-                }
-                let ipv6 = match addr {
-                    "[::]" | "[::1]" => true,
-                    "127.0.0.1" | "0.0.0.0" => false,
-                    "*" if matches!(family, "IPv4" | "IPv6") => family == "IPv6",
-                    _ => continue,
-                };
-                if !ipv6 || !rows.contains_key(&port) {
-                    rows.insert(
-                        port,
-                        Server {
-                            port,
-                            runtime,
-                            ipv6,
-                        },
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-    rows.into_values().take(128).collect()
-}
-
-fn inventory() -> Report {
-    let tool = ["/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof"]
-        .into_iter()
-        .find(|path| Path::new(path).is_file())
-        .ok_or("Install lsof to list servers")?;
-    // Bound the child and pipe so dismissal never waits on I/O.
-    let mut child = Command::new(tool)
-        .args([
-            "-nP",
-            "-a",
-            "-u",
-            &crate::sys::uid().to_string(),
-            "-iTCP",
-            "-sTCP:LISTEN",
-            "-Fpcnt",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| READ_ERROR)?;
-    let result = read(&mut child);
-    if result.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    result
-}
-
-fn read(child: &mut std::process::Child) -> Report {
-    let mut out = child.stdout.take().ok_or(READ_ERROR)?;
-    crate::sys::set_nonblocking(out.as_raw_fd()).map_err(|_| READ_ERROR)?;
-    let deadline = Instant::now() + Duration::from_secs(4);
-    let mut data = Vec::new();
-    let mut chunk = [0; 8192];
-    while Instant::now() < deadline {
-        match out.read(&mut chunk) {
-            Ok(0) => {
-                if let Some(status) = child.try_wait().map_err(|_| READ_ERROR)? {
-                    return if status.success() || (status.code() == Some(1) && data.is_empty()) {
-                        Ok(parse(&data))
-                    } else {
-                        Err(READ_ERROR)
-                    };
-                }
-            }
-            Ok(n) => {
-                if data.len() + n > 256 << 10 {
-                    return Err("Too many local listeners");
-                }
-                data.extend_from_slice(&chunk[..n]);
-                continue;
-            }
-            Err(e)
-                if e.kind() == io::ErrorKind::WouldBlock
-                    || e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => return Err(READ_ERROR),
-        }
-        std::thread::sleep(Duration::from_millis(8));
-    }
-    Err("Listing local servers timed out")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::preview::parse_fixture as parse;
 
     #[test]
     fn picker_only_includes_local_development_tools_and_never_uses_process_text_as_a_url() {

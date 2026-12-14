@@ -5,6 +5,7 @@ cache, terminates its own SSH transport and removes its temporary workspace.
 The client needs a display. SSH must already work with strict key checks.
 """
 import argparse
+import http.client
 import os
 from pathlib import Path
 import re
@@ -64,7 +65,7 @@ def exercise(a, base, remote, ssh):
         return sp.check_output([*ssh, shlex.join([host, *args])], timeout=20, text=True).strip()
 
     bridge("add", *route)
-    app = None
+    app = preview = None
     try:
         timed("Cold connect including SSH, Keeper and Core", lambda: bridge("connect"))
         timed("Warm connect including client process", lambda: bridge("connect"))
@@ -97,6 +98,55 @@ def exercise(a, base, remote, ssh):
 
         timed("Warm App start to live pane including process", launch)
         assert "probe" in ask("window-title")
+        if a.preview:
+            # A remote HTTP fixture on a separate SSH connection stays up
+            # across the interruption of the disposable Moonship transport.
+            script = """
+import http.server, sys, threading
+class Page(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'moonship-preview-probe')
+with http.server.ThreadingHTTPServer(('127.0.0.1',0),Page) as httpd:
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    print(httpd.server_port,flush=True)
+    sys.stdin.read(1)
+"""
+            preview = sp.Popen([*ssh, shlex.join(["python3", "-I", "-c", script])],
+                               stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+            assert select.select([preview.stdout], [], [], 15)[0]
+            port = int(preview.stdout.readline())
+            ask("command 63")
+            ask(f"commit python {port}")
+            until(lambda: f"choice http://127.0.0.1:{port}/ " in ask("describe"))
+            ask("key down 24 0 0d 0d 0d")
+            action = re.search(r"port-action 2 (\d+) (\d+) (\d+) (\d+)", ask("describe"))
+            assert action
+            x, y, w, h = map(int, action.groups())
+            ask(f"click {x+w//2} {y+h//2} 0")
+            copied = ask("pasteboard").strip()
+            local = int(re.fullmatch(r"ok http://127\.0\.0\.1:(\d+)/", copied)[1])
+            ask("key down 35 0 1b 1b 1b")
+            ask("key down 35 0 1b 1b 1b")
+
+            def load_preview():
+                conn = http.client.HTTPConnection("127.0.0.1", local, timeout=10)
+                try:
+                    conn.request("GET", "/")
+                    page = conn.getresponse()
+                    assert page.status == 200 and page.read() == b"moonship-preview-probe"
+                finally:
+                    conn.close()
+
+            samples = []
+            for _ in range(12):
+                start = time.perf_counter()
+                load_preview()
+                samples.append((time.perf_counter() - start) * 1000)
+            print(f"12 remote HTTP exchanges median {sorted(samples)[6]:.2f} ms max {max(samples):.2f} ms", flush=True)
+
         ask("commit before-cut")
         until(lambda: "before-cut" in screen())
         transport = int(journal.read_text().strip())
@@ -133,6 +183,8 @@ def exercise(a, base, remote, ssh):
         ask("commit after-cut")
         until(lambda: "after-cut" in screen())
         assert len(journal.read_text().splitlines()) == 2
+        if a.preview:
+            timed("Same preview address after SSH recovery", load_preview)
         there("handoff")
         until(live)
         until(lambda: "after-cut" in screen())
@@ -183,6 +235,13 @@ def exercise(a, base, remote, ssh):
         if app and app.poll() is None:
             app.terminate()
             app.wait(timeout=5)
+        if preview:
+            preview.stdin.close()
+            try:
+                preview.wait(timeout=5)
+            except sp.TimeoutExpired:
+                preview.kill()
+                preview.wait()
         bridge("disconnect")
 
 
@@ -195,6 +254,7 @@ def main():
     parser.add_argument("--identity", help="absolute path to an OpenSSH identity on this client")
     parser.add_argument("--also", help="second SSH alias for the same host")
     parser.add_argument("--samples", type=int, default=100)
+    parser.add_argument("--preview", action="store_true", help="verify a temporary Python 3 dev server before and after a route interruption")
     parser.add_argument("--cycles", type=int, default=1,
                         help="repeat route changes and host disconnects (1 to 50)")
     parser.add_argument("--stall", action="store_true", help="freeze SSH to exercise heartbeat detection")

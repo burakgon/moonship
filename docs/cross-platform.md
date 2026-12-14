@@ -12,7 +12,7 @@ touch, pointer, shortcuts and window management.
 | --- | --- | --- | --- |
 | Connect a computer | Open Computers and choose the computer or Connect phone | Scan, paste or type the address, review it and sign in | No account is added on cancel. The address, account and permissions are clear. Local access works without a VPN. |
 | Find a saved computer | Use the magnifier in Computers, ⌘F on Mac or Ctrl+F on Linux | Tap the magnifier in Computers or press ⌘F | Search for `build atlas 2244` with a second account on port 2233. Keep the port visible in compact windows. Only the selected computer may connect. |
-| Preview a server | From a local terminal, search the Command Palette for `localhost` and choose an app and port | In Commands, find `localhost` and choose a computer, app and port | Filter before opening a page. Refresh while filtering. Confirm the account and port. Never query a computer hidden by the discovery filter. |
+| Preview a server | Choose a computer, search the Command Palette for `localhost` and choose a server. Check the destination before opening a remote preview. | In Commands, find `localhost` and choose a computer, app and port | Filter before opening a page. Refresh while filtering. Confirm the account and port. Never query a computer hidden by the discovery filter. |
 | Start work | Open a terminal or pick an agent in the current folder | Find the same computer, folder and tool by name | The destination is visible before any input is sent. An empty screen offers a next step. |
 | Switch tasks | Use the Sidebar, a shortcut or a pane | Open the list or swipe between panes | The same item opens with one selection. A passive viewer never steals the terminal size. |
 | Answer an agent | Read the question in context, then type or compose a reply | Check the active agent, scroll the transcript and send once | A short drag stays short during an open question. A held key stops on a switch. A missing acknowledgement never silently repeats a command. |
@@ -43,6 +43,11 @@ speed or ease of use by performing the task under the same conditions.
 
 ## Preview a service
 
+- [Orca's SSH guide](https://orca.dev/docs/ssh) covers forwarding
+  ports from remote machines. Start a server on the same port on two
+  computers. Click a wrapped link, confirm the intended computer and
+  open the page. Verify the contents after changing terminals. Stop
+  one forward while another page is still in use.
 - [Orca's browser guide](https://orca.dev/docs/browser/overview)
   describes tabs scoped to a worktree. In Moonship, open previews from
   two terminals and check that each stays with its own group. An open

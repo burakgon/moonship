@@ -110,6 +110,9 @@ impl Connection {
         *reader = stream.try_clone().ok();
         !self.0.retired.load(Ordering::Acquire)
     }
+    pub fn retired(&self) -> bool {
+        self.0.retired.load(Ordering::Acquire)
+    }
     pub fn retire(&self) {
         self.0.retired.store(true, Ordering::Release);
         self.0.ready.store(false, Ordering::Release);

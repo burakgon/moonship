@@ -1,8 +1,12 @@
 //! The switcher: ⌘P's card over the Main area, where the user types to
 //! choose among the Sidebar's Terminals the one to show.
 
+mod ports;
 mod servers;
 mod terminals;
+
+use super::forwards::Port;
+pub(super) use ports::{Local, Menu, PortAction};
 
 use super::connection::Connection;
 use std::borrow::Cow;
@@ -48,6 +52,9 @@ const NONE: &str = "No Terminal matches";
 pub struct Switcher {
     terminals: Vec<Terminal>,
     servers: Option<servers::Servers>,
+    ports: Option<Vec<Port>>,
+    pub(super) details: Option<Menu>,
+    pub(super) link: Option<(u16, String)>,
     unread: bool,
     filtered: OnceCell<Arc<[u32]>>,
     pub text: String,
@@ -74,10 +81,19 @@ impl Switcher {
     }
 
     pub fn targets(&self) -> Arc<[u32]> {
+        if let Some(menu) = &self.details {
+            return menu.actions().into();
+        }
         self.filtered
             .get_or_init(|| {
                 if let Some(servers) = &self.servers {
-                    servers.matches(&self.text).into()
+                    if let Some((port, _)) = &self.link {
+                        servers.match_port(*port).into()
+                    } else {
+                        servers.matches(&self.text).into()
+                    }
+                } else if let Some(rows) = &self.ports {
+                    ports::matches(rows, &self.text).into()
                 } else {
                     Terminal::rank(&self.terminals, &self.text).into()
                 }
@@ -90,13 +106,42 @@ impl Switcher {
     }
 
     pub fn servers(
+        route: Connection,
         unavailable: Option<&'static str>,
         wake: impl FnOnce() + Send + 'static,
     ) -> Self {
         Self {
-            servers: Some(servers::Servers::new(unavailable, wake)),
+            servers: Some(servers::Servers::new(route, unavailable, wake)),
             ..Self::default()
         }
+    }
+
+    pub(super) fn ports(rows: Vec<Port>) -> Self {
+        Self {
+            ports: Some(rows),
+            ..Self::default()
+        }
+    }
+    pub(super) fn has_ports(&self) -> bool {
+        self.ports.is_some()
+    }
+    pub(super) fn refresh_ports(&mut self, rows: Vec<Port>) {
+        if self.has_ports() {
+            self.ports = Some(rows);
+            self.filtered.take();
+        }
+    }
+    pub(super) fn port(&self, index: u32) -> Option<&Port> {
+        self.ports.as_ref()?.get(index as usize)
+    }
+
+    pub(super) fn source(&self, index: u32) -> Option<(&Connection, crate::bridge::preview::Server)> {
+        let rows = self.servers.as_ref()?;
+        Some((&rows.route, *rows.row(index)?))
+    }
+
+    pub(super) fn on_route(&self, route: &Connection) -> bool {
+        self.servers.as_ref().is_some_and(|s| s.route.same(route))
     }
 
     pub fn has_servers(&self) -> bool {
@@ -104,7 +149,7 @@ impl Switcher {
     }
 
     pub fn can_reload_servers(&self) -> bool {
-        self.servers
+        self.details.is_none() && self.servers
             .as_ref()
             .is_some_and(servers::Servers::can_reload)
     }
@@ -158,6 +203,10 @@ impl Switcher {
 
     /// What is typed is now `text`: the first match is chosen.
     pub fn set_text(&mut self, text: String) {
+        if self.details.is_some() {
+            return;
+        }
+        self.link = None;
         self.text = text;
         self.filtered.take();
         self.chosen = 0;
@@ -168,6 +217,25 @@ impl Switcher {
     /// `count`, stopping at either end.
     pub fn step(&mut self, by: isize, count: usize) {
         self.chosen = (self.chosen as isize + by).clamp(0, count.saturating_sub(1) as isize) as usize;
+    }
+
+    /// The details view returns to the same filtered row on Escape.
+    pub(super) fn enter(&mut self, mut menu: Menu) {
+        menu.previous = self.chosen;
+        self.chosen = 0;
+        self.scroll = 0.;
+        self.details = Some(menu);
+    }
+    pub(super) fn back(&mut self) -> bool {
+        let Some(menu) = self.details.take() else {
+            return false;
+        };
+        if self.link.is_some() {
+            return false;
+        }
+        self.chosen = menu.previous;
+        self.scroll = 0.;
+        true
     }
 
     /// Chooses the match at `index`.
@@ -269,6 +337,21 @@ impl Card {
     /// The card over a Main area at `main`, `scale` pixels to a point,
     /// showing of `matches` those around the one `chosen`.
     pub fn new(main: Rect, scale: f64, matches: &[u32], chosen: usize, details: bool) -> Card {
+        Self::layout(main, scale, matches, chosen, details, false)
+    }
+
+    pub fn preview(main: Rect, scale: f64, matches: &[u32], chosen: usize) -> Card {
+        Self::layout(main, scale, matches, chosen, true, true)
+    }
+
+    fn layout(
+        main: Rect,
+        scale: f64,
+        matches: &[u32],
+        chosen: usize,
+        details: bool,
+        menu: bool,
+    ) -> Card {
         let px = |points: f64| (points * scale).round() as i32;
         let row_height = px(if details {
             size::TERMINAL_ROW
@@ -282,8 +365,14 @@ impl Card {
         });
         let width = px(size::WIDTH).min(main.width - 2 * margin).max(0);
         let x = main.x + (main.width - width) / 2;
-        let short = main.height < px(275.);
-        let field_height = px(if short { 38. } else { size::FIELD });
+        let short = main.height < px(275.) || (menu && main.height < px(365.));
+        let field_height = px(if menu && main.height < px(204.) {
+            32.
+        } else if short {
+            38.
+        } else {
+            size::FIELD
+        });
         let padding = 2 * px(size::LIST_PAD);
         let gap = px(size::ROW_GAP);
         let top = if short { px(6.) } else { px(size::TOP) };
@@ -294,7 +383,19 @@ impl Card {
             height: field_height,
         };
         let room = main.height - top - field_height - padding - px(6.);
-        let footer = if room >= px(size::FOOTER) + 2 * row_height + gap && width >= px(250.) {
+        // Preview actions should all be discoverable by pointer, even
+        // in a short split. Give up hints and secondary labels first.
+        let count = matches.len().max(1) as i32;
+        let full = count * row_height + (count - 1) * gap;
+        let row_height = if menu && room < full {
+            ((room + gap) / count - gap).clamp(px(23.), row_height)
+        } else {
+            row_height
+        };
+        let footer = if room >= px(size::FOOTER) + 2 * row_height + gap
+            && width >= px(250.)
+            && (!menu || room >= full + px(size::FOOTER))
+        {
             px(size::FOOTER)
         } else {
             0
@@ -359,7 +460,11 @@ impl Card {
 
     /// Where the field's text starts, and the room it has.
     pub fn show_protocol(&mut self, switcher: &Switcher) {
-        self.https = switcher.servers.as_ref().map(|s| s.secure);
+        self.https = switcher
+            .servers
+            .as_ref()
+            .filter(|_| switcher.details.is_none())
+            .map(|s| s.secure);
     }
 
     fn reload_button(&self) -> Option<Rect> {
@@ -432,6 +537,24 @@ impl Card {
                 lines += &format!("reload {reload}\n");
             }
         }
+        if let Some(menu) = &switcher.details {
+            lines += &format!(
+                "preview {} {} {}\n",
+                menu.route.name(),
+                menu.server.port,
+                menu.feedback.unwrap_or("")
+            );
+            for &(id, rect) in &self.rows {
+                let mark = if chosen == Some(id) { " chosen" } else { "" };
+                lines += &format!("port-action {id} {rect}{mark}\n");
+            }
+            return lines;
+        }
+        if self.rows.is_empty()
+            && let Some(s) = &switcher.servers
+        {
+            lines += &format!("server-status {}\n", s.empty());
+        }
         for (id, rect) in &self.rows {
             let mark = if Some(*id) == chosen { " chosen" } else { "" };
             let available = if self.unavailable.contains(id) {
@@ -439,6 +562,15 @@ impl Card {
             } else {
                 ""
             };
+            if let Some(port) = switcher.port(*id) {
+                lines += &format!(
+                    "forward {} {rect} {}:{}{mark}\n",
+                    port.local,
+                    port.route.name(),
+                    port.server.port
+                );
+                continue;
+            }
             let key = switcher.server_url(*id).unwrap_or_else(|| {
                 switcher
                     .target(*id)
@@ -465,6 +597,9 @@ impl Card {
         let (bar, switcher) = source;
         let chrome = &theme.chrome;
         card::frame(self.card, self.scale, theme, marks);
+        if let Some(menu) = &switcher.details {
+            return self.detail_marks(menu, theme, chosen, marks);
+        }
         if let (Some(servers), Some(button)) = (&switcher.servers, self.protocol_button()) {
             let mut p = card::Paint {
                 marks,
@@ -496,8 +631,10 @@ impl Card {
                     if room < self.px(249.) {
                         "App or port"
                     } else {
-                        "Find a local server by app or port"
+                        "Find a server by app or port"
                     }
+                } else if switcher.has_ports() {
+                    "Search forwarded ports"
                 } else if self.commands {
                     "Search commands"
                 } else if self.helpers {
@@ -541,6 +678,13 @@ impl Card {
                 } else {
                     "Choose another terminal      Esc  Close"
                 }
+            } else if switcher.has_ports() && room >= self.px(344.) {
+                "↑↓  Select      ↩  Manage      Esc  Close"
+            } else if switcher.has_servers()
+                && self.card.width >= self.px(428.)
+                && switcher.servers.as_ref().is_some_and(|s| s.route.remote())
+            {
+                "↑↓  Select    ←→  HTTP / HTTPS    ↩  Next"
             } else if switcher.has_servers() && self.card.width >= self.px(428.) {
                 "↑↓  Select    ←→  HTTP / HTTPS    ↩  Open"
             } else if room < self.px(344.0) {
@@ -564,6 +708,12 @@ impl Card {
             marks.push(Mark::Label {
                 text: Cow::Borrowed(if let Some(servers) = &switcher.servers {
                     servers.empty()
+                } else if let Some(ports) = &switcher.ports {
+                    if ports.is_empty() {
+                        "No forwarded ports"
+                    } else {
+                        "No matching ports"
+                    }
                 } else if self.commands {
                     "No matching command"
                 } else {
@@ -583,9 +733,21 @@ impl Card {
                 if let Some(action) = actions().find(|a| a.id == id) {
                     self.action_row(action, rect, Some(id) == chosen, theme, marks);
                 }
-            } else if let Some(row) = switcher.servers.as_ref().and_then(|s| s.row(id)) {
+            } else if let Some(port) = switcher.port(id) {
+                ports::draw_port(
+                    port,
+                    rect,
+                    Some(id) == chosen,
+                    theme,
+                    &mut card::Paint {
+                        marks,
+                        scale: self.scale,
+                    },
+                );
+            } else if let Some((route, row)) = switcher.source(id) {
                 row.draw(
                     rect,
+                    route,
                     Some(id) == chosen,
                     theme,
                     &mut card::Paint {
@@ -634,7 +796,7 @@ fn actions() -> impl Iterator<Item = Action> {
                 | Command::Quit
                 | Command::ClearScrollback
                 | Command::SecureKeyboardEntry => return None,
-                command if command.needs_browser() && !desktop::browser::available() => {
+                command if command.browser_action().is_some() && !desktop::browser::available() => {
                     return None;
                 }
                 Command::ToggleSidebar => title = "Toggle Sidebar",
@@ -659,8 +821,9 @@ pub fn matching_actions(query: &str) -> Vec<u32> {
                 Some(Command::Browser) => "chromium chrome web split panel",
                 Some(Command::BrowserTab) => "chromium web open link url",
                 Some(Command::DevelopmentServers) => {
-                    "find local dev servers localhost port preview vite node python"
+                    "find local remote dev servers localhost port preview vite node python"
                 }
+                Some(Command::ForwardedPorts) => "manage open copy stop close port forwards remote ssh tunnels",
                 Some(Command::Computers) => "bridge remote ssh connect network machines",
                 Some(Command::MarkupBrowser) => "annotate feedback capture draw",
                 Some(Command::RestoreBrowser) => "recover session group",
@@ -766,7 +929,7 @@ mod tests {
                 0,
                 true,
             );
-            let switcher = Switcher::servers(Some("Unavailable"), || {
+            let switcher = Switcher::servers(Connection::default(), Some("Unavailable"), || {
                 panic!("must not query the socket table")
             });
             card.show_protocol(&switcher);

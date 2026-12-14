@@ -253,18 +253,23 @@ Press ⇧⌘P to find commands such as “new browser tab”, “restore saved�
 
 ### Preview a development server
 
-On a local terminal, choose **File → Open Development Server…** on macOS
-or **Browser → Open Development Server…** on Linux. You can also search
-for `localhost` in the Command Palette. Type a tool or port, such as
-`vite 5173`, then press Return to open a new tab beside the terminal.
-Use the HTTP button or ← and → to choose HTTP or HTTPS. Refresh with
-⌘R on Mac or Ctrl+R on Linux.
+Select a terminal on the computer running your server. Search for
+`localhost` in the Command Palette or choose **Open Development Server…**
+under **File** on Mac and **Browser** on Linux. Filter by tool or port,
+such as `vite 5173`. Choose HTTP or HTTPS with ← and →. Refresh the list
+with ⌘R on Mac or Ctrl+R on Linux.
 
-The picker reads your account's local listeners with `lsof` when you
-open or refresh it. It lists recognized development tools on ports
-1024 and above. A process can use a port for something other than HTTP.
-Only selecting a result opens a page. To preview a service from a
-phone or tablet, see [Find computers and servers](mobile/README.md#find-computers-and-servers).
+Press Return to preview a local server beside your terminal. For a
+[remote server](docs/bridges.md#preview-a-remote-server), choose
+Moonship, the default browser or a local URL to copy. Open **Forwarded
+Ports…** to find it again or stop forwarding. You can also ⌘-click a
+`localhost` link in a remote terminal (Ctrl-click on Linux).
+
+Discovery uses `lsof` on the selected computer. It lists recognized
+development tools running under your account on ports 1024 and above.
+Choosing a protocol matters because a listening port can serve a
+different protocol. On a phone or tablet, see
+[Find computers and servers](mobile/README.md#find-computers-and-servers).
 
 ### Work with an agent
 

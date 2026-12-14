@@ -18,8 +18,12 @@ Ctrl+T opens a browser tab and Ctrl+Alt+B returns to the terminal.
 
 Choose **Browser → Open Development Server…** or press Ctrl+Shift+P
 and type `localhost`. Install `lsof` to list supported tools running
-under your local account. Filter by name or port and use ← for HTTP
-or → for HTTPS. Press Enter to open a tab or Ctrl+R to refresh the list.
+under your account on the selected computer. Filter by name or port
+and use ← for HTTP or → for HTTPS. Press Enter to select or Ctrl+R to
+refresh. For a [remote preview](bridges.md#preview-a-remote-server),
+choose a browser or copy the local URL. **Browser → Forwarded Ports…**
+lists the previews in this window. Both commands work in the Linux
+client without Chromium using the default browser or clipboard.
 
 The release was tested on CachyOS x86-64. Other distributions may have
 different library versions or Chromium sandbox policies. Leave sandbox

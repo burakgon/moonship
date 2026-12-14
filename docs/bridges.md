@@ -83,6 +83,44 @@ active computer. Choose **View all** to filter the full list. Press
 even on a collapsed computer. An unanswered request or error gets
 priority over a completed task.
 
+## Preview a remote server
+
+1. Choose a terminal on the computer running the app. In the Command
+   Palette, search for `localhost`. Both computers need Moonship 0.7
+   or later. The remote account needs `lsof`.
+2. Find the app by name or port. Use ← and → for HTTP and HTTPS, and
+   press Return. Listing a server never makes an HTTP request to it.
+3. Choose where to open it. **Open in Moonship** shows the local
+   terminal that will receive the browser tab. It requires a local
+   terminal and the packaged browser. **Open in default browser** opens
+   a page in your system browser. **Forward and copy URL** gives you a
+   local address to use in another app.
+4. Search for **Forwarded Ports** from any terminal in that window.
+   Filter by computer or tool, or use `remote:5173` and `local:53100`.
+   Select a result to open it again, copy its address or stop forwarding.
+   Press Esc to return to the same search.
+
+For a link such as `http://localhost:5173/dashboard?day=3#sales`, use
+⌘-click on Mac or Ctrl-click on Linux. Moonship looks up that exact
+port on the selected computer. The browser receives the original path,
+query and fragment through the local address. Hold Shift as well to
+send the original link directly to your system browser.
+
+The port binds to 127.0.0.1. Other programs on this computer can use it
+while it is open. The existing Bridge carries traffic to the selected
+account's loopback listener. Moonship checks the selected process and
+listener when a new connection opens. A stopped server or a replacement
+process may need a fresh selection. HTTPS still uses the browser's
+normal certificate checks. Absolute redirects, cookies and development
+servers that require a particular host or port may need configuration.
+
+Closing the page leaves the address available for reuse. Stopping the
+port closes its connections. A short transport interruption can keep
+the local address reserved. Reload the page when the connection is
+back. Disconnecting the computer or closing the window ends forwarding.
+A window can have up to 16 forwarded ports, with up to 24 clients per
+port. A Bridge host permits up to 32 preview operations at a time.
+
 ## Connect a phone or iPad
 
 On the computer you want to use, make sure the intended account can
