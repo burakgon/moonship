@@ -990,6 +990,37 @@ final class Flows: XCTestCase {
         first.tap()
     }
 
+    func testFindInFilesChangesAndFloatingTerminals() throws {
+        try start()
+        let file = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Window.swift'")).firstMatch
+        for (title, id, query) in [
+            ("Files", "file", "window"), ("Changes", "changes", "window"), ("floating-picker", "floating", "review"),
+        ] {
+            button("terminal-menu").tap()
+            button(title).tap()
+            let result = id == "floating" ? app.buttons["float-3"].firstMatch : file
+            XCTAssertTrue(result.waitForExistence(timeout: 8), app.debugDescription)
+            connectSimulatedKeyboard()
+            app.typeKey("f", modifierFlags: .command)
+            let field = app.descendants(matching: .any)[id + "-field"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+            field.typeText("missing-no-match")
+            let clear = button(id + "-clear-search")
+            XCTAssertTrue(clear.isHittable, app.debugDescription)
+            XCTAssertFalse(result.exists)
+            if id == "changes" { capture("No matching changes", fold: false) }
+            clear.tap()
+            XCTAssertTrue(result.waitForExistence(timeout: 4))
+            field.tap()
+            field.typeText(query + "\n")
+            XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+            button(id + "-filter").tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+            button("Close").tap()
+            XCTAssertTrue(button("terminal-menu").isHittable)
+        }
+    }
+
     func testFloatingTerminal() throws {
         try start()
         button("terminal-menu").tap()
@@ -1049,6 +1080,33 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(app.staticTexts[account].exists, app.debugDescription)
         capture("Saved computer sign in", fold: false)
+    }
+
+    func testSavedComputerSearchShortcutsStayInsideComputers() throws {
+        try startWithSavedComputers(large: false)
+        connectSimulatedKeyboard()
+        app.typeKey("f", modifierFlags: .command)
+        let field = app.descendants(matching: .any)["computers-field"].firstMatch
+        guard field.waitForExistence(timeout: 4) else {
+            capture("Computers shortcut")
+            return XCTFail(app.debugDescription)
+        }
+        field.typeText("offline 2244")
+        let host = app.staticTexts.matching(NSPredicate(format: "value CONTAINS '2244'")).firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 4), app.debugDescription)
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(field.exists)
+        XCTAssertEqual(field.value as? String, "offline 2244")
+        field.typeText("connected")
+        XCTAssertTrue(
+            app.staticTexts["Connected • Moonship"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(host.exists)
+        button("computers-filter").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Computers"].exists, app.debugDescription)
+        XCTAssertTrue(host.waitForExistence(timeout: 4))
+        button("Close").tap()
+        XCTAssertTrue(app.navigationBars["Computers"].waitForNonExistence(timeout: 5))
     }
 
     func testSavedComputerLargeText() throws {

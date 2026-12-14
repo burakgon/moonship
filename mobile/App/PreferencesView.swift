@@ -255,7 +255,7 @@ struct Connections: View {
 
     var body: some View {
         let filter = CommandSearch(query)
-        let hosts = fleet.computers.filter { filter.matches($0.profile) }
+        let hosts = fleet.computers.filter { filter.matches($0) }
         return List {
             if fleet.computers.isEmpty {
                 Section {
@@ -306,7 +306,7 @@ struct Connections: View {
             wide = $0
         }
         .scrollDismissesKeyboard(.interactively)
-        .listFilter("Filter computers", text: $query, id: "computers")
+        .listFilter("Name, port or status", text: $query, id: "computers")
         .sheetTitle("Computers")
         .toolbar {
             if !fleet.computers.isEmpty {

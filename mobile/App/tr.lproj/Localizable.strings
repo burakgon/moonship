@@ -494,6 +494,7 @@
 "Fill screen" = "Ekranı doldur";
 "Filter changes" = "Değişiklikleri filtrele";
 "Filter computers" = "Bilgisayarları filtrele";
+"Name, port or status" = "Ad, port veya durum";
 "Filter files" = "Dosyaları filtrele";
 "Find" = "Bul";
 "Find Android emulators" = "Android emülatörlerini bul";
@@ -839,6 +840,7 @@
 "No matching commands" = "Eşleşen komut yok";
 "No matching computers" = "Eşleşen bilgisayar yok";
 "No matching files" = "Eşleşen dosya yok";
+"No matching changes" = "Eşleşen değişiklik yok";
 "No matching messages" = "Eşleşen mesaj yok";
 "No matching models" = "Eşleşen model yok";
 "No matching page elements" = "Eşleşen sayfa öğesi yok";

@@ -30,10 +30,30 @@ struct CommandSearch {
 
     var isEmpty: Bool { terms.isEmpty }
 
-    func matches(_ profile: Profile) -> Bool {
-        // Match the visible account, including a nonstandard port. Do
-        // not inspect saved keys, sessions, forwarded ports or bookmarks.
-        isEmpty || score(profile.name, profile.accountLabel + " " + profile.mode.rawValue) != nil
+    func matches(_ profile: Profile, status: String = "") -> Bool {
+        guard !isEmpty else { return true }
+        // Only the display name, visible account (including a nonstandard
+        // port), terminal mode and public status belong in the index.
+        let label = Self.normalize(profile.name + " " + profile.accountLabel + " " + profile.mode.rawValue)
+        let words = Self.normalize(status).split(separator: " ")
+        return terms.allSatisfy { term in label.contains(term) || words.contains { $0 == term } }
+    }
+
+    @MainActor func matches(_ host: Computer) -> Bool {
+        // Whole status words keep "connected" from matching "disconnected".
+        // Never index identity prompts, failure details or hidden routes.
+        let state: String =
+            switch host.state {
+            case .online: "online connected bağlı çevrimiçi"
+            case .idle: "offline disconnected bağlantı kesildi çevrimdışı"
+            case .dialing: "connecting bağlanıyor"
+            case .suspended: "offline çevrimdışı"
+            case .verify: "verify identity kimliği doğrula"
+            case .login: "sign in giriş yap"
+            case .stopped: "stopped durduruldu"
+            case .replaced: "review terminals terminalleri incele"
+            }
+        return matches(host.profile, status: state)
     }
 
     // Match only the sidebar metadata already on this device. No transcript,

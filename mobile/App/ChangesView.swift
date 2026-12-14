@@ -15,6 +15,12 @@ struct ChangesView: View {
             if let failure {
                 RetryNotice(error: failure) { refresh() }
             } else if let repo {
+                let files =
+                    query.isEmpty
+                    ? repo.changes
+                    : repo.changes.filter {
+                        $0.path.localizedStandardContains(query) || $0.from?.localizedStandardContains(query) == true
+                    }
                 List {
                     Section {
                         Label {
@@ -31,9 +37,11 @@ struct ChangesView: View {
                         ContentUnavailableView(
                             "No changes", systemImage: "checkmark.circle",
                             description: Text("The working tree is clean."))
+                    } else if files.isEmpty {
+                        EmptySearch("No matching changes", text: $query, id: "changes")
                     } else {
-                        section(repo, staged: false)
-                        section(repo, staged: true)
+                        section(repo, files: files, staged: false)
+                        section(repo, files: files, staged: true)
                     }
                 }
                 .listFilter("Filter changes", text: $query, id: "changes")
@@ -54,10 +62,8 @@ struct ChangesView: View {
         .task(id: revision) { await reload() }
     }
 
-    @ViewBuilder private func section(_ repo: Repository, staged: Bool) -> some View {
-        let matches = repo.changes.filter {
-            (staged ? $0.staged : $0.modified) && (query.isEmpty || $0.path.localizedStandardContains(query))
-        }
+    @ViewBuilder private func section(_ repo: Repository, files: [Change], staged: Bool) -> some View {
+        let matches = files.filter { staged ? $0.staged : $0.modified }
         if !matches.isEmpty {
             Section {
                 ForEach(matches) { file in

@@ -80,6 +80,28 @@ struct EngineTests {
         }
     }
 
+    @Test func savedComputerStatusSearchUsesWholeWordsAndOnlyTheVisibleAccount() {
+        let profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 2244, user: "build"))
+        let host = Computer(profile)
+        host.state = .idle
+        #expect(CommandSearch("offline 2244").matches(host))
+        #expect(CommandSearch("istanbul baglanti kesildi").matches(host))
+        #expect(!CommandSearch("connected").matches(host))
+        #expect(!CommandSearch("bağlı").matches(host))
+        host.state = .online
+        #expect(CommandSearch("connected build 2244").matches(host))
+        #expect(CommandSearch("bagli atlas").matches(host))
+        #expect(!CommandSearch("disconnected").matches(host))
+        host.state = .verify("private")
+        #expect(CommandSearch("verify atlas").matches(host))
+        #expect(!CommandSearch("private").matches(host))
+        host.state = .stopped("sensitive")
+        #expect(CommandSearch("stopped").matches(host))
+        #expect(!CommandSearch("sensitive").matches(host))
+        host.state = .replaced
+        #expect(CommandSearch("terminalleri incele").matches(host))
+    }
+
     @Test func explicitConnectOpensOnlyTheIntendedAccountAndDoesNotRetryAChangedHost() {
         let fleet = Fleet(windows: ProfileWindows())
         fleet.started = true

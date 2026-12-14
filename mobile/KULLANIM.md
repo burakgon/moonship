@@ -152,9 +152,12 @@ iPhone’da SSH erişimin varsa **Mac’te erişimi iptal et**’i de kullanabil
 ## Bilgisayarları ve çalışan sunucuları bul
 
 **Bilgisayarlar**’ı aç ya da **⇧⌘K**’ye bas. Büyütece dokunarak veya
-**⌘F** ile kayıtlı bilgisayarları ada, kullanıcıya, adrese, porta veya
-terminal türüne göre filtreleyebilirsin. Örneğin `build atlas 2244`
-aynı adlı iki kayıttan doğru olanı bulur. Arama cihazında kalır.
+**⌘F** ile kayıtlı bilgisayarları ada, kullanıcıya, adrese, porta,
+terminal türüne veya bağlantı durumuna göre filtreleyebilirsin.
+`build atlas 2244` aynı adlı iki kayıttan doğru olanı bulur.
+`çevrimdışı 2244` o portta bağlantısı kapalı olanları gösterir.
+**⌘F**’ye tekrar basarsan arama metni seçilir. **Esc** önce aramayı
+kapatır. Arama cihazında kalır.
 SSH portu 22’den farklıysa kullanıcı ve adresin yanında görünür.
 **Bağlan**’a dokunduğunda terminal veya giriş ekranı açılır. Eşleşmiş
 bilgisayarda önizleme açmak kapalı terminali başlatmaz.

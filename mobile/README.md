@@ -146,10 +146,12 @@ helper's signing material. Never publish it in a connection card.
 ## Find computers and servers
 
 Press **⇧⌘K** or open **Computers**. Tap the magnifier or press **⌘F**
-to filter saved computers by name, account, host, port or terminal mode.
-Try `build atlas 2244` to distinguish two accounts on the same host.
-The search stays on this device. Only a port other than 22 appears
-beside the account. Select **Connect** to open the terminal or sign in.
+to filter saved computers by name, account, host, port, terminal mode
+or connection status. Try `build atlas 2244` to distinguish two accounts
+on the same host, or `offline 2244` to find a disconnected one.
+Press **⌘F** again to select the query. **Esc** closes search first.
+Search stays on this device. Only a port other than 22 appears beside
+the account. Select **Connect** to open the terminal or sign in.
 A preview on a paired computer leaves a disconnected terminal stopped.
 
 When you have several computers, tap **…** beside the one you want to
