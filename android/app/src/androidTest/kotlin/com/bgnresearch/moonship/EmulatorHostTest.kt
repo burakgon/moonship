@@ -835,6 +835,186 @@ class EmulatorHostTest {
         }
     }
 
+
+    @Test fun inboxAcrossTwoComputersPinsReplyAndRejectsStaleConfirmation() {
+        assumeTrue(options.getString("second") == "yes")
+        loginSSH()
+        openTerminal()
+        val first = ui.runOnUiThread { host }
+        val parent = ui.runOnUiThread { session }
+        fun ask(computer: Computer, source: Session, body: String, assign: Boolean): Turn {
+            val sent = runBlocking(Dispatchers.Main) {
+                val message = AgentMessage(source.id, "orbit", body, task = assign, tab = true)
+                computer.agents.api.send(message.attempt(null), modern = true)
+            }
+            waitFor("tracked conversation") {
+                computer.sidebar.inboxRevision != 0L &&
+                    computer.sessions[sent.terminal]?.facts?.conversation == true
+            }
+            return sent
+        }
+        val assign = ask(first, parent, "Review the layout", true)
+        ui.runOnUiThread { fleet.home(); fleet.open(Panel.Add) }
+        val card = JSONObject(File(context.cacheDir, "test-second").readText())
+        click("paste-card")
+        ui.onNodeWithTag("pairing-text").performTextInput(card.getJSONObject("direct").toString())
+        click("review-card")
+        waitFor("review second invite") { (fleet.panel as? Pairing)?.card != null }
+        click("approve-pair")
+        waitFor("second computer connected") {
+            fleet.selected?.online == true && fleet.selected !== first && first.interactive
+        }
+        openTerminal()
+        val second = ui.runOnUiThread { host }
+        val other = ui.runOnUiThread { session }
+        assertNotEquals(first.id, second.id)
+        assertNotEquals(first.profile.keeper, second.profile.keeper)
+        submit("printf '\\033]7501;state=working:app=pi\\007'; \"${'$'}MOONSHIP_EXE\" signal open a2 2; echo Ready")
+        waitFor("working agent with two pending questions") {
+            other.facts.status == "working" && other.facts.openAsyncQuestions == 2
+        }
+        val query = ask(second, other, "Review the layout", false)
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-inbox")
+        waitFor("overviews from both computers") {
+            fleet.panel is Mailbox && fleet.mailEntries().count {
+                it.preview?.state == Turn.State.NeedsInput && it.preview.id in listOf(assign.id, query.id)
+            } == 2
+        }
+        val page = ui.runOnUiThread { fleet.panel as Mailbox }
+        ui.runOnUiThread {
+            val waiting = fleet.activityEntries().filter { it.group == ActivityGroup.Waiting }
+            assertTrue(waiting.any { it.host === first && it.facts.id == assign.terminal })
+            assertTrue(waiting.any { it.host === second && it.facts.id == query.terminal })
+            assertTrue(waiting.any { it.session === other })
+        }
+        val notice = "mail-${second.id}-${other.id}-0"
+        ui.onNodeWithTag("mail-list").performScrollToNode(hasTestTag(notice))
+        ui.onNodeWithTag(notice).performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("pending signal") { page.item?.terminal === other && page.writable }
+        click("mail-dismiss")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("only the selected reminder hidden") {
+            page.item == null && other.facts.openAsyncQuestions == 0 && other.facts.status == "working"
+        }
+        ui.onNodeWithTag("mail-filter-0").performClick()
+        ui.onNodeWithTag("mail-search").performTextInput("Which tablet")
+        waitFor("search terms") { page.query == "Which tablet" }
+        ui.onNodeWithTag("mail-search").performTextReplacement("Which platform")
+        waitFor("second search terms") { page.query == "Which platform" }
+        ui.waitForIdle()
+        ui.activityRule.scenario.recreate()
+        waitFor("rotated mailbox") { fleet.panel === page && page.query == "Which platform" }
+        capture("dual-inbox")
+        fun choose(computer: Computer, opened: Turn) {
+            val tag = "mail-${computer.id}-${opened.terminal}-${opened.number}"
+            ui.onNodeWithTag("mail-list").performScrollToNode(hasTestTag(tag))
+            ui.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+            waitFor("read-only detail and permission") {
+                page.item?.host === computer && page.full?.id == opened.id && page.writable
+            }
+        }
+        choose(first, assign)
+        ui.onNodeWithTag("mail-reply").performTextInput("Tablet")
+        ui.onNodeWithTag("mail-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("review exact task") {
+            page.confirmation?.let { it.body == "Tablet" && it.item.host === first && it.turn?.task == true } == true
+        }
+        capture("dual-reply")
+        ui.onNodeWithTag("mail-confirm").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("answered task from sidebar updates") {
+            page.full?.state == Turn.State.Answered && page.full?.isUser == true &&
+                page.full?.answer?.contains("Tablet") == true && page.full?.task == true
+        }
+        assertTrue(ui.runOnUiThread {
+            host === second && page.item?.host === first && !page.sending && page.note == null &&
+                first.profile.receipts[assign.terminal] == page.full?.id && second.profile.receipts[query.terminal] == null
+        })
+        assertEquals(Turn.State.NeedsInput, runBlocking(Dispatchers.Main) { second.agents.api.detail(query).state })
+        ui.runOnUiThread { page.back() }
+        choose(second, query)
+        ui.onNodeWithTag("mail-reply").performTextInput("I need time")
+        ui.onNodeWithTag("mail-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        val stale = ui.runOnUiThread { checkNotNull(page.confirmation) }
+        runBlocking(Dispatchers.Main) {
+            val reply = AgentMessage(other.id, "orbit", "Tablet", target = query.terminal, replyTo = query.id)
+            second.agents.api.send(reply.attempt(null), modern = true)
+        }
+        waitFor("changed confirmation disabled") {
+            !page.writable && second.agents.fresh && second.agents.previews.any {
+                it.terminal == query.terminal && it.number > query.number && it.state == Turn.State.Answered
+            }
+        }
+        ui.runOnUiThread {
+            page.confirm(stale)
+            assertEquals(R.string.agent_changed, page.problem)
+            assertNull(page.note?.previous)
+            assertEquals("I need time", page.note?.value)
+            assertTrue(parent.agent.text.isEmpty() && other.agent.text.isEmpty())
+        }
+        capture("dual-stale")
+        assertEquals(2, runBlocking(Dispatchers.Main) { second.agents.api.history(query.id).size })
+        click("mail-discard")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("only unsent text discarded") { page.note?.value.isNullOrEmpty() }
+        ui.runOnUiThread { page.back(); page.group = null; page.query = "" }
+        val running = ask(first, parent, "Wait to stop", false)
+        waitFor("new running turn") {
+            fleet.mailEntries().any { it.host === first && it.preview?.id == running.id && it.preview.state == Turn.State.Running }
+        }
+        choose(first, running)
+        click("mail-stop")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("stopped by receipt") { page.full?.state == Turn.State.Cancelled && !page.busy }
+        click("mail-parent")
+        waitFor("returned to exact computer and opening terminal") { fleet.selected === first && first.selectedSession === parent }
+        ui.runOnUiThread { second.disconnect(); first.disconnect() }
+    }
+
+    @Test fun inboxResumesOnlyTheChosenPausedTurn() {
+        loginDirect()
+        openTerminal()
+        val creator = ui.runOnUiThread { session }
+        val (question, queued) = runBlocking(Dispatchers.Main) {
+            val api = host.agents.api
+            val hold = AgentMessage(creator.id, "orbit", "Hold to review", tab = true)
+            val sent = api.send(hold.attempt(null), modern = true)
+            val later = AgentMessage(creator.id, "orbit", "Deferred question", target = sent.terminal)
+            sent to api.send(later.attempt(null), modern = true)
+        }
+        assertEquals(Turn.State.Queued, queued.state)
+        remoteFiles { it.upload("ok".toByteArray(), "release", "/home/guest") }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-inbox")
+        waitFor("two pending items on one terminal") {
+            fleet.panel is Mailbox && fleet.mailEntries().count {
+                it.host === host && it.id == question.terminal && it.group == MailGroup.Attention
+            } == 2
+        }
+        val page = ui.runOnUiThread { fleet.panel as Mailbox }
+        val reply = runBlocking(Dispatchers.Main) {
+            val answer = AgentMessage(creator.id, "orbit", "Tablet", target = question.terminal, replyTo = question.id)
+            host.agents.api.send(answer.attempt(null), modern = true)
+        }
+        waitFor("result and paused follow-up") {
+            host.agents.fresh && host.agents.previews.any { it.id == reply.id && it.state == Turn.State.Answered } &&
+                host.agents.previews.any { it.id == queued.id && it.state == Turn.State.Paused }
+        }
+        val tag = ui.runOnUiThread { "mail-${host.id}-${queued.terminal}-${queued.number}" }
+        ui.onNodeWithTag("mail-list").performScrollToNode(hasTestTag(tag))
+        ui.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("confirmed paused turn") { page.writable && page.full?.state == Turn.State.Paused }
+        click("mail-resume")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("final receipt") {
+            page.full?.id == queued.id && page.full?.state == Turn.State.Answered &&
+                page.full?.answer?.contains("28 parsing") == true
+        }
+        click("mail-terminal")
+        waitFor("jump to helper") { fleet.panel == null && host.selectedSession?.id == queued.terminal }
+        ui.runOnUiThread { host.disconnect() }
+    }
+
     @Test fun directDismissRecheckAndOtherClientReply() {
         loginDirect()
         openTerminal()

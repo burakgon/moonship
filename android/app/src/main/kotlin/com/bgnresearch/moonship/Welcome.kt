@@ -183,6 +183,7 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
             if (home) Image(painterResource(R.drawable.moonship_mark), null, Modifier.size(50.dp))
             else Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back)
         }) {
+            MailboxTool(fleet)
             ActivityTool(fleet)
             Tool(G.Settings, t(R.string.settings)) { fleet.open(Panel.Settings) }
             Tool(G.Plus, t(R.string.add_computer)) { fleet.open(Panel.Add) }

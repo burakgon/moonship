@@ -169,7 +169,7 @@ private fun AgentInbox(page: AgentPage, back: () -> Unit, wide: Boolean) {
 }
 
 @Composable
-private fun TurnStatus(turn: Turn) {
+internal fun TurnStatus(turn: Turn) {
     val tone = when {
         turn.waiting || turn.state == Turn.State.Paused -> ink.warning
         turn.state == Turn.State.Failed -> ink.danger

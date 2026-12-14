@@ -52,7 +52,7 @@ internal data class ActivityEntry(
 }
 
 internal fun Fleet.activityEntries(): List<ActivityEntry> = saved.flatMap { host ->
-    val updates = host.agents.previews.sortedBy { it.order() }.distinctBy { it.terminal }.associateBy { it.terminal }
+    val updates = host.agents.previews.takeIf { !host.interactive || host.agents.fresh }.orEmpty().sortedBy { it.order() }.distinctBy { it.terminal }.associateBy { it.terminal }
     val ids = host.sidebar.ordered + updates.filter { (id, row) -> id !in host.sessions && (row.open || row.unread) }.keys
     ids.mapNotNull { id ->
         val turn = updates[id]
@@ -131,6 +131,7 @@ internal fun ActivityScreen(fleet: Fleet) {
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Top(t(R.string.activity), t(R.string.all_computers), { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
+            MailboxTool(fleet)
             Tool(G.RefreshCw, t(R.string.refresh)) { refresh++ }
             Tool(G.ArrowRight, t(R.string.next_waiting), Modifier.testTag("activity-next"),
                 enabled = rows.any { it.group == ActivityGroup.Waiting }) { fleet.nextWaiting() }

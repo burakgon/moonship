@@ -179,6 +179,7 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             is WorkspacePage -> WorkspacesScreen(fleet, page)
                             is ReviewPage -> ReviewScreen(fleet, page)
                             is AgentPage -> AgentScreen(fleet, page)
+                            is Mailbox -> MailboxScreen(page)
                             is AgentLibrary -> AgentLibraryScreen(fleet, page)
                         }
                     }

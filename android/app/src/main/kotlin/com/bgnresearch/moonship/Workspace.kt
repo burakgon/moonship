@@ -77,7 +77,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
                 Request.beside(terminal.id, if (event.isAltPressed) Side.Down else Side.Right, terminal.facts.folder),
             )
             KeyEvent.KEYCODE_K -> clear = Target(terminal)
-            KeyEvent.KEYCODE_I -> composing = Target(terminal)
+            KeyEvent.KEYCODE_I -> if (event.isAltPressed) fleet.open(Mailbox(fleet)) else composing = Target(terminal)
             KeyEvent.KEYCODE_A -> if (host.profile.isBridge) fleet.open(AgentPage(host, terminal))
             KeyEvent.KEYCODE_J -> fleet.nextWaiting()
             KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS -> fleet.settings.size(fleet.settings.fontSize + 1)

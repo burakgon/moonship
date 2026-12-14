@@ -40,7 +40,7 @@ internal fun QuickTools(
             launch(AgentPage(host, terminal))
         }
         QuickTool(G.MessagesSquare, R.string.inbox, "inbox") {
-            launch(AgentPage(host, terminal, fromInbox = true))
+            launch(Mailbox(fleet))
         }
         QuickTool(G.Activity, R.string.activity, "activity") { launch(Panel.Activity) }
     }

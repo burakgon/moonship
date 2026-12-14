@@ -11,6 +11,22 @@ class AgentModelTest {
     private val prompt = Turn("r1", 5, 1, 1, false, true, true, false, 3, "orbit", "", true,
         "Review", "k1", Turn.State.NeedsInput, "Which device?")
 
+    @Test fun questionDraftScopeSeparatesAccountsHostsAndKeepersEvenWhenIdsRepeat() {
+        val key = MailKey("profile", "account", "keeper", prompt.terminal, prompt.id)
+        val all = listOf(key, key.copy(host = "other"), key.copy(account = "other"),
+            key.copy(keeper = null), key.copy(keeper = "other"), key.copy(terminal = 7), key.copy(receipt = "r2"))
+        assertEquals(all.size, all.distinct().size)
+        assertFalse(key.toString().contains("account"))
+        assertFalse(key.toString().contains("keeper"))
+        val answer = AgentMessage(prompt.parent, "orbit", "Café", task = true, target = prompt.terminal,
+            replyTo = prompt.id)
+        val attempt = answer.attempt(null)
+        assertSame(attempt, answer.attempt(attempt))
+        assertNotEquals(attempt.key, answer.copy(body = "Cafe\u0301").attempt(attempt).key)
+        assertNotEquals(attempt.key, answer.copy(task = false).attempt(attempt).key)
+        assertNotEquals(attempt.key, answer.copy(replyTo = "r2").attempt(attempt).key)
+    }
+
     @Test fun frozenUnconfirmedRequestRequiresSameExplicitIntent() {
         val draft = AgentDraft()
         draft.change("Tablet", prompt)

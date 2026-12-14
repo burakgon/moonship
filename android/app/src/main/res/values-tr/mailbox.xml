@@ -1,0 +1,28 @@
+<resources>
+    <string name="mail_all">Ajan gelen kutusu</string>
+    <string name="mail_attention">Sizi bekliyor</string>
+    <string name="mail_results">Sonuçlar</string>
+    <string name="mail_none">Henüz güncelleme yok</string>
+    <string name="mail_explain">Bağlı bilgisayarlardaki sorular, izinler ve sonuçlar burada görünür.</string>
+    <string name="mail_write">Ajana yaz</string>
+    <string name="mail_clear">Filtreleri temizle</string>
+    <string name="mail_choose">İsteği ve işlemlerini görmek için bir öğe seçin.</string>
+    <string name="mail_original">İlk istek</string>
+    <string name="mail_ask">Yalnızca öneri. Dosyalarda değişiklik yapılmaz.</string>
+    <string name="mail_task">Bu görev dosyaları düzenleyebilir.</string>
+    <string name="mail_open">Sohbeti aç</string>
+    <string name="mail_terminal">Terminali aç</string>
+    <string name="mail_permission">İsteği terminalde inceleyin. Yalnızca siz onay verebilirsiniz.</string>
+    <string name="mail_auth">İlk terminalden oturum açın. Parolaları ve kodları yalnızca orada kullanın.</string>
+    <string name="mail_answer_in_terminal">Yanıtınızı ajanın terminalinde yazın.</string>
+    <string name="mail_unsent">Gönderilmemiş yanıt</string>
+    <string name="mail_copy">Taslağı kopyala</string>
+    <string name="mail_stale">Yanıtınız burada korunuyor. Göndermeden önce güncel isteği yeniden açın.</string>
+    <string name="mail_stale_empty">Bu öğe değişti. Güncel isteği incelemek için yeniden açın.</string>
+    <string name="mail_retry">Son gönderim doğrulanmadı. Tekrar denemeden önce son yanıtı kontrol edin.</string>
+    <string name="mail_folder">Proje klasörü</string>
+    <string name="mail_message">Yanıtınız</string>
+    <string name="mail_check">Yanıtı incele</string>
+    <string name="mail_error">%1$s güncellenemedi. Diğer bilgisayarlar kullanılabilir.</string>
+    <string name="mail_search">Ajan, bilgisayar veya proje ara</string>
+</resources>

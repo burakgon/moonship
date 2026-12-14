@@ -97,8 +97,9 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
                 }
             }
             Group {
-                for ((index, section) in LibrarySection.entries.withIndex()) {
-                    if (index != 0) Rule()
+                Detail(t(R.string.mail_all), icon = G.MessagesSquare) { close(); fleet.open(Mailbox(fleet)) }
+                for (section in LibrarySection.entries) {
+                    Rule()
                     Detail(t(section.title), icon = section.icon) { close(); fleet.open(AgentLibrary(host, section)) }
                 }
             }
