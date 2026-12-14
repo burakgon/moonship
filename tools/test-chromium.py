@@ -223,6 +223,58 @@ def exercise(home, cli, httpd, listener, window_input=False):
                              ask("describe").replace("\\n", "\n"), re.M)
             return int(pane[1]) if pane else None
 
+        if "--servers" in sys.argv:
+            # Limit the screenshot and the navigation to our test server.
+            ask("key down 23 120000 50 70 50")
+            retry(lambda: "switcher card" in ask("describe"))
+            ask("commit development server")
+            ask("key down 24 0 0d 0d 0d")
+            retry(lambda: "protocol HTTP " in ask("describe"))
+            ask(f"commit python {httpd.server_port}")
+            def picker():
+                return ask("describe").replace("\\n", "\n")
+            retry(lambda: "choice " + url + " " in picker())
+            assert not state()["started"]
+            assert picker().count("choice ") == 1
+            if output := os.environ.get("MOONSHIP_TEST_PICKER_DIR"):
+                for w, h in [(780,460), (420,230), (270,205), (210,178)]:
+                    ask(f"resize {w} {h}")
+                    retry(lambda: "choice " + url + " " in picker())
+                    ask("frame " + str(Path(output).resolve() / f"server-{w}.png"))
+                ask("resize 960 660")
+            match = re.search(r"^protocol HTTP (\d+) (\d+) (\d+) (\d+)", picker(), re.M)
+            assert match, "HTTP toggle missing"
+            x, y, w, h = map(int, match.groups())
+            ask(f"click {x+w//2} {y+h//2} 0")
+            retry(lambda: "choice https://" in picker())
+            match = re.search(r"^reload (\d+) (\d+) (\d+) (\d+)", picker(), re.M)
+            assert match, "Server refresh missing"
+            x, y, w, h = map(int, match.groups())
+            ask(f"click {x+w//2} {y+h//2} 0")
+            retry(lambda: "choice https://" in picker())
+            assert f"python {httpd.server_port}" in picker()
+            assert not state()["started"]
+            ask("key down 7b 0 ef9c82 ef9c82 ef9c82")
+            retry(lambda: "choice " + url + " " in picker())
+            ask("key down f 40000 72 72 72" if LINUX else "key down f 100000 72 72 72")
+            retry(lambda: "choice " + url + " " in picker())
+            ask("commit nope")
+            assert not re.search(r"^choice ", picker(), re.M)
+            ask("key down 24 0 0d 0d 0d")
+            assert "switcher card" in picker() and not state()["started"]
+            ask("key down 35 0 1b 1b 1b")
+            retry(lambda: "switcher card" not in picker())
+            assert not state()["started"]
+            ask("command 63")
+            ask(f"commit localhost:{httpd.server_port}")
+            retry(lambda: "choice " + url + " " in picker())
+            ask("key down 24 0 0d 0d 0d")
+            retry(lambda: "switcher card" not in picker())
+            retry(lambda: state()["loaded"] and state()["address"] == url)
+            assert state()["attached"] and state()["pages"] == 1
+            print("Development server preview passed", flush=True)
+            return
+
         original = width()
         assert not state()["started"]
         assert ms("browser", "status") == "available"

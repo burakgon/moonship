@@ -80,8 +80,17 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "Browser",
         &[
-            &["Toggle Browser Pane", "Switch Between Browser and Terminal", "Mark Up Browser Screenshot…"],
-            &["New Browser Tab", "Reopen Closed Browser Tab", "Restore Saved Browser Tabs"],
+            &[
+                "Toggle Browser Pane",
+                "Switch Between Browser and Terminal",
+                "Mark Up Browser Screenshot…",
+            ],
+            &[
+                "New Browser Tab",
+                "Open Development Server…",
+                "Reopen Closed Browser Tab",
+                "Restore Saved Browser Tabs",
+            ],
         ],
     ),
 ];
@@ -141,7 +150,7 @@ pub(super) fn is_linux_command(title: &str, browser: bool) -> bool {
     if title == "Secure Keyboard Entry" {
         return false;
     }
-    if title.contains("Browser") && !browser {
+    if (title.contains("Browser") || title == "Open Development Server…") && !browser {
         return false;
     }
     true
@@ -975,6 +984,7 @@ pub(super) mod sample {
                 Do("New Pane Below", 20, "d", COMMAND | SHIFT),
                 Separator,
                 Do("New Browser Tab", 58, "", 0),
+                Do("Open Development Server…", 63, "", 0),
                 Do("Reopen Closed Browser Tab", 60, "t", COMMAND | SHIFT),
                 Do("Restore Saved Browser Tabs", 59, "", 0),
                 Separator,
@@ -1271,6 +1281,8 @@ mod tests {
         assert!(is_linux_command("New Terminal", false));
         assert!(!is_linux_command("New Browser Tab", false));
         assert!(is_linux_command("New Browser Tab", true));
+        assert!(!is_linux_command("Open Development Server…", false));
+        assert!(is_linux_command("Open Development Server…", true));
         assert!(is_linux_action(b"copy:"));
         assert!(is_linux_action(b"paste:"));
         assert!(is_linux_action(b"toggleFullScreen:"));

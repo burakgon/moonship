@@ -100,10 +100,11 @@ pub enum Command {
     ReopenBrowser,
     MarkupBrowser,
     Computers,
+    DevelopmentServers,
 }
 
 impl Command {
-    const ALL: [Command; 62] = [
+    const ALL: [Command; 63] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -166,7 +167,12 @@ impl Command {
         Command::ReopenBrowser,
         Command::MarkupBrowser,
         Command::Computers,
+        Command::DevelopmentServers,
     ];
+
+    pub fn needs_browser(self) -> bool {
+        self.browser_action().is_some() || self == Self::DevelopmentServers
+    }
 
     pub fn browser_action(self) -> Option<&'static str> {
         Some(match self {
@@ -283,8 +289,24 @@ pub const APP: [Menu; 6] = [
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
             Do("New Browser Tab", Command::BrowserTab as isize, "", 0),
-            Do("Reopen Closed Browser Tab", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
-            Do("Restore Saved Browser Tabs", Command::RestoreBrowser as isize, "", 0),
+            Do(
+                "Open Development Server…",
+                Command::DevelopmentServers as isize,
+                "",
+                0,
+            ),
+            Do(
+                "Reopen Closed Browser Tab",
+                Command::ReopenBrowser as isize,
+                "t",
+                COMMAND | SHIFT,
+            ),
+            Do(
+                "Restore Saved Browser Tabs",
+                Command::RestoreBrowser as isize,
+                "",
+                0,
+            ),
             Separator,
             Do("Rename Terminal…", Command::RenameTerminal as isize, "", 0),
             Separator,

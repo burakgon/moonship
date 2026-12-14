@@ -16,6 +16,11 @@ separate Chromium window in the same profile. Only web tabs in a
 Moonship pane can receive agent input. Ctrl+L focuses the address bar,
 Ctrl+T opens a browser tab and Ctrl+Alt+B returns to the terminal.
 
+Choose **Browser → Open Development Server…** or press Ctrl+Shift+P
+and type `localhost`. Install `lsof` to list supported tools running
+under your local account. Filter by name or port and use ← for HTTP
+or → for HTTPS. Press Enter to open a tab or Ctrl+R to refresh the list.
+
 The release was tested on CachyOS x86-64. Other distributions may have
 different library versions or Chromium sandbox policies. Leave sandbox
 protections enabled. Automatic updates use curl, OpenSSL 3 or later, GNU

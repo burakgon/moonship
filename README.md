@@ -251,6 +251,21 @@ A narrow terminal stacks its browser below it. When neither split fits, the brow
 
 Press ⇧⌘P to find commands such as “new browser tab”, “restore saved”, “annotate” and “split right”. Use Tab and ⇧Tab or the arrow keys to select a result. Page Up and Page Down jump through the list. Return runs the choice and Esc closes it.
 
+### Preview a development server
+
+On a local terminal, choose **File → Open Development Server…** on macOS
+or **Browser → Open Development Server…** on Linux. You can also search
+for `localhost` in the Command Palette. Type a tool or port, such as
+`vite 5173`, then press Return to open a new tab beside the terminal.
+Use the HTTP button or ← and → to choose HTTP or HTTPS. Refresh with
+⌘R on Mac or Ctrl+R on Linux.
+
+The picker reads your account's local listeners with `lsof` when you
+open or refresh it. It lists recognized development tools on ports
+1024 and above. A process can use a port for something other than HTTP.
+Only selecting a result opens a page. To preview a service from a
+phone or tablet, see [Find computers and servers](mobile/README.md#find-computers-and-servers).
+
 ### Work with an agent
 
 **All Moonship terminals can access all browser tabs.** You and your agents use the same Chromium profile, including signed-in pages, cookies and site storage. A program in any Moonship terminal can see forms, run scripts in a page and act on your behalf. Keep unrelated private work in a separate browser. The pane shows the agent name and terminal number during activity and briefly afterward. Hover over the indicator for details or click it to jump to the agent. Activity also appears in the sidebar. Tab tooltips identify the last agent. Chromium settings and extension administration screens can be shown and closed by agents. Scripting and automated input apply to web pages.
