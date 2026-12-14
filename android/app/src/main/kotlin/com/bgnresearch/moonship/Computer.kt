@@ -31,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -59,7 +60,8 @@ internal class Retry {
 internal data class Health(
     val authenticated: Long? = null, val listed: Long? = null, val firstGrid: Long? = null,
     val latency: Double? = null, val interruptions: Int = 0, val recovered: Long? = null,
-    val restoredViews: Int = 0, val restoredLists: Int = 0, val stalledInput: Int = 0, val stalledScroll: Int = 0,
+    val restoredViews: Int = 0, val restoredLists: Int = 0, val handovers: Int = 0,
+    val stalledInput: Int = 0, val stalledScroll: Int = 0,
 )
 
 internal class Computer(
@@ -117,6 +119,7 @@ internal class Computer(
     private var temporary: Credential? = null
     private var connection: Job? = null
     private var probe: Job? = null
+    private var replacement: Job? = null
     private var enrollment: Job? = null
     private var tools: Login? = null
     private val toolsLock = Mutex()
@@ -282,7 +285,12 @@ internal class Computer(
         val greeting = client.greeting
         persist(profile.copy(installation = greeting.installation, keeper = greeting.keeper))
         client.interactive = visible
-        client.fastRecovery = value.direct != null || profile.standby
+        client.conserving = constrained
+        if (value.direct != null && profile.access != null && profile.route != Route.SSH) {
+            client.fastRecovery = true
+            client.onQuiet = { prepareAlternative(value) }
+            client.onProgress = { if (bridge === client) cancelAlternative() }
+        }
         client.onLatency = { ms -> if (bridge === client) health = health.copy(latency = ms) }
         client.onReceiptTimeout = { hadKeys ->
             if (bridge === client) health = if (hadKeys) health.copy(stalledInput = health.stalledInput + 1)
@@ -309,6 +317,63 @@ internal class Computer(
         }
         client.start()
         if (background) client.pause()
+    }
+
+    private fun cancelAlternative() {
+        replacement?.cancel()
+        replacement = null
+    }
+
+    /** Keep the current link authoritative throughout authentication. Any
+     * new bytes, pending key, account change or selection change wins over
+     * this speculative route. The candidate has only read permissions here. */
+    private fun prepareAlternative(source: Connected) {
+        val client = source.bridge ?: return
+        val expected = profile
+        val owner = selected
+        val token = connectionId
+        fun current() = link === source && client.canReplace && token == connectionId && wantsConnection &&
+            !retired && visible && !background && liveSince != null && pathReady && owner == selected &&
+            expected.sameTarget(profile) && expected.route == profile.route && expected.access == profile.access &&
+            expected.directAddresses == profile.directAddresses && profile.greeting == client.greeting
+        if (!current() || replacement?.isActive == true) return
+        val setup = dialer(expected.copy(selected = owner))
+        replacement = scope.launch {
+            val started = now()
+            val candidate = try {
+                val limit = ((client.latency?.toLong() ?: 85) * 3 + 90).coerceIn(510, 1_500)
+                setup.direct(limit, source.host, replacingSilentPath = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Leave normal timeout and identity handling to the live route.
+                return@launch
+            }
+            if (!isActive || !current() || candidate.bridge?.active != true || candidate.bridge.greeting != client.greeting) {
+                candidate.close()
+                return@launch
+            }
+            replacement = null
+            adoptRoute(source, candidate, started)
+        }
+    }
+
+    /** A proven change of transport for the same installation, Keeper and
+     * account retains independent file and preview channels. Full reconnects
+     * still invalidate those channels and all outstanding action targets. */
+    private fun adoptRoute(source: Connected, next: Connected, started: Long) {
+        probe?.cancel()
+        focused = null
+        liveSince = null
+        requestedSelection = null
+        closeQueue.keys.toList().forEach(::undoClose)
+        link = null
+        sessions.values.toList().forEach(Session::detach)
+        source.close()
+        lostAt = started
+        openedAt = started
+        health = health.copy(handovers = health.handovers + 1)
+        install(next)
     }
 
     private fun established() {
@@ -543,6 +608,8 @@ internal class Computer(
         val wasReady = pathReady
         pathReady = ready
         constrained = limited
+        bridge?.conserving = limited
+        if (!ready || changed) cancelAlternative()
         if (!wantsConnection || background) return
         if (link != null) {
             if (ready && (changed || !wasReady) && phase == Phase.Online) bridge?.probe()
@@ -776,6 +843,7 @@ internal class Computer(
         connection?.cancel()
         connection = null
         enrollment?.cancel()
+        cancelAlternative()
         probe?.cancel()
         focused = null
         liveSince = null

@@ -560,7 +560,8 @@ internal class EmulatorHostTest : EmulatorClient() {
         ui.onNodeWithTag("agent-program").performClick()
         click("agent-program-orbit")
         ui.onNodeWithTag("agent-mode").performClick()
-        ui.onNodeWithTag("agent-text").performTextInput("Hold to review")
+        val id = ui.runOnUiThread { session.id }
+        ui.onNodeWithTag("agent-text").performTextInput("Hold to review $id")
         waitFor("explicit task") { page.canSend && page.draft.task }
         ui.onNodeWithTag("agent-send").performSemanticsAction(SemanticsActions.OnClick)
         click("agent-confirm-send")
@@ -569,7 +570,14 @@ internal class EmulatorHostTest : EmulatorClient() {
         waitFor("ordinary draft") {
             page.canSend && page.envelope()?.message?.task == false && page.draft.replyTo == null
         }
-        remoteFiles { it.upload("ok".toByteArray(), "release", "/home/guest") }
+        if (options.getString("views") == "yes") {
+            remoteFiles { it.upload(byteArrayOf(1), "test-quiet-$id", "/home/guest") }
+            waitFor("same draft on a fresh verified connection") {
+                host.health.handovers == 1 && host.interactive && page.ready &&
+                    page.draft.text == "A different question" && page.envelope()?.message?.task == false
+            }
+        }
+        remoteFiles { it.upload("ok".toByteArray(), "release-$id", "/home/guest") }
         waitFor("question arrived") { page.waiting?.task == true && page.ready && !page.canSend }
         ui.runOnUiThread {
             assertTrue(page.draft.stale(page.waiting))
@@ -925,13 +933,13 @@ internal class EmulatorHostTest : EmulatorClient() {
         val creator = ui.runOnUiThread { session }
         val (question, queued) = runBlocking(Dispatchers.Main) {
             val api = host.agents.api
-            val hold = AgentMessage(creator.id, "orbit", "Hold to review", tab = true)
+            val hold = AgentMessage(creator.id, "orbit", "Hold to review ${creator.id}", tab = true)
             val sent = api.send(hold.attempt(null), modern = true)
             val later = AgentMessage(creator.id, "orbit", "Deferred question", target = sent.terminal)
             sent to api.send(later.attempt(null), modern = true)
         }
         assertEquals(Turn.State.Queued, queued.state)
-        remoteFiles { it.upload("ok".toByteArray(), "release", "/home/guest") }
+        remoteFiles { it.upload("ok".toByteArray(), "release-${creator.id}", "/home/guest") }
         ui.onNodeWithTag("workspace-tools").performClick()
         click("quick-inbox")
         waitFor("two pending items on one terminal") {

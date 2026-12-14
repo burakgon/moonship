@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship.bridge
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -489,6 +491,134 @@ class ProtocolTest {
             assertEquals(listOf(Failure.Invalid, Failure.Invalid), failures)
             assertEquals(3, retries)
             assertTrue(bridge.active)
+        } finally { bridge.close() }
+    }
+
+    @Test fun quietTimingOnlyAcceleratesForResponsiveVerifiedAlternatives() {
+        fun delay(rtt: Long?, fast: Boolean = true, active: Boolean = false, returning: Boolean = false) =
+            PathChecks.quietDelay(rtt, returning, fast, active)
+        assertNull(delay(null, fast = false))
+        assertEquals(750L, delay(null, active = true))
+        assertEquals(500L, delay(6, fast = false))
+        assertEquals(880L, delay(110, fast = false))
+        assertNull(delay(240, fast = false))
+        assertEquals(180L, delay(6))
+        assertEquals(320L, delay(80))
+        assertEquals(720L, delay(240))
+        assertEquals(825L, delay(275))
+        assertEquals(145L, delay(6, active = true))
+        assertEquals(240L, delay(80, active = true))
+        assertEquals(640L, delay(275, active = true))
+        assertEquals(550L, delay(275, active = true, returning = true))
+        assertEquals(360L, delay(45, fast = false, returning = true))
+        assertEquals(500L, delay(45, fast = false, active = true))
+        assertNull(delay(400, active = true))
+        assertEquals(1_000L, PathChecks.heartbeat(false, true, 3))
+        assertEquals(500L, PathChecks.heartbeat(true, false, 3))
+        assertEquals(160L, PathChecks.heartbeat(true, true, 3))
+        assertEquals(230L, PathChecks.heartbeat(true, true, 230))
+        assertEquals(500L, PathChecks.heartbeat(true, true, 640))
+    }
+
+    @Test fun onlyFreshPongPromotesIdleRouteAndEarlyReadsSurviveTheSwitch() = runBlocking {
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        val layout = Writer().apply { tag(13, 0, 0, 0, 0, 0) }.frame()
+        val grid = Writer().apply { tag(8, 80 shl 16 or 24); long(0) }.frame()
+        suspend fun outgoing(): ByteArray = withTimeout(1_500) {
+            while (pipe.outgoing.isEmpty()) delay(2)
+            pipe.outgoing.remove()
+        }
+        try {
+            val initial = async { bridge.proveRoute(2_000) }
+            assertArrayEquals(Packet.make(5, 1), outgoing())
+            pipe.feed(Packet.make(6, 1))
+            initial.await()
+            assertTrue(pipe.outgoing.isEmpty())
+            assertFalse(bridge.write(5, byteArrayOf(65)))
+            val next = async { bridge.proveRoute(2_000, reserve = 5) }
+            assertArrayEquals(Packet.request(Request.sidebar(), 1) + Packet.request(Request.attach(5), 2), outgoing())
+            assertArrayEquals(Packet.make(5, 2), outgoing())
+            val early = Packet.make(2, 1, layout) + Packet.make(2, 2, grid) + Packet.make(6, 1)
+            val expected = bridge.receivedBytes + early.size
+            pipe.feed(early)
+            withTimeout(1_500) { while (bridge.receivedBytes < expected) delay(1) }
+            assertFalse(next.isCompleted)
+            assertFalse(bridge.write(5, byteArrayOf(65)))
+            pipe.feed(Packet.make(6, 2))
+            next.await()
+            val reads = mutableListOf<Reply>()
+            bridge.watchSidebar({ fail("unexpected retry") }) { it.getOrNull()?.let(reads::add) }
+            bridge.subscribe(Request.attach(5)) { it.getOrNull()?.let(reads::add) }
+            assertTrue(reads.isEmpty())
+            bridge.start()
+            assertEquals(listOf(Reply.Layout(Sidebar()), Reply.Attached(80, 24, 0)), reads)
+            assertArrayEquals(Packet.make(5, 3), outgoing())
+            assertTrue(bridge.write(5, byteArrayOf(65)))
+        } finally { bridge.close() }
+    }
+
+    @Test fun lostOrInvalidCandidateClosesOnlyItsOwnPipe() = runBlocking {
+        suspend fun check(stream: Int, reason: Failure) {
+            val pipe = Scripted(greeting)
+            val bridge = Bridge.prepare(pipe, resumed = 5,
+                dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+            val result = async { runCatching { bridge.proveRoute(300) } }
+            if (stream != 0) pipe.feed(Packet.make(2, stream, byteArrayOf(4)) + Packet.make(6, 1))
+            val error = result.await().exceptionOrNull() as LinkException
+            assertEquals(reason, error.failure)
+            assertFalse(bridge.active)
+            assertTrue(pipe.closed)
+        }
+        check(3, Failure.Ended)
+        check(0, Failure.Timeout)
+    }
+
+    @Test fun pendingInputDefersSilenceCheckAndAnyNewByteCancelsTheCandidate() = runBlocking {
+        var now = 0L
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, clock = { now },
+            dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        var quiet = 0
+        var cancelled = 0
+        bridge.fastRecovery = true
+        bridge.onQuiet = { quiet++ }
+        bridge.onProgress = { cancelled++ }
+        bridge.subscribe(Request.attach(5)) {}
+        bridge.start()
+        suspend fun feed(bytes: ByteArray) {
+            val target = bridge.receivedBytes + bytes.size
+            pipe.feed(bytes)
+            withTimeout(1_500) { while (bridge.receivedBytes < target) delay(1) }
+        }
+        try {
+            val layout = Writer().apply { tag(8, 80 shl 16 or 24); long(0) }.frame()
+            val done = Writer().apply { tag(3) }.frame()
+            assertEquals(500L, bridge.heartbeatInterval(now))
+            feed(Packet.make(6, 1) + Packet.make(2, 1, layout))
+            assertEquals(160L, bridge.heartbeatInterval(now))
+            bridge.conserving = true
+            assertEquals(500L, bridge.heartbeatInterval(now))
+            bridge.conserving = false
+            assertTrue(bridge.write(5, byteArrayOf(65)))
+            bridge.probe(fresh = true)
+            now = 1_100
+            delay(250)
+            assertEquals(0, quiet)
+            assertFalse(bridge.canReplace)
+            feed(Packet.make(2, 2, done))
+            assertTrue(bridge.canReplace)
+            bridge.probe(fresh = true)
+            now += 200
+            withTimeout(1_500) { while (quiet == 0) delay(5) }
+            assertEquals(0, cancelled)
+            // Not even a complete packet. New network progress still wins.
+            feed(byteArrayOf(6))
+            assertEquals(1, cancelled)
+            assertEquals(1, quiet)
+            assertEquals(500L, bridge.heartbeatInterval(now))
+            bridge.pause()
+            assertEquals(1_000L, bridge.heartbeatInterval(now))
         } finally { bridge.close() }
     }
 }

@@ -238,4 +238,38 @@ internal class KeyBarHostTest : EmulatorClient() {
             !owner.keyboardVisible() && !owner.keyboard && !sibling.keyboard && owner.view?.inputEnabled == true
         }
     }
+
+    @Test fun openingAndClosingTheImeKeepsNewKeystrokesInOrder() {
+        assumeTrue(options.getString("views") == "yes")
+        loginDirect()
+        val owner = prompt()
+        val stable = ui.runOnUiThread { host.bridge!! }
+        val rows = ui.runOnUiThread { owner.screen!!.rows }
+        var count = 0
+        fun mark() {
+            ui.runOnUiThread {
+                assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x"))
+            }
+            count++
+        }
+        for (opening in listOf(true, false)) {
+            ui.runOnUiThread {
+                owner.keyboard = opening
+                if (opening) owner.view!!.requestKeyboard() else owner.view!!.hideKeyboard()
+            }
+            mark()
+            waitFor("IME insets") { owner.keyboardVisible() == opening }
+            mark()
+            waitFor("grid follows the keyboard") {
+                val actual = owner.screen!!.rows
+                owner.ready && (if (opening) actual < rows else actual == rows)
+            }
+            mark()
+            waitFor("all intentional keys confirmed") {
+                !stable.awaitingInput && owner.count("Mark") == count && owner.issue == null
+            }
+            assertSame(stable, ui.runOnUiThread { host.bridge })
+            assertEquals(List(count) { "mark" }, recorded(owner))
+        }
+    }
 }

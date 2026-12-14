@@ -107,6 +107,7 @@
     <string name="recovery_time">Son toparlanma</string>
     <string name="transfer_size">Alınan ve gönderilen</string>
     <string name="privacy_note">Tanılamada terminal metinleri veya parolalar bulunmaz.</string>
+    <string name="path_handovers">Doğrulanmış yol geçişleri</string>
     <string name="restored_lists">Yeniden istenen oturum listeleri</string>
     <string name="restored_views">Yenilenen terminal ekranları</string>
     <string name="stalled_input">Eksik tuş onayları</string>

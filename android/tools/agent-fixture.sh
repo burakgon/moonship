@@ -61,10 +61,17 @@ esac
 input=$(cat)
 current=$(printf '%s\n' "$input" | tail -1)
 case "$current" in
-  "Review the layout"|"Hold to review")
-    if [ "$current" = "Hold to review" ]; then
-      while [ ! -f "$HOME/release" ]; do sleep 0.05; done
-    fi
+  "Review the layout"|"Hold to review"|"Hold to review "*)
+    case "$current" in
+      "Hold to review") while [ ! -f "$HOME/release" ]; do sleep 0.05; done ;;
+      "Hold to review "*)
+        # Device tests can share a disposable host. A previous request's
+        # release marker must never answer a different terminal's question.
+        id=${current##* }
+        case "$id" in ""|*[!0-9]*) exit 75 ;; esac
+        while [ ! -f "$HOME/release-$id" ]; do sleep 0.05; done
+        ;;
+    esac
     key=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
     printf '{"moonship":"%s","clarify":"Which platform should I review first?"}\n' "$key"
     ;;
