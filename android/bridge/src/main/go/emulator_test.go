@@ -58,6 +58,7 @@ func TestEmulatorHost(t *testing.T) {
 			t.Fatal("no isolated Core greeting", err)
 		}
 	}()
+	prepareSimulatorImages(t)
 	if _, err := os.Stat("/desktop-fixture.py"); err == nil {
 		startDesktop(t, ctx)
 	} else {
@@ -258,6 +259,11 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 				switch {
 				case strings.HasPrefix(payload.Text, "for tool in /usr/sbin/lsof") && strings.Contains(payload.Text, "-iTCP -sTCP:LISTEN -Fpcnt"):
 					cmd = exec.CommandContext(ctx, "/usr/bin/printf", "%s", previewReport)
+				case strings.HasPrefix(payload.Text, "exec xcrun ") ||
+					strings.HasPrefix(payload.Text, "exec /bin/sh -c '") &&
+						(strings.Contains(payload.Text, "devicehubctl") || strings.Contains(payload.Text, "xcrun simctl io") ||
+							strings.Contains(payload.Text, "adb ")):
+					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
 				case strings.HasSuffix(payload.Text, " moonship browser status"):
 					cmd = exec.CommandContext(ctx, "/moonship", "browser", "status")
 				case strings.HasPrefix(payload.Text, "exec python3 -I -u -S -c '") && strings.Contains(payload.Text, "/tmp/moonship-page-"):
