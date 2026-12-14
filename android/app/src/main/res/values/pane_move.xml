@@ -1,0 +1,16 @@
+<resources>
+    <string name="pane_move">Move pane</string>
+    <string name="pane_move_name">Move %1$s</string>
+    <string name="pane_choose_neighbor">Choose the terminal to place beside %1$s.</string>
+    <string name="pane_choose_side">Where should %1$s go relative to %2$s?</string>
+    <string name="pane_drag_guide">You can also hold a session and drag it onto another session. Drag a split pane onto its computer name to make a separate tab.</string>
+    <string name="pane_drag_active">Moving %1$s</string>
+    <string name="pane_drag_target">%2$s · %1$s</string>
+    <string name="pane_left">Left</string>
+    <string name="pane_right">Right</string>
+    <string name="pane_up">Above</string>
+    <string name="pane_down">Below</string>
+    <string name="pane_change">Choose another terminal</string>
+    <string name="pane_lost">The split or connection changed. Choose the pane again.</string>
+    <string name="pane_options">Actions for %1$s</string>
+</resources>

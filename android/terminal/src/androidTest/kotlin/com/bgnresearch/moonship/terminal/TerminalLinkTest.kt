@@ -65,18 +65,77 @@ class TerminalLinkTest {
         }
     }
 
-    @Test fun aOneRowSplitCanFollowAnAddressAcrossItsNumberedSnapshots() = onMain {
-        val target = "https://sample.test/path/longer/than/a/row?a=1&b=2"
-        TerminalScreen(12, 1, history = TerminalHistory.FULL).use { screen ->
-            screen.feed(target.encodeToByteArray())
-            val view = terminalView(screen, Events())
-            assertTrue(screen.first > 1)
-            for (row in 0..screen.first) {
-                view.scrollToRow(row)
-                assertEquals("row=$row", target, view.pages.link(GridHit(0, 0, 0, 0), 0.5f))
+    @Test fun retainedPlainTextMustNeverTurnAnAdjacentOscLabelIntoPartOfAnAddress() = onMain {
+        val prefix = "https://sample.test/abcd"
+        val explicit = "https://example.org/different"
+        fun label(text: String) = "\u001b]8;;" + explicit + "\u001b\\" + text + "\u001b]8;;\u001b\\"
+        for (height in 1..2) {
+            for (labelFirst in listOf(false, true)) {
+                TerminalScreen(12, height, history = TerminalHistory.FULL).use { screen ->
+                    val content = if (labelFirst) label(prefix) + "wrong" else prefix + label("wrong")
+                    screen.feed((content + "\r\n\r\nend").encodeToByteArray())
+                    val view = terminalView(screen, Events())
+                    fun link(row: Long): String? {
+                        view.scrollToRow(row)
+                        return view.pages.link(GridHit(0, 1, 0, 0), 0.5f)
+                    }
+                    assertEquals(explicit, link(if (labelFirst) 0 else 2))
+                    if (labelFirst) assertNull(link(2)) else assertEquals(prefix, link(0))
+                    view.release()
+                }
             }
-            view.release()
         }
+    }
+
+    @Test fun aOneRowSplitCanFollowAnAddressAcrossItsNumberedSnapshots() = onMain {
+        val target = "https://sample.test/a/file?v=23&b=2#c"
+        for (mode in listOf(TerminalHistory.FULL, TerminalHistory.RECENT)) {
+            for (width in listOf(5, 8, 12, 18)) {
+                TerminalScreen(width, 1, history = mode).use { screen ->
+                    screen.feed((target + " after").encodeToByteArray())
+                    val events = Events()
+                    val view = terminalView(screen, events)
+                    assertTrue(screen.first > 1)
+                    for (row in 0..target.lastIndex / width) {
+                        view.scrollToRow(row.toLong())
+                        assertEquals("row=$row width=$width mode=$mode", target,
+                            view.pages.link(GridHit(0, 0, 0, 0), 0.5f))
+                    }
+                    assertTrue(events.requests.isEmpty())
+                    view.release()
+                }
+            }
+        }
+    }
+
+    @Test fun oneRemoteRowCanFinishASplitSchemeButCannotOfferAnAmbiguousPrefix() = onMain {
+        fun checkTap(width: Int, text: String, row: Long, col: Int, expected: String?) {
+            TerminalScreen(width, 1, history = TerminalHistory.FULL).use { host ->
+                host.feed((text + "\r\n\r\nend").encodeToByteArray())
+                TerminalScreen(width, 1, host.first, host.viewport(host.first)).use { screen ->
+                    val events = object : Events() {
+                        override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) {
+                            complete(TerminalPage(top, 0, host.first, host.viewport(top)))
+                        }
+                    }
+                    val view = terminalView(screen, events)
+                    view.scrollToRow(row)
+                    view.pages.tapLink(GridHit(0, col, 0, 0), 0.5f)
+                    assertEquals(listOfNotNull(expected), events.links)
+                    assertTrue(events.writes.isEmpty())
+                    view.release()
+                }
+            }
+        }
+        val url = "https://sample.test/a/file?v=23&b=2#c"
+        checkTap(8, url + " after", 0, 0, url)
+        checkTap(8, url + " after", 4, 1, url)
+        checkTap(8, "go " + url, 0, 4, url)
+        checkTap(8, "go " + url, 2, 3, url)
+        checkTap(9, "go " + url + " after", 0, 4, url)
+        checkTap(10, "go " + url + " after", 0, 4, url)
+        checkTap(12, "https://example.org/pathname text", 0, 0, null)
+        checkTap(12, "https://example.org/path\r\nname text", 0, 0, null)
     }
 
     @Test fun aLongLocalAddressCanCrossMoreThanThirtyTwoTinyViewports() = onMain {

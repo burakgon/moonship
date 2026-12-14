@@ -77,12 +77,17 @@ internal class GridPainter(
         return colors[if (bold && style.brightBold && index < 8) index + 8 else index]
     }
 
-    fun drawGrid(canvas: Canvas, screen: TerminalScreen, frame: TerminalFrame, blink: Boolean) {
+    // Below half size neighboring masks can overlap several logical
+    // pixels. Keep the original paint order there, including on replay.
+    fun canBatch(scale: Float) = Build.VERSION.SDK_INT >= 31 && scale >= 0.5f
+
+    fun drawGrid(canvas: Canvas, screen: TerminalScreen, frame: TerminalFrame, blink: Boolean, batch: Boolean = false) {
         val base = base(frame)
         paperFill.color = base
         canvas.drawRect(0f, 0f, (frame.columns * cellWidth).toFloat(), (frame.rows * cellHeight).toFloat(), paperFill)
         if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = true)
-        drawRuns(canvas, frame, 0, frame.runCount, blink)
+        if (!batch || !drawIndexed(canvas, frame))
+            drawRuns(canvas, frame, 0, frame.runCount, blink, cacheAscii = batch)
         if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = false)
     }
 

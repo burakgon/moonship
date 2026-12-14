@@ -24,16 +24,18 @@ internal class GridLayers {
             frame.imageCount == 0 && !frame.hasBlink && frame.columns * frame.rows <= 65536
         ) {
             if (snapshot && Build.VERSION.SDK_INT >= 29) {
-                val cache = nodes ?: Nodes().also { nodes = it }
+                val batch = painter.canBatch(scale)
+                val cache = nodes?.takeIf { it.batch == batch } ?: Nodes(batch).also {
+                    nodes?.clear()
+                    nodes = it
+                }
                 cache.draw(canvas, painter, screen, frame)
                 return
             }
             // Drawing cost follows styled runs and fallback glyphs. A wide
             // terminal can have an expensive left column and empty space.
             if (!preview && !snapshot && frame.runCount >= maxOf(256, frame.rows * 8) && frame.rows <= 128) {
-                // Below half size neighboring masks can overlap several
-                // logical pixels. Keep their original paint order.
-                if (scale >= 0.5f && painter.drawIndexed(canvas, frame)) return
+                if (painter.canBatch(scale) && painter.drawIndexed(canvas, frame)) return
                 val rows = live ?: LiveRows(frame, painter).also { live = it }
                 rows.draw(canvas, painter, frame)
                 return
@@ -182,7 +184,7 @@ internal class GridLayers {
     }
 
     @RequiresApi(29)
-    private class Nodes {
+    private class Nodes(val batch: Boolean) {
         private val cache = LinkedHashMap<Any, RenderNode>(4, 0.75f, true)
         fun draw(canvas: Canvas, painter: GridPainter, screen: TerminalScreen, frame: TerminalFrame) {
             val node = cache.getOrPut(frame.identity) {
@@ -194,7 +196,7 @@ internal class GridLayers {
             if (!node.hasDisplayList()) {
                 val recording = node.beginRecording()
                 try {
-                    painter.drawGrid(recording, screen, frame, true)
+                    painter.drawGrid(recording, screen, frame, true, batch)
                 } finally {
                     node.endRecording()
                 }

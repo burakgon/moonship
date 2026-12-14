@@ -4,10 +4,16 @@ import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -18,11 +24,13 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.Request
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
     val host = page.host
-    val focus = LocalFocusManager.current
     val search = remember(page.query) { ClientSearch(page.query) }
     var closing by remember { mutableStateOf<CloseIntent?>(null) }
     val matches = fleet.saved.sortedBy { it !== host }.mapNotNull { computer ->
@@ -35,6 +43,20 @@ internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
         if (!search.empty && sessions.isEmpty()) null else computer to sessions
     }
     val pending = fleet.saved.firstNotNullOfOrNull { it.pendingClose }
+    val drag = remember(fleet, page) { PaneDrag(fleet, page) }
+    Box(Modifier.fillMaxSize().paneDrags(drag)) {
+        SessionList(fleet, page, host, drag, search, matches, pending) { closing = it }
+        PaneDragStatus(drag, page.scroll)
+    }
+    closing?.let { target -> TerminalClosePrompt(fleet, target) { closing = null } }
+}
+
+@Composable
+private fun SessionList(
+    fleet: Fleet, page: Panel.Terminals, host: Computer, drag: PaneDrag, search: ClientSearch,
+    matches: List<Pair<Computer, List<Session>>>, pending: Computer.PendingClose?, closing: (CloseIntent) -> Unit,
+) {
+    val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize()) {
         Top(t(R.string.start_sessions), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
             ActivityTool(fleet, onlyWaiting = true)
@@ -55,24 +77,25 @@ internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
                 page.positioned = true
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("session-list"), state = page.scroll,
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("session-list")
+            .onGloballyPositioned { drag.viewport = it.boundsInWindow() }, state = page.scroll,
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
             if (matches.isEmpty()) item { CopyText(t(R.string.no_results), Modifier.padding(16.dp)) }
             matches.forEach { (computer, sessions) ->
                 val collapsed = search.empty && computer in page.collapsed
                 val parents = computer.sidebar.parents.values.toSet()
                 item("host-" + computer.id) {
-                    ComputerHeading(fleet, computer, search.empty, collapsed) {
+                    ComputerHeading(fleet, computer, drag, search.empty, collapsed) {
                         if (collapsed) page.collapsed.remove(computer) else page.collapsed.add(computer)
                     }
                 }
                 if (!collapsed) items(sessions, key = { computer.id + "/" + it.id }) { session ->
                     val collapsible = search.empty && session.id in parents
-                    SessionRow(fleet, session, collapsible, session in page.folded, toggle = {
+                    SessionRow(fleet, session, drag, collapsible, session in page.folded, toggle = {
                         if (!page.folded.remove(session)) page.folded.add(session)
                     }, close = {
                         fleet.cancelPendingClose()
-                        closing = CloseIntent(Target(session))
+                        closing(CloseIntent(Target(session)))
                     })
                     Rule()
                 }
@@ -80,17 +103,17 @@ internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
         }
         if (pending != null) Closing(pending.session.host, pending)
     }
-    closing?.let { target -> TerminalClosePrompt(fleet, target) { closing = null } }
 }
 
 @Composable
 private fun ComputerHeading(
-    fleet: Fleet, computer: Computer, collapsible: Boolean, collapsed: Boolean, toggle: () -> Unit,
+    fleet: Fleet, computer: Computer, drag: PaneDrag, collapsible: Boolean, collapsed: Boolean, toggle: () -> Unit,
 ) {
     val name = computer.profile.name
     val count = computer.sessions.size
     val permit = localNetwork()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().testTag("list-heading-${computer.id}").paneArea(drag, PaneArea.Computer, computer)
+        .padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (collapsible && count > 0) Tool(if (collapsed) G.ChevronRight else G.ChevronDown,
             t(if (collapsed) R.string.list_show_computer else R.string.list_hide_computer, name),
             Modifier.testTag("fold-host-${computer.id}"), color = ink.muted, onClick = toggle)
@@ -106,13 +129,20 @@ private fun ComputerHeading(
             fleet.show(computer)
             computer.newTerminal()
         }
+        if (computer.interactive && computer.profile.isBridge) {
+            computer.selectedSession?.takeIf { !it.closing && !it.ended }?.let { selected ->
+                Tool(G.CirclePlay, t(R.string.program_title), Modifier.testTag("list-program-${computer.id}")) {
+                    if (Target(selected).selected) fleet.open(OpenProgram(selected))
+                }
+            }
+        }
         Tool(G.Settings, t(R.string.manage_computers)) { fleet.open(Panel.Manage(computer)) }
     }
 }
 
 @Composable
 private fun SessionRow(
-    fleet: Fleet, session: Session, collapsible: Boolean, folded: Boolean, toggle: () -> Unit, close: () -> Unit,
+    fleet: Fleet, session: Session, drag: PaneDrag, collapsible: Boolean, folded: Boolean, toggle: () -> Unit, close: () -> Unit,
 ) {
     val host = session.host
     val info = session.facts
@@ -140,7 +170,8 @@ private fun SessionRow(
         verticalAlignment = Alignment.CenterVertically) {
         Detail(
             "${session.id}  ${info.label}", subtitle = summary, icon = icon,
-            modifier = Modifier.weight(1f).testTag("select-${session.id}").semantics { selected = session.active },
+            modifier = Modifier.weight(1f).testTag("select-${session.id}")
+                .paneArea(drag, PaneArea.Row, host, session).semantics { selected = session.active },
             tone = tone, hint = false, enabled = !session.closing,
             end = if (session.active) ({ Glyph(G.Check, tint = ink.good) }) else if (unread) ({
                 val hint = t(R.string.list_unread)
@@ -148,6 +179,12 @@ private fun SessionRow(
             }) else null,
         ) {
             if (host.sessions[session.id] === session && !session.closing) fleet.show(host, session.id)
+        }
+        if (host.interactive && host.profile.isBridge && host.sessions.size > 1 && !session.closing) {
+            Tool(G.GripVertical, t(R.string.pane_move_name, info.label), Modifier.testTag("list-move-${session.id}")
+                .paneArea(drag, PaneArea.Row, host, session), color = ink.muted) {
+                if (Target(session).valid) fleet.open(MovePanel(session))
+            }
         }
         Column {
             if (collapsible) Tool(if (folded) G.ChevronRight else G.ChevronDown,
@@ -174,10 +211,21 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
     val host = target.host
     val helpers = intent.helpers
     val originals = intent.originals
-    val body = if (helpers.isEmpty()) t(R.string.terminal_close_warn)
-        else pluralStringResource(R.plurals.terminal_close_helpers, helpers.size, helpers.size)
+    var include by remember(intent) { mutableStateOf(false) }
+    var foreground by remember(intent) { mutableStateOf<Reply.Foreground?>(null) }
+    LaunchedEffect(intent) {
+        if (!target.valid || !host.profile.isBridge) return@LaunchedEffect
+        try {
+            val status = host.request(Request.foreground(target.id)) as? Reply.Foreground
+            if (target.valid) foreground = status
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the conservative warning when a process name is unavailable.
+        }
+    }
     val label = t(R.string.list_label, "#${target.id} " + intent.name, host.profile.name)
-    Confirm(t(R.string.terminal_close_question, label), body, t(R.string.close), cancel, danger = true) {
+    fun confirm() {
         val accessible = context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
         cancel()
         if (!target.valid || fleet.lookup(host.id) !== host || fleet.locked || helpers != host.sidebar.helpers(target.id) ||
@@ -187,7 +235,7 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
             val owner = fleet.panel
             fleet.cancelPendingClose()
             if (owner == null && fleet.selected === host && host.overview) host.overview(false)
-            val scheduled = host.scheduleClose(target.id, helpers, accessible) {
+            val scheduled = host.scheduleClose(target.id, helpers, accessible, includeHelpers = include) {
                 fleet.panel === owner && !fleet.locked && fleet.lookup(host.id) === host &&
                     (owner is Panel.Terminals || owner == null && fleet.selected === host) &&
                     fleet.notice == null && host.notice == null && !host.overview
@@ -195,4 +243,36 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
             if (!scheduled) fleet.notice = R.string.target_changed
         }
     }
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text(t(R.string.terminal_close)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(t(R.string.terminal_close_question, label), fontWeight = FontWeight.SemiBold)
+                foreground?.program?.filterNot(Char::isISOControl)?.take(160)?.takeIf(String::isNotBlank)?.let {
+                    CopyText(t(R.string.close_program, it), Modifier.testTag("close-program"))
+                }
+                if (foreground?.running != false && !target.session.ended) {
+                    CopyText(t(R.string.close_busy), color = ink.warning)
+                }
+                Text(if (include) pluralStringResource(R.plurals.terminal_close_helpers, helpers.size, helpers.size)
+                    else t(R.string.terminal_close_warn))
+                if (helpers.isNotEmpty()) {
+                    Toggle(t(R.string.close_helpers, helpers.size), include, Modifier.testTag("close-helpers"),
+                        subtitle = if (!include) t(R.string.close_keep_helpers) else null) { include = it }
+                    if (include) originals.filterNotNull().forEach { helper ->
+                        CopyText(helper.paneLabel, Modifier.testTag("close-helper-${helper.id}"))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = ::confirm, modifier = Modifier.testTag("confirm-action")) {
+                Text(t(if (include) R.string.close_group else R.string.close),
+                    color = ink.danger, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { TextButton(onClick = cancel) { Text(t(R.string.cancel)) } },
+        containerColor = ink.layer,
+    )
 }

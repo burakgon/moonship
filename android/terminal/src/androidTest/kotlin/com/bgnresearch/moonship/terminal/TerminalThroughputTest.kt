@@ -10,10 +10,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.FrameMetrics
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.Window
 import androidx.annotation.RequiresApi
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -61,18 +64,27 @@ class TerminalThroughputTest {
         measureWindow(dense = true)
         if (metrics) {
             measureWindow(dense = false)
-            measureWindow(dense = true, rolling = true)
-            measureWindow(dense = false, rolling = true)
-            measureWindow(dense = true, repaint = true)
+            measureWindow(dense = true, mode = Mode.ROLL)
+            measureWindow(dense = false, mode = Mode.ROLL)
+            measureWindow(dense = true, mode = Mode.REPAINT)
         }
     }
 
-    private fun measureWindow(dense: Boolean, rolling: Boolean = false, repaint: Boolean = false) {
+    @Test fun continuousProgramUpdatesReachAHardwareWindowDuringADrag() {
+        measureWindow(dense = true, mode = Mode.PROGRAM)
+    }
+
+    private enum class Mode { EDIT, ROLL, REPAINT, PROGRAM }
+
+    private fun measureWindow(dense: Boolean, mode: Mode = Mode.EDIT) {
         val limit = if (metrics) 150 else 12
-        val label = when {
-            repaint -> "repaint dense"
-            rolling -> if (dense) "rolling dense" else "rolling mixed"
-            else -> if (dense) "window dense" else "window mixed"
+        val rolling = mode == Mode.ROLL
+        val repaint = mode == Mode.REPAINT || mode == Mode.PROGRAM
+        val label = when (mode) {
+            Mode.PROGRAM -> "program dense"
+            Mode.REPAINT -> "repaint dense"
+            Mode.ROLL -> if (dense) "rolling dense" else "rolling mixed"
+            Mode.EDIT -> if (dense) "window dense" else "window mixed"
         }
         val updates = if (repaint) arrayOf(payload(32, true, 25), payload(32, true)) else Array(limit) {
             if (rolling) line(it, dense) else "\u001b[15;1H\u001b[2Kprogress $it 東京".encodeToByteArray()
@@ -107,6 +119,15 @@ class TerminalThroughputTest {
                 val screen = requireNotNull(view.screen)
                 screen.resize(96, 32)
                 screen.feed(payload(32, dense))
+                if (mode == Mode.PROGRAM) {
+                    screen.feed("\u001b[?1002h\u001b[?1006h".encodeToByteArray())
+                    val grid = checkNotNull(view.projection)
+                    val x = grid.colWidth * 24
+                    val y = grid.rowHeight * 8
+                    val slop = ViewConfiguration.get(view.context).scaledTouchSlop
+                    view.event(MotionEvent.ACTION_DOWN, x, y)
+                    view.event(MotionEvent.ACTION_MOVE, x, y + slop + maxOf(grid.rowHeight, 14f * view.density))
+                }
                 activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
                 view.postOnAnimation(object : Runnable {
                     override fun run() {
@@ -122,6 +143,10 @@ class TerminalThroughputTest {
             assertTrue(done.await(20, TimeUnit.SECONDS))
             scenario.onActivity {
                 it.window.removeOnFrameMetricsAvailableListener(listener)
+                if (mode == Mode.PROGRAM) {
+                    it.top.event(MotionEvent.ACTION_CANCEL, 0f, 0f)
+                    assertEquals(listOf(true), it.topEvents.wheels)
+                }
                 if (repaint) {
                     val frame = requireNotNull(it.top.screen).frame
                     assertEquals(3072, frame.runCount)
@@ -213,12 +238,57 @@ class TerminalThroughputTest {
             setPosition(0, 0, view.width, view.height)
         }
 
-        fun draw() {
+        fun draw(program: ProgramScroll? = null) {
             val canvas = node.beginRecording()
-            try { view.draw(canvas) } finally { node.endRecording() }
+            try {
+                if (program == null) view.draw(canvas)
+                else {
+                    val scale = checkNotNull(view.projection).scale
+                    val screen = checkNotNull(view.screen)
+                    canvas.scale(scale, scale)
+                    assertTrue(program.draw(canvas, screen, screen.frame))
+                }
+            } finally { node.endRecording() }
         }
 
         override fun close() = node.discardDisplayList()
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    fun denseProgramRepliesAndUncachedHistoryRecordAtTheProjectedScale() = onMain {
+        TerminalScreen(96, 32, history = TerminalHistory.FULL).use { screen ->
+            val view = terminalView(screen, Events())
+            view.fit(view.painter.cellWidth * 72, view.painter.cellHeight * 24)
+            val grid = checkNotNull(view.projection)
+            val dense = payload(screen.rows, true)
+            val changed = payload(screen.rows, true, 25)
+            screen.feed("\u001b[?1002h\u001b[?1006h".encodeToByteArray())
+            screen.feed(dense)
+            val program = ProgramScroll(view, screen, GridHit(4, 5, 10, 10), grid.rowHeight)
+            assertTrue(program.move(0.6f * grid.rowHeight))
+            Recording(view).use { recorder ->
+                sample("feed+program snapshot+RenderNode 3072 color runs", 60) {
+                    screen.feed(if (it % 2 == 0) dense else changed)
+                    program.output()
+                    recorder.draw(program)
+                }
+                screen.feed("\u001b[?1002l".encodeToByteArray())
+                val rows = dense.decodeToString().removePrefix("\u001b[H\u001b[2J").encodeToByteArray()
+                repeat(11) {
+                    screen.feed("\r\n".encodeToByteArray())
+                    screen.feed(rows)
+                }
+                assertTrue(screen.first > 300)
+                sample("new history viewport+RenderNode 3072 color runs", 60) {
+                    val top = it * 5L
+                    view.scrollToRow(top)
+                    assertEquals(top, view.historyPosition?.top)
+                    recorder.draw()
+                }
+                view.scrollToBottom()
+            }
+            view.release()
+        }
     }
 
     @RequiresApi(29)

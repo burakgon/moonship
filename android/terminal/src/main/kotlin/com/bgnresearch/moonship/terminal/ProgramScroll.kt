@@ -181,8 +181,9 @@ internal class ProgramScroll(
     private fun record(): ScrollGrid? {
         val frame = screen.displayFrame ?: return null
         if (frame.imageCount != 0) return null
-        return ScrollGrid.capture(width, rows * painter.cellHeight, projection?.scale ?: 1f, view.isHardwareAccelerated) {
-            painter.drawGrid(it, screen, frame, true)
+        val scale = projection?.scale ?: 1f
+        return ScrollGrid.capture(width, rows * painter.cellHeight, scale, view.isHardwareAccelerated) {
+            painter.drawGrid(it, screen, frame, true, batch = painter.canBatch(scale))
             painter.caret(it, frame, "", RectF())
         }
     }

@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,7 +24,10 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -258,27 +262,42 @@ private fun SplitHandle(host: Computer, handle: Handle) {
     val across = handle.across
     val box = handle.span
     val rect = if (across)
-        Modifier.offset((handle.at - 8).dp, (box.center.y - 23).dp).size(16.dp, 46.dp)
-    else Modifier.offset((box.center.x - 23).dp, (handle.at - 8).dp).size(46.dp, 16.dp)
-    var shift by remember { mutableFloatStateOf(0f) }
+        Modifier.offset((handle.at - 12).dp, (box.center.y - 24).dp).size(24.dp, 48.dp)
+    else Modifier.offset((box.center.x - 24).dp, (handle.at - 12).dp).size(48.dp, 24.dp)
+    val owner = host.sessions[handle.id] ?: return
+    val target = remember(owner, host.connectionId) { Target(owner) }
+    val rows = host.sidebar.rows
+    var shift by remember(handle, target, rows) { mutableFloatStateOf(0f) }
     val label = t(R.string.split_drag)
+    fun divide(ratio: Int): Boolean {
+        if (!target.valid || host.overview || host.sidebar.rows != rows) return false
+        host.perform(Request.divide(handle.id, handle.side, ratio.coerceIn(50_000, 950_000)))
+        return true
+    }
     Box(
-        rect.semantics { contentDescription = label }
+        rect.testTag("split-handle-${handle.id}-${handle.side}").semantics {
+            contentDescription = label
+            progressBarRangeInfo = ProgressBarRangeInfo(handle.millionths(shift / density) / 1_000_000f, 0.05f..0.95f)
+            setProgress { it.isFinite() && divide((it * 1_000_000f).toInt()) }
+        }
             .graphicsLayer {
                 if (across) translationX = shift else translationY = shift
             }
-            .pointerInput(handle, host.connectionId) {
+            .pointerInput(handle, target, rows, density) {
                 detectDragGestures(
                     onDragStart = { shift = 0f },
                     onDragCancel = { shift = 0f },
                     onDragEnd = {
                         val ratio = handle.millionths(shift / density)
-                        if (host.interactive) host.perform(Request.divide(handle.id, handle.side, ratio))
+                        divide(ratio)
                         shift = 0f
                     },
                 ) { change, delta ->
                     change.consume()
-                    shift += if (across) delta.x else delta.y
+                    val next = shift + if (across) delta.x else delta.y
+                    val inset = (handle.high - handle.low) * .05f
+                    shift = next.coerceIn((handle.low + inset - handle.at) * density,
+                        (handle.high - inset - handle.at) * density)
                 }
             },
         contentAlignment = Alignment.Center,
@@ -299,7 +318,8 @@ private fun PaneSurface(
         .padding(2.dp) else Modifier
     val reduce = prefs.reduceMotion
     val tint = ink.tint
-    Box(modifier.clip(shape).background(Color(ink.terminal.background or 0xff000000.toInt())).then(edge)) {
+    Box(modifier.testTag("pane-${session.id}").paneArea(workspace.drag, PaneArea.Pane, host, session)
+        .clip(shape).background(Color(ink.terminal.background or 0xff000000.toInt())).then(edge)) {
         Column(Modifier.fillMaxSize().graphicsLayer {
             if (!reduce) {
                 val delta = motion.fraction.coerceIn(0f, 1f) * 0.36f
@@ -323,13 +343,21 @@ private fun PaneSurface(
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(session.id.toString(), color = if (active) ink.tint else ink.quiet,
-                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text(session.facts.label, Modifier.weight(1f).padding(horizontal = 7.dp),
-                        fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val options = t(R.string.pane_options, session.paneLabel)
+                    Row(Modifier.weight(1f).fillMaxHeight().testTag("pane-title-${session.id}")
+                        .paneArea(workspace.drag, PaneArea.Title, host, session)
+                        .clickable { if (host.sessions[session.id] === session && !session.closing) host.select(session.id) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Glyph(G.GripVertical, tint = ink.quiet, size = 15.dp)
+                        Text(session.id.toString(), color = if (active) ink.tint else ink.quiet,
+                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(session.facts.label, Modifier.weight(1f).padding(horizontal = 7.dp),
+                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     androidx.compose.material3.IconButton(
                         onClick = { host.select(session.id); workspace.actions = Target(session) },
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(34.dp).semantics { contentDescription = options },
                     ) { Glyph(G.Ellipsis, tint = ink.muted, size = 18.dp) }
                 }
             }

@@ -1,0 +1,16 @@
+<resources>
+    <string name="pane_move">Bölmeyi taşı</string>
+    <string name="pane_move_name">%1$s bölmesini taşı</string>
+    <string name="pane_choose_neighbor">%1$s bölmesini hangi terminalin yanına yerleştirmek istediğinizi seçin.</string>
+    <string name="pane_choose_side">%1$s bölmesini %2$s bölmesinin neresine yerleştirmek istersiniz?</string>
+    <string name="pane_drag_guide">Bir oturumu basılı tutup başka bir oturumun üzerine de sürükleyebilirsiniz. Ayrı bir sekme yapmak için bölmeyi bilgisayar adına sürükleyin.</string>
+    <string name="pane_drag_active">%1$s taşınıyor</string>
+    <string name="pane_drag_target">%2$s · %1$s</string>
+    <string name="pane_left">Sol</string>
+    <string name="pane_right">Sağ</string>
+    <string name="pane_up">Üst</string>
+    <string name="pane_down">Alt</string>
+    <string name="pane_change">Başka bir terminal seç</string>
+    <string name="pane_lost">Bölme düzeni veya bağlantı değişti. Bölmeyi tekrar seçin.</string>
+    <string name="pane_options">%1$s işlemleri</string>
+</resources>

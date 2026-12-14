@@ -45,6 +45,7 @@ internal data class PasteTarget(val target: Target, val text: String)
 
 internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     val touch = WorkspaceTouch(this)
+    val drag = PaneDrag(fleet, null)
     var actions by mutableStateOf<Target?>(null)
     var rename by mutableStateOf<Target?>(null)
     var closing by mutableStateOf<CloseIntent?>(null)
@@ -136,7 +137,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
         if (!ime && keyboardVisible) host.selectedSession?.takeUnless { it.recovering || it.error != null }?.keyboard = false
         keyboardVisible = ime
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().paneDrags(state.drag)) {
         val wide = maxWidth >= 598.dp || folded
         LaunchedEffect(wide) { host.expandWorkspace(wide) }
         val shortcuts = active != null && maxHeight >= 410.dp
@@ -181,6 +182,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
             }
         }
         if (host.overview) Overview(state)
+        PaneDragStatus(state.drag)
     }
     if (host.pendingClose != null && (!state.keyBarAvailable || active?.clipboard != null)) {
         SideEffect { host.cancelClose() }
@@ -194,7 +196,8 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boo
     val current = host.selectedSession
     val fleet = state.fleet
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 53.dp).padding(horizontal = 3.dp),
+        Modifier.fillMaxWidth().heightIn(min = 53.dp).testTag("workspace-heading")
+            .paneArea(state.drag, PaneArea.Computer, host).padding(horizontal = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Tool(G.PanelLeft, t(R.string.computers), Modifier.testTag("computers")) { fleet.home() }

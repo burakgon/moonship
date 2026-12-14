@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
@@ -302,6 +303,63 @@ class TerminalWindowTest {
                 direct.recycle()
                 cached.recycle()
             }
+        }
+    }
+
+    @Test fun programAndHistorySnapshotsPreserveThePixelsOfADenseLiveGrid() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = android.content.Intent(context, TerminalTestActivity::class.java).putExtra("stableWindow", true)
+        ActivityScenario.launch<TerminalTestActivity>(intent).use { scenario ->
+            scenario.awaitWindow()
+            for ((width, height) in listOf(48 to 16, 96 to 32, 156 to 36)) {
+                val content = buildString {
+                    append("\u001b[?1002h\u001b[?1006h\u001b[?25l")
+                    repeat(height) { row ->
+                        if (row != 0) append("\r\n")
+                        repeat(width) { col ->
+                            append("\u001b[38;5;").append((row * 7 + col) % 216 + 16).append('m')
+                            append(('a'.code + col % 26).toChar())
+                        }
+                    }
+                    append("\u001b[0m")
+                }.encodeToByteArray()
+                val (direct, grid) = scenario.captureTop { view ->
+                    view.previewOnly = true
+                    val screen = checkNotNull(view.screen)
+                    screen.reset()
+                    screen.resize(width, height)
+                    screen.feed(content)
+                }
+                val (program, _) = scenario.captureTop { view ->
+                    view.previewOnly = false
+                    val x = grid.colWidth * width / 2
+                    val y = grid.rowHeight * 3
+                    val slop = ViewConfiguration.get(view.context).scaledTouchSlop
+                    view.event(MotionEvent.ACTION_DOWN, x, y)
+                    view.event(MotionEvent.ACTION_MOVE, x, y + slop + maxOf(grid.rowHeight, 14f * view.density))
+                    view.invalidate()
+                }
+                // Before API 28 Android must resample a bounded bitmap.
+                if (Build.VERSION.SDK_INT >= 28) {
+                    assertTrue("program $width at " + grid.scale, direct.sameAs(program))
+                } else {
+                    var ink = 0
+                    for (y in 0 until grid.bottom.toInt() step 3) for (x in 0 until grid.right.toInt() step 3)
+                        if (program.getPixel(x, y) and 0xffffff != TerminalTheme.Dark.background) ink++
+                    assertTrue("program $width at " + grid.scale, ink > width)
+                }
+                val (history, _) = scenario.captureTop { view ->
+                    view.event(MotionEvent.ACTION_CANCEL, 0f, 0f)
+                    checkNotNull(view.screen).feed(("\u001b[?1002l" + "\r\n".repeat(height)).encodeToByteArray())
+                    view.scrollToTop()
+                    assertEquals(0L, view.historyPosition?.top)
+                }
+                assertTrue("history $width at " + grid.scale, direct.sameAs(history))
+                direct.recycle()
+                program.recycle()
+                history.recycle()
+            }
+            scenario.onActivity { assertEquals(listOf(true, true, true), it.topEvents.wheels) }
         }
     }
 

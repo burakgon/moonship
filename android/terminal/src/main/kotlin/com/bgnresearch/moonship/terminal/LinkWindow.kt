@@ -18,7 +18,7 @@ internal class LinkWindow private constructor(
 ) {
     private class Part(val first: Long, val lines: List<String>, val bytes: ByteArray) {
         // The viewport writer canonicalizes OSC 8 with an empty ID.
-        val hasLinks get() = bytes.indexOf(']'.code.toByte()) >= 0 && bytes.decodeToString().contains("\u001b]8;;")
+        val hasLinks get() = hasLinks(bytes)
         fun namesDestination(url: String) = bytes.indexOf(']'.code.toByte()) >= 0 &&
             bytes.decodeToString().contains("\u001b]8;;" + url + "\u001b\\")
     }
@@ -40,13 +40,13 @@ internal class LinkWindow private constructor(
 
     /**
      * A single-row viewport cannot serialize its trailing soft wrap, and a
-     * long token can cross dozens of small pages. For fully retained history,
+     * long token can cross dozens of small pages. For locally retained rows,
      * copy the logical lines once. VT removes only its own soft newlines
      * (including wide-glyph spacers). Replay plain text at the same width
      * and require the tapped page to match before using the engine's URL.
      */
     fun resolveRetained(screen: TerminalScreen): Boolean {
-        if (screen.history != TerminalHistory.FULL || rows > 8 || screen.first > Long.MAX_VALUE - rows ||
+        if (screen.history == TerminalHistory.NONE || rows > 8 || screen.first > Long.MAX_VALUE - rows ||
             screen.synchronizedDrawing || original.first < screen.start ||
             original.hasLinks) return false
         val reach = minOf(255, 16_384 / columns)
@@ -63,10 +63,33 @@ internal class LinkWindow private constructor(
         if (bytes.size > MAX_BYTES) return false
         TerminalScreen(columns, height, initial = bytes, history = TerminalHistory.NONE).use { grid ->
             val lines = matchingLines(grid, first) ?: return false
-            val url = grid.link((tap - first).toInt(), col)
+            val row = (tap - first).toInt()
+            val url = grid.link(row, col)
+            // The prefix may live on the server, before the local ring.
+            // Let the numbered request path look for it on an explicit tap.
+            if (url == null && above && screen.history == TerminalHistory.RECENT &&
+                first == screen.start && first > 0) return false
+            // A plain copy forgets the boundary between a URL and the
+            // visible label of a different OSC 8 link. In that case use the
+            // exact VT path below, including for labels on adjacent pages.
+            if (url != null && !plainContext(screen, first, lines, row)) return false
             link = url?.takeIf { (direct == null || it.startsWith(direct)) && (last == end || !needsMore(lines, it)) }
             return true
         }
+    }
+
+    private fun plainContext(screen: TerminalScreen, first: Long, lines: List<String>, row: Int): Boolean {
+        var start = row
+        var end = row
+        while (start > 0 && lines[start - 1].isNotBlank()) start--
+        while (end < lines.lastIndex && lines[end + 1].isNotBlank()) end++
+        var budget = MAX_BYTES
+        for (offset in start..end step rows) {
+            val data = screen.viewport(first + offset)
+            budget -= data.size
+            if (budget < 0 || hasLinks(data)) return false
+        }
+        return true
     }
 
     fun advance(start: Long, end: Long, local: (Long) -> TerminalScreen?) {
@@ -81,7 +104,10 @@ internal class LinkWindow private constructor(
                 above = false
                 link = resolve()
             }
-            if (!older && (last >= end || !needsMore(after.lines, link))) return
+            if (!older) {
+                val tail = if (rows == 1 && link == null) parts.takeLast(8).map { it.lines.single() } else after.lines
+                if (last >= end || !needsMore(tail, link)) return
+            }
             val top = if (older) maxOf(start, first - step) else last + minOf(end - last, step.toLong())
             val count = maxOf(last, top) - minOf(first, top) + rows
             if (count > 511 || count * columns > 128 * 1024 || parts.size >= 32 || bytes > MAX_BYTES) {
@@ -146,7 +172,9 @@ internal class LinkWindow private constructor(
                 done = true
                 return null
             }
-            val resolved = grid.link((tap - first).toInt(), col) ?: return null
+            val row = (tap - first).toInt()
+            val exact = grid.link(row, col)
+            val resolved = (if (rows == 1) singleRowLink(grid, row, exact) else exact) ?: return null
             // Replaying a later viewport restores the shared row's wrap
             // flag. It must never supply a new explicit destination for
             // the same visible label, even when the URL shares a prefix.
@@ -158,7 +186,41 @@ internal class LinkWindow private constructor(
         }
     }
 
+    /** A one-row remote viewport has no overlap and carries no trailing
+     * wrap flag. Check both interpretations with the same VT parser. If
+     * prose could be part of a longer token, never open the shorter prefix.
+     * Only a split scheme or URL syntax can justify extending it. */
+    private fun singleRowLink(grid: TerminalScreen, row: Int, exact: String?): String? {
+        if (parts.any { it.hasLinks }) return exact
+        val lines = parts.map { it.lines.single() }
+        val text = buildString {
+            for ((i, line) in lines.withIndex()) {
+                if (i > 0 && (line.isEmpty() || grid.copy(i - 1, columns - 1, i - 1, columns - 1).isEmpty()))
+                    append("\r\n")
+                append(line)
+            }
+        }
+        TerminalScreen(columns, lines.size, initial = text.encodeToByteArray(), history = TerminalHistory.NONE).use { soft ->
+            if (soft.first != 0L || soft.text.split('\n') != lines) return null
+            val joined = soft.link(row, col) ?: return null
+            if (joined == exact || joined == link) return joined
+            if (exact != null && !joined.startsWith(exact)) return null
+            val tail = lines.last().takeWhile { !it.isWhitespace() && it !in BORDERS }
+            // The parser trims a trailing dot or '?' until the domain or
+            // query continues. Keep probing an incomplete, split scheme.
+            if (tail == lines.last() && lines.none(::hasScheme) && needsMore(lines, joined)) return joined
+            if (tail.isEmpty() || !joined.endsWith(tail)) return null
+            val head = joined.dropLast(tail.length)
+            return joined.takeIf {
+                head.isNotEmpty() && head.last() in "?&#=-_~%" || tail.any { it in "/?&#=%" }
+            }
+        }
+    }
+
     companion object {
+        private fun hasLinks(bytes: ByteArray) =
+            bytes.indexOf(']'.code.toByte()) >= 0 && bytes.decodeToString().contains("\u001b]8;;")
+
         private fun needsMore(lines: List<String>, address: String?): Boolean {
             val last = lines.last().trim { it.isWhitespace() || it in BORDERS }
             if (last.isEmpty()) return false

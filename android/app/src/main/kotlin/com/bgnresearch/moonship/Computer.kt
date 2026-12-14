@@ -906,15 +906,18 @@ internal class Computer(
     /** The whole confirmed group pauses together. A new child, a moved
      * helper or a replaced process invalidates the entire confirmation. */
     inner class PendingClose(
-        val originals: List<Session>, val duration: Long, private val visible: () -> Boolean,
+        private val reviewed: List<Session>, includeHelpers: Boolean,
+        val duration: Long, private val visible: () -> Boolean,
     ) {
-        val session = originals.first()
-        val helpers = originals.drop(1).map { it.id }
+        val session = reviewed.first()
+        private val group = reviewed.drop(1).map { it.id }
+        val originals = if (includeHelpers) reviewed else listOf(session)
+        val helpers = if (includeHelpers) group else emptyList()
         val due = now() + duration
         private val token = connectionId
         var job: Job? = null
         val valid get() = interactive && token == connectionId && visible() &&
-            originals.all { it.closing && sessions[it.id] === it } && sidebar.helpers(session.id) == helpers
+            originals.all { it.closing } && reviewed.all { sessions[it.id] === it } && sidebar.helpers(session.id) == group
 
         fun pause() {
             originals.forEach {
@@ -927,13 +930,15 @@ internal class Computer(
         fun release() { originals.forEach { it.closing = false } }
     }
 
-    fun scheduleClose(id: Int, helpers: List<Int>, accessible: Boolean, visible: () -> Boolean = { true }): Boolean {
+    fun scheduleClose(
+        id: Int, helpers: List<Int>, accessible: Boolean, includeHelpers: Boolean = false, visible: () -> Boolean = { true },
+    ): Boolean {
         val ids = listOf(id) + helpers
         if (!interactive || !visible() || ids.distinct().size != ids.size || sidebar.helpers(id) != helpers) return false
         val originals = ids.map { sessions[it] ?: return false }
         if (originals.any { it.closing }) return false
         cancelClose()
-        val ticket = PendingClose(originals, if (accessible) 20_000L else 8_000L, visible)
+        val ticket = PendingClose(originals, includeHelpers, if (accessible) 20_000L else 8_000L, visible)
         pendingClose = ticket
         ticket.pause()
         ticket.job = scope.launch {

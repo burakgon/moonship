@@ -174,6 +174,12 @@ def relay(core):
                 send(1, packet(2, stream, frame(bytes([13]))[:2]))
         if kind == 2 and len(data) >= 9:
             tag, terminal = struct.unpack_from("<BI", data, 4)
+            if tag == 34:
+                event(f"trace-{terminal}", "helper")
+                if trigger("helper-lost", terminal):
+                    documents[stream] = (terminal, None)
+            if tag == 8:
+                event(f"trace-{terminal}", "resize")
             if tag == 47 and len(data) >= 49 and struct.unpack_from("<I", data, 9)[0] == 32:
                 command = struct.unpack_from("<I", data, 45)[0]
                 if command == 2:
