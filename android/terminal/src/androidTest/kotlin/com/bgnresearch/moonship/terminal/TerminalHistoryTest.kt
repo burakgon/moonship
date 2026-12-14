@@ -8,6 +8,117 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalHistoryTest {
+    @Test fun directionChangesKeepVisibleRowsCoveredAcrossRemotePageEvictions() = onMain {
+        val base = (1L shl 54) + 1
+        val end = base + 950
+        val rows = 8
+        fun bytes(top: Long) = (0 until rows).joinToString("\r\n") { "row ${top - base + it}" }.encodeToByteArray()
+        TerminalScreen(20, rows, end, bytes(end)).use { screen ->
+            val events = object : Events() {
+                override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) {
+                    val first = top.coerceAtLeast(base)
+                    complete(TerminalPage(first, base, end, bytes(first)))
+                }
+            }
+            val view = terminalView(screen, events)
+            val pages = view.pages
+            assertTrue(pages.begin())
+            fun checkRows() {
+                var edge = 0f
+                pages.draw { page, dy ->
+                    assertTrue("visible gap $dy > $edge", dy <= edge + .0001f)
+                    assertTrue(page.text.startsWith("row ${page.first - base}"))
+                    edge = dy + rows
+                }
+                assertTrue("incomplete viewport $edge", edge >= rows - .0001f)
+            }
+            repeat(520) {
+                pages.move(when (it % 40) {
+                    in 0..32 -> -3.125
+                    else -> 1.75
+                }, 1.0 / 120)
+                checkRows()
+            }
+            repeat(2) { pages.move(-10.0, 1.0 / 120) }
+            pages.finish()
+            assertEquals(base, view.historyPosition?.top)
+            assertTrue(pages.begin())
+            repeat(320) {
+                pages.move(3.75)
+                checkRows()
+            }
+            pages.finish()
+            assertFalse(view.readingHistory)
+            assertTrue(events.writes.isEmpty())
+        }
+    }
+
+    @Test fun retriesOwnTheirRepliesAndExpiredRangesNeverLoop() = onMain {
+        TerminalScreen(30, 4, 600).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            view.scrollToRow(210)
+            val original = events.requests.single().second
+            original(null)
+            view.scrollToRow(210)
+            val retry = events.requests.last().second
+            original(TerminalPage(210, 0, 600, "obsolete".encodeToByteArray()))
+            retry(TerminalPage(210, 0, 600, "fresh".encodeToByteArray()))
+            assertTrue(view.visibleText.startsWith("fresh"))
+            view.scrollToRow(430)
+            events.requests.last().second(TerminalPage(400, 0, 400, "old end".encodeToByteArray()))
+            assertEquals(3, events.requests.size)
+            assertEquals(210L, view.historyPosition?.top)
+            view.scrollToTop()
+            events.requests.last().second(TerminalPage(75, 75, 600, "earliest".encodeToByteArray()))
+            assertEquals(75L, view.historyPosition?.top)
+            assertTrue(view.visibleText.startsWith("earliest"))
+        }
+    }
+
+    @Test fun malformedViewportAndClearedRemoteHistoryStayOutOfView() = onMain {
+        TerminalScreen(24, 4, 600).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            view.scrollToRow(300)
+            val oversized = "extra\r\n".repeat(10).encodeToByteArray()
+            events.requests.last().second(TerminalPage(300, 20, 600, oversized))
+            assertFalse(view.readingHistory)
+            view.scrollToRow(298)
+            val late = events.requests.last().second
+            screen.clearHistory()
+            late(TerminalPage(298, 20, 600, "gone".encodeToByteArray()))
+            view.scrollToTop()
+            assertFalse(view.readingHistory)
+            assertFalse(view.pages.canScroll)
+            assertEquals(2, events.requests.size)
+            screen.feed("new\r\n".repeat(8).encodeToByteArray())
+            view.scrollToTop()
+            assertEquals(screen.start, view.historyPosition?.top)
+            val another = terminalView(screen, events)
+            another.scrollToTop()
+            assertEquals(screen.start, another.historyPosition?.top)
+            assertEquals(2, events.requests.size)
+        }
+    }
+
+    @Test fun panBackToLivePublishesDeferredSizeEvenWithoutASettledPage() = onMain {
+        TerminalScreen(24, 5, history = TerminalHistory.FULL).use { s ->
+            s.feed("a\r\n".repeat(30).encodeToByteArray())
+            val events = Events()
+            val view = terminalView(s, events)
+            assertTrue(view.pages.begin())
+            view.pages.move(-1.25)
+            view.fit(580, 440)
+            assertEquals(1, events.sizes.size)
+            view.pages.move(1.25)
+            view.pages.finish()
+            assertFalse(view.readingHistory)
+            assertEquals(2, events.sizes.size)
+            assertEquals(view.terminalSize, events.sizes.last())
+        }
+    }
+
     @Test fun localOutputStaysStillAndDefersSizeUntilLive() = onMain {
         val base = (1L shl 55) + 19
         TerminalScreen(24, 5, base, history = TerminalHistory.FULL).use { s ->

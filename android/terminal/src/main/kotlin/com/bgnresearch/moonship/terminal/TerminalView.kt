@@ -335,8 +335,8 @@ class TerminalView @JvmOverloads constructor(
             modifiers = 0
             lockedModifiers = 0
         }
-        touch.cancel()
         pages.reset(notify = false)
+        touch.cancel()
         clearSelection()
         match = null
         layers.clear()

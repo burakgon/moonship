@@ -14,9 +14,8 @@ import kotlin.math.roundToLong
 internal class HistoryPages(private val view: TerminalView) {
     private val live get() = view.screen?.takeUnless { it.isClosed }
     private val pages = TreeMap<Long, TerminalScreen>()
-    private val pending = mutableSetOf<Long>()
+    private val pending = mutableMapOf<Long, Any>()
     private val failed = mutableSetOf<Long>()
-    private var generation = 0L
     private var knownStart = 0L
     private var wanted: Long? = null
     private var origin = 0L
@@ -33,7 +32,9 @@ internal class HistoryPages(private val view: TerminalView) {
     val reading get() = position != null || wanted != null || moving || parked
     val visible get() = position?.let { pages[it.top] } ?: live
     val currentTop get() = wanted ?: position?.top ?: live?.first ?: 0
-    val start: Long get() = live?.let { if (it.history == TerminalHistory.RECENT) knownStart else it.start } ?: 0
+    val start: Long get() = live?.let {
+        if (it.history == TerminalHistory.RECENT) maxOf(knownStart, it.historyFloor) else it.start
+    } ?: 0
     val canScroll get() = live?.let { it.history != TerminalHistory.NONE && !it.alternate && it.first > start } == true
     val atEdge get() = offset == difference(start) || offset == difference(newest)
     val recovering get() = moving && blocked && available() != offset
@@ -58,7 +59,7 @@ internal class HistoryPages(private val view: TerminalView) {
     }
 
     private fun cancelRequests() {
-        generation++
+        view.removeCallbacks(warmEdges)
         pending.clear()
         failed.clear()
     }
@@ -96,14 +97,14 @@ internal class HistoryPages(private val view: TerminalView) {
     fun seek(row: Long) {
         val screen = live ?: return
         if (view.previewOnly || screen.alternate || screen.history == TerminalHistory.NONE) return
-        if (moving || parked) cancelRequests()
-        moving = false
-        parked = false
         val top = row.coerceIn(minOf(start, screen.first), screen.first)
         if (top == screen.first) {
             bottom()
             return
         }
+        if (moving || parked) cancelRequests()
+        moving = false
+        parked = false
         wanted = top
         failed.clear()
         resolve()
@@ -115,18 +116,16 @@ internal class HistoryPages(private val view: TerminalView) {
         val row = wanted ?: return
         val top = row.coerceIn(minOf(start, screen.first), screen.first)
         if (top == screen.first) return bottom()
-        if (!pages.containsKey(top)) {
-            if (top >= screen.start) {
-                store(top, screen.viewport(top))
-            } else if (top in failed || screen.history != TerminalHistory.RECENT) {
-                wanted = null
-                parked = false
-                view.historyChanged()
-                return
-            } else {
+        if (top !in pages && top >= screen.start) store(top, screen.viewport(top))
+        if (top !in pages) {
+            if (top !in failed && screen.history == TerminalHistory.RECENT) {
                 if (pending.isEmpty()) request(top)
                 return
             }
+            wanted = null
+            parked = false
+            view.historyChanged()
+            return
         }
         wanted = null
         position = TerminalHistoryPosition(top, minOf(start, top), screen.first)
@@ -180,22 +179,27 @@ internal class HistoryPages(private val view: TerminalView) {
     }
 
     private fun request(top: Long) {
-        if (view.previewOnly || !pending.add(top)) return
-        val ticket = generation
+        if (view.previewOnly || top in pending) return
+        // A retry for the same row is a distinct request. Even a duplicated
+        // completion from the old request cannot take ownership of the retry.
+        val ticket = Any()
+        pending[top] = ticket
         val owner = WeakReference(this)
         view.callbacks.onRequestHistory(top) { page -> owner.get()?.received(ticket, top, page) }
     }
 
-    private fun received(ticket: Long, requested: Long, page: TerminalPage?) {
+    private fun received(ticket: Any, requested: Long, page: TerminalPage?) {
         checkTerminalThread()
-        if (ticket != generation || !pending.remove(requested)) return
+        if (pending[requested] !== ticket) return
+        pending.remove(requested)
         val screen = live ?: return
         if (page != null && page.start >= 0 && page.end >= page.start &&
-            page.top == requested.coerceIn(page.start, page.end) && page.top <= screen.first &&
+            requested <= page.end && page.top == maxOf(requested, page.start) && page.top <= screen.first &&
             page.bytes.size <= 4 shl 20
         ) {
-            knownStart = maxOf(knownStart, page.start)
             store(page.top, page.bytes)
+            if (page.top in pages) knownStart = maxOf(knownStart, page.start)
+            else failed.add(requested)
             trim(if (moving || parked) origin + offset.roundToLong() else wanted ?: currentTop)
         } else failed.add(requested)
         if (wanted != null) resolve()
@@ -271,9 +275,9 @@ internal class HistoryPages(private val view: TerminalView) {
 
     fun finish() {
         if (!moving) return
-        moving = false
         val screen = live ?: return bottom()
         if (offset >= difference(newest) - 0.0001 || newest <= start) return bottom()
+        moving = false
         val row = (origin + offset.roundToLong()).coerceIn(start, newest - 1)
         parked = abs(offset - difference(row)) > 0.0001 || row !in pages
         wanted = row

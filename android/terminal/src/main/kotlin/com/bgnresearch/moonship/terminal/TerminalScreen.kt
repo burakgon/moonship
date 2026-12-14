@@ -35,6 +35,10 @@ class TerminalScreen(
     private var cached: TerminalFrame? = null
     private var dirty = true
     private var lastOutput = NO_OUTPUT
+    // The local ring can evict old rows without removing them from the remote
+    // stream. An explicit clear is the one boundary that all views must honor.
+    internal var historyFloor = 0L
+        private set
 
     init {
         checkTerminalThread()
@@ -121,6 +125,7 @@ class TerminalScreen(
         val viewer = handle
         cancelSearches()
         NativeTerminal.number(viewer, first)
+        historyFloor = 0
         changed(ScreenChange.RESET)
     }
 
@@ -141,6 +146,7 @@ class TerminalScreen(
         val old = handle
         cancelSearches()
         pointer = allocate(first)
+        historyFloor = 0
         NativeTerminal.free(old)
         lastOutput = NO_OUTPUT
         cached = null
@@ -159,6 +165,7 @@ class TerminalScreen(
         val viewer = handle
         cancelSearches()
         NativeTerminal.clearHistory(viewer)
+        if (!NativeTerminal.alt(viewer)) historyFloor = NativeTerminal.start(viewer)
         changed(ScreenChange.HISTORY)
     }
     fun viewport(top: Long): ByteArray = NativeTerminal.viewport(handle, top.coerceAtLeast(0))
