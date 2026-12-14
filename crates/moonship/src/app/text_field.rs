@@ -1,7 +1,7 @@
 //! Single-line editing shared by computer setup and workspace search.
 const MAX_FIELD_BYTES: usize = 4096;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct TextField {
     pub(super) value: String,
     pub(super) cursor: usize,

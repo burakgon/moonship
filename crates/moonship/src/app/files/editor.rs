@@ -1,0 +1,619 @@
+//! A source position is a UTF-8 byte offset. Rows are only a projection
+//! for this window. Reflow cannot change a copy, edit or line reference.
+use crate::{
+    app::{
+        search::{fold, search_line},
+        text_field::TextField,
+    },
+    review::files::{Document, MAX},
+};
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Row {
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+}
+impl Row {
+    pub fn range(self) -> Range<usize> {
+        self.start..self.end
+    }
+}
+fn cells(c: &str) -> usize {
+    if c == "\t" {
+        4
+    } else if c.is_ascii() {
+        1
+    } else if matches!(
+        c.chars().next(),
+        Some(
+            '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{061c}',
+        )
+    ) {
+        c.chars().next().unwrap().escape_unicode().count()
+    } else {
+        vt::cluster_width(c).max(1)
+    }
+}
+fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>) {
+    let mut rows = vec![];
+    let mut lines = vec![];
+    let mut start = 0;
+    for (line, part) in text.split('\n').enumerate() {
+        lines.push(start);
+        if part.is_ascii() && !part.contains('\t') {
+            let end = start + part.len();
+            while end - start > columns {
+                rows.push(Row {
+                    start,
+                    end: start + columns,
+                    line,
+                });
+                start += columns;
+            }
+            rows.push(Row { start, end, line });
+            start = end + 1;
+            continue;
+        }
+        let (mut used, mut end) = (0, start);
+        for c in vt::graphemes(part) {
+            let width = cells(c);
+            if used > 0 && used + width > columns {
+                rows.push(Row { start, end, line });
+                start = end;
+                used = 0
+            }
+            used += width;
+            end += c.len();
+        }
+        rows.push(Row { start, end, line });
+        start = end + 1;
+    }
+    (rows, lines)
+}
+
+#[derive(Debug)]
+struct Edit {
+    start: usize,
+    old: String,
+    new: String,
+    cursor: usize,
+    anchor: usize,
+}
+impl Edit {
+    fn weight(&self) -> usize {
+        self.old.len() + self.new.len()
+    }
+}
+#[derive(Default)]
+pub(super) struct Find {
+    pub query: TextField,
+    pub hits: Vec<Range<usize>>,
+    pub index: Option<usize>,
+    pub focus: bool,
+}
+
+pub(super) struct Editor {
+    pub doc: Document,
+    pub field: TextField,
+    pub lines: Vec<usize>,
+    pub rows: Vec<Row>,
+    pub top: f64,
+    pub reveal: bool,
+    pub find: Option<Find>,
+    pub gutter_drag: Option<usize>,
+    pub center: bool,
+    pub columns: usize,
+    pub preferred: Option<usize>,
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
+    history_size: usize,
+}
+impl Editor {
+    pub fn new(doc: Document, line: usize) -> Self {
+        let text = doc.text.clone();
+        let (rows, lines) = rows(&text, 96);
+        let mut this = Self {
+            doc,
+            field: TextField::new(text, false),
+            rows,
+            lines,
+            top: 0.,
+            reveal: true,
+            center: true,
+            columns: 96,
+            preferred: None,
+            find: None,
+            undo: vec![],
+            redo: vec![],
+            history_size: 0,
+            gutter_drag: None,
+        };
+        this.goto(line);
+        this
+    }
+    pub fn dirty(&self) -> bool {
+        self.doc.text != self.field.value
+    }
+    pub fn undoable(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn redoable(&self) -> bool {
+        !self.redo.is_empty()
+    }
+    pub fn row(&self, pos: usize) -> usize {
+        self.rows
+            .partition_point(|row| row.start <= pos)
+            .saturating_sub(1)
+    }
+    pub fn line(&self, pos: usize) -> usize {
+        self.lines
+            .partition_point(|&at| at <= pos)
+            .saturating_sub(1)
+    }
+    pub fn line_span(&self) -> (usize, usize) {
+        let f = &self.field;
+        if let Some((a, b)) = f.selection() {
+            (self.line(a), self.line(b.saturating_sub(1)))
+        } else {
+            let at = self.line(f.cursor);
+            (at, at)
+        }
+    }
+    pub fn range(&self, first: usize, last: usize) -> Range<usize> {
+        self.lines[first]
+            ..self
+                .lines
+                .get(last + 1)
+                .map_or(self.field.value.len(), |&n| n - 1)
+    }
+    pub fn reference(&self) -> String {
+        let (a, b) = self.line_span();
+        if a == b {
+            format!("{}:{}", self.doc.path, a + 1)
+        } else {
+            format!("{}:{}-{}", self.doc.path, a + 1, b + 1)
+        }
+    }
+    pub fn quote(&self) -> Result<String, &'static str> {
+        let (a, b) = self.line_span();
+        let f = &self.field;
+        let content = f
+            .selected_text()
+            .unwrap_or_else(|| &f.value[self.range(a, b)]);
+        if content.trim().is_empty() {
+            return Err("Select a line of code or text to ask about.");
+        }
+        let kind = if self.dirty() {
+            "Unsaved draft"
+        } else {
+            "Source"
+        };
+        let header = format!("{kind} · {}\n", self.reference());
+        let mut out = header;
+        for line in content.split_terminator('\n') {
+            out.push_str("> ");
+            out.push_str(line);
+            out.push('\n');
+            if out.len() > crate::consult::QUESTION - 1024 {
+                return Err("Select a shorter passage to leave room for your question.");
+            }
+        }
+        out.push('\n');
+        Ok(out)
+    }
+    pub fn goto(&mut self, line: usize) {
+        let n = line.saturating_sub(1).min(self.lines.len() - 1);
+        self.move_to(self.lines[n], false);
+        self.center = true
+    }
+    pub fn fit(&mut self, cols: usize, page: f64) {
+        let cols = cols.max(1);
+        let page = page.max(1.);
+        if cols != self.columns {
+            let at = self.rows[(self.top as usize).min(self.rows.len() - 1)].start;
+            self.columns = cols;
+            (self.rows, self.lines) = rows(&self.field.value, cols);
+            self.top = self.row(at) as f64;
+        }
+        if self.reveal {
+            let row = self.row(self.field.cursor) as f64;
+            self.top = if self.center {
+                row - (page - 1.) * 0.43
+            } else {
+                self.top.clamp((row + 1. - page.floor()).max(0.), row)
+            };
+            self.reveal = false;
+            self.center = false;
+        }
+        self.scroll(0., page);
+    }
+    pub fn scroll(&mut self, delta: f64, page: f64) {
+        self.top = (self.top + delta).clamp(0., (self.rows.len() as f64 - page.max(1.)).max(0.));
+    }
+    pub fn move_to(&mut self, to: usize, extend: bool) {
+        self.field.clear_composing();
+        self.field.set_cursor(to, extend);
+        self.preferred = None;
+        self.reveal = true;
+    }
+    pub fn select_lines(&mut self, anchor: usize, line: usize) {
+        let r = self.range(anchor.min(line), anchor.max(line));
+        let (a, b) = if anchor <= line {
+            (r.start, r.end)
+        } else {
+            (r.end, r.start)
+        };
+        self.move_to(a, false);
+        self.move_to(b, true)
+    }
+    fn edited(&mut self) {
+        self.field.clear_composing();
+        (self.rows, self.lines) = rows(&self.field.value, self.columns);
+        self.reveal = true;
+        self.preferred = None;
+        self.reindex(false)
+    }
+    pub fn replace(&mut self, input: &str) -> Result<(), &'static str> {
+        if !self.doc.editable {
+            return Err("This file is read-only. You can select and copy its text.");
+        }
+        if input.len() > 2 * MAX {
+            return Err("Paste a smaller selection. Files can be up to 512 KB.");
+        }
+        let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
+        if normalized
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err("Paste plain text without control characters.");
+        }
+        let f = &mut self.field;
+        let (start, end) = f.selection().unwrap_or((f.cursor, f.cursor));
+        if f.value.len() - (end - start) + normalized.len() > MAX {
+            return Err("This edit would exceed 512 KB. Try a smaller selection.");
+        }
+        if start == end && normalized.is_empty() {
+            return Ok(());
+        }
+        let edit = Edit {
+            start,
+            cursor: f.cursor,
+            anchor: f.anchor,
+            old: f.value[start..end].into(),
+            new: normalized,
+        };
+        f.value.replace_range(start..end, &edit.new);
+        f.set_cursor(start + edit.new.len(), false);
+        self.history_size += edit.weight();
+        self.undo.push(edit);
+        while self.history_size > 4 << 20 || self.undo.len() > 512 {
+            self.history_size -= self.undo.remove(0).weight()
+        }
+        self.redo.clear();
+        self.edited();
+        Ok(())
+    }
+    pub fn history(&mut self, redo: bool) {
+        let f = &mut self.field;
+        if redo && let Some(e) = self.redo.pop() {
+            f.value
+                .replace_range(e.start..e.start + e.old.len(), &e.new);
+            f.set_cursor(e.start + e.new.len(), false);
+            self.history_size += e.weight();
+            self.undo.push(e);
+        } else if !redo && let Some(e) = self.undo.pop() {
+            f.value
+                .replace_range(e.start..e.start + e.new.len(), &e.old);
+            f.cursor = e.cursor;
+            f.anchor = e.anchor;
+            self.history_size -= e.weight();
+            self.redo.push(e)
+        } else {
+            return;
+        }
+        self.edited()
+    }
+    pub fn vertical(&mut self, delta: isize, extend: bool) {
+        let here = self.row(self.field.cursor);
+        let from = self.rows[here];
+        let to = self.rows[here.saturating_add_signed(delta).min(self.rows.len() - 1)];
+        let mut col = 0;
+        let src = &self.field.value;
+        let target = self.preferred.unwrap_or_else(|| {
+            vt::graphemes(&src[from.start..self.field.cursor])
+                .map(cells)
+                .sum()
+        });
+        let mut pos = to.start;
+        for c in vt::graphemes(&src[to.range()]) {
+            col += cells(c);
+            if col > target {
+                break;
+            }
+            pos += c.len();
+        }
+        if pos == to.end
+            && self
+                .rows
+                .get(here.saturating_add_signed(delta).saturating_add(1))
+                .is_some_and(|next| next.line == to.line && next.start == pos)
+        {
+            pos = vt::graphemes(&src[to.range()])
+                .last()
+                .map_or(pos, |c| pos - c.len());
+        }
+        self.move_to(pos, extend);
+        self.preferred = Some(target)
+    }
+    pub fn sideways(
+        &mut self,
+        left: bool,
+        word: bool,
+        edge: bool,
+        extend: bool,
+        delete: bool,
+    ) -> Result<(), &'static str> {
+        let f = &mut self.field;
+        if delete && f.selection().is_some() {
+            return self.replace("");
+        }
+        let idx = self.row(self.field.cursor);
+        let row = self.rows[idx];
+        let f = &mut self.field;
+        let from = f.cursor;
+        let to = if edge {
+            let line = row.line;
+            if left {
+                self.lines[line]
+            } else {
+                self.lines.get(line + 1).map_or(f.value.len(), |&n| n - 1)
+            }
+        } else if word {
+            if left {
+                f.move_left(true, true, false)
+            } else {
+                f.move_right(true, true, false)
+            }
+            let p = f.cursor;
+            f.cursor = from;
+            p
+        } else if !extend && let Some((a, b)) = f.selection() {
+            if left { a } else { b }
+        } else if left {
+            let start = if row.start == from {
+                from.saturating_sub(1).max(self.lines[row.line])
+            } else {
+                row.start
+            };
+            if row.start == from && self.lines[row.line] != from {
+                let last = self.rows[idx - 1];
+                vt::graphemes(&f.value[last.range()])
+                    .last()
+                    .map_or(0, |c| from - c.len())
+            } else if start == from {
+                from.saturating_sub(1)
+            } else {
+                vt::graphemes(&f.value[start..from])
+                    .last()
+                    .map_or(0, |c| from - c.len())
+            }
+        } else {
+            from + vt::graphemes(&f.value[from..]).next().map_or(0, str::len)
+        };
+        self.move_to(to, extend || delete);
+        if delete { self.replace("") } else { Ok(()) }
+    }
+    pub fn search(&mut self) {
+        let f = self.find.get_or_insert_with(Find::default);
+        f.focus = true;
+        if let Some(t) = self
+            .field
+            .selected_text()
+            .filter(|s| !s.contains('\n') && s.len() <= 256 && !s.trim().is_empty())
+        {
+            f.query = TextField::new(t.to_owned(), true);
+        }
+        f.query.select_all();
+        self.reindex(true)
+    }
+    pub fn reindex(&mut self, choose: bool) {
+        let Some(f) = &mut self.find else { return };
+        f.hits.clear();
+        f.index = None;
+        let key = fold(&f.query.value);
+        if key.is_empty() {
+            return;
+        }
+        search_line(&self.field.value, &key, |span| {
+            f.hits.push(span);
+            f.hits.len() < 10000
+        });
+        if choose && !f.hits.is_empty() {
+            let first = self.field.selection().map_or(self.field.cursor, |(a, _)| a);
+            let i = f.hits.partition_point(|s| s.start < first) % f.hits.len();
+            self.visit(i)
+        }
+    }
+    fn visit(&mut self, i: usize) {
+        if let Some(f) = &mut self.find
+            && let Some(span) = f.hits.get(i).cloned()
+        {
+            f.index = Some(i);
+            self.move_to(span.start, false);
+            self.move_to(span.end, true);
+            self.center = true;
+        }
+    }
+    pub fn next(&mut self, back: bool) {
+        if let Some(f) = &self.find
+            && !f.hits.is_empty()
+        {
+            let n = f.hits.len();
+            let i = if back {
+                (f.index.unwrap_or(0) + n - 1) % n
+            } else {
+                f.index.map_or(0, |i| (i + 1) % n)
+            };
+            self.visit(i);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(text: &str) -> Editor {
+        Editor::new(
+            Document {
+                path: "src/İlk.swift".into(),
+                text: text.into(),
+                revision: [5; 32],
+                crlf: false,
+                editable: true,
+            },
+            1,
+        )
+    }
+    #[test]
+    fn logical_lines_survive_resizing_wrapping_and_unicode() {
+        let mut e = sample("one\n👩🏽‍💻\tİstanbul is calling\nthree\n");
+        for columns in [1, 2, 34, 12, 3, 120] {
+            e.fit(columns, 3.);
+            e.goto(2);
+            e.select_lines(1, 2);
+            assert_eq!(
+                e.field.selected_text(),
+                Some("👩🏽‍💻\tİstanbul is calling\nthree")
+            );
+            assert_eq!(e.reference(), "src/İlk.swift:2-3");
+            assert_eq!(
+                e.quote().unwrap(),
+                "Source · src/İlk.swift:2-3\n> 👩🏽‍💻\tİstanbul is calling\n> three\n\n"
+            );
+            assert_eq!(
+                e.rows
+                    .iter()
+                    .filter(|r| r.line == 1)
+                    .map(|r| &e.field.value[r.range()])
+                    .collect::<String>(),
+                "👩🏽‍💻\tİstanbul is calling"
+            );
+            e.select_lines(2, 1);
+            e.fit(columns + 12, 1.);
+            assert_eq!(e.line_span(), (1, 2));
+            assert!(
+                e.rows
+                    .iter()
+                    .all(|r| e.field.value.is_char_boundary(r.start)
+                        && e.field.value.is_char_boundary(r.end))
+            )
+        }
+        e.goto(usize::MAX);
+        assert_eq!(e.field.cursor, e.field.value.len());
+        assert!(e.quote().is_err())
+    }
+    #[test]
+    fn selection_replacement_undo_and_redo_preserve_bytes_and_anchor() {
+        let mut e = sample("At\nβ\nγ");
+        e.select_lines(2, 1);
+        let orig = e.field.clone();
+        e.replace("one\r\ntwo").unwrap();
+        assert_eq!(e.field.value, "At\none\ntwo");
+        assert!(e.quote().unwrap().starts_with("Unsaved draft ·"));
+        e.history(false);
+        assert_eq!(e.field, orig);
+        assert!(!e.dirty());
+        e.history(true);
+        assert_eq!(e.field.value, "At\none\ntwo");
+        e.history(false);
+        assert!(e.replace("abc\0").is_err());
+        assert_eq!(e.field, orig);
+        assert!(e.replace(&"a".repeat(MAX + 1)).is_err());
+        assert_eq!(e.field, orig);
+        e.replace("ok").unwrap();
+        assert!(!e.redoable());
+        assert_eq!(e.field.value, "At\nok")
+    }
+    #[test]
+    fn deleting_at_visual_line_boundaries_preserves_graphemes() {
+        let mut e = sample("👩🏽‍💻d\u{308}ür\n😃");
+        e.fit(1, 2.);
+        e.move_to(e.field.value.len(), false);
+        for expected in [
+            "👩🏽‍💻d\u{308}ür\n",
+            "👩🏽‍💻d\u{308}ür",
+            "👩🏽‍💻d\u{308}ü",
+            "👩🏽‍💻d\u{308}",
+            "👩🏽‍💻",
+            "",
+            "",
+        ] {
+            e.sideways(true, false, false, false, true).unwrap();
+            assert_eq!(e.field.value, expected)
+        }
+        while e.undoable() {
+            e.history(false)
+        }
+        assert_eq!(e.field.value, e.doc.text);
+        e.goto(1);
+        e.sideways(false, false, false, false, true).unwrap();
+        assert_eq!(e.field.value, "d\u{308}ür\n😃")
+    }
+    #[test]
+    fn search_selects_the_original_bytes_and_maps_to_the_real_line() {
+        let mut e = sample("one\ntwo i\u{307}çerik\nİÇERİK");
+        e.fit(4, 3.);
+        e.search();
+        e.find.as_mut().unwrap().query.insert("icerik", false);
+        e.reindex(true);
+        assert_eq!(e.field.selected_text(), Some("i\u{307}çerik"));
+        assert_eq!(e.line_span(), (1, 1));
+        e.next(false);
+        assert_eq!(e.field.selected_text(), Some("İÇERİK"));
+        e.next(false);
+        assert_eq!(e.line_span(), (1, 1));
+        e.next(true);
+        assert_eq!(e.line_span(), (2, 2));
+        e.replace("Read").unwrap();
+        assert_eq!(e.find.as_ref().unwrap().hits.len(), 1);
+        assert_eq!(e.field.value, "one\ntwo i\u{307}çerik\nRead");
+    }
+    #[test]
+    fn selection_is_never_silently_truncated() {
+        let mut e = sample(&"x".repeat(MAX));
+        assert!(e.quote().is_err());
+        e.field.select_all();
+        assert!(e.quote().is_err());
+        e.replace("a").unwrap();
+        e.history(false);
+        assert_eq!(e.field.value.len(), MAX);
+        assert!(!e.dirty())
+    }
+    #[test]
+    fn keyboard_vertical_moves_and_fractional_scroll_keep_their_column() {
+        let mut e = sample("123456\n12\n123456\n\tX\n\n");
+        e.fit(30, 2.5);
+        e.move_to(4, false);
+        e.vertical(1, false);
+        assert_eq!(e.field.cursor, 9);
+        e.vertical(1, false);
+        assert_eq!(e.field.cursor, 14);
+        e.vertical(1, false);
+        assert_eq!(e.field.cursor, 18);
+        e.top = 0.;
+        e.reveal = false;
+        e.scroll(0.375, 2.5);
+        e.fit(30, 2.5);
+        assert_eq!(e.top, 0.375);
+        e.scroll(1e9, 2.5);
+        assert_eq!(e.top, 3.5);
+        e.scroll(-1e9, 2.5);
+        assert_eq!(e.top, 0.);
+    }
+}

@@ -11,6 +11,7 @@
 
 mod computers_sidebar;
 mod previews;
+mod files;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -452,6 +453,8 @@ fn open(
         secured: false,
         hooking: None,
         computers: None,
+        files: None,
+        recent_files: Default::default(),
         changes: None,
         workspaces: None,
         inbox: None,
@@ -1062,6 +1065,8 @@ struct Viewer {
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
     computers: Option<super::computers::Map>,
+    files: Option<Box<super::files::Files>>,
+    recent_files: super::files::Recent,
     changes: Option<Changes>,
     workspaces: Option<Workspaces>,
     inbox: Option<Inbox>,
@@ -1137,15 +1142,16 @@ impl Handler for Viewer {
             Event::Text(_) | Event::Paste(_) | Event::Drop { .. } | Event::Command(_) => true,
             _ => false,
         };
-        if claim_before {
+        let using_files = self.files.is_some() || matches!(&event, Event::Command(n) if Command::numbered(*n) == Some(Command::OpenFile));
+        if claim_before && !using_files {
             self.claim_size();
         }
         self.handle(view, event);
-        if claim_after {
+        if claim_after && !using_files {
             self.claim_size();
         }
         if let Some(bar) = &mut self.bar {
-            let covered = self.changes.is_some()
+            let covered = self.files.is_some() || self.changes.is_some()
                 || self.workspaces.as_ref().is_some_and(|w| w.visible)
                 || self.inbox.as_ref().is_some_and(|i| i.visible)
                 || self.computers.is_some()
@@ -1274,6 +1280,10 @@ impl Viewer {
             WorkspaceOutcome::Stay => return handled,
             WorkspaceOutcome::Close if w.starting() => w.visible = false,
             WorkspaceOutcome::Close => self.workspaces = None,
+            WorkspaceOutcome::Files(id) => {
+                self.workspaces = None;
+                self.open_file(view, id, None);
+            }
             WorkspaceOutcome::Show(id) => {
                 self.workspaces = None;
                 self.look_at(view, id);
@@ -1333,6 +1343,11 @@ impl Viewer {
         match changes.input(view, event, self.size, self.glyphs.scale, &self.theme) {
             Outcome::Stay => {}
             Outcome::Close => self.put_away_changes(),
+            Outcome::File(path, line) => {
+                let id = changes.id;
+                self.put_away_changes();
+                self.open_file(view, id, Some((path, line)));
+            }
             Outcome::Draft(provider, text) => {
                 let mut prompt = Prompt::provider(changes.id, provider, &changes.folder);
                 prompt.review = Some(changes.origin());
@@ -1354,6 +1369,7 @@ impl Viewer {
         if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
             view.cancel_paste();
         }
+        if self.files.is_some() && self.file_input(view, &event) { return; }
         if self.inbox.is_some() && self.inbox_input(view, &event) { return; }
         if self.workspaces.is_some() && self.workspace_input(view, &event) { return; }
         if self.changes.is_some() && self.changes_input(view, &event) { return; }
@@ -1621,6 +1637,11 @@ impl Viewer {
                             if !(if command == Command::PairPhone { desktop::direct::pair() } else { desktop::direct::show() }) {
                                 self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
                                 view.request_frame();
+                            }
+                        }
+                        Command::OpenFile => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                                self.open_file(view, id, None);
                             }
                         }
                         Command::Workspaces | Command::OpenFolder => {
@@ -3148,6 +3169,7 @@ impl Viewer {
             (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
             (held, 0x26) if held == COMMAND | OPTION => Command::Workspaces,
             (held, 0x22) if held == COMMAND | OPTION => Command::AgentInbox,
+            (COMMAND, 0x1f) => Command::OpenFile,
             (held, 0x1f) if held == COMMAND | OPTION => Command::OpenFolder,
             (held, 0x05) if held == COMMAND | OPTION => Command::Review,
             (CONTROL, TAB) => Command::NextTerminal,
@@ -3558,6 +3580,7 @@ impl Viewer {
         }).collect();
         if let Some(i) = &self.inbox { rows.push_str(&i.describe(self.size, self.glyphs.scale, &self.theme)); }
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) { rows.push_str(&w.describe(bar, self.size, self.glyphs.scale, &self.theme)); }
+        if let Some(f) = &self.files { rows.push_str(&f.describe(self.size, self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.size, self.glyphs.scale, &self.theme)); }
         if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
         rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
@@ -3856,11 +3879,12 @@ impl Viewer {
         let Some(renaming) = &mut self.renaming else { return };
         let Some(message) = &mut renaming.message else { return };
         if !message.ready() || renaming.draft.field.value.trim().is_empty() { return; }
-        if let Some(origin) = &renaming.review
+        if let Some(origin) = renaming.review.as_ref().or(renaming.source.as_ref())
             && (self.connection.stale() || !self.bar.as_ref().is_some_and(|bar|
                 bar.has_terminal(renaming.id) && origin.matches(&self.connection, renaming.id, bar.works_in(renaming.id).unwrap_or_default())))
         {
-            message.error = "The review folder or connection changed. Reopen Changes.".into();
+            message.error = if renaming.source.is_some() { "The file’s folder or computer changed. Reopen the file." }
+                else { "The review folder or connection changed. Reopen Changes." }.into();
             return;
         }
         let (_, mut cwd, env) = self.connection.shell(&self.settings);
@@ -4304,6 +4328,10 @@ impl Viewer {
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) {
             w.draw(view, bar, self.size, self.glyphs.scale, &self.theme, &mut over);
         }
+        if let Some(f) = &mut self.files && self.renaming.is_none() {
+            f.suspended = false;
+            f.draw(view, self.size, self.glyphs.scale, &self.theme, &mut over);
+        }
         if let Some(changes) = &mut self.changes {
             changes.draw(view, self.size, self.glyphs.scale, &self.theme, &mut over);
         }
@@ -4428,6 +4456,7 @@ impl Viewer {
         if bar.show_update(stage.shown()) {
             view.request_frame();
         }
+        if self.files.as_deref().is_some_and(super::files::Files::unsaved) { return; }
         if !matches!(stage, Stage::Installed(_)) || self.relaunched.is_some() {
             return;
         }
@@ -4665,6 +4694,10 @@ impl Viewer {
             }
             ["workspaces"] => {
                 self.handle(view, Event::Command(Command::Workspaces as isize));
+                reply(Ok(()));
+            }
+            ["open-file"] => {
+                self.handle(view, Event::Command(Command::OpenFile as isize));
                 reply(Ok(()));
             }
             ["review-changes"] => {

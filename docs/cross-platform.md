@@ -119,6 +119,23 @@ a commit by author. Check a root commit and a renamed file. The index,
 working tree and HEAD should be unchanged. Move a branch before opening
 a file. The reader should ask you to choose the revision again.
 
+## Find a file and ask about a line
+
+Compare [Orca Quick Open](https://orca.dev/docs/model/quick-open) and
+[T3 Code’s review flow](https://t3.codes/docs/diffs). Put two files with
+the same name in different directories. Type a few letters and a line
+number, check the computer and folder, then open the match while the
+catalog is being fetched. Search again with Turkish names, accents and
+an input method that composes multiple characters before committing.
+
+Select two logical lines in a narrow window. Widen the window and check
+that the draft includes the same source and line numbers. Cancel the
+draft and verify the edit and selection are still there. Change the
+source from a second process. The old revision should no longer save.
+Review both versions, choose a copy, then interrupt the connection just
+after saving. Check the file before saving again. The terminal and
+unrelated tasks should remain usable throughout.
+
 ## Start a second task
 
 Use [Orca worktrees](https://orca.dev/docs/model/worktrees) to compare

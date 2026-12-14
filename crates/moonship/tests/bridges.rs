@@ -315,6 +315,8 @@ fn changing_routes_keeps_the_original_computers_identity() {
 
 #[path = "agent_inbox/flows.rs"]
 mod agent_inbox;
+#[path = "project_files/flows.rs"]
+mod project_files;
 
 struct App {
     child: std::process::Child,

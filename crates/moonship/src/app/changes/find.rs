@@ -17,38 +17,8 @@ pub(super) struct Hit {
     pub span: Range<usize>,
 }
 
-fn search_line(text: &str, term: &str, mut add: impl FnMut(Range<usize>) -> bool) {
-    let normalized = fold(text);
-    if !normalized.contains(term) {
-        return;
-    }
-    if text.is_ascii() {
-        for (at, part) in normalized.match_indices(term) {
-            if !add(at..at + part.len()) {
-                break;
-            }
-        }
-        return;
-    }
-    // A match in folded text must address the *original* character, even
-    // when lowercasing expands it or a combining accent is stripped.
-    let mut offsets = Vec::new();
-    let mut start = 0;
-    for cluster in vt::graphemes(text) {
-        offsets.extend(std::iter::repeat_n(
-            start..start + cluster.len(),
-            fold(cluster).len(),
-        ));
-        start += cluster.len();
-    }
-    for (i, part) in normalized.match_indices(term) {
-        if let (Some(a), Some(b)) = (offsets.get(i), offsets.get(i + part.len() - 1))
-            && !add(a.start..b.end)
-        {
-            break;
-        }
-    }
-}
+use crate::app::search::search_line;
+
 fn find(d: &Diff, file: usize, query: &str, limit: usize) -> Vec<Hit> {
     let mut hits = vec![];
     if query.is_empty() || limit == 0 {

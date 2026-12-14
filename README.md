@@ -146,6 +146,26 @@ For a different project, use **File → Open Folder** (⌥⌘O on Mac,
 Ctrl+Alt+Shift+O on Linux). Start at Home or the current terminal.
 Update Moonship on the host computer to use this over a remote connection.
 
+### Open a project file
+
+Press **⌘O** on Mac or **Ctrl+Shift+O** on Linux. Type part of a path,
+or add a line number like `Navigation.swift:42`. Recent files from the
+same checkout appear first. **Open file** in Changes takes you to the
+working copy, even when you are reviewing a staged change.
+
+- Select a passage or click a line number. Shift-click a second line
+  number to include the lines in between. **Copy path** includes the
+  line range. **Ask agent** prepares a draft you can review before sending.
+- Use **Find** to search the file. Save with **⌘S** or **Ctrl+S**.
+  If another program changes the file, **Check file** lets you compare
+  the disk copy with your draft. **Keep draft** leaves the disk copy
+  untouched until you explicitly save.
+- In Git, search includes tracked and non-ignored untracked sources.
+  In other folders it covers visible files in that folder. Open regular
+  UTF-8 files up to 512 KiB. Update the host to use this over a bridge.
+
+![Selecting two lines before asking an agent](docs/images/project-files.png)
+
 ### Review an agent’s changes
 
 Open **Changes** above the terminal or choose **File → Review Changes…**

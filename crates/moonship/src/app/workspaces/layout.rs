@@ -759,7 +759,16 @@ impl Workspaces {
                         true,
                         can_create,
                     );
-                    if !narrow && self.problem.is_none() {
+                    if full >= px(403.) {
+                        t.button(
+                            Files,
+                            rect(x + px(140.), by, px(85.), bh),
+                            "Open file",
+                            false,
+                            true,
+                        );
+                    }
+                    if full >= px(578.) && self.problem.is_none() {
                         let msg = if !can_create {
                             "Make the first commit to begin".to_owned()
                         } else if project.checkouts.len() == 1 {
@@ -768,7 +777,7 @@ impl Workspaces {
                             format!("{} workspaces", project.checkouts.len())
                         };
                         t.p.text(
-                            rect(x + px(140.), by, full - px(315.), bh),
+                            rect(x + px(235.), by, full - px(410.), bh),
                             &msg,
                             Style::Note,
                             Align::Start,

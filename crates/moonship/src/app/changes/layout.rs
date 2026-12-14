@@ -762,6 +762,16 @@ impl Changes {
                 Icon::Search,
             );
             right -= px(33.);
+            if !self.call.historical() && d.patch.file.status != 'D' {
+                let r = |x, w| box_at(x, title.y + px(5.), w, px(28.));
+                if code.width >= px(560.) {
+                    right -= px(82.);
+                    c.button(OpenFile, r(right, px(78.)), "Open file", false);
+                } else if right - title.x > px(98.) {
+                    right -= px(34.);
+                    c.icon(OpenFile, r(right, px(29.)), Icon::Pencil);
+                }
+            }
             let counts = box_at(right - px(112.), title.y, px(112.), title.height);
             if compact {
                 c.p.text(

@@ -23,6 +23,7 @@ enum Action {
     Close,
     Refresh,
     Files,
+    OpenFile,
     Search,
     Find,
     AllFiles,
@@ -74,6 +75,7 @@ pub enum Outcome {
     Stay,
     Close,
     Draft(Provider, String),
+    File(String, usize),
 }
 
 #[derive(Debug)]
@@ -410,6 +412,19 @@ impl Changes {
                 self.detail = false;
                 self.searching = false;
                 self.modal = Modal::None;
+            }
+            OpenFile => {
+                if let Some(d) = &self.diff
+                    && !self.call.historical()
+                    && d.patch.file.status != 'D'
+                {
+                    let at = self
+                        .selected
+                        .or_else(|| d.hunks.first().copied())
+                        .unwrap_or(0);
+                    let line = d.lines.iter().skip(at).find_map(|l| l.new).unwrap_or(1);
+                    return Outcome::File(d.patch.file.path.clone(), line.max(1) as usize);
+                }
             }
             History => self.open_history(view),
             Current => self.change_source(view, None),

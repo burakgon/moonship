@@ -25,6 +25,7 @@ enum Action {
     Close,
     Back,
     New,
+    Files,
     Refresh,
     Browse,
     Home,
@@ -55,6 +56,7 @@ impl Action {
 pub enum Outcome {
     Stay,
     Close,
+    Files(u32),
     Show(u32),
     Opened(u32),
 }
@@ -500,6 +502,7 @@ impl Workspaces {
                 Page::List => return Outcome::Close,
                 _ => self.page(Page::List),
             },
+            Files if self.page == Page::List => return Outcome::Files(self.id),
             New => {
                 if p.bases.is_empty() {
                     self.problem = Some(Issue::NoHistory)

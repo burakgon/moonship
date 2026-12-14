@@ -824,6 +824,7 @@ pub fn matching_actions(query: &str) -> Vec<u32> {
                     "find local remote dev servers localhost port preview vite node python"
                 }
                 Some(Command::ForwardedPorts) => "manage open copy stop close port forwards remote ssh tunnels",
+                Some(Command::OpenFile) => "open file quick find project source code edit lines text search recent path",
                 Some(Command::OpenFolder) => "browse directory files project open new terminal path git",
                 Some(Command::AgentTab) => "new agent tab interactive tools mcp claude codex opencode pi ajan araçları yeni sekme",
                 Some(Command::AgentInbox) => "agents replies reply pending questions tasks results alerts attention approval sorular yanıt bekleyen görevler",

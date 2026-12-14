@@ -45,13 +45,14 @@ pub struct Prompt {
     pub message: Option<FirstMessage>,
     pub draft: super::multiline::Editor,
     pub review: Option<super::changes::Origin>,
+    pub source: Option<super::changes::Origin>,
     pub cursor: usize,
     edited: bool,
 }
 
 impl Prompt {
     pub fn new(id: u32, name: String) -> Prompt {
-        Prompt { id, cursor: name.len(), text: name, selected: true, edited: false, message: None, draft: super::multiline::Editor::new(String::new()), review: None }
+        Prompt { id, cursor: name.len(), text: name, selected: true, edited: false, message: None, draft: super::multiline::Editor::new(String::new()), review: None, source: None }
     }
 
     pub fn provider(id: u32, provider: crate::directory::Provider, folder: &str) -> Self {
