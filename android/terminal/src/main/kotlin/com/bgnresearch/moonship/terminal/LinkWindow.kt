@@ -104,7 +104,10 @@ internal class LinkWindow private constructor(
                 above = false
                 link = resolve()
             }
-            if (!older && (last >= end || !needsMore(after.lines, link))) return
+            if (!older) {
+                val tail = if (rows == 1 && link == null) parts.takeLast(8).map { it.lines.single() } else after.lines
+                if (last >= end || !needsMore(tail, link)) return
+            }
             val top = if (older) maxOf(start, first - step) else last + minOf(end - last, step.toLong())
             val count = maxOf(last, top) - minOf(first, top) + rows
             if (count > 511 || count * columns > 128 * 1024 || parts.size >= 32 || bytes > MAX_BYTES) {
@@ -169,7 +172,9 @@ internal class LinkWindow private constructor(
                 done = true
                 return null
             }
-            val resolved = grid.link((tap - first).toInt(), col) ?: return null
+            val row = (tap - first).toInt()
+            val exact = grid.link(row, col)
+            val resolved = (if (rows == 1) singleRowLink(grid, row, exact) else exact) ?: return null
             // Replaying a later viewport restores the shared row's wrap
             // flag. It must never supply a new explicit destination for
             // the same visible label, even when the URL shares a prefix.
@@ -178,6 +183,37 @@ internal class LinkWindow private constructor(
                 return null
             }
             return resolved.takeIf { direct == null || it.startsWith(direct) }
+        }
+    }
+
+    /** A one-row remote viewport has no overlap and carries no trailing
+     * wrap flag. Check both interpretations with the same VT parser. If
+     * prose could be part of a longer token, never open the shorter prefix.
+     * Only a split scheme or URL syntax can justify extending it. */
+    private fun singleRowLink(grid: TerminalScreen, row: Int, exact: String?): String? {
+        if (parts.any { it.hasLinks }) return exact
+        val lines = parts.map { it.lines.single() }
+        val text = buildString {
+            for ((i, line) in lines.withIndex()) {
+                if (i > 0 && (line.isEmpty() || grid.copy(i - 1, columns - 1, i - 1, columns - 1).isEmpty()))
+                    append("\r\n")
+                append(line)
+            }
+        }
+        TerminalScreen(columns, lines.size, initial = text.encodeToByteArray(), history = TerminalHistory.NONE).use { soft ->
+            if (soft.first != 0L || soft.text.split('\n') != lines) return null
+            val joined = soft.link(row, col) ?: return null
+            if (joined == exact || joined == link) return joined
+            if (exact != null && !joined.startsWith(exact)) return null
+            val tail = lines.last().takeWhile { !it.isWhitespace() && it !in BORDERS }
+            // The parser trims a trailing dot or '?' until the domain or
+            // query continues. Keep probing an incomplete, split scheme.
+            if (tail == lines.last() && lines.none(::hasScheme) && needsMore(lines, joined)) return joined
+            if (tail.isEmpty() || !joined.endsWith(tail)) return null
+            val head = joined.dropLast(tail.length)
+            return joined.takeIf {
+                head.isNotEmpty() && head.last() in "?&#=-_~%" || tail.any { it in "/?&#=%" }
+            }
         }
     }
 

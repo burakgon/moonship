@@ -108,6 +108,36 @@ class TerminalLinkTest {
         }
     }
 
+    @Test fun oneRemoteRowCanFinishASplitSchemeButCannotOfferAnAmbiguousPrefix() = onMain {
+        fun checkTap(width: Int, text: String, row: Long, col: Int, expected: String?) {
+            TerminalScreen(width, 1, history = TerminalHistory.FULL).use { host ->
+                host.feed((text + "\r\n\r\nend").encodeToByteArray())
+                TerminalScreen(width, 1, host.first, host.viewport(host.first)).use { screen ->
+                    val events = object : Events() {
+                        override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) {
+                            complete(TerminalPage(top, 0, host.first, host.viewport(top)))
+                        }
+                    }
+                    val view = terminalView(screen, events)
+                    view.scrollToRow(row)
+                    view.pages.tapLink(GridHit(0, col, 0, 0), 0.5f)
+                    assertEquals(listOfNotNull(expected), events.links)
+                    assertTrue(events.writes.isEmpty())
+                    view.release()
+                }
+            }
+        }
+        val url = "https://sample.test/a/file?v=23&b=2#c"
+        checkTap(8, url + " after", 0, 0, url)
+        checkTap(8, url + " after", 4, 1, url)
+        checkTap(8, "go " + url, 0, 4, url)
+        checkTap(8, "go " + url, 2, 3, url)
+        checkTap(9, "go " + url + " after", 0, 4, url)
+        checkTap(10, "go " + url + " after", 0, 4, url)
+        checkTap(12, "https://example.org/pathname text", 0, 0, null)
+        checkTap(12, "https://example.org/path\r\nname text", 0, 0, null)
+    }
+
     @Test fun aLongLocalAddressCanCrossMoreThanThirtyTwoTinyViewports() = onMain {
         val target = "https://sample.test/callback?signature=" + "Ay8o%2F09Z".repeat(96) + "&lang=tr"
         for ((w, h) in listOf(6 to 1, 10 to 2, 14 to 3)) {
