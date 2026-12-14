@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -66,9 +69,9 @@ func TestEmulatorHost(t *testing.T) {
 		serveTestChromium(t, ctx)
 	}
 	password := rand.Text()
-	port, pin := testSSHServer(t, ctx, password)
 	a := authority(t)
 	direct := a.listen(t, workspaceProtocol, terminalProtocol, directProtocol)
+	port, pin := testSSHServer(t, ctx, password, a, listenPort(direct))
 	go func() {
 		for {
 			session, err := direct.Accept(ctx)
@@ -187,7 +190,7 @@ func testProject(t *testing.T, ctx context.Context) string {
 	return folder
 }
 
-func testSSHServer(t *testing.T, ctx context.Context, password string) (int, string) {
+func testSSHServer(t *testing.T, ctx context.Context, password string, auth *testAuthority, port uint16) (int, string) {
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +238,7 @@ func testSSHServer(t *testing.T, ctx context.Context, password string) (int, str
 					if err != nil {
 						return
 					}
-					go emulatorSSH(ctx, ch, messages)
+					go emulatorSSH(ctx, ch, messages, auth, port)
 				}
 			}()
 		}
@@ -243,7 +246,41 @@ func testSSHServer(t *testing.T, ctx context.Context, password string) (int, str
 	return listener.Addr().(*net.TCPAddr).Port, ssh.FingerprintSHA256(hostKey.PublicKey())
 }
 
-func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.Request) {
+// Only this disposable, authenticated fixture can enroll a client. Parse the
+// synthetic helper request as data without executing the command or reading
+// from a desktop installation. Only the client's public key crosses SSH.
+func enrollFixture(auth *testAuthority, port uint16, command string) []byte {
+	if _, err := os.Stat("/control/test-enroll"); err != nil {
+		return nil
+	}
+	const helper = `exec "$(if [ -x /Applications/Moonship.app/Contents/Helpers/moonship-direct ]; then printf '%s' /Applications/Moonship.app/Contents/Helpers/moonship-direct; else printf '%s' "$HOME/Applications/Moonship.app/Contents/Helpers/moonship-direct"; fi)" `
+	value, ok := strings.CutPrefix(command, helper+"authorize '")
+	if !ok {
+		return nil
+	}
+	raw, ok := strings.CutSuffix(value, "'")
+	if !ok || len(raw) != 88 {
+		return nil
+	}
+	key, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		return nil
+	}
+	public, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key)
+	if err != nil {
+		return nil
+	}
+	cert, err := issue(auth, public)
+	if err != nil {
+		return nil
+	}
+	response, _ := json.Marshal(grant{
+		Version: 1, Certificate: cert, Server: auth.pin, Port: port, Expires: time.Now().Unix() + 3600,
+	})
+	return response
+}
+
+func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.Request, auth *testAuthority, port uint16) {
 	defer stream.Close()
 	for msg := range messages {
 		if msg.Type == "pty-req" || msg.Type == "window-change" {
@@ -257,6 +294,13 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 		switch msg.Type {
 		case "exec":
 			if ssh.Unmarshal(msg.Payload, &payload) == nil {
+				if enrolled := enrollFixture(auth, port, payload.Text); enrolled != nil {
+					_ = msg.Reply(true, nil)
+					go ssh.DiscardRequests(messages)
+					_, _ = stream.Write(enrolled)
+					_, _ = stream.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 0))
+					return
+				}
 				switch {
 				case strings.HasPrefix(payload.Text, "for tool in /usr/sbin/lsof") && strings.Contains(payload.Text, "-iTCP -sTCP:LISTEN -Fpcnt"):
 					cmd = exec.CommandContext(ctx, "/usr/bin/printf", "%s", previewReport)
@@ -376,6 +420,15 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 	var in io.Reader = s
 	switch head[9] {
 	case 1, 8:
+		if _, err := os.Stat("/control/test-enroll"); err == nil {
+			if os.Remove("/home/guest/drop-direct-once") == nil {
+				return
+			}
+			if os.Remove("/home/guest/change-keeper-once") == nil {
+				_, _ = s.Write([]byte{2})
+				break // Gracefully deliver the rejection before QUIC closes.
+			}
+		}
 		if head[9] == 8 {
 			proof := make([]byte, 86)
 			if _, err = io.ReadFull(s, proof); err != nil {
@@ -383,7 +436,7 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 			}
 			if !bytes.Equal(hello, proof[:36]) {
 				_, _ = s.Write([]byte{2})
-				return
+				break // Gracefully deliver the rejection before QUIC closes.
 			}
 			in = io.MultiReader(bytes.NewReader(proof[36:]), s)
 		}

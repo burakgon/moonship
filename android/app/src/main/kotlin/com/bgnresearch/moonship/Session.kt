@@ -33,6 +33,7 @@ internal fun TerminalSize.grid() = GridSize(columns, rows, cellWidth, cellHeight
 internal class Snapshot(private val history: TerminalHistory = TerminalHistory.RECENT) : Closeable {
     private var pending: TerminalScreen? = null
     private var remaining = 0L
+    val assembling get() = pending != null
 
     fun ingest(reply: Reply, prior: TerminalScreen?, output: (String) -> Unit = {}): TerminalScreen? {
         when (reply) {
@@ -167,6 +168,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     val eligible get() = !recovering && host.interactive && host.visible && !host.overview && active && !closing && !ended && !isPreview &&
         issue == null && facts.exitStatus == null && error == null
     val acceptsInput get() = eligible && ready
+    val canSwitch get() = ready && attached && !recovering && !closing && !ended && issue == null &&
+        !snapshot.assembling && selection == null && history == null && view?.readingHistory != true &&
+        view?.hasComposingText != true && modifiers == 0 && locked == 0
     val waitingForGrid get() = eligible && !ready && chosen && !raw && attached
 
     fun bind(value: TerminalView) {

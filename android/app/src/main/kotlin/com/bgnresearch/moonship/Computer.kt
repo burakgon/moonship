@@ -121,7 +121,11 @@ internal class Computer(
     private var connection: Job? = null
     private var probe: Job? = null
     private var replacement: Job? = null
+    private var upgrade: Job? = null
+    private var directRetry = DirectRetry()
     private var enrollment: Job? = null
+    var enrolling by mutableStateOf(false)
+        private set
     private var tools: Login? = null
     private val toolsLock = Mutex()
     private var automaticAttempt = false
@@ -258,6 +262,9 @@ internal class Computer(
 
     private fun failed(reason: Failure) {
         val prior = liveSince?.let { now() - it }
+        if (prior != null && reason.retryable) link?.direct?.let {
+            directRetry.lost(it.host, prior, now(), constrained)
+        }
         if (prior != null && lostAt == null) {
             lostAt = now()
             health = health.copy(interruptions = health.interruptions + 1)
@@ -337,7 +344,10 @@ internal class Computer(
         client.onLatency = { ms ->
             if (bridge === client) {
                 health = health.copy(latency = ms)
-                if (value.login != null) standby.primaryAnswered()
+                if (value.login != null) {
+                    standby.primaryAnswered()
+                    tryDirectUpgrade(value)
+                }
             }
         }
         client.onReceiptTimeout = { hadKeys ->
@@ -410,6 +420,51 @@ internal class Computer(
         }
     }
 
+    /** Unlike recovery, a voluntary upgrade gives up a responsive path.
+     * A fresh ping alone cannot authorize that. Require the full replacement
+     * grid and recheck all active input, IME and layout state after the dial. */
+    private fun tryDirectUpgrade(source: Connected) {
+        if (upgrade?.isActive == true || replacement?.isActive == true || profile.route != Route.Automatic ||
+            !canUseDirect || source.login == null
+        ) return
+        val client = source.bridge ?: return
+        val target = selectedSession ?: return
+        val expected = profile
+        val revision = client.inputRevision
+        val input = target.inputEpoch
+        val layout = sidebar.rows
+        val active = visibleViews
+        fun current() = link === source && client.allowsUpgrade && client.inputRevision == revision &&
+            wantsConnection && interactive && visible && pathReady && !overview && source.login.ssh.active &&
+            profile.route == Route.Automatic && expected.sameTarget(profile) && profile.greeting == client.greeting &&
+            profile.access == expected.access && profile.directAddresses == expected.directAddresses &&
+            target === selectedSession && target.inputEpoch == input && target.acceptsInput && target.view?.inputEnabled == true &&
+            layout == sidebar.rows && active == visibleViews && target.id in active &&
+            active.all { sessions[it]?.canSwitch == true } && closeQueue.isEmpty()
+        if (!current()) return
+        val routes = directRetry.begin(expected.directAddresses, now(), constrained)
+        if (routes.isEmpty()) return
+        val setup = dialer(expected.copy(selected = target.id))
+        upgrade = scope.launch {
+            val started = now()
+            val candidate = try {
+                setup.direct(preferred = source.host, upgrade = true, routes = routes)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (error.failure() in listOf(Failure.Identity, Failure.Installation, Failure.Keeper))
+                    directRetry.deferIdentity(now())
+                return@launch
+            }
+            if (!isActive || !current() || candidate.bridge?.active != true || candidate.bridge.greeting != client.greeting) {
+                candidate.close()
+                return@launch
+            }
+            upgrade = null
+            adoptRoute(source, candidate, started)
+        }
+    }
+
     /** A proven change of transport for the same installation, Keeper and
      * account retains independent file and preview channels. Full reconnects
      * still invalidate those channels and all outstanding action targets. */
@@ -422,8 +477,16 @@ internal class Computer(
         closeQueue.keys.toList().forEach(::undoClose)
         link = null
         sessions.values.toList().forEach(Session::detach)
-        source.close()
-        lostAt = started
+        if (source.login != null && next.direct != null) {
+            // The SSH session may still serve previews, transfers or a
+            // port forward. Transfer the login and retire only the viewer.
+            source.bridge?.close()
+            if (tools !== source.login) tools?.close()
+            tools = source.login
+        } else {
+            source.close()
+            lostAt = started
+        }
         openedAt = started
         health = health.copy(handovers = health.handovers + 1)
         install(next)
@@ -530,6 +593,7 @@ internal class Computer(
         shouldFit = value
         bridge?.interactive = value
         if (!value) {
+            upgrade?.cancel()
             overview = false
             previews = emptySet()
             selectedSession?.cancelInput()
@@ -627,6 +691,7 @@ internal class Computer(
         background = !value
         probe?.cancel()
         if (!value) {
+            upgrade?.cancel()
             browser.pause()
             closeQueue.keys.toList().forEach(::undoClose)
             if (link == null) connection?.cancel()
@@ -663,7 +728,11 @@ internal class Computer(
         pathReady = ready
         constrained = limited
         bridge?.conserving = limited
-        if (!ready || changed) cancelAlternative()
+        if (!ready || changed) {
+            cancelAlternative()
+            upgrade?.cancel()
+        }
+        if (ready && (!wasReady || changed)) directRetry.pathChanged(now())
         if (!wantsConnection || background) return
         if (link != null) {
             if (ready && (changed || !wasReady) && phase == Phase.Online) bridge?.probe()
@@ -848,7 +917,9 @@ internal class Computer(
     fun enroll(automatic: Boolean) {
         val device = profile.installation ?: return
         val current = link ?: return
-        if (!interactive || !profile.canEnroll || enrollment?.isActive == true) return
+        if (!interactive || !profile.canEnroll || profile.access != null || enrollment?.isActive == true) return
+        val token = connectionId
+        enrolling = true
         enrollment = scope.launch {
             try {
                 val ticket = Direct.enroll(service(), automatic)
@@ -861,6 +932,8 @@ internal class Computer(
                 throw cancelled
             } catch (error: Exception) {
                 if (!automatic && link === current) notice = error.failure().message()
+            } finally {
+                if (connectionId == token) enrolling = false
             }
         }
     }
@@ -899,6 +972,8 @@ internal class Computer(
         connection?.cancel()
         connection = null
         enrollment?.cancel()
+        enrolling = false
+        upgrade?.cancel()
         cancelAlternative()
         probe?.cancel()
         focused = null
@@ -923,6 +998,7 @@ internal class Computer(
         recent.clear()
         connectedBefore = false
         automaticAttempt = false
+        directRetry = DirectRetry()
         currentRoute = null
         health = Health()
     }

@@ -244,6 +244,7 @@ internal fun Manage(fleet: Fleet, host: Computer) {
     val p = host.profile
     var forget by remember { mutableStateOf(false) }
     var revoke by remember { mutableStateOf(false) }
+    var authorize by remember(host.connectionId, p.greeting, p.access) { mutableStateOf(false) }
     var label by remember(p.name) { mutableStateOf(p.name) }
     val allow = localNetwork()
     val open: () -> Unit = {
@@ -294,8 +295,9 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                         }
                     }
                 } else if (p.access == null && p.canEnroll) {
-                    Detail(t(R.string.pair_direct), subtitle = t(R.string.route_prefer_hint), icon = G.Radio,
-                        enabled = host.interactive && host.canUseSSH) { host.enroll(false) }
+                    Detail(t(R.string.pair_direct), Modifier.testTag("manage-direct"), subtitle = t(R.string.route_enroll_note), icon = G.Radio,
+                        enabled = host.interactive && host.canUseSSH && !host.enrolling) { authorize = true }
+                    if (host.enrolling) LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else Detail(t(R.string.route_direct), icon = G.Radio)
                 if (p.supportsStandby && host.online && host.hasLogin) {
                     Rule()
@@ -331,6 +333,11 @@ internal fun Manage(fleet: Fleet, host: Computer) {
         Action(t(R.string.forget), icon = G.Trash, danger = true) { forget = true }
         if (forget) Confirm(t(R.string.forget_title, p.name), t(R.string.forget_body),
             t(R.string.forget), { forget = false }, danger = true) { fleet.forget(host) }
+        if (authorize) Confirm(t(R.string.pair_direct), t(R.string.route_enroll_review, p.endpoint.account),
+            t(R.string.pair_direct), { authorize = false }) {
+            authorize = false
+            if ((fleet.panel as? Panel.Manage)?.host === host && host.interactive && !fleet.locked) host.enroll(false)
+        }
         if (revoke) Confirm(t(R.string.revoke_direct), p.endpoint.account,
             t(R.string.revoke), { revoke = false }, danger = true) { revoke = false; host.revoke(false) }
     }
