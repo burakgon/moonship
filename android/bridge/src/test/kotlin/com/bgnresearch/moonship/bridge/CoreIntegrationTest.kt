@@ -125,6 +125,131 @@ class CoreIntegrationTest {
         }
     }
 
+    private fun Host.installLocalProvider() {
+        File(home, ".moonship-android-fixture").createNewFile()
+        val provider = File(home, "config/moonship/agents/orbit")
+        assertTrue(checkNotNull(provider.parentFile).mkdirs())
+        File("../tools/agent-fixture.sh").copyTo(provider)
+        assertTrue(provider.setExecutable(true, true))
+    }
+
+    @Test fun askOnceQueueRecallPauseClarifyAndCollectAcrossBridgeVersions() = isolated {
+        installLocalProvider()
+        connect().use { bridge ->
+            val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
+            bridge.start()
+            val service = Consultations(bridge::request)
+            val modern = service.overview() != null
+            System.getenv("MOONSHIP_TEST_OVERVIEW")?.toBooleanStrictOrNull()?.let { assertEquals(it, modern) }
+            val parent = (bridge.request(Request.open(listOf("cat"), home.path)) as Reply.Opened).id
+            assertTrue(installedAgents((bridge.request(Request.programs()) as Reply.Text).text).contains("orbit"))
+            val question = AgentMessage(parent, "orbit", "Hold to review", task = true, tab = modern).attempt(null)
+            val first = service.send(question, modern)
+            val helper = first.terminal
+            assertEquals(1, first.number)
+            assertTrue(first.pending && first.unread && !first.isUser)
+            assertEquals(first.id, service.send(question, modern).id)
+            if (modern) {
+                while (true) {
+                    val next = sidebar.receive()
+                    if (next is Reply.Layout && next.sidebar.inboxRevision != 0L) {
+                        assertTrue(helper in next.sidebar.ordered)
+                        assertNull(next.sidebar.parents[helper])
+                        break
+                    }
+                }
+                val preview = service.overview()!!.single()
+                assertEquals(first.id, preview.id)
+                assertEquals("", preview.key)
+            }
+            suspend fun follow(text: String) = service.send(
+                AgentMessage(parent, "orbit", text, target = helper).attempt(null), modern,
+            )
+            suspend fun waitFor(id: String, state: Turn.State): Turn {
+                while (true) {
+                    val turn = service.history(id, helper).first { it.id == id }
+                    if (turn.state == state) return turn
+                    if (!turn.open) fail("Unexpected terminal state ${turn.state}")
+                    delay(20)
+                }
+            }
+            val second = follow("Deferred question")
+            assertTrue(second.queued)
+            val recalled = service.cancel(follow("Recall me"))
+            assertFalse(recalled.ran)
+            assertEquals("Recall me", recalled.question)
+            File(home, "release").createNewFile()
+            val waiting = waitFor(first.id, Turn.State.NeedsInput)
+            assertTrue("Which platform" in waiting.answer)
+            assertTrue(service.inbox(parent).any { it.id == first.id })
+            val paused = waitFor(second.id, Turn.State.Paused)
+            val response = AgentMessage(parent, "orbit", "Tablet", task = true, target = helper, replyTo = waiting.id)
+            val sent = service.send(response.attempt(null), modern)
+            assertEquals(modern, sent.isUser)
+            assertTrue(sent.unread)
+            assertNotEquals(first.id, sent.id)
+            waitFor(first.id, Turn.State.Clarified)
+            val result = waitFor(sent.id, Turn.State.Answered)
+            assertTrue("12 checks" in result.answer && "assign" in result.answer)
+            assertTrue(service.inbox(parent).any { it.id == result.id })
+            val late = runCatching { service.send(response.copy(body = "Too late").attempt(null), modern) }
+            assertEquals(Failure.Remote, (late.exceptionOrNull() as LinkException).failure)
+            service.collect(result)
+            assertFalse(service.inbox(parent).any { it.id == result.id })
+            service.resume(paused)
+            assertTrue("28 parsing" in waitFor(second.id, Turn.State.Answered).answer)
+            val running = follow("Wait to stop")
+            service.cancel(running)
+            waitFor(running.id, Turn.State.Cancelled)
+            val direct = service.start(
+                AgentMessage(parent, "orbit", "Open a conversation", tab = modern).attempt(null), modern,
+            )
+            assertNotEquals(helper, direct)
+            assertTrue((bridge.request(Request.text(parent)) as Reply.Text).text.isBlank())
+        }
+    }
+
+    @Test fun dismissOnlyReviewedQuestionRevisionWithoutWritingToTerminal() = isolated {
+        connect().use { bridge ->
+            val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
+            bridge.start()
+            val service = Consultations(bridge::request)
+            if (service.overview() == null) {
+                // A closed optional substream on 0.10 must leave the link usable.
+                assertTrue(bridge.ping() >= 0)
+                return@use
+            }
+            val script = """
+                printf '\033]7501;state=working:app=pi\007'
+                "${'$'}MOONSHIP_EXE" signal open f1 2
+                read -r _
+                "${'$'}MOONSHIP_EXE" signal resolve f1 1
+                exec cat
+            """.trimIndent()
+            val id = (bridge.request(Request.open(listOf("sh", "-c", script), home.path)) as Reply.Opened).id
+            suspend fun questions(n: Int): Facts {
+                while (true) {
+                    val next = sidebar.receive()
+                    if (next is Reply.Info && next.facts.id == id && next.facts.openAsyncQuestions == n) {
+                        return next.facts
+                    }
+                }
+            }
+            val first = questions(2)
+            assertEquals("working", first.status)
+            assertTrue(first.needsAttention)
+            bridge.write(id, byteArrayOf(10))
+            val latest = questions(1)
+            assertNotEquals(first.questionRevision, latest.questionRevision)
+            assertTrue(runCatching { service.dismiss(first) }.exceptionOrNull() is LinkException)
+            service.dismiss(latest)
+            assertFalse(questions(0).needsAttention)
+            assertTrue((bridge.request(Request.text(id)) as Reply.Text).text.isBlank())
+        }
+    }
+
     @Test fun projectsReviewExactStagedBytesHistoryFoldersAndWorktrees() = isolated {
         val repo = TestRepository(File(home, "Notes"))
         val original = "title\n"

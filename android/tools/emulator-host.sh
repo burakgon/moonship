@@ -9,7 +9,10 @@ root=${2:?expected a fresh fixture directory}
 [[ "$binary" = /* && -x "$binary" && "$root" = /* ]]
 mkdir -m 700 -- "$root"
 mkdir -m 700 -- "$root/control" "$root/home"
-touch "$root/control/private"
+touch "$root/control/private" "$root/home/.moonship-android-fixture"
+mkdir -m 700 -- "$root/home/bin" "$root/home/config" "$root/home/config/moonship" "$root/home/config/moonship/agents"
+install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/bin/codex"
+install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/config/moonship/agents/orbit"
 printf 'guest:x:%s:%s:Guest:/home/guest:/bin/sh\n' "$(id -u)" "$(id -g)" > "$root/passwd"
 printf 'guest:x:%s:\n' "$(id -g)" > "$root/group"
 printf '127.0.0.1 localhost\n' > "$root/hosts"
@@ -23,7 +26,7 @@ exec bwrap --unshare-all --share-net --die-with-parent --new-session \
     --ro-bind "$root/hosts" /etc/hosts --dev /dev --proc /proc --tmpfs /tmp \
     --bind "$root/home" /home/guest --bind "$root/control" /control \
     --ro-bind "$binary" /moonship --ro-bind "$root/test-host" /test-host \
-    --chdir /home/guest --clearenv --setenv PATH /usr/bin --setenv HOME /home/guest \
+    --chdir /home/guest --clearenv --setenv PATH /home/guest/bin:/usr/bin --setenv HOME /home/guest \
     --setenv MOONSHIP_RUNTIME_DIR /home/guest/runtime --setenv MOONSHIP_SETTINGS /home/guest/config/settings \
     --setenv MOONSHIP_RESTORE /home/guest/state --setenv XDG_CONFIG_HOME /home/guest/config \
     --setenv SHELL /bin/sh --setenv TERM xterm-256color --setenv LANG C.UTF-8 \

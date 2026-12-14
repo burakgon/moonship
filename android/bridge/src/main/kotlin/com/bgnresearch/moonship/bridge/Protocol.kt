@@ -177,6 +177,7 @@ data class Turn(
     val answer: String,
 ) {
     enum class State { Running, Answered, Failed, Cancelled, Queued, NeedsInput, Paused, Clarified, Stopping }
+    override fun toString() = "Turn(terminal=$terminal, number=$number, state=$state)"
 }
 
 data class Position(val row: Long, val column: Int)

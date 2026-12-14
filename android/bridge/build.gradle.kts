@@ -79,9 +79,13 @@ androidComponents.onVariants { variant ->
 }
 
 val testBinary = providers.environmentVariable("MOONSHIP_TEST_BIN")
+val testOverview = providers.environmentVariable("MOONSHIP_TEST_OVERVIEW").orElse("auto")
 tasks.withType<Test>().configureEach {
     if (testBinary.isPresent) {
+        inputs.property("testOverview", testOverview)
+        environment("MOONSHIP_TEST_OVERVIEW", testOverview.get())
         inputs.file(testBinary)
+        inputs.file(rootProject.file("tools/agent-fixture.sh"))
         outputs.upToDateWhen { false }
         environment("MOONSHIP_TEST_BIN", testBinary.get())
     }
