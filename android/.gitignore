@@ -1,0 +1,16 @@
+# Generated outputs and local tooling
+.gradle/
+.kotlin/
+.idea/
+.cxx/
+build/
+target/
+local.properties
+*.iml
+captures/
+.externalNativeBuild/
+# Signing credentials and installation artifacts belong outside Git.
+*.keystore
+*.jks
+*.apk
+*.aab

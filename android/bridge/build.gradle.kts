@@ -1,0 +1,79 @@
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
+plugins {
+    id("com.android.library")
+}
+
+android {
+    namespace = "com.bgnresearch.moonship.bridge"
+    compileSdk = 37
+    buildToolsVersion = "37.0.0"
+    ndkVersion = "30.0.16248370"
+
+    defaultConfig {
+        minSdk = 26
+        consumerProguardFiles("consumer-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20261213")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+}
+
+// This process is independent of Cargo and the desktop workspace. Android
+// does not expose a raw, client-authenticated QUIC stream via Cronet.
+abstract class BuildTransport @Inject constructor(
+    private val process: ExecOperations
+) : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val source: DirectoryProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
+    abstract val ndk: RegularFileProperty
+    @get:OutputDirectory abstract val libraries: DirectoryProperty
+
+    @TaskAction fun build() {
+        val tools = ndk.get().asFile.parentFile.resolve("toolchains/llvm/prebuilt")
+            .listFiles()?.single { it.resolve("bin/clang").isFile || it.resolve("bin/clang.exe").isFile }
+            ?: error("Install the Android NDK")
+        val name = "libmoonship_link.so"
+        for ((abi, arch, triple) in listOf(
+            Triple("arm64-v8a", "arm64", "aarch64-linux-android"),
+            Triple("x86_64", "amd64", "x86_64-linux-android"),
+        )) {
+            val clang = tools.resolve("bin/${triple}26-clang")
+            val output = temporaryDir.resolve(name)
+            process.exec {
+                workingDir(source)
+                environment(mapOf(
+                    "GOOS" to "android", "GOARCH" to arch, "CGO_ENABLED" to "1",
+                    "CC" to (if (clang.isFile) clang else File("$clang.cmd")).absolutePath,
+                    "GOWORK" to "off",
+                ))
+                val link = "-Wl,-soname,$name,-z,relro,-z,now,-z,noexecstack,-z,max-page-size=16384,-z,common-page-size=16384"
+                commandLine("go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath",
+                    "-buildmode=c-shared", "-ldflags=-s -w -buildid= -extldflags=$link", "-o", output, ".")
+            }
+            output.copyTo(libraries.get().file("$abi/$name").asFile, overwrite = true)
+        }
+    }
+}
+
+val transport = tasks.register<BuildTransport>("buildTransport") {
+    source.set(layout.projectDirectory.dir("src/main/go"))
+    ndk.set(androidComponents.sdkComponents.ndkDirectory.map { it.file("source.properties") })
+    libraries.set(layout.buildDirectory.dir("generated/linkJni"))
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(transport, BuildTransport::libraries)
+}
