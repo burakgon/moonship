@@ -1762,7 +1762,7 @@ impl Bar {
         let folded = self.machines.folded();
         // Leave room for the actual terminals, even with a full backlog.
         let (mut strip, mut entries) = (None, Vec::new());
-        let waiting = if folded { Vec::new() } else { self.attention() };
+        let waiting = if folded || self.section == Some(Tool::Agents) { Vec::new() } else { self.attention() };
         if !waiting.is_empty() {
             let top = y;
             let limit = if size.1 < px(272.) as usize {
@@ -1991,7 +1991,7 @@ impl Bar {
             None => (self.name(id), chrome.label),
         };
         marks.push(Mark::Label { text, style: Style::Title, x: text_x, y: base, width: title_room, align: Align::Start, color });
-        let message = if told { self.message(id) } else { "" };
+        let message = if told { self.row_subtitle(id) } else { "" };
         if !message.is_empty() {
             let color = if unseen { chrome.label } else { chrome.secondary };
             marks.push(Mark::Label { text: Cow::Borrowed(message), style: Style::Message, x: text_x, y: rect.y + px(size::MESSAGE_BASE), width: room, align: Align::Start, color });

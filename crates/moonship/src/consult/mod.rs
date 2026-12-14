@@ -244,6 +244,25 @@ impl Book {
         self.pending_for(terminal).filter(|t| t.state == State::Paused)
     }
 
+    /// A short answer to a clarification ("Tablet") is not a new subject.
+    /// Walk the execution order, not receipt numbers. A clarification can
+    /// run ahead of already queued messages, and only follows Clarified.
+    /// This is solely a display preview. Never substitute it in a turn,
+    /// the provider's context or the opening agent's inbox.
+    fn subject(&self, index: usize) -> &str {
+        let t = &self.0[index];
+        let mut subject = &t.question.text;
+        for previous in self.0[..index].iter().rev().filter(|p| p.terminal == t.terminal) {
+            if previous.state != State::Clarified || previous.number >= t.number
+                || previous.question.parent != t.question.parent
+                || previous.question.task != t.question.task {
+                break;
+            }
+            subject = &previous.question.text;
+        }
+        subject
+    }
+
     /// Overview for a human using the App. A helper's terminal can close
     /// before its result is reviewed. Keep every open or uncollected turn
     /// and the latest result per helper, without transferring large prompts,
@@ -257,11 +276,11 @@ impl Book {
             }
             short
         }
-        self.0.iter().rev().filter(|t| {
+        self.0.iter().enumerate().rev().filter(|(_, t)| {
             t.open() || t.unread || self.latest(t.terminal).is_some_and(|last| last.id == t.id)
-        }).map(|t| {
+        }).map(|(index, t)| {
             let mut row = t.clone();
-            row.question.text = preview(&t.question.text);
+            row.question.text = preview(self.subject(index));
             row.question.key.clear();
             row.answer = preview(&t.answer);
             row
@@ -614,5 +633,40 @@ impl Call {
             19 => Self::StartIn { tab:match r.u32()? { 0=>false,1=>true,_=>return None }, question:Question::read(r)?,env:r.strs()? },
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    fn message(terminal: u32, number: u32, text: &str, state: State) -> Turn {
+        Turn {
+            id: format!("{terminal}-{number}"), terminal, number,
+            depth: 1, user: false, unread: true, ran: false, history_shortened: false,
+            question: Question { parent: 42, text: text.into(), key: "sensitive".into(), ..Default::default() },
+            state, answer: String::new(),
+        }
+    }
+
+    #[test]
+    fn clarification_titles_follow_execution_without_rewriting_input_or_another_task() {
+        let mut book=Book::default();
+        book.push(message(2, 1, "Check the layout", State::NeedsInput), None);
+        book.push(message(3, 1, "Other terminal", State::Answered), None);
+        book.push(message(2, 2, "Run tests", State::Paused), None);
+        book.push(message(2, 3, "Phone", State::Running), None);
+        book.finish("2-3", State::NeedsInput, "Which view?".into(),true).unwrap();
+        book.push(message(2, 4, "Settings", State::Running), None);
+        let before = book.clone();
+        let rows = book.overview();
+        assert_eq!(book,before);
+        assert!(rows.iter().all(|t| t.question.key.is_empty()));
+        let subject = |id:&str| rows.iter().find(|r|r.id==id).unwrap().question.text.as_str();
+        assert_eq!(subject("2-4"),"Check the layout");
+        assert_eq!(subject("3-1"),"Other terminal");
+        assert_eq!(subject("2-2"),"Run tests");
+        assert_eq!(book.current(2).unwrap().question.text, "Settings");
+        assert_eq!(book.history(2)[2].question.text, "Phone");
     }
 }

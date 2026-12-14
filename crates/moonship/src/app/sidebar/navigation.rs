@@ -297,3 +297,25 @@ impl Bar {
         }
     }
 }
+
+impl Bar {
+    pub(super) fn row_subtitle(&self, id: u32) -> &str {
+        let message = self.message(id);
+        let Some(facts) = self
+            .agent(id)
+            .filter(|f| f.conversation && !message.is_empty() && f.questions == 0)
+        else {
+            return message;
+        };
+        match facts.status.as_str() {
+            "blocked" => "Waiting for your reply",
+            "working" if message.starts_with("Task · ") => "Working on your task",
+            "working" => "Finding an answer",
+            "done" if message.starts_with("Task · ") => "Task complete",
+            "done" => "Answer ready",
+            "error" => "Review the error",
+            "idle" => "Stopped",
+            _ => message,
+        }
+    }
+}

@@ -153,13 +153,16 @@ impl Canvas<'_> {
             canvas.button(a, rect(right, y, w, h), s, strong, true);
             right -= px(8.);
         };
-        if self.ui.source.is_some() && !self.ui.help && (!nested || split) {
-            if self.ui.composing.is_none() {
-                if self.small {
-                    action(self, NewTask, 78., "+  Task", true);
-                } else {
-                    action(self, NewTask, 105., "+  New task", true);
-                }
+        if self.ui.source.is_some()
+            && !self.ui.help
+            && self.ui.composing.is_none()
+            && self.ui.launcher.is_none()
+            && (!nested || split)
+        {
+            if self.small {
+                action(self, NewTask, 78., "+  Task", true);
+            } else {
+                action(self, NewTask, 105., "+  New task", true);
             }
             if self.small {
                 action(self, NewTab, 76., "Agent tab", false);
@@ -167,10 +170,14 @@ impl Canvas<'_> {
                 action(self, NewTab, 106., "Agent tab", false);
             }
         }
-        if !self.ui.help && r.width >= px(577.) {
+        if !nested && r.width >= px(577.) {
             action(self, Help, 54., "Help", false);
         }
-        if !self.ui.help && r.width >= px(481.) {
+        if !self.ui.help
+            && self.ui.composing.is_none()
+            && self.ui.launcher.is_none()
+            && r.width >= px(481.)
+        {
             action(self, Refresh, 72., "Refresh", false);
         }
         let title = if self.ui.composing.is_some() {
@@ -249,6 +256,35 @@ impl Canvas<'_> {
                 rect(r.x, top + px(14.), px(158.).min(r.width), px(34.)),
                 action,
                 true,
+                true,
+            );
+        } else if !self.ui.query.value.is_empty() || self.ui.filter != Filter::All {
+            let searching = !self.ui.query.value.is_empty();
+            line(
+                self,
+                0.,
+                32.,
+                if searching {
+                    "No matching conversations"
+                } else {
+                    "Nothing in this view"
+                },
+                Style::Dialog,
+                c.label,
+            );
+            self.button(
+                if searching {
+                    Action::Clear
+                } else {
+                    Action::Filter(Filter::All)
+                },
+                rect(r.x, y + px(50.), px(163.), px(33.)),
+                if searching {
+                    "Clear search"
+                } else {
+                    "All conversations"
+                },
+                false,
                 true,
             );
         } else {

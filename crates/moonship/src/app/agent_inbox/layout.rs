@@ -525,7 +525,11 @@ impl Canvas<'_> {
         } else if loading {
             "Loading updates…"
         } else if self.ui.detail.is_some() || self.ui.help || self.ui.composing.is_some() {
-            "Select a task to switch conversations"
+            if rows.is_empty() {
+                ""
+            } else {
+                "Select a conversation to open it"
+            }
         } else if self.small {
             "↑ ↓  Select       ↵  Open       Esc  Close"
         } else {
@@ -973,13 +977,25 @@ impl Detail {
                 ));
             }
             entries.push((
-                if answered {
-                    "Original request"
+                if t.number > 1 && t.user {
+                    "Your message"
+                } else if t.number > 1 {
+                    "Latest message"
                 } else {
                     "Request"
                 },
                 q.text.as_str(),
             ));
+            if !self.expanded
+                && t.number > 1
+                && self.full.is_some()
+                && let Some(initial) = e.turn.as_ref()
+                && !q
+                    .text
+                    .starts_with(initial.question.text.trim_end_matches('…'))
+            {
+                entries.push(("Request", initial.question.text.as_str()));
+            }
             if self.expanded {
                 for earlier in &self.history {
                     if !earlier.answer.trim().is_empty() {

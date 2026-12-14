@@ -4205,6 +4205,7 @@ impl Viewer {
         let step = if self.turning { self.step_at(started) } else { self.stilled };
         if let Some(bar) = &mut self.bar {
             use sidebar::Tool;
+            let previous = bar.section;
             bar.section = if self.inbox.as_ref().is_some_and(|i| i.visible) { Some(Tool::Agents) }
                 else if self.files.is_some() { Some(Tool::Files) }
                 else if self.changes.is_some() { Some(Tool::Changes) }
@@ -4213,6 +4214,9 @@ impl Viewer {
                 else if self.switching.as_ref().is_some_and(|s| s.has_servers()) { Some(Tool::Servers) }
                 else if self.switching.as_ref().is_some_and(|s| s.has_ports()) { Some(Tool::Ports) }
                 else { None };
+            if previous != bar.section {
+                bar.lay_out(self.size, self.glyphs.scale);
+            }
             bar.spin(step);
             bar.measure(&mut self.glyphs);
         }
