@@ -3789,6 +3789,10 @@ final class Flows: XCTestCase {
         }
         let browser = toggle("agent-tab-browser")
         capture(turkish ? "Sekme izinleri" : "Tab options")
+        XCTAssertTrue(browser.isHittable, app.debugDescription)
+        if !large, app.buttons["agent-tab-open"].firstMatch.exists {
+            XCTAssertLessThan(browser.frame.midY, app.buttons["agent-tab-open"].firstMatch.frame.minY, app.debugDescription)
+        }
         XCTAssertEqual(browser.value as? String, "0")
         browser.tap()
         waitForValue("1", of: browser)

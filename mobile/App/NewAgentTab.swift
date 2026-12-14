@@ -104,105 +104,59 @@ struct NewAgentTab: View {
         default: String(localized: "No extra access")
         }
     }
+    private enum Row: Hashable { case destination, programs, questions, browser, command, action }
+    @State private var visible: Row?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        List {
-            Section {
-                DisclosureGroup {
-                    Text(verbatim: source.folder).font(.subheadline)
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                } label: {
-                    HStack(spacing: 12) {
-                        if !size.isAccessibilitySize {
-                            Image(systemName: "folder").foregroundStyle(theme.interfaceTint)
-                                .accessibilityHidden(true)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 11) {
+                    destination.id(Row.destination)
+                    if !current {
+                        Label(
+                            "The computer or folder changed. Check your tabs before starting again.",
+                            systemImage: "exclamationmark.triangle")
+                        Button("Go back") { dismiss() }.frame(minHeight: 44)
+                    } else if let programs {
+                        picker(programs).id(Row.programs).disabled(locked)
+                        if let agent = source.chosen {
+                            if agent != .opencode {
+                                permission {
+                                    grant("Show questions in Inbox", $source.questions, "agent-tab-questions")
+                                } note: {
+                                    questionNote(agent)
+                                }.id(Row.questions)
+                            }
+                            permission {
+                                grant("Share browser tools", $source.browser, "agent-tab-browser")
+                            } note: {
+                                Text(
+                                    "Read and control this tab’s desktop browser, including signed-in sites."
+                                )
+                            }.id(Row.browser)
+                        } else {
+                            other.id(Row.command)
                         }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: source.folder.split(separator: "/").last.map(String.init) ?? "/")
-                                .font(.headline).lineLimit(2).truncationMode(.middle)
-                            Text(verbatim: host.profile.name).font(.subheadline).foregroundStyle(.secondary)
-                        }.accessibilityElement(children: .combine)
-                    }.frame(minHeight: 44)
-                }.accessibilityIdentifier("agent-tab-target")
-            }
-            if !current {
-                Section {
-                    Label(
-                        "The computer or folder changed. Check your tabs before starting again.",
-                        systemImage: "exclamationmark.triangle")
-                    Button("Go back") { dismiss() }
-                }
-            } else if let programs {
-                Section {
-                    if size.isAccessibilitySize {
-                        ForEach(programs) { program in option(program, program.name) }
-                        option(nil, String(localized: "Other"))
-                    } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 122, maximum: 260), spacing: 7)], spacing: 7) {
-                            ForEach(programs) { program in option(program, program.name) }
-                            option(nil, String(localized: "Other"))
-                        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    } else if issue == nil {
+                        ProgressView("Checking installed agents…")
                     }
-                } header: {
-                    Text("Choose an agent")
-                } footer: {
-                    if programs.isEmpty {
-                        Text("No supported program was found on this computer.")
-                    } else if source.chosen != nil {
-                        Text("Find tools, delegate work and check replies. The connection lasts for this tab.")
-                    }
-                }.disabled(locked)
-                if let agent = source.chosen {
-                    if agent != .opencode {
-                        Section {
-                            grant("Show questions in Inbox", $source.questions, "agent-tab-questions")
-                        } header: {
-                            Text("For this tab only")
-                        } footer: {
-                            questionNote(agent)
-                        }.disabled(locked)
-                    }
-                    Section {
-                        grant("Share browser tools", $source.browser, "agent-tab-browser")
-                    } footer: {
-                        Text(
-                            "Let the agent read and control this tab’s pages, including signed-in sites. Requires the desktop browser."
-                        )
-                    }.disabled(locked)
-                } else {
-                    Section("Connect with MCP") {
-                        Text("Choose stdio in your client. Use moonship as the command and mcp as its only argument.")
-                        LabeledContent {
-                            Button {
-                                UIPasteboard.general.setItems(
-                                    [["public.utf8-plain-text": "moonship mcp"]],
-                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
-                                copied = true
-                            } label: {
-                                if copied {
-                                    Label("Copied", systemImage: "checkmark")
-                                } else {
-                                    Label("Copy command", systemImage: "doc.on.doc")
-                                }
-                            }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                                .accessibilityIdentifier("agent-tab-copy")
-                        } label: {
-                            Text(verbatim: "moonship mcp").font(.body.monospaced())
-                        }
-                        Text(
-                            "Start your client in a Moonship terminal on this computer. Ask it to list the tools it can use."
-                        )
+                    if current && (scrollAction || source.chosen == nil), issue != nil || source.chosen != nil {
+                        action.id(Row.action)
                     }
                 }
-            } else if issue == nil {
-                ProgressView("Checking installed agents…")
+                .scrollTargetLayout()
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+                .frame(maxWidth: 660, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            if current && (scrollAction || source.chosen == nil), issue != nil || source.chosen != nil {
-                Section { action }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            .scrollPosition(id: $visible, anchor: .center)
             if current && !scrollAction && source.chosen != nil {
-                action.padding(.vertical, 10).padding(.horizontal).background(.bar)
+                Divider()
+                action.padding(.vertical, 8).padding(.horizontal)
+                    .frame(maxWidth: 660)
             }
         }
         .navigationTitle("New agent tab").navigationBarTitleDisplayMode(.inline)
@@ -232,9 +186,95 @@ struct NewAgentTab: View {
         }
     }
 
+    private var destination: some View {
+        DisclosureGroup {
+            Text(verbatim: source.folder).font(.subheadline)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+        } label: {
+            HStack(spacing: 12) {
+                if !size.isAccessibilitySize {
+                    Image(systemName: "folder").foregroundStyle(theme.interfaceTint)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: source.folder.split(separator: "/").last.map(String.init) ?? "/")
+                        .font(.headline).lineLimit(2).truncationMode(.middle)
+                    Text(verbatim: host.profile.name).font(.subheadline).foregroundStyle(.secondary)
+                }.accessibilityElement(children: .combine)
+            }.frame(minHeight: 44)
+        }.padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 16))
+            .accessibilityIdentifier("agent-tab-target")
+    }
+
+    private func picker(_ programs: [Program]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Choose an agent").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if size.isAccessibilitySize {
+                ForEach(programs) { program in option(program, program.name) }
+                option(nil, String(localized: "Other"))
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: size > .large ? 140 : 104, maximum: 260), spacing: 7)],
+                    spacing: 7
+                ) {
+                    ForEach(programs) { program in option(program, program.name) }
+                    option(nil, String(localized: "Other"))
+                }
+            }
+            Group {
+                if programs.isEmpty {
+                    Text("No supported program was found on this computer.")
+                } else if source.chosen != nil {
+                    Text("Find tools and delegate work for this tab only.")
+                }
+            }.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func permission<Control: View, Note: View>(
+        @ViewBuilder _ control: () -> Control,
+        @ViewBuilder note: () -> Note
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            control().disabled(locked)
+            note().font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 9)
+        .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 16))
+    }
+
+    private var other: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Connect with MCP").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("Choose stdio in your client. Use moonship as the command and mcp as its only argument.")
+            LabeledContent {
+                Button {
+                    UIPasteboard.general.setItems(
+                        [["public.utf8-plain-text": "moonship mcp"]],
+                        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                    copied = true
+                } label: {
+                    if copied {
+                        Label("Copied", systemImage: "checkmark")
+                    } else {
+                        Label("Copy command", systemImage: "doc.on.doc")
+                    }
+                }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("agent-tab-copy")
+            } label: {
+                Text(verbatim: "moonship mcp").font(.body.monospaced())
+            }
+            Text(
+                "Start your client in a Moonship terminal on this computer. Ask it to list the tools it can use."
+            )
+        }.font(.subheadline).fixedSize(horizontal: false, vertical: true)
+    }
+
     @ViewBuilder private func questionNote(_ agent: Program) -> some View {
         switch agent {
-        case .codex: Text("Codex also sends your prompts to a local hook. Moonship keeps no prompt text.")
+        case .codex: Text("Codex sends prompts to a local hook. Moonship discards the text.")
         case .pi: Text("Report requests from supported question tools in Pi.")
         case .claude: Text("Answer Claude’s questions in its terminal.")
         case .opencode: EmptyView()
@@ -243,7 +283,7 @@ struct NewAgentTab: View {
 
     private func grant(_ title: LocalizedStringKey, _ isOn: Binding<Bool>, _ key: String) -> some View {
         Button {
-            withAnimation(.snappy(duration: 0.18)) { isOn.wrappedValue.toggle() }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { isOn.wrappedValue.toggle() }
         } label: {
             HStack(spacing: 12) {
                 Text(title).fixedSize(horizontal: false, vertical: true)
@@ -268,6 +308,7 @@ struct NewAgentTab: View {
             HStack(spacing: 4) {
                 Text(verbatim: label)
                     .font(size.isAccessibilitySize ? .body : .subheadline.weight(.medium))
+                    .minimumScaleFactor(size.isAccessibilitySize ? 1 : 0.90)
                     .foregroundStyle(value == source.chosen ? theme.interfaceTint : Color.primary)
                     .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
@@ -275,7 +316,7 @@ struct NewAgentTab: View {
                     Image(systemName: "checkmark").font(.footnote.bold()).foregroundStyle(theme.interfaceTint)
                         .accessibilityHidden(true)
                 }
-            }.padding(.horizontal, size.isAccessibilitySize ? 0 : 11)
+            }.padding(.horizontal, size.isAccessibilitySize ? 0 : 7)
                 .frame(maxWidth: .infinity, minHeight: 46)
                 .background {
                     if !size.isAccessibilitySize {

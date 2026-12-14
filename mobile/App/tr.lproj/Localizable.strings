@@ -1939,13 +1939,12 @@
 "Checking installed agents…" = "Kurulu ajanlar kontrol ediliyor…";
 "Choose an agent" = "Ajan seç";
 "Choose stdio in your client. Use moonship as the command and mcp as its only argument." = "İstemcinde stdio seç. Komut alanına moonship, bağımsız değişken alanına yalnızca mcp yaz.";
-"Codex also sends your prompts to a local hook. Moonship keeps no prompt text." = "Codex, yazdığın istemleri de bilgisayardaki bildirim aracına iletir. Moonship istem metnini saklamaz.";
+"Codex sends prompts to a local hook. Moonship discards the text." = "Codex istemlerini yerel bir araca da iletir. Moonship istem metnini saklamaz.";
 "Connect with MCP" = "MCP ile bağlan";
 "Copy command" = "Komutu kopyala";
-"Find tools, delegate work and check replies. The connection lasts for this tab." = "Ajan araçları bulabilir, görev verebilir ve yanıtları takip edebilir. Bağlantı sekmeyle birlikte kapanır.";
-"For this tab only" = "Yalnızca bu sekmede";
+"Find tools and delegate work for this tab only." = "Ajan bu sekmede araçları bulabilir ve görev verebilir.";
 "Go back" = "Geri dön";
-"Let the agent read and control this tab’s pages, including signed-in sites. Requires the desktop browser." = "Ajan bu sekmedeki sayfaları okuyup kontrol edebilir. Hesabının açık olduğu siteler de buna dahildir. Masaüstü tarayıcısı gerekir.";
+"Read and control this tab’s desktop browser, including signed-in sites." = "Ajan masaüstünde bu sekmedeki siteleri okuyup yönetebilir. Açık oturumlar da buna dahildir.";
 "New agent tab" = "Yeni ajan sekmesi";
 "No confirmation. Retry to check this exact tab." = "Yanıt gelmedi. Aynı sekmeyi kontrol etmek için tekrar dene.";
 "No extra access" = "Ek izin yok";
