@@ -59,6 +59,7 @@ func TestEmulatorHost(t *testing.T) {
 		}
 	}()
 	prepareSimulatorImages(t)
+	screens := loadVideoFixture(t)
 	if _, err := os.Stat("/desktop-fixture.py"); err == nil {
 		startDesktop(t, ctx)
 	} else {
@@ -74,7 +75,7 @@ func TestEmulatorHost(t *testing.T) {
 			if err != nil {
 				return
 			}
-			go emulatorDirect(ctx, a, session, hello)
+			go emulatorDirect(ctx, a, session, hello, screens)
 		}
 	}()
 	makeCard := func() {
@@ -350,7 +351,7 @@ func (b fixtureBlocks) Write(data []byte) (int, error) {
 	return total, nil
 }
 
-func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hello []byte) {
+func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hello []byte, screens *videoFixture) {
 	defer conn.CloseWithError(0, "")
 	certs := conn.ConnectionState().TLS.PeerCertificates
 	if len(certs) != 1 {
@@ -391,6 +392,8 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 	case 2:
 		_, _ = s.Write([]byte{1})
 		_, _ = io.CopyN(output, s, 8)
+	case 4, 5, 6:
+		screens.serve(conn.Context(), s, head[9], leaf.RawSubjectPublicKeyInfo)
 	case 7:
 		previewDirect(s)
 	case 9:
