@@ -126,6 +126,9 @@ struct AgentInboxView: View {
         }
         .navigationTitle("Agent Inbox").navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if let host = fleet.current, host.profile.mode == .moonship, let terminal = host.selectedTerminal {
+                ToolbarItem(placement: .primaryAction) { AgentTabLink(host: host, terminal: terminal) }
+            }
             if !pushed {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)

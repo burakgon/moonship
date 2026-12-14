@@ -1,0 +1,368 @@
+import MoonshipBridge
+import SwiftUI
+
+/// Bind the source and all access choices to the same visible terminal.
+/// Even canonically equivalent folder names can be different on Linux.
+struct AgentTabSelection {
+    let target: InboxTarget
+    let terminal: TerminalID
+    let identity: ObjectIdentifier
+    let folder: String
+    private(set) var chosen: AgentSetup.Program?
+    var browser = false
+    var questions = false
+    private(set) var pending: AgentTab?
+
+    @MainActor init(_ host: Computer, _ terminal: Terminal) {
+        target = InboxTarget(host)
+        self.terminal = terminal.id
+        identity = ObjectIdentifier(terminal)
+        folder = terminal.facts.folder
+    }
+
+    @MainActor func current(_ fleet: Fleet) -> Bool {
+        guard let host = target.resolve(fleet), host === fleet.current, host.selected == terminal,
+            let item = host.terminals[terminal], ObjectIdentifier(item) == identity,
+            !item.isClosing, folder.hasPrefix("/")
+        else { return false }
+        return item.facts.folder.utf8.elementsEqual(folder.utf8)
+    }
+
+    mutating func choose(_ value: AgentSetup.Program?) {
+        guard pending == nil else { return }
+        chosen = value
+        browser = false
+        questions = false
+    }
+
+    mutating func clear() {
+        pending = nil
+        choose(nil)
+    }
+
+    @MainActor mutating func begin(in fleet: Fleet) -> AgentTab? {
+        guard current(fleet), let chosen else { return nil }
+        if let pending { return pending }
+        let tab = AgentTab(
+            parent: terminal, folder: folder, agent: chosen, browser: browser,
+            questions: questions && chosen != .opencode)
+        pending = tab
+        return tab
+    }
+    mutating func rejected() { pending = nil }
+}
+
+struct AgentTabLink: View {
+    let host: Computer
+    let terminal: Terminal
+    var body: some View {
+        NavigationLink {
+            NewAgentTab(host: host, terminal: terminal, pushed: true)
+        } label: {
+            Label("New agent tab", systemImage: "plus.bubble")
+        }
+        .disabled(!host.canInteract || host.agentOpening != nil || terminal.facts.folder.isEmpty)
+        .accessibilityIdentifier("new-agent-tab")
+    }
+}
+
+struct NewAgentTab: View {
+    typealias Program = AgentSetup.Program
+    let host: Computer
+    let terminal: Terminal
+    let pushed: Bool
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.verticalSizeClass) private var vertical
+    @State private var source: AgentTabSelection
+    @State private var programs: [Program]?
+    @State private var issue: String?
+    @State private var reload = UUID()
+    @State private var owner: UUID?
+    @State private var copied = false
+    @State private var stale = false
+
+    init(host: Computer, terminal: Terminal, pushed: Bool) {
+        self.host = host
+        self.terminal = terminal
+        self.pushed = pushed
+        _source = State(initialValue: AgentTabSelection(host, terminal))
+    }
+
+    private var current: Bool { !stale && source.current(fleet) }
+    private var busy: Bool { host.agentOpening != nil }
+    private var locked: Bool { busy || !current || source.pending != nil || phase != .active }
+    private var scrollAction: Bool { size.isAccessibilitySize || vertical == .compact }
+    private var summary: String {
+        switch (source.questions, source.browser) {
+        case (true, true): String(localized: "Questions and browser")
+        case (true, false): String(localized: "Questions on")
+        case (false, true): String(localized: "Browser on")
+        default: String(localized: "No extra access")
+        }
+    }
+    var body: some View {
+        List {
+            Section {
+                DisclosureGroup {
+                    Text(verbatim: source.folder).font(.subheadline)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                } label: {
+                    HStack(spacing: 12) {
+                        if !size.isAccessibilitySize {
+                            Image(systemName: "folder").foregroundStyle(theme.interfaceTint)
+                                .accessibilityHidden(true)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: source.folder.split(separator: "/").last.map(String.init) ?? "/")
+                                .font(.headline).lineLimit(2).truncationMode(.middle)
+                            Text(verbatim: host.profile.name).font(.subheadline).foregroundStyle(.secondary)
+                        }.accessibilityElement(children: .combine)
+                    }.frame(minHeight: 44)
+                }.accessibilityIdentifier("agent-tab-target")
+            }
+            if !current {
+                Section {
+                    Label(
+                        "The computer or folder changed. Check your tabs before starting again.",
+                        systemImage: "exclamationmark.triangle")
+                    Button("Go back") { dismiss() }
+                }
+            } else if let programs {
+                Section {
+                    if size.isAccessibilitySize {
+                        ForEach(programs) { program in option(program, program.name) }
+                        option(nil, String(localized: "Other"))
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 122, maximum: 260), spacing: 7)], spacing: 7) {
+                            ForEach(programs) { program in option(program, program.name) }
+                            option(nil, String(localized: "Other"))
+                        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    }
+                } header: {
+                    Text("Choose an agent")
+                } footer: {
+                    if programs.isEmpty {
+                        Text("No supported program was found on this computer.")
+                    } else if source.chosen != nil {
+                        Text("Find tools, delegate work and check replies. The connection lasts for this tab.")
+                    }
+                }.disabled(locked)
+                if let agent = source.chosen {
+                    if agent != .opencode {
+                        Section {
+                            grant("Show questions in Inbox", $source.questions, "agent-tab-questions")
+                        } header: {
+                            Text("For this tab only")
+                        } footer: {
+                            questionNote(agent)
+                        }.disabled(locked)
+                    }
+                    Section {
+                        grant("Share browser tools", $source.browser, "agent-tab-browser")
+                    } footer: {
+                        Text(
+                            "Let the agent read and control this tab’s pages, including signed-in sites. Requires the desktop browser."
+                        )
+                    }.disabled(locked)
+                } else {
+                    Section("Connect with MCP") {
+                        Text("Choose stdio in your client. Use moonship as the command and mcp as its only argument.")
+                        LabeledContent {
+                            Button {
+                                UIPasteboard.general.setItems(
+                                    [["public.utf8-plain-text": "moonship mcp"]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                                copied = true
+                            } label: {
+                                if copied {
+                                    Label("Copied", systemImage: "checkmark")
+                                } else {
+                                    Label("Copy command", systemImage: "doc.on.doc")
+                                }
+                            }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                                .accessibilityIdentifier("agent-tab-copy")
+                        } label: {
+                            Text(verbatim: "moonship mcp").font(.body.monospaced())
+                        }
+                        Text(
+                            "Start your client in a Moonship terminal on this computer. Ask it to list the tools it can use."
+                        )
+                    }
+                }
+            } else if issue == nil {
+                ProgressView("Checking installed agents…")
+            }
+            if current && (scrollAction || source.chosen == nil), issue != nil || source.chosen != nil {
+                Section { action }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if current && !scrollAction && source.chosen != nil {
+                action.padding(.vertical, 10).padding(.horizontal).background(.bar)
+            }
+        }
+        .navigationTitle("New agent tab").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !pushed {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Refresh", systemImage: "arrow.clockwise") {
+                    issue = nil
+                    programs = nil
+                    source.clear()
+                    reload = UUID()
+                }.disabled(locked)
+            }
+        }
+        .task(id: reload) { await discover(reload) }
+        .onAppear { owner = UUID() }
+        .onDisappear { owner = nil }
+        .onChange(of: current) { _, value in
+            if !value {
+                stale = true
+                source.clear()
+            }
+        }
+    }
+
+    @ViewBuilder private func questionNote(_ agent: Program) -> some View {
+        switch agent {
+        case .codex: Text("Codex also sends your prompts to a local hook. Moonship keeps no prompt text.")
+        case .pi: Text("Report requests from supported question tools in Pi.")
+        case .claude: Text("Answer Claude’s questions in its terminal.")
+        case .opencode: EmptyView()
+        }
+    }
+
+    private func grant(_ title: LocalizedStringKey, _ isOn: Binding<Bool>, _ key: String) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.18)) { isOn.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: 12) {
+                Text(title).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Toggle(title, isOn: .constant(isOn.wrappedValue)).labelsHidden().fixedSize().allowsHitTesting(false)
+            }.frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Toggle(title, isOn: isOn).accessibilityIdentifier(key)
+        }
+    }
+
+    private func option(_ value: Program?, _ label: String) -> some View {
+        Button {
+            if source.chosen != value {
+                source.choose(value)
+                copied = false
+                issue = nil
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: label)
+                    .font(size.isAccessibilitySize ? .body : .subheadline.weight(.medium))
+                    .foregroundStyle(value == source.chosen ? theme.interfaceTint : Color.primary)
+                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if value == source.chosen {
+                    Image(systemName: "checkmark").font(.footnote.bold()).foregroundStyle(theme.interfaceTint)
+                        .accessibilityHidden(true)
+                }
+            }.padding(.horizontal, size.isAccessibilitySize ? 0 : 11)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background {
+                    if !size.isAccessibilitySize {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(
+                                value == source.chosen
+                                    ? theme.interfaceTint.opacity(0.14) : Color.secondary.opacity(0.11)
+                            )
+                            .stroke(value == source.chosen ? theme.interfaceTint.opacity(0.65) : .clear, lineWidth: 1)
+                    }
+                }.contentShape(.rect)
+        }.buttonStyle(.plain)
+            .accessibilityAddTraits(source.chosen == value ? .isSelected : [])
+            .accessibilityIdentifier("agent-tab-\(value?.rawValue ?? "other")")
+    }
+
+    private var action: some View {
+        VStack(spacing: 7) {
+            if let issue {
+                Text(verbatim: issue).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("agent-tab-issue")
+            }
+            if let program = source.chosen {
+                Text(verbatim: host.profile.name + "  ·  " + summary)
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(action: start) {
+                    Group {
+                        if busy {
+                            ProgressView()
+                        } else if source.pending != nil {
+                            Text("Retry this tab")
+                        } else {
+                            Text("Open \(program.name)")
+                        }
+                    }.frame(maxWidth: .infinity, minHeight: 34)
+                }.prominentAction().controlSize(.large)
+                    .disabled(busy || !current || phase != .active)
+                    .accessibilityIdentifier("agent-tab-open")
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private func discover(_ id: UUID) async {
+        guard current else { return }
+        do {
+            guard case .text(let raw) = try await host.request(.programs) else { throw BridgeFailure.malformed }
+            let list = try AgentTab.installed(raw)
+            guard !Task.isCancelled, id == reload, current else { return }
+            source.choose(list.first)
+            programs = list
+        } catch {
+            guard !Task.isCancelled, id == reload, current else { return }
+            issue = error.localizedDescription
+        }
+    }
+
+    private func start() {
+        guard !busy, phase == .active, let owner, let tab = source.begin(in: fleet) else { return }
+        let id = UUID()
+        host.agentOpening = id
+        issue = nil
+        Task { @MainActor in
+            defer { if host.agentOpening == id { host.agentOpening = nil } }
+            do {
+                guard case .opened(let opened) = try await host.request(.agentTab(tab)), opened > 0 else {
+                    throw BridgeFailure.malformed
+                }
+                guard host.agentOpening == id, self.owner == owner, current, phase == .active,
+                    source.pending?.key == tab.key
+                else { return }
+                fleet.panel = nil
+                host.selectOpened(opened)
+            } catch {
+                guard host.agentOpening == id, self.owner == owner, current, source.pending?.key == tab.key else {
+                    return
+                }
+                if case BridgeFailure.remote(let detail) = error {
+                    source.rejected()
+                    issue =
+                        detail == "malformed request"
+                        ? String(localized: "Update Moonship on this computer to open agent tabs.")
+                        : String(detail.prefix(256))
+                } else {
+                    issue = String(localized: "No confirmation. Retry to check this exact tab.")
+                }
+            }
+        }
+    }
+}

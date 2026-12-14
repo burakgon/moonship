@@ -3763,6 +3763,61 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.staticTexts[output].waitForExistence(timeout: 6), app.debugDescription)
     }
 
+    private func agentTabFlow(turkish: Bool, large: Bool) throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_AGENT_TABS"] == "1" else {
+            throw XCTSkip("Use the isolated simulator agent fixture.")
+        }
+        try start(turkish: turkish, large: large)
+        button("agents").tap()
+        button("new-agent-tab").tap()
+        let codex = button("agent-tab-codex")
+        XCTAssertTrue(codex.isHittable, app.debugDescription)
+        codex.tap()
+        capture(turkish ? "Yeni ajan" : "New agent")
+        func toggle(_ key: String) -> XCUIElement {
+            let element = app.switches[key].firstMatch
+            let confirm = app.buttons["agent-tab-open"].firstMatch
+            for _ in 0..<6 {
+                if element.exists, element.isHittable,
+                    !confirm.exists || element.frame.midY < confirm.frame.minY - 20 {
+                    break
+                }
+                presentedContent().swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(element.isHittable, app.debugDescription)
+            return element
+        }
+        let browser = toggle("agent-tab-browser")
+        capture(turkish ? "Sekme izinleri" : "Tab options")
+        XCTAssertEqual(browser.value as? String, "0")
+        browser.tap()
+        waitForValue("1", of: browser)
+        capture(turkish ? "Tarayıcı izni" : "Browser access")
+        let other = app.buttons["agent-tab-other"].firstMatch
+        for _ in 0..<5 where !other.isHittable { presentedContent().swipeDown() }
+        XCTAssertTrue(other.isHittable, app.debugDescription)
+        other.tap()
+        _ = visibleButton("agent-tab-copy")
+        capture(turkish ? "Diğer ajanlar" : "Other agents")
+        for _ in 0..<6 where !codex.isHittable { presentedContent().swipeDown() }
+        XCTAssertTrue(codex.isHittable, app.debugDescription)
+        codex.tap()
+        XCTAssertEqual(toggle("agent-tab-browser").value as? String, "0")
+        let questions = app.switches["agent-tab-questions"].firstMatch
+        for _ in 0..<4 where !questions.isHittable { presentedContent().swipeDown() }
+        XCTAssertTrue(questions.isHittable, app.debugDescription)
+        XCTAssertEqual(questions.value as? String, "0")
+        let open = visibleButton("agent-tab-open")
+        XCTAssertTrue(open.isEnabled, app.debugDescription)
+        open.tap()
+        let overview = button("terminal-overview")
+        XCTAssertTrue(overview.wait(for: \.label, toEqual: "Orbit agent, Studio", timeout: 6), app.debugDescription)
+        capture(turkish ? "Ajan sekmesi" : "Interactive tab")
+    }
+
+    func testInteractiveAgentTab() throws { try agentTabFlow(turkish: false, large: false) }
+    func testInteractiveAgentTabLargeText() throws { try agentTabFlow(turkish: true, large: true) }
+
     func testAgentInbox() throws { try inboxFlow(turkish: false, large: false) }
     func testAgentInboxLargeText() throws { try inboxFlow(turkish: true, large: true) }
 

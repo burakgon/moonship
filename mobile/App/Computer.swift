@@ -103,6 +103,7 @@ final class Computer: Identifiable {
     @ObservationIgnored private var directRetry = DirectRetry()
     var bridge: Bridge?
     var workspaceOpening: UUID?
+    var agentOpening: UUID?
     private let standaloneBrowser = Browser()
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
     private var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }

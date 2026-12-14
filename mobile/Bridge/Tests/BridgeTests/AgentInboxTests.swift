@@ -74,3 +74,35 @@ import Testing
             == Data([13, 0, 0, 0, 49, 7, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]))
     #expect(throws: BridgeFailure.self) { try Request.dismissQuestions(7, 0).encode() }
 }
+
+@Test func interactiveAgentTabBindsEveryOptionToTheSourceAndReceipt() throws {
+    let key = "aa1234567890abcd1234567890abcdef"
+    var w = Writer()
+    w.tag(54, 7)
+    w.string("/tmp/örnek")
+    w.string("pi")
+    w.u32(3)
+    w.string(key)
+    let tab = AgentTab(
+        parent: 7, folder: "/tmp/örnek", agent: .pi, browser: true, questions: true, key: key)
+    #expect(try Request.agentTab(tab).encode() == Data(little: UInt32(w.data.count)) + w.data)
+    for item in [
+        AgentTab(parent: 7, folder: "/tmp", agent: .opencode, questions: true),
+        AgentTab(parent: 7, folder: "relative", agent: .codex),
+        AgentTab(parent: 7, folder: "/tmp", agent: .claude, key: "short"),
+        AgentTab(parent: 7, folder: "/tmp", agent: .pi, key: key.uppercased()),
+        AgentTab(parent: 0, folder: "/tmp", agent: .pi),
+        AgentTab(parent: 4, folder: "/tmp/\u{202e}", agent: .pi),
+    ] {
+        #expect(throws: BridgeFailure.self) { try Request.agentTab(item).encode() }
+    }
+    let fresh = AgentTab(parent: 7, folder: "/tmp", agent: .codex)
+    #expect(!fresh.browser && !fresh.questions && fresh.key.count == 32)
+    #expect(try Request.agentTab(fresh).encode() == Request.agentTab(fresh).encode())
+    #expect(AgentTab(parent: 7, folder: "/tmp", agent: .codex).key != fresh.key)
+    let installed = try AgentTab.installed("other\tavailable\ncodex\tavailable\nclaude\tconfig-only\npi\tmissing\n")
+    #expect(installed == [.codex])
+    for invalid in ["pi\tavailable\npi\tmissing", "pi\tyes", "pi", "pi\tavailable\textra"] {
+        #expect(throws: BridgeFailure.self) { try AgentTab.installed(invalid) }
+    }
+}
