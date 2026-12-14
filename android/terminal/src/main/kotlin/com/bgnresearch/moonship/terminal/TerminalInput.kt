@@ -348,7 +348,7 @@ internal class TerminalInput(private val view: TerminalView) {
         }
         if (event.action != KeyEvent.ACTION_DOWN || KeyEvent.isModifierKey(keyCode)) return false
         if (event.repeatCount > 0) {
-            val previous = held[id] ?: return code(keyCode) != null || event.isPrintingKey
+            val previous = held[id] ?: return code(event) != null || event.isPrintingKey
             if (view.acceptsInput && event.downTime == previous.downTime)
                 view.sendStroke(previous.code, previous.modifiers, previous.text, TerminalKey.REPEAT)
             return true
@@ -369,7 +369,7 @@ internal class TerminalInput(private val view: TerminalView) {
             event.isShiftPressed && keyCode == KeyEvent.KEYCODE_PAGE_UP -> { view.scrollRows(-view.pageStep); return true }
             event.isShiftPressed && keyCode == KeyEvent.KEYCODE_PAGE_DOWN -> { view.scrollRows(view.pageStep); return true }
         }
-        val special = code(keyCode)
+        val special = code(event)
         var mods = event.terminalModifiers()
         var text = ""
         if (special == null) {
@@ -397,7 +397,26 @@ internal class TerminalInput(private val view: TerminalView) {
         return true
     }
 
-    private fun code(key: Int): Int? = when (key) {
+    private fun code(event: KeyEvent): Int? {
+        val key = event.keyCode
+        if (!event.isNumLockOn && !event.isShiftPressed) {
+            when (key) {
+                KeyEvent.KEYCODE_NUMPAD_0 -> return TerminalKey.INSERT
+                KeyEvent.KEYCODE_NUMPAD_1 -> return TerminalKey.END
+                KeyEvent.KEYCODE_NUMPAD_2 -> return TerminalKey.DOWN
+                KeyEvent.KEYCODE_NUMPAD_3 -> return TerminalKey.PAGE_DOWN
+                KeyEvent.KEYCODE_NUMPAD_4 -> return TerminalKey.LEFT
+                KeyEvent.KEYCODE_NUMPAD_6 -> return TerminalKey.RIGHT
+                KeyEvent.KEYCODE_NUMPAD_7 -> return TerminalKey.HOME
+                KeyEvent.KEYCODE_NUMPAD_8 -> return TerminalKey.UP
+                KeyEvent.KEYCODE_NUMPAD_9 -> return TerminalKey.PAGE_UP
+                KeyEvent.KEYCODE_NUMPAD_DOT -> return TerminalKey.DELETE
+            }
+        }
+        return specialKey(key)
+    }
+
+    private fun specialKey(key: Int): Int? = when (key) {
         KeyEvent.KEYCODE_ESCAPE -> TerminalKey.ESCAPE
         KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> TerminalKey.ENTER
         KeyEvent.KEYCODE_TAB -> TerminalKey.TAB
@@ -413,7 +432,8 @@ internal class TerminalInput(private val view: TerminalView) {
         KeyEvent.KEYCODE_MOVE_HOME -> TerminalKey.HOME
         KeyEvent.KEYCODE_MOVE_END -> TerminalKey.END
         in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> 21 + key - KeyEvent.KEYCODE_F1
-        else -> null
+        else -> if (Build.VERSION.SDK_INT >= 36 && key in KeyEvent.KEYCODE_F13..KeyEvent.KEYCODE_F24)
+            33 + key - KeyEvent.KEYCODE_F13 else null
     }
 }
 

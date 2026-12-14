@@ -3,9 +3,12 @@ package com.bgnresearch.moonship.terminal
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -52,6 +55,43 @@ class TerminalTestActivity : Activity() {
 
 @RunWith(AndroidJUnit4::class)
 class TerminalWindowTest {
+    @Test fun windowDispatchUsesTheFocusedPaneForHardwareRepeatsAndKittyReleases() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val screen = requireNotNull(activity.top.screen)
+                screen.feed("\u001b[>3u".encodeToByteArray())
+                assertTrue(activity.top.requestFocus())
+                val t = SystemClock.uptimeMillis()
+                val down = KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0, KeyEvent.META_CTRL_ON)
+                assertTrue(activity.dispatchKeyEvent(down))
+                assertTrue(activity.dispatchKeyEvent(KeyEvent.changeTimeRepeat(down, t + 15, 1)))
+                assertTrue(activity.dispatchKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP)))
+                val encoded = (TerminalKey.PRESS..TerminalKey.RELEASE).map {
+                    screen.key(TerminalKey.LEFT, TerminalKey.CTRL, action = it).decodeToString()
+                }
+                assertEquals(3, encoded.distinct().size)
+                assertEquals(encoded, activity.topEvents.writes)
+                assertTrue(activity.bottom.requestFocus())
+                fun press(code: Int, meta: Int = 0) {
+                    val event = KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, meta)
+                    assertTrue(activity.dispatchKeyEvent(event))
+                    activity.dispatchKeyEvent(KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
+                }
+                press(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON)
+                press(KeyEvent.KEYCODE_F12)
+                assertEquals(listOf("\u0003", "\u001b[24~"), activity.bottomEvents.writes)
+                if (Build.VERSION.SDK_INT >= 36) {
+                    for (code in KeyEvent.KEYCODE_F13..KeyEvent.KEYCODE_F24) press(code)
+                    assertEquals((57376..57387).map { "\u001b[${it}u" }, activity.bottomEvents.writes.drop(2))
+                }
+                press(KeyEvent.KEYCODE_NUMPAD_2)
+                press(KeyEvent.KEYCODE_NUMPAD_2, KeyEvent.META_NUM_LOCK_ON)
+                assertEquals(listOf("\u001b[B", "2"), activity.bottomEvents.writes.takeLast(2))
+                assertEquals(encoded, activity.topEvents.writes)
+            }
+        }
+    }
+
     @Test fun firstGridFlushPrecedesIdleWarmupAndLiveTopLinksUseTheOverlappingRow() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
             val warmed = CountDownLatch(1)
