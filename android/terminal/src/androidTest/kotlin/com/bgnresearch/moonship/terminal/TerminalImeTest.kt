@@ -12,6 +12,171 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalImeTest {
+    @Suppress("DEPRECATION")
+    @Test fun multipleLegacyEventsUseBoundedRepeatsAndDoNotConsumeTheNextChord() = onMain {
+        TerminalScreen(22, 7, initial = "\u001b[?1h".encodeToByteArray()).use { screen ->
+            val host = Events()
+            val view = terminalView(screen, host)
+            val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            fun multiple(key: Int, count: Int) = KeyEvent(10, 10, KeyEvent.ACTION_MULTIPLE, key, count)
+            assertTrue(ime.setComposingText("ş", 1))
+            assertTrue(ime.sendKeyEvent(multiple(KeyEvent.KEYCODE_DEL, 4)))
+            assertEquals("\u007f".repeat(3), host.writes.single())
+            assertTrue(ime.sendKeyEvent(multiple(KeyEvent.KEYCODE_DPAD_DOWN, 5)))
+            assertEquals("\u001bOB".repeat(5), host.writes.last())
+            assertTrue(ime.sendKeyEvent(multiple(KeyEvent.KEYCODE_FORWARD_DEL, Int.MAX_VALUE)))
+            assertEquals("\u001b[3~".repeat(256), host.writes.last())
+            assertTrue(ime.setComposingText("ı", 1))
+            view.modifiers = TerminalKey.CTRL
+            assertTrue(view.sendKey(TerminalKey.LEFT))
+            assertEquals(listOf("ı", screen.key(TerminalKey.LEFT, TerminalKey.CTRL).decodeToString()),
+                host.writes.takeLast(2))
+            assertEquals(0, view.modifiers)
+        }
+    }
+
+    @Test fun restartedEditorKeepsMarkedRangeAndCursorWithoutLettingItsPredecessorWrite() = onMain {
+        TerminalScreen(20, 8).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val original = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            original.setComposingText("güneş", 1)
+            original.setComposingRegion(2, 4)
+            original.setSelection(4, 2)
+            val info = EditorInfo()
+            val next = checkNotNull(view.onCreateInputConnection(info))
+            assertEquals(4, info.initialSelStart)
+            assertEquals(2, info.initialSelEnd)
+            assertEquals("ün", next.getSelectedText(0).toString())
+            assertFalse(original.commitText("stale", 1))
+            original.closeConnection()
+            assertTrue(view.hasComposingText)
+            assertTrue(next.commitText("ül", 1))
+            assertEquals(listOf("güleş"), events.writes)
+        }
+    }
+
+    @Test fun keyStripHoldAndComposedGraphemesRetainTheirMeaningUnderKitty() = onMain {
+        TerminalScreen(20, 8, initial = "\u001b[>11u".encodeToByteArray()).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            ime.setComposingText("e\u0301", 1)
+            val key = TerminalKey.BACKSPACE
+            assertTrue(view.sendKey(key))
+            assertTrue(events.writes.isEmpty())
+            assertFalse(view.hasComposingText)
+            assertTrue(view.sendKey(key, action = TerminalKey.REPEAT))
+            assertTrue(view.sendKey(key, action = TerminalKey.REPEAT))
+            assertTrue(view.sendKey(key, action = TerminalKey.RELEASE))
+            assertEquals((0..2).map { screen.key(key, action = it).decodeToString() }, events.writes)
+            for (grapheme in listOf("👩‍🔧", "e\u0301", "🇹🇷")) {
+                assertTrue(ime.commitText(grapheme, 1))
+                assertEquals(grapheme, events.writes.last())
+            }
+        }
+    }
+
+    @Test fun aDeleteHoldCrossesFromPreeditToShellExactlyOncePerRepeat() = onMain {
+        for (physical in listOf(true, false)) for (forward in listOf(true, false)) {
+            TerminalScreen(32, 6, initial = "\u001b[>11u".encodeToByteArray()).use { screen ->
+                val events = Events()
+                val view = terminalView(screen, events)
+                val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+                val code = if (forward) KeyEvent.KEYCODE_FORWARD_DEL else KeyEvent.KEYCODE_DEL
+                val key = if (forward) TerminalKey.DELETE else TerminalKey.BACKSPACE
+                fun emit(repeat: Int, action: Int = KeyEvent.ACTION_DOWN) {
+                    val event = KeyEvent(24L, 30L + repeat, action, code, repeat)
+                    val accepted = when {
+                        !physical -> ime.sendKeyEvent(event)
+                        action == KeyEvent.ACTION_UP -> view.onKeyUp(code, event)
+                        else -> view.onKeyDown(code, event)
+                    }
+                    assertTrue("physical=$physical repeat=$repeat action=$action", accepted)
+                }
+                assertTrue(ime.setComposingText("a👩‍🔧", if (forward) 0 else 1))
+                emit(0)
+                assertTrue(view.hasComposingText)
+                emit(1)
+                assertFalse(view.hasComposingText)
+                assertTrue(events.writes.isEmpty())
+                emit(2)
+                emit(3)
+                emit(0, KeyEvent.ACTION_UP)
+                val expected = (0..2).map { screen.key(key, action = it).decodeToString() }
+                assertTrue(expected.none { it.isEmpty() })
+                assertEquals(expected, events.writes)
+                assertEquals("\u200b", ime.getTextBeforeCursor(40, 0).toString())
+            }
+        }
+    }
+
+    @Test fun selectedPreeditAndEscapeAreLocalAndArrowsFollowPendingText() = onMain {
+        TerminalScreen(32, 6, initial = "\u001b[?1h".encodeToByteArray()).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertTrue(ime.setComposingText("A👩‍🔧B", 1))
+            assertTrue(ime.setSelection(2, 7))
+            assertTrue(view.sendKey(TerminalKey.BACKSPACE))
+            assertEquals("\u200bA", ime.getTextBeforeCursor(40, 0).toString())
+            assertEquals("B", ime.getTextAfterCursor(40, 0).toString())
+            assertTrue(view.sendKey(TerminalKey.ESCAPE))
+            assertFalse(view.hasComposingText)
+            assertTrue(events.writes.isEmpty())
+            assertTrue(ime.setComposingText("yaz", 1))
+            assertTrue(view.sendKey(TerminalKey.UP))
+            assertEquals(listOf("yaz", "\u001bOA"), events.writes)
+            assertTrue(ime.finishComposingText())
+            assertTrue(ime.setComposingText("ı", 1))
+            val left = KeyEvent(100, 101, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0)
+            assertTrue(view.onKeyDown(left.keyCode, left))
+            assertTrue(view.onKeyUp(left.keyCode, KeyEvent.changeAction(left, KeyEvent.ACTION_UP)))
+            assertEquals(listOf("yaz", "\u001bOA", "ı", "\u001bOD"), events.writes)
+            assertFalse(view.hasComposingText)
+        }
+    }
+
+    @Test fun kittyReceivesCompleteSoftwareStrokesIncludingGroupedDeletes() = onMain {
+        TerminalScreen(32, 6, initial = "\u001b[>11u".encodeToByteArray()).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            fun stroke(code: Int, text: String = "", count: Int = 1): String {
+                fun bytes(action: Int) = screen.key(code, text = text, action = action).decodeToString()
+                return bytes(0) + bytes(1).repeat(count - 1) + bytes(2)
+            }
+            assertTrue(ime.commitText("ü", 1))
+            assertTrue(ime.deleteSurroundingText(4, 0))
+            assertTrue(ime.deleteSurroundingText(0, 1))
+            assertTrue(ime.performEditorAction(EditorInfo.IME_ACTION_DONE))
+            assertTrue(view.paste("p", enter = true))
+            assertEquals(listOf(stroke(TerminalKey.CHAR, "ü"), stroke(TerminalKey.BACKSPACE, count = 4),
+                stroke(TerminalKey.DELETE), stroke(TerminalKey.ENTER), "p" + stroke(TerminalKey.ENTER)), events.writes)
+        }
+    }
+
+    @Test fun synchronousDisconnectDuringCompositionStopsTheFollowingDirection() = onMain {
+        TerminalScreen(32, 6).use { first ->
+            TerminalScreen(32, 6).use { next ->
+                lateinit var view: TerminalView
+                val host = object : Events() {
+                    override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                        super.onWrite(bytes, wheel)
+                        view.screen = next
+                        return true
+                    }
+                }
+                view = terminalView(first, host)
+                val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+                assertTrue(ime.setComposingText("başla", 1))
+                assertFalse(view.sendKey(TerminalKey.DOWN))
+                assertEquals(listOf("başla"), host.writes)
+                assertFalse(ime.finishComposingText())
+            }
+        }
+    }
+
     @Test fun insertionMarkerUsesScaledPaddedCellsAndContainsOnlyPreedit() = onMain {
         TerminalScreen(47, 13).use { screen ->
             val view = terminalView(screen, Events())

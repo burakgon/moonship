@@ -27,6 +27,7 @@ import java.util.Locale
 internal class TerminalInput(private val view: TerminalView) {
     private var current: Connection? = null
     private val held = mutableMapOf<Long, Stroke>()
+    private val localButtons = mutableSetOf<Int>()
     private var accent = 0
     private val graphemes by lazy { BreakIterator.getCharacterInstance(Locale.ROOT) }
     var composing = ""
@@ -39,6 +40,7 @@ internal class TerminalInput(private val view: TerminalView) {
         current?.retire()
         current = null
         held.clear()
+        localButtons.clear()
         accent = 0
         if (composing.isNotEmpty()) {
             composing = ""
@@ -47,24 +49,29 @@ internal class TerminalInput(private val view: TerminalView) {
     }
 
     fun connect(info: EditorInfo): InputConnection? {
-        if (!view.acceptsInput) return null
+        if (!view.acceptsKeyboard) return null
         info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE
         info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
             EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        val edit = current?.snapshot()
         current?.retire()
-        info.initialSelStart = 1 + composing.length
-        info.initialSelEnd = info.initialSelStart
-        return (if (Build.VERSION.SDK_INT >= 34) ModernConnection() else Connection()).also { current = it }
+        info.initialSelStart = edit?.start ?: (1 + composing.length)
+        info.initialSelEnd = edit?.end ?: info.initialSelStart
+        return (if (Build.VERSION.SDK_INT >= 34) ModernConnection() else Connection()).also {
+            current = it
+            if (edit != null) it.restore(edit)
+        }
     }
 
-    private fun type(value: String): Boolean {
+    private fun type(value: String, preserveModifiers: Boolean = false): Boolean {
+        fun key(code: Int, text: String = "") = view.typeKey(code, text, preserveModifiers)
         return when (value) {
             "" -> true
-            "\n", "\r", "\r\n" -> view.sendKey(TerminalKey.ENTER)
-            "\t" -> view.sendKey(TerminalKey.TAB)
-            "\u007f", "\b" -> view.sendKey(TerminalKey.BACKSPACE)
+            "\n", "\r", "\r\n" -> key(TerminalKey.ENTER)
+            "\t" -> key(TerminalKey.TAB)
+            "\u007f", "\b" -> key(TerminalKey.BACKSPACE)
             else -> {
                 val single = value.length == 1 || (value.length <= 256 && graphemes.run {
                     setText(value)
@@ -73,10 +80,35 @@ internal class TerminalInput(private val view: TerminalView) {
                     setText("")
                     one
                 })
-                if (single && !value[0].isISOControl()) view.sendKey(TerminalKey.CHAR, text = value)
+                if (single && !value[0].isISOControl()) key(TerminalKey.CHAR, value)
                 else view.paste(value)
             }
         }
+    }
+
+    fun finishBeforeCommand(): Boolean {
+        if (composing.isEmpty()) return true
+        val editor = current ?: return false
+        val generation = view.inputGeneration
+        return editor.finish(preserveModifiers = true) && generation == view.inputGeneration &&
+            current === editor && view.acceptsInput
+    }
+
+    /** External key strips supply their own phases. A hold can start as a
+     * local edit and reach the terminal only after the preedit is empty. */
+    fun externalKey(code: Int, mods: Int, text: String, action: Int): Boolean {
+        if (action == TerminalKey.RELEASE) {
+            if (localButtons.remove(code)) return true
+            return view.sendStroke(code, mods, text, action)
+        }
+        if (action == TerminalKey.PRESS) localButtons.remove(code)
+        if (code == TerminalKey.ESCAPE && code in localButtons) return true
+        if (current?.editLocally(code) == true) {
+            localButtons.add(code)
+            return true
+        }
+        val phase = if (localButtons.remove(code)) TerminalKey.PRESS else action
+        return finishBeforeCommand() && view.sendStroke(code, mods, text, phase)
     }
 
     @RequiresApi(34)
@@ -90,17 +122,27 @@ internal class TerminalInput(private val view: TerminalView) {
         }
     }
 
+    private data class Edit(val start: Int, val end: Int, val markStart: Int, val markEnd: Int)
+
     private open inner class Connection : BaseInputConnection(view, true) {
         private val buffer = SpannableStringBuilder("\u200b").apply {
             append(composing)
             Selection.setSelection(this, length)
         }
-        private val valid get() = current === this && view.acceptsInput
+        private val valid get() = current === this && view.acceptsKeyboard
         val cursor get() = (Selection.getSelectionEnd(buffer) - 1).coerceIn(0, composing.length)
         // Indices include the disposable boundary at 0. Mark only text we
         // still own. A keyboard cannot replace previously submitted output.
         private var markStart = 1
         private var markEnd = buffer.length
+
+        fun snapshot() = Edit(Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer), markStart, markEnd)
+
+        fun restore(edit: Edit) {
+            markStart = edit.markStart
+            markEnd = edit.markEnd
+            Selection.setSelection(buffer, edit.start, edit.end)
+        }
         private var cursorMode = 0
         private var cursorPosted = false
         private var lastAnchor: CursorAnchorInfo? = null
@@ -236,12 +278,14 @@ internal class TerminalInput(private val view: TerminalView) {
             return true
         }
 
-        override fun finishComposingText(): Boolean {
+        override fun finishComposingText(): Boolean = finish(preserveModifiers = false)
+
+        fun finish(preserveModifiers: Boolean): Boolean {
             if (!valid) return false
             val pending = composing
             if (pending.isEmpty()) return true
             replace("", 1)
-            return valid && type(pending)
+            return valid && type(pending, preserveModifiers)
         }
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             if (!valid) return false
@@ -297,14 +341,14 @@ internal class TerminalInput(private val view: TerminalView) {
                 before = maxOf(0, before - prior)
                 after = maxOf(0, after - later)
             }
-            if (before > 0 && (!valid || !view.deleteKeys(TerminalKey.BACKSPACE, before))) return false
-            if (after > 0 && (!valid || !view.deleteKeys(TerminalKey.DELETE, after))) return false
+            if (before > 0 && (!valid || !view.sendKeys(TerminalKey.BACKSPACE, before))) return false
+            if (after > 0 && (!valid || !view.sendKeys(TerminalKey.DELETE, after))) return false
             if (valid) update()
             return valid
         }
 
         override fun performEditorAction(actionCode: Int): Boolean =
-            valid && finishComposingText() && valid && view.sendKey(TerminalKey.ENTER)
+            valid && finishBeforeCommand() && valid && view.typeKey(TerminalKey.ENTER)
 
         override fun performContextMenuAction(id: Int): Boolean = valid && when (id) {
             android.R.id.copy -> view.copySelection()
@@ -313,44 +357,69 @@ internal class TerminalInput(private val view: TerminalView) {
             else -> false
         }
 
-        override fun sendKeyEvent(event: KeyEvent): Boolean {
-            if (!valid) return false
-            if (composing.isNotEmpty() && (event.keyCode == KeyEvent.KEYCODE_DEL || event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL)) {
-                if (event.action != KeyEvent.ACTION_DOWN) return true
-                return if (event.keyCode == KeyEvent.KEYCODE_DEL) delete(1, 0, codePoints = true)
-                    else delete(0, 1, codePoints = true)
+        fun editLocally(code: Int): Boolean {
+            if (!valid || composing.isEmpty()) return false
+            if (code == TerminalKey.ESCAPE) {
+                replace("", 1)
+                return true
             }
-            if (event.action == KeyEvent.ACTION_DOWN && composing.isNotEmpty() &&
-                !KeyEvent.isModifierKey(event.keyCode) && !finishComposingText()
-            ) return false
-            return valid && key(event)
+            if (code != TerminalKey.BACKSPACE && code != TerminalKey.DELETE) return false
+            val anchor = (Selection.getSelectionStart(buffer) - 1).coerceIn(0, composing.length)
+            var left = minOf(anchor, cursor)
+            var right = maxOf(anchor, cursor)
+            if (left == right) {
+                if (code == TerminalKey.BACKSPACE) left = boundary(left, false) - 1
+                else right = boundary(minOf(buffer.length, right + 2), true) - 1
+            }
+            if (left != right) replace(composing.removeRange(left, right), left + 1)
+            return true
         }
+
+        override fun sendKeyEvent(event: KeyEvent): Boolean = valid && key(event)
     }
 
-    private data class Stroke(val code: Int, val modifiers: Int, val text: String, val downTime: Long)
+    private class Stroke(val code: Int, val modifiers: Int, val text: String, val downTime: Long) {
+        var sent = false
+    }
+
+    private fun emit(id: Long, stroke: Stroke) {
+        if (!stroke.sent && current?.editLocally(stroke.code) == true) return
+        val action = if (stroke.sent) TerminalKey.REPEAT else TerminalKey.PRESS
+        if (finishBeforeCommand() && held[id] === stroke &&
+            view.sendStroke(stroke.code, stroke.modifiers, stroke.text, action)) {
+            stroke.sent = true
+        } else if (held[id] === stroke) held.remove(id)
+    }
 
     /** A repeat or release is meaningful only for a press in this input session. */
     @Suppress("DEPRECATION") // Legacy IMEs on API 26–28 still send ACTION_MULTIPLE.
     fun key(event: KeyEvent): Boolean {
+        if (!view.acceptsKeyboard) return false
         val keyCode = event.keyCode
         val id = (event.deviceId.toLong() shl 32) or (keyCode.toLong() and 0xffffffffL)
         if (event.action == KeyEvent.ACTION_UP) {
             val previous = held[id] ?: return false
             if (previous.downTime != event.downTime) return true
             held.remove(id)
-            if (!event.isCanceled && view.acceptsInput)
+            if (previous.sent && !event.isCanceled && view.acceptsInput)
                 view.sendStroke(previous.code, previous.modifiers, previous.text, TerminalKey.RELEASE)
             return true
         }
         if (event.action == KeyEvent.ACTION_MULTIPLE) {
-            val value = event.characters ?: return false
-            return view.acceptsInput && type(value)
+            if (!view.acceptsInput) return false
+            event.characters?.let { return finishBeforeCommand() && type(it) }
+            val special = code(event) ?: return false
+            if (special !in TerminalKey.LEFT..TerminalKey.DOWN && special != TerminalKey.BACKSPACE &&
+                special != TerminalKey.DELETE) return false
+            var count = event.repeatCount.coerceIn(0, 256)
+            while (count > 0 && current?.editLocally(special) == true) count--
+            return count == 0 || finishBeforeCommand() && view.sendKeys(special, count, event.terminalModifiers())
         }
         if (event.action != KeyEvent.ACTION_DOWN || KeyEvent.isModifierKey(keyCode)) return false
         if (event.repeatCount > 0) {
             val previous = held[id] ?: return code(event) != null || event.isPrintingKey
-            if (view.acceptsInput && event.downTime == previous.downTime)
-                view.sendStroke(previous.code, previous.modifiers, previous.text, TerminalKey.REPEAT)
+            if (view.acceptsInput && event.downTime == previous.downTime &&
+                (previous.sent || previous.code != TerminalKey.ESCAPE)) emit(id, previous)
             return true
         }
         held.remove(id)
@@ -393,7 +462,7 @@ internal class TerminalInput(private val view: TerminalView) {
         } else accent = 0
         val stroke = Stroke(special ?: 0, mods or view.modifiers, text, event.downTime)
         held[id] = stroke
-        if (!view.sendStroke(stroke.code, stroke.modifiers, stroke.text, TerminalKey.PRESS)) held.remove(id)
+        emit(id, stroke)
         return true
     }
 

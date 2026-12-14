@@ -39,6 +39,7 @@ class TerminalView @JvmOverloads constructor(
     internal var inputGeneration = 0L
         private set
     private var detached = false
+    private var windowSuspended = false
     private var releasing = false
     private var lastSize: TerminalSize? = null
     private var lastPosition: TerminalHistoryPosition? = null
@@ -212,6 +213,7 @@ class TerminalView @JvmOverloads constructor(
     internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && !detached && !releasing &&
         (awaitingScreen || screen?.isClosed == false)
     internal val acceptsPointer get() = acceptsInput && !awaitingScreen
+    internal val acceptsKeyboard get() = acceptsInput && !windowSuspended
     // Native copy and link queries always see the latest VT state. Only
     // resolve a visible cell when that state matches the displayed page.
     internal val canSelect get() = !previewOnly && !awaitingScreen && pages.settled &&
@@ -384,6 +386,7 @@ class TerminalView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        windowSuspended = false
         if (detached) {
             detached = false
             if (screen?.isClosed == true) screen = null else screen?.observe(observer, true)
@@ -434,7 +437,21 @@ class TerminalView @JvmOverloads constructor(
         invalidate()
     }
 
-    override fun onCheckIsTextEditor(): Boolean = acceptsInput
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (detached || windowSuspended == !hasWindowFocus) return
+        windowSuspended = !hasWindowFocus
+        // A dialog or another activity can own the IME while the view
+        // remains focused. Never let its previous connection resume.
+        if (windowSuspended) cancelInput()
+        else {
+            restartEditor()
+            pages.warm()
+        }
+        invalidate()
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = acceptsKeyboard
 
     /** Use the exact grid-to-window transform used for drawing the preedit. */
     internal fun imeAnchor(start: Int, end: Int, marked: Int, text: String): CursorAnchorInfo {
@@ -466,11 +483,12 @@ class TerminalView @JvmOverloads constructor(
         input.key(event) || super.onKeyMultiple(keyCode, repeatCount, event)
 
     fun requestKeyboard() {
-        if (!acceptsInput || readingHistory || touch.navigating) return
+        if (!acceptsKeyboard || readingHistory || touch.navigating) return
         val ticket = inputGeneration
         requestFocus()
         post {
-            if (inputGeneration == ticket && acceptsInput && isFocused && isAttachedToWindow && !readingHistory)
+            if (inputGeneration == ticket && acceptsKeyboard && isFocused && isAttachedToWindow &&
+                !readingHistory && !touch.navigating)
                 context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
         }
     }
@@ -480,7 +498,7 @@ class TerminalView @JvmOverloads constructor(
     }
 
     private fun restartEditor() {
-        if (!detached && !releasing && isAttachedToWindow && isFocused)
+        if (!detached && !releasing && !windowSuspended && isAttachedToWindow && isFocused)
             context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
@@ -497,17 +515,21 @@ class TerminalView @JvmOverloads constructor(
         restartEditor()
     }
 
-    fun sendKey(code: Int, modifiers: Int = 0, text: String = "", action: Int = 0): Boolean =
-        sendStroke(code, this.modifiers or modifiers, text, action)
+    fun sendKey(code: Int, modifiers: Int = 0, text: String = "", action: Int = 0): Boolean {
+        require(code in 0..65535 && modifiers in 0..255 && action in 0..2)
+        return input.externalKey(code, this.modifiers or modifiers, text, action)
+    }
 
     internal fun sendStroke(code: Int, mods: Int, text: String, action: Int): Boolean {
         require(code in 0..65535 && mods in 0..255 && action in 0..2)
         return submit(TerminalCommand.Key(code, mods, text, action), consume = action != TerminalKey.RELEASE)
     }
 
-    internal fun deleteKeys(code: Int, count: Int): Boolean {
-        return submit(TerminalCommand.Delete(code, count, modifiers, lockedModifiers), consume = true)
-    }
+    internal fun sendKeys(code: Int, count: Int, mods: Int = 0): Boolean =
+        submit(TerminalCommand.Keys(code, modifiers or mods, count = count, locked = lockedModifiers or mods), consume = true)
+
+    internal fun typeKey(code: Int, text: String = "", preserveModifiers: Boolean = false): Boolean =
+        submit(TerminalCommand.Keys(code, if (preserveModifiers) 0 else modifiers, text), consume = !preserveModifiers)
 
     private fun submit(command: TerminalCommand, consume: Boolean): Boolean {
         if (!acceptsInput) return reject()
@@ -525,7 +547,7 @@ class TerminalView @JvmOverloads constructor(
     }
 
     fun paste(text: String, enter: Boolean = false): Boolean {
-        if (text.isEmpty()) return false
+        if (text.isEmpty() || !input.finishBeforeCommand()) return false
         return submit(TerminalCommand.Paste(text, enter), consume = false)
     }
 

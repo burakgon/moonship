@@ -182,11 +182,13 @@ class TerminalViewTest {
                 val events = Events()
                 val view = terminalView(first, events)
                 val old = requireNotNull(view.onCreateInputConnection(EditorInfo()))
-                old.setComposingText("uncommitted", 1)
                 val t = SystemClock.uptimeMillis()
                 fun key(action: Int, repeat: Int) = KeyEvent(t, t + 5, action, KeyEvent.KEYCODE_DEL, repeat)
                 assertTrue(view.onKeyDown(KeyEvent.KEYCODE_DEL, key(KeyEvent.ACTION_DOWN, 0)))
                 assertTrue(view.onKeyDown(KeyEvent.KEYCODE_DEL, key(KeyEvent.ACTION_DOWN, 1)))
+                // Establish a real terminal hold, then lose both that hold
+                // and an uncommitted edit at the same binding transition.
+                old.setComposingText("uncommitted", 1)
                 view.modifiers = TerminalKey.CTRL
                 view.screen = second
                 assertFalse(first.isClosed)

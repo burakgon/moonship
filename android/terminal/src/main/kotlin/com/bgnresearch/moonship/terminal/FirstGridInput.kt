@@ -21,14 +21,29 @@ internal sealed interface TerminalCommand {
         }
     }
 
-    data class Delete(val code: Int, val count: Int, val modifiers: Int, val locked: Int) : TerminalCommand {
-        override val text get() = ""
+    /** IME edits have no later key-up. Close each synthetic hold in the
+     * same transport write, and only if the terminal requests key events. */
+    data class Keys(
+        val code: Int, val modifiers: Int, override val text: String = "",
+        val count: Int = 1, val locked: Int = modifiers,
+    ) : TerminalCommand {
+        init { require(count in 1..256) }
         override fun encode(screen: TerminalScreen): ByteArray {
-            val first = screen.key(code, modifiers)
-            if (count == 1) return first
-            val rest = screen.key(code, locked, action = TerminalKey.REPEAT)
-            val data = first.copyOf(first.size + rest.size * (count - 1))
-            for (i in 0 until count - 1) rest.copyInto(data, first.size + i * rest.size)
+            if (modifiers != locked && count > 1) {
+                return Keys(code, modifiers, text).encode(screen) + Keys(code, locked, text, count - 1).encode(screen)
+            }
+            val first = Key(code, modifiers, text, TerminalKey.PRESS).encode(screen)
+            if (code == TerminalKey.CHAR && modifiers == 0 && text.codePointCount(0, text.length) > 1) {
+                // In Kitty's report-all mode a key ID names just the first
+                // scalar. An IME cluster must reach the PTY as a whole.
+                return if (first.contentEquals(text.encodeToByteArray())) first else screen.paste(text)
+            }
+            val release = Key(code, modifiers, text, TerminalKey.RELEASE).encode(screen)
+            if (count == 1) return if (release.isEmpty()) first else first + release
+            val rest = Key(code, modifiers, text, TerminalKey.REPEAT).encode(screen)
+            val data = first.copyOf(first.size + rest.size * (count - 1) + release.size)
+            repeat(count - 1) { rest.copyInto(data, first.size + it * rest.size) }
+            release.copyInto(data, data.size - release.size)
             return data
         }
     }
@@ -36,7 +51,7 @@ internal sealed interface TerminalCommand {
     data class Paste(override val text: String, val enter: Boolean) : TerminalCommand {
         override fun encode(screen: TerminalScreen): ByteArray {
             val data = screen.paste(text)
-            return if (enter) data + screen.key(TerminalKey.ENTER) else data
+            return if (enter) data + Keys(TerminalKey.ENTER, 0).encode(screen) else data
         }
     }
 }
