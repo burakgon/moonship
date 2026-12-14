@@ -4,6 +4,12 @@
 set -eu
 [ -f "$HOME/.moonship-android-fixture" ] || exit 78
 case "${1:-}" in
+  resume|--resume|--session)
+    # Keep a synthetic resumed terminal open without starting a provider.
+    test -d "$HOME/Atlas" && test "$PWD" = "$HOME/Atlas" || exit 79
+    printf 'Resumed sandbox %s\n' "$2"
+    exec /bin/sh -i
+    ;;
   app-server)
     read -r _ && read -r _ && read -r _
     echo '{"id":2,"result":{"data":[{"id":"orbit-1","displayName":"Orbit One","supportedReasoningEfforts":["low","high"],"defaultReasoningEffort":"low"},{"id":"orbit-2","displayName":"Orbit Two"}]}}'

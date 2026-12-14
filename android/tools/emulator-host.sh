@@ -10,6 +10,7 @@ root=${2:?expected a fresh fixture directory}
 mkdir -m 700 -- "$root"
 mkdir -m 700 -- "$root/control" "$root/home"
 touch "$root/control/private" "$root/home/.moonship-android-fixture"
+python3 -I -S "$(dirname "$0")/agent-history.py" "$root/home"
 mkdir -m 700 -- "$root/home/bin" "$root/home/config" "$root/home/config/moonship" "$root/home/config/moonship/agents"
 # Shadow every built-in CLI, even if the host has one in /usr/bin.
 for tool in codex claude opencode agy pi; do

@@ -217,8 +217,17 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 		var payload struct{ Text string }
 		switch msg.Type {
 		case "exec":
-			if ssh.Unmarshal(msg.Payload, &payload) == nil && strings.HasSuffix(payload.Text, " moonship bridge serve") {
-				cmd = exec.CommandContext(ctx, "/moonship", "bridge", "serve")
+			if ssh.Unmarshal(msg.Payload, &payload) == nil {
+				switch {
+				case strings.HasSuffix(payload.Text, " moonship bridge serve"):
+					cmd = exec.CommandContext(ctx, "/moonship", "bridge", "serve")
+				case strings.HasPrefix(payload.Text, "exec python3 -I -S -c '") && strings.HasSuffix(payload.Text, " 2>/dev/null"):
+					// Runs under the same disposable namespace as the interactive shell.
+					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
+				case strings.Contains(payload.Text, " moonship skill "):
+					_, rest, _ := strings.Cut(payload.Text, " moonship skill ")
+					cmd = exec.CommandContext(ctx, "/moonship", append([]string{"skill"}, strings.Fields(rest)...)...)
+				}
 			}
 		case "subsystem":
 			if ssh.Unmarshal(msg.Payload, &payload) == nil && payload.Text == "sftp" {

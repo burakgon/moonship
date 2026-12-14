@@ -5,14 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-enum class AgentProgram(val command: String, val label: String) {
-    Claude("claude", "Claude Code"), Codex("codex", "Codex"), OpenCode("opencode", "OpenCode"), Pi("pi", "Pi");
-
-    companion object {
-        fun named(command: String) = entries.firstOrNull { it.command == command }
-    }
-}
-
 enum class ProjectIssue {
     NotRepo, NoAccess, Changed, Missing, NoHistory, Conflict, Invalid, Unavailable, Launch, Check, Busy, Old,
     Offline, TooMany, InProject, Broken, Access,

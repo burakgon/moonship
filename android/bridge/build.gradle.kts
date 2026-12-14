@@ -74,13 +74,64 @@ val transport = tasks.register<BuildTransport>("buildTransport") {
     libraries.set(layout.buildDirectory.dir("generated/linkJni"))
 }
 
+// The two clients must return precisely the same projection of a local chat.
+// The reference host readers are inert raw string literals. Sharing those
+// literals avoids maintaining a second implementation of the redaction rules.
+@CacheableTask
+abstract class MobileReaders : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val source: ConfigurableFileCollection
+    @get:OutputDirectory abstract val generated: DirectoryProperty
+
+    @TaskAction fun generate() {
+        fun blocks(file: String, count: Int): List<String> {
+            val input = source.files.single { it.nameWithoutExtension == file }.readText().replace("\r\n", "\n")
+            val raw = Regex("#\"\"\"\\n(.*?)\\n *\"\"\"#", RegexOption.DOT_MATCHES_ALL)
+            return raw.findAll(input).map { match ->
+                val body = match.groupValues[1].trimIndent()
+                check("\\#" !in body && body.isNotBlank()) { "Expected a plain reader literal in $file" }
+                body + "\n"
+            }.toList().also { check(it.size == count) { "Review updated mobile reader in $file" } }
+        }
+        val discovery = blocks("AgentFiles", 1).single()
+        val (projection, history) = blocks("ConversationReader", 2)
+        val (database, openCode) = blocks("OpenCodeReader", 2)
+        val usage = blocks("AgentUsage", 1).single()
+        val scripts = mapOf(
+            "USAGE" to discovery + usage,
+            "HISTORY" to discovery + projection + history,
+            "DATABASE" to database + projection + openCode,
+        )
+        val output = generated.file("com/bgnresearch/moonship/bridge/MobileReaders.kt").get().asFile
+        output.parentFile.mkdirs()
+        output.printWriter(Charsets.UTF_8).use { writer ->
+            writer.println("package com.bgnresearch.moonship.bridge\n\ninternal object MobileReaders {")
+            for ((name, body) in scripts) {
+                val literal = body.replace("\\", "\\\\").replace("\"", "\\\"")
+                    .replace("\n", "\\n").replace("$", "\\$")
+                writer.println("    const val $name = \"$literal\"")
+            }
+            writer.println("}")
+        }
+    }
+}
+
+val mobileReaders = tasks.register<MobileReaders>("mobileReaders") {
+    val folder = rootDir.resolve("../mobile/Bridge/Sources/MoonshipBridge")
+    source.from(listOf("AgentFiles", "AgentUsage", "ConversationReader", "OpenCodeReader")
+        .map { folder.resolve("$it.swift") })
+    generated.set(layout.buildDirectory.dir("generated/mobileReaders"))
+}
+
 androidComponents.onVariants { variant ->
+    variant.sources.kotlin!!.addGeneratedSourceDirectory(mobileReaders, MobileReaders::generated)
     variant.sources.jniLibs?.addGeneratedSourceDirectory(transport, BuildTransport::libraries)
 }
 
 val testBinary = providers.environmentVariable("MOONSHIP_TEST_BIN")
 val testOverview = providers.environmentVariable("MOONSHIP_TEST_OVERVIEW").orElse("auto")
 tasks.withType<Test>().configureEach {
+    inputs.file(rootProject.file("tools/agent-history.py"))
     if (testBinary.isPresent) {
         inputs.property("testOverview", testOverview)
         environment("MOONSHIP_TEST_OVERVIEW", testOverview.get())
