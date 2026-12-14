@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -331,6 +332,7 @@ internal fun Top(
             Text(
                 title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
                 fontSize = 19.sp, lineHeight = 24.sp, overflow = TextOverflow.Ellipsis, maxLines = if (largeText) 2 else 1,
+                autoSize = if (largeText) null else remember { TextAutoSize.StepBased(15.sp, 19.sp, 1.sp) },
             )
             if (!subtitle.isNullOrEmpty()) {
                 Text(subtitle, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, color = ink.muted,

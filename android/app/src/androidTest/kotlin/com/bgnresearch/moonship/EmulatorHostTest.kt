@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import com.bgnresearch.moonship.bridge.RemoteFiles
@@ -145,7 +147,9 @@ class EmulatorHostTest {
         val picker = ui.runOnUiThread { fleet.panel as WorkspacePage }
         ui.onNodeWithTag("workspace-folders").performClick()
         waitFor("home folders") { picker.folders?.path == "/home/guest" && !picker.busy }
-        ui.onNodeWithText(project.substringAfterLast('/')).performClick()
+        val name = project.substringAfterLast('/')
+        ui.onNodeWithTag("project-folders-list").performScrollToNode(hasText(name))
+        ui.onNodeWithText(name).performClick()
         waitFor("located project") { picker.folders?.path == project && !picker.busy }
         ui.onNodeWithTag("open-project-folder").performClick()
         waitFor("opened in project") { fleet.panel == null && session.facts.folder == project && session.ready }
@@ -371,8 +375,9 @@ class EmulatorHostTest {
         waitFor("selected original pane") { first.view?.inputEnabled == true }
         ui.runOnUiThread { host.overview(true) }
         waitFor("both panes drawn") {
-            host.overview && second.screen != null && fleet.touches?.cards?.size?.let { it > 1 } == true &&
-                host.sidebar.ordered.take(8).all { host.sessions[it]?.screen != null }
+            val visible = host.sidebar.ordered.filter { fleet.touches?.cards?.get(it)?.isEmpty == false }.take(8)
+            host.overview && first.id in visible && second.screen != null && visible.size > 1 &&
+                visible.all { host.sessions[it]?.screen != null }
         }
         capture("overview")
         val stale = ui.runOnUiThread { Target(second) }

@@ -317,7 +317,7 @@ private fun ProjectFolders(fleet: Fleet, page: WorkspacePage) {
                 query = it
             }
             val rows = source.rows.filter { it.name.contains(query, true) }
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 14.dp)) {
+            LazyColumn(Modifier.weight(1f).testTag("project-folders-list"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 14.dp)) {
                 if (rows.isEmpty()) item {
                     CopyText(t(if (query.isEmpty()) R.string.project_no_folders else R.string.no_matches), Modifier.padding(12.dp))
                 }

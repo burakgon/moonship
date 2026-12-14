@@ -134,15 +134,22 @@ class MainActivity : ComponentActivity() {
 private fun Root(fleet: Fleet, unlock: () -> Unit) {
     val host = fleet.selected
     val page = fleet.panel
-    val messages = remember { SnackbarHostState() }
+    val messages = remember(page, host, fleet.locked) { SnackbarHostState() }
+    var showing by remember(messages) { mutableStateOf<String?>(null) }
     val notice = fleet.notice ?: host?.notice
     val error by fleet.app.storageError.collectAsStateWithLifecycle()
     val message = notice?.let { t(it) }
-    LaunchedEffect(notice, message) {
+    LaunchedEffect(notice, message, messages) {
         if (notice != null && message != null) {
-            messages.showSnackbar(message)
+            showing = message
             if (fleet.notice == notice) fleet.notice = null
             if (host?.notice == notice) host.notice = null
+        }
+    }
+    LaunchedEffect(showing, messages) {
+        showing?.let {
+            messages.showSnackbar(it)
+            showing = null
         }
     }
     BackHandler(!fleet.locked && (page != null || host != null)) { fleet.back() }

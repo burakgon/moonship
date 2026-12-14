@@ -135,12 +135,8 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
         },
         modifier = modifier.clipToBounds().testTag("terminal-${session.id}"),
         onRelease = {
-            it.inputEnabled = false
-            it.cancelInput()
-            it.awaitingScreen = false
             session.unbind(it)
-            it.screen = null
-            it.callbacks = object : TerminalCallbacks {}
+            it.release()
         },
         update = { view ->
             session.bind(view)
@@ -177,7 +173,7 @@ internal fun Thumbnail(session: Session, modifier: Modifier = Modifier, choose: 
             }
         },
         modifier = modifier.clipToBounds(),
-        onRelease = { it.screen = null },
+        onRelease = { it.release() },
         update = {
             it.contentDescription = caption
             it.style = style
