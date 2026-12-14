@@ -63,6 +63,12 @@ final class Capture: Identifiable {
     let id = UUID()
     let image: UIImage
     var note = ""
+    // A text-size or posture change can rebuild the entire presentation.
+    // Keep the editor and any in-flight actions with this particular draft.
+    var editingNote = false
+    var noteSelection: TextSelection?
+    var reviewCover = false
+    var sending = false
     var tool = MarkTool.pen
     var color = Color.red
     var marks = [Mark]()
@@ -281,14 +287,11 @@ struct MarkupView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
     @Environment(Preferences.self) private var preferences
-    @State private var reviewCover = false
-    @State private var sending = false
     @State private var issue: String?
     @State private var discard = false
-    @State private var editing = false
     @FocusState private var writing: Bool
 
-    private var busy: Bool { capture.drawing != nil || sending || reviewCover }
+    private var busy: Bool { capture.drawing != nil || capture.sending || capture.reviewCover }
 
     private var picture: some View {
         MarkedImage(image: capture.image, marks: capture.preview)
@@ -297,7 +300,7 @@ struct MarkupView: View {
                     Color.clear.contentShape(.rect)
                         .modifier(
                             TouchDrag(
-                                enabled: !sending && !editing && !reviewCover,
+                                enabled: !capture.sending && !capture.editingNote && !capture.reviewCover,
                                 changed: { value in capture.draw(value.location, in: proxy.size) },
                                 ended: { value in
                                     capture.draw(value.location, in: proxy.size)
@@ -306,7 +309,7 @@ struct MarkupView: View {
                                 cancelled: {
                                     let interruptedCover = capture.drawing?.tool == .cover
                                     capture.finishDrawing(interrupted: true)
-                                    if interruptedCover { reviewCover = true }
+                                    if interruptedCover { capture.reviewCover = true }
                                 }))
                 }
             }
@@ -336,7 +339,7 @@ struct MarkupView: View {
             Button("Redo", systemImage: "arrow.uturn.forward", action: capture.restore)
                 .disabled(capture.redo.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift])
             Spacer(minLength: 0)
-            PreviewUploadButton(source: .picture(capture), host: host, terminal: terminal, sending: $sending)
+            PreviewUploadButton(source: .picture(capture), host: host, terminal: terminal, sending: $capture.sending)
                 .accessibilityIdentifier("markup-upload")
             SharePicture {
                 guard !busy else { return nil }
@@ -361,7 +364,7 @@ struct MarkupView: View {
 
     private var noteButton: some View {
         Button {
-            editing = true
+            capture.editingNote = true
         } label: {
             if capture.note.isEmpty {
                 Label("Add a note", systemImage: "note.text")
@@ -412,7 +415,8 @@ struct MarkupView: View {
 
     private func finishNote() {
         writing = false
-        editing = false
+        capture.editingNote = false
+        capture.noteSelection = nil
     }
 
     private func note(in proxy: GeometryProxy) -> some View {
@@ -434,7 +438,7 @@ struct MarkupView: View {
                 .accessibilityHidden(true)
                 .position(x: canvas.midX, y: canvas.midY)
             HStack(alignment: .top, spacing: 8) {
-                TextEditor(text: $capture.note)
+                TextEditor(text: $capture.note, selection: $capture.noteSelection)
                     .font(.body).focused($writing)
                     .accessibilityIdentifier("markup-note-text")
                     .accessibilityLabel("Add a note")
@@ -465,7 +469,7 @@ struct MarkupView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            if editing {
+            if capture.editingNote {
                 note(in: proxy)
             } else {
                 let fold = DisplayDivision.active(in: proxy, minimum: CGSize(width: 250, height: 174))
@@ -477,7 +481,7 @@ struct MarkupView: View {
                     .position(x: layout.actions.midX, y: layout.actions.midY)
                 if fold != nil {
                     Button {
-                        editing = true
+                        capture.editingNote = true
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             Label {
@@ -513,7 +517,7 @@ struct MarkupView: View {
             Button("Discard changes", role: .destructive) { dismiss() }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Cover interrupted", isPresented: $reviewCover) {
+        .alert("Cover interrupted", isPresented: $capture.reviewCover) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Check the covered area before sharing or uploading.")

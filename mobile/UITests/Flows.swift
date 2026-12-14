@@ -772,6 +772,12 @@ final class Flows: XCTestCase {
             editor.tap()
             editor.typeText("Check this section")
             capture("Markup note", fold: false)
+            // The text clipping audit rebuilds the sheet at different text sizes.
+            // Keep the editor open, including its focus and the note in progress.
+            try app.performAccessibilityAudit(for: .textClipped)
+            XCTAssertTrue(editor.waitForExistence(timeout: 4))
+            XCTAssertEqual(editor.value as? String, "Check this section")
+            editor.typeText(" again")
             button("markup-note-done").tap()
             XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
             XCTAssertTrue(undo.isEnabled)
@@ -814,7 +820,7 @@ final class Flows: XCTestCase {
         button("markup-note").tap()
         let note = app.textViews["markup-note-text"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 4))
-        XCTAssertEqual(note.value as? String, "Check this section")
+        XCTAssertEqual(note.value as? String, "Check this section again")
         button("markup-note-done").tap()
         button("markup-close").tap()
     }
