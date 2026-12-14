@@ -115,6 +115,7 @@ fn ping(host: &Host, count: usize) -> io::Result<()> {
 pub struct Computer {
     pub name: String,
     pub address: String,
+    pub port: Option<u16>,
     pub route: String,
     pub state: String,
     pub detail: String,
@@ -127,6 +128,7 @@ fn describe(host: &Host) -> Result<Computer, String> {
     Ok(Computer {
         name: host.name.clone(),
         address: host.address.clone(),
+        port: host.port,
         route: host.route(),
         state,
         detail,

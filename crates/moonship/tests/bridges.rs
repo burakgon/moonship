@@ -1865,6 +1865,188 @@ fn map_is_responsive_in_small_windows_light_theme_and_hides_bridge_edits_for_inc
 }
 
 #[test]
+fn computer_search_follows_status_and_cancels_a_press_if_its_target_changed() {
+    let (here, there) = (Client::new(), Client::new());
+    write_fake_ssh(&here, &there, true);
+    here.ok(&["bridge", "add", "one", "dev@atlas.local", "--port", "2233"]);
+    here.ok(&["bridge", "add", "two", "dev@atlas.local", "--port", "2244"]);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.scene().contains("pane "));
+    app.ask("resize 640 460");
+    app.ask("computers");
+    app.ask("key down 2c 0 2f 2f 3f");
+    assert!(app.scene().contains("field search "));
+    app.ask("commit atlas offline");
+    let both = app.scene();
+    let [left, top, width, height] = rect_of(&both, "connect one ");
+    let x = left + width / 2;
+    let y = top + height / 2;
+    app.ask(&format!("mouse down 0 {x} {y}"));
+    // Narrow while a pointer is held down. The same button and index
+    // now belong to a different computer in the same screen position.
+    app.ask("commit  2244");
+    let one = app.scene();
+    assert!(
+        one.contains("map selected two ") && !one.contains("computer one "),
+        "{one}"
+    );
+    assert_eq!(rect_of(&one, "connect two "), [left, top, width, height]);
+    app.ask(&format!("mouse up 0 {x} {y}"));
+    assert!(!app.scene().contains("map pending "));
+    assert!(!here.0.join("ssh_calls").exists());
+    click_rect(&mut app, rect_of(&one, "connect two "));
+    until(|| app.scene().contains("no-results map "));
+    let logged = std::fs::read_to_string(here.0.join("ssh_calls")).unwrap();
+    assert!(
+        logged.contains("2244") && !logged.contains("2233"),
+        "{logged}"
+    );
+    app.ask("find");
+    app.ask("commit connected atlas");
+    let online = app.scene();
+    assert!(
+        online.contains("map selected two ") && online.contains("disconnect two "),
+        "{online}"
+    );
+    assert!(!online.contains("computer one "));
+    click_rect(&mut app, rect_of(&online, "disconnect two "));
+    until(|| app.scene().contains("no-results map "));
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains("connect one "));
+}
+
+#[test]
+fn computer_search_filters_the_open_list_without_routing_keys_to_actions() {
+    let pair = Pair::new();
+    for (name, user, port) in [
+        ("web", "dev", "2233"),
+        ("api", "dev", "2244"),
+        ("other", "reader", "2244"),
+    ] {
+        pair.here.ok(&[
+            "bridge",
+            "add",
+            name,
+            &format!("{user}@studio.local"),
+            "--port",
+            port,
+        ]);
+    }
+    pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains("pane "));
+    app.ask("resize 850 480");
+    app.ask("computers");
+    let list = app.scene();
+    let card = rect_of(&list, "map card ");
+    click_rect(&mut app, rect_of(&list, "search computers "));
+    let field = rect_of(&app.scene(), "field search ");
+    maybe_save_frame(&mut app, &pair.here.0, "find_empty");
+    app.ask("paste DEV 2244");
+    let found = app.scene();
+    assert!(
+        found.contains("map selected api ")
+            && !found.contains("computer web ")
+            && !found.contains("computer other "),
+        "{found}"
+    );
+    assert_eq!(field, rect_of(&found, "field search "));
+    let filtered = rect_of(&found, "map card ");
+    assert_eq!(card[..3], filtered[..3]);
+    assert!(filtered[3] < card[3]);
+    maybe_save_frame(&mut app, &pair.here.0, "find_match");
+    // Even letters with list shortcuts, space and delete edit the query.
+    app.ask("key down 0e 0 65 65 65");
+    app.ask("key down 00 0 61 61 61");
+    app.ask("key down 23 0 70 70 70");
+    app.ask("key down 31 0 20 20 20");
+    send_key(&mut app, 0x24, 0);
+    let empty = app.scene();
+    assert!(
+        empty.contains("no-results map ") && !empty.contains("computer api "),
+        "{empty}"
+    );
+    assert_eq!(field, rect_of(&empty, "field search "));
+    maybe_save_frame(&mut app, &pair.here.0, "find_no_results");
+    for _ in 0..4 {
+        send_key(&mut app, 0x33, 0);
+    }
+    assert!(app.scene().contains("map selected api "));
+    app.ask("select-all");
+    app.ask("commit dev .local");
+    send_key(&mut app, 0x7d, 0);
+    let second = app.scene();
+    assert!(second.contains("map selected web "), "{second}");
+    send_key(&mut app, 0x35, 0);
+    let cleared = app.scene();
+    assert!(
+        cleared.contains("computer other ") && cleared.contains("map selected web "),
+        "{cleared}"
+    );
+    app.ask("find");
+    app.ask("commit 2244");
+    app.ask("key down 03 40000 66 66 06");
+    app.ask("commit reader");
+    let narrowed = app.scene();
+    assert!(
+        narrowed.contains("map selected other ") && !narrowed.contains("computer api "),
+        "{narrowed}"
+    );
+    click_rect(&mut app, rect_of(&narrowed, "edit other "));
+    assert!(app.scene().contains(" edit\n"));
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains("field search "));
+    let cancel = rect_of(&app.scene(), "cancel search ");
+    click_rect(&mut app, cancel);
+    for width in [278, 320, 440, 520, 620, 850] {
+        app.ask(&format!("resize {width} 340"));
+        let narrow = app.scene();
+        let [x, _, w, _] = rect_of(&narrow, "map card ");
+        let mut last = x;
+        for tag in [
+            "search computers ",
+            "phone map ",
+            "add computer ",
+            "close map ",
+        ] {
+            let [left, _, width, _] = rect_of(&narrow, tag);
+            assert!(
+                left >= last && width >= 24 && left + width <= x + w,
+                "{tag} {narrow}"
+            );
+            last = left + width;
+        }
+        maybe_save_frame(&mut app, &pair.here.0, &format!("find_{width}"));
+        click_rect(&mut app, rect_of(&narrow, "search computers "));
+        app.ask("commit 2233");
+        let query = app.scene();
+        assert!(
+            query.contains("map selected web ") && !query.contains("computer api "),
+            "{query}"
+        );
+        if width <= 320 {
+            maybe_save_frame(&mut app, &pair.here.0, &format!("find_compact_{width}"));
+        }
+        let clear = rect_of(&query, "clear search ");
+        click_rect(&mut app, clear);
+        assert!(app.scene().contains("field search "));
+        send_key(&mut app, 0x35, 0);
+    }
+    send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("map card "));
+    let after = pair.here.ok(&["bridge", "list"]);
+    for name in ["web", "api", "other"] {
+        assert!(
+            after
+                .lines()
+                .any(|line| line.starts_with(&format!("{name}\t")) && line.contains("offline")),
+            "{after}"
+        );
+    }
+}
+
+#[test]
 fn map_keyboard_shortcuts_validation_and_focus_unwind_cleanly() {
     let pair = Pair::new();
     pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);

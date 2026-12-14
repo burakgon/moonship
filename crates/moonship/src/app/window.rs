@@ -1164,7 +1164,12 @@ impl Viewer {
         }
         if let Some(map) = &mut self.computers {
             match &event {
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::SelectAll)) => {
+                Event::Command(n)
+                    if !matches!(
+                        Command::numbered(*n),
+                        Some(Command::SelectAll | Command::Find)
+                    ) =>
+                {
                     self.computers = None;
                     view.request_frame();
                     if matches!(Command::numbered(*n), Some(Command::Computers | Command::CloseTerminal)) {

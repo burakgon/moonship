@@ -47,6 +47,10 @@ const KEY_UP: u16 = 0x7e;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
+    Search,
+    Query,
+    ClearSearch,
+    EndSearch,
     Add,
     Phone,
     PhoneNetwork(usize),
@@ -83,6 +87,9 @@ struct TextField {
     value: String,
     cursor: usize,
     anchor: usize,
+    composing: String,
+    composing_cursor: usize,
+    dragging: bool,
 }
 
 impl TextField {
@@ -92,7 +99,15 @@ impl TextField {
             value,
             cursor: len,
             anchor: if select_all { 0 } else { len },
+            composing: String::new(),
+            composing_cursor: 0,
+            dragging: false,
         }
+    }
+
+    fn clear_composing(&mut self) {
+        self.composing.clear();
+        self.composing_cursor = 0;
     }
 
     fn selection(&self) -> Option<(usize, usize)> {
@@ -365,9 +380,6 @@ struct Editor {
     /// True after a new Bridge was saved but its initial connection failed.
     connect_failed: bool,
     focus: FieldKind,
-    composing: String,
-    composing_cursor: usize,
-    dragging: Option<FieldKind>,
 }
 
 impl Editor {
@@ -380,9 +392,6 @@ impl Editor {
             saved_route: String::new(),
             connect_failed: false,
             focus: FieldKind::Name,
-            composing: String::new(),
-            composing_cursor: 0,
-            dragging: None,
         }
     }
 
@@ -395,9 +404,6 @@ impl Editor {
             saved_route: host.route.clone(),
             connect_failed: false,
             focus: FieldKind::Route,
-            composing: String::new(),
-            composing_cursor: 0,
-            dragging: None,
         }
     }
 
@@ -418,16 +424,8 @@ impl Editor {
         }
     }
 
-    fn field(&self, kind: FieldKind) -> &TextField {
-        match kind {
-            FieldKind::Name => &self.name,
-            FieldKind::Route => &self.route,
-        }
-    }
-
     fn clear_composing(&mut self) {
-        self.composing.clear();
-        self.composing_cursor = 0;
+        self.active_field_mut().clear_composing();
     }
 
     fn route_dirty(&self) -> bool {
@@ -628,8 +626,47 @@ fn validate_form(name: &str, route: &str, saved: bool) -> Result<(), (FieldKind,
     Ok(())
 }
 
+// Render only the account, address and port. Local SSH options and
+// identity paths belong in the route editor, outside the search index.
+fn computer_address(host: &Computer) -> String {
+    let Some(port) = host.port else {
+        return host.address.clone();
+    };
+    let split = host.address.rfind('@').map_or(0, |at| at + 1);
+    let (prefix, address) = host.address.split_at(split);
+    if address.contains(':') {
+        format!("{prefix}[{address}]:{port}")
+    } else {
+        format!("{}:{port}", host.address)
+    }
+}
+
+fn matches_computer(host: &Computer, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let index = super::search::fold(&format!(
+        "{} {} {} ssh",
+        host.name,
+        host.address,
+        computer_address(host)
+    ));
+    let status = match host.state.as_str() {
+        "online" => "online connected",
+        "offline" if !host.detail.is_empty() => "offline disconnected failed",
+        "offline" => "offline disconnected",
+        other => other,
+    };
+    needle
+        .split_whitespace()
+        .all(|part| index.contains(part) || status.split_whitespace().any(|word| word == part))
+}
+
 pub struct Map {
+    // Refresh replaces the snapshot. Typing never reads disk or starts SSH.
+    all_hosts: Vec<Computer>,
     hosts: Vec<Computer>,
+    query: Option<TextField>,
     cursor: usize,
     scroll: usize,
     scroll_accum: f64,
@@ -646,7 +683,9 @@ pub struct Map {
 impl Map {
     pub fn new(view: View) -> Self {
         let mut map = Self {
+            all_hosts: Vec::new(),
             hosts: Vec::new(),
+            query: None,
             cursor: 0,
             scroll: 0,
             scroll_accum: 0.0,
@@ -686,31 +725,73 @@ impl Map {
         }
     }
 
+    fn editing(&self) -> Option<(Action, &TextField)> {
+        match &self.mode {
+            Mode::List => self.query.as_ref().map(|query| (Action::Query, query)),
+            Mode::Edit(e) => {
+                let action = if e.focus == FieldKind::Name && !e.saved {
+                    Action::Name
+                } else {
+                    Action::Address
+                };
+                Some((action, e.active_field()))
+            }
+            _ => None,
+        }
+    }
+
+    fn editing_mut(&mut self) -> Option<&mut TextField> {
+        match &mut self.mode {
+            Mode::List => self.query.as_mut(),
+            Mode::Edit(e) => Some(e.active_field_mut()),
+            _ => None,
+        }
+    }
+
+    fn filter(&mut self, prefer_name: Option<&str>) {
+        let needle = self
+            .query
+            .as_ref()
+            .map(|q| super::search::fold(&q.value))
+            .unwrap_or_default();
+        let filtered: Vec<_> = self
+            .all_hosts
+            .iter()
+            .filter(|host| matches_computer(host, &needle))
+            .cloned()
+            .collect();
+        let current = prefer_name.or_else(|| self.hosts.get(self.cursor).map(|h| h.name.as_str()));
+        self.cursor = current
+            .and_then(|name| filtered.iter().position(|h| h.name == name))
+            .unwrap_or(0);
+        // A stale button index must never target a new account. A changed
+        // status can also turn a Connect button into Disconnect.
+        // A fresh latency measurement is harmless while a button is down.
+        if self.hosts.len() != filtered.len()
+            || self.hosts.iter().zip(&filtered).any(|(old, new)| {
+                old.name != new.name || old.route != new.route || old.state != new.state
+            })
+        {
+            self.pressed = None;
+            self.hover = None;
+        }
+        self.hosts = filtered;
+        self.scroll = self.scroll.min(self.hosts.len().saturating_sub(1));
+        if let Mode::ConfirmRemove { name, address, .. } = &self.mode
+            && !self
+                .all_hosts
+                .iter()
+                .any(|h| h.name == *name && h.route == *address && h.state != "incoming")
+        {
+            self.mode = Mode::List;
+        }
+    }
+
     fn reload_hosts(&mut self, prefer_name: Option<&str>) {
-        let old_names: Vec<String> = self.hosts.iter().map(|h| h.name.clone()).collect();
-        let current_name = prefer_name
-            .map(ToOwned::to_owned)
-            .or_else(|| self.hosts.get(self.cursor).map(|h| h.name.clone()));
         match bridge::computers() {
             Ok(hosts) => {
-                if let Some(name) = current_name
-                    && let Some(pos) = hosts.iter().position(|h| h.name == name)
-                {
-                    self.cursor = pos;
-                }
-                self.hosts = hosts;
-                self.cursor = self.cursor.min(self.hosts.len().saturating_sub(1));
-                self.scroll = self.scroll.min(self.hosts.len().saturating_sub(1));
-                let changed = old_names.len() != self.hosts.len() || old_names.iter().zip(&self.hosts).any(|(old, new)| old != &new.name);
-                if changed {
-                    self.pressed = None;
-                    self.hover = None;
-                }
-                if let Mode::ConfirmRemove { name, .. } = &self.mode
-                    && !self.hosts.iter().any(|h| h.name == *name && h.state != "incoming")
-                {
-                    self.mode = Mode::List;
-                }
+                self.all_hosts = hosts;
+                self.filter(prefer_name);
             }
             Err(reason) => {
                 if !matches!(self.feedback, Feedback::Error(_)) {
@@ -815,6 +896,8 @@ impl Map {
                                 self.set_error(format!("Saved “{name}”. Connection failed. {detail}"));
                             }
                             JobOutcome::UpdatedRoute { name } => {
+                                // The saved route may no longer match the search.
+                                self.query = None;
                                 self.mode = Mode::List;
                                 prefer_name = Some(name.clone());
                                 self.set_info(format!("Saved SSH route for {name}"));
@@ -1017,6 +1100,24 @@ impl Map {
             return true;
         }
         match action {
+            Action::Search if matches!(self.mode, Mode::List) && !self.all_hosts.is_empty() => {
+                self.clear_feedback();
+                let field = self
+                    .query
+                    .get_or_insert_with(|| TextField::new(String::new(), false));
+                field.clear_composing();
+                field.select_all();
+                self.hover = None;
+                self.pressed = None;
+            }
+            Action::Search | Action::Query => {}
+            Action::ClearSearch | Action::EndSearch => {
+                self.query =
+                    (action == Action::ClearSearch).then(|| TextField::new(String::new(), false));
+                self.hover = None;
+                self.pressed = None;
+                self.filter(None);
+            }
             Action::Phone => {
                 self.start_job(view, "Preparing this computer…", None, |tx, _| {
                     let _ = tx.send(JobEvent::Finished(JobOutcome::Card(Box::new(
@@ -1190,6 +1291,24 @@ pub struct Scene {
     scrollbar: Option<(Rect, Rect)>,
 }
 
+// Share the exact text area with pointer hit testing and the IME anchor.
+fn field_bounds(action: Action, rect: Rect, field: &TextField, scale: f64) -> Rect {
+    if action != Action::Query {
+        return rect;
+    }
+    let leading = rect.height - (10. * scale).round() as i32;
+    let trailing = if field.value.is_empty() && field.composing.is_empty() {
+        0
+    } else {
+        leading
+    };
+    Rect {
+        x: rect.x + leading,
+        width: (rect.width - leading - trailing).max(0),
+        ..rect
+    }
+}
+
 struct FieldViewport {
     start: usize,
     end: usize,
@@ -1242,6 +1361,40 @@ fn field_viewport(metrics: &Metrics, text: &str, cursor: usize, room_px: i32, sc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn computers_search_only_public_labels_and_the_explicit_port() {
+        let mut host = Computer {
+            name: "İş".into(),
+            port: Some(2244),
+            address: "dev@2001:db8::9".into(),
+            route: "dev@2001:db8::9 --port 2244 --identity /secret/9922 --host-key-alias private --bin /bin/work".into(),
+            state: "online".into(),
+            detail: "noise".into(),
+        };
+        assert_eq!(computer_address(&host), "dev@[2001:db8::9]:2244");
+        for word in [
+            "is dev 2244",
+            "dev@2001:db8",
+            "ssh online",
+            "[2001:db8::9]:2244",
+            "",
+        ] {
+            assert!(matches_computer(&host, word), "{word}");
+        }
+        for word in [
+            "private", "secret", "9922", "work", "noise", "offline", "is 2233",
+        ] {
+            assert!(!matches_computer(&host, word), "{word}");
+        }
+        host.route = "dev@2001:db8::9 --identity /my/key".into();
+        host.port = None;
+        host.state = "offline".into();
+        assert!(matches_computer(&host, "disconnected failed"));
+        assert!(!matches_computer(&host, "connected"));
+        assert_eq!(computer_address(&host), "dev@2001:db8::9");
+        assert!(!matches_computer(&host, "22"));
+    }
 
     #[test]
     fn text_field_supports_caret_selection_word_delete_and_utf8() {

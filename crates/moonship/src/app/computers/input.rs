@@ -2,9 +2,79 @@
 use super::*;
 
 impl Map {
+    fn field_changed(&mut self) {
+        self.clear_feedback();
+        if matches!(self.mode, Mode::List) {
+            self.filter(None);
+        }
+    }
+
     fn handle_edit_key(&mut self, view: View, key: &Key) -> Option<Action> {
-        let Mode::Edit(e) = &mut self.mode else {
-            return None;
+        if !key.composing
+            && let Mode::Edit(e) = &mut self.mode
+        {
+            if key.code == KEY_ESCAPE {
+                return Some(Action::Cancel);
+            }
+            let shift = key.modifiers & modifiers::SHIFT != 0;
+            match key.code {
+                KEY_TAB => {
+                    e.clear_composing();
+                    if !e.saved {
+                        e.focus = match e.focus {
+                            FieldKind::Name => FieldKind::Route,
+                            FieldKind::Route => FieldKind::Name,
+                        };
+                        if !e.active_field().value.is_empty() {
+                            e.active_field_mut().select_all();
+                        }
+                    }
+                    return None;
+                }
+                KEY_RETURN | KEY_KP_ENTER => {
+                    e.clear_composing();
+                    if !e.saved && e.focus == FieldKind::Name {
+                        e.focus = FieldKind::Route;
+                        if !e.route.value.is_empty() {
+                            e.route.select_all();
+                        }
+                        return None;
+                    }
+                    return Some(Action::Save);
+                }
+                KEY_UP => {
+                    e.clear_composing();
+                    if !e.saved && e.focus == FieldKind::Route {
+                        e.focus = FieldKind::Name;
+                        let len = e.name.value.len();
+                        e.name.set_cursor(len, false);
+                    } else {
+                        e.active_field_mut().set_cursor(0, shift);
+                    }
+                    return None;
+                }
+                KEY_DOWN => {
+                    e.clear_composing();
+                    if !e.saved && e.focus == FieldKind::Name {
+                        e.focus = FieldKind::Route;
+                        let len = e.route.value.len();
+                        e.route.set_cursor(len, false);
+                    } else {
+                        let len = e.active_field().value.len();
+                        e.active_field_mut().set_cursor(len, shift);
+                    }
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        self.edit_text(view, key);
+        None
+    }
+
+    fn edit_text(&mut self, view: View, key: &Key) {
+        let Some(field) = self.editing_mut() else {
+            return;
         };
         let shift = key.modifiers & modifiers::SHIFT != 0;
         let ctrl = key.modifiers & modifiers::CONTROL != 0;
@@ -14,232 +84,133 @@ impl Map {
 
         if key.composing {
             if !key.text.is_empty() {
-                e.clear_composing();
-                if e.active_field_mut().insert(&key.text, false) {
-                    self.clear_feedback();
+                field.clear_composing();
+                if field.insert(&key.text, false) {
+                    self.field_changed();
                 }
             }
-            return None;
+            return;
         }
 
         match key.code {
-            KEY_ESCAPE => return Some(Action::Cancel),
-            KEY_TAB => {
-                e.clear_composing();
-                if !e.saved {
-                    e.focus = match e.focus {
-                        FieldKind::Name => FieldKind::Route,
-                        FieldKind::Route => FieldKind::Name,
-                    };
-                    if !e.active_field().value.is_empty() {
-                        e.active_field_mut().select_all();
-                    }
-                }
-                return None;
-            }
-            KEY_RETURN | KEY_KP_ENTER => {
-                e.clear_composing();
-                if !e.saved && e.focus == FieldKind::Name {
-                    e.focus = FieldKind::Route;
-                    if !e.route.value.is_empty() {
-                        e.route.select_all();
-                    }
-                    return None;
-                }
-                return Some(Action::Save);
-            }
             KEY_BACKSPACE => {
-                e.clear_composing();
-                if e.active_field_mut().backspace(word_mod, cmd) {
-                    self.clear_feedback();
+                field.clear_composing();
+                if field.backspace(word_mod, cmd) {
+                    self.field_changed();
                 }
-                return None;
+                return;
             }
             KEY_FORWARD_DELETE => {
-                e.clear_composing();
-                if e.active_field_mut().delete_forward(word_mod, cmd) {
-                    self.clear_feedback();
+                field.clear_composing();
+                if field.delete_forward(word_mod, cmd) {
+                    self.field_changed();
                 }
-                return None;
+                return;
             }
             KEY_LEFT => {
-                e.clear_composing();
-                e.active_field_mut().move_left(shift, word_mod && !cmd, cmd);
-                return None;
+                field.clear_composing();
+                field.move_left(shift, word_mod && !cmd, cmd);
+                return;
             }
             KEY_RIGHT => {
-                e.clear_composing();
-                e.active_field_mut().move_right(shift, word_mod && !cmd, cmd);
-                return None;
+                field.clear_composing();
+                field.move_right(shift, word_mod && !cmd, cmd);
+                return;
             }
             KEY_HOME => {
-                e.clear_composing();
-                e.active_field_mut().set_cursor(0, shift);
-                return None;
+                field.clear_composing();
+                field.set_cursor(0, shift);
+                return;
             }
             KEY_END => {
-                e.clear_composing();
-                let len = e.active_field().value.len();
-                e.active_field_mut().set_cursor(len, shift);
-                return None;
-            }
-            KEY_UP => {
-                e.clear_composing();
-                if !e.saved && e.focus == FieldKind::Route {
-                    e.focus = FieldKind::Name;
-                    let len = e.name.value.len();
-                    e.name.set_cursor(len, false);
-                } else {
-                    e.active_field_mut().set_cursor(0, shift);
-                }
-                return None;
-            }
-            KEY_DOWN => {
-                e.clear_composing();
-                if !e.saved && e.focus == FieldKind::Name {
-                    e.focus = FieldKind::Route;
-                    let len = e.route.value.len();
-                    e.route.set_cursor(len, false);
-                } else {
-                    let len = e.active_field().value.len();
-                    e.active_field_mut().set_cursor(len, shift);
-                }
-                return None;
+                field.clear_composing();
+                let len = field.value.len();
+                field.set_cursor(len, shift);
+                return;
             }
             _ => {}
         }
-
         let base = key.base.to_ascii_lowercase();
+        let linux = cfg!(target_os = "linux");
+        let primary = if linux { ctrl && !cmd } else { cmd && !ctrl };
+        if primary && matches!(base.as_str(), "a" | "c" | "x" | "v") {
+            match base.as_str() {
+                "a" => {
+                    field.clear_composing();
+                    field.select_all();
+                }
+                "c" | "x" => {
+                    if let Some(sel) = field.selected_text()
+                        && view.set_pasteboard_text(sel).is_ok()
+                        && base == "x"
+                    {
+                        field.clear_composing();
+                        field.delete_selection();
+                        self.field_changed();
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                "v" => {
+                    view.read_paste();
+                }
+                // macOS delivers Paste as an independent event.
+                _ => {}
+            }
+            return;
+        }
         if ctrl && !cmd {
-            if cfg!(target_os = "linux") {
-                match base.as_str() {
-                    "a" => {
-                        e.clear_composing();
-                        e.active_field_mut().select_all();
-                        return None;
-                    }
-                    "c" => {
-                        if let Some(sel) = e.active_field().selected_text() {
-                            let _ = view.set_pasteboard_text(sel);
-                        }
-                        return None;
-                    }
-                    "x" => {
-                        if let Some(sel) = e.active_field().selected_text().map(ToOwned::to_owned) {
-                            let _ = view.set_pasteboard_text(&sel);
-                            e.active_field_mut().delete_selection();
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    "v" => {
-                        #[cfg(target_os = "linux")]
-                        view.read_paste();
-                        #[cfg(target_os = "macos")]
-                        if let Some(text) = view.pasteboard_text() {
-                            e.clear_composing();
-                            if e.active_field_mut().insert(&text, true) {
-                                self.clear_feedback();
-                            }
-                        }
-                        return None;
-                    }
-                    "u" => {
-                        e.clear_composing();
-                        if e.active_field_mut().backspace(false, true) {
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    "k" => {
-                        e.clear_composing();
-                        if e.active_field_mut().delete_forward(false, true) {
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    "w" => {
-                        e.clear_composing();
-                        if e.active_field_mut().backspace(true, false) {
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    _ => return None,
+            field.clear_composing();
+            let changed = match base.as_str() {
+                "a" if !linux => {
+                    field.set_cursor(0, shift);
+                    false
                 }
-            } else {
-                match base.as_str() {
-                    "a" => {
-                        e.clear_composing();
-                        e.active_field_mut().set_cursor(0, shift);
-                        return None;
-                    }
-                    "e" => {
-                        e.clear_composing();
-                        let len = e.active_field().value.len();
-                        e.active_field_mut().set_cursor(len, shift);
-                        return None;
-                    }
-                    "u" => {
-                        e.clear_composing();
-                        if e.active_field_mut().backspace(false, true) {
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    "k" => {
-                        e.clear_composing();
-                        if e.active_field_mut().delete_forward(false, true) {
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    "w" => {
-                        e.clear_composing();
-                        if e.active_field_mut().backspace(true, false) {
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    "h" => {
-                        e.clear_composing();
-                        if e.active_field_mut().backspace(false, false) {
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    "d" => {
-                        e.clear_composing();
-                        if e.active_field_mut().delete_forward(false, false) {
-                            self.clear_feedback();
-                        }
-                        return None;
-                    }
-                    _ => return None,
+                "e" if !linux => {
+                    field.set_cursor(field.value.len(), shift);
+                    false
                 }
+                "h" if !linux => field.backspace(false, false),
+                "d" if !linux => field.delete_forward(false, false),
+                "u" => field.backspace(false, true),
+                "k" => field.delete_forward(false, true),
+                "w" => field.backspace(true, false),
+                _ => false,
+            };
+            if changed {
+                self.field_changed();
+            }
+        } else if !cmd && !ctrl && !key.text.is_empty() {
+            field.clear_composing();
+            if field.insert(&key.text, false) {
+                self.field_changed();
             }
         }
-
-        if cmd && !ctrl && base == "x" {
-            if let Some(sel) = e.active_field().selected_text().map(ToOwned::to_owned) {
-                let _ = view.set_pasteboard_text(&sel);
-                e.active_field_mut().delete_selection();
-                self.clear_feedback();
-            }
-            return None;
-        }
-
-        if !cmd && !ctrl && !key.text.is_empty() {
-            e.clear_composing();
-            if e.active_field_mut().insert(&key.text, false) {
-                self.clear_feedback();
-            }
-        }
-        None
     }
 
-    fn handle_list_key(&mut self, key: &Key, shown: usize) -> Option<Action> {
+    fn handle_list_key(&mut self, view: View, key: &Key, shown: usize) -> Option<Action> {
         let mods = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION);
+        if !key.composing
+            && key.base.eq_ignore_ascii_case("f")
+            && matches!(mods, modifiers::COMMAND | modifiers::CONTROL)
+        {
+            return Some(Action::Search);
+        }
+        if self.query.is_some() {
+            match key.code {
+                KEY_ESCAPE if !key.composing => return Some(Action::EndSearch),
+                KEY_RETURN | KEY_KP_ENTER if !key.composing && self.hosts.is_empty() => {
+                    return None;
+                }
+                KEY_RETURN | KEY_KP_ENTER | KEY_UP | KEY_DOWN | KEY_PAGE_UP | KEY_PAGE_DOWN
+                    if !key.composing => {}
+                _ => {
+                    self.edit_text(view, key);
+                    return None;
+                }
+            }
+        } else if mods == 0 && key.characters == "/" {
+            return Some(Action::Search);
+        }
         match key.code {
             KEY_ESCAPE => return Some(Action::Close),
             KEY_RETURN | KEY_KP_ENTER => {
@@ -363,32 +334,44 @@ impl Map {
                 if !scene.frame.contains(m.x, m.y) {
                     return (false, None);
                 }
+                if let Some(field) = self.editing_mut() {
+                    field.dragging = false;
+                }
                 if self.pending.is_none()
-                    && let Mode::Edit(_) = &self.mode
-                    && let Some((action @ (Action::Name | Action::Address), rect)) = hit
+                    && let Some((action @ (Action::Query | Action::Name | Action::Address), rect)) =
+                        hit
                 {
-                    let kind = if action == Action::Name { FieldKind::Name } else { FieldKind::Route };
-                    let locked = matches!(&self.mode, Mode::Edit(e) if e.saved && kind == FieldKind::Name);
-                    if !locked {
-                        let pos = if let Mode::Edit(e) = &self.mode {
-                            self.field_hit_pos(rect, e.field(kind), m.x, scale)
+                    let switched = self.editing().is_none_or(|(active, _)| active != action);
+                    if let Mode::Edit(e) = &mut self.mode {
+                        if e.saved && action == Action::Name {
+                            return (true, None);
+                        }
+                        e.clear_composing();
+                        e.focus = if action == Action::Name {
+                            FieldKind::Name
                         } else {
-                            0
+                            FieldKind::Route
                         };
-                        if let Mode::Edit(e) = &mut self.mode {
-                            e.clear_composing();
-                            let switched = e.focus != kind;
-                            e.focus = kind;
-                            let shift = m.modifiers & modifiers::SHIFT != 0;
+                    }
+                    if let Some((_, field)) = self.editing() {
+                        let pos = self.field_hit_pos(
+                            field_bounds(action, rect, field, scale),
+                            field,
+                            m.x,
+                            scale,
+                        );
+                        if let Some(field) = self.editing_mut() {
+                            field.clear_composing();
                             if m.clicks >= 3 {
-                                e.active_field_mut().select_all();
-                                e.dragging = None;
+                                field.select_all();
                             } else if m.clicks == 2 {
-                                e.active_field_mut().select_word_at(pos);
-                                e.dragging = None;
+                                field.select_word_at(pos);
                             } else {
-                                e.active_field_mut().set_cursor(pos, shift && !switched);
-                                e.dragging = Some(kind);
+                                field.set_cursor(
+                                    pos,
+                                    m.modifiers & modifiers::SHIFT != 0 && !switched,
+                                );
+                                field.dragging = true;
                             }
                         }
                         self.pressed = None;
@@ -397,30 +380,30 @@ impl Map {
                         return (true, None);
                     }
                 }
-                if let Mode::Edit(e) = &mut self.mode {
-                    e.dragging = None;
-                }
                 self.pressed = hit_action.filter(|&action| self.enabled(action));
                 self.hover = hit_action;
             }
             MouseKind::Dragged => {
                 if self.pending.is_none()
-                    && let Mode::Edit(e) = &self.mode
-                    && let Some(kind) = e.dragging
+                    && let Some((target, field)) = self.editing()
+                    && field.dragging
+                    && let Some((_, rect, _)) = scene.hits.iter().find(|(a, _, _)| *a == target)
                 {
-                    let target_action = if kind == FieldKind::Name { Action::Name } else { Action::Address };
-                    if let Some((_, rect, _)) = scene.hits.iter().find(|(a, _, _)| *a == target_action) {
-                        let pos = self.field_hit_pos(*rect, e.field(kind), m.x, scale);
-                        if let Mode::Edit(e) = &mut self.mode {
-                            e.active_field_mut().set_cursor(pos, true);
-                        }
+                    let pos = self.field_hit_pos(
+                        field_bounds(target, *rect, field, scale),
+                        field,
+                        m.x,
+                        scale,
+                    );
+                    if let Some(field) = self.editing_mut() {
+                        field.set_cursor(pos, true);
                     }
                 }
                 self.hover = hit_action;
             }
             MouseKind::Up => {
-                if let Mode::Edit(e) = &mut self.mode {
-                    e.dragging = None;
+                if let Some(field) = self.editing_mut() {
+                    field.dragging = false;
                 }
                 let pressed = self.pressed.take();
                 self.hover = hit_action;
@@ -444,21 +427,21 @@ impl Map {
     }
 
     fn update_ime_cursor(&self, view: View, scene: &Scene) {
-        let Mode::Edit(e) = &self.mode else {
+        let Some((target, field)) = self.editing() else {
             return;
-        };
-        let target = if e.focus == FieldKind::Name && !e.saved {
-            Action::Name
-        } else {
-            Action::Address
         };
         let Some((_, rect, _)) = scene.hits.iter().find(|(a, _, _)| *a == target) else {
             return;
         };
+        let rect = field_bounds(target, *rect, field, scene.scale);
         let pad = (10.0 * scene.scale).round() as i32;
         let room = (rect.width - 2 * pad).max(1);
-        let field = e.active_field();
-        let (display, display_cursor) = display_with_composing(&field.value, field.cursor, &e.composing, e.composing_cursor);
+        let (display, display_cursor) = display_with_composing(
+            &field.value,
+            field.cursor,
+            &field.composing,
+            field.composing_cursor,
+        );
         let vp = field_viewport(&self.metrics, &display, display_cursor, room, scene.scale);
         let cx = rect.x + pad + self.metrics.width_px(&display[vp.start..display_cursor], scene.scale, false);
         let ch = (18.0 * scene.scale).round() as i32;
@@ -501,29 +484,18 @@ impl Map {
                     },
                     Mode::List => {
                         let shown = self.scene(size, scale).rows.len().max(1);
-                        choose = self.handle_list_key(key, shown);
+                        choose = self.handle_list_key(view, key, shown);
                     }
                 }
             }
-            Event::Text(text) => {
+            Event::Text(text) | Event::Paste(text) => {
                 if self.pending.is_some() {
                     return true;
                 }
-                if let Mode::Edit(e) = &mut self.mode {
-                    e.clear_composing();
-                    if e.active_field_mut().insert(text, false) {
-                        self.clear_feedback();
-                    }
-                }
-            }
-            Event::Paste(text) => {
-                if self.pending.is_some() {
-                    return true;
-                }
-                if let Mode::Edit(e) = &mut self.mode {
-                    e.clear_composing();
-                    if e.active_field_mut().insert(text, true) {
-                        self.clear_feedback();
+                if let Some(field) = self.editing_mut() {
+                    field.clear_composing();
+                    if field.insert(text, matches!(event, Event::Paste(_))) {
+                        self.field_changed();
                     }
                 }
             }
@@ -531,37 +503,38 @@ impl Map {
                 if self.pending.is_some() {
                     return true;
                 }
-                if let Mode::Edit(e) = &mut self.mode {
-                    e.composing = text.clone();
-                    e.composing_cursor = *selected;
+                if let Some(field) = self.editing_mut() {
+                    field.composing = text.clone();
+                    field.composing_cursor = *selected;
                 }
             }
-            Event::Copy => match &self.mode {
-                Mode::Edit(e) => {
-                    let text = e.active_field().selected_text().filter(|s| !s.is_empty());
-                    if let Some(sel) = text {
+            Event::Copy => {
+                if let Some((_, field)) = self.editing() {
+                    if let Some(sel) = field.selected_text() {
                         let _ = view.set_pasteboard_text(sel);
                     }
-                }
-                Mode::List => {
+                } else if matches!(self.mode, Mode::List) {
                     if let Some(h) = self.hosts.get(self.cursor)
                         && view.set_pasteboard_text(&h.route).is_ok()
                     {
                         self.set_info(format!("Copied SSH route for {}", h.name));
                     }
-                }
-                Mode::Phone(_) => choose = Some(Action::CopyCard),
-                Mode::ConfirmRemove { .. } => {}
-            },
-            Event::Command(n) => {
-                if self.pending.is_none()
-                    && Command::numbered(*n) == Some(Command::SelectAll)
-                    && let Mode::Edit(e) = &mut self.mode
-                {
-                    e.clear_composing();
-                    e.active_field_mut().select_all();
+                } else if matches!(self.mode, Mode::Phone(_)) {
+                    choose = Some(Action::CopyCard);
                 }
             }
+            Event::Command(n) if self.pending.is_none() => match Command::numbered(*n) {
+                Some(Command::SelectAll) => {
+                    if let Some(field) = self.editing_mut() {
+                        field.clear_composing();
+                        field.select_all();
+                    }
+                }
+                Some(Command::Find) if matches!(self.mode, Mode::List) => {
+                    choose = Some(Action::Search)
+                }
+                _ => {}
+            },
             Event::Scroll(s) if matches!(self.mode, Mode::List) && !self.hosts.is_empty() => {
                 let delta = if s.precise { -s.dy / 28.0 } else { -s.dy };
                 self.scroll_accum += delta;
@@ -591,7 +564,7 @@ impl Map {
         }
 
         let keep = choose.is_none_or(|a| self.act(view, a));
-        if keep && matches!(self.mode, Mode::Edit(_)) {
+        if keep && self.editing().is_some() {
             let scene = self.scene(size, scale);
             self.update_ime_cursor(view, &scene);
         }

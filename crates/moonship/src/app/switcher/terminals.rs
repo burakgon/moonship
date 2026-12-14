@@ -3,7 +3,7 @@
 //! Partial queries only filter this snapshot. No requests go to a Core.
 
 use super::{Align, Rect, Style, Theme, card, score};
-use crate::app::{connection::Connection, icons::Icon, sidebar::Bar};
+use crate::app::{connection::Connection, icons::Icon, search::fold, sidebar::Bar};
 
 pub struct Terminal {
     pub route: Connection,
@@ -54,32 +54,6 @@ impl Index {
             main
         }
     }
-}
-
-fn fold(value: &str) -> String {
-    if value.is_ascii() {
-        return value.to_ascii_lowercase();
-    }
-    value
-        .chars()
-        .flat_map(char::to_lowercase)
-        .filter_map(|c| {
-            Some(match c {
-                '\u{300}'..='\u{36f}' => return None,
-                'ç' => 'c',
-                'ğ' => 'g',
-                'ı' => 'i',
-                'ş' => 's',
-                'ä' | 'á' | 'â' | 'à' | 'ã' | 'å' => 'a',
-                'é' | 'ë' | 'ê' | 'è' => 'e',
-                'í' | 'ï' | 'î' | 'ì' => 'i',
-                'ñ' => 'n',
-                'ö' | 'ó' | 'ô' | 'ò' | 'õ' => 'o',
-                'ü' | 'ú' | 'û' | 'ù' => 'u',
-                other => other,
-            })
-        })
-        .collect()
 }
 
 fn computer(route: &Connection) -> &str {

@@ -11,6 +11,7 @@ touch, pointer, shortcuts and window management.
 | Goal | On the desktop | On a phone or tablet | What to check |
 | --- | --- | --- | --- |
 | Connect a computer | Open Computers and choose the computer or Connect phone | Scan, paste or type the address, review it and sign in | No account is added on cancel. The address, account and permissions are clear. Local access works without a VPN. |
+| Find a saved computer | Use the magnifier in Computers, ⌘F on Mac or Ctrl+F on Linux | Tap the magnifier in Computers or press ⌘F | Search for `build atlas 2244` with a second account on port 2233. Keep the port visible in compact windows. Only the selected computer may connect. |
 | Start work | Open a terminal or pick an agent in the current folder | Find the same computer, folder and tool by name | The destination is visible before any input is sent. An empty screen offers a next step. |
 | Switch tasks | Use the Sidebar, a shortcut or a pane | Open the list or swipe between panes | The same item opens with one selection. A passive viewer never steals the terminal size. |
 | Answer an agent | Read the question in context, then type or compose a reply | Check the active agent, scroll the transcript and send once | A short drag stays short during an open question. A held key stops on a switch. A missing acknowledgement never silently repeats a command. |
