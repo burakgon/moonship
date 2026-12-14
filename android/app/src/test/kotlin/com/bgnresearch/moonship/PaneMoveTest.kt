@@ -2,7 +2,9 @@ package com.bgnresearch.moonship
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.Side
+import com.bgnresearch.moonship.bridge.Sidebar
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -40,5 +42,16 @@ class PaneMoveTest {
         assertNull(movePosition(3, 1, 4))
         assertNull(movePosition(0, 0, 4))
         assertNull(movePosition(0, 1, 0))
+    }
+
+    @Test fun pinnedHelpersAndPanesKeepTheWholeRowInsideItsOwnGroup() {
+        val split = Pane.Split(true, listOf(Pane.Terminal(2), Pane.Terminal(3)), listOf(1L, 1L))
+        val sidebar = Sidebar(listOf(Pane.Terminal(1), split, Pane.Terminal(4), Pane.Terminal(5)),
+            pins = setOf(3, 8), parents = mapOf(8 to 7, 7 to 1))
+        assertEquals(2, sidebar.adjacentPosition(0, 1))
+        assertEquals(1, sidebar.adjacentPosition(1, -1))
+        assertNull(sidebar.adjacentPosition(1, 1))
+        assertNull(sidebar.adjacentPosition(2, -1))
+        assertEquals(4, sidebar.adjacentPosition(2, 1))
     }
 }

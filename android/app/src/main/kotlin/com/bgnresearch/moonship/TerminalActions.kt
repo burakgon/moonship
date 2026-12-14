@@ -135,6 +135,12 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
             Rule()
             NewAgentTab(state.fleet, terminal, dismiss)
             Rule()
+            Detail(t(R.string.program_title), Modifier.testTag("open-program"), icon = G.CirclePlay,
+                subtitle = t(R.string.program_entry), enabled = canEdit && terminal.facts.exitStatus == null) {
+                dismiss()
+                if (target.selected) state.fleet.open(OpenProgram(terminal))
+            }
+            Rule()
             DesktopTabsLink(state.fleet, terminal, dismiss)
         }
         Group {
@@ -217,13 +223,13 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
             Rule()
             Detail(t(if (pinned) R.string.unpin else R.string.pin), icon = if (pinned) G.PinOff else G.Pin,
                 enabled = canEdit) { perform(Request.pin(id, !pinned)) }
-            movePosition(row, -1, host.sidebar.rows.size)?.let { position ->
+            host.sidebar.adjacentPosition(row, -1)?.let { position ->
                 Rule()
                 Detail(t(R.string.move_earlier), icon = G.ArrowUp, enabled = canEdit) {
                     perform(Request.move(id, position))
                 }
             }
-            movePosition(row, 1, host.sidebar.rows.size)?.let { position ->
+            host.sidebar.adjacentPosition(row, 1)?.let { position ->
                 Rule()
                 Detail(t(R.string.move_later), icon = G.ArrowDown, enabled = canEdit) {
                     perform(Request.move(id, position))
@@ -257,14 +263,25 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     state.rename?.let { target ->
         var text by remember(target) { mutableStateOf(target.session.facts.name) }
         val cancel = { state.rename = null }
+        val name = text.trim()
+        val valid = name.none(Char::isISOControl) && name.codePointCount(0, name.length) <= 256 &&
+            name.toByteArray().decodeToString() == name
         AlertDialog(
             onDismissRequest = cancel, title = { Text(t(R.string.rename)) },
-            text = { Field(text, t(R.string.terminal_name), focus = true) { text = it.take(256) } },
+            text = {
+                Column {
+                    Field(text, t(R.string.terminal_name), Modifier.testTag("terminal-name"), focus = true,
+                        invalid = !valid) { text = it }
+                    if (!valid) ErrorNote(t(R.string.terminal_name_limit))
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    if (target.valid) host.perform(Request.rename(target.id, text.trim()))
+                    if (target.selected && valid) host.perform(Request.rename(target.id, name))
                     cancel()
-                }, enabled = target.valid && text.none(Char::isISOControl)) { Text(t(R.string.save)) }
+                }, modifier = Modifier.testTag("terminal-name-save"), enabled = target.selected && valid) {
+                    Text(t(R.string.save))
+                }
             },
             dismissButton = { TextButton(onClick = cancel) { Text(t(R.string.cancel)) } },
         )

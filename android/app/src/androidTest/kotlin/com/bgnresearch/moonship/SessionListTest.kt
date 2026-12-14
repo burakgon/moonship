@@ -67,6 +67,8 @@ internal class SessionListTest : EmulatorClient() {
         waitFor("helper ready") { session === child && child.view?.inputEnabled == true }
         press("workspace-sessions")
         row("list-close-${terminal.id}")
+        ui.onNodeWithTag("close-helpers").assertIsOff().performScrollTo().performClick()
+        ui.onNodeWithTag("close-helper-${child.id}").performScrollTo().assertIsDisplayed()
         capture("session-confirm")
         press("confirm-action")
         waitFor("undo period includes exactly the reviewed group") {
@@ -94,6 +96,7 @@ internal class SessionListTest : EmulatorClient() {
             assertFalse(terminal.closing || child.closing || unreviewed.closing)
         }
         row("list-close-${terminal.id}")
+        ui.onNodeWithTag("close-helpers").assertIsOff().performScrollTo().performClick()
         press("confirm-action")
         waitFor("new confirmation includes both") { unreviewed.closing && child.closing && terminal.closing }
         ui.onNodeWithText(context.getString(R.string.target_changed)).assertDoesNotExist()
@@ -110,7 +113,7 @@ internal class SessionListTest : EmulatorClient() {
         val terminal = ui.runOnUiThread { session }
         val child = helper(terminal)
         fun schedule() = ui.runOnUiThread {
-            assertTrue(host.scheduleClose(terminal.id, listOf(child.id), accessible = true))
+            assertTrue(host.scheduleClose(terminal.id, listOf(child.id), accessible = true, includeHelpers = true))
             assertEquals(20_000L, host.pendingClose!!.duration)
             assertTrue(terminal.closing && child.closing)
         }
@@ -132,7 +135,7 @@ internal class SessionListTest : EmulatorClient() {
         }
         waitFor("input enabled after cancellation") { terminal.view?.inputEnabled == true }
         ui.runOnUiThread {
-            assertTrue(host.scheduleClose(terminal.id, listOf(child.id, fresh.id), accessible = false))
+            assertTrue(host.scheduleClose(terminal.id, listOf(child.id, fresh.id), accessible = false, includeHelpers = true))
             assertFalse(terminal.view?.inputEnabled == true)
             host.undoClose(terminal.id)
         }
@@ -149,7 +152,7 @@ internal class SessionListTest : EmulatorClient() {
             val child = helper(owner)
             val ms = if (accessible) 20_000L else 8_000L
             val due = ui.runOnUiThread {
-                assertTrue(host.scheduleClose(owner.id, listOf(child.id), accessible))
+                assertTrue(host.scheduleClose(owner.id, listOf(child.id), accessible, includeHelpers = true))
                 val item = host.pendingClose!!
                 assertEquals(ms, item.duration)
                 item.due
@@ -163,5 +166,33 @@ internal class SessionListTest : EmulatorClient() {
             }
             assertTrue(SystemClock.elapsedRealtime() >= due - 25)
         }
+    }
+
+    @Test fun parentOnlyIsTheDefaultAndLeavesTheOriginalHelperAlive() {
+        loginDirect()
+        openTerminal()
+        val parent = ui.runOnUiThread { session }
+        val child = helper(parent)
+        submit("printf 'foreground %s\\n' ready; sleep 300")
+        waitFor("foreground process started") { "foreground ready" in parent.screen!!.text }
+        press("workspace-sessions")
+        row("list-close-${parent.id}")
+        ui.waitUntil(6_000) { ui.onAllNodesWithTag("close-program").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("close-program").assertTextContains("sleep", substring = true)
+        ui.onNodeWithTag("close-helpers").assertIsOff()
+        capture("parent-close")
+        press("confirm-action")
+        waitFor("parent alone waiting for close") {
+            host.pendingClose?.session === parent && host.pendingClose?.helpers?.isEmpty() == true &&
+                parent.closing && !child.closing
+        }
+        press("finish-close-${parent.id}")
+        waitFor("parent closed without helper") {
+            parent.id !in host.sessions && host.sessions[child.id] === child && child.id !in host.sidebar.parents
+        }
+        row("select-${child.id}")
+        waitFor("helper still interactive") { child.view?.inputEnabled == true && session === child }
+        submit("printf 'original helper %s\\n' running")
+        waitFor("same process still attached") { "original helper running" in child.screen!!.text }
     }
 }

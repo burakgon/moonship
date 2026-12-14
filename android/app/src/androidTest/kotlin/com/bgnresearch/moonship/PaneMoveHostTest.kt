@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.Request
@@ -175,5 +176,50 @@ internal class PaneMoveHostTest : EmulatorClient() {
         move(R.string.move_later)
         waitFor("second moved back") { index(second) == before && index(first) == before - 1 }
         assertSame(second, ui.runOnUiThread { session })
+    }
+
+    @Test fun directToolbarNamesPinsResizesAndBalancesTheSameFolderSplit() {
+        loginDirect()
+        openTerminal()
+        val first = ui.runOnUiThread { session }
+        submit("cd /tmp")
+        waitFor("terminal folder entered") { first.facts.folder == "/tmp" }
+        fun menu(label: Int) {
+            ui.onNodeWithTag("workspace-tools").performClick()
+            ui.onNodeWithText(context.getString(label)).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        }
+        menu(R.string.rename)
+        val field = ui.onNodeWithTag("terminal-name")
+        val save = ui.onNodeWithTag("terminal-name-save")
+        field.performTextReplacement("x".repeat(257))
+        save.assertIsNotEnabled()
+        val name = "Türkçe şube 📱"
+        field.performTextReplacement(name)
+        save.assertIsEnabled().performClick()
+        waitFor("Unicode name confirmed") { first.facts.name == name }
+        menu(R.string.pin)
+        waitFor("pinned current row") { first.id in host.sidebar.pins && index(first) == 0 }
+        menu(R.string.unpin)
+        waitFor("unpinned current row") { first.id !in host.sidebar.pins }
+        menu(R.string.split_right)
+        waitFor("adjacent live pane in original folder") {
+            session !== first && session.ready && session.facts.folder == "/tmp" &&
+                first.view != null && session.view != null && row(first).ids == listOf(first.id, session.id)
+        }
+        val second = ui.runOnUiThread { session }
+        fun widths() = (row(first) as Pane.Split).weights
+        val separator = ui.onNodeWithTag("split-handle-${first.id}-Right")
+        val before = ui.runOnUiThread { widths() }
+        val delta = bounds("pane-${first.id}").width * .3f
+        separator.performTouchInput { down(center); moveTo(center + Offset(delta, 0f)); cancel() }
+        request(Request.programs())
+        assertEquals(before, ui.runOnUiThread { widths() })
+        separator.performTouchInput { swipe(center, center + Offset(delta, 0f), 300) }
+        waitFor("left pane grew") { widths().first() > widths().last() && session === second }
+        separator.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(.35f)) }
+        waitFor("left pane narrowed with accessibility") { widths().first() < widths().last() }
+        menu(R.string.balance_panes)
+        waitFor("equalized columns") { widths().first() == widths().last() && session === second }
+        assertEquals("/tmp", ui.runOnUiThread { first.facts.folder })
     }
 }

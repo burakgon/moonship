@@ -24,7 +24,10 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -259,27 +262,42 @@ private fun SplitHandle(host: Computer, handle: Handle) {
     val across = handle.across
     val box = handle.span
     val rect = if (across)
-        Modifier.offset((handle.at - 8).dp, (box.center.y - 23).dp).size(16.dp, 46.dp)
-    else Modifier.offset((box.center.x - 23).dp, (handle.at - 8).dp).size(46.dp, 16.dp)
-    var shift by remember { mutableFloatStateOf(0f) }
+        Modifier.offset((handle.at - 12).dp, (box.center.y - 24).dp).size(24.dp, 48.dp)
+    else Modifier.offset((box.center.x - 24).dp, (handle.at - 12).dp).size(48.dp, 24.dp)
+    val owner = host.sessions[handle.id] ?: return
+    val target = remember(owner, host.connectionId) { Target(owner) }
+    val rows = host.sidebar.rows
+    var shift by remember(handle, target, rows) { mutableFloatStateOf(0f) }
     val label = t(R.string.split_drag)
+    fun divide(ratio: Int): Boolean {
+        if (!target.valid || host.overview || host.sidebar.rows != rows) return false
+        host.perform(Request.divide(handle.id, handle.side, ratio.coerceIn(50_000, 950_000)))
+        return true
+    }
     Box(
-        rect.semantics { contentDescription = label }
+        rect.testTag("split-handle-${handle.id}-${handle.side}").semantics {
+            contentDescription = label
+            progressBarRangeInfo = ProgressBarRangeInfo(handle.millionths(shift / density) / 1_000_000f, 0.05f..0.95f)
+            setProgress { it.isFinite() && divide((it * 1_000_000f).toInt()) }
+        }
             .graphicsLayer {
                 if (across) translationX = shift else translationY = shift
             }
-            .pointerInput(handle, host.connectionId) {
+            .pointerInput(handle, target, rows, density) {
                 detectDragGestures(
                     onDragStart = { shift = 0f },
                     onDragCancel = { shift = 0f },
                     onDragEnd = {
                         val ratio = handle.millionths(shift / density)
-                        if (host.interactive) host.perform(Request.divide(handle.id, handle.side, ratio))
+                        divide(ratio)
                         shift = 0f
                     },
                 ) { change, delta ->
                     change.consume()
-                    shift += if (across) delta.x else delta.y
+                    val next = shift + if (across) delta.x else delta.y
+                    val inset = (handle.high - handle.low) * .05f
+                    shift = next.coerceIn((handle.low + inset - handle.at) * density,
+                        (handle.high - inset - handle.at) * density)
                 }
             },
         contentAlignment = Alignment.Center,

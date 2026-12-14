@@ -1,0 +1,29 @@
+<resources>
+    <string name="close_busy">This may stop running work.</string>
+    <string name="close_program">Program · %1$s</string>
+    <string name="close_helpers">Also close helpers (%1$d)</string>
+    <string name="close_keep_helpers">Helpers stay open on the computer.</string>
+    <string name="close_group">Close group</string>
+    <string name="program_title">Run a program</string>
+    <string name="program_entry">Start a shell command or a helper in a new terminal.</string>
+    <string name="program_command">Shell command</string>
+    <string name="program_folder">Working folder</string>
+    <string name="program_limits">Use a command up to 64 KiB without control characters except tabs and new lines.</string>
+    <string name="program_folder_hint">Enter a full path starting with / or leave the folder empty.</string>
+    <string name="program_empty">Leave the command blank to open a shell.</string>
+    <string name="program_default">Default shell</string>
+    <string name="program_default_folder">Default folder</string>
+    <string name="program_helper">Open as helper</string>
+    <string name="program_parent">Group this terminal under %1$s in Sessions.</string>
+    <string name="program_choices">Installed agents</string>
+    <string name="program_action">Open terminal</string>
+    <string name="program_helper_action">Open helper</string>
+    <string name="program_review">Review launch</string>
+    <string name="program_owner">On %1$s · %2$s</string>
+    <string name="program_helper_target">Helper of %1$s</string>
+    <string name="program_confirm">Run on the computer</string>
+    <string name="program_run">Run</string>
+    <string name="program_declined">The computer declined this command. Check the folder and program before opening another terminal.</string>
+    <string name="program_uncertain">The launch was not confirmed. Check Sessions to see whether it opened. Moonship will not send the command again.</string>
+    <string name="terminal_name_limit">Use a single line of up to 256 characters.</string>
+</resources>

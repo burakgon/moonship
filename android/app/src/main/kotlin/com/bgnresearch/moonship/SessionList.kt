@@ -4,7 +4,11 @@ import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +24,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.Request
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
@@ -122,6 +129,13 @@ private fun ComputerHeading(
             fleet.show(computer)
             computer.newTerminal()
         }
+        if (computer.interactive && computer.profile.isBridge) {
+            computer.selectedSession?.takeIf { !it.closing && !it.ended }?.let { selected ->
+                Tool(G.CirclePlay, t(R.string.program_title), Modifier.testTag("list-program-${computer.id}")) {
+                    if (Target(selected).selected) fleet.open(OpenProgram(selected))
+                }
+            }
+        }
         Tool(G.Settings, t(R.string.manage_computers)) { fleet.open(Panel.Manage(computer)) }
     }
 }
@@ -197,10 +211,21 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
     val host = target.host
     val helpers = intent.helpers
     val originals = intent.originals
-    val body = if (helpers.isEmpty()) t(R.string.terminal_close_warn)
-        else pluralStringResource(R.plurals.terminal_close_helpers, helpers.size, helpers.size)
+    var include by remember(intent) { mutableStateOf(false) }
+    var foreground by remember(intent) { mutableStateOf<Reply.Foreground?>(null) }
+    LaunchedEffect(intent) {
+        if (!target.valid || !host.profile.isBridge) return@LaunchedEffect
+        try {
+            val status = host.request(Request.foreground(target.id)) as? Reply.Foreground
+            if (target.valid) foreground = status
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the conservative warning when a process name is unavailable.
+        }
+    }
     val label = t(R.string.list_label, "#${target.id} " + intent.name, host.profile.name)
-    Confirm(t(R.string.terminal_close_question, label), body, t(R.string.close), cancel, danger = true) {
+    fun confirm() {
         val accessible = context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
         cancel()
         if (!target.valid || fleet.lookup(host.id) !== host || fleet.locked || helpers != host.sidebar.helpers(target.id) ||
@@ -210,7 +235,7 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
             val owner = fleet.panel
             fleet.cancelPendingClose()
             if (owner == null && fleet.selected === host && host.overview) host.overview(false)
-            val scheduled = host.scheduleClose(target.id, helpers, accessible) {
+            val scheduled = host.scheduleClose(target.id, helpers, accessible, includeHelpers = include) {
                 fleet.panel === owner && !fleet.locked && fleet.lookup(host.id) === host &&
                     (owner is Panel.Terminals || owner == null && fleet.selected === host) &&
                     fleet.notice == null && host.notice == null && !host.overview
@@ -218,4 +243,36 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
             if (!scheduled) fleet.notice = R.string.target_changed
         }
     }
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text(t(R.string.terminal_close)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(t(R.string.terminal_close_question, label), fontWeight = FontWeight.SemiBold)
+                foreground?.program?.filterNot(Char::isISOControl)?.take(160)?.takeIf(String::isNotBlank)?.let {
+                    CopyText(t(R.string.close_program, it), Modifier.testTag("close-program"))
+                }
+                if (foreground?.running != false && !target.session.ended) {
+                    CopyText(t(R.string.close_busy), color = ink.warning)
+                }
+                Text(if (include) pluralStringResource(R.plurals.terminal_close_helpers, helpers.size, helpers.size)
+                    else t(R.string.terminal_close_warn))
+                if (helpers.isNotEmpty()) {
+                    Toggle(t(R.string.close_helpers, helpers.size), include, Modifier.testTag("close-helpers"),
+                        subtitle = if (!include) t(R.string.close_keep_helpers) else null) { include = it }
+                    if (include) originals.filterNotNull().forEach { helper ->
+                        CopyText(helper.paneLabel, Modifier.testTag("close-helper-${helper.id}"))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = ::confirm, modifier = Modifier.testTag("confirm-action")) {
+                Text(t(if (include) R.string.close_group else R.string.close),
+                    color = ink.danger, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { TextButton(onClick = cancel) { Text(t(R.string.cancel)) } },
+        containerColor = ink.layer,
+    )
 }

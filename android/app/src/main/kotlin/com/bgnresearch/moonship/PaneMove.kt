@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
+import com.bgnresearch.moonship.bridge.Sidebar
 import kotlin.math.min
 
 /** Compare distances as fractions of the pane, including for very wide
@@ -32,6 +33,21 @@ internal fun Rect.paneHalf(side: Side): Rect = when (side) {
 internal fun movePosition(row: Int, direction: Int, rows: Int): Int? {
     if (row !in 0 until rows || direction !in listOf(-1, 1)) return null
     return (row + direction).takeIf { it in 0 until rows }?.plus(1)
+}
+
+/** Pinning any child pins its root row in the visible order. The host
+ * never moves a row past the boundary between pinned and ordinary rows. */
+internal fun Sidebar.adjacentPosition(row: Int, direction: Int): Int? {
+    val destination = movePosition(row, direction, rows.size) ?: return null
+    if (pins.isEmpty()) return destination
+    val pinnedRoots = pins.mapTo(mutableSetOf()) { id ->
+        var root = id
+        var steps = parents.size
+        while (steps-- > 0) root = parents[root] ?: break
+        root
+    }
+    fun pinned(index: Int) = rows[index].ids.any { it in pinnedRoots }
+    return destination.takeIf { pinned(row) == pinned(destination - 1) }
 }
 
 /** Each move belongs to one reviewed layout and one live connection.
