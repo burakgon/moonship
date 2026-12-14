@@ -1,6 +1,21 @@
 import AppKit
 import SwiftUI
 
+/// Keep Close Window local to the pairing window even when the active
+/// terminal has installed its own Close command in the main menu.
+final class DirectPanel: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown,
+            event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command],
+            event.charactersIgnoringModifiers?.lowercased() == "w"
+        {
+            if !event.isARepeat { performClose(nil) }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 /// This object lives in Moonship's ordinary AppKit process. It neither
 /// installs an application delegate nor owns an event loop or status item.
 @MainActor
@@ -37,7 +52,7 @@ final class IntegratedDirect: NSObject, NSWindowDelegate {
         if window == nil {
             let view = NSHostingView(rootView: DirectWindow(console: console))
             view.sizingOptions = [.minSize]
-            let panel = NSWindow(
+            let panel = DirectPanel(
                 contentRect: NSRect(x: 0, y: 0, width: 522, height: 650),
                 styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
             panel.title = "Moonship Direct"

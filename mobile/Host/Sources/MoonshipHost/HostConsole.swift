@@ -35,10 +35,14 @@ final class HostConsole {
     @ObservationIgnored private var generation = UUID()
 
     #if DEBUG
-        init(preview store: HostStore, interfaces: [HostInterface]) {
+        init(preview store: HostStore, interfaces: [HostInterface], bound: [String] = [], pairing: HostPairing? = nil) {
             self.store = store
             local = interfaces
             available = true
+            self.bound = bound
+            self.running = !bound.isEmpty
+            self.pairing = pairing
+            self.preferredNetwork = bound.first
             members = (try? store.members()) ?? []
         }
     #endif
