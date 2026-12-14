@@ -224,7 +224,7 @@ class TerminalWindowTest {
                     val view = activity.top
                     val s = requireNotNull(view.screen)
                     s.feed(output.encodeToByteArray())
-                    assertTrue(s.frame.runCount > s.rows * s.columns / 2)
+                    assertTrue(s.frame.runCount >= 256)
                     // Two display callbacks let the submitted frame reach the window.
                     view.postOnAnimation {
                         view.postOnAnimation {
@@ -249,16 +249,17 @@ class TerminalWindowTest {
                 }
             }
             fun checker(row: Int, col: Int) = if ((row + col) % 2 == 0) 0xff0000 else 0x00ff00
-            val dense = buildString {
+            fun pattern(columns: Int) = buildString {
                 append("\u001b[?25l")
                 repeat(15) { row ->
                     if (row != 0) append("\r\n")
-                    repeat(48) { col ->
+                    repeat(columns) { col ->
                         append(if (checker(row, col) == 0xff0000) "\u001b[48;2;255;0;0m " else "\u001b[48;2;0;255;0m ")
                     }
                 }
                 append("\u001b[0m")
             }
+            val dense = pattern(48)
             checkGrid(dense, ::checker)
             repeat(6) { checkGrid("\u001b[H", ::checker) }
             checkGrid("\u001b[2;1H\u001b[2K\u001b[10;9H\u001b[48;2;0;0;255m \u001b[0m") { row, col ->
@@ -271,6 +272,14 @@ class TerminalWindowTest {
             checkGrid("\u001b[H" + dense, ::checker)
             checkGrid("\u001b[?5h") { _, _ -> TerminalTheme.Dark.foreground }
             checkGrid("\u001b[?5l", ::checker)
+            // A partial-width program still has hundreds of styled runs.
+            // Cached rows must lose both the old tail and newly erased cells.
+            checkGrid("\u001b[2J\u001b[H" + pattern(20)) { row, col ->
+                if (col < 20) checker(row, col) else TerminalTheme.Dark.background
+            }
+            checkGrid("\u001b[8;9H\u001b[K") { row, col ->
+                if (col < 20 && (row != 7 || col < 8)) checker(row, col) else TerminalTheme.Dark.background
+            }
         }
     }
 

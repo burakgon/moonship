@@ -7,7 +7,7 @@ import android.graphics.RenderNode
 import android.os.Build
 import androidx.annotation.RequiresApi
 
-/** Reuse immutable history pages and unchanged rows of dense live grids. */
+/** Reuse immutable history pages and unchanged rows of styled live grids. */
 internal class GridLayers {
     private var nodes: Nodes? = null
     private var live: LiveRows? = null
@@ -28,7 +28,9 @@ internal class GridLayers {
                 cache.draw(canvas, painter, screen, frame)
                 return
             }
-            if (!preview && !snapshot && frame.runCount >= maxOf(256, frame.columns * frame.rows / 2) && frame.rows <= 128) {
+            // Drawing cost follows styled runs and fallback glyphs. A wide
+            // terminal can have an expensive left column and empty space.
+            if (!preview && !snapshot && frame.runCount >= maxOf(256, frame.rows * 8) && frame.rows <= 128) {
                 val rows = live ?: LiveRows(frame, painter).also { live = it }
                 rows.draw(canvas, painter, frame)
                 return

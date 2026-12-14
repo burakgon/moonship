@@ -24,8 +24,8 @@ import org.junit.runner.RunWith
 
 /**
  * Deterministic workloads exercise the real JNI and Android drawing paths.
- * Pass -e metrics true to report longer runs. No emulator timing threshold
- * gates functionality; the hardware numbers measure CPU recording, not GPU presentation.
+ * Pass -e metrics true to report longer runs. RenderNode timings measure CPU
+ * recording. FrameMetrics below samples the Android window separately.
  */
 @RunWith(AndroidJUnit4::class)
 class TerminalThroughputTest {
@@ -58,18 +58,31 @@ class TerminalThroughputTest {
     }
 
     @Test fun scheduledUpdatesReachAHardwareWindow() {
+        measureWindow(dense = true)
+        if (metrics) measureWindow(dense = false)
+    }
+
+    private fun measureWindow(dense: Boolean) {
         val limit = if (metrics) 150 else 12
+        val label = if (dense) "window dense" else "window mixed"
         val updates = Array(limit) { "\u001b[15;1H\u001b[2Kprogress $it 東京".encodeToByteArray() }
         val done = CountDownLatch(1)
         val draws = mutableListOf<Long>()
+        val commands = mutableListOf<Long>()
+        val intervals = mutableListOf<Long>()
         val totals = mutableListOf<Long>()
         val gpu = mutableListOf<Long>()
         var missedReports = 0
         var completed = 0
+        var previousVsync = 0L
         val listener = Window.OnFrameMetricsAvailableListener { _, frame, missed ->
             if (completed > 3 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) {
                 missedReports += missed
                 draws.add(frame.getMetric(FrameMetrics.DRAW_DURATION))
+                commands.add(frame.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION))
+                val vsync = frame.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP)
+                if (vsync > previousVsync && previousVsync > 0L) intervals.add(vsync - previousVsync)
+                previousVsync = vsync
                 totals.add(frame.getMetric(FrameMetrics.TOTAL_DURATION))
                 if (Build.VERSION.SDK_INT >= 31) {
                     frame.getMetric(FrameMetrics.GPU_DURATION).takeIf { it > 0 }?.let { gpu.add(it) }
@@ -81,7 +94,7 @@ class TerminalThroughputTest {
                 val view = activity.top
                 val screen = requireNotNull(view.screen)
                 screen.resize(96, 32)
-                screen.feed(payload(32, true))
+                screen.feed(payload(32, dense))
                 activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
                 view.postOnAnimation(object : Runnable {
                     override fun run() {
@@ -100,9 +113,11 @@ class TerminalThroughputTest {
                 assertTrue(it.top.visibleText.contains("progress ${limit - 1}"))
                 assertTrue(it.top.isHardwareAccelerated)
                 assertTrue(totals.isNotEmpty())
-                summarize("window draw", draws.toLongArray())
-                summarize("window total (missed reports $missedReports)", totals.toLongArray())
-                summarize("window GPU", gpu.toLongArray())
+                summarize("$label draw", draws.toLongArray())
+                summarize("$label command issue", commands.toLongArray())
+                summarize("$label total (missed reports $missedReports)", totals.toLongArray())
+                summarize("$label intended vsync interval", intervals.toLongArray())
+                summarize("$label GPU", gpu.toLongArray())
             }
         }
     }
@@ -176,15 +191,19 @@ class TerminalThroughputTest {
         Recording(view).use { recorder ->
             val mixed2 = payload(screen.rows, false, 12)
             val dense2 = payload(screen.rows, true, 25)
+            val edits = Array(2) { "\u001b[15;1H\u001b[2Kwide 東京 progress $it".encodeToByteArray() }
             sample("feed+RenderNode 96x32 mixed", 120) {
                 screen.feed(if (it % 2 == 0) shell else mixed2)
+                recorder.draw()
+            }
+            sample("feed+RenderNode 1 dirty row of 32 mixed", 120) {
+                screen.feed(edits[it % 2])
                 recorder.draw()
             }
             sample("feed+RenderNode 3072 color runs", 60) {
                 screen.feed(if (it % 2 == 0) dense else dense2)
                 recorder.draw()
             }
-            val edits = Array(2) { "\u001b[15;1H\u001b[2Kwide 東京 progress $it".encodeToByteArray() }
             sample("feed+RenderNode 1 dirty row of 32 dense", 120) {
                 screen.feed(edits[it % 2])
                 recorder.draw()
