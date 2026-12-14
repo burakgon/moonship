@@ -1216,6 +1216,44 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["tailnet-servers"].waitForExistence(timeout: 6), app.debugDescription)
     }
 
+    func testFilterDiscoveredComputersAndServers() throws {
+        try findTailnet()
+        let atlas = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Atlas'")).firstMatch
+        button("discovery-filter").tap()
+        let query = app.descendants(matching: .any)["discovery-field"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: 4), app.debugDescription)
+        query.typeText("atlas macos\n")
+        XCTAssertFalse(atlas.exists)
+        visibleButton("discovery-clear-search").tap()
+        query.tap()
+        query.typeText("linux atlas 1.7\n")
+        XCTAssertTrue(atlas.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Orion'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["tailnet-servers"].exists)
+        capture("Filter discovered computers", fold: false)
+        button("discovery-clear").tap()
+        query.typeText("studio macos\n")
+        XCTAssertFalse(atlas.exists)
+        visibleButton("tailnet-servers").tap()
+        let server = button("running-server")
+        XCTAssertTrue(server.label.contains("Python"))
+        connectSimulatedKeyboard()
+        app.typeKey("f", modifierFlags: .command)
+        let field = app.descendants(matching: .any)["servers-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        field.typeText("atlas python\n")
+        XCTAssertFalse(server.exists)
+        visibleButton("servers-clear-search").tap()
+        XCTAssertTrue(server.waitForExistence(timeout: 4), app.debugDescription)
+        field.tap()
+        field.typeText("studio python\n")
+        XCTAssertTrue(server.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        capture("Filter development servers", fold: false)
+        server.tap()
+        XCTAssertTrue(button("Open tunnel").exists)
+        button("Cancel").tap()
+    }
+
     func testFindOnlineComputers() throws {
         try findTailnet()
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Atlas'")).firstMatch

@@ -68,6 +68,7 @@ struct DevelopmentServers: View {
     @Environment(\.scenePhase) private var phase
     @State private var revision = UUID()
     @State private var secure = false
+    @State private var query = ""
     @State private var results = [UUID: AppInventory.Report]()
     @State private var pending: ServicePreview?
     @State private var open: ServicePreview?
@@ -78,17 +79,49 @@ struct DevelopmentServers: View {
         let connections: [UUID]
     }
 
+    private struct ServerGroup: Identifiable {
+        let host: Computer
+        let report: AppInventory.Report?
+        let rows: [DevelopmentServer]
+        var id: UUID { host.id }
+        @MainActor var isLoading: Bool { report == nil && host.canInspectServices }
+    }
+
+    /// Work only with the inventory already received. Typing never changes
+    /// the request identity and never starts a tunnel.
+    private func matches(_ search: CommandSearch) -> [ServerGroup] {
+        hosts.compactMap { host in
+            let report = results[host.id].flatMap { report in
+                host.canInspectServices && host.connectionID == report.connection ? report : nil
+            }
+            let name = hosts.count > 1 ? host.profile.name + " " + host.profile.accountLabel : host.profile.name
+            let rows = report?.rows.filter { search.matches($0, on: name) } ?? []
+            if !search.isEmpty && rows.isEmpty && report != nil { return nil }
+            return ServerGroup(host: host, report: report, rows: rows)
+        }
+    }
+
     var body: some View {
-        List {
+        let search = CommandSearch(query)
+        let groups = matches(search)
+        let loading = groups.contains { $0.isLoading && !failures.contains($0.id) }
+        return List {
             Section {
                 Toggle("Use HTTPS", isOn: $secure)
             } footer: {
-                Text(
-                    "Only development tools listening under your account are listed. Choose a port to open a private preview."
-                )
+                if search.isEmpty {
+                    Text(
+                        "Only development tools listening under your account are listed. Choose a port to open a private preview."
+                    )
+                }
             }
-            if hosts.isEmpty { Text("Connect to a computer first.").foregroundStyle(.secondary) }
-            ForEach(hosts) { host in
+            if hosts.isEmpty {
+                Text("Connect to a computer first.").foregroundStyle(.secondary)
+            } else if !search.isEmpty && !loading && groups.allSatisfy({ $0.rows.isEmpty }) {
+                EmptySearch("No matching servers", text: $query, id: "servers")
+            }
+            ForEach(groups) { group in
+                let host = group.host
                 Section {
                     if !host.canInspectServices {
                         Text(host.statusLabel).foregroundStyle(.secondary)
@@ -97,11 +130,11 @@ struct DevelopmentServers: View {
                             "Couldn’t read listeners. Enable development previews on the Mac or connect with SSH to a computer with lsof."
                         )
                         .font(.callout).foregroundStyle(.secondary)
-                    } else if let report = results[host.id], host.connectionID == report.connection {
-                        if report.rows.isEmpty {
+                    } else if let report = group.report {
+                        if group.rows.isEmpty {
                             Text("No development servers found").foregroundStyle(.secondary)
                         }
-                        ForEach(report.rows) { app in
+                        ForEach(group.rows) { app in
                             Button {
                                 guard host.canInspectServices, host.connectionID == report.connection else { return }
                                 let url = (secure ? "https" : "http") + "://" + app.endpoint
@@ -131,10 +164,18 @@ struct DevelopmentServers: View {
                         ProgressView()
                     }
                 } header: {
-                    Text(verbatim: host.profile.name + "  ·  " + host.serviceName)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: host.profile.name + "  ·  " + host.serviceName)
+                        if hosts.count > 1 {
+                            Text(verbatim: host.profile.accountLabel).font(.caption.monospaced())
+                                .textCase(nil).lineLimit(2).truncationMode(.middle)
+                        }
+                    }
                 }
             }
         }
+        .listFilter("Computer, app or port", text: $query, id: "servers", enabled: !hosts.isEmpty)
+        .scrollDismissesKeyboard(.immediately)
         .sheetTitle("Development servers")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

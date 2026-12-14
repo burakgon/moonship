@@ -352,12 +352,13 @@ private struct ListFilter: ViewModifier {
     let prompt: LocalizedStringResource
     @Binding var text: String
     let id: String
+    let enabled: Bool
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @State private var open = false
     @State private var focused = false
     @Environment(\.dismiss) private var dismiss
-    private var visible: Bool { open || !text.isEmpty }
+    private var visible: Bool { enabled && (open || !text.isEmpty) }
 
     private func close() {
         focused = false
@@ -375,13 +376,16 @@ private struct ListFilter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .onChange(of: enabled) { if !enabled { close() } }
             .background {
-                ListKeys(
-                    fieldFocused: focused,
-                    close: {
-                        if visible { close() } else { dismiss() }
-                    }, find: find
-                ).frame(width: 0, height: 0)
+                if enabled {
+                    ListKeys(
+                        fieldFocused: focused,
+                        close: {
+                            if visible { close() } else { dismiss() }
+                        }, find: find
+                    ).frame(width: 0, height: 0)
+                }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if visible {
@@ -410,21 +414,25 @@ private struct ListFilter: ViewModifier {
                 if visible { close() } else { dismiss() }
             }
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(
-                        visible ? LocalizedStringResource("Close search") : prompt,
-                        systemImage: visible ? "magnifyingglass.circle.fill" : "magnifyingglass"
-                    ) {
-                        if visible { close() } else { find() }
+                if enabled {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(
+                            visible ? LocalizedStringResource("Close search") : prompt,
+                            systemImage: visible ? "magnifyingglass.circle.fill" : "magnifyingglass"
+                        ) {
+                            if visible { close() } else { find() }
+                        }
+                        .accessibilityIdentifier(id + "-filter")
                     }
-                    .accessibilityIdentifier(id + "-filter")
                 }
             }
     }
 }
 
 extension View {
-    func listFilter(_ prompt: LocalizedStringResource, text: Binding<String>, id: String) -> some View {
-        modifier(ListFilter(prompt: prompt, text: text, id: id))
+    func listFilter(_ prompt: LocalizedStringResource, text: Binding<String>, id: String, enabled: Bool = true)
+        -> some View
+    {
+        modifier(ListFilter(prompt: prompt, text: text, id: id, enabled: enabled))
     }
 }

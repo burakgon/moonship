@@ -166,6 +166,11 @@ Birden çok bilgisayar kayıtlıysa ilgili satırdaki **…** ile Direct,
 uzak masaüstü, canlı ekran ve giriş seçeneklerini açabilirsin.
 Tek bilgisayarda bu seçenekler zaten açıktır.
 
+Bulunan bilgisayarlar ve **Sunucular** listelerinde de büyüteci veya
+**⌘F**’yi kullanabilirsin. Örneğin `atlas linux` ya da `studio python 8080`
+yazabilirsin. Arama yalnızca cihazındaki listeyi süzer. Yeni bir adrese
+bağlanmaz, sunucuları yeniden sorgulamaz ve önizleme açmaz.
+
 - **Bilgisayarlar → Bul → Yerel ağ → Bu ağda ara** ile Bonjour
   duyurularını gör. Bir bilgisayarı seçmek adresini doldurur. Adresi elle de
   girebilirsin. Uzak masaüstü içinden aradığında ekran paylaşımı duyurularını görürsün.

@@ -1,4 +1,5 @@
 import MoonshipBridge
+import MoonshipLink
 import SwiftUI
 
 struct CommandSearch {
@@ -54,6 +55,16 @@ struct CommandSearch {
             case .replaced: "review terminals terminalleri incele"
             }
         return matches(host.profile, status: state)
+    }
+
+    func matches(_ computer: TailComputer) -> Bool {
+        isEmpty
+            || score(computer.name, [computer.address, computer.system, computer.dns ?? ""].joined(separator: " "))
+                != nil
+    }
+
+    func matches(_ server: DevelopmentServer, on computer: String) -> Bool {
+        isEmpty || score(server.runtime, server.endpoint + " " + computer) != nil
     }
 
     // Match only the sidebar metadata already on this device. No transcript,

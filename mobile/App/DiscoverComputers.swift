@@ -33,6 +33,10 @@ struct DiscoverComputers: View {
     }
     private var provider: Computer? { candidates.first { $0.id == source } ?? candidates.first }
 
+    private var canFilter: Bool {
+        tailscale ? list?.isEmpty == false : nearby.busy && (!nearby.offers.isEmpty || !query.isEmpty)
+    }
+
     var body: some View {
         List {
             Section {
@@ -48,6 +52,8 @@ struct DiscoverComputers: View {
                 Text("Choosing a computer fills in its address. You’ll verify its identity before signing in.")
             }
         }
+        .listFilter("Filter computers", text: $query, id: "discovery", enabled: canFilter)
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Find computers")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: tailscale) { reset() }
@@ -82,14 +88,18 @@ struct DiscoverComputers: View {
             }
         }
         if nearby.busy {
+            let search = CommandSearch(query)
+            let offers = nearby.offers.filter { search.score($0.name, service($0)) != nil }
             Section {
-                if nearby.offers.isEmpty {
+                if offers.isEmpty && !search.isEmpty {
+                    EmptySearch("No matching computers", text: $query, id: "discovery")
+                } else if nearby.offers.isEmpty {
                     HStack(spacing: 12) {
                         ProgressView()
                         Text("Listening for computers…").foregroundStyle(.secondary)
                     }
                 }
-                ForEach(nearby.offers) { offer in
+                ForEach(offers) { offer in
                     Button {
                         nearby.resolve(offer) { select($0) }
                     } label: {
@@ -103,9 +113,7 @@ struct DiscoverComputers: View {
                             }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: offer.name).font(.headline)
-                                Text(
-                                    verbatim: forScreen ? "OpenScreens · VNC" : offer.direct ? "Moonship Direct" : "SSH"
-                                ).foregroundStyle(.secondary)
+                                Text(verbatim: service(offer)).foregroundStyle(.secondary)
                             }
                             Spacer()
                             if offer.id == nearby.resolving {
@@ -122,18 +130,21 @@ struct DiscoverComputers: View {
         }
     }
 
+    private func service(_ offer: Nearby.Offer) -> String {
+        forScreen ? "OpenScreens · VNC" : offer.direct ? "Moonship Direct" : "SSH"
+    }
+
     @ViewBuilder private var tailSection: some View {
         if list == nil { tailProvider }
         if let list {
-            let connected = candidates.filter { host in
-                list.contains { confirmation($0, on: host) != nil }
-            }
+            let search = CommandSearch(query)
             let rows = list.filter { item in
-                (!verifiedOnly || verified(item) != nil)
-                    && (query.isEmpty
-                        || [item.name, item.address, item.system, item.dns ?? ""].contains {
-                            $0.localizedCaseInsensitiveContains(query)
-                        })
+                search.matches(item) && (!verifiedOnly || verified(item) != nil)
+            }
+            // Never include a hidden computer when the user requests
+            // development servers from the filtered directory.
+            let connected = candidates.filter { host in
+                rows.contains { confirmation($0, on: host) != nil }
             }
             Section {
                 HStack(spacing: 12) {
@@ -172,15 +183,18 @@ struct DiscoverComputers: View {
                 }
             }.listSectionSpacing(12)
             Section {
-                if !list.isEmpty {
-                    TextField("Filter computers", text: $query).literalInput()
-                    if origin != nil && !forScreen {
-                        Toggle("Verified servers only", isOn: $verifiedOnly)
-                            .accessibilityIdentifier("verified-servers")
-                    }
+                if !list.isEmpty && origin != nil && !forScreen {
+                    Toggle("Verified servers only", isOn: $verifiedOnly)
+                        .accessibilityIdentifier("verified-servers")
                 }
                 if rows.isEmpty {
-                    Text("No matching computers").foregroundStyle(.secondary)
+                    if !search.isEmpty {
+                        EmptySearch("No matching computers", text: $query, id: "discovery")
+                    } else if verifiedOnly {
+                        Text("No verified servers").foregroundStyle(.secondary)
+                    } else {
+                        Text("No matching computers").foregroundStyle(.secondary)
+                    }
                 }
                 ForEach(rows) { item in row(item) }
             } header: {

@@ -158,6 +158,11 @@ When you have several computers, tap **…** beside the one you want to
 manage. Its Direct, desktop, live screen and sign-in controls expand
 in place. With one computer, those controls are already visible.
 
+Use the magnifier or **⌘F** in discovery results and in **Servers**.
+Combine terms, for example `atlas linux` or `studio python 8080`.
+Filtering uses the results on this device. It doesn't check new addresses,
+refresh the server list or open a preview.
+
 - **Computers → Find → Local network** starts Bonjour discovery
   on request. It looks for SSH and Moonship announcements. In Remote
   desktop the same action looks for Screen Sharing and VNC. Select a row
