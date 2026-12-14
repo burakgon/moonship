@@ -1065,6 +1065,7 @@ final class Computer: Identifiable {
         link = nil
         teardown(keepingMosh: !permanent && profile.usesMosh && state == .suspended)
         if permanent {
+            detail = nil
             directRetry = DirectRetry()
             floating = nil
             closeForwards()

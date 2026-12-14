@@ -145,7 +145,18 @@ helper's signing material. Never publish it in a connection card.
 
 ## Find computers and servers
 
-- **Computers → Find computers → Local network** starts Bonjour discovery
+Press **⇧⌘K** or open **Computers**. Tap the magnifier or press **⌘F**
+to filter saved computers by name, account, host, port or terminal mode.
+Try `build atlas 2244` to distinguish two accounts on the same host.
+The search stays on this device. Only a port other than 22 appears
+beside the account. Select **Connect** to open the terminal or sign in.
+A preview on a paired computer leaves a disconnected terminal stopped.
+
+When you have several computers, tap **…** beside the one you want to
+manage. Its Direct, desktop, live screen and sign-in controls expand
+in place. With one computer, those controls are already visible.
+
+- **Computers → Find → Local network** starts Bonjour discovery
   on request. It looks for SSH and Moonship announcements. In Remote
   desktop the same action looks for Screen Sharing and VNC. Select a row
   to fill the address, then verify the computer before signing in.
@@ -158,7 +169,8 @@ helper's signing material. Never publish it in a connection card.
   active session or a response from an already paired Direct endpoint.
   The app checks at most three paired endpoints at once. A row cannot
   authorize a new address, account or key.
-- Choose **Find development servers** to read local TCP listeners for
+- Choose **Servers** (or **Find development servers** at large text
+  sizes) to read local TCP listeners for
   recognized development tools owned by the selected account. This
   requires `lsof` on that computer and considers ports 1024 and above.
   Results are candidates. Choose HTTP or HTTPS and confirm **Open tunnel**.

@@ -151,7 +151,19 @@ iPhone’da SSH erişimin varsa **Mac’te erişimi iptal et**’i de kullanabil
 
 ## Bilgisayarları ve çalışan sunucuları bul
 
-- **Bilgisayarlar → Bilgisayar bul → Yerel ağ → Bu ağda ara** ile Bonjour
+**Bilgisayarlar**’ı aç ya da **⇧⌘K**’ye bas. Büyütece dokunarak veya
+**⌘F** ile kayıtlı bilgisayarları ada, kullanıcıya, adrese, porta veya
+terminal türüne göre filtreleyebilirsin. Örneğin `build atlas 2244`
+aynı adlı iki kayıttan doğru olanı bulur. Arama cihazında kalır.
+SSH portu 22’den farklıysa kullanıcı ve adresin yanında görünür.
+**Bağlan**’a dokunduğunda terminal veya giriş ekranı açılır. Eşleşmiş
+bilgisayarda önizleme açmak kapalı terminali başlatmaz.
+
+Birden çok bilgisayar kayıtlıysa ilgili satırdaki **…** ile Direct,
+uzak masaüstü, canlı ekran ve giriş seçeneklerini açabilirsin.
+Tek bilgisayarda bu seçenekler zaten açıktır.
+
+- **Bilgisayarlar → Bul → Yerel ağ → Bu ağda ara** ile Bonjour
   duyurularını gör. Bir bilgisayarı seçmek adresini doldurur. Adresi elle de
   girebilirsin. Uzak masaüstü içinden aradığında ekran paylaşımı duyurularını görürsün.
 - **Tailscale → Çevrimiçi bilgisayarları bul** için listesi okunacak bilgisayarı seç.
@@ -162,7 +174,7 @@ iPhone’da SSH erişimin varsa **Mac’te erişimi iptal et**’i de kullanabil
 - Çevrimiçi olmak bir servis çalıştığını göstermez. **Yalnızca doğrulanan
   sunucular** filtresi açık oturumları ve eşleşmesi doğrulanan Direct
   sunucularını gösterir. Başka bilgisayarların portları taranmaz.
-- **Geliştirme sunucularını bul** ile kendi hesabının dinleyen web geliştirme
+- **Sunucular** ile (büyük yazıda **Geliştirme sunucularını bul**) kendi hesabının dinleyen web geliştirme
   araçlarını gör. Gerekiyorsa **HTTPS kullan**’ı aç, sunucuyu seç ve **Tüneli aç**’a
   dokun. Direct için Mac’te **Geliştirme sunucularını Direct ile önizle** izni gerekir.
   Terminal kapalıysa önizleme kendi penceresinde açılır, çıkınca veya uygulamayı

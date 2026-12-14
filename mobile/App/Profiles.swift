@@ -85,6 +85,16 @@ struct Profile: Identifiable, Equatable, Codable {
     var savedTabs: [SavedTabs]?
     var defaultSession: String { firstSession?.isEmpty == false ? firstSession ?? "moonship" : "moonship" }
 
+    // An account can have multiple SSH services on the same host. Use
+    // brackets when adding the port to a bare IPv6 address.
+    var accountLabel: String {
+        let address = endpoint.host
+        let user = endpoint.user + "@"
+        guard endpoint.port != 22 else { return user + address }
+        let host = address.contains(":") && !address.hasPrefix("[") ? "[" + address + "]" : address
+        return user + host + ":" + String(endpoint.port)
+    }
+
     var key: String { "computer." + id.uuidString }
     var deviceKey: String { "device-key." + id.uuidString }
     var routes: [Endpoint] {

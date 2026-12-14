@@ -30,6 +30,18 @@
             if ProcessInfo.processInfo.environment["MS_TEST_OFFLINE_ALTERNATE"] == "1" {
                 host.profile.alternate = "::1"
             }
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestComputers") {
+                for port in [2233, 2244] {
+                    add(
+                        Profile(
+                            name: "İstanbul", endpoint: .init(host: "atlas.local", port: port, user: "build"),
+                            automatic: false))
+                }
+                add(
+                    Profile(
+                        name: "Luna", endpoint: .init(host: "luna.invalid", user: "alex"), mode: .tmux, automatic: false
+                    ))
+            }
             host.profile.mosh = ProcessInfo.processInfo.arguments.contains("-MoonshipTestMosh")
             host.profile.standby = ProcessInfo.processInfo.arguments.contains("-MoonshipTestStandby")
             if let port = f.preview, let url = URL(string: "http://localhost:\(port)/?token=private") {

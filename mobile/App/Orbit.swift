@@ -106,7 +106,7 @@ struct Welcome: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: computer.profile.name).font(.headline).lineLimit(2)
-                Text(verbatim: computer.profile.endpoint.user + "@" + computer.profile.endpoint.host)
+                Text(verbatim: computer.profile.accountLabel)
                     .font(.system(.footnote, design: .monospaced)).foregroundStyle(theme.muted)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }

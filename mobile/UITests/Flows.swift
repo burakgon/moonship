@@ -1025,6 +1025,64 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("keyboard").isEnabled)
     }
 
+    func testSavedComputersWithSimilarNames() throws {
+        try startWithSavedComputers(large: false)
+        capture("Saved computers", fold: false)
+        let filter = button("computers-filter")
+        filter.tap()
+        let field = app.descendants(matching: .any)["computers-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.typeText("missing")
+        XCTAssertTrue(app.staticTexts["No matching computers"].waitForExistence(timeout: 4))
+        button("computers-clear").tap()
+        field.typeText("build atlas 2244\n")
+        let account = "build@atlas.local:2244"
+        let host = app.staticTexts.matching(NSPredicate(format: "value CONTAINS '2244'")).firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "value CONTAINS '2233'")).firstMatch.exists)
+        capture("Saved computer search", fold: false)
+        let options = button("Computer options")
+        options.tap()
+        XCTAssertTrue(app.buttons["direct-settings"].firstMatch.waitForExistence(timeout: 5))
+        capture("Saved computer controls", fold: false)
+        button("Connect").tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts[account].exists, app.debugDescription)
+        capture("Saved computer sign in", fold: false)
+    }
+
+    func testSavedComputerLargeText() throws {
+        try startWithSavedComputers(large: true)
+        capture("Saved computers AX TR", fold: false)
+        button("computers-filter").tap()
+        let field = app.descendants(matching: .any)["computers-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.typeText("istanbul 2244\n")
+        let connect = visibleButton("Bağlan")
+        capture("Saved computer AX TR", fold: false)
+        XCTAssertGreaterThanOrEqual(connect.frame.height, 48)
+        connect.tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
+        capture("Saved computer sign in AX TR", fold: false)
+    }
+
+    private func startWithSavedComputers(large: Bool) throws {
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipTestComputers", "-AppleLanguages", large ? "(tr)" : "(en)",
+            "-AppleLocale", large ? "tr_TR" : "en_US",
+        ]
+        if large {
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
+            ]
+        }
+        app.launch()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.navigationBars[large ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 5))
+    }
+
     func testSavedComputerQuickActions() throws { try checkSavedComputer(turkish: false) }
 
     func testSavedComputerQuickActionsInTurkish() throws { try checkSavedComputer(turkish: true) }
