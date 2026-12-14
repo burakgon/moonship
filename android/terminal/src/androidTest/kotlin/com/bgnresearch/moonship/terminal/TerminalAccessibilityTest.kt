@@ -1,14 +1,43 @@
 package com.bgnresearch.moonship.terminal
 
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo as Node
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalAccessibilityTest {
+    @Test fun localizedHistoryAndPreviewExposeOnlyApplicableActions() = onMain {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        TerminalScreen(24, 4, history = TerminalHistory.FULL).use { live ->
+            live.feed("line\r\n".repeat(16).encodeToByteArray())
+            for (turkish in listOf(false, true)) {
+                val config = Configuration(base.resources.configuration).apply {
+                    setLocale(if (turkish) Locale.forLanguageTag("tr-TR") else Locale.US)
+                }
+                val view = TerminalView(base.createConfigurationContext(config))
+                view.screen = live
+                view.fit(640, 420)
+                view.scrollToTop()
+                val history = view.createAccessibilityNodeInfo()
+                assertEquals(if (turkish) "Terminal geçmişi" else "Terminal history", history.hintText.toString())
+                assertEquals(if (turkish) "Canlı çıktı" else "Live output",
+                    history.actionList.single { it.id == R.id.terminal_live }.label.toString())
+                assertTrue(history.actionList.none { it.id == R.id.terminal_show_keyboard })
+                view.previewOnly = true
+                val preview = view.createAccessibilityNodeInfo()
+                assertEquals(if (turkish) "Terminal önizlemesi" else "Terminal preview", preview.hintText.toString())
+                assertTrue(preview.actionList.none { it.id == R.id.terminal_live || it.id == Node.ACTION_PASTE })
+                view.release()
+            }
+        }
+    }
+
     private fun TerminalView.select(a: Int, b: Int) = performAccessibilityAction(Node.ACTION_SET_SELECTION, Bundle().apply {
         putInt(Node.ACTION_ARGUMENT_SELECTION_START_INT, a)
         putInt(Node.ACTION_ARGUMENT_SELECTION_END_INT, b)

@@ -37,6 +37,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var anchor: TerminalPosition? = null
     private var program: ProgramScroll? = null
     private var contact: GridHit? = null
+    private var contactRow = 0f
     private var remainder = 0f
     private var genericRemainder = 0f
     private var scheduled = false
@@ -49,10 +50,14 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
 
     private val longPress = Runnable {
         if (mode != Mode.TAP || stoppedByTouch || view.previewOnly || view.awaitingScreen || contact == null) return@Runnable
+        if (!view.canSelect) {
+            mode = Mode.IGNORE
+            return@Runnable
+        }
         mode = Mode.SELECT
         view.parent?.requestDisallowInterceptTouchEvent(true)
         if (view.style.haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        view.selectAt(startX, startY)
+        view.selectAt(contact)
         anchor = view.selection?.first
     }
 
@@ -101,7 +106,11 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         lastTime = e.eventTime
         downTime = lastTime
         pointer = e.getPointerId(0)
-        contact = view.projection?.hit(startX, startY)
+        // IME insets can resize the grid between down and a long press.
+        // Preserve the touched cell until the finger actually starts moving.
+        val grid = view.projection
+        contact = grid?.hit(startX, startY)
+        contactRow = if (grid != null && contact != null) (startY - grid.top) / grid.rowHeight else 0f
         tracker = VelocityTracker.obtain().also { it.addMovement(e) }
         mode = Mode.TAP
         if (view.previewOnly || stoppedByTouch || view.awaitingScreen) return true
@@ -157,7 +166,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
                     else if (contact?.let { view.sendWheel(steps, it) } != true) mode = Mode.IGNORE
                 }
             }
-            Mode.SELECT -> view.selectAt(x, y, anchor)
+            Mode.SELECT -> view.selectAt(view.projection?.hit(x, y, clamp = true), anchor)
             Mode.MOUSE -> mouse(e, TerminalMouse.DRAG)
             else -> Unit
         }
@@ -207,7 +216,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         mode = Mode.IDLE
         releaseTracker()
         when (finished) {
-            Mode.TAP -> if (!stoppedByTouch && hypot(x - startX, y - startY) <= config.scaledTouchSlop) view.tap(x, y)
+            Mode.TAP -> if (!stoppedByTouch && hypot(x - startX, y - startY) <= config.scaledTouchSlop)
+                view.tap(contact, contactRow)
             Mode.SWIPE -> {
                 val speed = sign * (if (horizontal) vx else vy) / extent
                 val commit = PaneSwipe.commit(fraction, speed, extent / view.density)

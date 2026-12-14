@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -55,6 +56,53 @@ class TerminalTestActivity : Activity() {
 
 @RunWith(AndroidJUnit4::class)
 class TerminalWindowTest {
+    @Test fun longPressAndBothHandlesKeepGraphemesWholeWithoutActivatingAnotherPane() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val selected = CountDownLatch(1)
+            val events = object : Events() {
+                override fun onSelection(selection: TerminalSelection?) {
+                    if (selection != null) selected.countDown()
+                }
+            }
+            val emoji = "👩‍🔧"
+            scenario.onActivity {
+                val view = it.top
+                view.callbacks = events
+                requireNotNull(view.screen).feed(("\u001b[4;6HA" + emoji + "東e\u0301Z").encodeToByteArray())
+                assertTrue(it.bottom.requestFocus())
+                val grid = requireNotNull(view.projection)
+                view.event(MotionEvent.ACTION_DOWN, grid.colWidth * 7.5f, grid.rowHeight * 3.5f)
+                view.setPadding(view.width / 4, 0, 0, 0)
+            }
+            assertTrue(selected.await(4, TimeUnit.SECONDS))
+            scenario.onActivity {
+                val view = it.top
+                val grid = requireNotNull(view.projection)
+                assertTrue(grid.left > 0)
+                assertEquals(emoji, view.selectedText)
+                val w = grid.colWidth
+                val h = grid.rowHeight
+                fun dragTo(column: Float) {
+                    view.event(MotionEvent.ACTION_MOVE, grid.left + w * column, h * 3.5f)
+                    view.event(MotionEvent.ACTION_UP, grid.left + w * column, h * 3.5f)
+                }
+                dragTo(9.5f)
+                assertEquals(emoji + "東", view.selectedText)
+                view.event(MotionEvent.ACTION_DOWN, grid.left + w * 10, h * 4)
+                dragTo(10.5f)
+                assertEquals(emoji + "東e\u0301", view.selectedText)
+                view.event(MotionEvent.ACTION_DOWN, grid.left + w * 6, h * 3)
+                dragTo(5.5f)
+                assertEquals("A" + emoji + "東e\u0301", view.selectedText)
+                view.clearSelection()
+                assertNull(view.selectedText)
+                assertTrue(it.bottom.hasFocus())
+                assertEquals(0, events.activated)
+                assertTrue(events.writes.isEmpty())
+            }
+        }
+    }
+
     @Test fun windowDispatchUsesTheFocusedPaneForHardwareRepeatsAndKittyReleases() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

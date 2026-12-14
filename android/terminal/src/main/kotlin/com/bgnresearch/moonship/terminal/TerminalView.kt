@@ -190,6 +190,7 @@ class TerminalView @JvmOverloads constructor(
     val selectedText: String?
         get() {
             val range = selection ?: return null
+            if (!canSelect) return null
             val page = pages.visible ?: return null
             val lo = minOf(range.first.row, range.last.row)
             val hi = maxOf(range.first.row, range.last.row)
@@ -204,6 +205,10 @@ class TerminalView @JvmOverloads constructor(
     internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && !detached && !releasing &&
         (awaitingScreen || screen?.isClosed == false)
     internal val acceptsPointer get() = acceptsInput && !awaitingScreen
+    // Native copy and link queries always see the latest VT state. Only
+    // resolve a visible cell when that state matches the displayed page.
+    internal val canSelect get() = !previewOnly && !awaitingScreen && pages.settled &&
+        pages.visible?.synchronizedDrawing == false
     internal val density get() = resources.displayMetrics.density
 
     init {
@@ -599,6 +604,7 @@ class TerminalView @JvmOverloads constructor(
     fun selectAll() {
         if (previewOnly) return
         touch.stop()
+        if (!canSelect) return
         pages.snap()
         val page = pages.visible ?: return
         selection = TerminalSelection(TerminalPosition(page.first, 0),
@@ -617,11 +623,11 @@ class TerminalView @JvmOverloads constructor(
 
     internal fun selectionHandle(x: Float, y: Float) = selectionUi.handleAt(x, y)
     internal fun finishSelection() = selectionUi.show()
-    internal fun selectAt(x: Float, y: Float, anchor: TerminalPosition? = null) {
-        if (previewOnly) return
+    internal fun selectAt(cell: GridHit?, anchor: TerminalPosition? = null) {
+        if (!canSelect || cell == null) return
         pages.snap()
         val page = pages.visible ?: return
-        val cell = projection?.hit(x, y, clamp = true) ?: return
+        if (cell.row !in 0 until page.rows || cell.col !in 0 until page.columns) return
         val point = TerminalPosition(page.first + cell.row, page.frame.cellAt(cell.row, cell.col))
         selection = TerminalSelection(anchor ?: point, point)
     }
@@ -632,13 +638,12 @@ class TerminalView @JvmOverloads constructor(
         return true
     }
 
-    internal fun tap(x: Float, y: Float) {
+    internal fun tap(hit: GridHit?, visualRow: Float) {
         if (previewOnly || awaitingScreen) { performClick(); return }
         if (selection != null) { clearSelection(); return }
-        val grid = projection
-        val hit = grid?.hit(x, y)
+        if (pages.visible?.synchronizedDrawing == true) return
         if (hit != null) {
-            val link = pages.link(hit, (y - grid.top) / grid.rowHeight)
+            val link = pages.link(hit, visualRow)
             if (link != null) {
                 callbacks.onLink(link)
                 return

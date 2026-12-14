@@ -31,6 +31,9 @@ internal class HistoryPages(private val view: TerminalView) {
 
     val reading get() = position != null || wanted != null || moving || parked
     val visible get() = position?.let { pages[it.top] } ?: live
+    // A fractional pan can show two cached pages while an exact viewport
+    // is still on the wire. In that interval visible can still be the live screen.
+    val settled get() = !moving && wanted == null
     val currentTop get() = wanted ?: position?.top ?: live?.first ?: 0
     val start: Long get() = live?.let {
         if (it.history == TerminalHistory.RECENT) maxOf(knownStart, it.historyFloor) else it.start
@@ -312,8 +315,7 @@ internal class HistoryPages(private val view: TerminalView) {
     }
 
     fun snap() {
-        if (moving) finish()
-        if (wanted == null && parked) {
+        if (settled && parked) {
             parked = false
             view.invalidate()
         }

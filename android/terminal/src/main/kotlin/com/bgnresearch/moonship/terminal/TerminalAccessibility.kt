@@ -138,7 +138,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
     }
 
     private fun link(grid: AccessibleGrid): String? {
-        if (view.awaitingScreen || cursor < 0 || grid.text.isEmpty()) return null
+        if (!view.canSelect || cursor < 0 || grid.text.isEmpty()) return null
         var i = minOf(cursor, anchor).coerceIn(0, grid.text.lastIndex)
         if (cursor == anchor && i > 0 && grid.text[i].isWhitespace()) i--
         if (grid.text[i].isWhitespace()) return null
@@ -149,7 +149,8 @@ internal class TerminalAccessibility(private val view: TerminalView) {
     }
 
     private fun select(grid: AccessibleGrid, a: Int, b: Int): Boolean {
-        if (a !in 0..grid.text.length || b !in 0..grid.text.length) return false
+        if (!view.canSelect || a !in 0..grid.text.length || b !in 0..grid.text.length) return false
+        view.pages.snap()
         val selection = if (a == b) null else TerminalSelection(grid.at(minOf(a, b)), grid.at(maxOf(a, b) - 1))
         anchor = a
         cursor = b
@@ -229,12 +230,14 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         info.isMultiLine = true
         info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, context.getString(R.string.terminal_activate)))
         if (view.previewOnly || page == null) return
-        info.movementGranularities = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER or
-            AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE
-        info.addAction(AccessibilityAction.ACTION_NEXT_AT_MOVEMENT_GRANULARITY)
-        info.addAction(AccessibilityAction.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY)
-        info.addAction(AccessibilityAction.ACTION_SET_SELECTION)
-        info.addAction(AccessibilityAction(android.R.id.selectAll, context.getString(R.string.terminal_select_all)))
+        if (view.canSelect) {
+            info.movementGranularities = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER or
+                AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE
+            info.addAction(AccessibilityAction.ACTION_NEXT_AT_MOVEMENT_GRANULARITY)
+            info.addAction(AccessibilityAction.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY)
+            info.addAction(AccessibilityAction.ACTION_SET_SELECTION)
+            info.addAction(AccessibilityAction(android.R.id.selectAll, context.getString(R.string.terminal_select_all)))
+        }
         if (cursor >= 0) {
             if (view.selection == null) info.setTextSelection(cursor, cursor)
             if (grid != null && link(grid) != null)
@@ -242,7 +245,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         }
         view.selection?.let { selection ->
             grid?.offsets(selection)?.let { info.setTextSelection(it.first, it.last + 1) }
-            info.addAction(AccessibilityAction.ACTION_COPY)
+            if (view.canSelect) info.addAction(AccessibilityAction.ACTION_COPY)
             info.addAction(AccessibilityAction(R.id.terminal_clear_selection, context.getString(R.string.terminal_clear_selection)))
         }
         if (view.acceptsInput) {
@@ -295,7 +298,10 @@ internal class TerminalAccessibility(private val view: TerminalView) {
                 }
                 return select(grid() ?: return false, a, b)
             }
-            android.R.id.selectAll -> view.selectAll()
+            android.R.id.selectAll -> {
+                if (!view.canSelect) return false
+                view.selectAll()
+            }
             R.id.terminal_clear_selection -> view.clearSelection()
             R.id.terminal_earliest -> view.scrollToTop()
             R.id.terminal_live -> view.scrollToBottom()

@@ -8,6 +8,34 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalHistoryTest {
+    @Test fun selectionNeverFallsThroughToLiveTextWhileTheExactViewportIsInFlight() = onMain {
+        fun page(top: Long) = TerminalPage(top, 0, 600, (top..top + 3).joinToString("\r\n") {
+            "history $it"
+        }.encodeToByteArray())
+        TerminalScreen(24, 4, 600, "live only".encodeToByteArray()).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val pages = view.pages
+            assertTrue(pages.begin())
+            events.requests.single { it.first == 596L }.second(page(596))
+            pages.move(-1.75)
+            pages.finish()
+            val pending = events.requests.single { it.first == 598L }.second
+            assertTrue(view.readingHistory)
+            assertNull(view.historyPosition)
+            view.selectAt(view.projection?.hit(2f, 2f))
+            assertNull(view.selection)
+            view.selectAll()
+            assertNull(view.selectedText)
+            assertFalse(view.performAccessibilityAction(android.R.id.selectAll, null))
+            pending(page(598))
+            assertEquals(598L, view.historyPosition?.top)
+            view.selectAll()
+            assertEquals("history 598\nhistory 599\nhistory 600\nhistory 601", view.selectedText)
+            assertTrue(events.writes.isEmpty())
+        }
+    }
+
     @Test fun directionChangesKeepVisibleRowsCoveredAcrossRemotePageEvictions() = onMain {
         val base = (1L shl 54) + 1
         val end = base + 950

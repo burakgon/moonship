@@ -10,6 +10,31 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalGesturesTest {
+    @Test fun tapKeepsItsOriginalLinkAcrossRelayoutAndSkipsUnpresentedOutput() = onMain {
+        TerminalScreen(64, 12).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val url = "https://example.org/first"
+            screen.feed(("\u001b[3;1H" + url).encodeToByteArray())
+            val initial = requireNotNull(view.projection)
+            val x = initial.colWidth * 8.5f
+            val y = initial.rowHeight * 2.5f
+            view.event(MotionEvent.ACTION_DOWN, x, y)
+            view.fit(330, 180)
+            view.event(MotionEvent.ACTION_UP, x, y)
+            assertEquals(listOf(url), events.links)
+            view.render()
+            screen.feed("\u001b[?2026h\u001b[3;1Hhttps://example.org/other".encodeToByteArray())
+            val grid = requireNotNull(view.projection)
+            view.tapAt(grid.colWidth * 8.5f, grid.rowHeight * 2.5f)
+            assertEquals(listOf(url), events.links)
+            screen.feed("\u001b[?2026l".encodeToByteArray())
+            view.tapAt(grid.colWidth * 8.5f, grid.rowHeight * 2.5f)
+            assertEquals(listOf(url, "https://example.org/other"), events.links)
+            assertEquals(0, events.activated)
+        }
+    }
+
     private fun mouse(view: TerminalView, action: Int, x: Float, y: Float, wheel: Float = 0f): Boolean {
         val t = SystemClock.uptimeMillis()
         val prop = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
