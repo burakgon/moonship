@@ -314,11 +314,33 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
   Başlığından sürükleyerek köşeye taşı. Önizlemeye dokununca iki terminal
   yer değiştirir. Küçültünce önizlemenin canlı takibi durur.
 
+## İkinci bir işi ayrı klasörde başlat
+
+Terminal araçlarından **Çalışma alanları**’nı aç. Dal, klasör veya
+terminal adına göre ara. Açık terminale geçmek için satıra dokun.
+Aynı klasördeki diğer oturumları görmek için **…** düğmesini kullan.
+Başka bir projeye geçmek için klasör simgesine dokun ve **Terminalde
+aç**’ı seç.
+
+**Yeni çalışma alanı**’nda işe bir ad ver. **Başlangıç dalı**’nı
+kontrol et. **Birlikte aç** ile terminali veya bilgisayarda kurulu bir
+ajanı seç. **Oluştur ve aç**, seçtiğin dalın son commit’inden yeni bir
+`ms/` dalı ve bilgisayarda `~/Moonship Workspaces` altında ayrı bir
+klasör oluşturur. Commit’e eklemediğin dosyalar eski klasörde kalır.
+Terminali kapattığında klasör ve dal silinmez.
+
+Bilgisayarda en az Moonship 0.10.0 gerekir. İşlem sırasında bağlantı
+kesilirse yeniden denemeden önce listede yeni klasörü kontrol et.
+
 ## Bir değişikliği telefondan incele
 
 1. **Değişiklikler**’de dosyayı aç. **Yama ayrıntıları** ile dosya
-   başlığını inceleyebilirsin. Bir satıra dokunup yorum simgesiyle taslağa
-   ekle. **Hazırla**’yı onayladığında bilgisayardaki bir sonraki commit’in
+   başlığını inceleyebilirsin. Bir satıra dokunup **Not ekle**’yi seç.
+   Birden fazla satır için basılı tut ve **Satırları seç**’e dokun.
+   Not sayısına dokunarak farklı dosyalardaki notları düzenleyip tek
+   taslakta birleştirebilirsin. **Geçmiş**’te commit’leri incele veya
+   iki dalı karşılaştır. Yerel düzenlemelere **Çalışma ağacı** ile dön.
+   **Hazırla**’yı onayladığında bilgisayardaki bir sonraki commit’in
    içeriği değişir. Önizleme eskidiyse yenileyip tekrar kontrol et.
 2. **Asistanlar**’da **Sor** veya **Görev**’i seç. **Yaz**’da sesle yazabilir,
    görsel ekleyebilir ve metni göndermeden önce gözden geçirebilirsin.
@@ -339,6 +361,7 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
 | Tuşlar | İşlem |
 | --- | --- |
 | ⇧⌘P · ⌘P | Komutlar · Tüm terminaller |
+| ⌥⌘J | Çalışma alanları |
 | ⇧⌘K · ⌘, | Bilgisayarlar · Ayarlar |
 | ⇧⌘R | Uzak masaüstü |
 | ⌘T · ⌘W · ⇧⌘T | Terminal aç · Kapat · Bekleyen kapatmayı geri al |
