@@ -17,6 +17,7 @@ touch, pointer, shortcuts and window management.
 | Switch tasks | Use the Sidebar, a shortcut or a pane | Open the list or swipe between panes | The same item opens with one selection. A passive viewer never steals the terminal size. |
 | Answer an agent | Read the question in context, then type or compose a reply | Check the active agent, scroll the transcript and send once | A short drag stays short during an open question. A held key stops on a switch. A missing acknowledgement never silently repeats a command. |
 | Review a result | Inspect a change, browser or running service | Open the result with a full-size preview or follow a link | Clearly show which computer handles the action. Keep private links and file data on the intended device. |
+| Mark up a screenshot | Choose Mark Up Screenshot, add a note, then Share with Agents. Choose Update Share after an edit. | Choose Capture and mark up. Use Share, or review the computer and folder before uploading and adding to a draft. | Cover an edge, undo, redo and compare the exported pixels. Check the destination and note. Keep the previous revision visible to agents until an explicit update or revocation. |
 | Finish or recover | Close one terminal, detach or disconnect | See the target, cancel, or undo a close | A network failure and a stopped process have different recovery actions. No other terminal is closed. |
 
 When a feature only makes sense on one platform, record the reason and

@@ -317,8 +317,11 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   Release it to stop. Switching panes cancels the repeat. When composing
   a character, Backspace edits that composition first.
 - Open **Key bar** from the keyboard’s + menu or Settings. Choose keys
-  for each side of the hinge, change their order and adjust repeat speed.
-  The two sets scroll together on the cover. Enable **Keep keyboard when
+  for each side of the hinge, change their order and adjust arrow repeat
+  speed. To keep Backspace handy, choose **Navigation → Backspace**.
+  The bar scrolls to the new key. Press and hold it to keep deleting,
+  even with the system keyboard hidden. The two sets scroll together
+  on the cover. Enable **Keep keyboard when
   switching panes** to type across terminals without reopening the keyboard.
 - Drag over terminal output to read at your own pace. Flick to coast
   and touch to stop. A partial row stays in place in scrollback. In
@@ -419,10 +422,14 @@ image opens full screen. On a partially folded Duo, draw on one display
 and use the tools on the other. On a single screen the tools move below
 or beside the image to give you the larger drawing area.
 
-Draw, add a numbered pin or hide sensitive details with **Cover**.
-Check the result before sharing or uploading. Choose **Add a note** to
-type with the picture in view and tap the checkmark to return to the
-tools. When sharing, the note accompanies the image as separate text.
+Draw, add a numbered pin or select **Cover** and drag over sensitive
+details. A tap places a small black square. Use **Undo** or **Redo**
+to check the result. A cover hides only the pixels in the exported
+image. The live page, your note and previous copies stay unchanged.
+
+Choose **Add a note** to type with the picture in view and tap the
+checkmark to return to the tools. Your note stays open when text size
+changes. When sharing, the note accompanies the image as separate text.
 Before uploading a PNG or a recording over SSH, review the file size,
 computer, login and destination folder. Choose **Upload** to send the
 file. For a screenshot, **Add to agent draft** includes your note and

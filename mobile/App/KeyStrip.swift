@@ -66,22 +66,27 @@ struct KeyStrip: View {
                     .id(ObjectIdentifier(terminal))
                     .frame(height: max(52, keyHeight + 8))
             } else {
-                GeometryReader { proxy in
-                    if let hinge = DisplayDivision.active(in: proxy, minimum: CGSize(width: 84, height: 100)),
-                        hinge.horizontal
-                    {
-                        HStack(spacing: 0) {
-                            KeyBand(minimum: keyHeight, keys: primary).frame(width: hinge.firstEnd)
-                            Color.clear.frame(width: hinge.secondStart - hinge.firstEnd).allowsHitTesting(false)
-                            KeyBand(minimum: keyHeight, keys: secondary).frame(width: hinge.length(first: false))
+                ScrollViewReader { scroll in
+                    GeometryReader { proxy in
+                        if let hinge = DisplayDivision.active(in: proxy, minimum: CGSize(width: 84, height: 100)),
+                            hinge.horizontal
+                        {
+                            HStack(spacing: 0) {
+                                KeyBand(minimum: keyHeight, keys: primary).frame(width: hinge.firstEnd)
+                                Color.clear.frame(width: hinge.secondStart - hinge.firstEnd).allowsHitTesting(false)
+                                KeyBand(minimum: keyHeight, keys: secondary).frame(width: hinge.length(first: false))
+                            }
+                        } else {
+                            KeyBand(minimum: keyHeight) { width in
+                                primary(width)
+                                secondary(width)
+                            }
                         }
-                    } else {
-                        KeyBand(minimum: keyHeight) { width in
-                            primary(width)
-                            secondary(width)
+                    }.frame(height: max(52, keyHeight + 8))
+                        .onChange(of: preferences.keyBar) { previous, layout in
+                            if let key = layout.reveal(after: previous) { scroll.scrollTo(key) }
                         }
-                    }
-                }.frame(height: max(52, keyHeight + 8))
+                }
                 ArrowPad(terminal: terminal).id(ObjectIdentifier(terminal))
                 if let host = terminal.host {
                     Button {
@@ -168,6 +173,7 @@ struct KeyStrip: View {
                     }
                 }
             }
+            .id(key.id)
             .accessibilityLabel(Text(verbatim: key.name))
             .accessibilityIdentifier("strip-" + key.id)
             .accessibilityShowsLargeContentViewer { Text(verbatim: key.name) }
@@ -286,7 +292,8 @@ struct KeyBand<Keys: View>: View {
             .frame(maxHeight: .infinity)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .never, anchor: .leading))
+            // A flick on a narrow cover should not skip multiple screens of keys.
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByFew, anchor: .leading))
             .onScrollGeometryChange(for: Position.self, of: Position.init) { _, value in indicator.position = value }
             .background(alignment: .bottomLeading) { Track(indicator: indicator) }
         }

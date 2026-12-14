@@ -159,12 +159,23 @@ The CLI creates owner-only files and refuses to replace existing ones.
 The originating terminal can export an agent recording and retry a
 failed export. A user can cancel it from the strip at any time.
 
-`Review.m` draws marks in source image pixels for both preview and export.
-An explicit share publishes one immutable revision of
-the note and PNG or MP4. An attachment request needs the page ID and exact current revision ID.
+AppKit (`Review.m`) and GTK (`linux/capture.cc`) draw in source pixels.
+Both use `Markup.h` to round covers outward to whole pixels. A tap leaves
+a visible square, including at an edge. Drawing blocks export until the
+stroke ends. An interruption retains the last visible cover. The exported
+PNG contains the flattened result. On a covered revision the feedback
+`url` field is empty. An agent with access to the live tab can still see
+the page and URL. The note and existing copies remain unchanged.
+
+An explicit share publishes an immutable revision of the note and PNG or
+MP4. An attachment request needs the page ID and exact current revision ID.
 All agents can retrieve that revision until it is revoked or replaced.
-Draft edits remain local.
-The clipboard request is opt-in. It contains no page-supplied text.
+Undo and redo move through one list of marks. Editing an earlier state
+drops its redo history and invalidates any share marker in that history.
+A different mark at the same index therefore counts as an edit. While the
+note or marks differ, the editor hides **Copy Request** and identifies
+the previous share. Closing the editor keeps the draft on the tab.
+The clipboard request is opt-in and contains no page-supplied text.
 
 `Tabs.m` keeps the ten most recent eligible closed addresses
 per Terminal in memory. An explicit save replaces one local snapshot of

@@ -35,6 +35,28 @@ struct KeyBarTests {
         }
         #expect(!StripKey.code(2).repeats)
     }
+    @Test func addingMovingAndResettingRevealOnlyTheIntendedKey() {
+        var bar = KeyBarLayout.standard
+        let original = bar
+        bar.toggle(.code(4), leftSide: true)
+        #expect(bar.reveal(after: original) == "key-4")
+        let added = bar
+        bar.toggle(.control("C"), leftSide: true)
+        #expect(bar.reveal(after: added) == "ctrl-C")
+        let moved = bar
+        bar.toggle(.code(4), leftSide: false)
+        #expect(bar.reveal(after: moved) == "key-4")
+        let onRight = bar
+        bar.symbols = true
+        bar.horizontal = 60
+        #expect(bar.reveal(after: onRight) == nil)
+        bar.toggle(.code(4), leftSide: false)
+        #expect(bar.reveal(after: onRight) == nil)
+        let removed = bar
+        bar.restoreKeys()
+        #expect(bar.reveal(after: removed) == "key-1")
+    }
+
     @Test func switchingSidesMovesOneKeyAndPreservesOrderAfterRestart() throws {
         var bar = KeyBarLayout()
         bar.toggle(.control("C"), leftSide: true)
