@@ -1,7 +1,9 @@
 //! Run the public commands with real Terminals under an isolated Keeper.
 use super::*;
 
+mod capabilities;
 mod coordination;
+mod signals;
 
 #[test]
 fn discovery_separates_executables_from_settings_reports_and_finished_work() {

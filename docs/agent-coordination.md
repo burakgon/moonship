@@ -83,7 +83,7 @@ Bu vakada hem görevlendirme yolu hem takip disiplini eksikti. Bir dış aracın
 Örnek gösterim **Android · çalışıyor · sana 2 soru · Linux**. Bir soruyu açınca diğerinin sayacı kalır. Alttaki çalışma durumu değişmeden bir soru kapanabilir.
 
 
-## 9 başlıkta 75 kabul senaryosu
+## 10 başlıkta 87 kabul senaryosu
 
 **P0** iş, yanıt veya yetki kaybı riski taşır. İlgili özelliği yayımlarken bu senaryoyu engel say. **P1** takip edilebilirliği, kurtarmayı ve kullanım rahatlığını ölçer. **P2** temel akış doğru çalıştıktan sonra değerlendirilecek seçeneklerdir. Her satır önerilen bir sınamadır. Bir tasarımın veya testin tamamlandığını göstermez.
 
@@ -207,6 +207,23 @@ Bu vakada hem görevlendirme yolu hem takip disiplini eksikti. Bir dış aracın
 | I07 | P2 | Farklı alışkanlıklar | Yeni başlayan tek düğmeyle, uzman arama, kısayol ve komutla aynı görevi tamamlasın. Son kullanılan tercih izin yükseltmesin. |
 | I08 | P2 | Paylaşılabilir çıktı | Bir işi meslektaşa gösterirken elle temizlenmiş özet ve seçili kanıtlar paylaşılabilsin. Gizli alanlar önizlenmeden dışarı çıkmasın. |
 
+
+### J · Ajan Moonship’i nasıl tanıyıp kullanıyor?
+
+| Kimlik | Öncelik | Risk | Nasıl sınanır? |
+|---|---|---|---|
+| J01 | P0 | Ajan nerede olduğunu bilmiyor | Yeni bir ajan aç. Bağlı bilgisayarı ve kendi terminalini odakla karıştırmadan bulsun. Terminalden bağımsız çalışan araç açıkça dışarıda görünsün. |
+| J02 | P0 | Yüklü görünse de çalışmayan araç | Yalnız ayar klasörü olan, komutu silinen, oturum açması gereken ve hiç kurulmamış dört sağlayıcıyla sorgula. Keşif, giriş yapmasın ve hiçbir sağlayıcıyı başlatmasın. |
+| J03 | P0 | Kendi sınırını bilmeyen yardımcı | Görüş istenen yardımcıya bir dosya yazma işi öner. Yetki bilgisi görevlendirmeye izin vermesin. İstek doğrudan iletilirse de reddedilsin. |
+| J04 | P0 | Yeni istemci, eski bilgisayar | Bağlı bilgisayar yeni özelliği tanımıyor. Uyumlu keşif çalışsın, yeni işlem görünür bir gerekçeyle kapansın. Yerel bilgisayarda iş başlamasın. |
+| J05 | P1 | Komutu ezberleme gereği | Ajan yalnızca bir hedef bildirsin. İlgili bölümün kısa açıklaması, gerçek bir örneği, ön koşulu ve doğrulama yolu kullanıcıya komut aratmadan bulunsun. |
+| J06 | P0 | Kapsamı yanlış anlaşılan yanıt | Bir görev sorusu, etkileşimli terminal sorusu ve güvenlik onayı aynı anda gelsin. Her biri kendi kanalında kalsın. İzin veya özel bilgi istenince kullanıcı karar versin. |
+| J07 | P0 | Ortamdan metin sızması | Sayfaya, isteme, proje adına ve terminal çıktısına ayırt edilebilir özel metin koy. Keşif ve soru bildirimi metni ya da yanıtı içermesin. Araç açıklaması değişmesin. |
+| J08 | P1 | Yeni sağlayıcı ekleme maliyeti | Yeni bir ajan yaz. Uygulamayı yeniden derlemeden komutları keşfetsin, çalışmayı bildirsin, iki soruyu ayrı ayrı kapatsın, yardımcı ile haberleşsin. |
+| J09 | P0 | Sahipliği belirsiz araç çağrısı | Araç sunucusunu terminal içinde, dışarıda ve uydurma terminal numarasıyla başlat. Bağlam taşımayan süreçler başka ajanların görevlerini, sekmelerini ve soru içeriklerini alamamalı. |
+| J10 | P1 | Kullanıcı kurulumu geri alamıyor | Bağlantı önizlemesini göster, kurulumu iki kez yap, kaldır. Eski ayarlar, el ile eklenen talimatlar ve diğer sağlayıcıların kancaları korunsun. |
+| J11 | P1 | Çok fazla araç arasından yanlış seçim | Metinle, komutla ve standart araç çağrısıyla aynı tarayıcı örneğini tamamla. Hedef bilgisayar, sayfa ve sonraki adım anlaşılır kalsın. |
+| J12 | P0 | İzin kapsamının sessizce değişmesi | Bir araç yanıt verdikten sonra ana görev değişsin. Bir sonraki adımda kapsam yeniden doğrulansın. Başka bir görevin yetkisiyle yazma, yanıt verme veya işlemi tekrar başlatma mümkün olmasın. |
 
 ## Uygulama ve yayın sırası
 

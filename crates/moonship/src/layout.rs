@@ -265,6 +265,7 @@ pub struct Layout {
     names: BTreeMap<u32, String>,
     /// The live Keeper holds these for the next Core. restorable() omits them.
     pub consultations: crate::consult::Book,
+    pub questions: crate::questions::Open,
 }
 
 /// The most characters a name of a Terminal has: far more than a row of the
@@ -478,6 +479,18 @@ impl Layout {
         self.tokens.remove(&id);
         self.resumes.remove(&id);
         self.names.remove(&id);
+        self.questions.clear(id);
+    }
+
+    pub fn new_questions(&mut self, id: u32) {
+        self.unseen.insert(id);
+        *self.marks.entry(id).or_default() += 1;
+    }
+
+    pub fn questions_ended(&mut self, id: u32) {
+        if !matches!(self.judged.get(&id), Some(vt::Status::Blocked | vt::Status::Done | vt::Status::Error)) {
+            self.unseen.remove(&id);
+        }
     }
 
     /// Judges a Terminal's Status, `None` for a program that is no Agent: a
@@ -494,7 +507,7 @@ impl Layout {
         if matches!(status, Some(vt::Status::Blocked | vt::Status::Done | vt::Status::Error)) {
             self.unseen.insert(id);
             *self.marks.entry(id).or_default() += 1;
-        } else {
+        } else if self.questions.count(id) == 0 {
             self.unseen.remove(&id);
         }
         true
@@ -794,7 +807,7 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(if self.consultations.all().is_empty() { 8 } else { VERSION });
+        w.tag(if !self.questions.is_empty() { VERSION } else if self.consultations.all().is_empty() { 8 } else { 9 });
         self.helpers.write_rows(&self.rows, &mut w);
         let ids = |w: &mut Writer, ids: &BTreeSet<u32>| {
             w.u32(ids.len() as u32);
@@ -846,8 +859,11 @@ impl Layout {
         for (&id, name) in &self.names {
             w.u32(id).str(name);
         }
-        if !self.consultations.all().is_empty() {
+        if !self.consultations.all().is_empty() || !self.questions.is_empty() {
             self.consultations.write(&mut w);
+        }
+        if !self.questions.is_empty() {
+            self.questions.write(&mut w);
         }
         w.finish()
     }
@@ -944,6 +960,9 @@ impl Layout {
         if version >= 9 {
             layout.consultations = crate::consult::Book::read(&mut r)?;
         }
+        if version >= 10 {
+            layout.questions = crate::questions::Open::read(&mut r)?;
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -958,8 +977,9 @@ impl Layout {
 /// versions wrote, and takes any other for none. Version 2 adds the marks,
 /// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
 /// folders, 7 the secrets and how programs may be resumed, 8 the names,
-/// 9 live consultations. A layout without them keeps the previous encoding.
-const VERSION: u8 = 9;
+/// 9 live consultations and 10 active questions. Write older encodings
+/// when no new data is present, in particular for the reboot file.
+const VERSION: u8 = 10;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.

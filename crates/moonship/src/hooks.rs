@@ -26,7 +26,7 @@ pub fn state(path: &Path, command: &str) -> State {
         Err(_) => State::Unreadable,
         Ok(bytes) => match std::str::from_utf8(&bytes).ok().and_then(json::parse) {
             None => State::Unreadable,
-            Some(root) if ours(&root, command).is_some() => State::Installed,
+            Some(root) if ours(&root, "SessionStart", command).is_some() => State::Installed,
             Some(_) => State::NotInstalled,
         },
     }
@@ -119,35 +119,43 @@ pub fn write(file: &Path, text: Option<String>, private: bool) -> Result<(), Str
 /// `text` with `command` among its SessionStart hooks, or `None` if it is
 /// there already.
 fn with_hook(text: &str, command: &str) -> Result<Option<String>, &'static str> {
+    with_event(text, "SessionStart", command, None)
+}
+
+pub(crate) fn with_event(text: &str, event: &str, command: &str, matcher: Option<&str>) -> Result<Option<String>, &'static str> {
     let root = json::parse(text).ok_or("it is not JSON as RFC 8259 has it")?;
     let unit = unit(text);
     if !matches!(root.kind, json::Kind::Object(_)) {
         return Err("it does not hold an object");
     }
     let Some(hooks) = root.get("hooks") else {
-        return Ok(Some(appended(text, &root, &unit, |at| format!("\"hooks\": {}", hooks_object(at, &unit, command)))));
+        return Ok(Some(appended(text, &root, &unit, |at| format!("\"hooks\": {}", hooks_object(at, &unit, event, command, matcher)))));
     };
     if !matches!(hooks.kind, json::Kind::Object(_)) {
         return Err("its hooks are not an object");
     }
-    let Some(starts) = hooks.get("SessionStart") else {
-        return Ok(Some(appended(text, hooks, &unit, |at| format!("\"SessionStart\": {}", session_start(at, &unit, command)))));
+    let Some(starts) = hooks.get(event) else {
+        return Ok(Some(appended(text, hooks, &unit, |at| format!("\"{event}\": {}", event_list(at, &unit, command, matcher)))));
     };
     if !matches!(starts.kind, json::Kind::Array(_)) {
-        return Err("its SessionStart hooks are not a list");
+        return Err(if event == "SessionStart" { "its SessionStart hooks are not a list" } else { "its event hooks are not a list" });
     }
-    Ok(ours(&root, command).is_none().then(|| appended(text, starts, &unit, |at| group(at, &unit, command))))
+    Ok(ours(&root, event, command).is_none().then(|| appended(text, starts, &unit, |at| group(at, &unit, command, matcher))))
 }
 
 /// `text` without `command`, wherever it is among its SessionStart hooks,
 /// or `None` if it is not there. A list or an object left empty goes with
 /// it, as the hook came with them.
 fn without_hook(text: &str, command: &str) -> Result<Option<String>, &'static str> {
+    without_event(text, "SessionStart", command)
+}
+
+pub(crate) fn without_event(text: &str, event: &str, command: &str) -> Result<Option<String>, &'static str> {
     let mut text = text.to_owned();
     let mut changed = false;
     loop {
         let root = json::parse(&text).ok_or("it is not JSON as RFC 8259 has it")?;
-        let Some(levels) = ours(&root, command) else { return Ok(changed.then_some(text)) };
+        let Some(levels) = ours(&root, event, command) else { return Ok(changed.then_some(text)) };
         // The highest of the hook's containers it alone fills, which goes.
         let mut level = levels.len() - 1;
         while level > 0 && children(levels[level].0).len() == 1 {
@@ -168,19 +176,19 @@ fn without_hook(text: &str, command: &str) -> Result<Option<String>, &'static st
 /// Where `command` is, if it is among the SessionStart hooks: each
 /// container down to it, from the file's own object, and which of its
 /// children leads there.
-fn ours<'a>(root: &'a json::Value, command: &str) -> Option<[(&'a json::Value, usize); 4]> {
+pub(crate) fn ours<'a>(root: &'a json::Value, event: &str, command: &str) -> Option<[(&'a json::Value, usize); 4]> {
     let place = |container: &json::Value, name: &str| match &container.kind {
         json::Kind::Object(members) => members.iter().position(|member| member.name == name),
         _ => None,
     };
     let hooks = root.get("hooks")?;
-    let starts = hooks.get("SessionStart")?;
+    let starts = hooks.get(event)?;
     let json::Kind::Array(groups) = &starts.kind else { return None };
     groups.iter().enumerate().find_map(|(g, group)| {
         let list = group.get("hooks")?;
         let json::Kind::Array(commands) = &list.kind else { return None };
         let c = commands.iter().position(|hook| hook.get("command").and_then(json::Value::as_str) == Some(command))?;
-        Some([(root, place(root, "hooks")?), (hooks, place(hooks, "SessionStart")?), (starts, g), (list, c)])
+        Some([(root, place(root, "hooks")?), (hooks, place(hooks, event)?), (starts, g), (list, c)])
     })
 }
 
@@ -229,19 +237,20 @@ fn unit(text: &str) -> String {
 
 /// A `"hooks"` object holding the SessionStart list, its first line at
 /// indentation `at`.
-fn hooks_object(at: &str, unit: &str, command: &str) -> String {
-    format!("{{\n{at}{unit}\"SessionStart\": {}\n{at}}}", session_start(&format!("{at}{unit}"), unit, command))
+fn hooks_object(at: &str, unit: &str, event: &str, command: &str, matcher: Option<&str>) -> String {
+    format!("{{\n{at}{unit}\"{event}\": {}\n{at}}}", event_list(&format!("{at}{unit}"), unit, command, matcher))
 }
 
 /// A SessionStart list holding `command`'s hook alone.
-fn session_start(at: &str, unit: &str, command: &str) -> String {
-    format!("[\n{at}{unit}{}\n{at}]", group(&format!("{at}{unit}"), unit, command))
+fn event_list(at: &str, unit: &str, command: &str, matcher: Option<&str>) -> String {
+    format!("[\n{at}{unit}{}\n{at}]", group(&format!("{at}{unit}"), unit, command, matcher))
 }
 
 /// A group of hooks holding `command`'s alone, as Claude Code and Codex
 /// write them.
-fn group(at: &str, unit: &str, command: &str) -> String {
+fn group(at: &str, unit: &str, command: &str, matcher: Option<&str>) -> String {
     let [one, two, three] = [1, 2, 3].map(|n| format!("{at}{}", unit.repeat(n)));
     let command = json::quoted(command);
-    format!("{{\n{one}\"hooks\": [\n{two}{{\n{three}\"type\": \"command\",\n{three}\"command\": {command},\n{three}\"timeout\": 5\n{two}}}\n{one}]\n{at}}}")
+    let filter = matcher.map(|s| format!("{one}\"matcher\": {},\n", json::quoted(s))).unwrap_or_default();
+    format!("{{\n{filter}{one}\"hooks\": [\n{two}{{\n{three}\"type\": \"command\",\n{three}\"command\": {command},\n{three}\"timeout\": 5\n{two}}}\n{one}]\n{at}}}")
 }

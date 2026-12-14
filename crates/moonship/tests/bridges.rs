@@ -760,6 +760,18 @@ echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let entries = pair.run(&["--on", "studio", "agents"]);
     assert!(entries.contains("program\tcodex\tavailable\n"), "{entries}");
+    let caps = pair.run(&["--on", "studio", "capabilities", "--json"]);
+    for field in [
+        r#""computer":"studio","remote":true,"core":"ready""#,
+        r#""terminal":null"#,
+        r#""canSignal":false"#,
+        r#""name":"codex","availability":"available","adapter":"built-in","skill":null"#,
+        "moonship --on studio ask --parent ID",
+        "moonship --on studio inbox --parent ID",
+    ] {
+        assert!(caps.contains(field), "{field}: {caps}");
+    }
+    assert!(!caps.contains("browser open") && !caps.contains("PRIVATE_TEST_VALUE"));
     let parent = pair.run(&[
         "--on",
         "studio",

@@ -11258,6 +11258,7 @@ fn told_with_agents(id: &str, call: &str, names: &str) -> String {
     format!(
         "You're running in a Moonship Terminal, number {id}.\n\n\
          Your shell has MOONSHIP_TERMINAL={id}. Available agents here: {names}.\n\
+         Run `moonship capabilities --json` for verified actions and limits here.\n\
          Run `moonship agents --json` to refresh. Use `moonship ask --json NAME \"question\"`\n\
          for advice, then `moonship ask @NUMBER \"follow-up\"` with the returned terminal.\n\
          When asked to delegate, use Moonship so the user can see and follow the work.\n\
@@ -11380,8 +11381,8 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
         .filter(|word| word.starts_with(|c: char| c.is_ascii_lowercase())).collect();
     named.sort_unstable();
     named.dedup();
-    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "close", "find", "focus", "help", "history",
-        "inbox", "join", "layout", "open", "read", "rename", "reply", "resume-queue", "shutdown", "status", "unqueue", "wait", "write"]);
+    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "close", "find", "focus", "help", "history",
+        "inbox", "join", "layout", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "status", "unqueue", "wait", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }

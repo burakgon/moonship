@@ -339,6 +339,14 @@ impl Core {
         for &id in &ids {
             self.watch_front(id);
         }
+        for (id, pid, started) in self.layout.questions.sources() {
+            if !self.live(id) || self.owner_of(pid) != Some(id)
+                || sys::process(pid).is_none_or(|p| p.started != started) || !self.hear_end(pid)
+            {
+                self.layout.questions.forget(id, pid, started);
+                if self.layout.questions.count(id) == 0 { self.layout.questions_ended(id); }
+            }
+        }
         // What told how to resume it and ended while no Core ran is
         // forgotten; the end of the rest is heard.
         for (pid, started) in self.layout.resume_owners() {
@@ -434,6 +442,13 @@ impl Core {
     /// that number now names a process that told since.
     fn resume_owner_gone(&mut self, pid: Pid) {
         let running = sys::process(pid).map(|process| process.started);
+        for (id, owner, started) in self.layout.questions.sources() {
+            if owner == pid && Some(started) != running && self.layout.questions.forget(id, owner, started) {
+                if self.layout.questions.count(id) == 0 { self.layout.questions_ended(id); }
+                self.changed.insert(id);
+                self.keep_layout();
+            }
+        }
         if self.layout.forget_resumes(pid, |r| Some(r.started) != running) {
             self.memory_changed = true;
             self.restore_changed = true;
@@ -865,7 +880,43 @@ impl Core {
             Request::Programs => Reply::Text {
                 text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
             },
-            Request::Directory => {
+            Request::Capabilities => {
+                let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
+                Reply::Capabilities(crate::capabilities::Context::for_caller(owner, &self.layout.consultations))
+            }
+            Request::QuestionEvent { id, event } => {
+                let Some((pid, started)) = sys::peer_pid(client)
+                    .and_then(|peer| self.terminals.get(&id).and_then(|t| event.source(peer as Pid, t.pid)))
+                    .filter(|(pid, _)| self.owner_of(*pid) == Some(id) && self.live(id) && self.hear_end(*pid))
+                else { return Reply::Failed { reason: "question source does not own this Terminal".into() } };
+                let before = self.layout.questions.count(id);
+                let changed = match self.layout.questions.apply(id, pid, started, event) {
+                    Ok(changed) => changed,
+                    Err(reason) => return Reply::Failed { reason },
+                };
+                if changed {
+                    let after = self.layout.questions.count(id);
+                    if after > before { self.layout.new_questions(id); }
+                    if after == 0 { self.layout.questions_ended(id); }
+                    self.changed.insert(id);
+                    self.keep_layout_now();
+                }
+                Reply::Done
+            }
+            Request::DismissQuestions { id, revision } => {
+                if revision == 0 || revision != self.layout.questions.revision(id) {
+                    return Reply::Failed { reason: "these questions have changed".into() };
+                }
+                if sys::peer_pid(client).is_none_or(|pid| self.owner_of(pid as Pid).is_some_and(|owner| owner != id)) {
+                    return Reply::Failed { reason: "this reminder belongs to another Terminal".into() };
+                }
+                self.layout.questions.clear(id);
+                self.layout.questions_ended(id);
+                self.changed.insert(id);
+                self.keep_layout_now();
+                Reply::Done
+            }
+            Request::Activity | Request::Directory => {
                 let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
                 let mut live: Vec<_> = self.terminals.iter().filter_map(|(&id, t)| {
                     if t.ended || t.exit_status.is_some() || self.layout.gone(id) {
@@ -874,10 +925,10 @@ impl Core {
                     let a = agent(id, t, &self.layout)?;
                     let parent = self.layout.consultations.latest(id).map_or(0, |turn| turn.question.parent);
                     let accepting = parent != 0 && owner.is_none_or(|o| o == parent) && self.live(parent);
-                    Some(crate::directory::Live { terminal: id, app: a.app, status: a.status, inferred: a.inferred, accepting, parent })
+                    Some(crate::directory::Live { terminal: id, app: a.app, status: a.status, inferred: a.inferred, accepting, parent, kind: a.kind, questions: self.layout.questions.count(id) })
                 }).collect();
                 live.sort_unstable_by_key(|e| e.terminal);
-                Reply::Directory(live)
+                if matches!(request, Request::Activity) { Reply::Activity(live) } else { Reply::Directory(live) }
             }
             Request::Status => {
                 let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
@@ -1473,6 +1524,7 @@ impl Core {
     /// is its work under way, reported or guessed; what it finished stays,
     /// until what runs after it asks anew.
     fn program_gone(&mut self, id: u32) {
+        self.layout.questions.clear(id);
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let before = t.screen.records_version();
         t.screen.program_exited();
@@ -1582,6 +1634,10 @@ impl Core {
     fn judge(&mut self, id: u32) {
         self.changed.insert(id);
         let status = self.terminals.get(&id).and_then(|t| speaking(t.screen.records())).map(|r| r.status);
+        if matches!(status, Some(vt::Status::Done | vt::Status::Error)) && self.layout.questions.clear(id) {
+            self.layout.questions_ended(id);
+            self.memory_changed = true;
+        }
         // What an Agent reports needs no guess.
         let uninferred = status.is_some() && self.layout.uninfer(id);
         if self.layout.judge(id, status) || uninferred {
@@ -1613,6 +1669,7 @@ impl Core {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
         self.layout.consultations.ended(id, false);
+        self.layout.questions.clear(id);
         self.memory_changed = true;
         // Output read after the exit may have reported work under way.
         if t.exit_status.is_some() {
@@ -2014,7 +2071,7 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.latest(id).is_some();
-    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation }
+    wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id) }
 }
 
 fn status_word(status: vt::Status) -> &'static str {
@@ -2032,6 +2089,9 @@ fn status_word(status: vt::Status) -> &'static str {
 fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
     let records = t.screen.records();
     let Some(record) = speaking(records) else {
+        if layout.questions.count(id) != 0 && layout.inferred(id).is_none() {
+            return Some(wire::Agent { id, status: "blocked".into(), kind: "question".into(), app: layout.program(id).into(), message: String::new(), inferred: false });
+        }
         let (status, asked) = layout.inferred(id)?;
         let (status, message) = (status_word(status).into(), asked.to_owned());
         return Some(wire::Agent { id, status, kind: String::new(), app: String::new(), message, inferred: true });
@@ -2109,6 +2169,7 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     env.push(("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into()));
     env.push(("MOONSHIP_RUNTIME_DIR".into(), runtime.dir.display().to_string()));
     env.push(("MOONSHIP_TERMINAL".into(), id.to_string()));
+    env.push(("MOONSHIP_GUIDE".into(), "moonship capabilities --json".into()));
     // What an agent's hook runs to tell Moonship what the agent cannot.
     env.push(("MOONSHIP_EXE".into(), exe.display().to_string()));
     // As Ghostty does: its programs find `moonship` by name, the folder of

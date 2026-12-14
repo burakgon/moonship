@@ -1,12 +1,18 @@
 ---
 name: moonship
-description: Use Moonship inside a Moonship Terminal to ask another coding agent for help, discover available agents, delegate work to a second agent in a separate tab, track the work and answer agent questions, open an interactive Helper, run a server or tests, read output and send follow-ups. Use the built-in Chromium browser to open links, inspect websites and test local web apps. Also use for Moonship terminals, panes, splits and tabs.
+description: Use Moonship inside a Moonship Terminal to ask another coding agent for help, discover available agents, delegate work to a second agent in a separate tab, track the work and answer agent questions, open an interactive Helper, run a server or tests, read output and send follow-ups. Use the built-in Chromium browser to open links, inspect websites and test local web apps. Also use to discover Moonship capabilities on this computer, supported tools, terminals, panes, splits, tabs, project review and connected computers.
 ---
 <!-- Installed by "moonship skill setup". Remove it with "moonship skill remove". -->
 <!-- Moonship skill version 8 -->
 
 Run `moonship skill show` and follow the guide it prints. The guide comes
 from the Moonship installed, so it tells of the commands of that version.
+
+Start with `moonship capabilities --json` if supported. For the shortest
+route to a task, run `moonship capabilities TOPIC` with the relevant topic
+such as agents, inbox, terminals, browser or signals. Check the computer,
+caller, supported operations and limits. Availability grants no permission.
+Keep unsupported actions in the App and explain the next step clearly.
 
 In Moonship, run `moonship agents --json` to see who can help. When the
 guide supports it, use `moonship ask --json` for advice and `moonship assign`
@@ -20,6 +26,8 @@ watch for requests with `moonship inbox --wait 30 --json` while you work.
 Answer known questions with `moonship reply`, route human decisions to
 the user and collect each result with `moonship answer`. Verify the work.
 An ordinary interactive program has no receipt. Track it separately.
+Check openAsyncQuestions even when its status is working. Do not send a
+reply to an interactive agent as raw keystrokes without checking its UI.
 Never treat a notification, an accepted message or a timeout as an answer.
 
 Use `moonship browser open <url>` for a web link in Moonship. For an

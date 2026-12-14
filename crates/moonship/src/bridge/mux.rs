@@ -927,7 +927,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
         Request::DevelopmentServers | Request::Preview { .. } | Request::Review(_) | Request::Workspace(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
-        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } => return Err(invalid()),
+        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } | Request::QuestionEvent { .. } => return Err(invalid()),
         _ => {}
     }
     Ok(request.encode())

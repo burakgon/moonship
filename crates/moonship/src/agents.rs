@@ -86,6 +86,23 @@ Moonship is a home for terminals and the coding agents that run in them.
 Its `moonship` command opens Terminals, runs programs in them, reads their
 screens and waits for them.
 
+## What you can do here
+
+Start with `moonship capabilities --json`. It checks the selected computer,
+your Terminal, provider programs and tools without opening a tab. Run
+`moonship capabilities browser` or replace browser with the relevant topic
+for examples. If a command is unavailable, explain what this installation
+supports. Respect the task, the user's choices and the provider's rules.
+A listed operation gives no permission to read or change unrelated data.
+
+When integrating a new agent, read `moonship capabilities signals`. Any
+program in a Terminal can report a form with `moonship signal open ID 2`,
+then `moonship signal resolve ID 1` for item one and `moonship signal
+resolve ID` on close. Use a fresh opaque ID. No text goes in it. An agent
+may keep working with open questions. In `moonship agents --json` check
+openAsyncQuestions alongside status. Return to the original interactive
+program for these. Use the inbox for tracked Helpers.
+
 ## Where you are
 
 Moonship gives every program in its Terminals `MOONSHIP_TERMINAL`, the id
@@ -367,7 +384,7 @@ impl Agent {
 
     /// The folder where the agent keeps its settings, where it finds it:
     /// its variable's, if set, else its own under the home folder.
-    fn home(self) -> Option<PathBuf> {
+    pub(crate) fn home(self) -> Option<PathBuf> {
         match self {
             Agent::Claude => claude::home(),
             Agent::Codex => variable("CODEX_HOME").or_else(|| Some(home_folder()?.join(".codex"))),
@@ -508,6 +525,7 @@ pub fn tell_context(agent: Agent) {
         "You're running in a Moonship Terminal, number {terminal}.
 
 Your shell has MOONSHIP_TERMINAL={terminal}. Available agents here: {names}.
+Run `moonship capabilities --json` for verified actions and limits here.
 Run `moonship agents --json` to refresh. Use `moonship ask --json NAME \"question\"`
 for advice, then `moonship ask @NUMBER \"follow-up\"` with the returned terminal.
 When asked to delegate, use Moonship so the user can see and follow the work.
