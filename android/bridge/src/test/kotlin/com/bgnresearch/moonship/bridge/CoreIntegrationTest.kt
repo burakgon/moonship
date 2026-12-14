@@ -1,0 +1,391 @@
+package com.bgnresearch.moonship.bridge
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.channels.Channel as Inbox
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** Exercise the real Rust Keeper, Core and bridge serve under an empty HOME.
+ * Set MOONSHIP_TEST_BIN to the absolute path of a local build to opt in. */
+class CoreIntegrationTest {
+    @get:Rule val root = TemporaryFolder()
+
+    private class ProcessPipe(val process: Process) : BytePipe {
+        override fun read(target: ByteArray, offset: Int, count: Int) =
+            process.inputStream.read(target, offset, count).coerceAtLeast(0)
+        override fun write(bytes: ByteArray, offset: Int, count: Int) {
+            process.outputStream.write(bytes, offset, count)
+            process.outputStream.flush()
+        }
+        override fun close() {
+            process.outputStream.close()
+            process.destroy()
+        }
+    }
+
+    private class Host(val binary: String, val home: File, val dispatcher: CoroutineDispatcher) {
+        fun start(vararg arguments: String): Process = ProcessBuilder(binary, *arguments).apply {
+            directory(home)
+            redirectError(ProcessBuilder.Redirect.INHERIT)
+            environment().apply {
+                clear()
+                put("HOME", home.path)
+                put("MOONSHIP_RUNTIME_DIR", File(home, "r").path)
+                put("MOONSHIP_SETTINGS", File(home, "config/settings").path)
+                put("MOONSHIP_RESTORE", File(home, "state").path)
+                put("XDG_CONFIG_HOME", File(home, "config").path)
+                put("PATH", "${home.path}/bin:/usr/bin:/bin")
+                put("SHELL", "/bin/sh")
+                put("LANG", "C.UTF-8")
+                put("TERM", "xterm-256color")
+            }
+        }.start()
+        suspend fun connect(prior: Greeting? = null): Bridge = Bridge.prepare(
+            ProcessPipe(start("bridge", "serve")), prior?.installation, prior?.keeper,
+            dispatcher = dispatcher,
+        )
+    }
+
+    private fun isolated(block: suspend Host.() -> Unit) = runBlocking {
+        val binary = System.getenv("MOONSHIP_TEST_BIN").orEmpty()
+        assumeTrue(File(binary).isAbsolute && File(binary).canExecute())
+        val home = root.newFolder("isolated").canonicalFile
+        val host = Host(binary, home, coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        try {
+            withTimeout(35_000) { host.block() }
+        } finally {
+            val shutdown = host.start("shutdown")
+            if (!shutdown.waitFor(5, TimeUnit.SECONDS)) shutdown.destroy()
+        }
+        Unit
+    }
+
+    @Test fun attachWriteResizeSplitAndReconnect() = isolated {
+        var terminal: Int
+        val greeting = connect().use { bridge ->
+            val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
+            bridge.start()
+            assertTrue(bridge.ping() >= 0)
+            assertTrue(sidebar.receive() is Reply.Layout)
+            val opened = bridge.request(Request.open(listOf("sh", "-c", "stty raw -echo; echo READY; exec cat"), home.path))
+            terminal = (opened as Reply.Opened).id
+            val screen = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.attach(terminal)) { it.onSuccess(screen::trySend) }
+            assertTrue(screen.receive() is Reply.Attached)
+            val size = GridSize(73, 19, 10, 19, 0xe2e6f2, 0x10121a, 0xa5afff)
+            bridge.present(terminal, size, claim = true)
+            while (true) {
+                val next = screen.receive()
+                if (next is Reply.Attached && next.columns == 73 && next.rows == 19) break
+            }
+            suspend fun waitForText(text: String) {
+                while (true) {
+                    val result = bridge.request(Request.text(terminal)) as Reply.Text
+                    if (text in result.text) return
+                    delay(10)
+                }
+            }
+            waitForText("READY")
+            assertTrue(bridge.write(terminal, "hello-".encodeToByteArray()))
+            assertTrue(bridge.write(terminal, "android".encodeToByteArray()))
+            waitForText("hello-android")
+            assertFalse(bridge.awaitingInput)
+            val found = bridge.request(Request.find(terminal, "android", Position(-1, 0), true)) as Reply.Match
+            assertNotNull(found.hit)
+            val first = found.hit!!.first
+            val copy = bridge.request(Request.copy(terminal, first, first.copy(column = first.column + 6))) as Reply.Text
+            assertEquals("android", copy.text)
+            assertEquals(Reply.Done, bridge.request(Request.rename(terminal, "Night build")))
+            assertEquals(Reply.Done, bridge.request(Request.pin(terminal, true)))
+            val neighbor = (bridge.request(Request.beside(terminal, Side.Right)) as Reply.Opened).id
+            while (true) {
+                val latest = sidebar.receive()
+                if (latest is Reply.Layout && latest.sidebar.rows.any { terminal in it.ids && neighbor in it.ids }) break
+            }
+            bridge.request(Request.close(neighbor, listOf()))
+            bridge.greeting
+        }
+        connect(greeting).use { bridge ->
+            bridge.start()
+            assertTrue(bridge.ping() >= 0)
+            val screen = bridge.request(Request.text(terminal)) as Reply.Text
+            assertTrue("hello-android" in screen.text)
+            assertEquals(1, Regex("hello-android").findAll(screen.text).count())
+            bridge.request(Request.close(terminal, listOf()))
+        }
+    }
+
+    private fun Host.installLocalProvider() {
+        File(home, ".moonship-android-fixture").createNewFile()
+        val provider = File(home, "config/moonship/agents/orbit")
+        assertTrue(checkNotNull(provider.parentFile).mkdirs())
+        File("../tools/agent-fixture.sh").copyTo(provider)
+        assertTrue(provider.setExecutable(true, true))
+    }
+
+    @Test fun interactiveTabGrantsReceiptsAndExactWorkingDirectory() = isolated {
+        installLocalProvider()
+        val bin = File(home, "bin")
+        assertTrue(bin.mkdir())
+        for (program in AgentProgram.entries) {
+            val file = File("../tools/agent-fixture.sh").copyTo(File(bin, program.command))
+            assertTrue(file.setExecutable(true, true))
+        }
+        val project = File(home, "ışık work")
+        assertTrue(project.mkdir())
+        connect().use { bridge ->
+            val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
+            bridge.start()
+            val parent = (bridge.request(Request.open(listOf("cat"), project.path)) as Reply.Opened).id
+            while (true) {
+                val info = (sidebar.receive() as? Reply.Info)?.facts ?: continue
+                if (info.id == parent && info.folder == project.path) break
+            }
+            val first = AgentTab(parent, project.path, AgentProgram.Codex, browser = true, questions = true)
+            val expected = System.getenv("MOONSHIP_TEST_TABS")?.toBooleanStrictOrNull()
+            val supported = runCatching { first.attempt().open(bridge::request) }
+            if (expected != null) assertEquals(expected, supported.isSuccess)
+            if (supported.isFailure) {
+                val failure = (supported.exceptionOrNull() as LinkException).failure
+                assertTrue(failure in setOf(Failure.Unsupported, Failure.Ended))
+                assertTrue(bridge.ping() >= 0)
+                return@use
+            }
+            suspend fun verifyGrants(id: Int, wanted: String) {
+                withTimeout(4000) {
+                    while (true) {
+                        val text = (bridge.request(Request.text(id)) as Reply.Text).text
+                        if (wanted in text) break
+                        delay(15)
+                    }
+                }
+            }
+            verifyGrants(supported.getOrThrow(), "Interactive codex B1 Q1")
+            for (program in AgentProgram.entries) {
+                val questions = program != AgentProgram.OpenCode
+                val tab = first.copy(program = program, browser = false, questions = questions)
+                val attempt = tab.attempt()
+                val id = attempt.open(bridge::request)
+                verifyGrants(id, "Interactive ${program.command} B0 Q${if (questions) 1 else 0}")
+                assertEquals(id, attempt.open(bridge::request))
+                val changedGrants = TabAttempt(tab.copy(browser = true), attempt.key)
+                val failure = runCatching { changedGrants.open(bridge::request) }.exceptionOrNull() as LinkException
+                assertEquals(Failure.Remote, failure.failure)
+                bridge.request(Request.close(id, emptyList()))
+                assertTrue(runCatching { attempt.open(bridge::request) }.isFailure)
+            }
+            val wrong = first.copy(folder = home.path).attempt()
+            val failure = runCatching { wrong.open(bridge::request) }.exceptionOrNull() as LinkException
+            assertEquals(Failure.Remote, failure.failure)
+            assertTrue(bridge.ping() >= 0)
+        }
+    }
+
+    @Test fun askOnceQueueRecallPauseClarifyAndCollectAcrossBridgeVersions() = isolated {
+        installLocalProvider()
+        connect().use { bridge ->
+            val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
+            bridge.start()
+            val service = Consultations(bridge::request)
+            val modern = service.overview() != null
+            System.getenv("MOONSHIP_TEST_OVERVIEW")?.toBooleanStrictOrNull()?.let { assertEquals(it, modern) }
+            val parent = (bridge.request(Request.open(listOf("cat"), home.path)) as Reply.Opened).id
+            assertTrue(installedAgents((bridge.request(Request.programs()) as Reply.Text).text).contains("orbit"))
+            val question = AgentMessage(parent, "orbit", "Hold to review", task = true, tab = modern).attempt(null)
+            val first = service.send(question, modern)
+            val helper = first.terminal
+            assertEquals(1, first.number)
+            assertTrue(first.pending && first.unread && !first.isUser)
+            assertEquals(first.id, service.send(question, modern).id)
+            if (modern) {
+                while (true) {
+                    val next = sidebar.receive()
+                    if (next is Reply.Layout && next.sidebar.inboxRevision != 0L) {
+                        assertTrue(helper in next.sidebar.ordered)
+                        assertNull(next.sidebar.parents[helper])
+                        break
+                    }
+                }
+                val preview = service.overview()!!.single()
+                assertEquals(first.id, preview.id)
+                assertEquals("", preview.key)
+                assertEquals(home.canonicalPath, preview.folder)
+                assertEquals(first.id, service.detail(preview).id)
+            }
+            suspend fun follow(text: String) = service.send(
+                AgentMessage(parent, "orbit", text, target = helper).attempt(null), modern,
+            )
+            suspend fun waitFor(id: String, state: Turn.State): Turn {
+                while (true) {
+                    val turn = service.history(id, helper).first { it.id == id }
+                    if (turn.state == state) return turn
+                    if (!turn.open) fail("Unexpected terminal state ${turn.state}")
+                    delay(20)
+                }
+            }
+            val second = follow("Deferred question")
+            assertTrue(second.queued)
+            val recalled = service.cancel(follow("Recall me"))
+            assertFalse(recalled.ran)
+            assertEquals("Recall me", recalled.question)
+            File(home, "release").createNewFile()
+            val waiting = waitFor(first.id, Turn.State.NeedsInput)
+            assertTrue("Which platform" in waiting.answer)
+            assertTrue(service.inbox(parent).any { it.id == first.id })
+            val paused = waitFor(second.id, Turn.State.Paused)
+            val response = AgentMessage(parent, "orbit", "Tablet", task = true, target = helper, replyTo = waiting.id)
+            val sent = service.send(response.attempt(null), modern, waiting)
+            assertEquals(modern, sent.isUser)
+            assertTrue(sent.unread)
+            assertNotEquals(first.id, sent.id)
+            waitFor(first.id, Turn.State.Clarified)
+            val result = waitFor(sent.id, Turn.State.Answered)
+            assertTrue("12 checks" in result.answer && "assign" in result.answer)
+            assertTrue(service.inbox(parent).any { it.id == result.id })
+            val late = runCatching { service.send(response.copy(body = "Too late").attempt(null), modern) }
+            assertEquals(Failure.Remote, (late.exceptionOrNull() as LinkException).failure)
+            service.collect(result)
+            assertFalse(service.inbox(parent).any { it.id == result.id })
+            service.resume(paused)
+            assertTrue("28 parsing" in waitFor(second.id, Turn.State.Answered).answer)
+            val running = follow("Wait to stop")
+            service.cancel(running)
+            waitFor(running.id, Turn.State.Cancelled)
+            val direct = service.start(
+                AgentMessage(parent, "orbit", "Open a conversation", tab = modern).attempt(null), modern,
+            )
+            assertNotEquals(helper, direct)
+            assertTrue((bridge.request(Request.text(parent)) as Reply.Text).text.isBlank())
+        }
+    }
+
+    @Test fun dismissOnlyReviewedQuestionRevisionWithoutWritingToTerminal() = isolated {
+        connect().use { bridge ->
+            val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
+            bridge.start()
+            val service = Consultations(bridge::request)
+            if (service.overview() == null) {
+                // A closed optional substream on 0.10 must leave the link usable.
+                assertTrue(bridge.ping() >= 0)
+                return@use
+            }
+            val script = """
+                printf '\033]7501;state=working:app=pi\007'
+                "${'$'}MOONSHIP_EXE" signal open f1 2
+                read -r _
+                "${'$'}MOONSHIP_EXE" signal resolve f1 1
+                exec cat
+            """.trimIndent()
+            val id = (bridge.request(Request.open(listOf("sh", "-c", script), home.path)) as Reply.Opened).id
+            suspend fun questions(n: Int): Facts {
+                while (true) {
+                    val next = sidebar.receive()
+                    if (next is Reply.Info && next.facts.id == id && next.facts.openAsyncQuestions == n) {
+                        return next.facts
+                    }
+                }
+            }
+            val first = questions(2)
+            assertEquals("working", first.status)
+            assertTrue(first.needsAttention)
+            bridge.write(id, byteArrayOf(10))
+            val latest = questions(1)
+            assertNotEquals(first.questionRevision, latest.questionRevision)
+            assertTrue(runCatching { service.dismiss(first) }.exceptionOrNull() is LinkException)
+            service.dismiss(latest)
+            assertFalse(questions(0).needsAttention)
+            assertTrue((bridge.request(Request.text(id)) as Reply.Text).text.isBlank())
+        }
+    }
+
+    @Test fun projectsReviewExactStagedBytesHistoryFoldersAndWorktrees() = isolated {
+        val repo = TestRepository(File(home, "Notes"))
+        val original = "title\n"
+        val changed = "new title\n"
+        val copy = "newer title\n"
+        val file = repo.write("notes.md", original)
+        repo.commit("Project starts")
+        repo.git("branch", "compare")
+        file.writeText(changed)
+        repo.commit("Improve title")
+        file.writeText(copy)
+        connect().use { bridge ->
+            bridge.start()
+            val opened = bridge.request(Request.open(listOf("cat"), repo.folder.path)) as Reply.Opened
+            val origin = Project(opened.id, repo.folder.path, bridge::request)
+            val review = origin.review
+            val pending = review.list()
+            assertEquals("main", pending.branch)
+            assertEquals("notes.md", pending.changes.single().path)
+            val preview = review.preview(pending, pending.changes.single())
+            assertTrue(preview.text.contains("+newer title"))
+            file.writeText("concurrent change\n")
+            expectIssue(ProjectIssue.Stale) { review.apply(preview) }
+            assertFalse(preview.editable)
+            assertEquals(changed, repo.git("show", ":notes.md"))
+            val current = review.list()
+            review.apply(review.preview(current, current.changes.single()))
+            assertEquals("concurrent change\n", repo.git("show", ":notes.md"))
+            file.writeText(copy)
+            val both = review.list()
+            assertEquals(2, both.changes.size)
+            assertTrue(both.changes.single { it.staged }.path == both.changes.single { !it.staged }.path)
+            val staged = review.preview(both, both.changes.single { it.staged })
+            review.apply(staged)
+            assertEquals(changed, repo.git("show", ":notes.md"))
+            assertEquals(copy, file.readText())
+
+            val history = review.history()
+            assertEquals(2, history.commits.size)
+            val first = review.list(history.commits.last())
+            val creation = review.preview(first, first.changes.single())
+            assertTrue(first.readOnly && !creation.editable)
+            assertTrue(creation.text.contains("+title"))
+            val branch = history.branches.first { it.name == "compare" }
+            val diff = review.list(branch)
+            assertTrue(review.preview(diff, diff.changes.single()).text.contains("+new title"))
+            repo.git("branch", "-f", "compare", "HEAD")
+            expectIssue(ProjectIssue.Moved) { review.list(branch) }
+
+            val project = origin.workspaces()
+            assertEquals("main", project.workspaces.single().branch)
+            assertEquals(project.workspaces.single(), project.owner(repo.folder.path + "/src"))
+            assertNull(project.owner(repo.folder.path + "x"))
+            val homes = origin.folders()
+            assertTrue(homes.rows.any { it.name == "Notes" && it.project })
+            val folder = origin.folders(homes.location.inside("Notes"))
+            assertEquals(repo.folder.path, folder.path)
+            val another = origin.open(folder) as WorkspaceResult.Opened
+            assertNotEquals(opened.id, another.id)
+            val result = origin.create(project, project.bases.first(), "android-kit")
+            assertTrue(result is WorkspaceResult.Opened || result is WorkspaceResult.Created)
+            val updated = origin.workspaces()
+            val tree = updated.workspaces.single { it.branch == "ms/android-kit" }
+            assertTrue(tree.path.startsWith(home.path + "/Moonship Workspaces/"))
+            assertEquals(changed, File(tree.path, "notes.md").readText())
+            assertEquals("main", repo.git("branch", "--show-current").trim())
+            assertEquals(copy, file.readText())
+            assertTrue(updated.conflict("android-kit"))
+            expectIssue(ProjectIssue.Conflict) { origin.create(updated, updated.bases.first(), "android-kit") }
+            assertTrue(origin.open(updated, tree) is WorkspaceResult.Opened)
+            repo.write("later", "commit\n")
+            repo.commit("Change the starting point")
+            expectIssue(ProjectIssue.Changed) { origin.create(updated, updated.bases.first(), "expired-base") }
+            assertFalse(File(updated.destination, "expired-base").exists())
+            expectIssue(ProjectIssue.FolderChanged) { Project(opened.id, home.path, bridge::request).review.list() }
+        }
+    }
+}

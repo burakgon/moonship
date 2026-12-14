@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Coordinates follow mobile/Shared/MoonMark.swift. The outer margin is
+     the standard safe zone for adaptive launcher icon masks. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="320" android:viewportHeight="320">
+    <group android:translateX="160" android:translateY="160" android:rotation="-21">
+        <path android:pathData="M-96,0a96,27 0,1 0,192 0a96,27 0,1 0,-192 0Z"
+            android:strokeColor="#A8B6FF" android:strokeWidth="7" />
+        <path android:pathData="M-53,0a53,53 0,1 0,106 0a53,53 0,1 0,-106 0Z"
+            android:strokeColor="#75FFFFFF" android:strokeWidth="1.5">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="-10" android:startY="-47"
+                    android:endX="20" android:endY="48"
+                    android:startColor="#FAFAFF" android:centerColor="#D4DBFF" android:endColor="#8C9CDF" />
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#356672B6"
+            android:pathData="M-36,-19a11,11 0,1 0,22 0a11,11 0,1 0,-22 0Z M7,-29a5,5 0,1 0,10 0a5,5 0,1 0,-10 0Z M27.5,-8a3.5,3.5 0,1 0,7 0a3.5,3.5 0,1 0,-7 0Z M-2,11a14,14 0,1 0,28 0a14,14 0,1 0,-28 0Z M-28,18a6,6 0,1 0,12 0a6,6 0,1 0,-12 0Z" />
+        <path android:pathData="M-96,0C-96,36 96,36 96,0" android:strokeColor="#EEF1FF"
+            android:strokeWidth="7" android:strokeLineCap="round" />
+        <path android:pathData="M-86,20a24,24 0,1 0,48 0a24,24 0,1 0,-48 0Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="radial" android:centerX="-62" android:centerY="20"
+                    android:gradientRadius="24" android:startColor="#FFF4D7"
+                    android:centerColor="#62FFB347" android:endColor="#00FFB347" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M-68,20a6,6 0,1 0,12 0a6,6 0,1 0,-12 0Z" android:fillColor="#FFF4D7" />
+    </group>
+</vector>

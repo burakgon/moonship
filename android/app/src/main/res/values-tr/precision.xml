@@ -1,0 +1,7 @@
+<resources>
+    <string name="markup_precision">Piksel konumuyla işaretle</string>
+    <string name="markup_origin">Sol üst köşeye göre konum girin. X için 0 ile %1$d, Y için 0 ile %2$d arasında bir sayı kullanın.</string>
+    <string name="markup_point">Başlangıç</string>
+    <string name="markup_destination">Bitiş</string>
+    <string name="markup_draw">İşareti ekle</string>
+</resources>

@@ -124,6 +124,11 @@ pub enum Request {
     Activity,
     /// Query the running binary and the authority of this socket's peer.
     Capabilities,
+    /// Local stdio clients must remain in the exact turn that launched
+    /// them. These two requests never cross a remote Bridge.
+    ToolContext { turn: String },
+    AgentTab(crate::launch::Tab),
+    ToolCall { terminal: u32, turn: String, call: crate::consult::Call },
     Programs,
     /// A dedicated stream answered by the Bridge host, outside the Core.
     Models { agent: String },
@@ -419,6 +424,9 @@ impl Request {
             Request::DismissQuestions { id, revision } => w.tag(49).u32(*id).u64(*revision),
             Request::Activity => w.tag(50),
             Request::Capabilities => w.tag(51),
+            Request::ToolContext { turn } => w.tag(52).str(turn),
+            Request::AgentTab(tab) => { tab.write(w.tag(54)); &mut w }
+            Request::ToolCall { terminal, turn, call } => { call.write(w.tag(53).u32(*terminal).str(turn)); &mut w }
             Request::LegacyConsult(call) => { call.write(w.tag(38)); &mut w }
             Request::Programs => w.tag(39),
             Request::Models { agent } => w.tag(41).str(agent),
@@ -553,6 +561,9 @@ impl Request {
             49 => Request::DismissQuestions { id: r.u32()?, revision: r.u64()? },
             50 => Request::Activity,
             51 => Request::Capabilities,
+            52 => Request::ToolContext { turn: r.str()? },
+            54 => Request::AgentTab(crate::launch::Tab::read(&mut r)?),
+            53 => Request::ToolCall { terminal: r.u32()?, turn: r.str()?, call: crate::consult::Call::read(&mut r)? },
             38 => Request::LegacyConsult(crate::consult::Call::read(&mut r)?),
             39 => Request::Programs,
             41 => Request::Models { agent: r.str()? },
@@ -1058,6 +1069,10 @@ mod tests {
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),
+            (52, Request::ToolContext { turn: "abc".into() }),
+            (54, Request::AgentTab(crate::launch::Tab { parent: 5, folder: "/home/A B".into(), agent: crate::agents::Agent::Claude,
+                options: crate::launch::Options { browser: true, questions: true }, key: "ab".repeat(16) })),
+            (53, Request::ToolCall { terminal: 3, turn: String::new(), call: Call::Inbox { parent: 3 } }),
         ] {
             let frame = request.encode();
             assert_eq!(frame[4], tag);

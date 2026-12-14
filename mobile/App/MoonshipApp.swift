@@ -367,6 +367,10 @@ struct PanelContent: View {
         case .agentSetup(let h): if let c = host(h) { AgentSetupView(host: c) } else { unavailable }
         case .browser(let h):
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }
+        case .agentTab(let h, let id):
+            if let c = host(h), let t = c.terminals[id] {
+                NewAgentTab(host: c, terminal: t, pushed: false)
+            } else { unavailable }
         case .agents(let h, let id):
             if let c = host(h), let t = c.terminals[id] { AgentsView(host: c, terminal: t) } else { unavailable }
         case .copyMode(let h, let id):

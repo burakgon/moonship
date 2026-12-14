@@ -302,3 +302,73 @@ struct AgentInboxTests {
         #expect(!d.separate && !d.hasMoved(from: nil))
     }
 }
+
+extension AgentInboxTests {
+    @Test func aTabRequestBindsHostFolderAndPermissionChoicesEvenWhenTheResponseIsLost() throws {
+        let fleet = system()
+        let first = host(fleet)
+        let second = host(fleet, "Desk")
+        first.selected = 1
+        second.selected = 1
+        fleet.focused = first.id
+        first.facts[1]?.folder = "/work/caf\u{e9}"
+        let item = try #require(first.terminals[1])
+        var selection = AgentTabSelection(first, item)
+        #expect(selection.current(fleet))
+        #expect(selection.begin(in: fleet) == nil)
+        selection.choose(.codex)
+        selection.browser = true
+        selection.questions = true
+        selection.choose(.opencode)
+        #expect(!selection.browser && !selection.questions)
+        selection.questions = true
+        let sentCandidate = selection.begin(in: fleet)
+        let sent = try #require(sentCandidate)
+        #expect(!sent.questions && !sent.browser && sent.agent == .opencode)
+        selection.choose(.claude)
+        selection.browser = true
+        let retryCandidate = selection.begin(in: fleet)
+        let retry = try #require(retryCandidate)
+        #expect(try Request.agentTab(sent).encode() == Request.agentTab(retry).encode())
+        fleet.focused = second.id
+        #expect(!selection.current(fleet) && selection.begin(in: fleet) == nil)
+        fleet.focused = first.id
+        first.selected = 2
+        #expect(!selection.current(fleet))
+        first.selected = 1
+        first.facts[1]?.folder = "/work/cafe\u{301}"
+        #expect(item.facts.folder == sent.folder)
+        #expect(!selection.current(fleet))
+        first.facts[1]?.folder = sent.folder
+        selection.rejected()
+        selection.choose(.pi)
+        let replacementCandidate = selection.begin(in: fleet)
+        let replacement = try #require(replacementCandidate)
+        #expect(replacement.key != sent.key && replacement.agent == .pi && !replacement.browser)
+        first.terminals[1] = Terminal(id: 1, host: first)
+        #expect(!selection.current(fleet))
+    }
+
+    @Test func aNewAgentTabNeedsTheOriginalComputerAccountAndAnUnlockedScreen() throws {
+        let fleet = system()
+        let computer = host(fleet)
+        fleet.focused = computer.id
+        computer.selected = 1
+        let item = try #require(computer.terminals[1])
+        #expect(!AgentTabSelection(computer, item).current(fleet))
+        computer.facts[1]?.folder = "/work/atlas"
+        var selection = AgentTabSelection(computer, item)
+        selection.choose(.claude)
+        #expect(selection.current(fleet))
+        fleet.locked = true
+        #expect(selection.begin(in: fleet) == nil)
+        fleet.locked = false
+        let original = computer.profile.keeper
+        computer.profile.keeper = Data(repeating: 9, count: 12)
+        #expect(selection.begin(in: fleet) == nil)
+        computer.profile.keeper = original
+        #expect(selection.current(fleet))
+        computer.profile.endpoint.user = "other"
+        #expect(selection.begin(in: fleet) == nil)
+    }
+}

@@ -21,7 +21,7 @@ install -m 755 target/release/moonship "$root/bin/moonship"
 printf '%s\n' "$version" > "$root/VERSION"
 cp LICENSE LICENSE-UNICODE "$root/"
 mkdir -p "$root/docs/adr" "$root/tools"
-cp docs/linux.md docs/bridges.md docs/agent-communication.md "$root/docs/"
+cp docs/linux.md docs/bridges.md docs/agent-communication.md docs/agent-tools.md docs/agent-coordination.md docs/agent-coordination-evidence.md "$root/docs/"
 cp docs/adr/0009-linux-desktop.md "$root/docs/adr/"
 cp tools/linux-release.pem "$root/tools/"
 printf '%s\n' '# Moonship' '' 'Run bin/moonship install from this directory.' '' \

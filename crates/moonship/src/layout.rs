@@ -266,6 +266,7 @@ pub struct Layout {
     /// The live Keeper holds these for the next Core. restorable() omits them.
     pub consultations: crate::consult::Book,
     pub questions: crate::questions::Open,
+    pub launches: crate::launch::Recent,
 }
 
 /// The most characters a name of a Terminal has: far more than a row of the
@@ -815,7 +816,7 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(if !self.questions.is_empty() { VERSION } else if self.consultations.all().is_empty() { 8 } else { 9 });
+        w.tag(if !self.launches.is_empty() { VERSION } else if !self.questions.is_empty() { 11 } else if self.consultations.all().is_empty() { 8 } else { 9 });
         self.helpers.write_rows(&self.rows, &mut w);
         let ids = |w: &mut Writer, ids: &BTreeSet<u32>| {
             w.u32(ids.len() as u32);
@@ -867,11 +868,14 @@ impl Layout {
         for (&id, name) in &self.names {
             w.u32(id).str(name);
         }
-        if !self.consultations.all().is_empty() || !self.questions.is_empty() {
+        if !self.consultations.all().is_empty() || !self.questions.is_empty() || !self.launches.is_empty() {
             self.consultations.write(&mut w);
         }
-        if !self.questions.is_empty() {
+        if !self.questions.is_empty() || !self.launches.is_empty() {
             self.questions.write(&mut w);
+        }
+        if !self.launches.is_empty() {
+            self.launches.write(&mut w);
         }
         w.finish()
     }
@@ -971,6 +975,9 @@ impl Layout {
         if version >= 10 {
             layout.questions = crate::questions::Open::read(&mut r, version >= 11)?;
         }
+        if version >= 12 {
+            layout.launches = crate::launch::Recent::read(&mut r)?;
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -986,9 +993,10 @@ impl Layout {
 /// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
 /// folders, 7 the secrets and how programs may be resumed, 8 the names,
 /// 9 live consultations, 10 active questions and 11 recently closed item
-/// digests to ignore replayed hook messages. Write older encodings
+/// digests to ignore replayed hook messages. Version 12 remembers recent
+/// agent tab launches across a live upgrade. Write older encodings
 /// when no new data is present, in particular for the reboot file.
-const VERSION: u8 = 11;
+const VERSION: u8 = 12;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.

@@ -1,0 +1,17 @@
+<resources>
+    <string name="terminal_name">Terminal</string>
+    <string name="terminal_scrollback">Terminal geçmişi</string>
+    <string name="terminal_preview">Terminal önizlemesi</string>
+    <string name="terminal_activate">Terminali etkinleştir</string>
+    <string name="terminal_copy">Kopyala</string>
+    <string name="terminal_paste">Yapıştır</string>
+    <string name="terminal_select_all">Görünen metni seç</string>
+    <string name="terminal_clear_selection">Seçimi temizle</string>
+    <string name="terminal_live">Canlı çıktı</string>
+    <string name="terminal_earliest">İlk çıktıya git</string>
+    <string name="terminal_next_prompt">Sonraki komut istemi</string>
+    <string name="terminal_previous_prompt">Önceki komut istemi</string>
+    <string name="terminal_open_link">Bağlantıyı aç</string>
+    <string name="terminal_history_location">%2$d satırdan %1$d. satır</string>
+    <string name="terminal_show_keyboard">Klavyeyi göster</string>
+</resources>

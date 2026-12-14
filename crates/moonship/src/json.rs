@@ -200,6 +200,9 @@ impl Parser<'_> {
     fn object(&mut self, depth: usize) -> Option<Kind> {
         self.at += 1;
         let mut members: Vec<Member> = Vec::new();
+        // Hooks usually have just a handful of fields. A tool request
+        // or browser snapshot may contain thousands in one object.
+        let mut names = std::collections::HashSet::new();
         self.space();
         if self.eat(b'}') {
             return Some(Kind::Object(members));
@@ -211,9 +214,11 @@ impl Parser<'_> {
                 return None;
             }
             let name = self.string()?;
-            if members.iter().any(|member| member.name == name) {
-                return None;
+            if members.len() == 16 {
+                names.extend(members.iter().map(|m| m.name.clone()));
             }
+            let repeated = if members.len() < 16 { members.iter().any(|m| m.name == name) } else { !names.insert(name.clone()) };
+            if repeated { return None; }
             self.space();
             if !self.eat(b':') {
                 return None;

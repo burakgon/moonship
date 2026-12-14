@@ -171,6 +171,7 @@ public enum Request: Sendable {
     case clear(TerminalID)
     case text(TerminalID)
     case programs
+    case agentTab(AgentTab)
     case models(String)
     case review(GitReview)
     case workspace(WorkspaceRequest)
@@ -266,6 +267,7 @@ public enum Request: Sendable {
             w.tag(35, id)
             for helper in helpers { w.u32(helper) }
         case .programs: w.tag(39)
+        case .agentTab(let tab): try tab.encode(into: &w)
         case .ask(let parent, let agent, let model, let task, let text, let key),
             .askTab(let parent, let agent, let model, let task, let text, let key):
             if case .askTab = self { w.tag(40, 15, parent) } else { w.tag(40, 1, parent) }

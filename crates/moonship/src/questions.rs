@@ -3,6 +3,7 @@
 mod events;
 mod setup;
 pub use setup::{enabled, run};
+pub(crate) use setup::spec;
 
 use crate::sys::{self, Pid};
 use crate::wire::{self, Reader, Writer};

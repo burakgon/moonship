@@ -1,0 +1,379 @@
+package com.bgnresearch.moonship
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.terminal.TerminalStyle
+import com.bgnresearch.moonship.terminal.TerminalTheme
+
+@Immutable
+internal data class Ink(
+    val dark: Boolean,
+    val base: Color, val layer: Color, val raised: Color, val hairline: Color,
+    val text: Color, val muted: Color, val quiet: Color,
+    val tint: Color, val onTint: Color, val end: Color,
+    val good: Color, val warning: Color, val danger: Color, val terminal: TerminalTheme,
+)
+
+private val night = Ink(
+    true, Color(0xFF0C101A), Color(0xFF151B29), Color(0xFF20283B), Color(0xFF30394E),
+    Color(0xFFF3F5FF), Color(0xFFB6BED2), Color(0xFF929EB5),
+    Color(0xFFB5BFFF), Color(0xFF18204D), Color(0xFF92C6FF),
+    Color(0xFF78DEBA), Color(0xFFFFD187), Color(0xFFFF9F9B), TerminalTheme.Dark,
+)
+private val black = night.copy(
+    base = Color.Black, layer = Color(0xFF0D0E12), raised = Color(0xFF17181D),
+    hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled,
+)
+private val day = Ink(
+    false, Color(0xFFF5F6FC), Color.White, Color(0xFFECEFF9), Color(0xFFD9DDED),
+    Color(0xFF191E32), Color(0xFF515C76), Color(0xFF616D87),
+    Color(0xFF4956C6), Color.White, Color(0xFF3D63CD),
+    Color(0xFF117252), Color(0xFF8A560C), Color(0xFFBB332D), TerminalTheme.Light,
+)
+
+internal val LocalInk = staticCompositionLocalOf { night }
+internal val ink: Ink @Composable get() = LocalInk.current
+internal val LocalPrefs = staticCompositionLocalOf<Preferences> { error("Missing preferences") }
+internal val prefs: Preferences @Composable get() = LocalPrefs.current
+internal val largeText: Boolean @Composable get() = LocalDensity.current.fontScale >= 1.3f
+
+@Composable internal fun t(@StringRes key: Int, vararg values: Any): String =
+    if (values.isEmpty()) stringResource(key) else stringResource(key, *values)
+
+@Composable
+internal fun MoonTheme(settings: Preferences, content: @Composable () -> Unit) {
+    val palette = when (settings.theme) {
+        "light" -> day
+        "dark" -> night
+        "oled" -> black
+        else -> if (isSystemInDarkTheme()) night else day
+    }
+    val scheme = remember(palette) {
+        (if (palette.dark) darkColorScheme() else lightColorScheme()).copy(
+            primary = palette.tint, onPrimary = palette.onTint, surface = palette.base, onSurface = palette.text,
+            background = palette.base, onBackground = palette.text, surfaceContainer = palette.layer,
+            surfaceContainerHigh = palette.raised, secondaryContainer = palette.tint.copy(alpha = 0.18f),
+            onSecondaryContainer = palette.tint, secondary = palette.tint, error = palette.danger,
+            surfaceVariant = palette.raised, onSurfaceVariant = palette.muted, outline = palette.quiet,
+            outlineVariant = palette.hairline,
+        )
+    }
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(LocalInk provides palette, LocalPrefs provides settings, LocalContentColor provides palette.text) {
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun terminalStyle(): TerminalStyle {
+    val p = prefs
+    return TerminalStyle(
+        theme = ink.terminal, fontSizeSp = p.fontSize, lineSpacing = p.lineSpacing, cursor = p.cursor,
+        brightBold = p.bright, improveContrast = p.contrast, blinkCursor = p.blink,
+        haptics = p.haptics, reduceMotion = p.reduceMotion,
+    )
+}
+
+@Composable
+internal fun Glyph(icon: G, modifier: Modifier = Modifier, tint: Color = ink.tint, size: Dp = 22.dp) {
+    Spacer(modifier.size(size).drawWithCache {
+        val shapes = icon.paths.map { PathParser().parsePathString(it).toPath() }
+        val stroke = Stroke(width = 1.85f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val factor = this.size.minDimension / 24f
+        onDrawBehind {
+            scale(factor, factor, Offset.Zero) {
+                for (path in shapes) drawPath(path, tint, style = stroke)
+            }
+        }
+    })
+}
+
+@Composable
+internal fun Tool(
+    icon: G, label: String, modifier: Modifier = Modifier, active: Boolean = false,
+    enabled: Boolean = true, color: Color = ink.tint, onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick, enabled = enabled,
+        modifier = modifier.size(48.dp).semantics { contentDescription = label },
+    ) {
+        val highlight = if (active) color.copy(alpha = 0.17f) else Color.Transparent
+        Box(Modifier.size(40.dp).clip(CircleShape).background(highlight), contentAlignment = Alignment.Center) {
+            Glyph(icon, tint = if (enabled) color else ink.quiet.copy(alpha = 0.4f))
+        }
+    }
+}
+
+@Composable
+internal fun Action(
+    title: String, modifier: Modifier = Modifier, icon: G? = null, enabled: Boolean = true,
+    busy: Boolean = false, secondary: Boolean = false, danger: Boolean = false, onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val foreground = when {
+        !enabled && !busy -> ink.quiet
+        danger -> ink.danger
+        secondary -> ink.tint
+        else -> ink.onTint
+    }
+    val fill = when {
+        !enabled && !busy -> Brush.horizontalGradient(listOf(ink.raised, ink.raised))
+        secondary || danger -> Brush.horizontalGradient(List(2) { foreground.copy(alpha = 0.12f) })
+        else -> Brush.linearGradient(listOf(ink.tint, ink.end))
+    }
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(fill)
+            .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = foreground, strokeWidth = 2.dp)
+        else if (icon != null) Glyph(icon, tint = foreground, size = 21.dp)
+        if (busy || icon != null) Spacer(Modifier.width(10.dp))
+        Text(title, color = foreground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+internal fun Group(modifier: Modifier = Modifier, block: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(21.dp)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(ink.layer).border(1.dp, ink.hairline.copy(alpha = 0.65f), shape),
+        content = block,
+    )
+}
+
+@Composable
+internal fun Rule(inset: Dp = 56.dp) {
+    HorizontalDivider(Modifier.padding(start = inset), thickness = 0.75.dp, color = ink.hairline)
+}
+
+@Composable
+internal fun Section(title: String, modifier: Modifier = Modifier) {
+    Text(
+        title, color = ink.muted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium,
+        modifier = modifier.padding(start = 6.dp, top = 10.dp, bottom = 1.dp).semantics { heading() },
+    )
+}
+
+@Composable
+internal fun CopyText(text: String, modifier: Modifier = Modifier, color: Color = ink.muted) {
+    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = color)
+}
+
+@Composable
+internal fun Detail(
+    title: String, modifier: Modifier = Modifier, subtitle: String? = null, icon: G? = null,
+    tone: Color = ink.tint, enabled: Boolean = true, danger: Boolean = false,
+    hint: Boolean = true, end: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null,
+) {
+    val clickable = if (onClick == null) Modifier else Modifier.clickable(enabled, role = Role.Button, onClick = onClick)
+    Row(
+        modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp).then(clickable)
+            .padding(horizontal = 17.dp, vertical = if (subtitle.isNullOrBlank()) 11.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val iconColor = if (danger) ink.danger else if (enabled) tone else ink.quiet
+        if (icon != null) {
+            Glyph(icon, tint = iconColor, size = 22.dp)
+            Spacer(Modifier.width(15.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                title, color = if (enabled && !danger) ink.text else iconColor, fontSize = 16.sp,
+                fontWeight = FontWeight.Medium, lineHeight = 21.sp,
+            )
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+        }
+        if (end != null) {
+            Spacer(Modifier.width(9.dp))
+            end()
+        } else if (hint && onClick != null) Glyph(G.ChevronRight, tint = ink.quiet, size = 17.dp, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+@Composable
+internal fun Toggle(
+    title: String, value: Boolean, subtitle: String? = null, icon: G? = null,
+    enabled: Boolean = true, change: (Boolean) -> Unit,
+) {
+    Detail(
+        title, subtitle = subtitle, icon = icon, modifier = Modifier.toggleable(value, enabled, Role.Switch, onValueChange = change), enabled = enabled,
+        end = { Switch(value, onCheckedChange = null, enabled = enabled) },
+    )
+}
+
+@Composable
+internal fun Field(
+    value: String, label: String, modifier: Modifier = Modifier, icon: G? = null,
+    mono: Boolean = false, keyboard: KeyboardType = KeyboardType.Text,
+    single: Boolean = true, minLines: Int = 1, maxLines: Int = if (single) 1 else 7,
+    focus: Boolean = false, enabled: Boolean = true, invalid: Boolean = false,
+    submit: (() -> Unit)? = null, change: (String) -> Unit,
+) {
+    val requester = remember { FocusRequester() }
+    OutlinedTextField(
+        value, change, modifier.fillMaxWidth().focusRequester(requester),
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        textStyle = LocalTextStyle.current.copy(fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default),
+        leadingIcon = if (icon == null) null else ({ Glyph(icon, tint = ink.quiet, size = 20.dp) }),
+        enabled = enabled, singleLine = single, minLines = minLines, maxLines = maxLines, isError = invalid,
+        shape = RoundedCornerShape(15.dp),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
+            keyboardType = keyboard,
+            imeAction = if (submit != null) ImeAction.Done else if (single) ImeAction.Next else ImeAction.Default,
+        ),
+        keyboardActions = KeyboardActions(onDone = { submit?.invoke() }),
+    )
+    LaunchedEffect(focus) { if (focus) requester.requestFocus() }
+}
+
+@Composable
+internal fun Secret(
+    state: TextFieldState, label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
+) {
+    var revealed by remember { mutableStateOf(false) }
+    OutlinedSecureTextField(
+        state, modifier.fillMaxWidth(), enabled = enabled,
+        label = { Text(label) },
+        textObfuscationMode = if (revealed) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+        trailingIcon = {
+            Tool(if (revealed) G.EyeOff else G.Eye, t(if (revealed) R.string.hide else R.string.show)) {
+                revealed = !revealed
+            }
+        },
+        shape = RoundedCornerShape(15.dp),
+    )
+}
+
+@Composable
+internal fun RangeControl(
+    value: Float, change: (Float) -> Unit, modifier: Modifier = Modifier,
+    bounds: ClosedFloatingPointRange<Float> = 0f..1f,
+) {
+    val state = rememberSliderState(value, trackRange = bounds)
+    state.value = value
+    Slider(state, change, modifier)
+}
+
+@Composable
+internal fun ErrorNote(message: String?, retry: (() -> Unit)? = null) {
+    if (message.isNullOrBlank()) return
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(ink.danger.copy(alpha = 0.09f)).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(G.CircleExclamationPoint, tint = ink.danger, size = 20.dp)
+        Text(message, Modifier.weight(1f).padding(horizontal = 11.dp), color = ink.danger,
+            style = MaterialTheme.typography.bodyMedium)
+        if (retry != null) Tool(G.RefreshCw, t(R.string.retry), color = ink.danger, onClick = retry)
+    }
+}
+
+@Composable
+internal fun Top(
+    title: String, subtitle: String? = null, leading: (@Composable () -> Unit)? = null,
+    tools: @Composable RowScope.() -> Unit = {},
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 5.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (leading == null) Spacer(Modifier.width(12.dp)) else leading()
+        Column(Modifier.weight(1f).padding(horizontal = 3.dp)) {
+            Text(
+                title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
+                fontSize = 19.sp, lineHeight = 24.sp, overflow = TextOverflow.Ellipsis, maxLines = if (largeText) 2 else 1,
+                autoSize = if (largeText) null else remember { TextAutoSize.StepBased(15.sp, 19.sp, 1.sp) },
+            )
+            if (!subtitle.isNullOrEmpty()) {
+                Text(subtitle, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, color = ink.muted,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+        tools()
+    }
+}
+
+@Composable
+internal fun Page(
+    title: String, back: () -> Unit, subtitle: String? = null, max: Dp = 620.dp,
+    tools: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxSize().background(ink.base), horizontalAlignment = Alignment.CenterHorizontally) {
+        Top(title, subtitle, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }, tools)
+        Column(
+            Modifier.weight(1f).widthIn(max = max).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp),
+        ) {
+            content()
+            Spacer(Modifier.height(22.dp))
+        }
+    }
+}
+
+@Composable
+internal fun Confirm(
+    title: String, body: String, confirmLabel: String, cancel: () -> Unit, danger: Boolean = false,
+    confirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = cancel,
+        confirmButton = {
+            TextButton(onClick = confirm, modifier = Modifier.testTag("confirm-action")) {
+                Text(confirmLabel, color = if (danger) ink.danger else ink.tint, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { TextButton(onClick = cancel) { Text(t(R.string.cancel)) } },
+        title = { Text(title) }, text = { Text(body) }, containerColor = ink.layer,
+    )
+}

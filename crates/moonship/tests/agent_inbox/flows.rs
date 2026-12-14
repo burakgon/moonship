@@ -326,3 +326,179 @@ fn the_composer_can_open_a_managed_task_in_a_tab_on_the_selected_computer() {
     app.ask("agent-inbox");
     see(&mut app, "inbox row studio 2 ");
 }
+
+fn interactive_tools(c: &Client, name: &str) {
+    let bin = c.0.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let cmd = bin.join(name);
+    std::fs::write(
+        &cmd,
+        r#"#!/bin/sh
+printf '%s\n' "$@" > "$HOME/launch-options"
+pwd > "$HOME/launch-path"
+echo "$MOONSHIP_TERMINAL" >> "$HOME/launch-count"
+echo "Interactive client ready"
+exec cat
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(cmd, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn new_agent_tab_explains_options_and_sends_them_only_to_the_chosen_client() {
+    let c = Client::new();
+    for agent in ["codex", "claude", "pi", "opencode"] {
+        interactive_tools(&c, agent);
+    }
+    let project = c.0.join("Lunar atlas");
+    std::fs::create_dir_all(&project).unwrap();
+    let project = project.canonicalize().unwrap();
+    let out = c
+        .command(&["open", "--", "cat"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 1096 734");
+    see(&mut app, "pane 1 ");
+    app.ask("agent-inbox");
+    see(&mut app, "inbox newtab ");
+    app.click("inbox newtab");
+    see(&mut app, "inbox choose codex ");
+    app.click("inbox choose codex");
+    see(&mut app, "inbox questionswitch ");
+    maybe_save_frame(&mut app, &c.0, "launch-home");
+    app.click("inbox questionswitch");
+    see(&mut app, "inbox grant questions");
+    app.click("inbox choose opencode");
+    assert!(!app.scene().contains("inbox questionswitch "));
+    assert!(!app.scene().contains("inbox grant questions"));
+    app.click("inbox choose codex");
+    assert!(!app.scene().contains("inbox grant questions"));
+    app.ask("resize 348 406");
+    maybe_save_frame(&mut app, &c.0, "launch-mini");
+    send_key(&mut app, 0x79, 0);
+    maybe_save_frame(&mut app, &c.0, "launch-options");
+    app.ask("resize 1120 740");
+    app.click("inbox questionswitch");
+    app.click("inbox starttab");
+    see(&mut app, "pane 2 ");
+    until(|| c.ok(&["read", "2"]).contains("Interactive client ready"));
+    assert!(!app.scene().contains("agent-inbox "));
+    let flags = std::fs::read_to_string(c.0.join("launch-options")).unwrap();
+    assert!(
+        flags.contains("moonship_tab") && flags.contains("codex-question"),
+        "{flags}"
+    );
+    assert!(!flags.contains("--browser"));
+    assert_eq!(
+        std::fs::read_to_string(c.0.join("launch-path"))
+            .unwrap()
+            .trim(),
+        project.to_str().unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(c.0.join("launch-count")).unwrap(),
+        "2\n"
+    );
+    assert!(c.ok(&["read", "1"]).trim().is_empty());
+}
+
+#[test]
+fn new_agent_tab_from_a_remote_terminal_never_substitutes_a_local_program() {
+    let pair = Pair::new();
+    interactive_tools(&pair.here, "claude");
+    interactive_tools(&pair.there, "codex");
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    std::fs::write(pair.here.0.join("config/settings"), "theme = light\n").unwrap();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 965 690");
+    let button = format!("button {}.agents", id.trim());
+    see(&mut app, &button);
+    app.click(&button);
+    app.ask("context-choose New Agent Tab…");
+    see(&mut app, "inbox choose codex ");
+    assert!(!app.scene().contains("inbox choose claude "));
+    maybe_save_frame(&mut app, &pair.here.0, "launch-remote");
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "pane 2 ");
+    until(|| {
+        pair.there
+            .ok(&["read", "2"])
+            .contains("Interactive client ready")
+    });
+    assert!(!pair.here.0.join("launch-count").exists());
+    let flags = std::fs::read_to_string(pair.there.0.join("launch-options")).unwrap();
+    assert!(flags.contains("moonship_tab"));
+    assert!(!flags.contains("codex-question") && !flags.contains("--browser"));
+    assert_eq!(
+        std::fs::read_to_string(pair.there.0.join("launch-count")).unwrap(),
+        "2\n"
+    );
+}
+
+#[test]
+fn other_clients_can_copy_stdio_setup_and_recheck_before_their_first_launch() {
+    let c = Client::new();
+    let _ = c.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 756 615");
+    see(&mut app, "pane 1 ");
+    app.ask("agent-tab");
+    see(&mut app, "inbox other ");
+    app.click("inbox other");
+    see(&mut app, "inbox copymcp ");
+    assert!(!app.scene().contains("inbox starttab "));
+    app.click("inbox copymcp");
+    maybe_save_frame(&mut app, &c.0, "launch-mcp");
+    interactive_tools(&c, "pi");
+    app.click("inbox reloadapps");
+    see(&mut app, "inbox choose pi ");
+    app.click("inbox choose pi");
+    app.click("inbox browserswitch");
+    see(&mut app, "inbox grant browser");
+    app.click("inbox reloadapps");
+    see(&mut app, "inbox choose pi ");
+    assert!(!app.scene().contains("inbox grant browser"));
+    app.ask("resize 320 200");
+    send_key(&mut app, 0x30, 0);
+    see(&mut app, "inbox starttab ");
+    send_key(&mut app, 0x30, 0);
+    maybe_save_frame(&mut app, &c.0, "launch-tiny");
+    send_key(&mut app, 0x35, 0);
+    see(&mut app, "inbox newtab ");
+    send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("agent-inbox "));
+    assert!(!c.0.join("launch-count").exists());
+}
+
+#[test]
+fn changing_directory_with_the_picker_open_drops_all_choices_before_launch() {
+    let c = Client::new();
+    interactive_tools(&c, "codex");
+    let _ = c.ok(&[
+        "open",
+        "--",
+        "sh",
+        "-c",
+        "read -r _; cd \"$HOME\"; exec cat",
+    ]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 960 730");
+    see(&mut app, "pane 1 ");
+    app.ask("agent-tab");
+    see(&mut app, "inbox choose codex ");
+    app.click("inbox choose codex");
+    app.click("inbox browserswitch");
+    see(&mut app, "inbox grant browser");
+    c.ok(&["write", "1", "\r"]);
+    see(&mut app, "inbox stale source");
+    assert!(!app.scene().contains("inbox grant browser"));
+    assert!(!app.scene().contains("inbox starttab "));
+    maybe_save_frame(&mut app, &c.0, "launch-stale");
+    send_key(&mut app, 0x24, 0);
+    assert!(!c.0.join("launch-count").exists());
+}

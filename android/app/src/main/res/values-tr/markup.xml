@@ -1,0 +1,35 @@
+<resources>
+    <string name="markup_capture">Görüntü al ve işaretle</string>
+    <string name="markup_resume">İşaretlemeye devam et</string>
+    <string name="markup_image">Sayfa görüntüsü</string>
+    <string name="markup_pen">Kalem</string>
+    <string name="markup_box">Çerçeve</string>
+    <string name="markup_arrow">Ok</string>
+    <string name="markup_pin">Numaralı işaret</string>
+    <string name="markup_cover">Gizle</string>
+    <string name="markup_note">Not ekle</string>
+    <string name="markup_edit">Notu düzenle</string>
+    <string name="markup_red">Kırmızı</string>
+    <string name="markup_yellow">Sarı</string>
+    <string name="markup_green">Yeşil</string>
+    <string name="markup_blue">Mavi</string>
+    <string name="markup_white">Beyaz</string>
+    <string name="markup_color">Renk</string>
+    <string name="markup_hidden">İşaretlediğiniz alanlar tamamen siyah olur. Paylaşmadan önce tüm kenarları kontrol edin.</string>
+    <string name="markup_check">Gizlenen alanı kontrol edin</string>
+    <string name="markup_interrupted">Hareket yarıda kesildi. Siyah kapatma korundu. Paylaşmadan önce alanı tekrar kontrol edin.</string>
+    <string name="markup_full">Bu görüntünün çizim sınırına ulaştınız. Devam etmek için bir işareti geri alın.</string>
+    <string name="markup_discard">Bu görüntü silinsin mi?</string>
+    <string name="markup_discard_hint">Kayıtlı görüntü, işaretler ve not uygulamadan silinecek.</string>
+    <string name="markup_replace">Önceki görüntü değiştirilsin mi?</string>
+    <string name="markup_replace_hint">Önceki görüntü ve düzenlemeleri hâlâ duruyor. Yeni görüntü bunların yerini alacak.</string>
+    <string name="markup_failed">Sayfa görüntüsü alınamadı. Önizlemeyi kontrol edip tekrar deneyin.</string>
+    <string name="media_create_failure">Önizleme hazırlanamadı. Hiçbir şey paylaşılmadı.</string>
+    <string name="media_confirm">Paylaşmadan önce gözden geçir</string>
+    <string name="media_review_info">Önizlemede özel bilgi olup olmadığını kontrol edin. Bu kopya göründüğü gibi paylaşılacak.</string>
+    <string name="media_upload_info">Önizlemede özel bilgi olup olmadığını kontrol edin. Bu kopya bilgisayardaki ~/.moonship-uploads klasörüne kaydedilecek.</string>
+    <string name="media_upload_done">Önizleme yüklendi</string>
+    <string name="media_copy_path">Dosya yolunu kopyala</string>
+    <string name="media_insert_note">Yol, Enter’a basılmadan #%1$d numaralı terminale yapıştırılacak.</string>
+    <string name="media_uncertain">Yükleme doğrulanamadı. Yeniden denemeden önce özel klasörü kontrol edin.</string>
+</resources>

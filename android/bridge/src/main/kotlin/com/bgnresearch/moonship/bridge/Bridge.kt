@@ -1,0 +1,472 @@
+package com.bgnresearch.moonship.bridge
+
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel as Queue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+private typealias Delivery = (Result<Reply>) -> Unit
+
+private class Subscription(
+    val single: Boolean,
+    val project: Boolean,
+    val blocksRecovery: Boolean,
+    val expires: Long?,
+    val deliver: Delivery,
+) {
+    val tail = ByteQueue()
+    var received = 0
+}
+
+/** One Bridge per verified route, with all mutable protocol state on the UI
+ * dispatcher. The blocking reader hands off one bounded batch at a time.
+ * Network writes are ordered and belong only to the current connection. */
+class Bridge private constructor(
+    private val pipe: BytePipe,
+    val greeting: Greeting,
+    private val resumed: Int?,
+    private val dispatcher: CoroutineDispatcher,
+    private val clock: () -> Long,
+) : Closeable {
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val queue = Queue<ByteArray>(512)
+    private val queued = AtomicInteger()
+    private val streams = mutableMapOf<Int, Subscription>()
+    private var next = if (resumed == null) 1 else 3
+    private var pending = 0
+    private var started = false
+    private var stopped = false
+    private var paused = false
+    private var pingSerial = 0
+    private var pingAt: Long? = null
+    private var pongAt: Long? = null
+    private var pingResult: CompletableDeferred<Double>? = null
+    private var quietReported = false
+    private var returning = false
+    private var writer: Int? = null
+    private val receipts = Receipts()
+    private var presentation: Int? = null
+    private var supportsPresentation: Boolean? = null
+    private val sizes = mutableMapOf<Int, GridSize>()
+    private val offers = ArrayDeque<Int>()
+
+    val active get() = !stopped
+    var interactive = true
+    var fastRecovery = false
+    val awaitingInput get() = receipts.awaitingKey
+    val canReplace get() = active && !awaitingInput && streams.values.none { it.blocksRecovery }
+    var lastProgress = clock()
+        private set
+    var latency: Double? = null
+        private set
+    var receivedBytes = 36L
+        private set
+    var sentBytes = 0L
+        private set
+
+    var onClosed: (LinkException) -> Unit = {}
+    var onLostInput: (Set<Int>) -> Unit = {}
+    var onLatency: (Double) -> Unit = {}
+    var onQuiet: () -> Unit = {}
+    var onProgress: () -> Unit = {}
+    var onSizeError: (Int) -> Unit = {}
+
+    companion object {
+        /** Open only the two read-only subscriptions eligible for Direct resume. */
+        fun resumeProof(greeting: Greeting, id: Int): ByteArray =
+            greeting.encoded() + Packet.request(Request.sidebar(), 1) + Packet.request(Request.attach(id), 2)
+
+        suspend fun prepare(
+            pipe: BytePipe,
+            installation: String? = null,
+            keeper: String? = null,
+            resumed: Int? = null,
+            timeoutMillis: Long = 12_000,
+            dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+            clock: () -> Long = { System.nanoTime() / 1_000_000 },
+        ): Bridge {
+            try {
+                val greeting = withTimeoutOrNull(timeoutMillis) {
+                    suspendCancellableCoroutine<Greeting> { c ->
+                        c.invokeOnCancellation { pipe.close() }
+                        Dispatchers.IO.dispatch(c.context) {
+                            if (c.isActive) c.resumeWith(runCatching { Greeting.parse(pipe.readExactly(36)) })
+                        }
+                    }
+                } ?: throw LinkException(Failure.Timeout)
+                greeting.verifyWith(installation, keeper)
+                return Bridge(pipe, greeting, resumed, dispatcher, clock)
+            } catch (error: Throwable) {
+                pipe.close()
+                throw error
+            }
+        }
+    }
+
+    /** Register the initial sidebar and selected grid callbacks before start(). */
+    fun start() {
+        verify(active && !started)
+        started = true
+        if (resumed != null) {
+            for (id in 1..2) if (id !in streams) send(Packet.make(3, id))
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                for (bytes in queue) {
+                    pipe.write(bytes)
+                    queued.addAndGet(-bytes.size)
+                }
+            } catch (error: Exception) {
+                if (isActive) withContext(dispatcher) { stop(error.asLinkError()) }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            val input = ByteArray(128 shl 10)
+            val bytes = ByteQueue()
+            try {
+                while (isActive) {
+                    val count = pipe.read(input)
+                    verify(count > 0, Failure.Ended)
+                    bytes.append(input, count)
+                    val batch = ArrayList<Packet>()
+                    while (true) batch.add(bytes.packet() ?: break)
+                    withContext(dispatcher) {
+                        if (!active) return@withContext
+                        receivedBytes += count
+                        lastProgress = clock()
+                        if (quietReported) { quietReported = false; onProgress() }
+                        for (packet in batch) if (active) receive(packet)
+                    }
+                }
+            } catch (error: Exception) {
+                if (isActive) withContext(dispatcher) { stop(error.asLinkError()) }
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(if (interactive) 500L else 1_000L)
+                if (active && !paused) tick()
+            }
+        }
+        probe()
+    }
+
+    private fun send(bytes: ByteArray) {
+        if (!active) return
+        if (queued.addAndGet(bytes.size) > 8 * MIB || !queue.trySend(bytes).isSuccess) {
+            stop(LinkException(Failure.Overflow))
+            return
+        }
+        sentBytes += bytes.size
+    }
+
+    private fun allocate(): Int {
+        verify(active, Failure.Offline)
+        verify(next < Int.MAX_VALUE && streams.size < 192, Failure.Overflow)
+        return next++
+    }
+
+    private fun open(request: Request, single: Boolean, receive: Delivery): Int {
+        verify(active, Failure.Offline)
+        val offered = if (started || single || resumed == null) null else when {
+            request.tag == 19 && 1 !in streams -> 1
+            request.tag == 9 && 2 !in streams && request.frame.contentEquals(Request.attach(resumed).frame) -> 2
+            else -> null
+        }
+        val id = offered ?: allocate()
+        streams[id] = Subscription(
+            single, request.project, single && request.blocksRecovery,
+            if (single) clock() + request.timeout else null, receive,
+        )
+        if (offered == null) send(Packet.request(request, id))
+        return id
+    }
+
+    fun subscribe(request: Request, receive: Delivery): Closeable {
+        val id = open(request, false, receive)
+        // An old subscription can close after a pane switch. Stream ids are
+        // never reused within this Bridge.
+        return Closeable { discard(id) }
+    }
+
+    /** Use for UI operations that want an immediate, ordered send. */
+    fun submit(request: Request, receive: Delivery = {}) {
+        try {
+            open(request, true, receive)
+        } catch (error: LinkException) {
+            receive(Result.failure(error))
+        }
+    }
+
+    suspend fun request(request: Request): Reply = withContext(dispatcher) {
+        suspendCancellableCoroutine { continuation ->
+            val id = open(request, true) { result -> continuation.resumeWith(result) }
+            continuation.invokeOnCancellation { scope.launch { discard(id) } }
+        }
+    }
+
+    private fun discard(id: Int) {
+        val stream = streams.remove(id) ?: return
+        pending -= stream.tail.available
+        send(Packet.make(3, id))
+    }
+
+    private fun receive(packet: Packet) {
+        val id = packet.id
+        if (packet.kind == 2) {
+            verify(packet.body.isNotEmpty())
+            val stream = streams[id] ?: return // reply crossed a close
+            pending += packet.body.size
+            verify(pending <= 80 * MIB, Failure.Overflow)
+            stream.tail.append(packet.body)
+            while (streams[id] === stream) {
+                val frame = try {
+                    stream.tail.frame(if (stream.project) 6 * MIB else 64 * MIB) ?: break
+                } catch (error: LinkException) {
+                    if (!stream.project) throw error
+                    discard(id)
+                    stream.deliver(Result.failure(error))
+                    return
+                }
+                pending -= frame.size + 4
+                val reply = if (stream.project) Reply.Project(frame) else Reply.decode(frame)
+                if (stream.single) discard(id)
+                if (reply is Reply.Failed) {
+                    stream.deliver(Result.failure(LinkException(Failure.Remote, reply.reason)))
+                } else stream.deliver(Result.success(reply))
+            }
+            stream.received += packet.body.size
+            if (stream.received >= 128 shl 10 && id in streams) {
+                send(Packet.make(4, id, Writer(4).apply { int(stream.received) }.data()))
+                stream.received = 0
+            }
+            return
+        }
+        verify(packet.body.isEmpty())
+        when (packet.kind) {
+            3 -> streams.remove(id)?.let {
+                pending -= it.tail.available
+                it.deliver(Result.failure(LinkException(Failure.Ended)))
+            }
+            6 -> {
+                val sent = pingAt
+                if (id == pingSerial && sent != null) {
+                    val now = clock()
+                    val measured = (now - sent).coerceAtLeast(0).toDouble()
+                    pingAt = null
+                    pongAt = now
+                    latency = measured
+                    returning = false
+                    val waiter = pingResult
+                    pingResult = null
+                    waiter?.complete(measured)
+                    onLatency(measured)
+                }
+            }
+            7 -> send(Packet.make(8, id))
+            9 -> { verify(id == 0); stop(LinkException(Failure.Ended)) }
+            else -> throw LinkException(Failure.Invalid)
+        }
+    }
+
+    /** False means the bytes were not accepted. A lost receipt disables
+     * typing only for the affected panes. Wheel activity never implies a lost key. */
+    fun write(id: Int, bytes: ByteArray, wheel: Boolean = false): Boolean {
+        if (!active || !started || paused || returning) return false
+        if (bytes.isEmpty()) return true
+        if (!receipts.canWrite(bytes.size, wheel)) return false
+        val opening = writer == null
+        if (opening) {
+            val stream = try { allocate() } catch (_: LinkException) { return false }
+            writer = stream
+            streams[stream] = Subscription(false, false, false, null, ::written)
+        }
+        val frame = Packet.request(Request.write(id, bytes), writer ?: return false, opening)
+        receipts.add(id, bytes.size, wheel, clock())
+        send(frame)
+        return active
+    }
+
+    private fun written(result: Result<Reply>) {
+        if (result.getOrNull() === Reply.Done && receipts.acknowledge()) return
+        writer?.let { discard(it) }
+        writer = null
+        val lost = receipts.clear()
+        if (lost.isNotEmpty()) onLostInput(lost)
+    }
+
+    /** Keep one offer stream for the lifetime of this window. Null withdraws
+     * a pane's size. Passive previews never enter this method. */
+    fun present(id: Int, size: GridSize?, claim: Boolean = false) {
+        if (!active || (!claim && sizes[id] == size)) return
+        if (size == null) sizes.remove(id) else sizes[id] = size
+        if (supportsPresentation == false) {
+            if (size != null) legacySize(id, size)
+            return
+        }
+        if (offers.size >= 128) { onSizeError(id); return }
+        val opening = presentation == null
+        if (opening) {
+            val stream = try { allocate() } catch (_: LinkException) { onSizeError(id); return }
+            presentation = stream
+            streams[stream] = Subscription(false, false, false, null, ::presented)
+        }
+        offers.addLast(id)
+        send(Packet.request(Request.present(id, size, claim), presentation ?: return, opening))
+    }
+
+    private fun presented(result: Result<Reply>) {
+        if (!active) return
+        val id = offers.removeFirstOrNull()
+        val error = result.exceptionOrNull() as? LinkException
+        if (error == null) {
+            supportsPresentation = true
+        } else if (error.failure == Failure.Ended || error.detail == "malformed request") {
+            presentation?.let { discard(it) }
+            presentation = null
+            offers.clear()
+            supportsPresentation = false
+            for ((terminal, size) in sizes.toMap()) legacySize(terminal, size)
+        } else if (id != null) onSizeError(id)
+    }
+
+    private fun legacySize(id: Int, size: GridSize) = submit(Request.resize(id, size)) {
+        if (it.isFailure && active) onSizeError(id)
+    }
+
+    fun pause() {
+        paused = true
+        pingAt = null
+        pingResult?.cancel()
+        pingResult = null
+    }
+
+    fun probe(fresh: Boolean = false) {
+        if (!active || !started) return
+        if (fresh) {
+            returning = paused
+            paused = false
+            pingResult?.cancel()
+            pingResult = null
+        }
+        if (paused || (!fresh && pingAt != null)) return
+        pingAt = clock()
+        send(Packet.make(5, ++pingSerial))
+    }
+
+    suspend fun ping(millis: Long = 3_000): Double = withContext(dispatcher) {
+        verify(active && started, Failure.Offline)
+        probe(fresh = true)
+        verify(active, Failure.Offline)
+        val waiter = CompletableDeferred<Double>()
+        pingResult = waiter
+        try {
+            withTimeoutOrNull(millis) { waiter.await() } ?: throw LinkException(Failure.Timeout)
+        } finally {
+            if (pingResult === waiter) pingResult = null
+        }
+    }
+
+    private fun tick() {
+        val now = clock()
+        val sent = pingAt
+        if (sent != null) {
+            val waiting = now - sent
+            val silent = now - lastProgress
+            val recentKey = receipts.lastKeyAt?.let { now - it }
+            val budget = if (awaitingInput) 5_000L else 2_000L
+            val slow = minOf(1_500L, latency?.toLong() ?: 0) * 8
+            val grace = recentKey != null && recentKey < 2_000L && waiting < 6_500L
+            if (waiting >= 12_000L || (interactive && !grace && waiting >= maxOf(budget, slow) && silent >= 2_000L)) {
+                stop(LinkException(Failure.Timeout))
+                return
+            }
+            val minimum = if (returning) 180L else 750L
+            val threshold = maxOf(minimum, (latency?.toLong() ?: 0L) * if (fastRecovery) 2 else 8)
+            if (!quietReported && interactive && canReplace && (fastRecovery || latency != null) &&
+                waiting >= threshold && silent >= threshold
+            ) {
+                quietReported = true
+                onQuiet()
+            }
+        } else if (interactive || now - (pongAt ?: 0) >= 5_000) probe()
+        val expired = streams.filterValues { it.expires?.let { end -> now >= end } == true }.keys
+        for (id in expired) {
+            val stream = streams[id] ?: continue
+            discard(id)
+            stream.deliver(Result.failure(LinkException(Failure.Timeout)))
+        }
+    }
+
+    fun stop(error: LinkException) {
+        if (stopped) return
+        stopped = true
+        queue.cancel()
+        pipe.close()
+        scope.cancel()
+        pingResult?.completeExceptionally(error)
+        pingResult = null
+        val remaining = streams.toMap()
+        streams.clear()
+        pending = 0
+        val lost = receipts.clear()
+        if (lost.isNotEmpty()) onLostInput(lost)
+        for ((id, subscription) in remaining) {
+            if (id != writer && id != presentation) subscription.deliver(Result.failure(error))
+        }
+        onClosed(error)
+    }
+
+    override fun close() = stop(LinkException(Failure.Offline))
+}
+
+internal fun Throwable.asLinkError(): LinkException = when (this) {
+    is LinkException -> this
+    is CancellationException -> LinkException(Failure.Offline)
+    else -> LinkException(Failure.Invalid)
+}
+
+/** Store only counts, timestamps and destinations. A receipt can never
+ * resubmit a key to this or a replacement connection. */
+internal class Receipts {
+    private data class Entry(val terminal: Int?, val size: Int, val at: Long)
+    private val queue = ArrayDeque<Entry>()
+    private var bytes = 0
+    private var keys = 0
+    val awaitingKey get() = keys != 0
+    val lastKeyAt get() = queue.lastOrNull { it.terminal != null }?.at
+    fun canWrite(size: Int, wheel: Boolean): Boolean {
+        val budget = if (wheel) MIB else 2 * MIB
+        return size in 1..(budget - bytes) && if (wheel) queue.size < 32 else keys < 64
+    }
+    fun add(id: Int, size: Int, wheel: Boolean, now: Long) {
+        queue.addLast(Entry(if (wheel) null else id, size, now))
+        if (!wheel) keys++
+        bytes += size
+    }
+    fun acknowledge(): Boolean {
+        val entry = queue.removeFirstOrNull() ?: return false
+        bytes -= entry.size
+        if (entry.terminal != null) keys--
+        return true
+    }
+    fun clear(): Set<Int> {
+        val lost = queue.mapNotNullTo(mutableSetOf()) { it.terminal }
+        queue.clear()
+        keys = 0
+        bytes = 0
+        return lost
+    }
+}

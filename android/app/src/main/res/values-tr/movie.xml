@@ -1,0 +1,18 @@
+<resources>
+    <string name="movie_title">Sayfa kaydı</string>
+    <string name="movie_start">Sayfayı kaydet</string>
+    <string name="movie_info">Bu sekmenin görünen kısmını 60 saniyeye kadar kaydedin. Görüntülediğiniz özel bilgiler de kayda girer. Sessiz video siz paylaşana veya yükleyene kadar bu cihazda kalır.</string>
+    <string name="movie_replace">Yeni kayıt hazır olduğunda önceki videonun yerini alacak.</string>
+    <string name="movie_end">Kaydı durdur</string>
+    <string name="movie_view">Kaydı gözden geçir</string>
+    <string name="movie_finishing">Kayıt tamamlanıyor…</string>
+    <string name="movie_failed">Sayfa kaydedilemedi. Sayfanın görünür olduğunu kontrol edip tekrar deneyin.</string>
+    <string name="movie_play_failed">Kayıt bu cihazda oynatılamıyor.</string>
+    <string name="movie_retake">Yeniden kaydet</string>
+    <string name="movie_delete">Kayıt silinsin mi?</string>
+    <string name="movie_forget">Bu yerel video Moonship’ten kaldırılacak.</string>
+    <string name="movie_play">Kaydı oynat</string>
+    <string name="movie_pause">Oynatmayı duraklat</string>
+    <string name="movie_seek">Oynatma konumu</string>
+    <string name="movie_silent">Sessiz MP4</string>
+</resources>

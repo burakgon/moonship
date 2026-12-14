@@ -332,6 +332,25 @@ Terminali kapattığında klasör ve dal silinmez.
 Bilgisayarda en az Moonship 0.10.0 gerekir. İşlem sırasında bağlantı
 kesilirse yeniden denemeden önce listede yeni klasörü kontrol et.
 
+## Ajanı yeni sekmede aç
+
+1. Terminali seç. **Asistanlar** veya **Ajan gelen kutusu** içinde
+   **Yeni ajan sekmesi** düğmesine dokun. Komut paletinde de aynı
+   adı arayabilirsin.
+2. Bilgisayar ve proje adını kontrol et. Klasöre dokununca tam yol
+   görünür. Kurulu programlardan birini seç. Başka bir MCP istemcisi
+   kullanıyorsan **Diğer** bölümündeki komutu kopyala.
+3. Ajanın sorularından haberdar olmak veya tarayıcıyı paylaşmak için
+   ilgili seçeneği aç. Codex, soru takibi için yazdığın istemleri de
+   bilgisayardaki bildirim aracına iletir. Moonship metni saklamaz.
+   Tarayıcı izniyle ajan bu sekmedeki oturum açılmış sayfalara erişebilir.
+4. **Aç** düğmesi yeni bir terminal oluşturur. Bağlantıda sorun yaşanırsa
+   **Aynı sekmeyi tekrar dene** ile önceki isteği kontrol et. Bilgisayarı
+   yeniden başlattıysan önce açık sekmelere bak.
+
+Bilgisayarda en az Moonship 0.12.0 gerekir. Sonucu takip edilen bir iş
+vermek için **Asistanlar** içindeki **Sor** veya **Görev** seçeneğini kullan.
+
 ## Bir değişikliği telefondan incele
 
 1. **Değişiklikler**’de dosyayı aç. **Yama ayrıntıları** ile dosya

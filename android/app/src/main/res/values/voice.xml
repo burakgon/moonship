@@ -1,0 +1,23 @@
+<resources>
+    <string name="voice">Dictate</string>
+    <string name="voice_private">Use Android’s on-device recognition. Review the words before adding them to your draft.</string>
+    <string name="voice_begin">Start dictating</string>
+    <string name="voice_finish">Stop and review</string>
+    <string name="voice_finishing">Finishing…</string>
+    <string name="voice_review">Transcript</string>
+    <string name="voice_add">Add to draft</string>
+    <string name="voice_language">Speech language</string>
+    <string name="voice_unavailable">This device has no on-device speech recognition. You can still type below.</string>
+    <string name="voice_missing">Android needs a language model on this device. Download it now or keep typing.</string>
+    <string name="voice_download">Download %1$s</string>
+    <string name="voice_downloading">Downloading language model… %1$d%%</string>
+    <string name="voice_pending">Android is preparing the model. Check again once it has finished.</string>
+    <string name="voice_download_error">Android could not download the model. Check the connection and try again.</string>
+    <string name="voice_denied">Allow microphone access to dictate, or type below.</string>
+    <string name="voice_language_missing">On-device speech recognition is unavailable in this language. Try a different one or type below.</string>
+    <string name="voice_empty">No speech detected. You can try again.</string>
+    <string name="voice_error">Android couldn’t transcribe the recording on this device. Try again or type below.</string>
+    <string name="reader_start">Read aloud using a local voice</string>
+    <string name="reader_stop">Stop reading</string>
+    <string name="reader_error">Android has no available offline voice for this language. Check text-to-speech settings.</string>
+</resources>

@@ -1,0 +1,361 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pierrec/lz4/v4"
+	"github.com/quic-go/quic-go"
+	"golang.org/x/crypto/ssh"
+)
+
+// This test runs only inside the throwaway Linux namespace constructed by
+// tools/emulator-host.sh. Nothing listens on a LAN address. Both transports
+// require an ephemeral secret distributed via adb run-as to the test APK.
+func TestEmulatorHost(t *testing.T) {
+	if os.Getenv("MOONSHIP_EMULATOR_FIXTURE") != "ephemeral" {
+		t.Skip("use tools/emulator-host.sh")
+	}
+	if os.Getenv("HOME") != "/home/guest" || os.Getenv("MOONSHIP_RUNTIME_DIR") != "/home/guest/runtime" ||
+		os.Getenv("MOONSHIP_SETTINGS") != "/home/guest/config/settings" || os.Getenv("MOONSHIP_RESTORE") != "/home/guest/state" {
+		t.Fatal("expected a private emulator namespace")
+	}
+	if _, err := os.Stat("/control/private"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
+	defer cancel()
+	defer func() { _ = exec.Command("/moonship", "shutdown").Run() }()
+	hello := make([]byte, 36)
+	func() {
+		cmd := exec.CommandContext(ctx, "/moonship", "bridge", "serve")
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer cmd.Wait()
+		defer in.Close()
+		if _, err = io.ReadFull(out, hello); err != nil || string(hello[:8]) != "MOONBR01" {
+			t.Fatal("no isolated Core greeting", err)
+		}
+	}()
+	password := rand.Text()
+	port, pin := testSSHServer(t, ctx, password)
+	a := authority(t)
+	direct := a.listen(t, workspaceProtocol, terminalProtocol, directProtocol)
+	go func() {
+		for {
+			session, err := direct.Accept(ctx)
+			if err != nil {
+				return
+			}
+			go emulatorDirect(ctx, a, session, hello)
+		}
+	}()
+	makeCard := func() {
+		invitationPort := a.listen(t, pairProtocol)
+		i := testOffer(a, invitationPort)
+		i.Host = "10.0.2.2"
+		i.Name = "Moonship Lab"
+		i.User = "guest"
+		i.Alternate = ""
+		_, _ = rand.Read(i.Nonce)
+		codes := make(chan string, 1)
+		go func() {
+			_ = hostPairFor(ctx, a, invitationPort, i, listenPort(direct), codes, hello[8:24])
+		}()
+		project := ""
+		if os.Remove("/control/new-project") == nil {
+			project = testProject(t, ctx)
+		}
+		access, err := json.Marshal(map[string]any{
+			"project": project,
+			"direct":  i, "password": password, "pin": pin, "port": port,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile("/control/.ready", access, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Rename("/control/.ready", "/control/ready"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeCard()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(150 * time.Millisecond):
+			if _, err := os.Stat("/control/stop"); err == nil {
+				return
+			}
+			if os.Remove("/control/new-card") == nil {
+				makeCard()
+			}
+		}
+	}
+}
+
+// A fresh local repository, created strictly within the test namespace.
+func testProject(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	folder, err := os.MkdirTemp("/home/guest", "Orbit-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		cmd := exec.CommandContext(ctx, "/usr/bin/git", args...)
+		cmd.Dir = folder
+		if err := cmd.Run(); err != nil {
+			t.Fatal("create test repository", err)
+		}
+	}
+	save := func(name, value string) {
+		if err := os.WriteFile(folder+"/"+name, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q", "--initial-branch=main")
+	run("config", "user.name", "Test")
+	run("config", "user.email", "test@example.invalid")
+	run("config", "commit.gpgSign", "false")
+	save("orbit.kt", "fun orbit(distance: Int) = distance\n")
+	run("add", "orbit.kt")
+	run("commit", "-qm", "First orbit")
+	run("branch", "stable")
+	save("orbit.kt", "const val MIN = 3\n\nfun orbit(distance: Int) = distance.coerceAtLeast(MIN)\n")
+	run("add", "orbit.kt")
+	run("commit", "-qm", "Keep a safe distance")
+	save("orbit.kt", "const val MIN = 5\n\nfun orbit(distance: Int) = distance.coerceAtLeast(MIN)\n")
+	save("README.md", "# Orbit\n")
+	return folder
+}
+
+func testSSHServer(t *testing.T, ctx context.Context, password string) (int, string) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &ssh.ServerConfig{MaxAuthTries: 2, PasswordCallback: func(c ssh.ConnMetadata, given []byte) (*ssh.Permissions, error) {
+		if c.User() != "guest" || subtle.ConstantTimeCompare(given, []byte(password)) != 1 {
+			return nil, authentication
+		}
+		return nil, nil
+	}}
+	cfg.AddHostKey(hostKey)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			socket, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer socket.Close()
+				conn, requests, global, err := ssh.NewServerConn(socket, cfg)
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				go ssh.DiscardRequests(global)
+				for req := range requests {
+					if req.ChannelType() == "direct-tcpip" {
+						go previewSSH(req)
+						continue
+					}
+					if req.ChannelType() != "session" {
+						_ = req.Reject(ssh.UnknownChannelType, "")
+						continue
+					}
+					ch, messages, err := req.Accept()
+					if err != nil {
+						return
+					}
+					go emulatorSSH(ctx, ch, messages)
+				}
+			}()
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port, ssh.FingerprintSHA256(hostKey.PublicKey())
+}
+
+func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.Request) {
+	defer stream.Close()
+	for msg := range messages {
+		if msg.Type == "pty-req" || msg.Type == "window-change" {
+			if msg.WantReply {
+				_ = msg.Reply(true, nil)
+			}
+			continue
+		}
+		var cmd *exec.Cmd
+		var payload struct{ Text string }
+		switch msg.Type {
+		case "exec":
+			if ssh.Unmarshal(msg.Payload, &payload) == nil {
+				switch {
+				case strings.HasPrefix(payload.Text, "for tool in /usr/sbin/lsof") && strings.Contains(payload.Text, "-iTCP -sTCP:LISTEN -Fpcnt"):
+					cmd = exec.CommandContext(ctx, "/usr/bin/printf", "%s", previewReport)
+				case strings.HasSuffix(payload.Text, " moonship bridge serve"):
+					cmd = exec.CommandContext(ctx, "/moonship", "bridge", "serve")
+				case strings.HasPrefix(payload.Text, "exec python3 -I -S -c '") && strings.HasSuffix(payload.Text, " 2>/dev/null"):
+					// Runs under the same disposable namespace as the interactive shell.
+					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
+				case strings.Contains(payload.Text, " moonship skill "):
+					_, rest, _ := strings.Cut(payload.Text, " moonship skill ")
+					cmd = exec.CommandContext(ctx, "/moonship", append([]string{"skill"}, strings.Fields(rest)...)...)
+				}
+			}
+		case "subsystem":
+			if ssh.Unmarshal(msg.Payload, &payload) == nil && payload.Text == "sftp" {
+				cmd = exec.CommandContext(ctx, "/usr/lib/ssh/sftp-server")
+			}
+		case "shell":
+			cmd = exec.CommandContext(ctx, "/usr/bin/script", "-qfec", "exec /bin/sh -i", "/dev/null")
+		}
+		if cmd == nil {
+			if msg.WantReply {
+				_ = msg.Reply(false, nil)
+			}
+			continue
+		}
+		_ = msg.Reply(true, nil)
+		go ssh.DiscardRequests(messages)
+		status := uint32(0)
+		if err := emulatorProcess(cmd, stream, stream); err != nil {
+			status = 1
+		}
+		_, _ = stream.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, status))
+		return
+	}
+}
+
+func emulatorProcess(cmd *exec.Cmd, input io.Reader, output io.Writer) error {
+	source, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stdout = output
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		_, _ = io.Copy(source, input)
+		_ = source.Close()
+	}()
+	return cmd.Wait()
+}
+
+type fixtureBlocks struct{ out io.Writer }
+
+func (b fixtureBlocks) Write(data []byte) (int, error) {
+	total := 0
+	for len(data) > 0 {
+		n := min(len(data), 32768)
+		block := data[:n]
+		compressed := make([]byte, lz4.CompressBlockBound(n))
+		size, err := lz4.CompressBlock(block, compressed, nil)
+		if err != nil {
+			return total, err
+		}
+		if size > 0 && size < n {
+			block = compressed[:size]
+		}
+		frame := binary.BigEndian.AppendUint32(nil, uint32(n))
+		frame = binary.BigEndian.AppendUint32(frame, uint32(len(block)))
+		if _, err = b.out.Write(append(frame, block...)); err != nil {
+			return total, err
+		}
+		total += n
+		data = data[n:]
+	}
+	return total, nil
+}
+
+func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hello []byte) {
+	defer conn.CloseWithError(0, "")
+	certs := conn.ConnectionState().TLS.PeerCertificates
+	if len(certs) != 1 {
+		return
+	}
+	leaf := certs[0]
+	if a.cert.Leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) != nil {
+		return
+	}
+	s, err := conn.AcceptStream(ctx)
+	if err != nil {
+		return
+	}
+	head := make([]byte, 10)
+	if _, err = io.ReadFull(s, head); err != nil || string(head[:9]) != "MSDIRECT\x01" {
+		return
+	}
+	var output io.Writer = s
+	if conn.ConnectionState().TLS.NegotiatedProtocol != directProtocol {
+		output = fixtureBlocks{s}
+	}
+	var in io.Reader = s
+	switch head[9] {
+	case 1, 8:
+		if head[9] == 8 {
+			proof := make([]byte, 86)
+			if _, err = io.ReadFull(s, proof); err != nil {
+				return
+			}
+			if !bytes.Equal(hello, proof[:36]) {
+				_, _ = s.Write([]byte{2})
+				return
+			}
+			in = io.MultiReader(bytes.NewReader(proof[36:]), s)
+		}
+		_, _ = s.Write([]byte{1})
+		_ = emulatorProcess(exec.CommandContext(ctx, "/moonship", "bridge", "serve"), in, output)
+	case 2:
+		_, _ = s.Write([]byte{1})
+		_, _ = io.CopyN(output, s, 8)
+	case 7:
+		previewDirect(s)
+	case 9:
+		_, _ = s.Write([]byte{1})
+		_, _ = (testFrameWriter{s}).Write([]byte(previewInventory))
+	case 11:
+		_, _ = s.Write([]byte{1})
+		_ = emulatorProcess(exec.CommandContext(ctx, "/usr/lib/ssh/sftp-server"), in, output)
+	default:
+		_, _ = s.Write([]byte{0})
+	}
+	_ = s.Close()
+	select {
+	case <-conn.Context().Done():
+	case <-time.After(time.Second):
+	}
+}

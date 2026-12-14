@@ -1,0 +1,135 @@
+package com.bgnresearch.moonship.bridge
+
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+
+class ReviewRevision internal constructor(
+    internal val client: GitReview,
+    val key: String, val name: String, val detail: String, val short: String, val branch: Boolean,
+)
+
+data class ReviewHistory(val branches: List<ReviewRevision>, val commits: List<ReviewRevision>)
+
+@ConsistentCopyVisibility
+data class Change internal constructor(
+    val key: String, val path: String, val from: String?, val staged: Boolean, val status: Char,
+) {
+    val untracked get() = status == '?'
+    val filename get() = path.substringAfterLast('/')
+}
+
+class Repository internal constructor(
+    internal val client: GitReview, val root: String, val branch: String, val changes: List<Change>,
+    val revision: ReviewRevision? = null,
+) {
+    val readOnly get() = revision != null
+}
+
+/** Authorization is a single use of exactly one reviewed, current patch. */
+class ReviewedChange internal constructor(
+    val repo: Repository, val file: Change, val text: String, internal val digest: ByteArray,
+) {
+    private val used = AtomicBoolean()
+    val editable get() = !repo.readOnly && !used.get() && file.status != 'U' && text.isNotEmpty()
+
+    internal fun take(client: GitReview) {
+        verify(client === repo.client && editable && used.compareAndSet(false, true), Failure.Conflict)
+    }
+}
+
+interface GitReview {
+    val hasHistory: Boolean
+    suspend fun list(revision: ReviewRevision? = null): Repository
+    suspend fun history(): ReviewHistory
+    suspend fun preview(repo: Repository, file: Change): ReviewedChange
+    suspend fun apply(review: ReviewedChange)
+}
+
+internal fun change(
+    root: String, branch: String, path: String, from: String?, staged: Boolean, code: Int,
+): Change {
+    verify(path.split('/').all(String::validSegment) && (from == null || from.split('/').all(String::validSegment)))
+    verify(code in 0..127 && code.toChar() in "?MADRCUT" && (!staged || code != '?'.code))
+    val selector = Writer().apply {
+        tag(1)
+        string(root)
+        string(branch)
+        string(path)
+        string(from.orEmpty())
+        flag(staged)
+        int(code)
+    }.frame().sha256()
+    return Change(selector.base64(), path, from, staged, code.toChar())
+}
+
+private fun Reader.row(root: String, branch: String): Change =
+    change(root, branch, string(4096), string(4096).ifEmpty { null }, flag(), int())
+
+internal fun patchDigest(root: String, staged: Boolean, text: String): ByteArray {
+    val hash = MessageDigest.getInstance("SHA-256")
+    hash.update(root.encodeToByteArray())
+    hash.update(0)
+    hash.update(if (staged) 1 else 0)
+    return hash.digest(text.encodeToByteArray())
+}
+
+internal class CoreReview(private val project: Project) : GitReview {
+    override val hasHistory = true
+
+    private fun Writer.source(revision: ReviewRevision?) {
+        if (revision != null) {
+            verify(revision.client === this@CoreReview, Failure.Conflict)
+            blob(byteArrayOf(2))
+            blob(revision.key.fromBase64())
+        }
+    }
+
+    override suspend fun list(revision: ReviewRevision?) =
+        project.call(45, command = { source(revision) }) { type ->
+            verify(type == 1)
+            val root = absolute(65_536)
+            val branch = string(8_192)
+            val keys = mutableSetOf<String>()
+            val changes = List(count(10_000, 17)) {
+                row(root, branch).also { verify(keys.add(it.key)) }
+            }
+            Repository(this@CoreReview, root, branch, changes, revision)
+        }
+
+    override suspend fun history() = project.call(45, command = { blob(byteArrayOf(1)) }) { type ->
+        verify(type == 4)
+        val keys = mutableSetOf<String>()
+        fun rows(branch: Boolean, limit: Int) = List(count(limit, 48)) {
+            val key = reviewKey()
+            val name = string(2048)
+            val detail = string(1280)
+            val short = string(9)
+            verify(keys.add(key) && short.length == 9 && short.hexId())
+            ReviewRevision(this@CoreReview, key, name, detail, short, branch)
+        }
+        ReviewHistory(rows(true, 200), rows(false, 100))
+    }
+
+    override suspend fun preview(repo: Repository, file: Change): ReviewedChange {
+        verify(repo.client === this && repo.changes.any { it === file }, Failure.Conflict)
+        return project.call(45, command = {
+            source(repo.revision)
+            blob(file.key.fromBase64())
+        }) { type ->
+            verify(type == 2)
+            verify(file == row(repo.root, repo.branch))
+            val text = string(2 * MIB)
+            val digest = blob(32)
+            verify(text.startsWith("diff --git ") && digest.contentEquals(patchDigest(repo.root, file.staged, text)))
+            ReviewedChange(repo, file, text, digest)
+        }
+    }
+
+    override suspend fun apply(review: ReviewedChange) {
+        review.take(this)
+        project.call(45, changing = true, command = {
+            blob(review.file.key.fromBase64())
+            blob(review.digest)
+        }) { type -> verify(type == 3) }
+    }
+}

@@ -24,7 +24,7 @@ const CLAUDE_EVENTS: &[Hook] = &[
     ("SessionEnd", None),
 ];
 
-fn spec(agent: Agent) -> Result<(&'static str, &'static [Hook]), &'static str> {
+pub(crate) fn spec(agent: Agent) -> Result<(&'static str, &'static [Hook]), &'static str> {
     match agent {
         Agent::Codex => Ok((CODEX, CODEX_EVENTS)),
         Agent::Claude => Ok((CLAUDE, CLAUDE_EVENTS)),

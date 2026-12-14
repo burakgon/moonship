@@ -1,0 +1,15 @@
+<resources>
+    <string name="attach_file">Choose a file</string>
+    <string name="attach_photo">Choose a photo</string>
+    <string name="attach_paste">Paste an image</string>
+    <string name="attach_drop">You can also drop one file here.</string>
+    <string name="attach_review">Review attachment</string>
+    <string name="attach_upload">Upload and add path</string>
+    <string name="attach_destination">Upload to %1$s as %2$s</string>
+    <string name="attach_where">The file stays in ~/.moonship-uploads. Only its quoted path goes into your draft for %1$s.</string>
+    <string name="attach_remove">Remove %1$s from draft</string>
+    <string name="attach_oversize">Choose a file up to 64 MB.</string>
+    <string name="attach_long">There isn’t enough room in this draft. Shorten it and try again.</string>
+    <string name="attach_agent">Add path to agent draft</string>
+    <string name="attach_copy">The file was uploaded but its path wasn’t added. Copy it below to review later.</string>
+</resources>

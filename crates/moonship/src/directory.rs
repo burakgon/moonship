@@ -156,31 +156,11 @@ pub fn decode_programs(text: &str) -> Result<Vec<(String, &'static str)>, String
         .collect()
 }
 
-pub fn show(json: bool) -> Result<(), String> {
+pub fn show(as_json: bool) -> Result<(), String> {
     let live = live()?;
     let programs = if crate::bridge::selected().is_some() { remote_programs()? } else { programs() };
-    if json {
-        let programs = programs
-            .iter()
-            .map(|(name, availability)| format!(r#"{{"name":{},"availability":"{availability}"}}"#, quoted(name)))
-            .collect::<Vec<_>>();
-        let live = live
-            .iter()
-            .map(|e| {
-                format!(
-                    r#"{{"terminal":{},"app":{},"status":{},"inferred":{},"accepting":{},"parent":{},"kind":{},"openAsyncQuestions":{}}}"#,
-                    e.terminal,
-                    quoted(&e.app),
-                    quoted(&e.status),
-                    e.inferred,
-                    e.accepting,
-                    e.parent,
-                    quoted(&e.kind),
-                    e.questions
-                )
-            })
-            .collect::<Vec<_>>();
-        println!(r#"{{"programs":[{}],"live":[{}]}}"#, programs.join(","), live.join(","));
+    if as_json {
+        println!("{}", json(&programs, &live));
     } else {
         for (name, state) in programs {
             println!("program\t{name}\t{state}");
@@ -194,4 +174,28 @@ pub fn show(json: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn json(programs: &[(String, &str)], live: &[Live]) -> String {
+    let programs = programs
+        .iter()
+        .map(|(name, availability)| format!(r#"{{"name":{},"availability":"{availability}"}}"#, quoted(name)))
+        .collect::<Vec<_>>();
+    let live = live
+        .iter()
+        .map(|e| {
+            format!(
+                r#"{{"terminal":{},"app":{},"status":{},"inferred":{},"accepting":{},"parent":{},"kind":{},"openAsyncQuestions":{}}}"#,
+                e.terminal,
+                quoted(&e.app),
+                quoted(&e.status),
+                e.inferred,
+                e.accepting,
+                e.parent,
+                quoted(&e.kind),
+                e.questions
+            )
+        })
+        .collect::<Vec<_>>();
+    format!(r#"{{"programs":[{}],"live":[{}]}}"#, programs.join(","), live.join(","))
 }

@@ -1,0 +1,806 @@
+package com.bgnresearch.moonship
+
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.Bridge
+import com.bgnresearch.moonship.bridge.BytePipe
+import com.bgnresearch.moonship.bridge.Capability
+import com.bgnresearch.moonship.bridge.RemoteFiles
+import com.bgnresearch.moonship.bridge.Credential
+import com.bgnresearch.moonship.bridge.Direct
+import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.GridSize
+import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.Pane
+import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.bridge.SSH
+import com.bgnresearch.moonship.bridge.Sidebar
+import com.bgnresearch.moonship.bridge.Turn
+import com.bgnresearch.moonship.bridge.installedAgents
+import java.io.Closeable
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal enum class Phase { Idle, Connecting, Verifying, Online, Recovering, Waiting, Stopped }
+
+internal class Retry {
+    var attempts = 0
+        private set
+    fun reset() { attempts = 0 }
+    fun next(live: Long?, outage: Long?, conserving: Boolean, jitter: Int = Random.nextInt(101)): Long {
+        if (live != null && live >= 1_000) attempts = 0
+        val prior = attempts
+        attempts = minOf(7, attempts + 1)
+        if (prior == 0 && live != null) return 0
+        val bound = when {
+            outage == null -> 8_000
+            outage < 8_000 -> 460
+            outage < (if (conserving) 30_000 else 120_000) -> 1_500
+            else -> 8_000
+        }
+        return minOf(8_000L, minOf(bound, 180 shl minOf(6, prior)).toLong() + jitter)
+    }
+}
+
+internal data class Health(
+    val authenticated: Long? = null, val listed: Long? = null, val firstGrid: Long? = null,
+    val latency: Double? = null, val interruptions: Int = 0, val recovered: Long? = null,
+)
+
+internal class Computer(
+    val app: MoonshipApp,
+    initial: Profile,
+    private val lookup: (String) -> Computer?,
+) : Closeable {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val id = initial.id
+    var profile by mutableStateOf(initial)
+        private set
+    var phase by mutableStateOf(Phase.Idle)
+        private set
+    var failure by mutableStateOf<Failure?>(null)
+        private set
+    var link by mutableStateOf<Connected?>(null)
+        private set
+    var health by mutableStateOf(Health())
+        private set
+    var selected by mutableStateOf(initial.selected)
+        private set
+    var sidebar by mutableStateOf(Sidebar())
+        private set
+    var programs by mutableStateOf<List<String>>(emptyList())
+        private set
+    var notice by mutableStateOf<Int?>(null)
+    var visible by mutableStateOf(false)
+        private set
+    var background by mutableStateOf(true)
+        private set
+    var wantsConnection by mutableStateOf(false)
+        private set
+    val sessions = mutableStateMapOf<Int, Session>()
+    val agents = AgentBook(this)
+    val browser = WebBrowser(this)
+    val facts = mutableStateMapOf<Int, Facts>()
+    var floating by mutableStateOf<Int?>(null)
+        private set
+    var minimized by mutableStateOf(false)
+        private set
+    var expanded by mutableStateOf(false)
+        private set
+    var zoomed by mutableStateOf(false)
+        private set
+    var fullScreen by mutableStateOf(false)
+        private set
+    var overview by mutableStateOf(false)
+        private set
+    var connectionId by mutableStateOf(0L)
+        private set
+    var hasLogin by mutableStateOf(initial.login != null)
+        private set
+    var onAttention: (Facts) -> Unit = {}
+    var workspaceOpening by mutableStateOf(false)
+    private var temporary: Credential? = null
+    private var connection: Job? = null
+    private var probe: Job? = null
+    private var enrollment: Job? = null
+    private var tools: Login? = null
+    private val toolsLock = Mutex()
+    private var automaticAttempt = false
+    private val retry = Retry()
+    private var focused: Int? = null
+    private var openedAt = 0L
+    private var liveSince: Long? = null
+    private var lostAt: Long? = null
+    private var connectedBefore = false
+    private var pathReady = true
+    private var constrained = false
+    private var currentRoute: String? = null
+    private var lastRawId = 0
+    private val recent = ArrayDeque<Int>()
+    private var shouldFit = false
+    private var requestedSelection: Int? = null
+    private var previews = emptySet<Int>()
+    private val closeQueue = mutableStateMapOf<Int, PendingClose>()
+    private var retired = false
+
+    val selectedSession get() = selected?.let(sessions::get)
+    val bridge get() = link?.bridge
+    val online get() = phase == Phase.Online
+    val interactive get() = online && !background && !retired
+    val connecting get() = phase in listOf(Phase.Connecting, Phase.Verifying, Phase.Recovering, Phase.Waiting)
+    val canUseSSH get() = profile.endpoint.fingerprints.isNotEmpty() && hasLogin
+    val canUseFiles get() = canUseSSH || link?.fileAccess == true
+    val canUseDirect get() = profile.access?.ticket?.valid == true
+    val group: Pane?
+        get() {
+            val id = selected ?: return null
+            if (!expanded || fullScreen || zoomed) return Pane.Terminal(id)
+            val tree = sidebar.rows.firstOrNull { id in it.ids } ?: return Pane.Terminal(id)
+            return tree.groupFor(id)
+        }
+    val pendingClose get() = closeQueue.values.sortedBy { it.due }
+    val needsLogin get() = !hasLogin && (profile.access == null || profile.route == Route.SSH)
+
+    private fun now() = SystemClock.elapsedRealtime()
+    private fun elapsed() = now() - openedAt
+
+    fun dialer(value: Profile = profile, key: Credential? = temporary ?: value.login): Dialer {
+        val jump = value.jump?.let(lookup)
+        return Dialer(value, key, jump?.profile, jump?.let { it.temporary ?: it.profile.login })
+    }
+
+    fun adopt(saved: Profile) {
+        if (profile == saved || retired) return
+        val same = profile.endpoint == saved.endpoint && profile.mode == saved.mode &&
+            profile.installation == saved.installation && profile.keeper == saved.keeper &&
+            profile.jump == saved.jump && profile.proxy == saved.proxy &&
+            profile.direct == saved.direct && profile.login == saved.login &&
+            profile.route == saved.route && profile.session == saved.session
+        if (!same) {
+            disconnect()
+            clearSessions()
+            temporary = null
+            selected = saved.selected
+        }
+        profile = saved
+        hasLogin = saved.login != null || temporary != null
+    }
+
+    fun change(value: Profile) {
+        require(value.id == id && value.valid)
+        adopt(value)
+        app.update(value)
+    }
+
+    private fun persist(value: Profile) {
+        if (value == profile || retired || app.profiles.value?.none { it.id == id } != false) return
+        profile = value
+        app.update(value)
+    }
+
+    fun start(credential: Credential? = null, prepared: Connected? = null) {
+        if (retired) {
+            prepared?.close()
+            return
+        }
+        if (credential != null) temporary = credential
+        hasLogin = profile.login != null || temporary != null
+        retry.reset()
+        wantsConnection = true
+        if (visible) shouldFit = true
+        if (prepared != null) {
+            teardown()
+            openedAt = now()
+            install(prepared)
+        } else if (link == null || phase == Phase.Stopped) reconnect(0)
+    }
+
+    private fun reconnect(wait: Long) {
+        connection?.cancel()
+        if (!wantsConnection || retired || background) return
+        if (!pathReady) {
+            phase = Phase.Waiting
+            return
+        }
+        if (needsLogin) {
+            stop(Failure.Authentication)
+            return
+        }
+        phase = if (lostAt == null) Phase.Connecting else Phase.Recovering
+        val token = connectionId
+        connection = scope.launch {
+            if (wait > 0) delay(wait)
+            openedAt = now()
+            try {
+                val value = dialer().connect(currentRoute)
+                if (retired || token != connectionId || background || !wantsConnection) value.close()
+                else install(value)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (token == connectionId) failed(error.failure())
+            }
+        }
+    }
+
+    private fun stop(reason: Failure) {
+        failure = reason
+        phase = Phase.Stopped
+        wantsConnection = false
+    }
+
+    private fun failed(reason: Failure) {
+        val prior = liveSince?.let { now() - it }
+        if (prior != null && lostAt == null) {
+            lostAt = now()
+            health = health.copy(interruptions = health.interruptions + 1)
+        }
+        teardown()
+        if (retired || !wantsConnection) return
+        if (!reason.retryable || (!profile.isBridge && connectedBefore)) {
+            stop(reason)
+            return
+        }
+        failure = reason
+        phase = Phase.Recovering
+        if (background) return
+        val outage = lostAt?.takeIf { visible }?.let { now() - it }
+        reconnect(retry.next(prior, outage, constrained))
+    }
+
+    private fun install(value: Connected) {
+        connection = null
+        link = value
+        currentRoute = value.host
+        failure = null
+        health = health.copy(authenticated = elapsed(), listed = null, firstGrid = null, latency = null)
+        phase = Phase.Verifying
+        val client = value.bridge
+        if (client == null) {
+            established()
+            if (sessions.isEmpty() || sessions.values.none { it.ready }) openShell(profile.mode, profile.session)
+            return
+        }
+        val verified = profile.greeting != null
+        val greeting = client.greeting
+        persist(profile.copy(installation = greeting.installation, keeper = greeting.keeper))
+        client.interactive = visible
+        client.fastRecovery = value.direct != null || profile.standby
+        client.onLatency = { ms -> if (bridge === client) health = health.copy(latency = ms) }
+        client.onLostInput = { ids -> ids.forEach { sessions[it]?.reportUncertain() } }
+        client.onSizeError = { if (bridge === client) notice = R.string.failure_invalid }
+        client.onClosed = { if (bridge === client) failed(it.failure) }
+        client.subscribe(Request.sidebar()) { result ->
+            if (bridge !== client || !client.active) return@subscribe
+            when (val reply = result.getOrNull()) {
+                is Reply.Layout -> accept(reply.sidebar)
+                is Reply.Info -> update(reply.facts)
+                else -> client.stop(LinkException(Failure.Ended))
+            }
+        }
+        if (visible && !background && verified) selected?.let { id ->
+            sessions.getOrPut(id) { Session(this, id) }.attach(client)
+        }
+        client.submit(Request.programs()) { reply ->
+            if (bridge === client) programs = installedAgents((reply.getOrNull() as? Reply.Text)?.text.orEmpty())
+        }
+        client.start()
+        if (background) client.pause()
+    }
+
+    private fun established() {
+        phase = Phase.Online
+        browser.resume()
+        connectedBefore = true
+        health = health.copy(listed = elapsed())
+        liveSince = now()
+        val session = link?.login?.ssh
+        if (profile.canEnroll && profile.preferDirect && profile.direct == null &&
+            profile.route == Route.Automatic && session != null && !automaticAttempt
+        ) {
+            automaticAttempt = true
+            enroll(automatic = true)
+        }
+    }
+
+    fun rememberReceipt(turn: Turn) {
+        if (profile.receipts[turn.terminal] == turn.id) return
+        val keep = (profile.receipts - turn.terminal).entries.toList().takeLast(63)
+        val next = keep.associate { it.key to it.value } + (turn.terminal to turn.id)
+        persist(profile.copy(receipts = next))
+    }
+
+    suspend fun readPrograms() {
+        programs = installedAgents((request(Request.programs()) as? Reply.Text)?.text.orEmpty())
+    }
+
+    fun firstScreen(id: Int) {
+        if (selected != id || !online) return
+        health = health.copy(
+            firstGrid = health.firstGrid ?: elapsed(),
+            recovered = lostAt?.let { now() - it } ?: health.recovered,
+        )
+        lostAt = null
+    }
+
+    private fun accept(layout: Sidebar) {
+        val first = phase == Phase.Verifying && liveSince == null
+        if (first) established()
+        sidebar = layout
+        val ids = layout.ordered.toSet()
+        for (id in sessions.keys.toList()) if (id !in ids) {
+            sessions.remove(id)?.close()
+            facts.remove(id)
+            undoClose(id)
+        }
+        for (id in ids) if (id !in sessions) sessions[id] = Session(this, id)
+        val wanted = requestedSelection
+        when {
+            wanted != null && wanted in ids -> {
+                requestedSelection = null
+                select(wanted)
+            }
+            selected !in ids -> {
+                selected = sidebar.focus?.takeIf { it in ids } ?: layout.ordered.firstOrNull()
+                if (online) saveSelection()
+            }
+        }
+        if (ids.isEmpty()) lostAt = null
+        reconcile()
+        if (first) selectedSession?.takeIf { it.ready }?.let { firstScreen(it.id) }
+    }
+
+    private fun update(value: Facts) {
+        if (value.id !in sessions) return
+        val old = facts.put(value.id, value)
+        if (old != null && value.needsAttention && (old.marks < value.marks ||
+                old.status != value.status || old.openAsyncQuestions < value.openAsyncQuestions)
+        ) onAttention(value)
+        if (value.exitStatus != null && old?.exitStatus == null) sessions[value.id]?.cancelInput()
+    }
+
+    private fun saveSelection() {
+        if (profile.isBridge && selected != profile.selected && online) persist(profile.copy(selected = selected))
+    }
+
+    fun select(id: Int) {
+        val next = sessions[id] ?: return
+        if (selected != id) {
+            selectedSession?.let { old ->
+                if (old.keyboard && app.settings.keepKeyboard) next.keyboard = true
+                old.keyboard = false
+                old.cancelInput()
+            }
+            selected = id
+            saveSelection()
+        }
+        if (overview) overview = false
+        shouldFit = true
+        reconcile()
+        if (visible && interactive && profile.isBridge) perform(Request.focus(id))
+    }
+
+    fun showWorkspace(value: Boolean) {
+        if (visible == value) return
+        visible = value
+        shouldFit = value
+        bridge?.interactive = value
+        if (!value) {
+            overview = false
+            previews = emptySet()
+            selectedSession?.cancelInput()
+        }
+        reconcile()
+    }
+
+    fun expandWorkspace(value: Boolean) {
+        if (value == expanded) return
+        expanded = value
+        reconcile()
+    }
+
+    fun zoom() { zoomed = !zoomed; reconcile() }
+    fun full() { fullScreen = !fullScreen; reconcile() }
+    fun float(id: Int?) {
+        floating = id?.takeIf { it != selected && it in sessions }
+        minimized = false
+        reconcile()
+    }
+    fun minimize() { minimized = !minimized; reconcile() }
+    fun switchFloating() {
+        val next = floating ?: return
+        val previous = selected
+        floating = null
+        select(next)
+        float(previous)
+    }
+
+    fun overview(value: Boolean) {
+        if (overview == value) return
+        overview = value
+        if (value) {
+            selectedSession?.cancelInput()
+            selectedSession?.keyboard = false
+        } else previews = emptySet()
+        reconcile()
+    }
+
+    fun preview(ids: List<Int>) {
+        if (!overview) return
+        val next = ids.take(8).toSet()
+        if (previews == next) return
+        previews = next
+        reconcile()
+    }
+
+    private fun reconcile() {
+        if (floating == selected || floating !in sessions) floating = null
+        val visiblePanes = if (visible && online && !background) group?.ids.orEmpty() else emptyList()
+        val extra = when {
+            visiblePanes.isEmpty() -> emptyList()
+            overview -> previews.filterNot { it in visiblePanes }.take((12 - visiblePanes.size).coerceAtLeast(0))
+            !minimized -> listOfNotNull(floating?.takeIf { it !in visiblePanes && visiblePanes.size < 12 })
+            else -> emptyList()
+        }
+        val visibleIds = visiblePanes + extra
+        for ((id, value) in sessions.toMap()) {
+            if (id !in visibleIds) {
+                if (profile.isBridge && value.attached && !background && online) value.detach()
+                if (value.isPreview) value.preview(false)
+            } else {
+                value.preview(id in extra)
+                bridge?.let { if (!value.attached && value.error == null && !value.ended) value.attach(it) }
+                if (shouldFit && !overview && id == selected) value.select() else value.fit()
+            }
+        }
+        if (visiblePanes.isNotEmpty() && interactive) shouldFit = false
+        recent.removeAll { it in visibleIds || it !in sessions }
+        recent.addAll(visibleIds)
+        trim()
+        val next = selected?.takeIf { visible && interactive && !overview }
+        if (focused != next && bridge != null) {
+            focused?.takeIf { it in sessions }?.let { bridge?.submit(Request.focused(it, false)) }
+            next?.let { bridge?.submit(Request.focused(it, true)) }
+            focused = next
+        }
+    }
+
+    fun trim(all: Boolean = false) {
+        val count = sessions.values.count { it.attached }
+        while (recent.size > if (all) count else maxOf(count, 6)) {
+            sessions[recent.removeFirst()]?.discardGrid()
+        }
+    }
+
+    fun foreground(value: Boolean) {
+        if (background == !value || retired) return
+        background = !value
+        probe?.cancel()
+        if (!value) {
+            browser.pause()
+            closeQueue.keys.toList().forEach(::undoClose)
+            if (link == null) connection?.cancel()
+            selectedSession?.cancelInput()
+            overview(false)
+            reconcile()
+            bridge?.pause()
+            return
+        }
+        val current = link
+        if (current == null) {
+            if (wantsConnection) reconnect(0)
+            return
+        }
+        if (liveSince != null) phase = Phase.Verifying
+        probe = scope.launch {
+            try {
+                if (current.bridge != null) current.bridge.ping() else current.login?.ssh?.check()
+                if (!background && link === current && liveSince != null) {
+                    phase = Phase.Online
+                    browser.resume()
+                    reconcile()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (link === current && !background) failed(error.failure())
+            }
+        }
+    }
+
+    fun network(ready: Boolean, limited: Boolean, changed: Boolean) {
+        val wasReady = pathReady
+        pathReady = ready
+        constrained = limited
+        if (!wantsConnection || background) return
+        if (link != null) {
+            if (ready && (changed || !wasReady) && phase == Phase.Online) bridge?.probe()
+        } else if (ready && (!wasReady || changed || phase == Phase.Waiting)) reconnect(0)
+    }
+
+    suspend fun request(command: Request): Reply {
+        val value = bridge?.takeIf { interactive } ?: throw LinkException(Failure.Offline)
+        val result = value.request(command)
+        if (bridge !== value || !interactive) throw LinkException(Failure.Offline)
+        return result
+    }
+
+    fun perform(command: Request, success: (Reply) -> Unit = {}) {
+        val value = bridge?.takeIf { interactive }
+        if (value == null) {
+            notice = R.string.failure_offline
+            return
+        }
+        value.submit(command) { result ->
+            if (value !== bridge) return@submit
+            result.fold(
+                onSuccess = { reply ->
+                    if (reply is Reply.Opened) selectOpened(reply.id)
+                    success(reply)
+                },
+                onFailure = { notice = it.failure().message() },
+            )
+        }
+    }
+
+    fun selectOpened(id: Int) {
+        if (id in sessions) select(id) else requestedSelection = id
+    }
+
+    fun newTerminal(folder: String = "") {
+        if (profile.isBridge) perform(Request.open(cwd = folder)) else openShell()
+    }
+
+    fun openShell(mode: Mode = Mode.Shell, name: String = "", create: Boolean = true) {
+        val connection = link ?: return
+        val ssh = connection.login?.ssh ?: return
+        if (!interactive || profile.isBridge) return
+        val size = selectedSession?.view?.terminalSize?.grid() ?: GridSize(80, 24, 8, 16, 0xe5e5e5, 0x111111, 0xbababa)
+        val command = if (mode.multiplexer) mode.attach(name, create) else ""
+        val id = ++lastRawId
+        scope.launch {
+            try {
+                val pipe = ssh.shell(size.columns, size.rows, command)
+                if (link !== connection || !interactive) { pipe.close(); return@launch }
+                val session = Session(this@Computer, id)
+                sessions[id] = session
+                session.shellName = name
+                session.shellMode = mode
+                facts[id] = Facts(id, title = if (name.isEmpty()) "SSH $id" else name, app = mode.label)
+                sidebar = sidebar.copy(rows = sidebar.rows + Pane.Terminal(id))
+                select(id)
+                session.openRaw(RawShell(pipe), size)
+                firstScreen(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (link === connection) notice = failure.failure().message()
+            }
+        }
+    }
+
+    fun shellEnded(id: Int, status: Int?) {
+        facts[id]?.let { facts[id] = it.copy(exitStatus = status ?: -1) }
+        if (status == null) notice = R.string.failure_ended
+    }
+
+    private fun closeShell(id: Int) {
+        sessions.remove(id)?.close()
+        facts.remove(id)
+        sidebar = sidebar.copy(rows = sidebar.rows.filterNot { id in it.ids })
+        if (selected == id) selected = sidebar.ordered.firstOrNull()
+        reconcile()
+    }
+
+    inner class PendingClose(
+        val session: Session, val helpers: List<Int>, val due: Long, val token: Long, val job: Job,
+    )
+
+    fun scheduleClose(id: Int, helpers: List<Int>, accessible: Boolean) {
+        val session = sessions[id] ?: return
+        if (!interactive || id in closeQueue || sidebar.helpers(id) != helpers) return
+        val wait = if (accessible) 20_000L else 8_000L
+        session.closing = true
+        session.cancelInput()
+        val job = scope.launch { delay(wait); finishClose(id) }
+        closeQueue[id] = PendingClose(session, helpers, now() + wait, connectionId, job)
+    }
+
+    fun undoClose(id: Int) {
+        val item = closeQueue.remove(id) ?: return
+        item.job.cancel()
+        item.session.closing = false
+    }
+
+    fun finishClose(id: Int) {
+        val item = closeQueue.remove(id) ?: return
+        item.job.cancel()
+        val confirmed = interactive && item.token == connectionId && item.session === sessions[id] &&
+            item.helpers == sidebar.helpers(id)
+        if (!confirmed) {
+            item.session.closing = false
+            notice = R.string.target_changed
+            return
+        }
+        if (!profile.isBridge) closeShell(id)
+        else bridge?.submit(Request.close(id, item.helpers)) { result ->
+            if (result.isFailure && sessions[id] === item.session) {
+                item.session.closing = false
+                notice = R.string.failure_conflict
+            }
+        }
+    }
+
+    /** A separate login used by tools must prove the same installation and
+     * Keeper before it can see paths from the terminal. */
+    suspend fun service(): SSH = toolsLock.withLock {
+        if (!interactive) throw LinkException(Failure.Offline)
+        val current = link ?: throw LinkException(Failure.Offline)
+        current.login?.ssh?.takeIf { it.active }?.let { return@withLock it }
+        tools?.ssh?.takeIf { it.active }?.let { return@withLock it }
+        val replacement = dialer().verifyServiceLogin()
+        if (!interactive || current !== link) {
+            replacement.close()
+            throw LinkException(Failure.Offline)
+        }
+        tools?.close()
+        tools = replacement
+        replacement.ssh
+    }
+
+    private val borrowed = java.util.concurrent.ConcurrentHashMap.newKeySet<BytePipe>()
+
+    /** Bind auxiliary streams to this connection. A Direct stream is independently
+     * authenticated and must still close immediately if the user disconnects. */
+    fun bind(token: Long, stream: BytePipe): BytePipe {
+        if (connectionId != token || !interactive) {
+            stream.close()
+            throw LinkException(Failure.Offline)
+        }
+        borrowed.add(stream)
+        return object : BytePipe by stream {
+            override fun close() {
+                borrowed.remove(stream)
+                stream.close()
+            }
+        }
+    }
+
+    val accountKey: String get() {
+        val endpoint = profile.endpoint
+        val verified = profile.installation ?: endpoint.fingerprints.sorted().joinToString(",")
+        return listOf(id, verified, endpoint.user).joinToString("\u0000")
+    }
+
+    fun files(): RemoteFiles {
+        val token = connectionId
+        val key = accountKey
+        return RemoteFiles(key) {
+            if (!interactive || token != connectionId || key != accountKey) throw LinkException(Failure.Offline)
+            val current = link ?: throw LinkException(Failure.Offline)
+            val stream = if (current.direct != null && current.fileAccess) {
+                current.direct.open(Capability.Files, timeoutMillis = 5_000)
+            } else service().files()
+            bind(token, stream)
+        }
+    }
+
+    fun directService(): Direct {
+        if (!interactive) throw LinkException(Failure.Offline)
+        val current = link ?: throw LinkException(Failure.Offline)
+        current.direct?.let { return it }
+        val access = profile.access ?: throw LinkException(Failure.Unsupported)
+        return Direct(access.address.ifEmpty { current.host }, access.ticket)
+    }
+
+    fun enroll(automatic: Boolean) {
+        val device = profile.installation ?: return
+        val current = link ?: return
+        if (!interactive || !profile.canEnroll || enrollment?.isActive == true) return
+        enrollment = scope.launch {
+            try {
+                val ticket = Direct.enroll(service(), automatic)
+                if (link === current && profile.installation == device && profile.simpleRoute) {
+                    val access = DirectAccess(ticket, profile.endpoint.user, device)
+                    persist(profile.copy(direct = access, preferDirect = true, route = Route.Automatic))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!automatic && link === current) notice = error.failure().message()
+            }
+        }
+    }
+
+    fun revoke(localOnly: Boolean) {
+        val access = profile.access ?: return
+        scope.launch {
+            try {
+                if (!localOnly) Direct.revoke(service(), access.ticket)
+                if (profile.access != access) return@launch
+                if (link?.direct != null) disconnect() else browser.clearDirect()
+                persist(profile.copy(direct = null, route = Route.SSH, preferDirect = false))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notice = error.failure().message()
+            }
+        }
+    }
+
+    fun acceptKeeper() {
+        if (failure != Failure.Keeper) return
+        disconnect()
+        clearSessions()
+        selected = null
+        persist(profile.resetKeeper())
+        start()
+    }
+
+    private fun teardown() {
+        connectionId++
+        browser.pause()
+        borrowed.toList().forEach(BytePipe::close)
+        borrowed.clear()
+        connection?.cancel()
+        connection = null
+        enrollment?.cancel()
+        probe?.cancel()
+        focused = null
+        liveSince = null
+        requestedSelection = null
+        closeQueue.keys.toList().forEach(::undoClose)
+        sessions.values.toList().forEach(Session::detach)
+        val current = link
+        link = null
+        current?.close()
+        tools?.close()
+        tools = null
+    }
+
+    private fun clearSessions() {
+        sessions.values.toList().forEach(Session::close)
+        sessions.clear()
+        facts.clear()
+        sidebar = Sidebar()
+        programs = emptyList()
+        agents.clear()
+        recent.clear()
+        connectedBefore = false
+        automaticAttempt = false
+        currentRoute = null
+        health = Health()
+    }
+
+    fun disconnect() {
+        wantsConnection = false
+        failure = null
+        phase = Phase.Idle
+        browser.close()
+        teardown()
+        lostAt = null
+        temporary = null
+        hasLogin = profile.login != null
+    }
+
+    override fun close() {
+        retired = true
+        disconnect()
+        clearSessions()
+        scope.cancel()
+    }
+}
