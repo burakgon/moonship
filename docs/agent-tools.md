@@ -22,6 +22,32 @@ Replace `studio` with a saved computer. A failed remote check leaves that comput
 | `programs` | Distinguish an installed executable from settings alone. `skill` and `questionHooks` report local files. A null value means the check is inapplicable or unavailable. Hook trust and sign-in remain under the agent's control. |
 | `topics` | Each entry has a short explanation, availability, limits and command templates. Run `moonship capabilities TOPIC` for focused help. Some features only have an App interface. |
 
+## Open an interactive agent
+
+From **File → New Agent Tab…** or **Agents ▾ → New Agent Tab…**, check the folder and computer, select an installed client and open it. **Recheck** lists installed clients again without starting them. An interactive tab lets a person work with an agent directly. To assign a tracked job with a receipt, use **Message** or `moonship assign`.
+
+```sh
+moonship agent claude
+moonship agent codex
+moonship agent opencode
+moonship agent pi
+moonship agent --help
+```
+
+Use one command in an existing Moonship terminal on the computer where the program runs. Extra client arguments go after `--`. The launcher runs the installed executable directly. It makes no edits to provider settings. Clients can still manage their own history and trust prompts. These adapters require current versions.
+
+| Client | Connection for this launch | Optional question reporting |
+|---|---|---|
+| Claude Code | A local MCP server and appended guidance | AskUserQuestion tool events |
+| Codex | A local MCP server in a dedicated client process | Local hooks receive tool events, turn boundaries and user prompts. Moonship discards prompt text. The provider may ask for confirmation. |
+| OpenCode | A standalone client with a local MCP server | Use the signal tool or a compatible plugin |
+| Pi | A local extension registers the available tools | Supported question tool calls and their results |
+| Other | Copy the stdio command or give the client the CLI guide | Use the signal tool or CLI |
+
+Use `--questions` only with permission. Existing persistent integrations keep their own behavior. Use `--browser` only when the agent may access signed-in pages. Neither option is implied by a previous tab. The interactive launcher does not add global integrations or change any client's tool approval policy. **Other** gives the command for clients with their own setup interface.
+
+A new tab request is bound to the original terminal, folder, client and options. If the reply is lost, use **Retry** to check that same request. The last 256 launches are remembered across live upgrades. After a computer restart or a lost connection, check the original computer's tabs before starting the job again.
+
 ## Connect an MCP client
 
 Launch `moonship mcp` as a **local stdio** server from a coding agent in a Moonship Terminal. This requires a running Core that supports tool calls. Clients that only see `moonship_capabilities` should check `core` and `role` before trying to delegate. A detached app, a remote request forwarded by a Bridge or an inactive Helper has no permission to read a conversation through this server. Start the client on the computer where the work runs.

@@ -503,6 +503,8 @@ pub const TOPICS: &[Topic] = &[
         key: "setup",
         description: "Check the guide, installed integrations, themes and settings",
         commands: &[
+            "agent --help",
+            "agent NAME",
             "mcp --help",
             "skill show",
             "skill status",
@@ -513,7 +515,7 @@ pub const TOPICS: &[Topic] = &[
             "version",
             "help",
         ],
-        detail: "Guide and skills work with any agent that can read instructions. Use the explicit setup preview before changing integrations. Sign-in and hook trust are decided in each provider.",
+        detail: "For interactive use, start a supported client in its own Terminal with agent NAME or use New Agent Tab. Other clients can use moonship mcp over stdio or read the guide. Browser and question adapters need user consent. Preview any persistent setup first.",
     },
 ];
 

@@ -108,10 +108,11 @@ pub enum Command {
     Workspaces,
     OpenFolder,
     AgentInbox,
+    AgentTab,
 }
 
 impl Command {
-    const ALL: [Command; 70] = [
+    const ALL: [Command; 71] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -182,6 +183,7 @@ impl Command {
         Command::Workspaces,
         Command::OpenFolder,
         Command::AgentInbox,
+        Command::AgentTab,
     ];
 
     pub fn browser_action(self) -> Option<&'static str> {
@@ -298,6 +300,7 @@ pub const APP: [Menu; 6] = [
         title: "File",
         items: &[
             Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND),
+            Do("New Agent Tab…", Command::AgentTab as isize, "", 0),
             Do("New Helper", Command::NewHelper as isize, "t", COMMAND | OPTION),
             Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
