@@ -3859,8 +3859,18 @@ final class Flows: XCTestCase {
         button("agents").tap()
         button("new-agent-tab").tap()
         let codex = button("agent-tab-codex")
-        XCTAssertTrue(codex.isHittable, app.debugDescription)
-        codex.tap()
+        func select(_ option: XCUIElement) {
+            let content = presentedContent()
+            let bounds = content.frame.intersection(app.frame)
+            for _ in 0..<6 where !option.isHittable || option.frame.minY < bounds.minY + 4 {
+                content.swipeDown(velocity: .slow)
+            }
+            XCTAssertTrue(option.isHittable, app.debugDescription)
+            XCTAssertGreaterThanOrEqual(option.frame.minY, bounds.minY, app.debugDescription)
+            option.tap()
+            XCTAssertTrue(option.wait(for: \.isSelected, toEqual: true, timeout: 3), app.debugDescription)
+        }
+        select(codex)
         capture(turkish ? "Yeni ajan" : "New agent")
         func toggle(_ key: String) -> XCUIElement {
             let element = app.switches[key].firstMatch
@@ -3897,9 +3907,7 @@ final class Flows: XCTestCase {
         waitForValue("1", of: browser)
         capture(turkish ? "Tarayıcı izni" : "Browser access")
         let other = app.buttons["agent-tab-other"].firstMatch
-        for _ in 0..<5 where !other.isHittable { presentedContent().swipeDown() }
-        XCTAssertTrue(other.isHittable, app.debugDescription)
-        other.tap()
+        select(other)
         let customReview = toggle("agent-tab-review")
         XCTAssertEqual(customReview.value as? String, "0")
         customReview.tap()
@@ -3910,9 +3918,7 @@ final class Flows: XCTestCase {
         XCTAssertEqual(command.label, "moonship mcp --review")
         XCTAssertTrue(copy.isHittable)
         capture(turkish ? "Diğer ajanlar" : "Other agents")
-        for _ in 0..<6 where !codex.isHittable { presentedContent().swipeDown() }
-        XCTAssertTrue(codex.isHittable, app.debugDescription)
-        codex.tap()
+        select(codex)
         let git = toggle("agent-tab-review")
         XCTAssertEqual(git.value as? String, "0")
         git.tap()
