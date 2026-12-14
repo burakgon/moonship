@@ -6,7 +6,7 @@ import kotlin.math.min
 internal data class GridHit(val row: Int, val col: Int, val x: Int, val y: Int)
 
 /** One transform for painting, touch, selection, IME and SGR pixel reports. */
-internal class GridProjection(
+internal data class GridProjection(
     val left: Int,
     val top: Int,
     val width: Int,

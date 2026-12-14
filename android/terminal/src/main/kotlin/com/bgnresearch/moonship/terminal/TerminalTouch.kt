@@ -36,6 +36,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var scale = 1f
     private var anchor: TerminalPosition? = null
     private var program: ProgramScroll? = null
+    private var settledBand: ProgramScroll.Band? = null
     private var contact: GridHit? = null
     private var contactRow = 0f
     private var remainder = 0f
@@ -101,7 +102,14 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private fun down(e: MotionEvent): Boolean {
         if (view.width <= 0 || view.height <= 0) return false
         stoppedByTouch = pages.moving || program?.isReleased == true
+        val prior = program?.takeIf { mode == Mode.IDLE && it.stopSending() }
+        val hint = settledBand
         cancel()
+        settledBand = hint
+        if (prior != null) {
+            program = prior
+            wake()
+        }
         startX = e.x
         startY = e.y
         lastY = e.y
@@ -187,6 +195,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         val side = PaneSwipe.direction(dx, dy, startX, view.width, view.density,
             ownsWheel || pages.canScroll, !ownsWheel && !view.readingHistory)
         if (side != null && view.callbacks.canSwipe(side)) {
+            stop()
             direction = side
             mode = Mode.SWIPE
             fraction = 0f
@@ -198,10 +207,14 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         if (abs(dy) <= abs(dx) * 1.16f) return
         view.clearSelection()
         val hit = contact
+        if (program != null && (!ownsWheel || !screen.tracksMouse || hit == null)) stop()
         when {
             ownsWheel && screen.tracksMouse && hit != null && screen.columns * screen.rows <= 65536 -> {
                 mode = Mode.PROGRAM
-                program = ProgramScroll(view, screen, hit, wheelHeight)
+                if (program?.continueDrag(hit) != true) {
+                    program = ProgramScroll(view, screen, hit, wheelHeight).also { it.use(settledBand) }
+                }
+                settledBand = null
             }
             ownsWheel && hit != null -> { mode = Mode.ALT; remainder = 0f }
             pages.begin() -> mode = Mode.PAN
@@ -305,6 +318,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             (if (metaState and android.view.KeyEvent.META_CTRL_ON != 0) 4 else 0)
 
     fun output() {
+        settledBand = null
         program?.let { it.output(); wake() }
     }
 
@@ -330,6 +344,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     }
 
     fun stop() {
+        settledBand = null
         if (scheduled) Choreographer.getInstance().removeFrameCallback(this)
         scheduled = false
         previousFrame = 0L
@@ -356,8 +371,12 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         previousFrame = frameTimeNanos
         val program = program
         if (program != null) {
-            if (!program.tick(dt)) stop()
-            else if (program.needsFrame) wake()
+            val active = program.tick(dt)
+            if (this.program !== program) return
+            if (!active) {
+                stop()
+                settledBand = program.settledBand
+            } else if (program.needsFrame) wake()
         } else if (pages.moving) {
             val dragging = mode == Mode.PAN
             val delta = if (!dragging && isGliding()) -velocity.travel(dt) / rowHeight else 0.0

@@ -127,6 +127,12 @@ internal class WheelTravel {
         offset = offset.coerceIn(minOf(0, -overlap) - 0.35f, maxOf(0, -overlap) + 0.35f)
     }
 
+    fun resume(displayed: Float) {
+        offset = displayed
+        retreat = 0f
+        residual = 0f
+    }
+
     companion object {
         const val WINDOW = 8
         private const val FIRST_STEP = 0.22f

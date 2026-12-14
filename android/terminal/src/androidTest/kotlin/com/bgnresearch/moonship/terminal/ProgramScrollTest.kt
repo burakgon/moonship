@@ -9,6 +9,127 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ProgramScrollTest {
+    @Test fun aSecondDragBrakesTheSenderWithoutResettingTheVisibleRowsOrBudget() = onMain {
+        val before = "\u001b[?1002h\u001b[?1006hA\r\nB\r\nC\r\nD\r\nE\r\nF"
+        TerminalScreen(30, 6, initial = before.encodeToByteArray()).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            var time = 1000L
+            val program = ProgramScroll(view, screen, GridHit(1, 2, 20, 18), 18f) { time }
+            assertTrue(program.move(100f))
+            program.release(0f)
+            time += 300
+            screen.feed("\u001b[H@\r\n0\r\nA\r\nB\r\nC\r\nD".encodeToByteArray())
+            program.output()
+            assertTrue(program.tick(1.0 / 60))
+            assertTrue(program.stopSending())
+            val shown = program.displayedOffset
+            assertTrue(shown < -1f)
+            assertTrue(program.continueDrag(GridHit(3, 5, 90, 65)))
+            assertTrue(program.tick(1.0 / 60))
+            assertEquals(shown, program.displayedOffset, 0.0001f)
+            assertTrue(program.move(4.5f))
+            assertTrue(program.tick(1.0 / 60))
+            assertEquals(shown + 0.25f, program.displayedOffset, 0.0001f)
+            assertTrue(program.move(900f))
+            assertEquals(listOf("\u001b[<64;3;2M".repeat(6), "\u001b[<64;6;4M".repeat(4)), events.writes)
+            program.release(9000f)
+            assertTrue(program.stopSending())
+            var ticks = 0
+            do {
+                time += 16
+                ticks++
+            } while (program.tick(0.016) && ticks < 120)
+            assertTrue(ticks in 1..119)
+            assertEquals(2, events.writes.size)
+        }
+    }
+
+    @Test fun verifiedRowsCanFollowTheNextFingerUntilOutputExpiryOrRebinding() = onMain {
+        val before = "\u001b[?1002h\u001b[?1006hA\r\nB\r\nC\r\nQuestion\r\nAnswer\r\nEnter"
+        TerminalScreen(30, 6, initial = before.encodeToByteArray()).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            var time = 1000L
+            fun start(row: Int) = ProgramScroll(view, screen, GridHit(row, 2, 20, 18), 18f) { time }
+            val first = start(1)
+            assertTrue(first.move(18f))
+            screen.feed("\u001b[H@\r\nA\r\nB\r\nQuestion\r\nAnswer\r\nEnter".encodeToByteArray())
+            first.output()
+            first.release(0f)
+            repeat(70) { if (first.settledBand == null) first.tick(1.0 / 60) }
+            val band = checkNotNull(first.settledBand)
+            fun offset(row: Int): Float {
+                val next = start(row)
+                next.use(band)
+                assertTrue(next.move(3f))
+                assertTrue(next.tick(1.0 / 60))
+                return next.displayedOffset
+            }
+            assertEquals(1f / 6, offset(1), 0.0001f)
+            assertEquals(0f, offset(4), 0f)
+            time += 1600
+            assertEquals(0f, offset(1), 0f)
+            time -= 1600
+            screen.feed("\u001b[H!".encodeToByteArray())
+            assertEquals(0f, offset(1), 0f)
+            view.cancelInput()
+            assertEquals(0f, offset(1), 0f)
+            assertEquals(1, events.writes.size)
+        }
+    }
+
+    @Test fun lateBurstsKeepEveryPixelCoveredAndChromeFixedBetweenDraws() = onMain {
+        TerminalScreen(18, 24, initial = "\u001b[?1002h\u001b[?1006h\u001b[?25l".encodeToByteArray()).use { screen ->
+            val view = terminalView(screen, Events())
+            val h = view.painter.cellHeight
+            val w = view.painter.cellWidth * screen.columns
+            val bitmap = Bitmap.createBitmap(w, h * 24, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            fun feed(top: Int) {
+                val lines = List(22) { index ->
+                    val n = top + index
+                    "\u001b[48;5;" + (30 + n) + "m" + " row $n".padEnd(18) + "\u001b[0m"
+                }
+                screen.feed(("\u001b[H\u001b[43m" + "HEADER".padEnd(18) + "\u001b[0m\r\n" +
+                    lines.joinToString("\r\n") + "\r\n\u001b[41m" + "FOOTER".padEnd(18) + "\u001b[0m").encodeToByteArray())
+            }
+            feed(0)
+            var time = 1000L
+            val program = ProgramScroll(view, screen, GridHit(2, 2, 40, 40), 18f) { time }
+            assertTrue(program.draw(canvas, screen, screen.frame))
+            val header = bitmap.getPixel(w - 5, h / 2)
+            val footer = bitmap.getPixel(w - 5, 23 * h + h / 2)
+            val bg = view.painter.base(screen.frame)
+            assertTrue(program.move(-108f))
+            assertTrue(program.move(-36f))
+            program.release(0f)
+            time += 300
+            var shown = 0f
+            for (n in 1..4) {
+                feed(n * 2)
+                program.output()
+                assertTrue(program.tick(1.0 / 120))
+                val next = 2 * n - program.displayedOffset
+                assertTrue("moved from $shown to $next", next - shown in 0f..0.24f)
+                shown = next
+                time += 8
+            }
+            repeat(12) {
+                bitmap.eraseColor(0)
+                assertTrue(program.draw(canvas, screen, screen.frame))
+                assertEquals(header, bitmap.getPixel(w - 5, h / 2))
+                assertEquals(footer, bitmap.getPixel(w - 5, 23 * h + h / 2))
+                for (y in h until 23 * h) {
+                    val c = bitmap.getPixel(w - 5, y)
+                    assertTrue("uncovered or leaked chrome at $y", c != 0 && c != bg && c != header && c != footer)
+                }
+                time += 8
+                assertTrue(program.tick(1.0 / 120))
+            }
+        }
+    }
+
     @Test fun aSmallCorrectionCannotTurnIntoAnotherWheelWhenAQuestionRepaints() = onMain {
         for (speed in listOf(420f, 2400f, 8800f)) {
             val before = "\u001b[?1049h\u001b[?1002h\u001b[?1006hA\r\nB\r\nC\r\nQuestion\r\nAnswer\r\nEnter"
