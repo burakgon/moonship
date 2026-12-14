@@ -37,7 +37,7 @@ internal class ProgramScroll(
     private var coast = 0.0
     val isReleased get() = released != 0L
 
-    private val valid get() = view.screen === screen && view.acceptsInput && view.programScrollEnabled &&
+    private val valid get() = view.screen === screen && view.acceptsPointer && view.programScrollEnabled &&
         !view.readingHistory && view.selection == null && screen.alternate == alternate &&
         screen.tracksMouse && screen.columns == columns && screen.rows == rows
 
@@ -142,7 +142,7 @@ internal class ProgramScroll(
 
 internal fun TerminalView.sendWheel(steps: Int, point: GridHit, mods: Int = 0): Boolean {
     val live = screen ?: return false
-    if (steps == 0 || !programScrollEnabled || !acceptsInput || readingHistory) return false
+    if (steps == 0 || !programScrollEnabled || !acceptsPointer || readingHistory) return false
     val event = if (steps > 0) TerminalMouse.WHEEL_UP else TerminalMouse.WHEEL_DOWN
     val bytes = live.mouse(event, point.col, point.row, point.x, point.y, mods)
     if (bytes.isEmpty()) return false

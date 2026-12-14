@@ -104,7 +104,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             mode = Mode.SELECT
             view.parent?.requestDisallowInterceptTouchEvent(true)
         } else if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && view.screen?.tracksMouse == true &&
-            view.acceptsInput && !view.readingHistory && contact != null && e.modifiers() and TerminalKey.SHIFT == 0
+            view.acceptsPointer && !view.readingHistory && contact != null && e.modifiers() and TerminalKey.SHIFT == 0
         ) {
             mode = Mode.MOUSE
             mouse(e, TerminalMouse.PRESS)
@@ -115,7 +115,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private fun mouse(e: MotionEvent, event: Int) {
         val hit = view.projection?.hit(e.x, e.y, true) ?: return
         val live = view.screen ?: return
-        if (!view.acceptsInput || !live.tracksMouse) return
+        if (!view.acceptsPointer || !live.tracksMouse) return
         view.write(live.mouse(event, hit.col, hit.row, hit.x, hit.y, e.modifiers()))
     }
 
@@ -161,7 +161,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private fun lockAxis(dx: Float, dy: Float) {
         val screen = view.screen
         val ownsWheel = screen != null && view.programScrollEnabled && !view.readingHistory &&
-            view.acceptsInput && (screen.tracksMouse || screen.alternate)
+            view.acceptsPointer && (screen.tracksMouse || screen.alternate)
         val side = PaneSwipe.direction(dx, dy, startX, view.width, view.density,
             ownsWheel || pages.canScroll, !ownsWheel && !view.readingHistory)
         if (side != null && view.callbacks.canSwipe(side)) {

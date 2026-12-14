@@ -18,7 +18,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import java.util.Locale
 
 /**
  * A focus-neutral terminal surface for a View hierarchy or Compose AndroidView.
@@ -29,6 +28,7 @@ class TerminalView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0,
 ) : View(context, attrs, defStyleAttr) {
     private val input = TerminalInput(this)
+    private val firstGrid = FirstGridInput { callbacks.onInputRejected() }
     internal val pages = HistoryPages(this)
     private val touch = TerminalTouch(this)
     private val access = TerminalAccessibility(this)
@@ -55,6 +55,7 @@ class TerminalView @JvmOverloads constructor(
     var callbacks: TerminalCallbacks = object : TerminalCallbacks {}
         set(value) {
             if (field === value) return
+            if (awaitingScreen && firstGrid.pending) cancelInput()
             field = value
             if (lastSize == null) reportSize()
         }
@@ -81,13 +82,14 @@ class TerminalView @JvmOverloads constructor(
             field?.observe(observer, false)
             val restore = if (value != null && value.columns == field?.columns &&
                 value.history == field?.history && pages.reading) pages.currentTop else null
-            discardState()
+            val handoff = awaitingScreen && inputEnabled && !previewOnly && value != null
+            discardState(keepInput = handoff)
             field = value
             value?.observe(observer, true)
             updateProjection()
             if (restore != null && !previewOnly) pages.seek(restore)
             historyChanged()
-            restartEditor()
+            if (!handoff) restartEditor()
             if (value == null) lastSize = null
             access.contentChanged()
         }
@@ -99,6 +101,37 @@ class TerminalView @JvmOverloads constructor(
             cancelInput()
             isFocusableInTouchMode = value && !previewOnly
             isFocusable = value && !previewOnly
+            invalidate()
+        }
+
+    /**
+     * Host opt-in for the first grid of an already verified, connected target.
+     * Bind the completed matching screen before clearing this flag. Disable
+     * input synchronously on loss of the link. Never enable this for reconnects.
+     */
+    var awaitingScreen = false
+        set(value) {
+            checkTerminalThread()
+            if (field == value) return
+            field = value
+            if (value) {
+                firstGrid.begin()
+                cancelInput()
+                pages.bottom()
+            } else {
+                val destination = screen
+                val ticket = inputGeneration
+                val owner = callbacks
+                firstGrid.drain(
+                    valid = {
+                        !awaitingScreen && acceptsInput && ticket == inputGeneration &&
+                            destination === screen && owner === callbacks
+                    },
+                    send = { write(it.encode(checkNotNull(destination)), reportFailure = false) },
+                    onFailure = { owner.onInputRejected() },
+                )
+                if (destination == null) cancelInput()
+            }
             invalidate()
         }
 
@@ -154,7 +187,8 @@ class TerminalView @JvmOverloads constructor(
     val historyPosition get() = pages.position
     val readingHistory get() = pages.reading
     internal val pageStep get() = maxOf(1, (screen?.rows ?: 1) - 2)
-    internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && screen?.isClosed == false
+    internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && (awaitingScreen || screen?.isClosed == false)
+    internal val acceptsPointer get() = acceptsInput && !awaitingScreen
     internal val density get() = resources.displayMetrics.density
 
     init {
@@ -280,7 +314,7 @@ class TerminalView @JvmOverloads constructor(
             selection?.let { painter.highlight(canvas, f.first, f.columns, f.rows, it, search = false) }
             canvas.restoreToCount(save)
         }
-        val showCaret = !readingHistory && !previewOnly && selection == null && !touch.programMoving
+        val showCaret = !readingHistory && !previewOnly && !awaitingScreen && selection == null && !touch.programMoving
         val blinkCaret = showCaret && style.blinkCursor && frame.cursor != 0 && hasFocus()
         if (showCaret && (noMotion || !blinkCaret || blink || input.composing.isNotEmpty())) {
             painter.caret(canvas, frame, input.composing, caretBounds)
@@ -293,15 +327,18 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
-    private fun discardState() {
-        inputGeneration++
-        input.cancel()
+    private fun discardState(keepInput: Boolean = false) {
+        if (!keepInput) {
+            inputGeneration++
+            input.cancel()
+            firstGrid.cancel()
+            modifiers = 0
+            lockedModifiers = 0
+        }
         touch.cancel()
         pages.reset(notify = false)
         clearSelection()
         match = null
-        modifiers = 0
-        lockedModifiers = 0
         layers.clear()
         painter.clear()
         removeCallbacks(forceFrame)
@@ -359,6 +396,7 @@ class TerminalView @JvmOverloads constructor(
     fun cancelInput() {
         inputGeneration++
         input.cancel()
+        firstGrid.cancel()
         touch.cancel()
         val changed = modifiers != 0 || lockedModifiers != 0
         modifiers = 0
@@ -371,31 +409,19 @@ class TerminalView @JvmOverloads constructor(
         sendStroke(code, this.modifiers or modifiers, text, action)
 
     internal fun sendStroke(code: Int, mods: Int, text: String, action: Int): Boolean {
-        val live = screen
-        if (!acceptsInput || live == null) return reject()
-        val chars = if (mods and TerminalKey.SHIFT != 0 && text.length == 1) text.uppercase(Locale.ROOT) else text
-        var bytes = live.key(code, mods, chars, action)
-        // In the mobile bridge printable Alt input may be returned as typed
-        // text. An explicit terminal Alt chord still needs the legacy ESC prefix.
-        if (code == 0 && mods and TerminalKey.ALT != 0 && chars.isNotEmpty() &&
-            bytes.contentEquals(chars.encodeToByteArray())) bytes = byteArrayOf(27) + bytes
-        val ticket = inputGeneration
-        val ok = write(bytes)
-        if (ok && ticket == inputGeneration && action != TerminalKey.RELEASE) consumeModifiers()
-        return ok
+        require(code in 0..65535 && mods in 0..255 && action in 0..2)
+        return submit(TerminalCommand.Key(code, mods, text, action), consume = action != TerminalKey.RELEASE)
     }
 
     internal fun deleteKeys(code: Int, count: Int): Boolean {
-        if (count == 1) return sendKey(code)
-        val live = screen
-        if (!acceptsInput || live == null) return reject()
-        val first = live.key(code, modifiers)
-        val rest = live.key(code, lockedModifiers, action = TerminalKey.REPEAT)
-        val data = first.copyOf(first.size + rest.size * (count - 1))
-        for (i in 0 until count - 1) rest.copyInto(data, first.size + i * rest.size)
+        return submit(TerminalCommand.Delete(code, count, modifiers, lockedModifiers), consume = true)
+    }
+
+    private fun submit(command: TerminalCommand, consume: Boolean): Boolean {
+        if (!acceptsInput) return reject()
         val ticket = inputGeneration
-        val ok = write(data)
-        if (ok && ticket == inputGeneration) consumeModifiers()
+        val ok = if (awaitingScreen) firstGrid.offer(command) else write(command.encode(checkNotNull(screen)))
+        if (consume && ok && ticket == inputGeneration) consumeModifiers()
         return ok
     }
 
@@ -407,11 +433,8 @@ class TerminalView @JvmOverloads constructor(
     }
 
     fun paste(text: String, enter: Boolean = false): Boolean {
-        val live = screen
-        if (!acceptsInput || live == null) return reject()
         if (text.isEmpty()) return false
-        val data = live.paste(text)
-        return write(if (enter) data + live.key(TerminalKey.ENTER) else data)
+        return submit(TerminalCommand.Paste(text, enter), consume = false)
     }
 
     internal fun pasteClipboard(): Boolean {
@@ -426,8 +449,9 @@ class TerminalView @JvmOverloads constructor(
         return false
     }
 
-    internal fun write(bytes: ByteArray, wheel: Boolean = false): Boolean {
-        if (!acceptsInput || wheel && readingHistory) return if (wheel) false else reject()
+    internal fun write(bytes: ByteArray, wheel: Boolean = false, reportFailure: Boolean = true): Boolean {
+        if (awaitingScreen || wheel && readingHistory) return false
+        if (!acceptsInput) return if (wheel || !reportFailure) false else reject()
         if (bytes.isEmpty()) return true
         val ticket = inputGeneration
         val owner = callbacks
@@ -439,7 +463,7 @@ class TerminalView @JvmOverloads constructor(
             blink = true
         }
         val accepted = owner.onWrite(bytes, wheel)
-        if (!accepted && !wheel && ticket == inputGeneration && owner === callbacks) reject()
+        if (!accepted && reportFailure && !wheel && ticket == inputGeneration && owner === callbacks) reject()
         return accepted
     }
 
@@ -524,7 +548,7 @@ class TerminalView @JvmOverloads constructor(
     }
 
     internal fun tap(x: Float, y: Float) {
-        if (previewOnly) { performClick(); return }
+        if (previewOnly || awaitingScreen) { performClick(); return }
         if (selection != null) { clearSelection(); return }
         val grid = projection
         val hit = grid?.hit(x, y)
