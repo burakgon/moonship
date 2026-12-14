@@ -27,6 +27,7 @@ mod switcher;
 mod trail;
 pub mod updater;
 pub mod theme;
+mod text_field;
 pub mod window;
 
 use std::path::Path;
