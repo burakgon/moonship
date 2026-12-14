@@ -324,6 +324,22 @@ impl Viewer {
         Some(Switcher::terminals(entries))
     }
 
+    pub(super) fn sync_inbox(&mut self, view: View) {
+        let Some(inbox) = &mut self.inbox else { return };
+        if !inbox.ticking() { return; }
+        let Some(bar) = &self.bar else { return };
+        let mut sources = vec![(&self.connection, bar)];
+        for name in std::iter::once("local").chain(self.fleet.hosts.iter().map(|h| h.name.as_str())) {
+            if name != self.connection.name()
+                && let Some(p) = self.fleet.others.get(name).filter(|p| p.ready())
+            {
+                sources.push((&p.connection, &p.bar));
+            }
+        }
+        inbox.sync(view, &sources);
+        if !inbox.visible && !inbox.retain_drafts() { self.inbox = None; }
+    }
+
     pub(super) fn show_waiting(&mut self, view: View) {
         let next = |route: &Connection, bar: &Bar| {
             let id = bar.attention().first().copied()?;
@@ -493,6 +509,7 @@ impl Viewer {
             || self.renaming.is_some()
             || self.changes.is_some()
             || self.computers.is_some()
+            || self.inbox.as_ref().is_some_and(|i| i.visible)
     }
     pub(super) fn machine_input(&mut self, view: View, event: &Event) -> bool {
         if self.machine_blocked() {

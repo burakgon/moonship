@@ -630,6 +630,7 @@ impl Layout {
             unseen: self.unseen.iter().copied().collect(),
             helpers: self.helpers.clone(),
             focus: self.focus,
+            inbox_revision: self.consultations.revision(),
         }
     }
 
@@ -1186,6 +1187,7 @@ pub struct Sidebar {
     pub unseen: Vec<u32>,
     pub helpers: Helpers,
     pub focus: Option<u32>,
+    pub inbox_revision: u64,
 }
 
 impl Sidebar {
@@ -1203,6 +1205,7 @@ impl Sidebar {
         }
         self.helpers.write(w);
         w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
+        if self.inbox_revision != 0 { w.u64(self.inbox_revision); }
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -1219,7 +1222,7 @@ impl Sidebar {
         };
         let (pinned, unseen) = (ids()?, ids()?);
         let helpers = Helpers::read(r, &mut rows)?;
-        Some(Sidebar { rows, pinned, unseen, helpers, focus: r.u32()?.checked_sub(1) })
+        Some(Sidebar { rows, pinned, unseen, helpers, focus: r.u32()?.checked_sub(1), inbox_revision: r.u64().unwrap_or_default() })
     }
 }
 

@@ -21,7 +21,7 @@ const LINE: f64 = 21.;
 thread_local! {
     static FONT: Option<Font>=Font::system(Style::Entry.font().0,0.0).ok();
 }
-fn width(s: &str) -> f64 {
+pub(super) fn width(s: &str) -> f64 {
     if s.is_empty() {
         return 0.;
     }
@@ -79,7 +79,7 @@ impl Area {
     }
 }
 
-fn wrap(text: &str, room: f64, measure: impl Fn(&str) -> f64) -> Vec<Range<usize>> {
+pub(super) fn wrap(text: &str, room: f64, measure: impl Fn(&str) -> f64) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
     for part in text.split('\n') {

@@ -53,6 +53,10 @@ impl Core {
             Ok((turn, user))
         };
         let tab = matches!(call, Call::AskTab { .. } | Call::StartTab { .. });
+        let human = matches!(call, Call::HumanReply { .. });
+        if human && owner.is_some() {
+            return Err("reply as yourself from the App".into());
+        }
         let reply = match call {
             Call::Start { mut question, env } | Call::StartTab { mut question, env } => {
                 // Explicit user action in the App. Open in the same folder
@@ -91,12 +95,12 @@ impl Core {
                 let turn = lookup(&id)?;
                 Reply::Turns(if history { book.history(turn.terminal) } else { vec![turn.clone()] })
             }
-            Call::Reply { parent, id, text, key } => {
+            Call::Reply { parent, id, text, key } | Call::HumanReply { parent, id, text, key } => {
                 let (turn, user) = control(&id, parent)?;
                 // A clarification stays within the interrupted Ask or Task.
                 // begin_turn rechecks the sender's current authority too.
                 let question = Question { agent: format!("@{}", turn.terminal), text, key, ..turn.question.clone() };
-                self.begin_turn(question, Vec::new(), user, Some(&id), false)?
+                self.begin_turn(question, Vec::new(), user || human, Some(&id), false)?
             }
             Call::Overview => {
                 if owner.is_some() {

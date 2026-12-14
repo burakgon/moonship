@@ -107,10 +107,11 @@ pub enum Command {
     Review,
     Workspaces,
     OpenFolder,
+    AgentInbox,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 70] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -180,6 +181,7 @@ impl Command {
         Command::Review,
         Command::Workspaces,
         Command::OpenFolder,
+        Command::AgentInbox,
     ];
 
     pub fn browser_action(self) -> Option<&'static str> {
@@ -342,6 +344,7 @@ pub const APP: [Menu; 6] = [
             // Shift and Tab type the back tab.
             Do("Show Previous Terminal", Command::PreviousTerminal as isize, "\u{19}", CONTROL | SHIFT),
             Hidden(Command::PreviousTerminal as isize, "[", COMMAND | SHIFT),
+            Do("Agent Inbox…", Command::AgentInbox as isize, "i", COMMAND | OPTION),
             Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Do("Go to Terminal…", Command::GoToTerminal as isize, "p", COMMAND),
             Do("Navigate Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),

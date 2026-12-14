@@ -267,6 +267,18 @@ impl Book {
         }).collect()
     }
 
+    /// A Sidebar subscriber only needs a new Overview when a turn is
+    /// added, delivered or changes state. Content never rides the Sidebar.
+    pub fn revision(&self) -> u64 {
+        if self.0.is_empty() { return 0; }
+        let mut bytes = Vec::with_capacity(36 * self.0.len());
+        for turn in &self.0 {
+            bytes.extend_from_slice(turn.id.as_bytes());
+            bytes.extend([0, turn.state as u8, turn.unread.into(), turn.ran.into()]);
+        }
+        u64::from_le_bytes(*crate::sys::sha256(&bytes).first_chunk().unwrap()).max(1)
+    }
+
     pub fn inbox(&self, parent: u32) -> Vec<Turn> {
         self.0
             .iter()
@@ -475,6 +487,7 @@ pub enum Call {
     Report { id: String, state: State, answer: String, ran: bool },
     Say { task: bool, text: String, key: String },
     Reply { parent: u32, id: String, text: String, key: String },
+    HumanReply { parent: u32, id: String, text: String, key: String },
     Resume { parent: u32, id: String },
     Cancel { parent: u32, id: String, queued_only: bool },
     Pending,
@@ -519,8 +532,8 @@ impl Call {
             Self::Say { task, text, key } => {
                 w.u32(5).u32((*task).into()).str(text).str(key);
             }
-            Self::Reply { parent, id, text, key } => {
-                w.u32(7).u32(*parent).str(id).str(text).str(key);
+            Self::Reply { parent, id, text, key } | Self::HumanReply { parent, id, text, key } => {
+                w.u32(if matches!(self, Self::HumanReply { .. }) { 18 } else { 7 }).u32(*parent).str(id).str(text).str(key);
             }
             Self::Resume { parent, id } => {
                 w.u32(8).u32(*parent).str(id);
@@ -579,6 +592,7 @@ impl Call {
             15 => Self::AskTab { question: Question::read(r)?, env: r.strs()? },
             16 => Self::WaitInbox { parent: r.u32()?, millis: r.u32()? },
             17 => Self::StartTab { question: Question::read(r)?, env: r.strs()? },
+            18 => Self::HumanReply { parent: r.u32()?, id: r.str()?, text: r.str()?, key: r.str()? },
             _ => return None,
         })
     }

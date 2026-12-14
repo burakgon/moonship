@@ -448,6 +448,7 @@ pub struct Bar {
     /// How wide the user made the Sidebar, in points.
     width: f64,
     sidebar: Sidebar,
+    activity_revision: u64,
     facts: HashMap<u32, Facts>,
     /// The focus the Core last told: a change to it is followed, so that
     /// whoever moves it, the App shows it.
@@ -527,6 +528,7 @@ impl Bar {
             full_screen: false,
             width: size::WIDTH,
             sidebar: Sidebar::default(),
+            activity_revision: 0,
             facts: HashMap::new(),
             told_focus: None,
             asked: VecDeque::new(),
@@ -1253,6 +1255,7 @@ impl Bar {
         self.sidebar.clone_from(&told.sidebar);
         self.browsers.retain(|id| self.sidebar.contains(id));
         self.facts.clone_from(&told.facts);
+        self.activity_revision = self.activity_revision.wrapping_add(1);
         self.measured = false;
         drop(told);
         // The Core may coalesce a focus and a close into one report.
@@ -1335,6 +1338,10 @@ impl Bar {
             .map(|path| folder_name(path, &self.home))
             .unwrap_or_default()
     }
+
+    pub fn activity_revision(&self) -> u64 { self.activity_revision }
+
+    pub fn inbox_revision(&self) -> u64 { self.sidebar.inbox_revision }
 
     pub fn terminal_facts(&self, id: u32) -> Option<&Facts> {
         self.facts.get(&id)
@@ -1444,7 +1451,7 @@ impl Bar {
 
     /// What the Core told of each Terminal's Agent.
     pub fn heard(&self) -> impl Iterator<Item = Heard<'_>> {
-        self.facts.values().map(|facts| Heard { id: facts.id, marks: facts.marks, status: &facts.status })
+        self.facts.values().map(|facts| Heard { id: facts.id, marks: facts.marks, status: facts.attention_status() })
     }
 
     /// The user looks at Terminal `id`, or at none: whether that changes
@@ -1515,7 +1522,7 @@ impl Bar {
 
     pub fn needs_reply(&self, id: u32) -> bool {
         self.agent(id)
-            .is_some_and(|f| f.exited.is_none() && matches!(f.status.as_str(), "blocked" | "error"))
+            .is_some_and(|f| f.exited.is_none() && matches!(f.attention_status(), "blocked" | "error"))
     }
 
     fn unread_button(&self) -> Option<Rect> {
@@ -2031,6 +2038,7 @@ impl Bar {
             let mut name_end = end;
             if let (Some(facts), Some(status)) = (self.agent(id), status) {
                 let [r, g, b] = chrome.status[status];
+                let label = if facts.questions > 0 && facts.attention_kind() == "question" { "Reply" } else { STATUS_LABELS[status] };
                 let word = if self.words[status] > 0 {
                     self.words[status]
                 } else {
@@ -2040,13 +2048,13 @@ impl Bar {
                 let pill = Rect { x: end - word - 2 * px(size::PILL_X), y: entry.y + (entry.height - height) / 2, width: word + 2 * px(size::PILL_X), height };
                 marks.push(filled(pill, size::PILL / 2.0, [r, g, b, 0x19]));
                 marks.push(Mark::Label {
-                    text: Cow::Borrowed(STATUS_LABELS[status]),
+                    text: Cow::Borrowed(label),
                     style: Style::Note,
                     x: pill.x,
                     y: pill.y + px(size::PILL / 2.0 + 4.0),
                     width: pill.width.max(0) as u16,
                     align: Align::Center,
-                    color: theme.status_label(&facts.status),
+                    color: theme.status_label(facts.attention_status()),
                 });
                 name_end = pill.x - px(8.0);
             }
@@ -2146,18 +2154,22 @@ impl Bar {
 
     /// What an Agent last said.
     pub fn message(&self, id: u32) -> &str {
-        self.agent(id).map_or("", |facts| &facts.message)
+        self.agent(id).map_or("", |facts| match (facts.attention_kind(), facts.questions) {
+            ("question", 1) => "There’s a question for you",
+            ("question", 2..) => "There are questions for you",
+            _ => &facts.message,
+        })
     }
 
     /// The Alert sound of Terminal `id`'s current Status, if it needs the user.
     pub fn alert_sound(&self, id: u32) -> Option<super::alerts::Sound> {
-        self.agent(id).and_then(|facts| super::alerts::Sound::of(&facts.status))
+        self.agent(id).and_then(|facts| super::alerts::Sound::of(facts.attention_status()))
     }
 
     /// An Agent's Status, as an index into the theme's colors.
     fn status(&self, id: u32) -> Option<usize> {
         let facts = self.agent(id)?;
-        STATUSES.iter().position(|&s| s == facts.status)
+        STATUSES.iter().position(|&s| s == facts.attention_status())
     }
 
     /// What the window draws under its Terminals, on its own color, which

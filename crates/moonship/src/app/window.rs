@@ -36,6 +36,7 @@ use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
 use super::changes::{Changes, Notebooks, Outcome};
 use super::workspaces::{Workspaces, Outcome as WorkspaceOutcome};
+use super::agent_inbox::{Inbox, Outcome as InboxOutcome};
 use super::composer::{self, Action as Compose};
 use super::trail::Trail;
 use super::connection::Connection;
@@ -453,6 +454,7 @@ fn open(
         computers: None,
         changes: None,
         workspaces: None,
+        inbox: None,
         notebooks: Notebooks::default(),
         foregrounds: Arc::default(),
         copied: Arc::default(),
@@ -1061,6 +1063,7 @@ struct Viewer {
     computers: Option<super::computers::Map>,
     changes: Option<Changes>,
     workspaces: Option<Workspaces>,
+    inbox: Option<Inbox>,
     notebooks: Notebooks,
     foregrounds: pane::Foregrounds,
     app: App,
@@ -1143,6 +1146,7 @@ impl Handler for Viewer {
         if let Some(bar) = &mut self.bar {
             let covered = self.changes.is_some()
                 || self.workspaces.as_ref().is_some_and(|w| w.visible)
+                || self.inbox.as_ref().is_some_and(|i| i.visible)
                 || self.computers.is_some()
                 || self.screen.is_some()
                 || self.switching.is_some()
@@ -1175,6 +1179,44 @@ impl Viewer {
         for pane in &mut self.panes {
             pane.reclaim_size();
         }
+    }
+
+    fn open_agent_inbox(&mut self, view: View) {
+        if self.bar.is_none() { return; }
+        if let Some(inbox) = &mut self.inbox { inbox.reopen(); }
+        else { self.inbox = Some(Inbox::new()); }
+        self.pressed = None;
+        self.sync_inbox(view);
+        view.request_frame();
+    }
+
+    fn inbox_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(inbox) = self.inbox.as_mut().filter(|i| i.visible) else { return false };
+        let mut handled = true;
+        let response = match event {
+            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::AgentInbox | Command::Find | Command::SelectAll | Command::CloseTerminal)) => {
+                handled = false;
+                InboxOutcome::Close
+            }
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. }
+            | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Command(_) | Event::Left => {
+                inbox.input(view, event, self.size, self.glyphs.scale, &self.theme)
+            }
+            _ => return false,
+        };
+        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
+            reply_text(&view.pasteboard_text().unwrap_or_default());
+        }
+        if !matches!(response, InboxOutcome::Stay) {
+            inbox.visible = false;
+            if !inbox.retain_drafts() { self.inbox = None; }
+            native::set_pointer(Pointer::Arrow);
+            if let InboxOutcome::Visit(connection, id) = response {
+                self.visit_terminal(view, &connection, id);
+            }
+            view.request_frame();
+        }
+        handled
     }
 
     fn open_workspaces(&mut self, view: View, id: u32, browse: bool) {
@@ -1297,6 +1339,7 @@ impl Viewer {
         if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
             view.cancel_paste();
         }
+        if self.inbox.is_some() && self.inbox_input(view, &event) { return; }
         if self.workspaces.is_some() && self.workspace_input(view, &event) { return; }
         if self.changes.is_some() && self.changes_input(view, &event) { return; }
         if let Some(map) = &mut self.computers {
@@ -1598,6 +1641,7 @@ impl Viewer {
                             };
                             view.request_frame();
                         }
+                        Command::AgentInbox => self.open_agent_inbox(view),
                         Command::ShowWaitingAgent => self.show_waiting(view),
                         Command::NewPaneRight => self.new_pane(1),
                         Command::NewPaneBelow => self.new_pane(3),
@@ -2753,6 +2797,7 @@ impl Viewer {
             self.show_update(view, update);
             self.hear(view);
         }
+        self.sync_inbox(view);
         if let Some(alert) = self.alerts.due(Instant::now()) {
             self.deliver_alert(view, &self.connection.clone(), alert);
         }
@@ -3082,6 +3127,7 @@ impl Viewer {
             (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
             (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
             (held, 0x26) if held == COMMAND | OPTION => Command::Workspaces,
+            (held, 0x22) if held == COMMAND | OPTION => Command::AgentInbox,
             (held, 0x1f) if held == COMMAND | OPTION => Command::OpenFolder,
             (held, 0x05) if held == COMMAND | OPTION => Command::Review,
             (CONTROL, TAB) => Command::NextTerminal,
@@ -3490,6 +3536,7 @@ impl Viewer {
             MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
+        if let Some(i) = &self.inbox { rows.push_str(&i.describe(self.size, self.glyphs.scale, &self.theme)); }
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) { rows.push_str(&w.describe(bar, self.size, self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.size, self.glyphs.scale, &self.theme)); }
         if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
@@ -3579,6 +3626,7 @@ impl Viewer {
         if !items.is_empty() { items.push(MenuItem::Separator); }
         items.extend(self.provider_items(id));
         if matches!(items.last(), Some(MenuItem::Choice(..))) { items.push(MenuItem::Separator); }
+        items.push(MenuItem::Command("Agent Inbox…", Command::AgentInbox as isize, "i", modifiers::COMMAND | modifiers::OPTION));
         items.push(MenuItem::Command("New Helper", row_tag(id, ROW_HELPER), "", 0));
         items
     }
@@ -3773,6 +3821,9 @@ impl Viewer {
                 self.renaming = None;
                 let _ = self.requests.send((Request::Focus { id }, None));
             }
+            Ok((_, Reply::Failed { reason })) if message.separate && reason == "malformed request" => {
+                message.error = "Update this computer for new tabs or clear New tab.".into();
+            }
             Ok((_, Reply::Failed { reason })) => message.error = reason,
             _ => message.error = "Lost the Moonship connection".into(),
         }
@@ -3797,15 +3848,19 @@ impl Viewer {
         }
         let question = crate::consult::Question {
             parent: renaming.id, agent: message.provider.agent.clone(), model: message.selection(), task: message.task, text: renaming.draft.field.value.trim().into(),
-            cwd, key: crate::consult::receipt().unwrap_or_default()
+            cwd, key: String::new(),
         };
-        if let Err(reason) = question.check() {
-            message.error = reason;
-        } else {
-            // Opening a card only returns its Terminal number. Keep
-            // the request understood by 0.2.0 and 0.2.1 hosts.
-            let call = crate::consult::Call::Start { question, env };
-            let request = if self.connection.remote() { Request::LegacyConsult(call) } else { Request::Consult(call) };
+        let question = match message.prepare(question) {
+            Ok(q) => q, Err(reason) => { message.error = reason; return; }
+        };
+        {
+            let request = if message.separate {
+                Request::Consult(crate::consult::Call::StartTab { question, env })
+            } else {
+                // Old bridge hosts understand the original attached card.
+                let call = crate::consult::Call::Start { question, env };
+                if self.connection.remote() { Request::LegacyConsult(call) } else { Request::Consult(call) }
+            };
             let (send, receive) = mpsc::channel();
             if self.requests.send((request, Some(Asker::Reply(send)))).is_ok() {
                 message.waiting = Some(receive);
@@ -3851,7 +3906,10 @@ impl Viewer {
         }
         match key.code {
             ESCAPE => self.renaming = None,
-            0x30 if let Some(message) = &mut renaming.message => message.task = !message.task,
+            0x30 if let Some(message) = &mut renaming.message => {
+                if key.modifiers & modifiers::SHIFT != 0 { message.act(Compose::Separate); }
+                else { message.task = !message.task; }
+            }
             RETURN | ENTER if renaming.message.is_some() && key.modifiers & modifiers::SHIFT != 0 => renaming.type_in("\n"),
             RETURN | ENTER if renaming.message.is_some() => {if !key.repeat {self.send_message()}},
             RETURN | ENTER => {
@@ -4220,6 +4278,7 @@ impl Viewer {
                 align: Align::Center,
             });
         }
+        if let Some(i) = &self.inbox { i.draw(view, self.size, self.glyphs.scale, &self.theme, &mut over); }
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) {
             w.draw(view, bar, self.size, self.glyphs.scale, &self.theme, &mut over);
         }
@@ -4572,6 +4631,10 @@ impl Viewer {
             }
             ["browse-folders"] => {
                 self.handle(view, Event::Command(Command::OpenFolder as isize));
+                reply(Ok(()));
+            }
+            ["agent-inbox"] => {
+                self.handle(view, Event::Command(Command::AgentInbox as isize));
                 reply(Ok(()));
             }
             ["workspaces"] => {

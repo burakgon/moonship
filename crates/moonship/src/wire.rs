@@ -303,6 +303,20 @@ pub struct Facts {
 }
 
 impl Facts {
+    /// Interactive programs can wait for input while continuing to work.
+    /// Keep their own status intact for clients that track both signals.
+    pub fn attention_status(&self) -> &str {
+        if self.questions > 0 && self.exited.is_none() { "blocked" } else { &self.status }
+    }
+
+    pub fn attention_kind(&self) -> &str {
+        if self.status == "blocked" && matches!(self.kind.as_str(), "permission" | "auth") {
+            &self.kind
+        } else if self.questions > 0 && self.exited.is_none() {
+            "question"
+        } else { &self.kind }
+    }
+
     fn write(&self, w: &mut Writer) {
         w.u32(self.id).str(&self.title).str(&self.program);
         w.u32(u32::from(self.exited.is_some())).u32(self.exited.unwrap_or(0) as u32);

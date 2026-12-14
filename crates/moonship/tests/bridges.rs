@@ -313,6 +313,9 @@ fn changing_routes_keeps_the_original_computers_identity() {
     assert!(!pair.here.run(&["--on", "studio", "shutdown"]).status.success());
 }
 
+#[path = "agent_inbox/flows.rs"]
+mod agent_inbox;
+
 struct App {
     child: std::process::Child,
     output: std::io::BufReader<std::process::ChildStdout>,

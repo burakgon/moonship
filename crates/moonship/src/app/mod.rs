@@ -10,6 +10,7 @@ pub mod renderer;
 mod card;
 mod changes;
 mod workspaces;
+mod agent_inbox;
 mod close_card;
 mod computers;
 mod connection;

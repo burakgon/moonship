@@ -920,7 +920,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         Request::LegacyConsult(Call::Get { .. })
         | Request::Consult(
             Call::Get { .. } | Call::Inbox { .. } | Call::WaitInbox { .. } | Call::Overview
-            | Call::Reply { .. } | Call::Cancel { .. }
+            | Call::Reply { .. } | Call::HumanReply { .. } | Call::Cancel { .. }
             | Call::Resume { .. } | Call::Collected { .. },
         ) => {}
         // Neither protocol allows a Bridge to act as the running Helper.
