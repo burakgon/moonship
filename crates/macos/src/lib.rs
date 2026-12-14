@@ -13,6 +13,7 @@ pub mod block;
 pub mod browser;
 pub mod cf;
 pub mod color;
+pub mod direct;
 mod dispatch;
 mod dl;
 pub mod font;

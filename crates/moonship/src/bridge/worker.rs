@@ -22,7 +22,7 @@ fn private_file(path: &Path, data: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-fn device() -> io::Result<[u8; 16]> {
+pub(super) fn device() -> io::Result<[u8; 16]> {
     let settings = crate::settings::path().ok_or_else(|| io::Error::other("no configuration directory"))?;
     let dir = settings
         .parent()

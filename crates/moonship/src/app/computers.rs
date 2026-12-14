@@ -837,6 +837,10 @@ impl Map {
                 self.filter(None);
             }
             Action::Phone => {
+                #[cfg(target_os = "macos")]
+                if matches!(self.mode, Mode::List) && desktop::direct::pair() {
+                    return false;
+                }
                 self.start_job(view, "Preparing this computer…", None, |tx, _| {
                     let _ = tx.send(JobEvent::Finished(JobOutcome::Card(Box::new(
                         phone::Card::local(),

@@ -8,6 +8,7 @@ mod keys;
 mod pane;
 pub mod renderer;
 mod card;
+mod changes;
 mod close_card;
 mod computers;
 mod connection;

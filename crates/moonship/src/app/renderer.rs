@@ -92,6 +92,9 @@ pub enum Align {
 /// order, before them.
 #[derive(Debug, Clone)]
 pub enum Mark<'a> {
+    /// Clip the following overlay marks to a scrollable area. None
+    /// restores the whole window for the next layer.
+    Clip(Option<super::sidebar::Rect>),
     /// A rectangle, its corners rounded `radius` pixels.
     Rect { x: i32, y: i32, width: u16, height: u16, radius: u16, color: Rgba },
     /// A rectangle's shadow: its edge fades over `soft` pixels each way.
@@ -395,6 +398,7 @@ impl Renderer {
         let (mut under_views, mut under_over) = (0, 0);
         let ordinary = views.len() - usize::from(popup.is_some());
         let mut card = 0..0;
+        let mut clips = Vec::new();
         glyphs.begin_frame();
         let emptied = glyphs.emptied;
         for pass in 0..2 {
@@ -425,8 +429,13 @@ impl Renderer {
                 grids.push((offset, view.grid, start..quads.len()));
             }
             under_over = quads.len();
+            clips.clear();
             for mark in over {
-                draw_mark(mark, glyphs, &mut quads);
+                if let Mark::Clip(rect) = mark {
+                    clips.push((quads.len(), *rect));
+                } else {
+                    draw_mark(mark, glyphs, &mut quads);
+                }
             }
         }
         // The images each view shows, in two layers, under the text and
@@ -540,7 +549,25 @@ impl Renderer {
                     draw_ink(e, card.clone());
                     draw_views(e, ordinary..views.len());
                 }
-                draw_ink(e, under_over..quads.len());
+                let mut start = under_over;
+                for &(end, rect) in &clips {
+                    if start < end { draw_ink(e, start..end); }
+                    start = end;
+                    if let Some(r) = rect {
+                        let x = (r.x.max(0) as usize).min(size.0);
+                        let y = (r.y.max(0) as usize).min(size.1);
+                        let right = ((r.x + r.width).max(0) as usize).min(size.0);
+                        let bottom = ((r.y + r.height).max(0) as usize).min(size.1);
+                        if right > x && bottom > y {
+                            e.scissor(x, y, right - x, bottom - y);
+                        } else {
+                            start = quads.len();
+                        }
+                    } else {
+                        e.scissor(0, 0, size.0, size.1);
+                    }
+                }
+                draw_ink(e, start..quads.len());
             })?;
         Ok(slot.frame.insert(frame))
     }
@@ -816,6 +843,7 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
                 quads.push(place(&g, x, *y, pack(*color)));
             }
         }
+        Mark::Clip(_) => {}
         &Mark::Icon { icon, x, y, color } => {
             if let Some(g) = glyphs.icon(icon) {
                 quads.push(place(&g, x, y, u32::from_le_bytes(color)));

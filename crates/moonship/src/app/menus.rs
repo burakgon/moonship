@@ -102,10 +102,13 @@ pub enum Command {
     Computers,
     DevelopmentServers,
     ForwardedPorts,
+    Direct,
+    PairPhone,
+    Review,
 }
 
 impl Command {
-    const ALL: [Command; 64] = [
+    const ALL: [Command; 67] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -170,6 +173,9 @@ impl Command {
         Command::Computers,
         Command::DevelopmentServers,
         Command::ForwardedPorts,
+        Command::Direct,
+        Command::PairPhone,
+        Command::Review,
     ];
 
     pub fn browser_action(self) -> Option<&'static str> {
@@ -197,6 +203,8 @@ const MOONSHIP: Menu = Menu {
         Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
+        #[cfg(target_os = "macos")]
+        Do("Moonship Direct…", Command::Direct as isize, "", 0),
         Do("Set Up Agents…", Command::SetUpAgents as isize, "", 0),
         Separator,
         #[cfg(target_os = "macos")]
@@ -265,6 +273,8 @@ const VIEW: Menu = view!();
 /// The App's View menu, which puts the Sidebar away with Rex's key, its
 /// title saying what it does next, as Finder's and Mail's.
 const APP_VIEW: Menu = view!(
+    #[cfg(target_os = "macos")]
+    Do("Connect Phone…", Command::PairPhone as isize, "", 0),
     Do("Computers…", Command::Computers as isize, "", 0),
     Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
     Do("Hide Sidebar", Command::ToggleSidebar as isize, "/", COMMAND),
@@ -285,6 +295,7 @@ pub const APP: [Menu; 6] = [
             Do("New Helper", Command::NewHelper as isize, "t", COMMAND | OPTION),
             Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
+            Do("Review Changes…", Command::Review as isize, "g", COMMAND | OPTION),
             Separator,
             Do("New Browser Tab", Command::BrowserTab as isize, "", 0),
             Do(

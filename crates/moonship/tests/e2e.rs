@@ -15847,6 +15847,66 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
 }
 
 #[test]
+fn review_changes_stages_only_the_preview_and_never_sends_a_draft() {
+    let ms = Moonship::with_agents();
+    let project = ms.dir.join("work");
+    std::fs::create_dir(&project).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("/usr/bin/git").current_dir(&project).env("HOME", ms.dir.join("home"))
+            .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").args(args).output().unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    let file = project.join("İstanbul.txt");
+    std::fs::write(&file, "one\n").unwrap();
+    git(&["add", "."]);
+    git(&["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "start"]);
+    std::fs::write(&file, "two\n").unwrap();
+    let opened = ms.command(&["open", "--", "/bin/cat"]).current_dir(&project).output().unwrap();
+    assert!(opened.status.success());
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 1100 740"), "ok");
+    let button = format!("{id}.changes");
+    let first = app.describe_until(|d| d.find("button", &button).is_some());
+    app.click_at(first.center("button", &button));
+    let patch = app.describe_until(|d| d.find("change", "stage").is_some());
+    assert!(app.ask("copy").contains("+two"));
+    app.click_at(patch.center("change", "stage"));
+    let confirm = app.describe_until(|d| d.find("change", "confirm").is_some());
+    assert!(git(&["diff", "--cached"]).is_empty());
+    std::fs::write(&file, "three\n").unwrap();
+    app.click_at(confirm.center("change", "confirm"));
+    let retry = app.describe_until(|d| d.find("change", "refresh").is_some() && d.find("change", "stage").is_none());
+    assert!(git(&["diff", "--cached"]).is_empty());
+    app.click_at(retry.center("change", "refresh"));
+    let patch = app.describe_until(|d| d.find("change", "stage").is_some());
+    assert!(app.ask("copy").contains("+three"));
+    app.click_at(patch.center("change", "stage"));
+    let confirm = app.describe_until(|d| d.find("change", "confirm").is_some());
+    app.click_at(confirm.center("change", "confirm"));
+    app.describe_until(|d| d.find("change", "stage").is_some() && d.find("change", "confirm").is_none());
+    assert!(git(&["diff", "--cached"]).contains("+three"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "three\n");
+    assert_eq!(app.ask("resize 470 520"), "ok");
+    let narrow = app.describe_until(|d| d.find("change-file", "0").is_some() && d.find("change", "stage").is_none());
+    app.click_at(narrow.center("change", "search"));
+    assert_eq!(app.ask("paste İstanbul"), "ok");
+    let found = app.describe_until(|d| d.find("change-file", "0").is_some() && d.find("change", "clear").is_some());
+    app.click_at(found.center("change-file", "0"));
+    let detail = app.describe_until(|d| d.find("change", "stage").is_some() && d.find("change", "files").is_some());
+    assert!(detail.find("change-file", "0").is_none());
+    app.click_at(detail.center("change", "draft"));
+    let agents = app.describe_until(|d| d.find("change-agent", "0").is_some());
+    app.click_at(agents.center("change-agent", "0"));
+    app.describe_until(|d| d.find("changes", &id).is_none());
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    assert_eq!(ms.ok(&["layout"]).trim(), format!("tab {id}"));
+    assert!(!ms.ok(&["read", &id]).contains("three"));
+}
+
+#[test]
 fn command_palette_runs_the_matching_menu_action_without_typing_into_the_terminal() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "exec cat"]);

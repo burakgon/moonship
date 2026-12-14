@@ -492,6 +492,7 @@ impl Viewer {
             || self.closing.is_some()
             || self.switching.is_some()
             || self.renaming.is_some()
+            || self.changes.is_some()
             || self.computers.is_some()
     }
     pub(super) fn machine_input(&mut self, view: View, event: &Event) -> bool {

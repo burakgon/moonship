@@ -41,6 +41,7 @@ pub enum Button {
     /// below it, as ⇧⌘D does.
     Right(u32),
     Browser(u32),
+    Review(u32),
     Below(u32),
     /// Closes Terminal `id`, as ⌘W does: asking first if that would end a
     /// program's work. From its card, or from its row.
@@ -69,6 +70,7 @@ impl Button {
             Button::Update => Icon::Plus,
             Button::NewHelper(_) => Icon::NewHelper,
             Button::Browser(_) => Icon::Browser,
+            Button::Review(_) => Icon::Branch,
             Button::Hide(_) => Icon::Down,
             Button::Detach(_) => Icon::Detach,
             Button::Agents(_) | Button::Mode(_) | Button::Send(_) | Button::Stop(_) | Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
@@ -95,6 +97,7 @@ impl Button {
             Button::Hide(id) => format!("{id}.hide"),
             Button::Detach(id) => format!("{id}.detach"),
             Button::Browser(id) => format!("{id}.browser"),
+            Button::Review(id) => format!("{id}.changes"),
             Button::Right(id) => format!("{id}.right"),
             Button::Below(id) => format!("{id}.below"),
             Button::Close(id) => format!("{id}.close"),
@@ -895,6 +898,12 @@ impl Bar {
             _ if over => chrome.label,
             _ => chrome.secondary,
         };
+        if matches!(button, Button::Review(_)) && at.width > at.height {
+            let mut p = super::card::Paint { marks, scale: self.scale };
+            p.icon(Rect { width:px(24.),..at }, Icon::Branch, [r,g,b]);
+            p.text(Rect { x:at.x+px(23.), width:at.width-px(23.),..at }, "Changes", Style::Message, Align::Start, [r,g,b]);
+            return;
+        }
         if let Button::Agents(id) = button {
             let mut p = super::card::Paint { marks, scale:self.scale };
             if !over && self.selection() == Some(id) { p.fill(p.inset(at,0.,1.),7.,chrome.group); }
@@ -951,9 +960,9 @@ impl Bar {
         let mut buttons = Vec::new();
         let id = shown.id;
         let actions: &[Button] = if self.parent(id).is_some() {
-            &[Button::Hide(id), Button::Browser(id), Button::Detach(id), Button::NewHelper(id)]
+            &[Button::Hide(id), Button::Browser(id), Button::Detach(id), Button::NewHelper(id), Button::Review(id)]
         } else {
-            &[Button::Close(id), Button::Browser(id), Button::Below(id), Button::Right(id), Button::NewHelper(id)]
+            &[Button::Close(id), Button::Browser(id), Button::Below(id), Button::Right(id), Button::NewHelper(id), Button::Review(id)]
         };
         let reserve = if self.children(id).is_empty() { 0 } else { px(42.0) };
         for &button in actions {
@@ -967,8 +976,11 @@ impl Bar {
             if end - side < least {
                 break;
             }
-            buttons.push((button, Rect { x: end - side, y: header.y + (header.height - side) / 2, width: side, height: side }));
-            end -= side;
+            let width = if matches!(button, Button::Review(_)) && end - px(88.) >= text_x + px(264.) + reserve {
+                px(88.)
+            } else { side };
+            buttons.push((button, Rect { x: end - width, y: header.y + (header.height - side) / 2, width, height: side }));
+            end -= width;
         }
         let width = px(142.0);
         if self.facts.get(&id).is_some_and(|f| f.conversation) && end - width >= text_x + px(90.0) + reserve {
@@ -2774,7 +2786,7 @@ mod tests {
         bar.lay_out((260 + 1200 + 8, 700), 1.0);
         bar.measure(&mut glyphs(1.0));
         bar.look_at(1);
-        assert_eq!(buttons(&bar), ["1.close", "1.below", "1.right", "1.new-helper", "1.agents"]);
+        assert_eq!(buttons(&bar), ["1.close", "1.below", "1.right", "1.new-helper", "1.changes", "1.agents"]);
         let at_one = folders(&bar);
         assert_eq!(at_one.len(), 2, "{at_one:?}");
         // Each folder ends before where its card's buttons go, shown or not.
@@ -2799,13 +2811,13 @@ mod tests {
                 _ => Icon::Close,
             };
             let side = (14.0 * bar.scale).round() as i32;
-            bar.card_buttons_shown().into_iter().filter(|(button, _)| !matches!(button, Button::Agents(_)))
+            bar.card_buttons_shown().into_iter().filter(|(button, _)| !matches!(button, Button::Agents(_) | Button::Review(_)))
                 .map(|(button, at)| (icon(button), at.x + (at.width - side) / 2, at.y + (at.height - side) / 2)).collect()
         };
         assert_eq!(drawn(&bar), centered(&bar));
         // Keys going to the other, its card shows them, and nothing moves.
         bar.look_at(2);
-        assert_eq!(buttons(&bar), ["2.close", "2.below", "2.right", "2.new-helper", "2.agents"]);
+        assert_eq!(buttons(&bar), ["2.close", "2.below", "2.right", "2.new-helper", "2.changes", "2.agents"]);
         assert_eq!(folders(&bar), at_one);
         assert_eq!(drawn(&bar), centered(&bar));
         // Alone in a narrow Main area, a card's header keeps its icon, and
@@ -2815,7 +2827,7 @@ mod tests {
         // a point.
         bar.sidebar.rows = vec![Node::Terminal(1)];
         let wanted: [(usize, &[&str]); 8] = [
-            (400, &["1.close", "1.below", "1.right", "1.new-helper", "1.agents"]),
+            (400, &["1.close", "1.below", "1.right", "1.new-helper", "1.changes", "1.agents"]),
             (155, &["1.close", "1.below", "1.right"]),
             (154, &["1.close", "1.below"]),
             (129, &["1.close", "1.below"]),
@@ -2835,7 +2847,7 @@ mod tests {
                 let header = bar.shown[0].header;
                 let end = bar.card_buttons_shown().last().map_or(header.x + header.width, |(_, first)| first.x);
                 let labels = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
-                    Mark::Label { x, y, width, style, text, .. } if text != "Agents ▾" && header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width), matches!(style, Style::Title))),
+                    Mark::Label { x, y, width, style, text, .. } if text != "Agents ▾" && text != "Changes" && header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width), matches!(style, Style::Title))),
                     _ => None,
                 });
                 for (x, width, title) in labels.collect::<Vec<_>>() {
@@ -2847,7 +2859,7 @@ mod tests {
             }
         }
         // A card too low for them has none.
-        for (high, shown) in [(26, 5), (25, 0)] {
+        for (high, shown) in [(26, 6), (25, 0)] {
             bar.lay_out((260 + 400 + 8, 8 + high + 8), 1.0);
             bar.look_at(1);
             assert_eq!(buttons(&bar).len(), shown, "{high} high");

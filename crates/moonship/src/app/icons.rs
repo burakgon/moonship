@@ -21,6 +21,7 @@ pub enum Icon {
     /// divided across or down.
     Computers,
     Monitor,
+    Branch,
     Server,
     Pencil,
     Copy,
@@ -123,7 +124,7 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
         Icon::Computers
-        | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash | Icon::Copy
+        | Icon::Branch | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash | Icon::Copy
         | Icon::Power | Icon::More
         | Icon::Search
         | Icon::Browser
@@ -145,6 +146,19 @@ pub fn size(icon: Icon) -> (f64, f64) {
 fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
     let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
     let parts = match icon {
+        Icon::Branch => {
+            let mut path = vec![
+                line((3.5, 4.75), (3.5, 9.25), 1.35),
+                line((10.5, 4.75), (10.5, 5.5), 1.35),
+                line((10.5, 5.5), (9.5, 6.6), 1.35),
+                line((9.5, 6.6), (5., 7.5), 1.35),
+                line((5., 7.5), (3.5, 9.25), 1.35),
+            ];
+            for center in [(3.5, 3.), (3.5, 11.), (10.5, 3.)] {
+                path.push(Part { form: Form::Arc { center, radius: 1.7, from: 0., to: TAU, width: 1.35 }, ink: 1.0 });
+            }
+            path
+        }
         Icon::Plus => vec![line((7.0, 2.2), (7.0, 11.8), 1.6), line((2.2, 7.0), (11.8, 7.0), 1.6)],
         Icon::Monitor | Icon::Server | Icon::Copy => {
             let mut parts = vec![];
