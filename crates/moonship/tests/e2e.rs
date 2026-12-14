@@ -3982,7 +3982,7 @@ fn an_agent_chosen_in_the_header_opens_as_an_interactive_helper() {
     let button = format!("{parent}.new-helper");
     let shown = app.describe_until(|d| d.find("button", &button).is_some());
     right_click(&mut app, shown.center("button", &button), "");
-    assert_eq!(context_shown(&mut app), ["New Helper", "Message Claude Code…", "Message Codex…", "Message OpenCode…", "Message Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
+    assert_eq!(context_shown(&mut app), ["New Agent Tab…", "New Helper", "Message Claude Code…", "Message Codex…", "Message OpenCode…", "Message Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
     assert_eq!(app.ask("context-choose Codex"), "ok");
     let shown = app.describe_until(|d| rows(d).len() == 2);
     let child = rows(&shown)[1].clone();
@@ -11413,7 +11413,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     named.sort_unstable();
     named.dedup();
     assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "close", "find", "focus", "help", "history",
-        "inbox", "join", "layout", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "status", "unqueue", "wait", "write"]);
+        "inbox", "join", "layout", "mcp", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "status", "unqueue", "wait", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }
