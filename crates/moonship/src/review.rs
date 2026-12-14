@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 mod history;
 pub use history::{Catalog, Revision};
 mod transport;
+pub mod tools;
 pub mod workspaces;
 pub use transport::{Answer, Call, run, serve};
 #[cfg(test)]

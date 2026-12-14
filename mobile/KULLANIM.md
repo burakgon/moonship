@@ -348,6 +348,11 @@ kesilirse yeniden denemeden önce listede yeni klasörü kontrol et.
    ilgili seçeneği aç. Codex, soru takibi için yazdığın istemleri de
    bilgisayardaki bildirim aracına iletir. Moonship metni saklamaz.
    Tarayıcı izniyle ajan bu sekmedeki oturum açılmış sayfalara erişebilir.
+   Bilgisayarda Moonship 0.13.0 veya daha yeni bir sürüm varsa **Git
+   değişikliklerini paylaş** seçeneğiyle ajan dosya farklarını, geçmişi ve
+   çalışma ağaçlarının adlarını okuyabilir. Bu araçlar Git’te değişiklik
+   yapamaz. **Diğer** bölümünde seçtiğin izinler kopyalanan komuta eklenir.
+   Komutu istemcine kaydedersen bu seçimler sonraki açılışlarda da geçerlidir.
 4. **Aç** düğmesi yeni bir terminal oluşturur. Bağlantıda sorun yaşanırsa
    **Aynı sekmeyi tekrar dene** ile önceki isteği kontrol et. Bilgisayarı
    yeniden başlattıysan önce açık sekmelere bak.

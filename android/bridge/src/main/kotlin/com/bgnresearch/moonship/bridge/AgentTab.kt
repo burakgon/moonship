@@ -10,6 +10,7 @@ data class AgentTab(
     val program: AgentProgram,
     val browser: Boolean = false,
     val questions: Boolean = false,
+    val gitReview: Boolean = false,
 ) {
     val valid get() = parent > 0 && folder.startsWith('/') && folder.none(Char::isISOControl) &&
         folder.toByteArray().let { it.size <= 16_384 && it.decodeToString() == folder } &&
@@ -27,7 +28,9 @@ class TabAttempt internal constructor(val tab: AgentTab, internal val key: Strin
     val request = Request.command(54, tab.parent) {
         string(tab.folder)
         string(tab.program.command)
-        int((if (tab.browser) 1 else 0) or (if (tab.questions) 2 else 0))
+        val flags = (if (tab.browser) 1 else 0) or
+            (if (tab.questions) 2 else 0) or (if (tab.gitReview) 4 else 0)
+        int(flags)
         string(key)
     }
 

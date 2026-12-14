@@ -12,6 +12,7 @@ pub enum Type {
     Integer(i32, i32),
     Choice(&'static [&'static str]),
     Topic,
+    GitKey,
     Receipt,
     RequestKey,
 }
@@ -27,6 +28,7 @@ impl Type {
             }
             Self::Topic => choices(TOPICS.iter().map(|t| quoted(t.key)).collect()),
             Self::Choice(values) => choices(values.iter().map(|s| quoted(s)).collect()),
+            Self::GitKey => r#""type":"string","pattern":"^[0-9a-f]{64}$""#.into(),
             Self::Receipt => r#""type":"string","pattern":"^[0-9a-f]{32}$""#.into(),
             Self::RequestKey => r#""type":"string","pattern":"^[A-Za-z0-9._-]{1,96}$""#.into(),
         }
@@ -46,6 +48,7 @@ impl Type {
                         Self::Text => true,
                         Self::Topic => TOPICS.iter().any(|t| t.key == s),
                         Self::Choice(values) => values.contains(&s),
+                        Self::GitKey => crate::review::tools::decode(s).is_ok(),
                         Self::Receipt => {
                             s.len() == 32
                                 && s.bytes()

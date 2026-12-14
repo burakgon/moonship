@@ -372,7 +372,10 @@ fn new_agent_tab_explains_options_and_sends_them_only_to_the_chosen_client() {
     maybe_save_frame(&mut app, &c.0, "launch-home");
     app.click("inbox questionswitch");
     see(&mut app, "inbox grant questions");
+    app.click("inbox reviewswitch");
+    see(&mut app, "inbox grant review");
     app.click("inbox choose opencode");
+    assert!(!app.scene().contains("inbox grant review"));
     assert!(!app.scene().contains("inbox questionswitch "));
     assert!(!app.scene().contains("inbox grant questions"));
     app.click("inbox choose codex");
@@ -383,13 +386,18 @@ fn new_agent_tab_explains_options_and_sends_them_only_to_the_chosen_client() {
     maybe_save_frame(&mut app, &c.0, "launch-options");
     app.ask("resize 1120 740");
     app.click("inbox questionswitch");
+    app.click("inbox reviewswitch");
+    see(&mut app, "inbox grant review");
+    maybe_save_frame(&mut app, &c.0, "launch-review");
     app.click("inbox starttab");
     see(&mut app, "pane 2 ");
     until(|| c.ok(&["read", "2"]).contains("Interactive client ready"));
     assert!(!app.scene().contains("agent-inbox "));
     let flags = std::fs::read_to_string(c.0.join("launch-options")).unwrap();
     assert!(
-        flags.contains("moonship_tab") && flags.contains("codex-question"),
+        flags.contains("moonship_tab")
+            && flags.contains("codex-question")
+            && flags.contains("--review"),
         "{flags}"
     );
     assert!(!flags.contains("--browser"));
@@ -453,11 +461,21 @@ fn other_clients_can_copy_stdio_setup_and_recheck_before_their_first_launch() {
     see(&mut app, "inbox copymcp ");
     assert!(!app.scene().contains("inbox starttab "));
     app.click("inbox copymcp");
+    see(&mut app, "inbox command copied");
+    app.click("inbox reviewswitch");
+    see(&mut app, "inbox grant review");
+    assert!(!app.scene().contains("inbox command copied"));
+    app.click("inbox browserswitch");
+    see(&mut app, "inbox grant browser");
+    app.click("inbox copymcp");
+    see(&mut app, "inbox command copied");
     maybe_save_frame(&mut app, &c.0, "launch-mcp");
     interactive_tools(&c, "pi");
     app.click("inbox reloadapps");
     see(&mut app, "inbox choose pi ");
     app.click("inbox choose pi");
+    assert!(!app.scene().contains("inbox grant review"));
+    assert!(!app.scene().contains("inbox grant browser"));
     app.click("inbox browserswitch");
     see(&mut app, "inbox grant browser");
     app.click("inbox reloadapps");
@@ -494,8 +512,11 @@ fn changing_directory_with_the_picker_open_drops_all_choices_before_launch() {
     app.click("inbox choose codex");
     app.click("inbox browserswitch");
     see(&mut app, "inbox grant browser");
+    app.click("inbox reviewswitch");
+    see(&mut app, "inbox grant review");
     c.ok(&["write", "1", "\r"]);
     see(&mut app, "inbox stale source");
+    assert!(!app.scene().contains("inbox grant review"));
     assert!(!app.scene().contains("inbox grant browser"));
     assert!(!app.scene().contains("inbox starttab "));
     maybe_save_frame(&mut app, &c.0, "launch-stale");

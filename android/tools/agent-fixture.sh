@@ -8,9 +8,33 @@ case "${1:-}" in
     # Report grants only. Never echo provider arguments or environment.
     browser=${MOONSHIP_TAB_BROWSER:-0}
     questions=${MOONSHIP_TAB_QUESTIONS:-0}
+    review=${MOONSHIP_TAB_REVIEW:-0}
+    case " $* ${OPENCODE_CONFIG_CONTENT:-} " in *--review*) review=1 ;; esac
     case " $* ${OPENCODE_CONFIG_CONTENT:-} " in *--browser*) browser=1 ;; esac
     case " $* " in *" --settings "*|*"hooks.UserPromptSubmit="*) questions=1 ;; esac
-    printf 'Interactive %s B%s Q%s\n' "${0##*/}" "$browser" "$questions"
+    printf 'Interactive %s B%s Q%s R%s\n' "${0##*/}" "$browser" "$questions" "$review"
+    # Only the disposable emulator project has this path and marker.
+    # Exercise the local tools sent to the synthetic MCP client. Report
+    # only the test outcome, never the provider arguments or file contents.
+    case "$PWD" in
+      /home/guest/Orbit-*)
+        if [ "$review" = 1 ] && [ -d .git ]; then
+          "${MOONSHIP_EXE:?}" mcp --review <<'MS' | python3 -I -c '
+import json, sys
+responses = {event["id"]:event["result"] for event in map(json.loads, sys.stdin)}
+tools = {tool["name"] for tool in responses[1]["tools"]}
+required = {"moonship_" + name for name in ("changes", "patch", "revisions", "worktrees")}
+assert required <= tools and "orbit.kt" in json.dumps(responses[2])
+print("Local review available")
+'
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"tools/list"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"moonship_changes","arguments":{}}}
+MS
+        fi
+        ;;
+    esac
     exec /bin/sh -i
     ;;
   resume|--resume|--session)

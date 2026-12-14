@@ -137,10 +137,11 @@ const SIGNAL:Tool=Tool{name:"signal",purpose:"Show or resolve a reminder for you
 struct Scope {
     snapshot: Snapshot,
     client: Option<consult::ToolClient>,
+    project: Option<crate::review::tools::Project>,
     catalog: Vec<&'static Tool>,
 }
 impl Scope {
-    fn here(browser: bool) -> Self {
+    fn here(access: super::Access, listing: bool) -> Self {
         let turn = std::env::var("MOONSHIP_TURN").unwrap_or_default();
         let snapshot = Snapshot::for_tools(&turn);
         let mut catalog = vec![&GUIDE];
@@ -149,6 +150,12 @@ impl Scope {
             terminal: c.terminal,
             turn,
         });
+        let project = access.project.filter(|bound| {
+            client.as_ref().is_some_and(|c| !listing || crate::review::tools::Project::open(c).as_ref() == Ok(bound))
+        });
+        if project.is_some() {
+            catalog.extend(super::project::TOOLS);
+        }
         if let Some(c) = ctx {
             catalog.extend([
                 &AGENTS, &INBOX, &RESULT, &HISTORY, &COLLECT, &REPLY, &CANCEL, &RESUME,
@@ -161,21 +168,22 @@ impl Scope {
             }
             if snapshot.can_signal() {
                 catalog.push(&SIGNAL);
-                if browser && snapshot.browser_available() {
+                if access.browser && snapshot.browser_available() {
                     catalog.extend(super::pages::TOOLS)
                 }
             }
         }
         Self {
-            snapshot,
+            snapshot: snapshot.with_review(project.is_some()),
             client,
+            project,
             catalog,
         }
     }
 }
 
-pub fn list(browser: bool) -> String {
-    Scope::here(browser)
+pub fn list(access: super::Access) -> String {
+    Scope::here(access, true)
         .catalog
         .iter()
         .map(|s| s.schema())
@@ -208,13 +216,13 @@ impl Output {
     }
 }
 pub fn call(
-    browser: bool,
+    access: super::Access,
     source: &str,
     name: &str,
     arguments: Option<&Value>,
 ) -> Option<Result<Output, String>> {
     let name = name.strip_prefix("moonship_")?;
-    let scope = Scope::here(browser);
+    let scope = Scope::here(access, name == "capabilities");
     let tool = scope.catalog.iter().find(|t| t.name == name)?;
     Some(
         tool.validate(source, arguments)
@@ -230,6 +238,11 @@ fn run(scope: &Scope, name: &str, a: &Args<'_>) -> Result<Output, String> {
         .client
         .as_ref()
         .ok_or("Run from your own Moonship Terminal")?;
+    if let Some(project) = scope.project
+        && super::project::TOOLS.iter().any(|tool| tool.name == name)
+    {
+        return super::project::run(client, project, name, a);
+    }
     let parent = client.terminal;
     let id = a.text("id");
     let key = a.text("key");

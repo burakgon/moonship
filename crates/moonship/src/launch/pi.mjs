@@ -8,6 +8,7 @@ export default function connect(pi) {
     if (!exe || !process.env.MOONSHIP_TERMINAL) return;
     const args = ["mcp"];
     if (process.env.MOONSHIP_TAB_BROWSER === "1") args.push("--browser");
+    if (process.env.MOONSHIP_TAB_REVIEW === "1") args.push("--review");
     if (typeof pi.registerMcpServer === "function") {
         pi.registerMcpServer("moonship_tab", {
             command: exe, args, exposure: "direct",

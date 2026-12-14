@@ -5,6 +5,8 @@
 # Linux release archive to run the opt-in desktop Chromium smoke test.
 # MOONSHIP_TEST_AVD_SOCKET can point at a separate, isolated AVD test
 # socket. The test host never connects to a system ADB server.
+# MOONSHIP_TEST_VIDEO accepts the output directory from video-fixture.sh.
+# Only the four generated test files are mounted and no screen is captured.
 # The control directory contains a short-lived credential. Never print it.
 set -euo pipefail
 umask 077
@@ -24,6 +26,15 @@ install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/config/moonship
 for tool in xcrun devicehubctl adb; do
     install -m 700 -- "$(dirname "$0")/simulator-fixture.py" "$root/home/bin/$tool"
 done
+patterns=()
+if [[ -n "${MOONSHIP_TEST_VIDEO:-}" ]]; then
+    [[ "$MOONSHIP_TEST_VIDEO" = /* && -d "$MOONSHIP_TEST_VIDEO" ]]
+    for name in catalog adaptive sharp lowData; do
+        file="$MOONSHIP_TEST_VIDEO/$name.bin"
+        [[ -f "$file" && ! -L "$file" ]]
+        patterns+=(--ro-bind "$file" "/patterns/$name.bin")
+    done
+fi
 lab=()
 if [[ "${MOONSHIP_TEST_VIEWS:-}" == 1 ]]; then
     install -m 700 -- "$(dirname "$0")/terminal-fixture.py" "$root/home/bin/nav-client"
@@ -57,7 +68,7 @@ exec bwrap --unshare-all --share-net --die-with-parent --new-session \
     --ro-bind "$root/passwd" /etc/passwd --ro-bind "$root/group" /etc/group \
     --ro-bind "$root/hosts" /etc/hosts --dev /dev --proc /proc --tmpfs /tmp \
     --bind "$root/home" /home/guest --bind "$root/control" /control \
-    "${desktop[@]}" "${lab[@]}" --ro-bind "$root/test-host" /test-host \
+    "${desktop[@]}" "${lab[@]}" "${patterns[@]}" --ro-bind "$root/test-host" /test-host \
     --chdir /home/guest --clearenv --setenv PATH /home/guest/bin:/usr/bin --setenv HOME /home/guest \
     --setenv MOONSHIP_RUNTIME_DIR /home/guest/runtime --setenv MOONSHIP_SETTINGS /home/guest/config/settings \
     --setenv MOONSHIP_RESTORE /home/guest/state --setenv XDG_CONFIG_HOME /home/guest/config \

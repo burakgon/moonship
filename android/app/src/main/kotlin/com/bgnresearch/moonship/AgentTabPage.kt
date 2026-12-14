@@ -53,13 +53,19 @@ internal class AgentTabPage(private val source: Session) : TaskPanel(), PrivateP
     }
 
     fun select(program: AgentProgram) {
-        if (editable && program in installed && program != tab?.program) tab = AgentTab(id, folder, program)
+        if (editable && program in installed && program != tab?.program) {
+            tab = AgentTab(id, folder, program)
+            problem = null
+        }
     }
 
-    fun grants(browser: Boolean, questions: Boolean) {
+    fun grants(browser: Boolean, questions: Boolean, gitReview: Boolean) {
         if (!editable) return
-        val next = tab?.copy(browser = browser, questions = questions) ?: return
-        if (next.valid) tab = next
+        val next = tab?.copy(browser = browser, questions = questions, gitReview = gitReview) ?: return
+        if (next.valid) {
+            tab = next
+            problem = null
+        }
     }
 
     fun prepare() {
@@ -70,7 +76,7 @@ internal class AgentTabPage(private val source: Session) : TaskPanel(), PrivateP
 
     override fun hide() {
         cancel()
-        tab = tab?.copy(browser = false, questions = false)
+        tab = tab?.copy(browser = false, questions = false, gitReview = false)
         if (sent && busy) {
             problem = R.string.agent_tab_uncertain
             cancelTask()
@@ -93,7 +99,13 @@ internal class AgentTabPage(private val source: Session) : TaskPanel(), PrivateP
         sent = true
         run(onError = { error ->
             problem = when ((error as? LinkException)?.failure) {
-                Failure.Unsupported, Failure.Ended -> R.string.agent_tab_upgrade
+                Failure.Unsupported -> {
+                    // The computer explicitly rejected the frame. A user can
+                    // change the grants and review a new request themselves.
+                    if (snapshot.gitReview && active()) sent = false
+                    if (snapshot.gitReview) R.string.agent_tab_git_upgrade else R.string.agent_tab_upgrade
+                }
+                Failure.Ended -> if (snapshot.gitReview) R.string.agent_tab_git_upgrade else R.string.agent_tab_upgrade
                 Failure.Remote -> R.string.agent_tab_declined
                 else -> R.string.agent_tab_uncertain
             }

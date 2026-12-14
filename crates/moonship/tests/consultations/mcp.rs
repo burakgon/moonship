@@ -214,12 +214,12 @@ if ! test -f "$HOME/previous";then
 else
     file=second
 fi
-moonship mcp >"$HOME/$file" <<'END'
+moonship mcp --review >"$HOME/$file" <<'END'
 {INIT}
 {TOOLS}
 END
 if test "$file" = second; then
-    MOONSHIP_TURN="$(cat "$HOME/previous")" moonship mcp >"$HOME/stale" <<'END'
+    MOONSHIP_TURN="$(cat "$HOME/previous")" moonship mcp --review >"$HOME/stale" <<'END'
 {INIT}
 {TOOLS}
 {}
@@ -256,7 +256,213 @@ echo "checked"
     assert!(
         !stale.contains("moonship_assign")
             && !stale.contains("moonship_inbox")
+            && !stale.contains("moonship_changes")
             && stale.contains("-32602")
     );
     assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 1);
+}
+
+#[test]
+fn review_is_local_explicit_and_bound_to_the_active_terminal_folder() {
+    use std::fs;
+    use std::io::Write;
+    let ms = Moonship::with_agents();
+    let project = ms.dir.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("/usr/bin/git")
+                .current_dir(&project)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q", "--initial-branch=topic"]);
+    fs::write(project.join("line file"), "old\n").unwrap();
+    git(&["add", "line file"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "First line",
+    ]);
+    fs::write(project.join("line file"), "private patch contents\n").unwrap();
+    let script = format!(
+        r#"
+        "$MOONSHIP_EXE" capabilities review --json > "$HOME/guide"
+        "$MOONSHIP_EXE" mcp > "$HOME/normal" <<'END'
+{INIT}
+{TOOLS}
+{}
+{}
+END
+        "$MOONSHIP_EXE" mcp --review > "$HOME/opted" <<'END'
+{INIT}
+{TOOLS}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+END
+        "$MOONSHIP_EXE" mcp --review --browser --stdio > "$HOME/guide-mcp" <<'END'
+{INIT}
+{}
+END
+        "$MOONSHIP_EXE" review changes --json > "$HOME/cli"
+        k=$(sed -E 's/.*"change":"([a-f0-9]+)".*/\1/' "$HOME/cli")
+        "$MOONSHIP_EXE" review patch "$k" --json > "$HOME/patch"
+        "$MOONSHIP_EXE" mcp --stdio --review > "$HOME/patch-tool" <<END
+{INIT}
+{}
+END
+        echo READY
+        read -r _
+    "#,
+        request(2, "changes", "{}"),
+        request(3, "capabilities", r#"{"topic":"review"}"#),
+        request(2, "changes", "{}"),
+        request(3, "revisions", "{}"),
+        request(4, "worktrees", "{}"),
+        request(5, "patch", r#"{"path":"line file"}"#),
+        request(6, "changes", r#"{"folder":"/"}"#),
+        request(7, "patch", r#"{"change":"../line file"}"#),
+        request(8, "changes", r#"{"offset":-1}"#),
+        request(9, "capabilities", r#"{"topic":"review"}"#),
+        request(2, "patch", r#"{"change":"$k"}"#)
+    );
+    let out = ms
+        .command(&["open", "--", "sh", "-c", &script])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |s| s.contains(&"READY"));
+    let read = |name: &str| fs::read_to_string(ms.dir.join("home").join(name)).unwrap();
+    let plain = read("normal");
+    assert!(
+        !plain.contains("moonship_changes") && !plain.contains("line file"),
+        "{plain}"
+    );
+    assert!(!plain.contains("review changes --json"));
+    for guide in [read("guide"), read("guide-mcp")] {
+        assert!(guide.contains("review changes --json") && guide.contains("review patch CHANGE"));
+        assert!(!guide.contains("line file") && !guide.contains("private patch contents"));
+    }
+    let opted = read("opted");
+    assert!(
+        !opted.contains("private patch contents") && !opted.contains(project.to_str().unwrap())
+    );
+    let rows: Vec<_> = opted.lines().collect();
+    assert_eq!(rows.len(), 9, "{opted}");
+    for t in ["changes", "revisions", "worktrees", "patch"] {
+        assert!(rows[1].contains(&format!("moonship_{t}")), "{t}");
+    }
+    assert!(
+        rows[2].contains("line file") && rows[2].contains("topic"),
+        "{}",
+        rows[2]
+    );
+    assert!(rows[3].contains("First line"));
+    assert!(rows[4].contains(r#""current":true"#));
+    for row in &rows[5..] {
+        assert!(row.contains(r#""isError":true"#), "{row}");
+    }
+    assert!(read("patch").contains("+private patch contents"));
+    assert!(read("patch-tool").contains("+private patch contents"));
+    assert!(!read("cli").contains("private patch contents"));
+
+    let mut external = ms
+        .command(&["mcp", "--review"])
+        .current_dir(&project)
+        .env("MOONSHIP_TERMINAL", &id)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        external.stdin.take().unwrap(),
+        "{INIT}\n{TOOLS}\n{}",
+        request(2, "changes", "{}")
+    )
+    .unwrap();
+    let outside = String::from_utf8(external.wait_with_output().unwrap().stdout).unwrap();
+    assert!(!outside.contains("moonship_changes") && !outside.contains("line file"));
+    assert!(
+        !ms.command(&["review", "changes", "--json"])
+            .current_dir(&project)
+            .env("MOONSHIP_TERMINAL", &id)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn a_live_review_server_cannot_follow_a_replaced_repository() {
+    let ms = Moonship::with_agents();
+    let home = ms.dir.join("home");
+    std::fs::create_dir_all(home.join("first")).unwrap();
+    let script = format!(
+        r#"
+        set -e
+        mkdir ../second
+        git init -q
+        git -C ../second init -q
+        touch original ../second/replacement
+        mkfifo "$HOME/input"
+        "$MOONSHIP_EXE" mcp --review < "$HOME/input" > "$HOME/out" &
+        child=$!
+        exec 3>"$HOME/input"
+        cat >&3 <<'END'
+{INIT}
+{TOOLS}
+{}
+END
+        while [ "$(wc -l < "$HOME/out")" -lt 3 ]; do sleep 0.02; done
+        # The project path is unchanged but it denotes a new repository.
+        cd ..
+        mv first retired
+        mv second first
+        cd first
+        cat >&3 <<'END'
+{TOOLS}
+{}
+END
+        exec 3>&-
+        wait "$child"
+        echo READY
+        read -r _
+    "#,
+        request(2, "changes", "{}"),
+        request(3, "changes", "{}")
+    );
+    let out = ms
+        .command(&["open", "--", "sh", "-c", &script])
+        .current_dir(home.join("first"))
+        .output()
+        .unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |s| s.contains(&"READY"));
+    let output = std::fs::read_to_string(ms.dir.join("home/out")).unwrap();
+    let lines: Vec<_> = output.lines().collect();
+    assert_eq!(lines.len(), 5);
+    assert!(lines[1].contains("moonship_changes") && lines[2].contains("original"));
+    assert!(
+        !lines[3].contains("moonship_changes") && !lines[4].contains("replacement"),
+        "current folder was implicitly trusted"
+    );
+    assert!(lines[4].contains("-32602") || lines[4].contains(r#""isError":true"#));
 }

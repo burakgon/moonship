@@ -1972,3 +1972,12 @@
 "Scroll timeouts" = "Kaydırma zaman aşımları";
 "Input timeouts" = "Giriş zaman aşımları";
 "Terminal list retries" = "Terminal listesini yeniden yükleme sayısı";
+
+"Git" = "Git";
+"Questions" = "Sorular";
+"Share Git changes" = "Git değişikliklerini paylaş";
+"Read-only access to this project’s diffs, history, branches and worktree names." = "Ajan bu projenin değişikliklerini, geçmişini, dallarını ve çalışma ağacı adlarını yalnızca okuyabilir.";
+"View and control this tab’s pages, including signed-in sites." = "Ajan bu sekmedeki sayfaları görüp yönetebilir. Açık oturumlar da buna dahil.";
+"Choose stdio. If your client asks for arguments, enter each word after moonship separately." = "stdio’yu seç. Uygulama parametre isterse moonship’ten sonraki her kelimeyi ayrı gir.";
+"Start your client in a Moonship terminal. If you save this command, these options apply each time." = "İstemcini bir Moonship terminalinde başlat. Komutu kaydedersen bu izinler her çalıştırdığında geçerli olur.";
+"Update Moonship on the selected computer to use Git review." = "Git incelemesini kullanmak için seçtiğin bilgisayarda Moonship’i güncelle.";

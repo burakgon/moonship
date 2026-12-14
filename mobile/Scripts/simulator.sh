@@ -33,7 +33,10 @@ test "$MOONSHIP_TERMINAL" -gt 3
 test "$PWD" = "$HOME/Projects"
 case "$*" in *"moonship_tab"*) ;; *) exit 1 ;; esac
 case "$*" in *"--browser"*) exit 1 ;; esac
+case "$*" in *"--review"*) ;; *) exit 1 ;; esac
 test -n "$MOONSHIP_EXE"
+# Verify the exact project through the new terminal, not a substitute CLI.
+"$MOONSHIP_EXE" review changes --json | grep -q '"changes":'
 printf '\033]2;Orbit agent\007Ready in the project.\n'
 exec /bin/cat
 CLIENT

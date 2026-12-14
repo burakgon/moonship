@@ -10,7 +10,11 @@ struct AgentTabSelection {
     let folder: String
     private(set) var chosen: AgentSetup.Program?
     var browser = false
+    var review = false
     var questions = false
+    var command: String {
+        "moonship mcp" + (browser ? " --browser" : "") + (review ? " --review" : "")
+    }
     private(set) var pending: AgentTab?
 
     @MainActor init(_ host: Computer, _ terminal: Terminal) {
@@ -32,6 +36,7 @@ struct AgentTabSelection {
         guard pending == nil else { return }
         chosen = value
         browser = false
+        review = false
         questions = false
     }
 
@@ -45,7 +50,7 @@ struct AgentTabSelection {
         if let pending { return pending }
         let tab = AgentTab(
             parent: terminal, folder: folder, agent: chosen, browser: browser,
-            questions: questions && chosen != .opencode)
+            questions: questions && chosen != .opencode, review: review)
         pending = tab
         return tab
     }
@@ -97,21 +102,20 @@ struct NewAgentTab: View {
     private var locked: Bool { busy || !current || source.pending != nil || phase != .active }
     private var scrollAction: Bool { size.isAccessibilitySize || vertical == .compact }
     private var summary: String {
-        switch (source.questions, source.browser) {
-        case (true, true): String(localized: "Questions and browser")
-        case (true, false): String(localized: "Questions on")
-        case (false, true): String(localized: "Browser on")
-        default: String(localized: "No extra access")
-        }
+        var items = [String]()
+        if source.questions { items.append(String(localized: "Questions")) }
+        if source.review { items.append(String(localized: "Git")) }
+        if source.browser { items.append(String(localized: "Browser")) }
+        return items.isEmpty ? String(localized: "No extra access") : items.joined(separator: " + ")
     }
-    private enum Row: Hashable { case destination, programs, questions, browser, command, action }
+    private enum Row: Hashable { case destination, programs, questions, review, browser, command, action }
     @State private var visible: Row?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 11) {
+                VStack(alignment: .leading, spacing: size.isAccessibilitySize ? 14 : 8) {
                     destination.id(Row.destination)
                     if !current {
                         Label(
@@ -120,22 +124,26 @@ struct NewAgentTab: View {
                         Button("Go back") { dismiss() }.frame(minHeight: 44)
                     } else if let programs {
                         picker(programs).id(Row.programs).disabled(locked)
-                        if let agent = source.chosen {
-                            if agent != .opencode {
-                                permission {
-                                    grant("Show questions in Inbox", $source.questions, "agent-tab-questions")
-                                } note: {
-                                    questionNote(agent)
-                                }.id(Row.questions)
-                            }
+                        if let agent = source.chosen, agent != .opencode {
                             permission {
-                                grant("Share browser tools", $source.browser, "agent-tab-browser")
+                                grant("Show questions in Inbox", $source.questions, "agent-tab-questions")
                             } note: {
-                                Text(
-                                    "Read and control this tab’s desktop browser, including signed-in sites."
-                                )
-                            }.id(Row.browser)
-                        } else {
+                                questionNote(agent)
+                            }.id(Row.questions)
+                        }
+                        permission {
+                            grant("Share Git changes", $source.review, "agent-tab-review")
+                        } note: {
+                            Text(
+                                "Read-only access to this project’s diffs, history, branches and worktree names."
+                            )
+                        }.id(Row.review)
+                        permission {
+                            grant("Share browser tools", $source.browser, "agent-tab-browser")
+                        } note: {
+                            Text("View and control this tab’s pages, including signed-in sites.")
+                        }.id(Row.browser)
+                        if source.chosen == nil {
                             other.id(Row.command)
                         }
                     } else if issue == nil {
@@ -153,6 +161,7 @@ struct NewAgentTab: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollPosition(id: $visible, anchor: .center)
+            .scrollBounceBehavior(.basedOnSize)
             if current && !scrollAction && source.chosen != nil {
                 Divider()
                 action.padding(.vertical, 8).padding(.horizontal)
@@ -171,11 +180,13 @@ struct NewAgentTab: View {
                     issue = nil
                     programs = nil
                     source.clear()
+                    copied = false
                     reload = UUID()
                 }.disabled(locked)
             }
         }
         .task(id: reload) { await discover(reload) }
+        .onChange(of: source.command) { _, _ in copied = false }
         .onAppear { owner = UUID() }
         .onDisappear { owner = nil }
         .onChange(of: current) { _, value in
@@ -203,15 +214,15 @@ struct NewAgentTab: View {
                     Text(verbatim: host.profile.name).font(.subheadline).foregroundStyle(.secondary)
                 }.accessibilityElement(children: .combine)
             }.frame(minHeight: 44)
-        }.padding(.horizontal, 12).padding(.vertical, 6)
+        }.padding(.horizontal, 12).padding(.vertical, 3)
             .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 16))
             .accessibilityIdentifier("agent-tab-target")
     }
 
     private func picker(_ programs: [Program]) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Choose an agent").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if size.isAccessibilitySize {
+                Text("Choose an agent").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 ForEach(programs) { program in option(program, program.name) }
                 option(nil, String(localized: "Other"))
             } else {
@@ -223,13 +234,10 @@ struct NewAgentTab: View {
                     option(nil, String(localized: "Other"))
                 }
             }
-            Group {
-                if programs.isEmpty {
-                    Text("No supported program was found on this computer.")
-                } else if source.chosen != nil {
-                    Text("Find tools and delegate work for this tab only.")
-                }
-            }.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if programs.isEmpty {
+                Text("No supported program was found on this computer.")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -241,34 +249,36 @@ struct NewAgentTab: View {
             control().disabled(locked)
             note().font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 9)
+        .padding(.horizontal, 12).padding(.bottom, 8)
         .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 16))
     }
 
     private var other: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Connect with MCP").font(.headline).accessibilityAddTraits(.isHeader)
-            Text("Choose stdio in your client. Use moonship as the command and mcp as its only argument.")
-            LabeledContent {
+            Text("Choose stdio. If your client asks for arguments, enter each word after moonship separately.")
+            HStack(spacing: 8) {
+                Text(verbatim: source.command).font(.body.monospaced())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("agent-tab-command")
+                Spacer(minLength: 0)
                 Button {
+                    guard !locked else { return }
                     UIPasteboard.general.setItems(
-                        [["public.utf8-plain-text": "moonship mcp"]],
+                        [["public.utf8-plain-text": source.command]],
                         options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                     copied = true
                 } label: {
-                    if copied {
-                        Label("Copied", systemImage: "checkmark")
-                    } else {
-                        Label("Copy command", systemImage: "doc.on.doc")
-                    }
-                }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                    Label(
+                        copied ? String(localized: "Copied") : String(localized: "Copy command"),
+                        systemImage: copied ? "checkmark" : "doc.on.doc"
+                    )
+                    .labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(.rect)
+                }.disabled(locked)
                     .accessibilityIdentifier("agent-tab-copy")
-            } label: {
-                Text(verbatim: "moonship mcp").font(.body.monospaced())
-            }
-            Text(
-                "Start your client in a Moonship terminal on this computer. Ask it to list the tools it can use."
-            )
+            }.padding(.leading, 12)
+                .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 14))
+            Text("Start your client in a Moonship terminal. If you save this command, these options apply each time.")
         }.font(.subheadline).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -342,6 +352,7 @@ struct NewAgentTab: View {
             if let program = source.chosen {
                 Text(verbatim: host.profile.name + "  ·  " + summary)
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("agent-tab-summary")
                 Button(action: start) {
                     Group {
                         if busy {
@@ -396,10 +407,14 @@ struct NewAgentTab: View {
                 }
                 if case BridgeFailure.remote(let detail) = error {
                     source.rejected()
-                    issue =
-                        detail == "malformed request"
-                        ? String(localized: "Update Moonship on this computer to open agent tabs.")
-                        : String(detail.prefix(256))
+                    if detail == "malformed request" {
+                        issue =
+                            tab.review
+                            ? String(localized: "Update Moonship on the selected computer to use Git review.")
+                            : String(localized: "Update Moonship on this computer to open agent tabs.")
+                    } else {
+                        issue = String(detail.prefix(256))
+                    }
                 } else {
                     issue = String(localized: "No confirmation. Retry to check this exact tab.")
                 }

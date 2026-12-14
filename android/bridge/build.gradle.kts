@@ -24,6 +24,7 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("androidx.media3:media3-container:1.11.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
@@ -133,12 +134,15 @@ androidComponents.onVariants { variant ->
 
 val testBinary = providers.environmentVariable("MOONSHIP_TEST_BIN")
 val testTabs = providers.environmentVariable("MOONSHIP_TEST_TABS").orElse("auto")
+val testReview = providers.environmentVariable("MOONSHIP_TEST_REVIEW").orElse("auto")
 val testOverview = providers.environmentVariable("MOONSHIP_TEST_OVERVIEW").orElse("auto")
 tasks.withType<Test>().configureEach {
     inputs.file(rootProject.file("tools/agent-history.py"))
     if (testBinary.isPresent) {
         inputs.property("testTabs", testTabs)
         environment("MOONSHIP_TEST_TABS", testTabs.get())
+        inputs.property("testReview", testReview)
+        environment("MOONSHIP_TEST_REVIEW", testReview.get())
         inputs.property("testOverview", testOverview)
         environment("MOONSHIP_TEST_OVERVIEW", testOverview.get())
         inputs.file(testBinary)

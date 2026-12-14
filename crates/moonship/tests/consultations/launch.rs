@@ -4,6 +4,7 @@ fn capture(ms: &Moonship, name: &str, options: &[&str]) -> String {
     let script = r#"#!/bin/sh
 printf '%s\n' "$@" >"$HOME/args-$MOONSHIP_TERMINAL"
 printf '%s' "$OPENCODE_CONFIG_CONTENT" >>"$HOME/args-$MOONSHIP_TERMINAL"
+printf '\nreview=%s\n' "$MOONSHIP_TAB_REVIEW" >>"$HOME/args-$MOONSHIP_TERMINAL"
 printf '%s' "$MOONSHIP_GUIDE" >>"$HOME/args-$MOONSHIP_TERMINAL"
 echo CONNECTED
 read -r _
@@ -33,6 +34,8 @@ fn bring_tools_to_the_agent_without_a_global_config_or_a_shell_interpreter() {
         assert!(body.contains("message; touch INJECTED $(false)"), "{body}");
         assert!(
             !body.contains("--browser")
+                && !body.contains("--review")
+                && !body.contains("review=1")
                 && !body.contains("moonship-question")
                 && !body.contains("hook codex-question")
         );
@@ -154,6 +157,7 @@ fn new_tab_retries_after_handoff_keep_the_original_project_and_authority() {
         ms.dir.join("bin/codex"),
         r#"#!/bin/sh
 pwd > "$HOME/started-here"
+printf '%s\n' "$@" > "$HOME/options"
 echo launched >> "$HOME/launched"
 echo OPENED
 read -r _
@@ -164,14 +168,14 @@ read -r _
     let key = "aabbccddeeff00112233445566778899";
     let another = "bbbbccddeeff00112233445566778899";
     for input in [
-        call(folder, "codex", 4, key),
+        call(folder, "codex", 8, key),
         call("/tmp", "codex", 0, key),
         call(folder, "sh", 0, key),
         call(folder, "codex", 0, "wrong"),
     ] {
         assert_eq!(input.0, 4);
     }
-    let opened = call(folder, "codex", 0, key);
+    let opened = call(folder, "codex", 4, key);
     assert_eq!(opened.0, 1, "{}", String::from_utf8_lossy(&opened.1));
     let tab = u32::from_le_bytes(opened.1.as_slice().try_into().unwrap()).to_string();
     ms.wait_for_screen(&tab, |s| s.contains(&"OPENED"));
@@ -181,17 +185,39 @@ read -r _
             .trim(),
         folder
     );
-    assert_eq!(call(folder, "codex", 0, key), opened);
+    assert!(
+        std::fs::read_to_string(ms.dir.join("home/options"))
+            .unwrap()
+            .contains("--review")
+    );
+    assert_eq!(call(folder, "codex", 4, key), opened);
+    assert_eq!(call(folder, "codex", 0, key).0, 4);
     assert_eq!(call(folder, "codex", 1, key).0, 4);
     assert_eq!(call(folder, "pi", 0, key).0, 4);
     ms.ok(&["handoff"]);
-    assert_eq!(call(folder, "codex", 0, key), opened);
+    assert_eq!(call(folder, "codex", 4, key), opened);
     assert_eq!(
         std::fs::read_to_string(ms.dir.join("home/launched")).unwrap(),
         "launched\n"
     );
     ms.ok(&["close", &tab]);
-    assert_eq!(call(folder, "codex", 0, key).0, 4);
+    assert_eq!(call(folder, "codex", 4, key).0, 4);
     ms.ok(&["close", &id.to_string()]);
     assert_eq!(call(folder, "codex", 0, another).0, 4);
+}
+
+#[test]
+fn review_switch_is_scoped_to_one_agent_tab_for_every_adapter() {
+    let ms = Moonship::with_agents();
+    for name in ["claude", "codex", "opencode", "pi"] {
+        let body = capture(&ms, name, &["--review"]);
+        if name == "pi" {
+            assert!(body.contains("review=1"), "{body}");
+        } else {
+            assert!(body.contains(r#""mcp","--review""#), "{body}");
+        }
+        assert!(!body.contains("--browser") && !body.contains("moonship-question"));
+        let clean = capture(&ms, name, &[]);
+        assert!(!clean.contains("--review") && !clean.contains("review=1"));
+    }
 }

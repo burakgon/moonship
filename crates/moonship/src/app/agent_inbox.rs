@@ -66,6 +66,7 @@ enum Action {
     Other,
     ReloadApps,
     BrowserSwitch,
+    ReviewSwitch,
     QuestionSwitch,
     CopyMcp,
     StartTab,
@@ -806,7 +807,7 @@ impl Inbox {
                 return Outcome::Close;
             }
             NewTab => self.launch(view),
-            Choose(_) | Other | ReloadApps | BrowserSwitch | QuestionSwitch | CopyMcp
+            Choose(_) | Other | ReloadApps | BrowserSwitch | ReviewSwitch | QuestionSwitch | CopyMcp
             | StartTab => self.launch_action(view, a),
             Back => {
                 self.launcher = None;

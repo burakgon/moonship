@@ -166,9 +166,9 @@ impl Launcher {
             return;
         }
         if matches!(action, CopyMcp) && self.chosen.is_none() && self.loaded {
-            self.copied = view.set_pasteboard_text("moonship mcp").is_ok();
+            self.copied = view.set_pasteboard_text(&self.grants.stdio()).is_ok();
             if !self.copied {
-                self.warning = Some("Couldn’t copy. Use moonship mcp.".into())
+                self.warning = Some("Couldn’t copy. Use the command shown above.".into())
             }
             return;
         }
@@ -215,7 +215,11 @@ impl Launcher {
                 self.chosen = None;
                 self.reset();
             }
-            BrowserSwitch if self.chosen.is_some() => {
+            ReviewSwitch if self.loaded => {
+                self.grants.review = !self.grants.review;
+                self.warning = None;
+            }
+            BrowserSwitch if self.loaded => {
                 self.grants.browser = !self.grants.browser;
                 self.warning = None;
             }
@@ -246,13 +250,14 @@ impl Launcher {
         }
         items.extend(self.installed.iter().copied().map(Choose));
         items.push(Other);
-        if self.chosen.is_some() {
+        if self.loaded {
             if self.alerts() {
                 items.push(QuestionSwitch);
             }
-            items.push(BrowserSwitch);
-        } else {
-            items.push(CopyMcp);
+            items.extend([ReviewSwitch, BrowserSwitch]);
+            if self.chosen.is_none() {
+                items.push(CopyMcp);
+            }
         }
         items.push(ReloadApps);
         items
@@ -261,6 +266,7 @@ impl Launcher {
 
 fn exchange(source: &Source, request: Request) -> Event {
     let launch = matches!(request, Request::AgentTab(_));
+    let review = matches!(&request, Request::AgentTab(t) if t.options.review);
     let send = || -> io::Result<Reply> {
         let mut s = source.route.stream(false)?;
         let timeout = Some(Duration::from_secs(if source.route.remote() {
@@ -296,7 +302,11 @@ fn exchange(source: &Source, request: Request) -> Event {
         }
         Ok(Reply::Failed { reason }) => {
             let reason = if reason == "malformed request" {
-                "Update Moonship on this computer to open agent tabs.".to_string()
+                if review {
+                    "Update Moonship on the selected computer to use Git review.".to_string()
+                } else {
+                    "Update Moonship on the selected computer to open agent tabs.".to_string()
+                }
             } else {
                 single(&reason).chars().take(180).collect()
             };

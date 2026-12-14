@@ -9,8 +9,10 @@ class AgentTabTest {
 
     @Test fun exactWireFormatNoArgumentsOrEnvironment() {
         for ((program, name) in AgentProgram.entries.zip(listOf("claude", "codex", "opencode", "pi"))) {
-            for (mode in 0..if (program == AgentProgram.OpenCode) 1 else 3) {
-                val tab = sample.copy(program = program, browser = mode and 1 != 0, questions = mode and 2 != 0)
+            for (mode in 0..7) {
+                if (program == AgentProgram.OpenCode && mode and 2 != 0) continue
+                val tab = sample.copy(program = program, browser = mode and 1 != 0, questions = mode and 2 != 0,
+                    gitReview = mode and 4 != 0)
                 val attempt = tab.attempt()
                 val frame = attempt.request.frame
                 val reader = Reader(frame)
@@ -50,8 +52,11 @@ class AgentTabTest {
             val problem = runCatching { attempt.open { reply } }.exceptionOrNull() as LinkException
             assertEquals(Failure.Invalid, problem.failure)
         }
+        assertFalse(sample.gitReview)
+        val review = sample.copy(gitReview = true).attempt()
         var calls = 0
-        val unsupported = runCatching { attempt.open {
+        val unsupported = runCatching { review.open {
+            assertSame(review.request, it)
             calls++
             throw LinkException(Failure.Remote, "malformed request")
         } }.exceptionOrNull() as LinkException

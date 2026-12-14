@@ -927,7 +927,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
         Request::DevelopmentServers | Request::Preview { .. } | Request::Review(_) | Request::Workspace(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
-        Request::ToolContext { .. } | Request::ToolCall { .. } |
+        Request::ToolContext { .. } | Request::ToolFolder { .. } | Request::ToolCall { .. } |
         Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } | Request::QuestionEvent { .. } => return Err(invalid()),
         _ => {}
     }
@@ -942,6 +942,7 @@ mod tests {
     fn a_remote_client_cannot_claim_a_local_tool_session() {
         for request in [
             Request::ToolContext { turn: String::new() },
+            Request::ToolFolder { terminal: 2, turn: String::new() },
             Request::ToolCall { terminal: 2, turn: "123".into(), call: crate::consult::Call::Inbox { parent: 2 } },
         ] {
             let frame = request.encode();
