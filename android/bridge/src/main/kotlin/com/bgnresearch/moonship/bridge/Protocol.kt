@@ -117,6 +117,7 @@ data class Sidebar(
     val unseen: Set<Int> = emptySet(),
     val parents: Map<Int, Int> = emptyMap(),
     val focus: Int? = null,
+    val inboxRevision: Long = 0,
 ) {
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
@@ -278,11 +279,13 @@ class Request private constructor(
             int(0)
         }
         fun history(receipt: String) = command(40, 2) { string(receipt); flag(true) }
-        fun reply(parent: Int, receipt: String, text: String, key: String) = command(40, 7, parent) {
-            string(receipt)
-            string(text)
-            string(key)
-        }
+        fun reply(parent: Int, receipt: String, text: String, key: String, human: Boolean = false) =
+            command(40, if (human) 18 else 7, parent) {
+                string(receipt)
+                string(text)
+                string(key)
+            }
+        fun dismissQuestions(id: Int, revision: Long) = command(49, id) { long(revision) }
         fun resume(parent: Int, receipt: String) = command(40, 8, parent) { string(receipt) }
         fun cancel(parent: Int, receipt: String, queued: Boolean) = command(40, 9, parent) {
             string(receipt)

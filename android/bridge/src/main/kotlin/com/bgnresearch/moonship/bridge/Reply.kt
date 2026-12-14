@@ -109,7 +109,10 @@ private fun Reader.sidebar(): Sidebar {
     }
     val rows = source.filterNot { it is Pane.Terminal && it.id in parents }
     val focused = int()
-    val sidebar = Sidebar(rows, pins, unseen, parents, if (focused > 0) focused - 1 else null)
+    val sidebar = Sidebar(
+        rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
+        inboxRevision = if (remaining >= 8) long() else 0,
+    )
     verify(sidebar.ordered.size == ids.size)
     return sidebar
 }

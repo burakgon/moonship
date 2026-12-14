@@ -40,6 +40,16 @@ class ProtocolTest {
         }
     }
 
+    @Test fun humanReplyAndReminderCarryExactUserIdentityAndRevision() {
+        val normal = Request.reply(12, "id", "reply", "key").frame
+        assertEquals(7, normal[5].toInt())
+        assertArrayEquals(normal.copyOf().apply { this[5] = 18 }, Request.reply(12, "id", "reply", "key", true).frame)
+        assertArrayEquals(
+            byteArrayOf(13, 0, 0, 0, 49, 8, 0, 0, 0, -1, -1, -1, -1, 1, 0, 0, 0),
+            Request.dismissQuestions(8, 0x1ffffffffL).frame,
+        )
+    }
+
     @Test fun reassembleOuterPacketsAndCoreFramesAcrossEveryBoundary() {
         val payload = ByteArray(190_000) { (it % 251).toByte() }
         val request = Request.write(17, payload)
@@ -108,6 +118,9 @@ class ProtocolTest {
         assertEquals(listOf(3, 1, 4, 5, 2), layout.ordered)
         assertEquals(listOf(4, 5), layout.helpers(1))
         assertEquals(3, layout.focus)
+        assertEquals(0, layout.inboxRevision)
+        val tail = Writer().apply { long(0x700000002L); int(8) }.data()
+        assertEquals(layout.copy(inboxRevision = 0x700000002L), (Reply.decode(frame + tail) as Reply.Layout).sidebar)
         assertEquals(2, layout.rows.size)
         assertEquals(listOf(3L, 2L), (layout.rows.first() as Pane.Split).weights)
         assertEquals(setOf(4), layout.unseen)
