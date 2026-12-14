@@ -3,6 +3,7 @@
 //! can die, or hand off to its next version, without any program noticing
 //! (ADR-0005). One thread, one kernel event queue.
 
+mod agent_tab;
 mod conversations;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
@@ -883,6 +884,10 @@ impl Core {
             },
             Request::Programs => Reply::Text {
                 text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
+            },
+            Request::AgentTab(tab) => match self.agent_tab(client, tab) {
+                Ok(id) => Reply::Opened { id },
+                Err(reason) => Reply::Failed { reason },
             },
             Request::ToolContext { .. } | Request::Capabilities => {
                 let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid))

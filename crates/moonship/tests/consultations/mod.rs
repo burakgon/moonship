@@ -4,6 +4,7 @@ use super::*;
 mod capabilities;
 mod coordination;
 mod mcp;
+mod launch;
 mod signals;
 
 #[test]
