@@ -58,6 +58,7 @@ func TestEmulatorHost(t *testing.T) {
 			t.Fatal("no isolated Core greeting", err)
 		}
 	}()
+	serveTestChromium(t, ctx)
 	password := rand.Text()
 	port, pin := testSSHServer(t, ctx, password)
 	a := authority(t)
@@ -225,6 +226,10 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 				switch {
 				case strings.HasPrefix(payload.Text, "for tool in /usr/sbin/lsof") && strings.Contains(payload.Text, "-iTCP -sTCP:LISTEN -Fpcnt"):
 					cmd = exec.CommandContext(ctx, "/usr/bin/printf", "%s", previewReport)
+				case strings.HasSuffix(payload.Text, " moonship browser status"):
+					cmd = exec.CommandContext(ctx, "/moonship", "browser", "status")
+				case strings.HasPrefix(payload.Text, "exec python3 -I -u -S -c '") && strings.Contains(payload.Text, "/tmp/moonship-page-"):
+					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
 				case strings.HasSuffix(payload.Text, " moonship bridge serve"):
 					cmd = exec.CommandContext(ctx, "/moonship", "bridge", "serve")
 				case strings.HasPrefix(payload.Text, "exec python3 -I -S -c '") && strings.HasSuffix(payload.Text, " 2>/dev/null"):
