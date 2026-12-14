@@ -580,6 +580,7 @@ class TerminalView @JvmOverloads constructor(
 
     internal fun historyChanged() {
         val position = pages.position
+        if (!readingHistory) layers.clear()
         if (position != lastPosition) {
             lastPosition = position
             callbacks.onHistory(position)

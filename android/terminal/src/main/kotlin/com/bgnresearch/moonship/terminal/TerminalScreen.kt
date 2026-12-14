@@ -91,7 +91,7 @@ class TerminalScreen(
             }
             return result
         }
-    internal fun image(serial: Long) = NativeTerminal.image(handle, serial)
+    internal fun image(serial: Long, sample: Int = 1) = NativeTerminal.image(handle, serial, sample)
 
     internal fun observe(observer: ScreenObserver, enabled: Boolean) {
         checkTerminalThread()

@@ -34,6 +34,6 @@ internal object NativeTerminal {
     external fun findStep(viewer: Long, finder: Long, result: LongArray): Boolean
     external fun findFree(finder: Long)
     external fun frame(viewer: Long, header: LongArray, runs: IntArray, chars: CharArray, images: LongArray): Boolean
-    external fun image(viewer: Long, serial: Long): ByteArray?
+    external fun image(viewer: Long, serial: Long, sample: Int): ByteArray?
     external fun sprite(code: Int, width: Int, height: Int, stroke: Int, bytes: ByteArray): Boolean
 }

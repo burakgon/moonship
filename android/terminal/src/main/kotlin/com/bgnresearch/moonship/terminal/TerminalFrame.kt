@@ -25,6 +25,7 @@ internal class TerminalFrame {
     val bracketedPaste get() = meta[10] != 0L
     val runCount get() = meta[11].toInt()
     val imageCount get() = meta[13].toInt()
+    var imageSample = 0
     var hasBlink = false
         private set
     var revision = 0L
@@ -38,6 +39,7 @@ internal class TerminalFrame {
             check(NativeTerminal.frame(handle, meta, runs, chars, images))
         }
         revision++
+        imageSample = 0
         hasBlink = false
         for (i in 0 until runCount) {
             if (runs[i * RUN + FLAGS] and BLINK != 0) {

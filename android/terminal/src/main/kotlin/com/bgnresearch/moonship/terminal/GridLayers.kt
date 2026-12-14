@@ -28,9 +28,9 @@ internal class GridLayers {
 
     @RequiresApi(29)
     private class Nodes {
-        private val cache = LinkedHashMap<TerminalFrame, RenderNode>(4, 0.75f, true)
+        private val cache = LinkedHashMap<Any, RenderNode>(4, 0.75f, true)
         fun draw(canvas: Canvas, painter: GridPainter, screen: TerminalScreen, frame: TerminalFrame) {
-            val node = cache.getOrPut(frame) {
+            val node = cache.getOrPut(frame.identity) {
                 if (cache.size >= 3) cache.remove(cache.keys.first())?.discardDisplayList()
                 RenderNode("Moonship scrollback").apply {
                     setPosition(0, 0, frame.columns * painter.cellWidth, frame.rows * painter.cellHeight)

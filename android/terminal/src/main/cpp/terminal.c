@@ -215,12 +215,34 @@ NATIVE(jboolean, frame)(VIEW, jlongArray header, jintArray runs, jcharArray char
     return JNI_TRUE;
 }
 
-// Copy pixel data only on a cache miss, never retain MSImage pointers.
-NATIVE(jbyteArray, image)(VIEW, jlong serial) {
+// Copy pixel data only on a cache miss, never retain MSImage pointers. Reduce
+// raw images here so that a 64 MiB source never needs a second full Java copy.
+NATIVE(jbyteArray, image)(VIEW, jlong serial, jint sample) {
+    if (sample < 1 || sample > 16384 || (sample & (sample - 1)) != 0) return NULL;
     MSFrame frame = ms_frame(V);
     for (size_t i = 0; i < frame.imageCount; ++i) {
         const MSImage *image = frame.images + i;
-        if (image->serial == (uint64_t)serial) return bytes(env, image->bytes);
+        if (image->serial != (uint64_t)serial) continue;
+        if (sample == 1 || image->format == 2) return bytes(env, image->bytes);
+        size_t w = image->width, h = image->height, stride = image->format == 0 ? 3 : 4;
+        if (!w || !h || w > 10000 || h > 10000 || image->format > 1 ||
+            image->bytes.count != w * h * stride) return NULL;
+        size_t step = (size_t)sample;
+        size_t length = ((w + step - 1) / step) * ((h + step - 1) / step) * stride;
+        if (length > INT_MAX) return NULL;
+        jbyteArray array = (*env)->NewByteArray(env, (jsize)length);
+        if (!array) return NULL;
+        jbyte *pixels = (*env)->GetByteArrayElements(env, array, NULL);
+        if (!pixels) return NULL;
+        size_t to = 0;
+        for (size_t y = 0; y < h; y += step) {
+            for (size_t x = 0; x < w; x += step) {
+                const uint8_t *src = image->bytes.data + (y * w + x) * stride;
+                for (size_t j = 0; j < stride; ++j) pixels[to++] = (jbyte)src[j];
+            }
+        }
+        (*env)->ReleaseByteArrayElements(env, array, pixels, 0);
+        return array;
     }
     return NULL;
 }
