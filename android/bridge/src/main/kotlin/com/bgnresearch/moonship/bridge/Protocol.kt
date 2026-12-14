@@ -199,13 +199,15 @@ class Request private constructor(
     internal val tag: Int,
     internal val frame: ByteArray,
     private val variant: Int?,
+    internal val projectLimit: Int?,
+    internal val projectGreeting: Greeting?,
 ) {
     internal val timeout get() = when (tag) {
         45 -> 35_000L
         46 -> 125_000L
+        47 -> 40_000L
         else -> 20_000L
     }
-    internal val project get() = tag in 45..47
     internal val blocksRecovery get() = when (tag) {
         8, 11, 21, 39, 42 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
@@ -214,11 +216,17 @@ class Request private constructor(
     internal val blocksUpgrade get() = tag != 8 && tag != 21
 
     companion object {
-        internal fun command(code: Int, vararg values: Int, fill: Writer.() -> Unit = {}): Request {
+        internal fun command(
+            code: Int,
+            vararg values: Int,
+            projectLimit: Int? = if (code in 45..46) 6 * MIB else null,
+            projectGreeting: Greeting? = null,
+            fill: Writer.() -> Unit = {},
+        ): Request {
             val writer = Writer()
             writer.tag(code, *values)
             writer.fill()
-            return Request(code, writer.frame(), values.firstOrNull())
+            return Request(code, writer.frame(), values.firstOrNull(), projectLimit, projectGreeting)
         }
 
         fun open(args: List<String> = emptyList(), cwd: String = "") = command(1) { launch(args, cwd) }

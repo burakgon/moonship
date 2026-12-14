@@ -32,6 +32,7 @@ class Project(val terminal: Int, val folder: String, private val send: suspend (
     }
 
     val review: GitReview = CoreReview(this)
+    fun documents(greeting: Greeting) = ProjectDocuments(greeting, terminal, folder, folderKey, send)
 
     internal suspend fun <T> call(
         tag: Int, changing: Boolean = false, command: Writer.() -> Unit, decode: Reader.(Int) -> T,

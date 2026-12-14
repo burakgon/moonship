@@ -52,7 +52,7 @@ internal class ReadProgress(start: Long, val sidebar: Boolean = false) {
 
 private class Subscription(
     val single: Boolean,
-    val project: Boolean,
+    val projectLimit: Int?,
     val blocksRecovery: Boolean,
     val expires: Long?,
     val deliver: Delivery,
@@ -296,6 +296,8 @@ class Bridge private constructor(
 
     private fun open(request: Request, single: Boolean, receive: Delivery): Int {
         verify(active, Failure.Offline)
+        if (request.projectGreeting != null && request.projectGreeting != greeting)
+            throw DocumentException(DocumentIssue.Changed)
         val reserved = resumed
         val offered = if (started || single || reserved == null) null else when {
             request.tag == 19 && 1 !in streams -> 1
@@ -304,7 +306,7 @@ class Bridge private constructor(
         }
         val id = offered ?: allocate()
         streams[id] = Subscription(
-            single, request.project, single && request.blocksRecovery,
+            single, request.projectLimit, single && request.blocksRecovery,
             if (single) clock() + request.timeout else null, receive,
             if (!single && (request.tag == 9 || request.tag == 19)) ReadProgress(clock(), request.tag == 19) else null,
             single && request.blocksUpgrade,
@@ -391,16 +393,16 @@ class Bridge private constructor(
             stream.tail.append(packet.body)
             while (streams[id] === stream) {
                 val frame = try {
-                    stream.tail.frame(if (stream.project) 6 * MIB else 64 * MIB) ?: break
+                    stream.tail.frame(stream.projectLimit ?: 64 * MIB) ?: break
                 } catch (error: LinkException) {
-                    if (!stream.project && stream.progress == null && id != writer) throw error
+                    if (stream.projectLimit == null && stream.progress == null && id != writer) throw error
                     discard(id)
                     stream.deliver(Result.failure(error))
                     return
                 }
                 pending -= frame.size + 4
                 val reply = try {
-                    if (stream.project) Reply.Project(frame) else Reply.decode(frame)
+                    if (stream.projectLimit != null) Reply.Project(frame) else Reply.decode(frame)
                 } catch (error: LinkException) {
                     if (stream.progress == null && id != writer) throw error
                     discard(id)
@@ -459,7 +461,7 @@ class Bridge private constructor(
         if (opening) {
             val stream = try { allocate() } catch (_: LinkException) { return false }
             writer = stream
-            streams[stream] = Subscription(false, false, false, null, ::written)
+            streams[stream] = Subscription(false, null, false, null, ::written)
         }
         val frame = Packet.request(Request.write(id, bytes), writer ?: return false, opening)
         val sent = clock()
@@ -493,7 +495,7 @@ class Bridge private constructor(
         if (opening) {
             val stream = try { allocate() } catch (_: LinkException) { onSizeError(id); return }
             presentation = stream
-            streams[stream] = Subscription(false, false, false, null, ::presented)
+            streams[stream] = Subscription(false, null, false, null, ::presented)
         }
         offers.addLast(id)
         send(Packet.request(Request.present(id, size, claim), presentation ?: return, opening))
