@@ -119,6 +119,9 @@ pub enum Request {
     Programs,
     /// A dedicated stream answered by the Bridge host, outside the Core.
     Models { agent: String },
+    /// Bridge-only. The viewer can select a previously listed service, never an address.
+    DevelopmentServers,
+    Preview { service: [u8; 16] },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -345,6 +348,7 @@ const SHAPES: &[vt::Shape] = &[vt::Shape::Cells, vt::Shape::Rows, vt::Shape::Blo
 
 impl Request {
     pub const WRITE_TAG: u8 = 4;
+    pub const PREVIEW_TAG: u8 = 44;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -378,6 +382,8 @@ impl Request {
             Request::LegacyConsult(call) => { call.write(w.tag(38)); &mut w }
             Request::Programs => w.tag(39),
             Request::Models { agent } => w.tag(41).str(agent),
+            Request::DevelopmentServers => w.tag(43),
+            Request::Preview { service } => w.tag(Self::PREVIEW_TAG).bytes(service),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -504,6 +510,8 @@ impl Request {
             38 => Request::LegacyConsult(crate::consult::Call::read(&mut r)?),
             39 => Request::Programs,
             41 => Request::Models { agent: r.str()? },
+            43 => Request::DevelopmentServers,
+            Self::PREVIEW_TAG => Request::Preview { service: r.bytes()?.try_into().ok()? },
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -991,6 +999,8 @@ mod tests {
             (39, Request::Programs),
             (40, Request::Consult(Call::Inbox { parent: 3 })),
             (41, Request::Models { agent: "agy".into() }),
+            (43, Request::DevelopmentServers),
+            (44, Request::Preview { service: [7; 16] }),
         ] {
             let frame = request.encode();
             assert_eq!(frame[4], tag);

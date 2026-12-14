@@ -141,6 +141,17 @@ pub fn peer_pid(fd: RawFd) -> Option<u32> {
     (ok == 0 && len == 12 && cred[1] == uid() && cred[0] > 1).then_some(cred[0])
 }
 
+/// Only invoked for a specific LISTEN socket lsof reported for our UID.
+/// Linux assigns a new sockfs inode when the process reuses a descriptor.
+pub fn listener_id(pid: Pid, fd: RawFd, _address: std::net::SocketAddr) -> Option<u64> {
+    let path = std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).ok()?;
+    path.to_str()?
+        .strip_prefix("socket:[")?
+        .strip_suffix(']')?
+        .parse()
+        .ok()
+}
+
 pub fn folder(pid: Pid) -> Option<String> {
     std::fs::read_link(format!("/proc/{pid}/cwd"))
         .ok()?
