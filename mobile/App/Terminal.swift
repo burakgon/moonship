@@ -147,6 +147,8 @@ final class Terminal: Identifiable {
     let review = ReviewBook()
     let browser = Browser()
     var keyboard = false
+    // A posture or keyboard change may replace the toolbar view.
+    var showsArrowKeys = false
     @ObservationIgnored weak var inputOwner: TerminalInput?
     enum InputIssue { case unsent, unconfirmed }
     var inputIssue: InputIssue?
@@ -158,6 +160,7 @@ final class Terminal: Identifiable {
     var keepsControls: Bool {
         guard !isClosing else { return false }
         if interactive { return true }
+        if needsScreenRefresh && !raw && facts.exitStatus == nil { return true }
         guard let host, visible != nil || landing != nil || (keyboard && host.online && !raw),
             facts.exitStatus == nil, shellIssue == nil,
             host.state == .suspended || host.state == .dialing || host.online
@@ -273,50 +276,127 @@ final class Terminal: Identifiable {
             && !inputRejected && inputOwner?.markedTextRange == nil
     }
 
-    func switchStream() {
-        // The old stream has closed. Leave the rendered screen, keyboard
-        // and modifiers in place for the verified replacement.
-        resizing?.cancel()
-        requested = nil
-        claimed = false
-        selectionPending = false
-        selectedUntil = nil
+    /// One view subscription can end while pings and the other panes still
+    /// work. Recover just this screen. Never resubmit the writer, take
+    /// focus, or change the user's destination.
+    @ObservationIgnored private weak var viewer: Bridge?
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var retryCount = 0
+    @ObservationIgnored private var lastOpened: ContinuousClock.Instant?
+    @ObservationIgnored private var finishedScreen = false
+    private(set) var needsScreenRefresh = false
+
+    private func stopRetry() {
+        retry?.cancel()
+        retry = nil
+        retryCount = 0
+        lastOpened = nil
+        needsScreenRefresh = false
+    }
+
+    private func releaseViewer() {
+        if let stream { viewer?.discard(stream) }
         stream = nil
-        next = nil
+        viewer = nil
         resizingLiveStream = false
         ready = false
+        next = nil
+        remaining = 0
+        claimed = false
+        requested = nil
+        resizing?.cancel()
+        stopMomentum()
+    }
+
+    private func stillVisible(on bridge: Bridge) -> Bool {
+        guard let host, host.bridge === bridge, bridge.ready, host.online,
+            host.showing, !host.inBackground, !raw, !isClosing, !finishedScreen,
+            host.visible.contains(id), host.terminals[id] === self,
+            host.layout.ordered.contains(id), facts.exitStatus == nil
+        else { return false }
+        return true
+    }
+
+    private func viewerEnded(on bridge: Bridge, error: Error) {
+        releaseViewer()
+        guard stillVisible(on: bridge) else { return }
+        if let lastOpened, .now - lastOpened > .seconds(5) { retryCount = 0 }
+        lastOpened = nil
+        switch error as? BridgeFailure {
+        case .ended, .timeout, .overflow, .disconnected:
+            break
+        default:
+            needsScreenRefresh = true
+            return
+        }
+        let delays = [80, 250, 700, 1_500, 3_000]
+        guard retryCount < delays.count else {
+            needsScreenRefresh = true
+            return
+        }
+        let delay = delays[retryCount]
+        retryCount += 1
+        retry = Task { [weak self, weak bridge] in
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            retry = nil
+            guard let bridge, stillVisible(on: bridge), stream == nil else { return }
+            attach()
+        }
+    }
+
+    func refreshScreen() {
+        guard let bridge = host?.bridge, stillVisible(on: bridge), !ready else { return }
+        stopRetry()
+        releaseViewer()
+        attach()
+    }
+
+    func switchStream() {
+        stopRetry()
+        releaseViewer()
+        selectionPending = false
+        selectedUntil = nil
     }
 
     func attach() {
-        if stream != nil {
-            restoreSize()
-            return
-        }
         guard let bridge = host?.bridge, bridge.ready else { return }
+        if stream != nil {
+            if viewer === bridge {
+                restoreSize()
+                return
+            }
+            stopRetry()
+            releaseViewer()
+        }
+        guard retry == nil, !needsScreenRefresh, !finishedScreen else { return }
         resizingLiveStream = false
         ready = false
+        viewer = bridge
         do {
             stream = try bridge.subscribe(.attach(id)) { [weak self, weak bridge] result in
-                guard let self, let bridge, host?.bridge === bridge else { return }
+                guard let self, let bridge, host?.bridge === bridge, viewer === bridge else { return }
                 switch result {
-                case .success(let reply): ingest(reply)
-                case .failure(let error):
-                    resizingLiveStream = false
-                    next = nil
-                    ready = false
-                    if let stream { bridge.discard(stream) }
-                    stream = nil
-                    requested = nil
-                    if bridge.ready && host?.online == true && host?.layout.ordered.contains(id) == true {
-                        host?.notice = error.localizedDescription
+                case .success(let reply):
+                    ingest(reply)
+                    switch reply {
+                    case .exited, .done:
+                        finishedScreen = true
+                        stopRetry()
+                        releaseViewer()
+                    default: break
                     }
+                case .failure(let error):
+                    viewerEnded(on: bridge, error: error)
                 }
             }
             if let grid { fit(grid, force: true) }
-        } catch { host?.notice = error.localizedDescription }
+        } catch { viewerEnded(on: bridge, error: error) }
     }
 
     func detach() {
+        stopRetry()
+        finishedScreen = false
         landing = nil
         stopMomentum()
         pages.reset()
@@ -330,9 +410,10 @@ final class Terminal: Identifiable {
         selectionPending = false
         selectedUntil = nil
         if let stream {
-            try? host?.bridge?.present(id, size: nil)
-            host?.bridge?.discard(stream)
+            try? viewer?.present(id, size: nil)
+            viewer?.discard(stream)
         }
+        viewer = nil
         stream = nil
         resizingLiveStream = false
         ready = false
@@ -382,7 +463,7 @@ final class Terminal: Identifiable {
         case .attached(let cols, let rows, let length):
             // The Core sends another snapshot on a height change, such
             // as showing the keyboard. A new subscription starts unready.
-            resizingLiveStream = ready
+            resizingLiveStream = ready || resizingLiveStream
             ready = false
             next = Screen(cols, rows)
             remaining = length
@@ -439,6 +520,7 @@ final class Terminal: Identifiable {
         claimed = false
         next = nil
         ready = true
+        if lastOpened == nil { lastOpened = .now }
         host?.receivedGrid(id)
         selection = nil
         if !previewOnly, let top = historyTop { scroll(to: top) } else { pages.warm(self) }

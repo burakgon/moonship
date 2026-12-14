@@ -1959,3 +1959,10 @@
 "Start your client in a Moonship terminal on this computer. Ask it to list the tools it can use." = "İstemcini bu bilgisayardaki bir Moonship terminalinde başlat. Kullanabildiği araçları listelemesini iste.";
 "The computer or folder changed. Check your tabs before starting again." = "Bilgisayar veya klasör değişti. Yeniden başlatmadan önce sekmelerini kontrol et.";
 "Update Moonship on this computer to open agent tabs." = "Ajan sekmesi açmak için bu bilgisayardaki Moonship’i güncelle.";
+"Refresh terminal" = "Terminali yenile";
+"Updating terminal…" = "Terminal güncelleniyor…";
+"Checking connection…" = "Bağlantı denetleniyor…";
+"Waiting for connection" = "Bağlantı bekleniyor";
+"Request a fresh screen without sending keys." = "Tuş göndermeden güncel görüntüyü alır.";
+"Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokun, tekrarlamak için sürükle.";
+"Show key bar" = "Tuş çubuğunu göster";

@@ -46,11 +46,65 @@ def produce(directory, seconds):
     time.sleep(60)
 
 
+def question():
+    """An alternate-screen prompt with a wheel region and a pinned footer."""
+    import os
+    import re
+    import select
+    import tty
+
+    tty.setraw(0)
+    os.write(1, b"\033[?1049h\033[?1002h\033[?1006h\033[?25l")
+    pos = arrows = wheel = confirmed = 0
+    selection = 0
+    events = re.compile(rb"\x1b(?:\[|O)([ABCD])|\x1b\[<(64|65);[0-9]+;[0-9]+M|(\r)")
+    old = None
+    pending = b""
+    while True:
+        columns, lines = os.get_terminal_size(0)
+        state = (columns, lines, pos, arrows, wheel, confirmed, selection)
+        if state != old:
+            old = state
+            out = ["\033[?2026h\033[2J\033[H"]
+            def line(i, text):
+                out.append(f"\033[{i};1H{text[:max(1, columns - 1)]}")
+            line(1, f"PROMPT  A{arrows} W{wheel} K{confirmed}")
+            for i in range(2, lines - 2):
+                line(i, f"  Build item {500 - pos + i:04d}")
+            line(lines-2, "Open the preview on")
+            line(lines-1, ("> " if selection == 0 else "  ") + "Phone")
+            line(lines, ("> " if selection == 1 else "  ") + "Computer")
+            out.append("\033[?2026l")
+            os.write(1, "".join(out).encode())
+        if not select.select([0], [], [], 0.1)[0]:
+            continue
+        data = os.read(0, 16384)
+        if not data:
+            break
+        pending += data
+        end = 0
+        for event in events.finditer(pending):
+            end = event.end()
+            key, scroll, enter = event.groups()
+            if key:
+                arrows += 1
+                selection = int(key in (b"B", b"C"))
+            elif scroll:
+                wheel += 1
+                pos = max(0, min(450, pos + (1 if scroll == b"64" else -1)))
+            elif enter:
+                confirmed += 1
+        pending = pending[end:][-64:]
+
+
 if __name__ == "__main__":
     root = Path(sys.argv[1])
-    duration = int(sys.argv[2])
     if not root.name.startswith(".moonship-check.") or not (root / "configuration").is_file():
         raise SystemExit("Use the temporary host from integration.sh")
+    if sys.argv[2] == "question":
+        question()
+        raise SystemExit
+    duration = int(sys.argv[2])
     if not 30 <= duration <= 3600:
         raise SystemExit("Specify a duration between 30 and 3600 seconds")
     produce(root, duration)

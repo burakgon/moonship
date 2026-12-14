@@ -82,6 +82,58 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     for n in 0..<w.data.count { #expect(throws: BridgeFailure.self) { try Reply.decode(w.data.prefix(n)) } }
 }
 
+@Test @MainActor func aBusySiblingAndPongsCannotHideAStalledScreen() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    try b.receive(hello)
+    var closed = [UInt32]()
+    var complete = 0
+    func subscribe(_ number: UInt32) throws -> UInt32 {
+        try b.subscribe(.attach(number)) {
+            if case .failure(let error) = $0, error as? BridgeFailure == .timeout { closed.append(number) }
+            if case .success(.output) = $0 { complete += 1 }
+        }
+    }
+    let healthy = try subscribe(1)
+    _ = try subscribe(2)
+    let partial = try subscribe(3)
+    let screen = frame(Data([8, 24, 0, 80, 0, 3, 0, 0, 0, 0, 0, 0, 0]))
+    let text = frame(Data([6, 3, 0, 0, 0, 65, 66, 67]))
+    try b.receive(Packet.make(2, healthy, screen + text))
+    try b.receive(Packet.make(2, partial, screen + text.prefix(5)))
+    b.probe()
+    try b.receive(Packet.make(6, 1))
+    try b.write(to: 1, Data([13]))
+    try b.receive(Packet.make(2, healthy, text))
+    b.tick(now: .now + .seconds(5))
+    #expect(b.ready && b.unacknowledgedWrites == 1)
+    #expect(closed.sorted() == [2, 3] && complete == 2)
+    #expect(!sent.contains(Packet.make(3, healthy)))
+    #expect(sent.contains(Packet.make(3, partial)))
+    try b.receive(Packet.make(2, partial, text.dropFirst(5)) + Packet.make(2, healthy, text))
+    #expect(complete == 3)
+}
+
+@Test @MainActor func onlyIncompleteSnapshotsExpireAfterASizeChange() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    try b.receive(hello)
+    var failures = 0
+    let channel = try b.subscribe(.attach(4)) { if case .failure = $0 { failures += 1 } }
+    try b.receive(Packet.make(2, channel, frame(Data([8, 24, 0, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0]))))
+    try b.receive(Packet.make(6, 1))
+    b.tick(now: .now + .seconds(20))
+    #expect(failures == 0 && b.ready)
+    try b.receive(Packet.make(6, 2))
+    try b.receive(Packet.make(2, channel, frame(Data([8, 24, 0, 80, 0, 3, 0, 0, 0, 0, 0, 0, 0]))))
+    b.pauseHeartbeat()
+    b.tick(now: .now + .seconds(50))
+    #expect(failures == 0 && b.ready)
+    b.probe(fresh: true)
+    try b.receive(Packet.make(6, 3))
+    b.tick(now: .now + .seconds(5))
+    #expect(failures == 1 && b.ready)
+}
+
 @Test @MainActor func fragmentationAndInterleaving() throws {
     var sent: [Data] = []
     let b = Bridge(send: { sent.append($0) }, stop: {})

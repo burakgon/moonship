@@ -72,6 +72,8 @@ def run(sim, args):
     original = Path(args[index])
     data = plistlib.loads(original.read_bytes())
     host = data["MoonshipUITests"]
+    if os.environ.get("MS_TEST_LOAD") == "question":
+        host.setdefault("EnvironmentVariables", {})["MS_TEST_QUESTION"] = "1"
     if os.environ.get("MS_TEST_AGENT_TABS") == "1":
         host.setdefault("EnvironmentVariables", {})["MS_TEST_AGENT_TABS"] = "1"
     host.setdefault("EnvironmentVariables", {}).update(

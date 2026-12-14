@@ -1375,6 +1375,136 @@ struct EngineTests {
         func close() { stream.continuation.finish() }
     }
 
+    private struct ViewerFixture {
+        let host: Computer
+        let pipe: PathPipe
+        let bridge: Bridge
+        let terminal: Terminal
+        let task: Task<Void, Never>
+
+        @MainActor
+        init(_ host: Computer) async throws {
+            let pipe = PathPipe()
+            let bridge = Bridge(pipe)
+            self.pipe = pipe
+            self.bridge = bridge
+            self.host = host
+            terminal = Terminal(id: 1, host: host)
+            host.bridge = bridge
+            host.showing = true
+            host.terminals = [1: terminal, 2: Terminal(id: 2, host: host)]
+            host.selected = 1
+            host.layout.rows = [.terminal(1), .terminal(2)]
+            task = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
+            pipe.stream.continuation.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28)))
+            for _ in 0..<150 where !bridge.ready { try await Task.sleep(for: .milliseconds(2)) }
+            try #require(bridge.ready)
+            host.state = .online
+            host.reconcile()
+        }
+        @MainActor func finish() {
+            host.disconnect()
+            task.cancel()
+        }
+        @MainActor func views(_ id: UInt32 = 1) throws -> [UInt8] {
+            let req = try Request.attach(id).encode()
+            return pipe.sent.compactMap { data -> UInt8? in
+                guard data.first == 1, data.count >= 18, data.suffix(req.count) == req else { return nil }
+                return data[1]
+            }
+        }
+        func receive(_ id: UInt8, _ bytes: [UInt8]? = nil) {
+            var packet = Data([3, id, 0, 0, 0, 0, 0, 0, 0])
+            if let bytes {
+                packet =
+                    Data([2, id, 0, 0, 0, UInt8(bytes.count + 4), 0, 0, 0, UInt8(bytes.count), 0, 0, 0]) + Data(bytes)
+            }
+            pipe.stream.continuation.yield(.bytes(packet))
+        }
+        func screen(_ id: UInt8, waiting: UInt8 = 0) {
+            receive(id, [8, 24, 0, 80, 0, waiting, 0, 0, 0, 0, 0, 0, 0])
+        }
+        @MainActor func until(_ condition: () throws -> Bool) async throws {
+            for _ in 0..<240 {
+                if try condition() { return }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try #require(try condition())
+        }
+    }
+
+    @Test func aClosedViewerReopensOnTheSameBridgeWithoutReplayingInput() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        let first = try #require(try f.views().first)
+        f.screen(first)
+        try await f.until { f.terminal.canType }
+        f.terminal.keyboard = true
+        let previous = try #require(f.terminal.live)
+        previous.feed(Data("\u{1b}[?1002h\u{1b}[?1006h".utf8))
+        let hit = GridProjection.Hit(cell: .init(row: 2, col: 1), x: 15, y: 40)
+        #expect(f.terminal.sendWheel(1, on: previous, at: hit))
+        f.terminal.key(9)
+        let writes = f.bridge.unacknowledgedWrites
+        #expect(writes == 2)
+        f.receive(first)
+        try await f.until { !f.terminal.canType }
+        #expect(f.terminal.keyboard && f.terminal.live === previous && f.host.online)
+        try await f.until { try f.views().count > 1 }
+        #expect(try f.views().count == 2)
+        #expect(f.host.notice == nil)
+        let second = try #require(try f.views().last)
+        #expect(second != first)
+        f.screen(first)
+        f.screen(second, waiting: 3)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(!f.terminal.canType && f.terminal.live === previous)
+        f.receive(second, [6, 3, 0, 0, 0, 65, 66, 67])
+        try await f.until { f.terminal.canType }
+        #expect(f.terminal.live !== previous && f.terminal.live?.text.contains("ABC") == true)
+        #expect(!f.terminal.sendWheel(1, on: previous, at: hit))
+        #expect(f.bridge.unacknowledgedWrites == writes)
+        let current = try #require(f.terminal.live)
+        current.feed(Data("\u{1b}[?1002h\u{1b}[?1006h".utf8))
+        #expect(f.terminal.sendWheel(1, on: current, at: hit))
+        f.terminal.key(10)
+        #expect(f.bridge.unacknowledgedWrites == writes + 2 && f.bridge.ready && f.host.bridge === f.bridge)
+    }
+
+    @Test func leavingDuringRepairNeverReattachesAnInvisiblePanel() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        let first = try #require(try f.views().first)
+        f.screen(first)
+        try await f.until { f.terminal.canType }
+        f.receive(first)
+        try await f.until { !f.terminal.canType }
+        f.host.select(2)
+        let other = try #require(try f.views(2).last)
+        f.screen(other)
+        let second = try #require(f.host.terminals[2])
+        try await f.until { second.canType }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try f.views().count == 1)
+        #expect(try f.views(2).count == 1)
+        #expect(!f.terminal.canType && second.canType)
+        #expect(f.host.notice == nil)
+    }
+
+    @Test func finishedProgramsAreNeverOpenedAgainByViewerRepair() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        let first = try #require(try f.views().first)
+        f.screen(first)
+        try await f.until { f.terminal.canType }
+        f.receive(first, [3])
+        f.receive(first)
+        try await f.until { !f.terminal.canType }
+        try await Task.sleep(for: .milliseconds(320))
+        #expect(try f.views().count == 1)
+        #expect(f.host.notice == nil)
+    }
+
     @Test func openingAWorkspaceClaimsOnceWhenItGetsItsFirstMeasurement() async throws {
         let pipe = PathPipe()
         let bridge = Bridge(pipe)

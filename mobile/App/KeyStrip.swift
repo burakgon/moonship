@@ -30,6 +30,28 @@ struct KeyStrip: View {
     @State private var lastModifier: (UInt8, ContinuousClock.Instant)?
 
     var body: some View {
+        Group {
+            if terminal.showsArrowKeys && terminal.historyPosition == nil {
+                arrowKeys
+            } else {
+                controls
+            }
+        }
+        .onChange(of: terminal.historyPosition != nil) { _, reading in
+            if reading { terminal.showsArrowKeys = false }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 5).padding(.vertical, 3)
+        .background(theme.sheet)
+        .overlay(alignment: .top) { Divider().opacity(0.7) }
+        .onChange(of: preferences.keyBar) {
+            terminal.modifiers = 0
+            terminal.locked = 0
+            lastModifier = nil
+        }
+    }
+
+    private var controls: some View {
         HStack(spacing: 2) {
             if let host = terminal.host {
                 Menu {
@@ -111,7 +133,10 @@ struct KeyStrip: View {
                             if let key = layout.reveal(after: previous) { scroll.scrollTo(key) }
                         }
                 }
-                ArrowPad(terminal: terminal).id(ObjectIdentifier(terminal))
+                ArrowPad(terminal: terminal) {
+                    haptic()
+                    terminal.showsArrowKeys = true
+                }.id(ObjectIdentifier(terminal))
                 if let host = terminal.host {
                     Button {
                         terminal.keyboard = false
@@ -134,14 +159,72 @@ struct KeyStrip: View {
                     label: terminal.keyboard ? "Hide keyboard" : "Show keyboard")
             }.accessibilityIdentifier("keyboard")
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 5).padding(.vertical, 3)
-        .background(theme.sheet)
-        .overlay(alignment: .top) { Divider().opacity(0.7) }
-        .onChange(of: preferences.keyBar) {
-            terminal.modifiers = 0
-            terminal.locked = 0
-            lastModifier = nil
+    }
+
+    /// A tap in the middle of the pad opens full-size buttons. Keep Return
+    /// next to the arrows for choice lists without the software keyboard.
+    private var arrowKeys: some View {
+        ViewThatFits(in: .horizontal) {
+            GeometryReader { proxy in
+                if let hinge = DisplayDivision.active(in: proxy, minimum: CGSize(width: 140, height: 100)),
+                    hinge.horizontal
+                {
+                    HStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            closeArrows
+                            arrows([7, 9])
+                        }.frame(width: hinge.firstEnd)
+                        Color.clear.frame(width: hinge.secondStart - hinge.firstEnd).allowsHitTesting(false)
+                        HStack(spacing: 4) {
+                            arrows([10, 8, 2])
+                        }.frame(width: hinge.length(first: false))
+                    }.frame(height: proxy.size.height)
+                } else {
+                    HStack(spacing: 4) {
+                        closeArrows
+                        arrows([7, 9, 10, 8, 2])
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }.frame(minWidth: 284, idealWidth: 284, maxWidth: .infinity)
+                .frame(height: max(52, keyHeight + 8))
+            VStack(spacing: 4) {
+                HStack(spacing: 4) { arrows([7, 9, 8]) }
+                HStack(spacing: 4) {
+                    closeArrows
+                    arrows([10, 2])
+                }
+            }
+        }.frame(maxWidth: .infinity, minHeight: max(52, keyHeight + 8))
+    }
+
+    private var closeArrows: some View {
+        Button {
+            terminal.showsArrowKeys = false
+        } label: {
+            Image(systemName: "chevron.backward").font(.body.weight(.semibold))
+                .frame(minWidth: 44, maxWidth: 66, minHeight: max(44, keyHeight - 5)).contentShape(.rect)
+        }
+        .accessibilityLabel("Show key bar").accessibilityIdentifier("close-arrow-keys")
+    }
+
+    private func arrows(_ keys: [UInt16]) -> some View {
+        ForEach(keys, id: \.self) { code in
+            Button {
+                guard terminal.canType, fleet.currentTerminal === terminal, fleet.panel == nil,
+                    !fleet.locked, !fleet.suspended
+                else { return }
+                terminal.key(code)
+                haptic()
+            } label: {
+                StripKeyLabel(key: .code(code), symbols: true)
+                    .frame(minWidth: 44, maxWidth: 72, minHeight: max(44, keyHeight - 5))
+                    .foregroundStyle(code == 2 ? theme.interfaceTint : .primary)
+                    .background(
+                        code == 2 ? theme.tint.opacity(0.16) : Color.primary.opacity(0.07), in: .rect(cornerRadius: 11)
+                    )
+                    .contentShape(.rect)
+            }.buttonRepeatBehavior(code == 2 ? .disabled : .enabled)
+                .accessibilityIdentifier("arrow-key-\(code)")
         }
     }
 
@@ -329,9 +412,16 @@ struct KeyBand<Keys: View>: View {
 
 struct ArrowPad: View {
     let terminal: Terminal
+    let expand: () -> Void
+    @Environment(Fleet.self) private var fleet
+    @State private var moved = false
     @State private var repeating: Task<Void, Never>?
     @State private var direction: UInt16?
     @Environment(\.theme) private var theme
+    private var available: Bool {
+        terminal.canType && fleet.currentTerminal === terminal && fleet.showsDetail && !fleet.suspended
+            && !fleet.locked && fleet.panel == nil && terminal.host?.overview.visible != true
+    }
 
     var body: some View {
         ZStack {
@@ -345,42 +435,51 @@ struct ArrowPad: View {
         .frame(width: 44, height: 44).contentShape(.circle)
         .modifier(
             TouchDrag(
-                enabled: terminal.canType,
+                enabled: available,
                 changed: { value in
                     let x = value.translation.width
                     let y = value.translation.height
                     guard max(abs(x), abs(y)) >= 6 else {
-                        stop()
+                        stop(reset: false)
                         return
                     }
+                    moved = true
                     let d: UInt16 = abs(x) > abs(y) ? (x < 0 ? 7 : 8) : (y < 0 ? 9 : 10)
                     guard d != direction else { return }
-                    stop()
+                    stop(reset: false)
                     direction = d
                     terminal.key(d)
+                    let epoch = terminal.scrollGeneration
                     let settings = Preferences.shared.keyBar
                     let interval = d < 9 ? settings.horizontal : settings.vertical
                     repeating = Task {
                         try? await Task.sleep(for: .milliseconds(settings.delay))
-                        while !Task.isCancelled && terminal.canType {
+                        while !Task.isCancelled && available && terminal.scrollGeneration == epoch {
                             terminal.key(d, action: 1)
                             try? await Task.sleep(for: .milliseconds(interval))
                         }
                     }
                 },
                 ended: { value in
-                    if direction == nil && max(abs(value.translation.width), abs(value.translation.height)) < 6 {
+                    if !moved && direction == nil
+                        && max(abs(value.translation.width), abs(value.translation.height)) < 6
+                    {
                         let dx = value.startLocation.x - 22
                         let dy = value.startLocation.y - 22
-                        if max(abs(dx), abs(dy)) > 6 {
+                        if max(abs(dx), abs(dy)) > 10 {
                             terminal.key(abs(dx) > abs(dy) ? (dx < 0 ? 7 : 8) : (dy < 0 ? 9 : 10))
+                        } else {
+                            expand()
                         }
                     }
                     stop()
-                }, cancelled: stop)
+                }, cancelled: { stop() })
         )
-        .onDisappear(perform: stop)
-        .accessibilityElement().accessibilityLabel("Arrow keys").accessibilityHint("Drag to repeat")
+        .onDisappear { stop() }
+        .accessibilityElement().accessibilityLabel("Arrow keys").accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("arrow-pad")
+        .accessibilityHint("Tap for separate keys or drag to repeat.")
+        .accessibilityAction { expand() }
         .accessibilityShowsLargeContentViewer {
             Label("Arrow keys", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
         }
@@ -390,7 +489,8 @@ struct ArrowPad: View {
         .accessibilityAction(named: "Down") { terminal.key(10) }
     }
 
-    private func stop() {
+    private func stop(reset: Bool = true) {
+        if reset { moved = false }
         repeating?.cancel()
         repeating = nil
         direction = nil

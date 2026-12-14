@@ -46,7 +46,7 @@ struct MainArea: View {
                         }
                         if terminal.keepsControls && !terminal.isFinding
                             && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
-                                || terminal.showingHistory)
+                                || terminal.showingHistory || terminal.needsScreenRefresh)
                         {
                             InputBar(host: host, terminal: terminal).id(ObjectIdentifier(terminal))
                                 .modifier(TerminalControlsReveal(zoom: zoom))
@@ -415,6 +415,31 @@ private struct InputBar: View {
         }
     }
 
+    @ViewBuilder
+    private var waiting: some View {
+        if host.online && !terminal.raw && !host.checking {
+            Button {
+                terminal.refreshScreen()
+            } label: {
+                Label(
+                    terminal.needsScreenRefresh ? "Refresh terminal" : "Updating terminal…",
+                    systemImage: "arrow.clockwise"
+                )
+                .font(.subheadline.weight(.medium))
+                .lineLimit(2).minimumScaleFactor(0.8)
+                .frame(minHeight: 44)
+            }.accessibilityIdentifier("refresh-terminal-screen")
+                .accessibilityHint("Request a fresh screen without sending keys.")
+        } else {
+            Button {
+                fleet.panel = .connections
+            } label: {
+                Label(host.checking ? "Checking connection…" : "Waiting for connection", systemImage: "wifi")
+                    .font(.subheadline).lineLimit(2).minimumScaleFactor(0.8).frame(minHeight: 44)
+            }.accessibilityIdentifier("terminal-connection")
+        }
+    }
+
     private var status: some View {
         VStack(alignment: .leading, spacing: 4) {
             if type >= .xLarge { warning }
@@ -427,13 +452,14 @@ private struct InputBar: View {
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .buttonStyle(.bordered).frame(minHeight: 44).layoutPriority(1)
                             .accessibilityIdentifier("resume-typing")
+                    } else if terminal.needsScreenRefresh {
+                        Button("Refresh terminal", systemImage: "arrow.clockwise") {
+                            terminal.refreshScreen()
+                        }.labelStyle(.iconOnly).buttonStyle(IconAction())
+                            .accessibilityIdentifier("refresh-terminal-screen")
                     }
                 } else {
-                    Button {
-                        fleet.panel = .connections
-                    } label: {
-                        Label("Read only", systemImage: "wifi.slash").font(.subheadline)
-                    }
+                    waiting
                 }
                 Spacer(minLength: 0)
                 Button("Compose", systemImage: "square.and.pencil") {
@@ -454,7 +480,7 @@ private struct InputBar: View {
 
     var body: some View {
         Group {
-            if terminal.inputRejected || showStatus && !terminal.canType {
+            if terminal.inputRejected || (showStatus || terminal.needsScreenRefresh) && !terminal.canType {
                 status
             } else {
                 KeyStrip(terminal: terminal).disabled(!terminal.canType)
@@ -480,7 +506,6 @@ struct ConnectionBar: View {
                 StatusDot(color: host.statusColor)
                 Text(host.statusLabel)
                 Spacer()
-                Text("Read only")
                 Image(systemName: "chevron.right")
             }.font(.subheadline).foregroundStyle(.primary).padding(.horizontal, 12).frame(minHeight: 44).contentShape(
                 .rect)

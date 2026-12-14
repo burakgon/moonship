@@ -84,8 +84,41 @@ public final class Bridge {
         var tail = Data()
         var delivered = 0
         var deadline: ContinuousClock.Instant?
+
+        // A complete, idle screen has no deadline. While waiting for the
+        // first frame or a resize, only bytes on this subscription count.
+        // Unrelated traffic and pongs must not keep a partial grid alive.
+        private var viewer = false
+        private var remaining: UInt64?
+        private(set) var screenProgress: ContinuousClock.Instant?
+
+        func progress() {
+            if screenProgress != nil { screenProgress = .now }
+        }
+
+        func observe(_ result: Reply) {
+            guard viewer else { return }
+            switch result {
+            case .attached(_, _, let size):
+                remaining = size
+                screenProgress = size == 0 ? nil : .now
+            case .output(let bytes):
+                guard let left = remaining, left > 0 else { return }
+                let count = UInt64(bytes.count)
+                remaining = left > count ? left - count : 0
+                if remaining == 0 { screenProgress = nil }
+            case .done, .exited:
+                screenProgress = nil
+            default: break
+            }
+        }
+
         init(_ single: Bool, request: Request? = nil, _ receive: @escaping Callback) {
             self.single = single
+            if case .attach = request, !single {
+                viewer = true
+                screenProgress = .now
+            }
             switch request {
             case .review: payload = .review
             case .workspace: payload = .workspace
@@ -409,6 +442,7 @@ public final class Bridge {
                 guard let stream = streams[id] else { continue }  // Crossed a close.
                 pendingBytes += body.count
                 guard pendingBytes <= 80 << 20 else { throw BridgeFailure.overflow }
+                stream.progress()
                 stream.tail.append(body)
                 while stream.tail.count >= 4 {
                     let size = Int(stream.tail.little(UInt32.self, at: 0))
@@ -430,6 +464,7 @@ public final class Bridge {
                     }
                     stream.tail.removeFirst(4 + size)
                     pendingBytes -= size + 4
+                    stream.observe(result)
                     if stream.single { discard(id) }
                     if case .failed(let message) = result {
                         stream.receive(.failure(BridgeFailure.remote(message)))
@@ -481,7 +516,10 @@ public final class Bridge {
     public func probe(fresh: Bool = false) {
         let returning = paused
         if fresh {
-            if paused && !ready { lastProgress = .now }
+            if paused {
+                if !ready { lastProgress = .now }
+                for stream in streams.values { stream.progress() }
+            }
             paused = false
         }
         guard !paused, ready, pingTime == nil || fresh else { return }
@@ -590,7 +628,12 @@ public final class Bridge {
         } else if interactive || lastPong.map({ now - $0 >= .seconds(5) }) != false {
             probe()
         }
-        for (id, stream) in streams where stream.deadline.map({ now >= $0 }) == true {
+        let stall = max(.seconds(2), min(.seconds(1), roundTrip ?? .zero) * 6)
+        for (id, stream) in streams {
+            let stalled = stream.screenProgress.map { now - $0 >= stall } == true
+            guard stalled || stream.deadline.map({ now >= $0 }) == true,
+                streams[id] === stream
+            else { continue }
             discard(id)
             stream.receive(.failure(BridgeFailure.timeout))
         }
@@ -606,7 +649,7 @@ public final class Bridge {
     @discardableResult
     public func subscribe(_ request: Request, single: Bool = false, _ receive: @escaping Callback) throws -> UInt32 {
         if ready, !single, let reserved = initialReads?.claim(request) {
-            streams[reserved] = Stream(false, receive)
+            streams[reserved] = Stream(false, request: request, receive)
             return reserved
         }
         let id = try reserve()

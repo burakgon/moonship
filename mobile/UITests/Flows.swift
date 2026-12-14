@@ -388,6 +388,64 @@ final class Flows: XCTestCase {
         try finishDeleteHold()
     }
 
+    func testWheelAndArrowsAtAnInteractiveQuestion() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_QUESTION"] == "1" else {
+            throw XCTSkip("Use the isolated question fixture.")
+        }
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        func expect(_ text: String) {
+            let found = expectation(for: NSPredicate(format: "value CONTAINS %@", text), evaluatedWith: grid)
+            wait(for: [found], timeout: 5)
+        }
+        func drag(_ distance: CGFloat, on item: XCUIElement) {
+            let start = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            let end = start.withOffset(CGVector(dx: 0, dy: distance))
+            start.press(forDuration: 0.03, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.16)
+        }
+        expect("A0 W0 K0")
+        let pad = app.descendants(matching: .any)["arrow-pad"].firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(pad.isHittable)
+        pad.tap()
+        let down = button("arrow-key-10")
+        XCTAssertTrue(down.isHittable, app.debugDescription)
+        down.tap()
+        expect("A1 W0 K0")
+        expect("> Computer")
+        capture("Choose with separate arrows")
+        button("arrow-key-9").tap()
+        expect("A2 W0 K0")
+        expect("> Phone")
+        button("arrow-key-8").tap()
+        expect("A3 W0 K0")
+        button("arrow-key-7").tap()
+        expect("A4 W0 K0")
+        button("arrow-key-2").tap()
+        expect("A4 W0 K1")
+        button("close-arrow-keys").tap()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        drag(44, on: grid)
+        let changed = NSPredicate(format: "value MATCHES %@", "(?s).*A4 W[1-9][0-9]* K1.*")
+        wait(for: [expectation(for: changed, evaluatedWith: grid)], timeout: 5)
+        expect("> Phone")
+        pad.tap()
+        button("arrow-key-10").tap()
+        expect("A5 W")
+        expect("> Computer")
+        capture("Scroll with a question open")
+        button("close-arrow-keys").tap()
+        drag(-22, on: pad)
+        expect("> Phone")
+        let after = try XCTUnwrap(grid.value as? String)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.48))
+        XCTAssertEqual(grid.value as? String, after)
+        XCTAssertTrue(button("keyboard").isHittable)
+        XCTAssertFalse(app.buttons["refresh-terminal-screen"].exists)
+    }
+
     func testHoldingBackspaceOnKeyBar() throws {
         try start()
         button("more-keys").tap()
