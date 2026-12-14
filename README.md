@@ -90,7 +90,7 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 **Find the right tool.** Run `moonship capabilities` for a short list of what works here. Pick `moonship capabilities browser` to see the page controls or `moonship capabilities agents` to start visible work. Any agent can read the [same guide and JSON interface](docs/agent-tools.md). Use `moonship --on studio capabilities --json` to check a saved computer without mixing its programs with yours.
 
-**Start with tools.** Inside a terminal, choose **Agents ▾ → New Agent Tab…** or use `moonship agent NAME` with `claude`, `codex`, `opencode` or `pi`. Choose the computer and folder first. Only programs installed there appear. Choose question reporting, read-only [Git review](docs/agent-tools.md#git-review) and browser tools separately. For another client, choose **Other** and copy the command with your selected options.
+**Start with tools.** Choose **Agents → New Agent Tab…** or use `moonship agent NAME` with `claude`, `codex`, `opencode` or `pi`. Choose the computer and folder first. Only programs installed there appear. Choose question reporting, read-only [Git review](docs/agent-tools.md#git-review) and browser tools separately. For another client, choose **Other** and copy the command with your selected options.
 
 **Connect an MCP client.** Start `moonship mcp` in a Terminal to discover available tools, delegate work in visible tabs and collect replies. Add `--review` for Git changes or `--browser` for tab pages with the user's consent. See [the agent guide](docs/agent-tools.md#connect-an-mcp-client) for configuration and examples.
 
@@ -107,13 +107,13 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
   <img src="docs/images/agent-conversation-light.png" alt="Claude Code asks Codex about duplicate orders and assigns a test. The user follows up in the same Helper.">
 </picture>
 
-**Start a conversation.** Open **Agents ▾ → Message Codex…** or choose another installed provider. On narrow panes, right-click the branch button. Choose a model and, where supported, an effort level. The list comes from the computer running the Terminal. Type to filter it. The last selection is remembered for that provider while connected to that computer. If the list is unavailable, retry or use the CLI default. A sign-in prompt tells you where to sign in.
+**Start a conversation.** Click **New task** in the terminal header or **+** next to **Agents** in the sidebar (⇧⌘N on Mac, Ctrl+Shift+N on Linux). Check the project and computer. Choose an installed agent and write a request. The suggested questions fill in a draft for you to edit. Choose a model and, where supported, an effort level. The list comes from the computer running the Terminal. Type to filter it. The last selection is remembered for that provider while connected to that computer. If the list is unavailable, the provider uses its default. A sign-in prompt tells you where to sign in.
 
-**Ask or Task.** Ask lets a built-in agent read project files and answer a question. Task allows edits for that turn. Moonship sends the message and recent conversation. Paste any terminal output you want the agent to see. Tab switches mode, Shift+Return inserts a line and Return sends. Custom agents use your account's permissions.
+**Ask or Task.** Ask lets a built-in agent read project files and answer a question. Task allows edits for that turn. Moonship sends the message and recent conversation. Paste any terminal output you want the agent to see. Select **Ask** or **Task** before sending. Shift+Return inserts a line and Return sends. Custom agents use your account's permissions.
 
-By default the conversation opens under its Terminal. Check **New tab** or press Shift+Tab to give the new conversation a tab of its own. The card shows each message, its mode, progress and reply. Type a follow-up in the same card. **Queue** adds a message while the agent is busy. Use **Agents ▾ → Continue** to reopen it or click a linked @number to follow a [delegated task](docs/images/helpers-light.png).
+New tasks open in a separate tab by default. Uncheck **New tab** to keep the conversation under the current terminal. The card shows each message, its mode, progress and reply. Type a follow-up in the same card. **Queue** adds a message while the agent is busy. Open **Agents** to see related conversations and earlier messages, or click a linked @number to follow a [delegated task](docs/images/helpers-light.png).
 
-**See what needs you.** Open **Agents ▾ → Agent Inbox…**, press Option+Command+I on macOS or Control+Alt+Shift+I on Linux. Review questions, approvals, active work and results from connected computers. Search by task, agent, project or computer. Press Tab to filter. Return opens the selection. Reply to a managed question in place. An unanswered draft stays in this window, and viewing a result leaves it available to the original agent. For interactive prompts or permissions, **Open terminal** takes you directly to that program. See the [optional question integrations](docs/agent-tools.md) for agents that keep working while they wait.
+**See what needs you.** Select **Agents** in the sidebar, press Option+Command+I on macOS or Control+Alt+Shift+I on Linux. Review questions, approvals, active work and results from connected computers. Search by task, agent, project or computer. Press Tab to filter. Return opens the selection. Reply to a managed question in place. An unanswered draft stays in this window, and viewing a result leaves it available to the original agent. For interactive prompts or permissions, **Open terminal** takes you directly to that program. See the [optional question integrations](docs/agent-tools.md) for agents that keep working while they wait.
 
 **Manage work in flight.** Press Control-C to stop the current turn. The Helper stays open. Control-N selects the next queued message, Control-X removes it, and Control-E recalls it for editing. Return sends the edited message at the end of the queue. Control-U returns to your saved draft. Review paused messages before you press Control-R to restart the queue. Stopping a task leaves any edits it already made in place.
 
@@ -127,7 +127,7 @@ Moonship refreshes its installed skill on app updates and at launch. It preserve
 
 ### Work on two tasks at once
 
-Click the folder in the terminal header or choose **File → Workspaces**
+Click **Workspaces** in the sidebar or choose **Project → Workspaces**
 (⌥⌘J on Mac, Ctrl+Alt+Shift+J on Linux). Find a branch, folder or
 terminal on the active computer. Choose **Switch** for a running
 terminal or **Open** for a folder. The **…** menu lists all sessions
@@ -142,13 +142,13 @@ commit in `~/Moonship Workspaces` on that computer. Files you haven’t
 committed stay in the original checkout. Closing the terminal keeps the
 folder and branch.
 
-For a different project, use **File → Open Folder** (⌥⌘O on Mac,
+For a different project, use **Open Folder** (⌥⌘O on Mac,
 Ctrl+Alt+Shift+O on Linux). Start at Home or the current terminal.
 Update Moonship on the host computer to use this over a remote connection.
 
 ### Open a project file
 
-Press **⌘O** on Mac or **Ctrl+Shift+O** on Linux. Type part of a path,
+Choose **Files** in the sidebar or press **⌘O** on Mac or **Ctrl+Shift+L** on Linux. Type part of a path,
 or add a line number like `Navigation.swift:42`. Recent files from the
 same checkout appear first. **Open file** in Changes takes you to the
 working copy, even when you are reviewing a staged change.
@@ -168,7 +168,7 @@ working copy, even when you are reviewing a staged change.
 
 ### Review an agent’s changes
 
-Open **Changes** above the terminal or choose **File → Review Changes…**
+Open **Changes** in the sidebar or choose **Project → Review Changes…**
 (⌥⌘G on Mac, Ctrl+Alt+Shift+G on Linux). Choose **Staged** to see what
 would go into a commit. Choose **Unstaged** for the remaining edits.
 
@@ -335,7 +335,7 @@ Moving a pane keeps its tabs and their page IDs. Closing the original terminal c
 | Switch browser tabs | ⌃Tab, ⇧⌃Tab or ⌘1 through ⌘9 |
 | Open Developer Tools | ⌥⌘I with the browser focused |
 | Reopen a closed tab | ⇧⌘T |
-| Save or restore a group of web tabs | ••• → Save Tabs… or File → Restore Saved Browser Tabs |
+| Save or restore a group of web tabs | ••• → Save Tabs… or Project → Restore Saved Browser Tabs |
 | Mark up the current page | ⇧⌘M |
 | Record a page or stop a recording | Record or the red timer in the browser strip |
 
@@ -347,7 +347,7 @@ Press ⇧⌘P to find commands such as “new browser tab”, “restore saved�
 
 Select a terminal on the computer running your server. Search for
 `localhost` in the Command Palette or choose **Open Development Server…**
-under **File** on Mac and **Browser** on Linux. Filter by tool or port,
+under **Project** on Mac and **Browser** on Linux. Filter by tool or port,
 such as `vite 5173`. Choose HTTP or HTTPS with ← and →. Refresh the list
 with ⌘R on Mac or Ctrl+R on Linux.
 

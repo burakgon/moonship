@@ -11,6 +11,7 @@ fn provider(c: &Client) {
         &cmd,
         r#"#!/bin/sh
 if [ "$1" = app-server ]; then
+    read -r init && read -r ready && read -r list || exit 19
     echo '{"id":2,"result":{"data":[{"model":"review","displayName":"Code review","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}],"defaultReasoningEffort":"high"},{"model":"fast","displayName":"Quick reply"}]}}'
     exit 0
 fi

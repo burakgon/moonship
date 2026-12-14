@@ -88,6 +88,9 @@ as 145% and 175% work without changing the terminal font setting.
 | New Terminal, close Terminal | Ctrl+Shift+T, Ctrl+Shift+W |
 | Copy, paste | Ctrl+Shift+C, Ctrl+Shift+V |
 | Find, search commands, go to Terminal | Ctrl+Shift+F, Ctrl+Shift+P, Ctrl+Shift+O |
+| New task, open Agents | Ctrl+Shift+N, Ctrl+Alt+Shift+I |
+| Open file, open folder | Ctrl+Shift+L, Ctrl+Alt+Shift+O |
+| Workspaces, review changes | Ctrl+Alt+Shift+J, Ctrl+Alt+Shift+G |
 | Go to the next waiting agent | Ctrl+Shift+J |
 | Split right, split below | Ctrl+Shift+D, Ctrl+Alt+Shift+D |
 | Focus a Pane, resize a split | Ctrl+Shift+arrow, Alt+Shift+arrow |

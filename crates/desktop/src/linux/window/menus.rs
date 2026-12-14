@@ -64,12 +64,13 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "Terminal",
         &[
-            &["Show Next Terminal", "Show Previous Terminal", "Go to Terminal…", "Show Waiting Agent", "Agent Inbox…"],
+            &["Show Next Terminal", "Show Previous Terminal", "Go to Terminal…"],
             &["Navigate Back", "Navigate Forward"],
-            &["Open Folder…", "Workspaces…", "Review Changes…"],
             &["Rename Terminal…", "Close Terminal"],
         ],
     ),
+    ("Agents", &[&["New Task…", "New Agent Tab…"], &["Agent Inbox…", "Show Waiting Agent"]]),
+    ("Project", &[&["Open File…", "Open Folder…"], &["Workspaces…", "Review Changes…"]]),
     (
         "Panes",
         &[
@@ -271,6 +272,10 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
     Some(match (key, held) {
         // Ptyxis opens its overview of tabs with it. Ctrl+Shift+P is the palette.
         ("p", COMMAND) => ("o", CS),
+        // Keep the terminal switcher's established key. Open a project file
+        // by location, even when no browser is installed.
+        ("o", COMMAND) => ("l", CS),
+        ("n", COMMAND_SHIFT) => ("n", CS),
         // The desktop has its own key to minimize a window.
         ("m", COMMAND) => return None,
         // The size of the text, as GNOME Terminal, Konsole and Ghostty change it.
@@ -984,6 +989,8 @@ pub(super) mod sample {
                 Do("New Helper", 54, "t", COMMAND | OPTION),
                 Do("New Pane to the Right", 19, "d", COMMAND),
                 Do("New Pane Below", 20, "d", COMMAND | SHIFT),
+                Do("Open File…", 72, "o", COMMAND),
+                Do("Open Folder…", 69, "o", COMMAND | OPTION),
                 Separator,
                 Do("New Browser Tab", 58, "", 0),
                 Do("Open Development Server…", 63, "", 0),
@@ -1040,6 +1047,22 @@ pub(super) mod sample {
             ],
         ),
         (
+            "Agents",
+            &[
+                Do("New Task…", 73, "n", COMMAND | SHIFT),
+                Do("New Agent Tab…", 71, "", 0),
+                Do("Agent Inbox…", 70, "i", COMMAND | OPTION),
+                Do("Show Waiting Agent", 24, "j", COMMAND),
+            ],
+        ),
+        (
+            "Project",
+            &[
+                Do("Workspaces…", 68, "j", COMMAND | OPTION),
+                Do("Review Changes…", 67, "g", COMMAND | OPTION),
+            ],
+        ),
+        (
             "Window",
             &[
                 Action("Minimize", c"performMiniaturize:", "m", COMMAND),
@@ -1049,7 +1072,6 @@ pub(super) mod sample {
                 Hidden(3, "]", COMMAND | SHIFT),
                 Do("Show Previous Terminal", 4, "\u{19}", CONTROL | SHIFT),
                 Hidden(4, "[", COMMAND | SHIFT),
-                Do("Show Waiting Agent", 24, "j", COMMAND),
                 Do("Go to Terminal…", 25, "p", COMMAND),
                 Do("Navigate Back", 45, "[", COMMAND | OPTION),
                 Do("Navigate Forward", 46, "]", COMMAND | OPTION),
@@ -1130,7 +1152,7 @@ mod tests {
             first,
             [
                 vec!["New Terminal", "New Helper", "New Pane to the Right", "New Pane Below"],
-                vec!["Edit >", "View >", "Terminal >", "Panes >", "Browser >"],
+                vec!["Edit >", "View >", "Terminal >", "Agents >", "Project >", "Panes >", "Browser >"],
                 vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
                 vec!["Help", "About Moonship"],
                 vec!["Quit"],
@@ -1149,7 +1171,7 @@ mod tests {
         );
         // With Chromium installed its commands have a page of their own.
         let with_browser = planned(true, true);
-        assert_eq!(labels(&with_browser[1]), ["Edit >", "View >", "Terminal >", "Panes >", "Browser >"]);
+        assert_eq!(labels(&with_browser[1]), ["Edit >", "View >", "Terminal >", "Agents >", "Project >", "Panes >", "Browser >"]);
         assert!(entries(&with_browser).iter().any(|e| e.label == "Leave Fullscreen"));
     }
 
@@ -1214,6 +1236,8 @@ mod tests {
         // The palette and the list of Terminals, neither with Super.
         assert_eq!(accel("p", COMMAND | SHIFT), "<Control><Shift>p");
         assert_eq!(accel("p", COMMAND), "<Control><Shift>o");
+        assert_eq!(accel("o", COMMAND), "<Control><Shift>l");
+        assert_eq!(accel("n", COMMAND | SHIFT), "<Control><Shift>n");
         // The text's size and full screen, as on every Linux desktop.
         assert_eq!(accel("+", COMMAND), "<Control>plus");
         assert_eq!(accel("-", COMMAND), "<Control>minus");
