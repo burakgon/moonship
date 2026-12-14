@@ -1011,6 +1011,76 @@ impl App {
 
 
 #[test]
+fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
+    let pair = Pair::new();
+    let project = pair.there.0.join("Orbit");
+    std::fs::create_dir(&project).unwrap();
+    let git = |args: &[&str]| {
+        let result = Command::new("/usr/bin/git")
+            .args(args)
+            .current_dir(&project)
+            .env_clear()
+            .env("HOME", &pair.there.0)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        String::from_utf8(result.stdout).unwrap()
+    };
+    git(&["init", "-q", "-b", "feature/orbit"]);
+    std::fs::create_dir(project.join("Sources")).unwrap();
+    let path = project.join("Sources/Workspace.swift");
+    std::fs::write(
+        &path,
+        "struct Workspace {\n    var name: String\n    var tabs: [Tab]\n\n    var selected: Tab? {\n        tabs.first\n    }\n}\n",
+    ).unwrap();
+    std::fs::write(project.join("README.md"), "Welcome\n").unwrap();
+    git(&["add", "."]);
+    std::fs::write(
+        &path,
+        "struct Workspace {\n    var name: String\n    var tabs: [Tab]\n    var activeID: UUID?\n\n    var selected: Tab? {\n        tabs.first { $0.id == activeID } ?? tabs.first\n    }\n}\n",
+    ).unwrap();
+    std::fs::write(project.join("Tests.md"), "Check the active tab\n").unwrap();
+    let local = pair.here.ok(&["open", "--", "/bin/cat"]);
+    let remote = pair
+        .there
+        .command(&["open", "--", "/bin/cat"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(remote.status.success());
+    let remote = String::from_utf8(remote.stdout).unwrap();
+    assert_eq!(remote.trim(), local.trim());
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1160 792");
+    let it = format!("button {}.changes", remote.trim());
+    until(|| app.scene().contains(&it));
+    app.click(&it);
+    until(|| app.scene().contains("change stage "));
+    assert!(app.ask("copy").contains("activeID"));
+    maybe_save_frame(&mut app, &pair.here.0, "review-studio");
+    app.click("change stage");
+    until(|| app.scene().contains("change confirm "));
+    assert!(!git(&["show", ":Sources/Workspace.swift"]).contains("activeID"));
+    maybe_save_frame(&mut app, &pair.here.0, "review-confirm");
+    app.click("change confirm");
+    until(|| git(&["show", ":Sources/Workspace.swift"]).contains("activeID"));
+    until(|| app.scene().contains("change stage ") && !app.scene().contains("change confirm "));
+    assert!(git(&["diff", "--cached", "--name-only"]).contains("README.md"));
+    assert!(!git(&["diff", "--cached", "--name-only"]).contains("Tests.md"));
+    app.ask("resize 474 529");
+    until(|| app.scene().contains("change-file 0 "));
+    maybe_save_frame(&mut app, &pair.here.0, "review-compact");
+    app.click("change-file 0");
+    until(|| app.scene().contains("change files ") && app.scene().contains("change stage "));
+    maybe_save_frame(&mut app, &pair.here.0, "review-compact-diff");
+    app.click("change close");
+    until(|| !app.scene().contains("change stage "));
+    assert!(pair.here.ok(&["read", local.trim()]).trim().is_empty());
+    assert!(pair.there.ok(&["read", remote.trim()]).trim().is_empty());
+}
+
+#[test]
 fn preview_uses_the_selected_computer_reuses_its_port_and_stops_live_clients() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpStream;
