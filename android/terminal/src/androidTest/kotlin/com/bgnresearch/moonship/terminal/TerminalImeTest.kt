@@ -124,4 +124,23 @@ class TerminalImeTest {
             }
         }
     }
+
+    @Test fun compositionIndicatorClearsAfterCommitOrExplicitCancellation() = onMain {
+        TerminalScreen(32, 8).use { screen ->
+            val host = Events()
+            val view = terminalView(screen, host)
+            val ime = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertFalse(view.hasComposingText)
+            assertTrue(ime.setComposingText("ağ", 1))
+            assertTrue(view.hasComposingText)
+            assertTrue(host.writes.isEmpty())
+            assertTrue(ime.commitText("ağaç", 1))
+            assertFalse(view.hasComposingText)
+            assertTrue(ime.setComposingText("👩‍🔧", 1))
+            assertTrue(view.hasComposingText)
+            view.cancelInput()
+            assertFalse(view.hasComposingText)
+            assertEquals(listOf("ağaç"), host.writes)
+        }
+    }
 }

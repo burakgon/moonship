@@ -201,6 +201,8 @@ class TerminalView @JvmOverloads constructor(
     val visibleText get() = pages.visible?.text.orEmpty()
     val historyPosition get() = pages.position
     val readingHistory get() = pages.reading
+    /** A route upgrade must wait for local IME composition to finish. */
+    val hasComposingText get() = input.composing.isNotEmpty()
     internal val pageStep get() = maxOf(1, (screen?.rows ?: 1) - 2)
     internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && !detached && !releasing &&
         (awaitingScreen || screen?.isClosed == false)
