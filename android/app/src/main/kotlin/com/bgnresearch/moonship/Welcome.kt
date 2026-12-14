@@ -297,6 +297,13 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                     Detail(t(R.string.pair_direct), subtitle = t(R.string.route_prefer_hint), icon = G.Radio,
                         enabled = host.interactive && host.canUseSSH) { host.enroll(false) }
                 } else Detail(t(R.string.route_direct), icon = G.Radio)
+                if (p.supportsStandby && host.online && host.hasLogin) {
+                    Rule()
+                    val title = if (p.usesStandby) t(R.string.standby_status, t(host.standby.state.label))
+                        else t(R.string.standby_enable)
+                    Toggle(title, p.usesStandby, t(R.string.standby_explanation), G.Network,
+                        modifier = Modifier.testTag("manage-standby")) { host.change(p.copy(standby = it)) }
+                }
                 if (p.access != null && p.canEnroll) {
                     Rule()
                     Detail(t(R.string.revoke), icon = G.LinkBroken, enabled = host.interactive && host.canUseSSH,
@@ -340,6 +347,10 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
             if (route != null) {
                 Rule()
                 Detail(t(R.string.active_route), subtitle = route, icon = G.Network)
+            }
+            if (host.profile.usesStandby) {
+                Rule()
+                Detail(t(R.string.standby_status, t(host.standby.state.label)), icon = G.Network)
             }
             val steps = listOf(
                 R.string.round_trip to health.latency?.roundToLong(),

@@ -97,6 +97,7 @@ internal class Computer(
     val sessions = mutableStateMapOf<Int, Session>()
     val agents = AgentBook(this)
     val browser = WebBrowser(this)
+    val standby = Standby(this)
     val facts = mutableStateMapOf<Int, Facts>()
     var floating by mutableStateOf<Int?>(null)
         private set
@@ -171,6 +172,7 @@ internal class Computer(
 
     fun adopt(saved: Profile) {
         if (profile == saved || retired) return
+        val refreshStandby = profile.standby != saved.standby || profile.alternate != saved.alternate
         val same = profile.endpoint == saved.endpoint && profile.mode == saved.mode &&
             profile.installation == saved.installation && profile.keeper == saved.keeper &&
             profile.jump == saved.jump && profile.proxy == saved.proxy &&
@@ -184,6 +186,11 @@ internal class Computer(
         }
         profile = saved
         hasLogin = saved.login != null || temporary != null
+        if (refreshStandby) {
+            cancelAlternative()
+            standby.reset()
+            standby.update()
+        }
     }
 
     fun change(value: Profile) {
@@ -255,6 +262,8 @@ internal class Computer(
             lostAt = now()
             health = health.copy(interruptions = health.interruptions + 1)
         }
+        val prepared = if (reason.retryable && !retired && wantsConnection && visible && !background && pathReady)
+            standby.take() else null
         teardown()
         if (retired || !wantsConnection) return
         if (!reason.retryable || (!profile.isBridge && connectedBefore)) {
@@ -265,7 +274,40 @@ internal class Computer(
         phase = Phase.Recovering
         if (background) return
         val outage = lostAt?.takeIf { visible }?.let { now() - it }
-        reconnect(retry.next(prior, outage, constrained))
+        val wait = retry.next(prior, outage, constrained)
+        if (prepared == null) reconnect(wait) else refreshStandby(prepared, wait)
+    }
+
+    private fun refreshStandby(next: Connected, fallback: Long) {
+        val token = connectionId
+        val expected = profile
+        val owner = selected
+        openedAt = now()
+        connection = scope.launch {
+            var used = false
+            try {
+                val budget = (health.authenticated ?: 240L).coerceIn(240, 850)
+                val candidate = next.bridge ?: throw LinkException(Failure.Invalid)
+                candidate.proveRoute(budget, owner)
+                if (isActive && !retired && token == connectionId && visible && !background && owner == selected &&
+                    wantsConnection && profile.usesStandby && expected.sameTarget(profile) &&
+                    profile.greeting == candidate.greeting && candidate.active && next.host in profile.addresses
+                ) {
+                    used = true
+                    health = health.copy(handovers = health.handovers + 1)
+                    install(next)
+                    return@launch
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: LinkException) {
+                // Expired or failed standby. The normal dial still owns
+                // verification and any decision about a changed identity.
+            } finally {
+                if (!used) next.close()
+            }
+            if (!retired && token == connectionId && wantsConnection && !background) reconnect(fallback)
+        }
     }
 
     private fun install(value: Connected) {
@@ -286,12 +328,18 @@ internal class Computer(
         persist(profile.copy(installation = greeting.installation, keeper = greeting.keeper))
         client.interactive = visible
         client.conserving = constrained
-        if (value.direct != null && profile.access != null && profile.route != Route.SSH) {
-            client.fastRecovery = true
+        val fast = value.direct != null && canUseDirect && profile.route != Route.SSH
+        if (fast || (value.login != null && profile.supportsStandby)) {
+            client.fastRecovery = fast
             client.onQuiet = { prepareAlternative(value) }
             client.onProgress = { if (bridge === client) cancelAlternative() }
         }
-        client.onLatency = { ms -> if (bridge === client) health = health.copy(latency = ms) }
+        client.onLatency = { ms ->
+            if (bridge === client) {
+                health = health.copy(latency = ms)
+                if (value.login != null) standby.primaryAnswered()
+            }
+        }
         client.onReceiptTimeout = { hadKeys ->
             if (bridge === client) health = if (hadKeys) health.copy(stalledInput = health.stalledInput + 1)
             else health.copy(stalledScroll = health.stalledScroll + 1)
@@ -335,14 +383,18 @@ internal class Computer(
         fun current() = link === source && client.canReplace && token == connectionId && wantsConnection &&
             !retired && visible && !background && liveSince != null && pathReady && owner == selected &&
             expected.sameTarget(profile) && expected.route == profile.route && expected.access == profile.access &&
-            expected.directAddresses == profile.directAddresses && profile.greeting == client.greeting
+            expected.directAddresses == profile.directAddresses && profile.greeting == client.greeting &&
+            (source.direct != null || (expected.standby == profile.standby && profile.supportsStandby &&
+                source.login?.ssh?.hasSingleChannel == true))
         if (!current() || replacement?.isActive == true) return
         val setup = dialer(expected.copy(selected = owner))
         replacement = scope.launch {
             val started = now()
             val candidate = try {
-                val limit = ((client.latency?.toLong() ?: 85) * 3 + 90).coerceIn(510, 1_500)
-                setup.direct(limit, source.host, replacingSilentPath = true)
+                if (source.direct != null) {
+                    val limit = ((client.latency?.toLong() ?: 85) * 3 + 90).coerceIn(510, 1_500)
+                    setup.direct(limit, source.host, replacingSilentPath = true)
+                } else standby.alternative(source, owner) ?: return@launch
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -362,6 +414,7 @@ internal class Computer(
      * account retains independent file and preview channels. Full reconnects
      * still invalidate those channels and all outstanding action targets. */
     private fun adoptRoute(source: Connected, next: Connected, started: Long) {
+        standby.reset()
         probe?.cancel()
         focused = null
         liveSince = null
@@ -559,6 +612,7 @@ internal class Computer(
             next?.let { bridge?.submit(Request.focused(it, true)) }
             focused = next
         }
+        standby.update()
     }
 
     fun trim(all: Boolean = false) {
@@ -801,6 +855,7 @@ internal class Computer(
                 if (link === current && profile.installation == device && profile.simpleRoute) {
                     val access = DirectAccess(ticket, profile.endpoint.user, device)
                     persist(profile.copy(direct = access, preferDirect = true, route = Route.Automatic))
+                    standby.reset()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -837,6 +892,7 @@ internal class Computer(
 
     private fun teardown() {
         connectionId++
+        standby.reset()
         browser.pause()
         borrowed.toList().forEach(BytePipe::close)
         borrowed.clear()

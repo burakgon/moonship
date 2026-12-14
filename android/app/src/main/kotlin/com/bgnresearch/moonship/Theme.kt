@@ -243,10 +243,10 @@ internal fun Detail(
 @Composable
 internal fun Toggle(
     title: String, value: Boolean, subtitle: String? = null, icon: G? = null,
-    enabled: Boolean = true, change: (Boolean) -> Unit,
+    enabled: Boolean = true, modifier: Modifier = Modifier, change: (Boolean) -> Unit,
 ) {
     Detail(
-        title, subtitle = subtitle, icon = icon, modifier = Modifier.toggleable(value, enabled, Role.Switch, onValueChange = change), enabled = enabled,
+        title, subtitle = subtitle, icon = icon, modifier = modifier.toggleable(value, enabled, Role.Switch, onValueChange = change), enabled = enabled,
         end = { Switch(value, onCheckedChange = null, enabled = enabled) },
     )
 }

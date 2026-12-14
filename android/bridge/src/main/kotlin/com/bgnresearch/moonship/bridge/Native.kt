@@ -20,13 +20,15 @@ internal object Native {
 internal fun operation(name: String) = JSONObject().put("op", name)
 
 /** A reserved handle can be closed while native DNS or a handshake is running. */
-internal class Handle : Closeable {
+internal class Handle(private val released: (() -> Unit)? = null) : Closeable {
     val id = Native.reserve()
     private val finished = AtomicBoolean()
     val active get() = !finished.get()
 
     override fun close() {
-        if (finished.compareAndSet(false, true)) Native.release(id)
+        if (finished.compareAndSet(false, true)) {
+            try { Native.release(id) } finally { released?.invoke() }
+        }
     }
 
     fun call(message: JSONObject): JSONObject = validated {
@@ -140,9 +142,10 @@ class Channel internal constructor(
 internal suspend inline fun <T : Any> openHandle(
     message: JSONObject,
     timeoutMillis: Long,
+    noinline released: (() -> Unit)? = null,
     make: (Handle, JSONObject) -> T,
 ): T {
-    val handle = Handle()
+    val handle = Handle(released)
     return try {
         message.put("timeout", timeoutMillis)
         val reply = handle.timed(timeoutMillis + 200) { handle.call(message) }

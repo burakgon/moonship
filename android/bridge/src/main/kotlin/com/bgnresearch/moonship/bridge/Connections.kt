@@ -9,9 +9,12 @@ import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicInteger
 
 class SSH private constructor(internal val handle: Handle, val endpoint: Endpoint, val pin: String) : Closeable {
     val active get() = handle.active
+    private val channels = AtomicInteger()
+    val hasSingleChannel get() = active && channels.get() == 1
 
     companion object {
         private fun login(
@@ -63,7 +66,12 @@ class SSH private constructor(internal val handle: Handle, val endpoint: Endpoin
 
     private suspend fun open(message: JSONObject, millis: Long = 10_000): Channel {
         verify(active, Failure.Offline)
-        return openHandle(message.put("parent", handle.id), millis) { child, _ -> Channel(child) }
+        // Include an in-flight open so a route change cannot close a
+        // healthy login while its first file or tunnel channel is starting.
+        channels.incrementAndGet()
+        return openHandle(message.put("parent", handle.id), millis, { channels.decrementAndGet() }) { child, _ ->
+            Channel(child)
+        }
     }
 
     suspend fun check(millis: Long = 5_000) {
