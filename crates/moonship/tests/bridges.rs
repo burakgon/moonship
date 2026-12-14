@@ -1617,6 +1617,40 @@ fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
 }
 
 #[test]
+fn the_first_keystrokes_after_switching_computers_wait_for_the_selected_screen() {
+    struct Paused(String);
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            let _ = Command::new("kill").args(["-CONT", &self.0]).status();
+        }
+    }
+    let pair = Pair::new();
+    for client in [&pair.here, &pair.there] {
+        client.ok(&["open", "--", "sh", "-c", "stty raw -echo; echo ready; exec cat"]);
+        until(|| client.ok(&["read", "1"]).contains("ready"));
+    }
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains("machine-row studio.1 "));
+    let pid = std::fs::read_to_string(pair.here.0.join("connections"))
+        .unwrap().trim().parse::<u32>().unwrap().to_string();
+    // Stop just the fixture transport so the selection is visible before
+    // the first screen. A real SSH round trip can be much longer.
+    assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+    let paused = Paused(pid);
+    app.click("machine-row studio.1");
+    until(|| app.scene().contains("bridge studio 0 0 0 0 syncing"));
+    app.ask("commit first-");
+    app.ask("commit İkinci");
+    drop(paused);
+    let read = || pair.there.ok(&["read", "1"]);
+    until(|| read().contains("first-İkinci"));
+    app.ask("commit -last");
+    until(|| read().contains("first-İkinci-last"));
+    assert_eq!(read().matches("first-").count(), 1);
+    assert!(!pair.here.ok(&["read", "1"]).contains("first-"));
+}
+
+#[test]
 fn terminal_search_prioritizes_a_remote_question_over_a_local_completion() {
     let pair = Pair::new();
     pair.here.ok(&["open", "--", "cat"]);

@@ -13,7 +13,7 @@ use std::{
     os::unix::net::UnixStream,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -27,6 +27,7 @@ struct Inner {
     keeper: OnceLock<bridge::Keeper>,
     single: bool,
     ready: AtomicBool,
+    interruptions: AtomicU64,
     synced: AtomicBool,
     retired: AtomicBool,
     programs: OnceLock<Vec<String>>,
@@ -120,13 +121,18 @@ impl Connection {
             let _ = reader.shutdown(Shutdown::Both);
         }
     }
+    pub fn interruptions(&self) -> u64 {
+        self.0.interruptions.load(Ordering::Acquire)
+    }
     pub fn follow(&self, ready: bool) {
         if ready {
             self.0.synced.store(true, Ordering::Release);
+            self.0.ready.store(true, Ordering::Release);
         } else {
+            self.0.ready.store(false, Ordering::Release);
+            self.0.interruptions.fetch_add(1, Ordering::AcqRel);
             self.0.reader.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         }
-        self.0.ready.store(ready, Ordering::Release);
     }
     pub fn screen_ready(&self, ready: bool) {
         if self.0.single && self.remote() {

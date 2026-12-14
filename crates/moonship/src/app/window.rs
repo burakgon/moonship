@@ -45,7 +45,6 @@ use super::settings_screen::{Control, Kept, SettingsScreen, Typed};
 use super::sounds::Player;
 use super::updater::{self, Stage, Updater};
 use super::glyphs::{Glyphs, Style};
-use super::keys::Keyboard;
 use super::menus::{self, Command};
 use super::pane::{self, Ask, Asker, Copied, Marked, Pane, lock};
 use super::renderer::{Align, Mark, Renderer};
@@ -464,7 +463,6 @@ fn open(
         capture: None,
         marked: (String::new(), 0),
         copy_wanted: false,
-        keyboard: Keyboard::default(),
         stats: Stats::default(),
         // Tests see it still, as they see each frame they ask for.
         turning: !control,
@@ -575,7 +573,7 @@ fn write(
         // those acknowledgements before reading their own answer.
         let typing = remote && matches!(request, Request::Write { .. });
         let still_current =
-            || matches!(&asker,Some(Asker::Input(live,seq)) if lock(live).accepting()==Some(*seq));
+            || matches!(&asker,Some(Asker::Input(live,seq)) if lock(live).subscription()==Some(*seq));
         if typing && !still_current() {
             continue;
         }
@@ -1074,7 +1072,6 @@ struct Viewer {
     marked: (String, usize),
     /// The control channel waits for what Copy copies.
     copy_wanted: bool,
-    keyboard: Keyboard,
     /// What the App measures of itself, with `--control` only.
     stats: Stats,
     /// A working Agent's arc: whether it turns, as it does unless the
@@ -1781,11 +1778,12 @@ impl Viewer {
                 if key.kind == Some(KeyKind::Modifiers) && !self.marked.0.is_empty() {
                     return;
                 }
-                let Some(pane) = self.panes.get(self.focused) else { return };
-                let modes = lock(&pane.live).screen.modes();
-                let bytes = self.keyboard.bytes(&key, &modes);
-                if !bytes.is_empty() {
-                    self.type_in(view, bytes);
+                let Some(pane) = self.panes.get_mut(self.focused) else { return };
+                if pane.key(key) {
+                    pane.leave_history(view);
+                    if self.control {
+                        self.stats.typed = Some(Instant::now());
+                    }
                 }
             }
             // Nothing typed or pasted goes past a card that asks, or past
