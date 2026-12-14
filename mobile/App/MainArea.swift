@@ -206,6 +206,28 @@ struct WorkspaceTools: View {
         .contentShape(.rect(cornerRadius: 18))
     }
 
+    private func launch(
+        _ title: LocalizedStringKey, _ symbol: String, shortcut: String, wide: Bool, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if !labelRows {
+                    Image(systemName: symbol).dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
+                }
+                Text(title).font(labelRows ? .body : .subheadline.weight(.semibold)).fixedSize(
+                    horizontal: false, vertical: true)
+                if wide && !labelRows {
+                    Spacer(minLength: 0)
+                    Text(verbatim: shortcut).font(.callout).foregroundStyle(theme.muted).accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, wide ? 15 : 7).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: labelRows ? .leading : .center)
+            .background(theme.tint.opacity(0.12), in: .rect(cornerRadius: 17))
+            .contentShape(.rect(cornerRadius: 17))
+        }.accessibilityLabel(title)
+    }
+
     private var paneTools: some View {
         Menu {
             if host.canShowPanes && !host.fullScreen
@@ -318,25 +340,22 @@ struct WorkspaceTools: View {
             let count = labelRows ? 1 : type > .xLarge ? 2 : wide ? 6 : 3
             ScrollView {
                 VStack(spacing: 14) {
-                    Button {
-                        fleet.panel = .commands
-                    } label: {
-                        HStack(spacing: 11) {
-                            Image(systemName: "magnifyingglass").dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                .accessibilityHidden(true)
-                            Text("Commands")
-                            Spacer()
-                            if !labelRows {
-                                Text(verbatim: "⇧⌘P").font(.callout).foregroundStyle(theme.muted)
-                                    .accessibilityHidden(true)
-                            }
+                    let top =
+                        labelRows || type > .xLarge || space.size.width < 334
+                        ? AnyLayout(VStackLayout(spacing: 9))
+                        : AnyLayout(HStackLayout(spacing: 9))
+                    top {
+                        launch(
+                            "Commands", "magnifyingglass", shortcut: "⇧⌘P", wide: space.size.width > 560 || terminal.raw
+                        ) {
+                            fleet.panel = .commands
+                        }.accessibilityIdentifier("workspace-commands")
+                        if !terminal.raw {
+                            launch("Workspaces", "square.stack.3d.up", shortcut: "⌥⌘J", wide: space.size.width > 560) {
+                                fleet.panel = .workspaces(host.id, terminal.id)
+                            }.accessibilityIdentifier("workspace-list")
                         }
-                        .padding(.horizontal, 15).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .background(theme.tint.opacity(0.12), in: .rect(cornerRadius: 17))
-                        .contentShape(.rect(cornerRadius: 17))
                     }
-                    .accessibilityLabel("Commands").accessibilityIdentifier("workspace-commands")
                     // All actions remain in the order VoiceOver encounters, including
                     // the last row when Dynamic Type switches the grid to a list.
                     Group(subviews: items) { actions in

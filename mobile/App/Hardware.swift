@@ -122,6 +122,11 @@ extension Fleet {
             self.panel = .browser(host.id)
         }
         bind(String(localized: "Files"), "o") { self.panel = .files(host.id, terminal.id) }
+        if !terminal.raw {
+            bind(String(localized: "Workspaces"), "j", [.command, .alternate]) {
+                self.panel = .workspaces(host.id, terminal.id)
+            }
+        }
         bind(String(localized: "Changes"), "g", [.command, .shift]) { self.panel = .changes(host.id, terminal.id) }
         if terminal.raw {
             bind(String(localized: "Sessions and tabs"), "j") { self.panel = .sessions(host.id, nil, nil) }

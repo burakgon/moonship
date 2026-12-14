@@ -102,6 +102,7 @@ final class Computer: Identifiable {
     @ObservationIgnored private var enrollment: Task<Void, Never>?
     @ObservationIgnored private var directRetry = DirectRetry()
     var bridge: Bridge?
+    var workspaceOpening: UUID?
     private let standaloneBrowser = Browser()
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
     private var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }
@@ -1259,12 +1260,16 @@ final class Computer: Identifiable {
     func open(_ command: Request) {
         perform(command) { [weak self] reply in
             guard let self, case .opened(let id) = reply else { return }
-            // The reply and the Sidebar are different streams. Either can win.
-            if terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
-            zoomed = false
-            fullScreen = false
-            select(id)
+            selectOpened(id)
         }
+    }
+
+    // The reply and the Sidebar are different streams. Either can win.
+    func selectOpened(_ id: TerminalID) {
+        if terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
+        zoomed = false
+        fullScreen = false
+        select(id)
     }
 
     func resumeNewKeeper() {
