@@ -1017,7 +1017,8 @@ impl App {
     }
     fn click(&mut self, what: &str) {
         let scene = self.scene();
-        let line = scene.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
+        let lines = scene.strip_prefix("ok ").unwrap_or(&scene);
+        let line = lines.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
             .unwrap_or_else(|| panic!("missing {what}: {scene}"));
         let b: Vec<i32> = line.split_whitespace().take(4).map(|n| n.parse().unwrap()).collect();
         self.ask(&format!("click {} {}", b[0]+b[2]/2, b[1]+b[3]/2));
@@ -2780,6 +2781,8 @@ exec /bin/cat
         app.click("workspace create");
         ready(&mut app,"pane 2 ");
         until(||host.ok(&["read","2"]).contains(if local{"opened:local:Orbit"}else{"opened:host:Orbit"}));
+        ready(&mut app,"button terminals ");
+        save(&mut app,"compact-session");
         let list=git(&["worktree","list","--porcelain"]);
         assert!(list.contains("better-search\nHEAD")&&list.contains("refs/heads/ms/better-search"),"{list}");
         assert_eq!(git(&["worktree","list","--porcelain"]).matches("worktree ").count(),3);

@@ -35,6 +35,8 @@
 
 ## Connect computers
 
+In a narrow window, use **Terminals** at the top to jump between sessions, including those on other connected computers. The **+** button opens a tab, the two screens open **Computers** and the magnifying glass searches commands. Widen the window to restore the Sidebar.
+
 Click **Add computer** at the bottom of the Sidebar. Hover over a computer to open a Terminal with **+**, connect or disconnect with the power button, or edit its address with **•••**. **Computers** lists the saved addresses, connection state and incoming sessions. Use the magnifier, ⌘F on Mac or Ctrl+F on Linux to [find a computer](docs/bridges.md) by name, address, account, port or status. If a link breaks, the programs keep running there. Moonship keeps the last screen visible until it can accept input again.
 
 **One Terminal on two screens.** Click, scroll, switch focus or type to fit the visible Terminals to the window you use. Other windows scale the whole grid to keep every row and column in view. Hovering leaves the size alone. Hide or close the active window to return control to the previous viewer.

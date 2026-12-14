@@ -6112,10 +6112,14 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     // As wide in a window narrowed, it is made no wider there than leaves
     // the Main area a Pane's least.
     assert_eq!(app.ask("resize 400 700"), "ok");
-    app.describe_until(|d| d.find("header", &shell).is_some_and(|header| header[0] + header[2] == 392 * scale));
-    assert_eq!(edge(&app.describe()).map(|edge| edge[0] + edge[2]), Some(340 * scale));
+    app.describe_until(|d| edge(d).is_none() && d.find("button","terminals").is_some() && d.find("header", &shell).is_some_and(|header| header[2] == 384 * scale));
+    assert_eq!(app.ask("resize 650 700"), "ok");
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 340 * scale));
     app.drag((335 * scale, height / 2), (395 * scale, height / 2));
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 312 * scale) && d.find("header", &shell).is_some_and(|header| header[2] == 80 * scale));
+    assert_eq!(app.ask("resize 600 700"), "ok");
+    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 312 * scale) && d.find("header", &shell).is_some_and(|header| header[2] == 280 * scale));
+    app.drag((307 * scale, height / 2), (285 * scale, height / 2));
+    app.drag((285 * scale, height / 2), (395 * scale, height / 2));
     assert_eq!(app.ask("resize 1100 700"), "ok");
     app.describe_until(|d| d.find("header", &shell).is_some_and(|header| header[0] + header[2] == 1092 * scale));
     assert_eq!(edge(&app.describe()).map(|edge| edge[0] + edge[2]), Some(312 * scale));
@@ -6127,7 +6131,7 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
         assert_eq!(app.ask(&format!("mouse up 0 {} {} {clicks}", middle.0, middle.1)), "ok");
     }
     app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 260 * scale));
-    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220\\nSidebarWidth 340\\nSidebarWidth 312\\nSidebarWidth -");
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220\\nSidebarWidth 340\\nSidebarWidth 360\\nSidebarWidth 290\\nSidebarWidth 312\\nSidebarWidth -");
     fitted_until(&|now| now == cols);
     assert!(narrower < cols);
 }

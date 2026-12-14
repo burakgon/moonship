@@ -2067,6 +2067,8 @@ impl Viewer {
                             // shows no buttons.
                             self.forget_pointer(view);
                             match button {
+                                Button::Terminals => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
+                                Button::NewTerminal => self.handle(view, Event::Command(Command::NewTerminal as isize)),
                                 Button::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
                                 Button::Commands => self.handle(view, Event::Command(Command::Commands as isize)),
                                 Button::Unread => {

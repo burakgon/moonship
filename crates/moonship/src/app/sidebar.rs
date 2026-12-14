@@ -2,6 +2,7 @@
 //! drawn down the left of the App's window; and which of them the Main
 //! area beside it shows.
 
+mod compact;
 mod helpers;
 pub(super) mod machines;
 
@@ -34,6 +35,8 @@ pub enum Drop {
 /// of the header of the card keys go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
+    Terminals,
+    NewTerminal,
     Commands,
     Computers,
     Unread,
@@ -66,6 +69,8 @@ pub enum Button {
 impl Button {
     fn icon(self) -> Icon {
         match self {
+            Button::Terminals => Icon::Prompt,
+            Button::NewTerminal => Icon::Plus,
             Button::Computers => Icon::Computers,
             Button::Commands | Button::Unread => Icon::Search,
             Button::Update => Icon::Plus,
@@ -85,6 +90,8 @@ impl Button {
     /// What `describe` calls it: a card's, after its Terminal.
     fn name(self) -> String {
         match self {
+            Button::Terminals => "terminals".into(),
+            Button::NewTerminal => "new-terminal".into(),
             Button::Computers => "computers".into(),
             Button::Commands => "commands".into(),
             Button::Unread => "unread".into(),
@@ -583,7 +590,7 @@ impl Bar {
     /// own buttons, its words cut short in a Sidebar too narrow for them.
     fn update_pill(&self) -> Option<Rect> {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (_, _, _, width) = self.update.as_ref().filter(|_| !self.hidden)?;
+        let (_, _, _, width) = self.update.as_ref().filter(|_| !self.shelved())?;
         let end = self.button(Button::Commands).x - px(6.0);
         let start = px(if self.full_screen { size::PAD } else { size::LIGHTS });
         let (height, width) = (px(size::UPDATE), (width + 2 * px(size::PILL_X + 3.0)).min(end - start).max(0));
@@ -733,7 +740,7 @@ impl Bar {
     fn head_buttons(&self) -> impl Iterator<Item = Button> {
         BUTTONS
             .into_iter()
-            .filter(|b| !self.hidden && (*b == Button::Commands || self.update.is_none()) && (*b != Button::Computers || self.width >= 174.0))
+            .filter(|b| !self.shelved() && (*b == Button::Commands || self.update.is_none()) && (*b != Button::Computers || self.width >= 174.0))
     }
 
     fn button(&self, button: Button) -> Rect {
@@ -744,10 +751,10 @@ impl Bar {
     }
 
     /// Where the Sidebar ends and the Main area starts, in pixels from the
-    /// window's left: as wide as the user made the Sidebar, whatever the
-    /// window's width, as a Mac's sidebars stay while their windows narrow.
+    /// window's left. Preserve the requested width while temporarily
+    /// leaving room for the terminal on a smaller display.
     fn side(&self) -> i32 {
-        (self.width * self.scale).round() as i32
+        (self.width.min(self.most_width()) * self.scale).round() as i32
     }
 
     /// The most the Sidebar can be made, in points, in the window as it
@@ -755,7 +762,7 @@ impl Bar {
     fn most_width(&self) -> f64 {
         match self.size.0 {
             0 => size::MOST_WIDTH,
-            window => (window as f64 / self.scale - size::MARGIN - size::LEAST).clamp(size::LEAST_WIDTH, size::MOST_WIDTH),
+            window => (window as f64 / self.scale - size::MARGIN - compact::WORKING_WIDTH).clamp(size::LEAST_WIDTH, size::MOST_WIDTH),
         }
     }
 
@@ -784,7 +791,7 @@ impl Bar {
     fn edge(&self) -> Option<Rect> {
         let side = self.side();
         let margin = (size::PAD * self.scale).round() as i32;
-        (!self.hidden).then(|| Rect { x: side - margin, y: 0, width: margin, height: self.size.1 as i32 })
+        (!self.shelved()).then(|| Rect { x: side - margin, y: 0, width: margin, height: self.size.1 as i32 })
     }
 
     /// Whether a pixel of the window is on the Sidebar's edge.
@@ -815,6 +822,9 @@ impl Bar {
     /// The button at a pixel of the window, of those shown: at the head,
     /// in a card's header, or in the row under the pointer.
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
+        if self.compact() && let Some((button, _)) = self.compact_actions().find(|(_, rect)| rect.contains(x, y)) {
+            return Some(button);
+        }
         let head = self.head_buttons().map(|button| (button, self.button(button)));
         let row = self.pointed_row().map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
         let update = self.update_pill().filter(|_| self.update.as_ref().is_some_and(|(_, _, active, _)| *active)).map(|pill| (Button::Update, pill));
@@ -918,6 +928,10 @@ impl Bar {
             _ if over => chrome.label,
             _ => chrome.secondary,
         };
+        if button == Button::Terminals {
+            self.compact_switcher(at, over, theme, marks);
+            return;
+        }
         if let Button::Workspaces(id) = button {
             let mut p = super::card::Paint { marks, scale:self.scale };
             if !over { p.fill(at, 7., chrome.group); }
@@ -1314,8 +1328,8 @@ impl Bar {
     /// too, under the strip the window's buttons sit in.
     pub fn main_area(&self) -> Rect {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (x, y) = if self.hidden {
-            (px(size::MARGIN), px(if self.full_screen { size::MARGIN } else { size::STRIP }))
+        let (x, y) = if self.shelved() {
+            (px(size::MARGIN), px(if self.full_screen && (self.hidden || !self.compact()) { size::MARGIN } else { size::STRIP }))
         } else {
             (self.side(), px(size::MARGIN))
         };
@@ -1726,7 +1740,7 @@ impl Bar {
         }
         (self.size, self.scale) = (size, scale);
         // Put away, the Sidebar lays out no row, which no click finds then.
-        if self.hidden {
+        if self.shelved() {
             (self.strip, self.entries, self.lines, self.slots, self.rule, self.room) = (None, Vec::new(), Vec::new(), Vec::new(), None, None);
             self.lay_out_main();
             return;
@@ -2112,7 +2126,7 @@ impl Bar {
 
     /// Whether a pixel of the window is the Sidebar's.
     pub fn owns(&self, x: f64) -> bool {
-        !self.hidden && x < f64::from(self.side())
+        !self.shelved() && x < f64::from(self.side())
     }
 
     pub fn conversation(&self, id: u32) -> bool {
@@ -2206,16 +2220,19 @@ impl Bar {
                 self.row(line.id, at, if line.split.is_some() { grouped } else { chrome.window }, theme, &mut marks);
             }
         }
-        if !self.hidden {
+        if !self.shelved() {
             self.machine_marks(theme, &mut marks);
         }
-        if !self.hidden && self.scroll > 0.0 {
+        if !self.shelved() && self.scroll > 0.0 {
             let [r, g, b] = chrome.window;
             marks.push(rect(Rect { x: 0, y: 0, width: self.side(), height: px(size::HEAD) }, 0.0, [r, g, b, 255]));
         }
-        if cfg!(target_os = "linux") && !self.hidden && self.update.is_none() {
+        if cfg!(target_os = "linux") && !self.shelved() && self.update.is_none() {
             marks.push(Mark::Label { text: Cow::Borrowed("Terminals"), style: Style::Heading,
                 x: px(16.), y: px(self.button_line() + 4.5), width: (self.side() - px(90.)).max(0) as u16, align: Align::Start, color: chrome.label });
+        }
+        for (button, at) in self.compact_actions() {
+            self.button_mark(button, at, theme, &mut marks);
         }
         for button in self.head_buttons() {
             self.button_mark(button, self.button(button), theme, &mut marks);
@@ -2319,10 +2336,13 @@ impl Bar {
         if let Some(button) = self.unread_button() {
             text += &format!("button unread {button}\n");
         }
-        if !self.hidden {
+        if !self.shelved() {
             self.machines.describe(&mut text);
         }
         // `button <name> ...`: a button at the head.
+        for (button, at) in self.compact_actions() {
+            text += &format!("button {} {at}\n", button.name());
+        }
         for button in self.head_buttons() {
             text += &format!("button {} {}\n", button.name(), self.button(button));
         }
@@ -2870,10 +2890,12 @@ mod tests {
             (66, &[]),
             (30, &[]),
         ];
+        // Exercise narrow card widths independently of the adaptive sidebar.
+        bar.hide(true);
         for scale in [1.0, 2.0] {
             let px = |points: usize| (points as f64 * scale) as usize;
             for (main, names) in wanted {
-                bar.lay_out((px(260 + main + 8), px(700)), scale);
+                bar.lay_out((px(8 + main + 8), px(700)), scale);
                 bar.measure(&mut glyphs(scale));
                 bar.look_at(1);
                 assert_eq!(buttons(&bar), names, "{main} wide at {scale}");
@@ -2896,6 +2918,7 @@ mod tests {
                 }
             }
         }
+        bar.hide(false);
         // A card too low for them has none.
         for (high, shown) in [(26, 6), (25, 0)] {
             bar.lay_out((260 + 400 + 8, 8 + high + 8), 1.0);
@@ -3018,10 +3041,10 @@ mod tests {
         // As wide in a window narrowed, and made no wider there than leaves
         // the Main area a Pane's least.
         assert!(bar.set_width(300.0));
-        bar.lay_out((800, 1400), 2.0);
+        bar.lay_out((1200, 1400), 2.0);
         assert_eq!(bar.width(), 300.0);
         assert!(bar.set_width(350.0));
-        assert_eq!((bar.width(), bar.main_area().width), (312.0, 160));
+        assert_eq!((bar.width(), bar.main_area().width), (312.0, 560));
         bar.lay_out((2400, 1400), 2.0);
         assert_eq!(bar.width(), 312.0);
         // Before the window is known, a width kept from before is taken

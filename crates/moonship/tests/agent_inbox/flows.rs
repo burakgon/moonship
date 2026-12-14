@@ -313,6 +313,16 @@ fn the_composer_can_open_a_managed_task_in_a_tab_on_the_selected_computer() {
     until(|| pair.there.ok(&["read", "2"]).contains("Preview ready"));
     assert!(!pair.there.ok(&["layout"]).contains("helper "));
     assert!(!pair.here.ok(&["layout"]).contains("tab 2"));
+    see(&mut app, "button terminals ");
+    assert!(!app.scene().contains("edge sidebar"));
+    maybe_save_frame(&mut app, &pair.here.0, "compact-result");
+    app.click("button terminals");
+    see(&mut app, "switcher card ");
+    app.ask("commit #1");
+    maybe_save_frame(&mut app, &pair.here.0, "compact-picker");
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "pane 1 ");
+    assert!(!app.scene().contains("switcher card "));
     app.ask("agent-inbox");
     see(&mut app, "inbox row studio 2 ");
 }
