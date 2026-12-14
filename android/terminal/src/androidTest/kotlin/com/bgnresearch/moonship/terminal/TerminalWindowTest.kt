@@ -300,6 +300,27 @@ class TerminalWindowTest {
             checkGrid("\u001b[8;9H\u001b[K") { row, col ->
                 if (col < 20 && (row != 7 || col < 8)) checker(row, col) else TerminalTheme.Dark.background
             }
+            // Distinct colors identify the absolute row even after the row
+            // cache wraps, drops a screenful or edits a retained row.
+            fun numbered(row: Int, col: Int) = (row * 3 shl 16) or checker(row, col).and(0x00ff00) or 0x7f
+            fun stripe(row: Int) = buildString {
+                repeat(48) { col ->
+                    val color = numbered(row, col)
+                    append("\u001b[48;2;").append(color shr 16).append(';')
+                    append((color shr 8) and 255).append(";127m ")
+                }
+                append("\u001b[0m")
+            }
+            checkGrid("\u001b[H" + (0..14).joinToString("\r\n") { stripe(it) }, ::numbered)
+            var origin = 0
+            for (added in listOf(1, 3, 8, 5, 15, 19)) {
+                val packet = (0 until added).joinToString("") { "\r\n" + stripe(origin + 15 + it) }
+                origin += added
+                checkGrid(packet) { row, col -> numbered(row + origin, col) }
+            }
+            checkGrid("\u001b[4;7H\u001b[48;2;5;255;4m \u001b[0m") { row, col ->
+                if (row == 3 && col == 6) 0x05ff04 else numbered(row + origin, col)
+            }
         }
     }
 

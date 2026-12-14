@@ -52,20 +52,26 @@ class TerminalThroughputTest {
     private fun summarize(label: String, times: LongArray) {
         if (!metrics || times.isEmpty()) return
         times.sort()
-        report(String.format(Locale.US, "%s n=%d median=%.3fms p95=%.3fms max=%.3fms",
+        report(String.format(Locale.US, "%s n=%d median=%.3fms p95=%.3fms p99=%.3fms max=%.3fms",
             label, times.size, times[times.size / 2] / 1e6, times[(times.size * 95 - 1) / 100] / 1e6,
-            times.last() / 1e6))
+            times[(times.size * 99 - 1) / 100] / 1e6, times.last() / 1e6))
     }
 
     @Test fun scheduledUpdatesReachAHardwareWindow() {
         measureWindow(dense = true)
-        if (metrics) measureWindow(dense = false)
+        if (metrics) {
+            measureWindow(dense = false)
+            measureWindow(dense = true, rolling = true)
+            measureWindow(dense = false, rolling = true)
+        }
     }
 
-    private fun measureWindow(dense: Boolean) {
+    private fun measureWindow(dense: Boolean, rolling: Boolean = false) {
         val limit = if (metrics) 150 else 12
-        val label = if (dense) "window dense" else "window mixed"
-        val updates = Array(limit) { "\u001b[15;1H\u001b[2Kprogress $it 東京".encodeToByteArray() }
+        val label = (if (rolling) "rolling" else "window") + if (dense) " dense" else " mixed"
+        val updates = Array(limit) {
+            if (rolling) line(it, dense) else "\u001b[15;1H\u001b[2Kprogress $it 東京".encodeToByteArray()
+        }
         val done = CountDownLatch(1)
         val draws = mutableListOf<Long>()
         val commands = mutableListOf<Long>()
@@ -90,6 +96,7 @@ class TerminalThroughputTest {
             }
         }
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.awaitWindow()
             scenario.onActivity { activity ->
                 val view = activity.top
                 val screen = requireNotNull(view.screen)
@@ -110,17 +117,36 @@ class TerminalThroughputTest {
             assertTrue(done.await(20, TimeUnit.SECONDS))
             scenario.onActivity {
                 it.window.removeOnFrameMetricsAvailableListener(listener)
-                assertTrue(it.top.visibleText.contains("progress ${limit - 1}"))
+                if (rolling) {
+                    assertEquals(limit.toLong(), requireNotNull(it.top.screen).first)
+                    assertTrue(it.top.visibleText.lineSequence().last().startsWith("row ${limit - 1} "))
+                } else assertTrue(it.top.visibleText.contains("progress ${limit - 1}"))
                 assertTrue(it.top.isHardwareAccelerated)
                 assertTrue(totals.isNotEmpty())
                 summarize("$label draw", draws.toLongArray())
                 summarize("$label command issue", commands.toLongArray())
                 summarize("$label total (missed reports $missedReports)", totals.toLongArray())
                 summarize("$label intended vsync interval", intervals.toLongArray())
+                report("$label vsync intervals above 25 ms: " + intervals.count { time -> time > 25_000_000L } +
+                    "/" + intervals.size)
                 summarize("$label GPU", gpu.toLongArray())
             }
         }
     }
+
+    private fun line(index: Int, dense: Boolean) = buildString {
+        append("\r\nrow ").append(index).append(' ')
+        if (dense) {
+            repeat(84) { col ->
+                append("\u001b[38;5;").append((index * 7 + col) % 216 + 16).append('m')
+                append(('a'.code + (index + col) % 26).toChar())
+            }
+            append("\u001b[0m")
+        } else {
+            append("\u001b[32m✓\u001b[0m  \u001b[1;34mterminal/grid\u001b[0m İstanbul 東京 👩‍🔧 ")
+            append("\u001b[36m────────────────────\u001b[0m")
+        }
+    }.encodeToByteArray()
 
     private fun payload(rows: Int, dense: Boolean, phase: Int = 0) = buildString {
         append("\u001b[H\u001b[2J")
@@ -207,6 +233,16 @@ class TerminalThroughputTest {
             sample("feed+RenderNode 1 dirty row of 32 dense", 120) {
                 screen.feed(edits[it % 2])
                 recorder.draw()
+            }
+            for (colored in listOf(true, false)) {
+                val name = if (colored) "dense" else "mixed"
+                val lines = Array(120) { line(it, colored) }
+                screen.feed(if (colored) dense else shell)
+                recorder.draw()
+                sample("feed+RenderNode rolling 96x32 $name", lines.size) {
+                    screen.feed(lines[it])
+                    recorder.draw()
+                }
             }
             screen.feed(("\r\n" + "history entry\r\n".repeat(320)).encodeToByteArray())
             screen.feed(shell)

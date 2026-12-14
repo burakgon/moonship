@@ -65,12 +65,16 @@ internal class GridLayers {
             if (allowBitmap) fillsRemaining = (524288 / (width * painter.cellHeight)).coerceIn(1, 6)
             var first = 0
             val runs = frame.runs
+            // The engine advances first when lines enter scrollback. Address
+            // by absolute row so rolling output only records the new tail.
+            val origin = Math.floorMod(frame.first, rows.size.toLong()).toInt()
             while (first < frame.runCount) {
                 val row = runs[first * TerminalFrame.RUN + TerminalFrame.ROW]
                 var end = first + 1
                 while (end < frame.runCount && runs[end * TerminalFrame.RUN + TerminalFrame.ROW] == row) end++
-                val line = rows[row] ?: Line(row, painter).also { rows[row] = it }
-                line.draw(canvas, painter, frame, first, end)
+                val slot = (origin + row) % rows.size
+                val line = rows[slot] ?: Line(painter).also { rows[slot] = it }
+                line.draw(canvas, painter, frame, row * painter.cellHeight, first, end)
                 first = end
             }
         }
@@ -80,9 +84,8 @@ internal class GridLayers {
         }
 
         /** Exact comparisons keep offsets from earlier edits out of the cache key. */
-        private inner class Line(row: Int, painter: GridPainter) {
-            private val y = row * painter.cellHeight
-            val display = if (Build.VERSION.SDK_INT >= 29) Display(y, width, painter.cellHeight) else null
+        private inner class Line(painter: GridPainter) {
+            val display = if (Build.VERSION.SDK_INT >= 29) Display(width, painter.cellHeight) else null
             private var pixels: Bitmap? = null
             private var descriptors = IntArray(0)
             private var glyphs = CharArray(0)
@@ -95,8 +98,10 @@ internal class GridLayers {
                 val r = frame.runs
                 var i = 0
                 while (i < size) {
-                    // The offset is implied by the preceding run lengths.
-                    for (field in 1 until TerminalFrame.RUN) {
+                    // Offsets follow from lengths. The local row is supplied
+                    // by the current transform, not baked into the pixels.
+                    if (r[base + i + TerminalFrame.LENGTH] != descriptors[i + TerminalFrame.LENGTH]) return false
+                    for (field in TerminalFrame.COL until TerminalFrame.RUN) {
                         if (r[base + i + field] != descriptors[i + field]) return false
                     }
                     i += TerminalFrame.RUN
@@ -106,7 +111,7 @@ internal class GridLayers {
                 return true
             }
 
-            fun draw(canvas: Canvas, painter: GridPainter, frame: TerminalFrame, first: Int, end: Int) {
+            fun draw(canvas: Canvas, painter: GridPainter, frame: TerminalFrame, y: Int, first: Int, end: Int) {
                 val from = first * TerminalFrame.RUN
                 val to = end * TerminalFrame.RUN
                 val last = to - TerminalFrame.RUN
@@ -141,19 +146,23 @@ internal class GridLayers {
                 val bitmap = pixels
                 if (bitmap != null) canvas.drawBitmap(bitmap, 0f, y.toFloat(), filter)
                 else if (Build.VERSION.SDK_INT >= 29 && display != null)
-                    display.draw(canvas, painter, frame, first, end, changed)
+                    display.draw(canvas, painter, frame, y, first, end, changed)
                 else painter.drawRuns(canvas, frame, first, end, true)
             }
         }
 
         @RequiresApi(29)
-        private class Display(private val top: Int, width: Int, height: Int) {
+        private class Display(private val width: Int, private val height: Int) {
+            private var top = -1
             private val node = RenderNode("Moonship live row").also {
-                it.setPosition(0, top, width, top + height)
                 it.clipToBounds = false
             }
 
-            fun draw(canvas: Canvas, painter: GridPainter, frame: TerminalFrame, first: Int, end: Int, changed: Boolean) {
+            fun draw(canvas: Canvas, painter: GridPainter, frame: TerminalFrame, y: Int, first: Int, end: Int, changed: Boolean) {
+                if (top != y) {
+                    top = y
+                    node.setPosition(0, y, width, y + height)
+                }
                 if (changed || !node.hasDisplayList()) {
                     val recording = node.beginRecording()
                     try {
