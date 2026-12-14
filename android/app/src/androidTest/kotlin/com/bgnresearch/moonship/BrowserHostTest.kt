@@ -96,6 +96,103 @@ internal class BrowserHostTest : EmulatorClient() {
         waitFor("controls restored") { !page.full }
     }
 
+    @Test fun directDrawResumeAndUploadOnlyFlattenedPixels() {
+        loginDirect()
+        val page = openServer()
+        val origin = ui.runOnUiThread { session }
+        val tab = ui.runOnUiThread { page.tab!! }
+        ui.waitUntil(5000) { script(tab, "document.querySelector('#distance')?.textContent").contains("Ferry") }
+        press("browser-options")
+        press("web-capture")
+        waitFor("local screenshot") { fleet.panel is MarkupPage }
+        val draft = ui.runOnUiThread { (fleet.panel as MarkupPage).draft }
+        val base = draft.image
+        // The synthetic test site has a dark green header on cream paper.
+        assertEquals(0xff184940.toInt(), base.getPixel(base.width / 10, base.height * 24 / 100))
+        press("markup-pin")
+        ui.onNodeWithTag("markup-image").performTouchInput { click(Offset(width * .24f, height * .24f)) }
+        press("markup-arrow")
+        ui.onNodeWithTag("markup-image").performTouchInput { swipe(
+            Offset(width * .75f, height * .6f), Offset(width * .48f, height * .45f), 150) }
+        waitFor("pin and arrow") { draft.marks.committed.size == 2 }
+        press("markup-undo")
+        waitFor("undo") { draft.marks.committed.size == 1 }
+        press("markup-redo")
+        press("markup-cover")
+        ui.onNodeWithTag("markup-image").performTouchInput { swipe(
+            Offset(width * .19f, height * .68f), Offset(width * .77f, height * .74f), 175) }
+        waitFor("redaction") { draft.marks.committed.lastOrNull()?.tool == MarkTool.Cover }
+        press("markup-note")
+        ui.onNodeWithTag("markup-note-field").performTextInput("Move the heading")
+        press("markup-note-done")
+        press("markup-back")
+        waitFor("return to original page") { fleet.panel === page && page.tab === tab && tab.loadedPage }
+        press("browser-options")
+        press("web-markup-resume")
+        waitFor("resume same screenshot") { (fleet.panel as? MarkupPage)?.draft === draft }
+        val current = ui.runOnUiThread { fleet.panel as MarkupPage }
+        assertEquals("Move the heading", draft.note.text.toString())
+        capture("direct-markup")
+        press("markup-upload")
+        waitFor("one reviewed PNG") { !current.busy && current.review?.file?.image != null }
+        val ready = ui.runOnUiThread { current.review!! }
+        assertTrue("Move the heading" in ready.summary && "#1" in ready.summary && "cover" in ready.summary)
+        assertEquals("", ui.runOnUiThread { origin.agent.text })
+        capture("direct-markup-review")
+        press("media-confirm")
+        waitFor("upload, no automatic insertion") { current.receipt != null && !current.busy && origin.agent.text.isBlank() }
+        val path = ui.runOnUiThread { current.receipt!!.reference.path }
+        val uploaded = remoteFiles { files ->
+            val item = files.list(path.substringBeforeLast('/')).files.single { it.path == path }
+            files.preview(item)
+        }
+        val png = android.graphics.BitmapFactory.decodeByteArray(uploaded, 0, uploaded.size)
+        assertEquals(base.width, png.width)
+        assertEquals(base.height, png.height)
+        assertEquals(android.graphics.Color.BLACK, png.getPixel(png.width / 2, png.height * 71 / 100))
+        assertNotEquals(android.graphics.Color.BLACK, base.getPixel(base.width / 2, base.height * 71 / 100))
+        press("media-draft")
+        waitFor("editing unsent annotated feedback") {
+            fleet.panel is AgentPage && "Move the heading" in origin.agent.text &&
+                "cover" in origin.agent.text && path in origin.agent.text
+        }
+        assertTrue(ui.runOnUiThread { origin.agent.attempt == null && !origin.agent.task && origin.draft.isEmpty() })
+    }
+
+    @Test fun sshInterruptedCoverBlocksSharingUntilReview() {
+        loginSSH()
+        openServer()
+        press("browser-options")
+        press("web-capture")
+        waitFor("local screenshot") { fleet.panel is MarkupPage }
+        val page = ui.runOnUiThread { fleet.panel as MarkupPage }
+        press("markup-cover")
+        ui.onNodeWithTag("markup-image").performTouchInput {
+            down(center)
+            moveTo(center + Offset(35f, 20f))
+            cancel()
+        }
+        waitFor("retained interrupted cover") { page.draft.checkCover && !page.draft.drawing }
+        assertTrue(ui.runOnUiThread { page.draft.marks.committed.single().tool == MarkTool.Cover && !page.toolbar })
+        press("markup-check")
+        press("markup-box")
+        press("markup-coordinates")
+        ui.onNodeWithTag("coordinate-x").performTextReplacement("99999")
+        ui.onNodeWithTag("markup-place").assertIsNotEnabled()
+        ui.onNodeWithTag("coordinate-x").performTextReplacement("0")
+        ui.onNodeWithTag("coordinate-y").performTextReplacement("0")
+        press("markup-place")
+        waitFor("accessible coordinate entry") { page.draft.marks.committed.last().tool == MarkTool.Box }
+        press("markup-share")
+        waitFor("share snapshot") { page.review?.upload == false && !page.busy }
+        val image = ui.runOnUiThread { page.review!!.file.image!! }
+        assertEquals(android.graphics.Color.BLACK, image.getPixel(image.width / 2 + 1, image.height / 2 + 1))
+        ui.runOnUiThread { page.dismiss() }
+        press("markup-remove")
+        press("confirm-action")
+        waitFor("discarded image and strokes") { host.browser.markup == null && fleet.panel is BrowserPage }
+    }
+
     @Test fun directReadOnlyInspectionAndElementFeedback() {
         loginDirect()
         val page = openServer()

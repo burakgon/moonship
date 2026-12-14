@@ -15,6 +15,7 @@ internal class BrowserPage(
     var tool by mutableStateOf<BrowserTool?>(null)
     var full by mutableStateOf(false)
     var search by mutableStateOf(false)
+    var replacingCapture by mutableStateOf<WebCapture?>(null)
     var picking by mutableStateOf<WebInspection?>(null)
     var inspection by mutableStateOf<WebInspection?>(null)
     var edit by mutableStateOf("")
@@ -130,6 +131,36 @@ internal class BrowserPage(
         }
     }
 
+    fun capture(fleet: Fleet, reviewed: WebCapture? = null) {
+        val item = tab ?: return
+        if (busy || once != null || fleet.panel !== this || !item.loadedPage) return
+        tool = null
+        search = false
+        item.clearMatches()
+        if (reviewed == null && browser.markup?.second?.changed == true) {
+            replacingCapture = WebCapture(item)
+            return
+        }
+        if (reviewed != null && replacingCapture !== reviewed) return
+        replacingCapture = null
+        problem = null
+        try {
+            browser.markup = item.id to (reviewed ?: WebCapture(item)).capture()
+            resumeMarkup(fleet)
+        } catch (_: Exception) {
+            problem = R.string.markup_failed
+        }
+    }
+
+    fun resumeMarkup(fleet: Fleet) {
+        val saved = browser.markup ?: return
+        if (fleet.panel !== this || once != null) return
+        tool = null
+        fleet.open(MarkupPage(saved.second, remember = true) {
+            if (browser.markup === saved) browser.markup = null
+        })
+    }
+
     fun inspect(pick: Boolean) {
         val subject = tab ?: return
         if (!subject.loadedPage || once != null || busy) return
@@ -158,7 +189,7 @@ internal class BrowserPage(
         }
     }
 
-    fun shortcut(event: KeyEvent): Boolean {
+    fun shortcut(event: KeyEvent, fleet: Fleet): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN || tool != null || busy || request != null || inspection != null || picking != null) return false
         val key = event.keyCode
         if (event.isAltPressed && key == KeyEvent.KEYCODE_DPAD_LEFT) { tab?.previous(); return true }
@@ -174,6 +205,7 @@ internal class BrowserPage(
                 if (once != null) return false
                 when (key) {
                     KeyEvent.KEYCODE_L -> address(true)
+                    KeyEvent.KEYCODE_M -> if (event.isShiftPressed) capture(fleet) else return false
                     KeyEvent.KEYCODE_D -> bookmark(!event.isShiftPressed)
                     KeyEvent.KEYCODE_T -> if (event.isShiftPressed) reopen() else address(false)
                     KeyEvent.KEYCODE_TAB -> relative(if (event.isShiftPressed) -1 else 1)
@@ -188,6 +220,7 @@ internal class BrowserPage(
     }
 
     override fun hide() {
+        replacingCapture = null
         picking = null
         inspection = null
         if (once != null) {

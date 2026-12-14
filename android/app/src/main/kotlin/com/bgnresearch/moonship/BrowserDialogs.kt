@@ -99,6 +99,10 @@ internal fun BrowserDialogs(fleet: Fleet, page: BrowserPage) {
             if (browser.selected === tab) browser.tabs.filter { it !== tab }.forEach(browser::remove)
         }
     }
+    page.replacingCapture?.let { capture ->
+        Confirm(t(R.string.markup_replace), t(R.string.markup_replace_hint), t(R.string.markup_capture),
+            { page.replacingCapture = null }, danger = true) { page.capture(fleet, capture) }
+    }
     page.removing?.let { item ->
         Confirm(t(R.string.web_forget), item.title + "\n" + host.profile.name, t(R.string.remove),
             { page.removing = null }, danger = true) {
@@ -158,6 +162,14 @@ private fun WebTools(fleet: Fleet, page: BrowserPage, tab: WebTab, close: () -> 
         }
         if (!private) {
             Group {
+                Detail(t(R.string.markup_capture), Modifier.testTag("web-capture"), icon = G.Camera,
+                    enabled = tab.loadedPage) { page.capture(fleet) }
+                if (page.browser.markup != null) {
+                    Rule()
+                    Detail(t(R.string.markup_resume), Modifier.testTag("web-markup-resume"),
+                        icon = G.PencilLine) { page.resumeMarkup(fleet) }
+                }
+                Rule()
                 Detail(t(R.string.inspect_pick), Modifier.testTag("web-pick"), icon = G.MousePointer2,
                     enabled = tab.loadedPage) { page.inspect(true) }
                 Rule()

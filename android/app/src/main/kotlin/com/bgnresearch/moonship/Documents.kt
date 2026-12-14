@@ -79,11 +79,12 @@ internal class SharedDocument private constructor(val file: File, val mime: Stri
     val size get() = file.length()
     val name get() = file.name
 
-    fun present(context: Context, share: Boolean) {
+    fun present(context: Context, share: Boolean, text: String? = null) {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".exports", file)
         val intent = if (share) Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
+            if (!text.isNullOrBlank()) putExtra(Intent.EXTRA_TEXT, text)
         } else Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, mime) }
         intent.clipData = ClipData.newRawUri(name, uri)
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

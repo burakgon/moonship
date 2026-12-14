@@ -68,6 +68,8 @@ internal class WebVisit(
 
 internal class WebBrowser(val host: Computer, val privateSession: Boolean = false) : Closeable {
     val tabs = mutableStateListOf<WebTab>()
+    // Keep at most one full-resolution local capture per computer.
+    var markup by mutableStateOf<Pair<String, MarkupDraft>?>(null)
     val ports = mutableStateListOf<WebPort>()
     val closed = mutableStateListOf<SavedPage>()
     val recent = mutableStateListOf<WebAddress>()
@@ -98,6 +100,7 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
     }
 
     private fun retire(tab: WebTab) {
+        if (markup?.first == tab.id) markup = null
         if (!privateSession) {
             closed.add(0, tab.saved(true))
             if (closed.size > 24) closed.removeAt(closed.lastIndex)
@@ -249,6 +252,7 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
         restoring?.cancel()
         val pages = tabs.toList()
         val active = ports.toList()
+        markup = null
         tabs.clear()
         ports.clear()
         closed.clear()

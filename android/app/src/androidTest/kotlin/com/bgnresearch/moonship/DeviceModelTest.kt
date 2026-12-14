@@ -15,6 +15,39 @@ import org.junit.runner.RunWith
 class DeviceModelTest {
     private val test = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun opaqueCoverSurvivesPngAttachmentAndReadOnlyExport() = runBlocking {
+        val context = test.targetContext
+        val source = android.graphics.Bitmap.createBitmap(125, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        source.eraseColor(android.graphics.Color.MAGENTA)
+        val marks = Marks()
+        marks.begin(MarkTool.Cover, MarkColor.Blue, .805f, .2f)
+        marks.move(.1f, .683f)
+        assertTrue(marks.finish(interrupted = true))
+        val reviewed = marks.snapshot(Dimensions(125, 100), "")
+        val cover = reviewed.marks.single().cover(reviewed.size)
+        marks.undo()
+        val item = Attachment.capture(context) { MarkPainter(source).flatten(reviewed) }
+        val shared = item.export(context)
+        try {
+            assertEquals("image/png", shared.mime)
+            val decoded = android.graphics.BitmapFactory.decodeFile(shared.file.path)
+            assertEquals(125, decoded.width)
+            for (y in 0 until decoded.height) {
+                for (x in 0 until decoded.width) {
+                    val inside = x in cover.left until cover.right && y in cover.top until cover.bottom
+                    val expected = if (inside) android.graphics.Color.BLACK else android.graphics.Color.MAGENTA
+                    assertEquals(expected, decoded.getPixel(x, y))
+                    assertEquals(expected, item.image!!.getPixel(x, y))
+                }
+            }
+            assertEquals(android.graphics.Color.MAGENTA, source.getPixel(49, 51))
+        } finally {
+            shared.close()
+            item.close()
+        }
+        assertFalse(shared.file.exists())
+    }
+
     @Test fun encryptAndBindRecordsToTheirOriginalNames() = runBlocking {
         val context = test.targetContext
         val vault = Vault(context)

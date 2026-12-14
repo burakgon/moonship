@@ -53,7 +53,7 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
     LaunchedEffect(page, tab) { requester.requestFocus() }
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().onPreviewKeyEvent { page.shortcut(it.nativeKeyEvent) }
+        Column(Modifier.fillMaxSize().onPreviewKeyEvent { page.shortcut(it.nativeKeyEvent, fleet) }
             .focusRequester(requester).focusable()) {
             if (!page.full || tab == null) {
                 if (tab != null) {

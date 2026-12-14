@@ -42,6 +42,22 @@ internal class Attachment private constructor(
 ) : Closeable {
     override fun close() { file.delete() }
 
+    suspend fun export(context: Context): SharedDocument {
+        val document = SharedDocument.create(context, name)
+        try {
+            withContext(Dispatchers.IO) {
+                file.inputStream().use { input ->
+                    val written = document.file.outputStream().use { output -> stageAttachment(input, output) }
+                    if (written != size) throw LinkException(Failure.CannotWrite)
+                }
+            }
+            return document
+        } catch (error: Throwable) {
+            document.close()
+            throw error
+        }
+    }
+
     suspend fun upload(host: Computer, progress: (Long) -> Unit): String {
         val files = host.files()
         return withContext(Dispatchers.IO) {
@@ -69,17 +85,29 @@ internal class Attachment private constructor(
             }
         }
 
-        suspend fun capture(context: Context, png: ByteArray): Attachment =
-            snapshot(context, "Preview.png", imageOnly = true) { output -> stageAttachment(png.inputStream(), output) }
+        suspend fun capture(context: Context, render: () -> Bitmap): Attachment =
+            snapshot(context, "Preview.png", imageOnly = true) { output ->
+                val flat = render()
+                try {
+                    if (!flat.compress(Bitmap.CompressFormat.PNG, 100, output)) throw LinkException(Failure.CannotWrite)
+                } finally {
+                    flat.recycle()
+                }
+                // The final length comes from the closed file, never an estimate.
+                null
+            }
 
         private suspend fun snapshot(
-            context: Context, name: String, imageOnly: Boolean, copy: suspend (OutputStream) -> Long,
+            context: Context, name: String, imageOnly: Boolean, copy: suspend (OutputStream) -> Long?,
         ): Attachment {
             val path = File(root(context), UUID.randomUUID().toString())
             try {
                 return withContext(Dispatchers.IO) {
                     path.parentFile?.mkdirs()
-                    val bytes = path.outputStream().use { copy(it) }
+                    val expected = path.outputStream().use { copy(it) }
+                    val bytes = path.length()
+                    if (bytes > ATTACHMENT_LIMIT) throw LinkException(Failure.Overflow)
+                    if (expected != null && expected != bytes) throw LinkException(Failure.CannotRead)
                     val image = try { FilePreview.decode(path) } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
                     if (imageOnly && image == null) throw LinkException(Failure.CannotRead)
                     Attachment(name, path, bytes, image)
