@@ -59,6 +59,8 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
                 if (page.origin != null) {
                     Detail(t(R.string.agent_new), icon = G.SquarePen, enabled = !draft.sending) { page.choose() }
                     Rule()
+                    NewAgentTab(fleet, page.origin, close)
+                    Rule()
                 }
                 Detail(t(R.string.agent_choose), icon = G.Bot, enabled = !draft.sending) { page.dialog = AgentDialog.Program }
                 if (page.isNew && page.modern) {

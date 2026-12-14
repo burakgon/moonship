@@ -108,6 +108,9 @@ internal fun Tools(fleet: Fleet) {
     val host = fleet.selected ?: return
     Page(t(R.string.workspace_tools), fleet::back, host.profile.name) {
         QuickTools(fleet, host)
+        if (host.profile.isBridge) host.selectedSession?.let { session ->
+            Group { NewAgentTab(fleet, session) }
+        }
         ToolLinks(fleet, host)
     }
 }
@@ -122,6 +125,15 @@ internal fun ToolLinks(fleet: Fleet, host: Computer) {
         Detail(t(R.string.diagnostics), icon = G.Activity) { fleet.open(Panel.Diagnostics(host)) }
         Rule()
         Detail(t(R.string.settings), icon = G.Settings) { fleet.open(Panel.Settings) }
+    }
+}
+
+@Composable
+internal fun NewAgentTab(fleet: Fleet, source: Session, dismiss: () -> Unit = {}) {
+    Detail(t(R.string.agent_tab_new), Modifier.testTag("agent-tab-new"), icon = G.PanelsTopLeft,
+        enabled = Target(source).selected && source.facts.exitStatus == null && source.facts.folder.isNotBlank()) {
+        dismiss()
+        fleet.open(AgentTabPage(source))
     }
 }
 
@@ -166,6 +178,7 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
     }
     Sheet(title, dismiss) {
         QuickTools(state.fleet, host, terminal, dismiss)
+        if (host.profile.isBridge) Group { NewAgentTab(state.fleet, terminal, dismiss) }
         Group {
             Detail(t(R.string.compose), Modifier.testTag("compose-command"), icon = G.SquarePen) { dismiss(); state.composing = target }
             Rule()

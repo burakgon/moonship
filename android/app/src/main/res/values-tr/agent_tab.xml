@@ -1,0 +1,21 @@
+<resources>
+    <string name="agent_tab_new">Yeni ajan sekmesi</string>
+    <string name="agent_tab_intro">Bu klasörde etkileşimli bir ajan başlatın. Moonship, ajanın ayarlarını değiştirmeden bu oturum için araçlar ekler.</string>
+    <string name="agent_tab_permissions">Bu sekmenin izinleri</string>
+    <string name="agent_tab_browser">Tarayıcı sayfalarını paylaş</string>
+    <string name="agent_tab_browser_note">Ajan bu terminalde açık tarayıcı sayfalarını okuyup yönetebilir. Oturum açtığınız siteler de buna dahildir.</string>
+    <string name="agent_tab_questions">Ajan sorularını göster</string>
+    <string name="agent_tab_questions_note">Ajan bir yanıt beklerken filtrelenmiş soru metnini Moonship’e iletin.</string>
+    <string name="agent_tab_codex">Yerel Codex kancası yazdığınız istemleri de alır. Moonship istem metnini saklamaz.</string>
+    <string name="agent_tab_unsupported">OpenCode henüz tek sekmeye özel soru bildirimlerini desteklemiyor.</string>
+    <string name="agent_tab_source">Kaynak terminal #%1$d</string>
+    <string name="agent_tab_review">İzinleri gözden geçir</string>
+    <string name="agent_tab_confirm">%1$s yeni bir sekmede başlatılsın mı?</string>
+    <string name="agent_tab_upgrade">Bu işlem için bilgisayarda Moonship 0.12 veya üstü gerekir. Terminalleri kontrol edin ve gerekirse Moonship’i güncelleyin.</string>
+    <string name="agent_tab_uncertain">Yeni sekme doğrulanamadı. Yeniden başlatmadan önce tüm terminalleri kontrol edin.</string>
+    <string name="agent_tab_declined">Bilgisayar isteği reddetti. Klasörü ve kurulu ajanı kontrol edip Yeni ajan sekmesi ekranını tekrar açın.</string>
+    <string name="agent_tab_mcp">Diğer MCP istemcileri</string>
+    <string name="agent_tab_mcp_note">Moonship terminalinde çalışan başka bir istemcide bu komutu yerel stdio sunucusu olarak kullanın. Bağlanmadan önce istemcinin araç izinlerini kontrol edin.</string>
+    <string name="agent_tab_copy">Sunucu komutunu kopyala</string>
+    <string name="agent_tab_stale">Klasör, terminal veya bağlantı değişti. Yeni ajan sekmesi ekranını istediğiniz klasörden tekrar açın.</string>
+</resources>
