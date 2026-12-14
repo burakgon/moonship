@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -299,7 +300,8 @@ private fun PaneSurface(
         .padding(2.dp) else Modifier
     val reduce = prefs.reduceMotion
     val tint = ink.tint
-    Box(modifier.clip(shape).background(Color(ink.terminal.background or 0xff000000.toInt())).then(edge)) {
+    Box(modifier.testTag("pane-${session.id}").paneArea(workspace.drag, PaneArea.Pane, host, session)
+        .clip(shape).background(Color(ink.terminal.background or 0xff000000.toInt())).then(edge)) {
         Column(Modifier.fillMaxSize().graphicsLayer {
             if (!reduce) {
                 val delta = motion.fraction.coerceIn(0f, 1f) * 0.36f
@@ -323,13 +325,21 @@ private fun PaneSurface(
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(session.id.toString(), color = if (active) ink.tint else ink.quiet,
-                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text(session.facts.label, Modifier.weight(1f).padding(horizontal = 7.dp),
-                        fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val options = t(R.string.pane_options, session.paneLabel)
+                    Row(Modifier.weight(1f).fillMaxHeight().testTag("pane-title-${session.id}")
+                        .paneArea(workspace.drag, PaneArea.Title, host, session)
+                        .clickable { if (host.sessions[session.id] === session && !session.closing) host.select(session.id) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Glyph(G.GripVertical, tint = ink.quiet, size = 15.dp)
+                        Text(session.id.toString(), color = if (active) ink.tint else ink.quiet,
+                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(session.facts.label, Modifier.weight(1f).padding(horizontal = 7.dp),
+                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     androidx.compose.material3.IconButton(
                         onClick = { host.select(session.id); workspace.actions = Target(session) },
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(34.dp).semantics { contentDescription = options },
                     ) { Glyph(G.Ellipsis, tint = ink.muted, size = 18.dp) }
                 }
             }

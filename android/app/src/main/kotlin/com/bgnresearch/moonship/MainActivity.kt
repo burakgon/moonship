@@ -188,6 +188,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is Panel.Manage -> Manage(fleet, page.host)
                             is Panel.Diagnostics -> Diagnostics(fleet, page.host)
                             is Panel.Terminals -> Terminals(fleet, page)
+                            is MovePanel -> MovePanelScreen(fleet, page)
                             is Address -> AddressForm(fleet, page)
                             is AlternateAddress -> AlternateAddressScreen(fleet, page)
                             is DiscoveryPage -> DiscoveryScreen(page)

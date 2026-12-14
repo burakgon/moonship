@@ -119,7 +119,9 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
     val dismiss = { state.actions = null }
     fun perform(request: Request) {
         dismiss()
-        if (canEdit) host.perform(request) else host.notice = R.string.target_changed
+        if (canEdit && target.selected && !state.fleet.locked && state.fleet.panel == null &&
+            host.sidebar.rows.indexOfFirst { id in it.ids } == row
+        ) host.perform(request) else host.notice = R.string.target_changed
     }
     Sheet(title, dismiss) {
         QuickTools(state.fleet, host, terminal, dismiss)
@@ -171,6 +173,13 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
                 Detail(t(R.string.split_below), icon = G.Rows2, enabled = canEdit) {
                     perform(Request.beside(id, Side.Down, terminal.facts.folder))
                 }
+                if (host.sessions.size > 1) {
+                    Rule()
+                    Detail(t(R.string.pane_move), Modifier.testTag("terminal-move"), icon = G.Move, enabled = canEdit) {
+                        dismiss()
+                        if (target.selected) state.fleet.open(MovePanel(terminal))
+                    }
+                }
                 if (split) {
                     Rule()
                     Detail(t(R.string.balance_panes), icon = G.LayoutGrid, enabled = canEdit) {
@@ -178,7 +187,7 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
                     }
                     Rule()
                     Detail(t(R.string.detach_pane), icon = G.PanelsTopLeft, enabled = canEdit) {
-                        perform(Request.tab(id, row + 1))
+                        perform(Request.tab(id, 0))
                     }
                 }
             }
@@ -208,16 +217,16 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
             Rule()
             Detail(t(if (pinned) R.string.unpin else R.string.pin), icon = if (pinned) G.PinOff else G.Pin,
                 enabled = canEdit) { perform(Request.pin(id, !pinned)) }
-            if (row > 0) {
+            movePosition(row, -1, host.sidebar.rows.size)?.let { position ->
                 Rule()
                 Detail(t(R.string.move_earlier), icon = G.ArrowUp, enabled = canEdit) {
-                    perform(Request.move(id, row - 1))
+                    perform(Request.move(id, position))
                 }
             }
-            if (row >= 0 && row < host.sidebar.rows.lastIndex) {
+            movePosition(row, 1, host.sidebar.rows.size)?.let { position ->
                 Rule()
                 Detail(t(R.string.move_later), icon = G.ArrowDown, enabled = canEdit) {
-                    perform(Request.move(id, row + 1))
+                    perform(Request.move(id, position))
                 }
             }
         }

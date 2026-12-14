@@ -8,6 +8,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -22,7 +24,6 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
     val host = page.host
-    val focus = LocalFocusManager.current
     val search = remember(page.query) { ClientSearch(page.query) }
     var closing by remember { mutableStateOf<CloseIntent?>(null) }
     val matches = fleet.saved.sortedBy { it !== host }.mapNotNull { computer ->
@@ -35,6 +36,20 @@ internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
         if (!search.empty && sessions.isEmpty()) null else computer to sessions
     }
     val pending = fleet.saved.firstNotNullOfOrNull { it.pendingClose }
+    val drag = remember(fleet, page) { PaneDrag(fleet, page) }
+    Box(Modifier.fillMaxSize().paneDrags(drag)) {
+        SessionList(fleet, page, host, drag, search, matches, pending) { closing = it }
+        PaneDragStatus(drag, page.scroll)
+    }
+    closing?.let { target -> TerminalClosePrompt(fleet, target) { closing = null } }
+}
+
+@Composable
+private fun SessionList(
+    fleet: Fleet, page: Panel.Terminals, host: Computer, drag: PaneDrag, search: ClientSearch,
+    matches: List<Pair<Computer, List<Session>>>, pending: Computer.PendingClose?, closing: (CloseIntent) -> Unit,
+) {
+    val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize()) {
         Top(t(R.string.start_sessions), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
             ActivityTool(fleet, onlyWaiting = true)
@@ -55,24 +70,25 @@ internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
                 page.positioned = true
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("session-list"), state = page.scroll,
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("session-list")
+            .onGloballyPositioned { drag.viewport = it.boundsInWindow() }, state = page.scroll,
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
             if (matches.isEmpty()) item { CopyText(t(R.string.no_results), Modifier.padding(16.dp)) }
             matches.forEach { (computer, sessions) ->
                 val collapsed = search.empty && computer in page.collapsed
                 val parents = computer.sidebar.parents.values.toSet()
                 item("host-" + computer.id) {
-                    ComputerHeading(fleet, computer, search.empty, collapsed) {
+                    ComputerHeading(fleet, computer, drag, search.empty, collapsed) {
                         if (collapsed) page.collapsed.remove(computer) else page.collapsed.add(computer)
                     }
                 }
                 if (!collapsed) items(sessions, key = { computer.id + "/" + it.id }) { session ->
                     val collapsible = search.empty && session.id in parents
-                    SessionRow(fleet, session, collapsible, session in page.folded, toggle = {
+                    SessionRow(fleet, session, drag, collapsible, session in page.folded, toggle = {
                         if (!page.folded.remove(session)) page.folded.add(session)
                     }, close = {
                         fleet.cancelPendingClose()
-                        closing = CloseIntent(Target(session))
+                        closing(CloseIntent(Target(session)))
                     })
                     Rule()
                 }
@@ -80,17 +96,17 @@ internal fun Terminals(fleet: Fleet, page: Panel.Terminals) {
         }
         if (pending != null) Closing(pending.session.host, pending)
     }
-    closing?.let { target -> TerminalClosePrompt(fleet, target) { closing = null } }
 }
 
 @Composable
 private fun ComputerHeading(
-    fleet: Fleet, computer: Computer, collapsible: Boolean, collapsed: Boolean, toggle: () -> Unit,
+    fleet: Fleet, computer: Computer, drag: PaneDrag, collapsible: Boolean, collapsed: Boolean, toggle: () -> Unit,
 ) {
     val name = computer.profile.name
     val count = computer.sessions.size
     val permit = localNetwork()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().testTag("list-heading-${computer.id}").paneArea(drag, PaneArea.Computer, computer)
+        .padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (collapsible && count > 0) Tool(if (collapsed) G.ChevronRight else G.ChevronDown,
             t(if (collapsed) R.string.list_show_computer else R.string.list_hide_computer, name),
             Modifier.testTag("fold-host-${computer.id}"), color = ink.muted, onClick = toggle)
@@ -112,7 +128,7 @@ private fun ComputerHeading(
 
 @Composable
 private fun SessionRow(
-    fleet: Fleet, session: Session, collapsible: Boolean, folded: Boolean, toggle: () -> Unit, close: () -> Unit,
+    fleet: Fleet, session: Session, drag: PaneDrag, collapsible: Boolean, folded: Boolean, toggle: () -> Unit, close: () -> Unit,
 ) {
     val host = session.host
     val info = session.facts
@@ -140,7 +156,8 @@ private fun SessionRow(
         verticalAlignment = Alignment.CenterVertically) {
         Detail(
             "${session.id}  ${info.label}", subtitle = summary, icon = icon,
-            modifier = Modifier.weight(1f).testTag("select-${session.id}").semantics { selected = session.active },
+            modifier = Modifier.weight(1f).testTag("select-${session.id}")
+                .paneArea(drag, PaneArea.Row, host, session).semantics { selected = session.active },
             tone = tone, hint = false, enabled = !session.closing,
             end = if (session.active) ({ Glyph(G.Check, tint = ink.good) }) else if (unread) ({
                 val hint = t(R.string.list_unread)
@@ -148,6 +165,12 @@ private fun SessionRow(
             }) else null,
         ) {
             if (host.sessions[session.id] === session && !session.closing) fleet.show(host, session.id)
+        }
+        if (host.interactive && host.profile.isBridge && host.sessions.size > 1 && !session.closing) {
+            Tool(G.GripVertical, t(R.string.pane_move_name, info.label), Modifier.testTag("list-move-${session.id}")
+                .paneArea(drag, PaneArea.Row, host, session), color = ink.muted) {
+                if (Target(session).valid) fleet.open(MovePanel(session))
+            }
         }
         Column {
             if (collapsible) Tool(if (folded) G.ChevronRight else G.ChevronDown,
