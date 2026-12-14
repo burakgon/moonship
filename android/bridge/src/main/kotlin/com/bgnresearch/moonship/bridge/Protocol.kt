@@ -1,0 +1,290 @@
+package com.bgnresearch.moonship.bridge
+
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+internal const val MIB = 1024 * 1024
+
+/** Little-endian, length-prefixed Core messages carried inside MOONBR01. */
+internal class Writer(initial: Int = 64) {
+    private val out = ByteArrayOutputStream(initial)
+
+    fun byte(value: Int) = out.write(value)
+    fun int(value: Int) {
+        byte(value)
+        byte(value ushr 8)
+        byte(value ushr 16)
+        byte(value ushr 24)
+    }
+    fun long(value: Long) {
+        int(value.toInt())
+        int((value ushr 32).toInt())
+    }
+    fun flag(value: Boolean) = int(if (value) 1 else 0)
+    fun tag(code: Int, vararg numbers: Int) {
+        byte(code)
+        numbers.forEach(::int)
+    }
+    fun raw(bytes: ByteArray, offset: Int = 0, count: Int = bytes.size - offset) {
+        verify(count <= 64 * MIB - out.size(), Failure.Overflow)
+        out.write(bytes, offset, count)
+    }
+    fun blob(bytes: ByteArray) {
+        int(bytes.size)
+        raw(bytes)
+    }
+    fun string(text: String) = blob(text.encodeToByteArray())
+    fun position(p: Position) {
+        long(p.row)
+        int(p.column)
+    }
+    fun launch(args: List<String>, folder: String) {
+        int(args.size)
+        args.forEach(::string)
+        string(folder)
+        int(0)
+    }
+    fun grid(size: GridSize) {
+        int((size.columns shl 16) or size.rows)
+        int((size.cellWidth shl 16) or size.cellHeight)
+        int(size.foreground)
+        int(size.background)
+        int(size.cursor)
+    }
+    fun data(): ByteArray = out.toByteArray()
+    fun frame(): ByteArray {
+        verify(out.size() in 1..(16 * MIB), Failure.Overflow)
+        val bytes = ByteBuffer.allocate(out.size() + 4).order(ByteOrder.LITTLE_ENDIAN)
+        return bytes.putInt(out.size()).put(data()).array()
+    }
+}
+
+internal class Reader(bytes: ByteArray) {
+    private val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    val remaining get() = data.remaining()
+    fun byte(): Int { verify(remaining >= 1); return data.get().toInt() and 255 }
+    fun int(): Int { verify(remaining >= 4); return data.int }
+    fun long(): Long { verify(remaining >= 8); return data.long }
+    fun flag(): Boolean = when (int()) {
+        0 -> false
+        1 -> true
+        else -> throw LinkException(Failure.Invalid)
+    }
+    fun count(limit: Int = 65536, stride: Int = 1): Int =
+        int().also { verify(it in 0..minOf(limit, remaining / stride)) }
+    fun blob(limit: Int = 64 * MIB) = ByteArray(count(limit)).also { data.get(it) }
+    fun string(limit: Int = 64 * MIB): String =
+        validated { blob(limit).decodeToString(throwOnInvalidSequence = true) }
+    fun position() = Position(row(), int().also { verify(it in 0..1024) })
+    fun row() = long().also { verify(it in 0L..(Long.MAX_VALUE / 2)) }
+    fun id() = int().also { verify(it > 0) }
+    fun ids() = List(count(stride = 4)) { id() }
+    fun finish() = verify(remaining == 0)
+}
+
+data class Greeting(val installation: String, val keeper: String) {
+    fun verifyWith(device: String?, prior: String?) {
+        if (device != null && device != installation) throw LinkException(Failure.Installation)
+        if (prior != null && prior != keeper) throw LinkException(Failure.Keeper)
+    }
+    fun encoded(): ByteArray = MAGIC + installation.fromBase64() + keeper.fromBase64()
+
+    companion object {
+        private val MAGIC = "MOONBR01".encodeToByteArray()
+        fun parse(bytes: ByteArray): Greeting {
+            verify(bytes.size == 36 && bytes.copyOfRange(0, 8).contentEquals(MAGIC), Failure.Incompatible)
+            return Greeting(bytes.copyOfRange(8, 24).base64(), bytes.copyOfRange(24, 36).base64())
+        }
+    }
+}
+
+enum class Side { Left, Right, Up, Down }
+
+sealed interface Pane {
+    val ids: List<Int>
+    data class Terminal(val id: Int) : Pane {
+        override val ids = listOf(id)
+    }
+    data class Split(val horizontal: Boolean, val children: List<Pane>, val weights: List<Long>) : Pane {
+        override val ids = children.flatMap { it.ids }
+    }
+}
+
+data class Sidebar(
+    val rows: List<Pane> = emptyList(),
+    val pins: Set<Int> = emptySet(),
+    val unseen: Set<Int> = emptySet(),
+    val parents: Map<Int, Int> = emptyMap(),
+    val focus: Int? = null,
+) {
+    val ordered: List<Int> = buildList {
+        val children = parents.keys.sorted().groupBy { parents[it] }
+        val stack = ArrayDeque(rows.flatMap { it.ids }.asReversed())
+        while (stack.isNotEmpty()) {
+            val id = stack.removeLast()
+            add(id)
+            children[id]?.asReversed()?.forEach(stack::addLast)
+        }
+    }
+
+    fun helpers(id: Int): List<Int> {
+        val branch = mutableSetOf(id)
+        return ordered.filter { child ->
+            if (parents[child] in branch) branch.add(child) else false
+        }
+    }
+}
+
+data class Facts(
+    val id: Int,
+    val title: String = "",
+    val program: String = "",
+    val exitStatus: Int? = null,
+    val status: String = "",
+    val kind: String = "",
+    val app: String = "",
+    val message: String = "",
+    val marks: Long = 0,
+    val inferred: Boolean = false,
+    val folder: String = "",
+    val name: String = "",
+    val conversation: Boolean = false,
+) {
+    val label get() = name.ifBlank { title.ifBlank { app.ifBlank { program.ifBlank { "Terminal $id" } } } }
+    val needsAttention get() = status == "blocked" || status == "done" || status == "error"
+}
+
+data class Turn(
+    val id: String,
+    val terminal: Int,
+    val number: Int,
+    val depth: Int,
+    val isUser: Boolean,
+    val unread: Boolean,
+    val ran: Boolean,
+    val shortened: Boolean,
+    val parent: Int,
+    val agent: String,
+    val model: String,
+    val task: Boolean,
+    val question: String,
+    val key: String,
+    val state: State,
+    val answer: String,
+) {
+    enum class State { Running, Answered, Failed, Cancelled, Queued, NeedsInput, Paused, Clarified, Stopping }
+}
+
+data class Position(val row: Long, val column: Int)
+data class SearchHit(val first: Position, val last: Position, val index: Int, val total: Int)
+data class GridSize(
+    val columns: Int, val rows: Int,
+    val cellWidth: Int, val cellHeight: Int,
+    val foreground: Int, val background: Int, val cursor: Int,
+) {
+    init {
+        verify(columns in 1..1024 && rows in 1..512 && cellWidth in 1..65535 && cellHeight in 1..65535)
+    }
+}
+
+/** Construct each command once. The transport owns its one delivery attempt. */
+class Request private constructor(
+    internal val tag: Int,
+    internal val frame: ByteArray,
+) {
+    internal val timeout get() = when (tag) {
+        45 -> 35_000L
+        46 -> 125_000L
+        else -> 20_000L
+    }
+    internal val project get() = tag in 45..47
+    internal val blocksRecovery get() = tag !in listOf(8, 11, 21, 39, 42)
+
+    companion object {
+        internal fun command(code: Int, vararg values: Int, fill: Writer.() -> Unit = {}): Request {
+            val writer = Writer()
+            writer.tag(code, *values)
+            writer.fill()
+            return Request(code, writer.frame())
+        }
+
+        fun open(args: List<String> = emptyList(), cwd: String = "") = command(1) { launch(args, cwd) }
+        internal fun write(id: Int, data: ByteArray) = command(4, id) { blob(data) }
+        internal fun resize(id: Int, size: GridSize) = command(8, id) { grid(size) }
+        fun attach(id: Int) = command(9, id)
+        fun scroll(id: Int, top: Long) = command(11, id) { long(top) }
+        fun join(id: Int, other: Int, side: Side) = command(13, id, other, side.ordinal)
+        fun tab(id: Int, at: Int) = command(14, id, at)
+        fun move(id: Int, at: Int) = command(15, id, at)
+        fun pin(id: Int, on: Boolean) = command(16, id) { flag(on) }
+        fun focus(id: Int) = command(18, id)
+        fun sidebar() = command(19)
+        fun divide(id: Int, side: Side, at: Int) = command(20, id, side.ordinal, at)
+        fun focused(id: Int, on: Boolean) = command(21, id) { flag(on) }
+        fun foreground(id: Int) = command(22, id)
+        fun restore() = command(23) { launch(emptyList(), "") }
+        fun find(id: Int, query: String, from: Position, backwards: Boolean) = command(25, id) {
+            string(query)
+            position(from)
+            flag(backwards)
+            flag(true)
+        }
+        fun clear(id: Int) = command(26, id)
+        fun beside(id: Int, side: Side, cwd: String = "") = command(27, id, side.ordinal) { launch(emptyList(), cwd) }
+        fun text(id: Int) = command(28, id)
+        fun rename(id: Int, value: String) = command(29, id) { string(value) }
+        fun balance(id: Int) = command(30, id)
+        fun motion(id: Int, from: Position, tag: Int, count: Int = 1, text: String = "") = command(31, id) {
+            position(from)
+            int(tag)
+            int(count)
+            string(text)
+        }
+        fun copy(id: Int, from: Position, to: Position, shape: Int = 0) = command(32, id) {
+            position(from)
+            position(to)
+            int(shape)
+        }
+        fun copyFind(id: Int, from: Position, query: String, backwards: Boolean) = command(33, id) {
+            position(from)
+            string(query)
+            flag(backwards)
+        }
+        fun helper(id: Int, args: List<String>, cwd: String = "", focus: Boolean = true) = command(34, id) {
+            launch(args, cwd)
+            flag(focus)
+        }
+        fun close(id: Int, helpers: List<Int>) = command(35, id) { helpers.forEach(::int) }
+        fun programs() = command(39)
+
+        fun ask(
+            parent: Int, agent: String, model: String, task: Boolean, text: String, receipt: String,
+        ) = command(40, 1, parent) {
+            string(agent)
+            string(model)
+            flag(task)
+            string(text)
+            string(receipt)
+            string("")
+            int(0)
+        }
+        fun history(receipt: String) = command(40, 2) { string(receipt); flag(true) }
+        fun reply(parent: Int, receipt: String, text: String, key: String) = command(40, 7, parent) {
+            string(receipt)
+            string(text)
+            string(key)
+        }
+        fun resume(parent: Int, receipt: String) = command(40, 8, parent) { string(receipt) }
+        fun cancel(parent: Int, receipt: String, queued: Boolean) = command(40, 9, parent) {
+            string(receipt)
+            flag(queued)
+        }
+        fun inbox(parent: Int) = command(40, 11, parent)
+        fun collected(receipt: String) = command(40, 12) { string(receipt) }
+        fun models(agent: String) = command(41) { string(agent) }
+        internal fun present(id: Int, size: GridSize?, claim: Boolean) = command(42, id) {
+            if (size != null) { flag(claim); grid(size) }
+        }
+    }
+}

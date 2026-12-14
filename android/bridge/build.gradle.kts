@@ -77,3 +77,12 @@ val transport = tasks.register<BuildTransport>("buildTransport") {
 androidComponents.onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(transport, BuildTransport::libraries)
 }
+
+val testBinary = providers.environmentVariable("MOONSHIP_TEST_BIN")
+tasks.withType<Test>().configureEach {
+    if (testBinary.isPresent) {
+        inputs.file(testBinary)
+        outputs.upToDateWhen { false }
+        environment("MOONSHIP_TEST_BIN", testBinary.get())
+    }
+}
