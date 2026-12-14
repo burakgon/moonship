@@ -414,13 +414,20 @@ fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
         small,
         "the idle computer should not take either pane"
     );
-    remote.ask("click 430 185");
+    // Sidebar and project tools never steal a terminal from the other computer.
+    remote.click("button nav-agents");
+    until(|| remote.scene().contains("agent-inbox "));
+    remote.ask("commit search only");
+    remote.click("inbox close");
+    std::thread::sleep(Duration::from_millis(90));
+    assert_eq!(sizes(),small);
+    remote.click(&format!("pane {first}"));
     until(|| sizes() == large);
     std::thread::sleep(Duration::from_millis(180));
     host.ask("mouse move 0 330 185");
     std::thread::sleep(Duration::from_millis(180));
     assert_eq!(sizes(), large);
-    host.ask("click 330 185");
+    host.click(&format!("pane {first}"));
     until(|| sizes() == small);
     std::thread::sleep(Duration::from_millis(180));
     remote.ask("focus in");
@@ -863,7 +870,7 @@ printf 'gemini-low\tGemini (Low)\n'
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     let button = format!("button {}.agents", id.trim());
     until(|| app.scene().contains(&button));
-    app.click(&button);
+    app.right_click(&button);
     app.ask("context-choose Message Gemini · Antigravity…");
     app.ask("paste Check the layout");
     until(|| app.scene().contains("composer retry "));
@@ -893,7 +900,7 @@ fn model_discovery_uses_the_bridge_hosts_provider_and_its_valid_efforts() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     let button = format!("button {}.agents", id.trim());
     until(|| app.scene().contains(&button));
-    app.click(&button);
+    app.right_click(&button);
     app.ask("context-choose Message Gemini · Antigravity…");
     until(|| app.scene().contains("composer model "));
     app.click("composer model");
@@ -921,7 +928,7 @@ fn the_agents_button_uses_the_selected_computers_programs() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     let button = format!("button {id}.agents");
     until(|| app.scene().contains(&button));
-    app.click(&button);
+    app.right_click(&button);
     let scene = app.scene();
     assert!(scene.contains("Message there-only…") && !scene.contains("Message here-only…"), "{scene}");
     app.ask("context-choose Message there-only…");
@@ -1018,12 +1025,21 @@ impl App {
         self.ask("describe").replace("\\n", "\n")
     }
     fn click(&mut self, what: &str) {
+        let (x, y) = self.center_of(what);
+        self.ask(&format!("click {x} {y}"));
+    }
+    fn right_click(&mut self, what: &str) {
+        let (x, y) = self.center_of(what);
+        self.ask(&format!("mouse down 1 {x} {y}"));
+        self.ask(&format!("mouse up 1 {x} {y}"));
+    }
+    fn center_of(&mut self, what: &str) -> (i32, i32) {
         let scene = self.scene();
         let lines = scene.strip_prefix("ok ").unwrap_or(&scene);
         let line = lines.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
             .unwrap_or_else(|| panic!("missing {what}: {scene}"));
         let b: Vec<i32> = line.split_whitespace().take(4).map(|n| n.parse().unwrap()).collect();
-        self.ask(&format!("click {} {}", b[0]+b[2]/2, b[1]+b[3]/2));
+        (b[0]+b[2]/2, b[1]+b[3]/2)
     }
 }
 

@@ -20,6 +20,10 @@ pub enum Icon {
     /// Opens a Pane beside another, to its right or below it: a window
     /// divided across or down.
     Computers,
+    Workspace,
+    Ports,
+    Phone,
+    Settings,
     Monitor,
     Branch,
     Folder,
@@ -126,6 +130,7 @@ pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
         Icon::Computers
         | Icon::Folder | Icon::Branch | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash | Icon::Copy
+        | Icon::Workspace | Icon::Ports | Icon::Phone | Icon::Settings
         | Icon::Power | Icon::More
         | Icon::Search
         | Icon::Browser
@@ -147,6 +152,30 @@ pub fn size(icon: Icon) -> (f64, f64) {
 fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
     let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
     let parts = match icon {
+        Icon::Workspace => {
+            let outline = [(7., 1.4), (13., 4.8), (7., 8.), (1., 4.8), (7., 1.4)];
+            let base = [(1., 8.7), (7., 12.1), (13., 8.7)];
+            outline.windows(2).chain(base.windows(2)).map(|p| line(p[0], p[1], 1.25)).collect()
+        }
+        Icon::Phone => {
+            let p = [(4.,1.),(10.,1.),(11.,2.),(11.,12.),(10.,13.),(4.,13.),(3.,12.),(3.,2.),(4.,1.)];
+            let mut a: Vec<_> = p.windows(2).map(|p| line(p[0], p[1], 1.25)).collect();
+            a.push(line((6.,10.8),(8.,10.8),1.2));
+            a
+        }
+        Icon::Ports => vec![
+            line((1.5,4.),(12.,4.),1.3), line((9.4,1.4),(12.,4.),1.3),line((9.4,6.6),(12.,4.),1.3),
+            line((12.5,10.),(2.,10.),1.3), line((4.6,7.4),(2.,10.),1.3),line((4.6,12.6),(2.,10.),1.3)
+        ],
+        Icon::Settings => {
+            let mut a = Vec::new();
+            for (y,x) in [(3.,5.),(7.,9.5),(11.,4.)] {
+                a.push(line((1.,y),(x-1.4,y),1.2));
+                a.push(line((x+1.4,y),(13.,y),1.2));
+                a.push(Part { form: Form::Arc { center:(x,y), radius:1.55, from:0., to:TAU, width:1.2 },ink:1.0 });
+            }
+            a
+        }
         Icon::Folder => {
             let points = [(1.1, 3.1), (1.9, 2.3), (5.5, 2.3), (7.1, 4.0), (12., 4.0), (12.9, 4.9), (12.9, 10.9), (12.1, 11.7), (1.9, 11.7), (1.1, 10.9), (1.1, 3.1)];
             points.windows(2).map(|p| line(p[0], p[1], 1.25)).collect()

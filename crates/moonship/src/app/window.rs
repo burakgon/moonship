@@ -11,6 +11,7 @@
 
 mod computers_sidebar;
 mod previews;
+mod navigation;
 mod files;
 
 use std::borrow::Cow;
@@ -411,6 +412,7 @@ fn open(
         requests,
         size: (0, 0),
         pressed: None,
+        pressed_tool: None,
         key: false,
         // Control mode never puts its window on screen, so assume visible
         // until `visible off` simulates hiding/minimization.
@@ -983,6 +985,7 @@ struct Viewer {
     /// The window's size, in pixels.
     size: (usize, usize),
     pressed: Option<Pressed>,
+    pressed_tool: Option<Button>,
     /// The window is at the front, taking keys; whether it is on screen (in
     /// control mode, simulated via `visible`); and the Terminal last told that
     /// keys go to it.
@@ -1142,12 +1145,12 @@ impl Handler for Viewer {
             Event::Text(_) | Event::Paste(_) | Event::Drop { .. } | Event::Command(_) => true,
             _ => false,
         };
-        let using_files = self.files.is_some() || matches!(&event, Event::Command(n) if Command::numbered(*n) == Some(Command::OpenFile));
-        if claim_before && !using_files {
+        let navigating = self.navigating(&event);
+        if claim_before && !navigating {
             self.claim_size();
         }
         self.handle(view, event);
-        if claim_after && !using_files {
+        if claim_after && !navigating {
             self.claim_size();
         }
         if let Some(bar) = &mut self.bar {
@@ -1212,23 +1215,35 @@ impl Viewer {
     }
 
     fn inbox_input(&mut self, view: View, event: &Event) -> bool {
+        let area = self.main_workspace();
         let Some(inbox) = self.inbox.as_mut().filter(|i| i.visible) else { return false };
         let mut handled = true;
         let response = match event {
+            Event::Mouse(m) if m.kind == MouseKind::Down && !area.contains(m.x, m.y)
+                && self.bar.as_ref().is_some_and(|bar| bar.owns(m.x) || bar.button_at(m.x,m.y).is_some()) => {
+                handled = false;
+                InboxOutcome::Close
+            }
+            Event::Scroll(s) if self.bar.as_ref().is_some_and(|b| b.owns(s.x)) => return false,
             Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::AgentInbox | Command::Find | Command::SelectAll | Command::CloseTerminal)) => {
                 handled = false;
                 InboxOutcome::Close
             }
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. }
             | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Command(_) | Event::Left => {
-                inbox.input(view, event, self.size, self.glyphs.scale, &self.theme)
+                inbox.input(view, event, area, self.glyphs.scale, &self.theme)
             }
             _ => return false,
         };
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
             reply_text(&view.pasteboard_text().unwrap_or_default());
         }
-        if !matches!(response, InboxOutcome::Stay) {
+        if matches!(response, InboxOutcome::Start) {
+            if let Some(bar)=&self.bar {
+                inbox.submit(&self.connection,bar,&self.settings,&self.requests);
+                view.request_frame();
+            }
+        } else if !matches!(response, InboxOutcome::Stay) {
             inbox.visible = false;
             if !inbox.retain_drafts() { self.inbox = None; }
             native::set_pointer(Pointer::Arrow);
@@ -1369,6 +1384,7 @@ impl Viewer {
         if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
             view.cancel_paste();
         }
+        if self.navigation_input(view, &event) { return; }
         if self.files.is_some() && self.file_input(view, &event) { return; }
         if self.inbox.is_some() && self.inbox_input(view, &event) { return; }
         if self.workspaces.is_some() && self.workspace_input(view, &event) { return; }
@@ -1461,7 +1477,7 @@ impl Viewer {
                 }
             }
             match &event {
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::ForwardedPorts | Command::Direct | Command::PairPhone)) => return,
+                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::AgentInbox | Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::ForwardedPorts | Command::Direct | Command::PairPhone)) => return,
                 _ if self.screen.is_some() => {},
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
                 Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
@@ -1708,6 +1724,9 @@ impl Viewer {
                             view.request_frame();
                         }
                         Command::AgentInbox => self.open_agent_inbox(view),
+                        Command::NewTask => {
+                            if let Some(id)=self.bar.as_ref().and_then(Bar::focus){ self.open_task(view,id); }
+                        }
                         Command::AgentTab => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) { self.new_agent_tab(view, id); }
                         }
@@ -2136,6 +2155,7 @@ impl Viewer {
                             // shows no buttons.
                             self.forget_pointer(view);
                             match button {
+                                Button::Tool(tool) => self.handle(view, Event::Command(tool.command() as isize)),
                                 Button::Terminals => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
                                 Button::NewTerminal => self.handle(view, Event::Command(Command::NewTerminal as isize)),
                                 Button::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
@@ -2170,10 +2190,7 @@ impl Viewer {
                                     let _ = view.browser(&format!("toggle {id}"));
                                 }
                                 Button::NewHelper(id) => self.new_helper(id, None),
-                                Button::Agents(id) => {
-                                    let items = self.agent_menu(id);
-                                    if self.control { self.context = Some(items); } else { view.pop_up_menu(items); }
-                                }
+                                Button::Agents(id) => self.open_task(view, id),
                                 Button::Mode(id) | Button::Send(id) | Button::Stop(id) => {
                                     let byte = match button {
                                         Button::Send(_) => b'\r',
@@ -3600,7 +3617,7 @@ impl Viewer {
             MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
-        if let Some(i) = &self.inbox { rows.push_str(&i.describe(self.size, self.glyphs.scale, &self.theme)); }
+        if let Some(i) = &self.inbox { rows.push_str(&i.describe(self.main_workspace(), self.glyphs.scale, &self.theme)); }
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) { rows.push_str(&w.describe(bar, self.size, self.glyphs.scale, &self.theme)); }
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.size, self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.size, self.glyphs.scale, &self.theme)); }
@@ -3875,24 +3892,16 @@ impl Viewer {
     fn message_sent(&mut self, view: View) {
         let Some(message) = self.renaming.as_mut().and_then(|field| field.message.as_mut()) else { return };
         if message.refresh(&self.connection) { view.request_frame(); }
-        let Some(waiting) = &message.waiting else { return };
-        let result = waiting.try_recv();
-        if matches!(result, Err(mpsc::TryRecvError::Empty)) { return; }
-        message.waiting = None;
-        match result {
-            Ok((_, Reply::Opened { id })) => {
-                self.connection.remember_model(&message.provider.agent,message.selection());
+        match message.check_submission(&self.connection) {
+            composer::Submission::Waiting => return,
+            composer::Submission::Sent(id) => {
                 if let Some(origin) = self.renaming.as_ref().and_then(|p| p.review.as_ref()) {
                     self.notebooks.sent(origin);
                 }
                 self.renaming = None;
                 let _ = self.requests.send((Request::Focus { id }, None));
             }
-            Ok((_, Reply::Failed { reason })) if message.separate && reason == "malformed request" => {
-                message.error = "Update this computer for new tabs or clear New tab.".into();
-            }
-            Ok((_, Reply::Failed { reason })) => message.error = reason,
-            _ => message.error = "Lost the Moonship connection".into(),
+            composer::Submission::Failed => {}
         }
         view.request_frame();
     }
@@ -3909,33 +3918,7 @@ impl Viewer {
                 else { "The review folder or connection changed. Reopen Changes." }.into();
             return;
         }
-        let (_, mut cwd, env) = self.connection.shell(&self.settings);
-        // The host chooses the actual folder before starting a Helper.
-        if self.connection.remote() {
-            cwd = "/".into();
-        }
-        let question = crate::consult::Question {
-            parent: renaming.id, agent: message.provider.agent.clone(), model: message.selection(), task: message.task, text: renaming.draft.field.value.trim().into(),
-            cwd, key: String::new(),
-        };
-        let question = match message.prepare(question) {
-            Ok(q) => q, Err(reason) => { message.error = reason; return; }
-        };
-        {
-            let request = if message.separate {
-                Request::Consult(crate::consult::Call::StartTab { question, env })
-            } else {
-                // Old bridge hosts understand the original attached card.
-                let call = crate::consult::Call::Start { question, env };
-                if self.connection.remote() { Request::LegacyConsult(call) } else { Request::Consult(call) }
-            };
-            let (send, receive) = mpsc::channel();
-            if self.requests.send((request, Some(Asker::Reply(send)))).is_ok() {
-                message.waiting = Some(receive);
-            } else {
-                message.error = "Lost the Moonship connection".into();
-            }
-        }
+        message.submit(renaming.id, &renaming.draft.field.value, &self.connection, &self.settings, &self.requests);
     }
 
     /// A key pressed while the card that names a Terminal shows: return
@@ -4209,6 +4192,15 @@ impl Viewer {
         let gliding = self.bar.as_mut().is_some_and(|bar| bar.glide(started));
         let step = if self.turning { self.step_at(started) } else { self.stilled };
         if let Some(bar) = &mut self.bar {
+            use sidebar::Tool;
+            bar.section = if self.inbox.as_ref().is_some_and(|i| i.visible) { Some(Tool::Agents) }
+                else if self.files.is_some() { Some(Tool::Files) }
+                else if self.changes.is_some() { Some(Tool::Changes) }
+                else if self.screen.is_some() { Some(Tool::Settings) }
+                else if self.workspaces.as_ref().is_some_and(|w| w.visible) { Some(Tool::Workspaces) }
+                else if self.switching.as_ref().is_some_and(|s| s.has_servers()) { Some(Tool::Servers) }
+                else if self.switching.as_ref().is_some_and(|s| s.has_ports()) { Some(Tool::Ports) }
+                else { None };
             bar.spin(step);
             bar.measure(&mut self.glyphs);
         }
@@ -4346,7 +4338,7 @@ impl Viewer {
                 align: Align::Center,
             });
         }
-        if let Some(i) = &self.inbox { i.draw(view, self.size, self.glyphs.scale, &self.theme, &mut over); }
+        if let Some(i) = &self.inbox { i.draw(view, self.main_workspace(), self.glyphs.scale, &self.theme, &mut over); }
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) {
             w.draw(view, bar, self.size, self.glyphs.scale, &self.theme, &mut over);
         }

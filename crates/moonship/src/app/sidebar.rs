@@ -3,6 +3,8 @@
 //! area beside it shows.
 
 mod compact;
+mod navigation;
+pub use navigation::Tool;
 mod helpers;
 pub(super) mod machines;
 
@@ -35,6 +37,7 @@ pub enum Drop {
 /// of the header of the card keys go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
+    Tool(Tool),
     Terminals,
     NewTerminal,
     Commands,
@@ -69,6 +72,7 @@ pub enum Button {
 impl Button {
     fn icon(self) -> Icon {
         match self {
+            Button::Tool(tool) => tool.icon(),
             Button::Terminals => Icon::Prompt,
             Button::NewTerminal => Icon::Plus,
             Button::Computers => Icon::Computers,
@@ -90,6 +94,7 @@ impl Button {
     /// What `describe` calls it: a card's, after its Terminal.
     fn name(self) -> String {
         match self {
+            Button::Tool(tool) => format!("nav-{}", tool.label().to_lowercase().replace(' ', "-")),
             Button::Terminals => "terminals".into(),
             Button::NewTerminal => "new-terminal".into(),
             Button::Computers => "computers".into(),
@@ -444,6 +449,7 @@ pub enum Update {
 /// shows.
 pub struct Bar {
     machines: machines::List,
+    pub section: Option<Tool>,
     told: Shared,
     /// The Sidebar is put away: the Main area takes the window, under a
     /// strip the window's buttons sit in.
@@ -530,6 +536,7 @@ impl Bar {
     pub fn new(told: Shared) -> Bar {
         Bar {
             machines: machines::List::default(),
+            section: None,
             told,
             hidden: false,
             full_screen: false,
@@ -829,6 +836,7 @@ impl Bar {
         let row = self.pointed_row().map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
         let update = self.update_pill().filter(|_| self.update.as_ref().is_some_and(|(_, _, active, _)| *active)).map(|pill| (Button::Update, pill));
         if self.owns(x) {
+            if let Some((button,_)) = self.navigation().find(|(_, r)| r.contains(x,y)) { return Some(button); }
             if self.in_head(y) {
                 return head.chain(update).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button);
             }
@@ -950,7 +958,7 @@ impl Bar {
             let mut p = super::card::Paint { marks, scale:self.scale };
             if !over && self.selection() == Some(id) { p.fill(p.inset(at,0.,1.),7.,chrome.group); }
             p.icon(Rect { width:px(22.),..at }, Icon::Agent, if theme.is_dark() { [172, 189, 249] } else { [69, 92, 160] });
-            p.text(Rect { x:at.x+px(21.), width:at.width-px(21.),..at },"Agents ▾", Style::Message, Align::Start, chrome.label);
+            p.text(Rect { x:at.x+px(21.), width:at.width-px(21.),..at },"New task", Style::Message, Align::Start, chrome.label);
             return;
         }
         if let Button::Mode(id) = button {
@@ -2216,7 +2224,7 @@ impl Bar {
         self.tree_marks(theme, &mut marks);
         for line in &self.lines {
             let at = self.drawn(line);
-            if at.y < self.size.1 as i32 && at.y + at.height > px(size::HEAD) {
+            if at.y < self.size.1 as i32 && at.y + at.height > self.list_top() {
                 self.row(line.id, at, if line.split.is_some() { grouped } else { chrome.window }, theme, &mut marks);
             }
         }
@@ -2225,7 +2233,10 @@ impl Bar {
         }
         if !self.shelved() && self.scroll > 0.0 {
             let [r, g, b] = chrome.window;
-            marks.push(rect(Rect { x: 0, y: 0, width: self.side(), height: px(size::HEAD) }, 0.0, [r, g, b, 255]));
+            marks.push(rect(Rect { x: 0, y: 0, width: self.side(), height: self.list_top() }, 0.0, [r, g, b, 255]));
+        }
+        if !self.shelved() {
+            self.navigation_marks(theme, &mut marks);
         }
         if cfg!(target_os = "linux") && !self.shelved() && self.update.is_none() {
             marks.push(Mark::Label { text: Cow::Borrowed("Terminals"), style: Style::Heading,
@@ -2338,6 +2349,9 @@ impl Bar {
         }
         if !self.shelved() {
             self.machines.describe(&mut text);
+            for (button, rect) in self.navigation() {
+                text += &format!("button {} {rect}\n", button.name());
+            }
         }
         // `button <name> ...`: a button at the head.
         for (button, at) in self.compact_actions() {
@@ -2907,7 +2921,7 @@ mod tests {
                     assert_eq!(bar.button_at(f64::from(r.x + r.width/2), f64::from(r.y + r.height/2)), Some(*button));
                 }
                 let labels = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
-                    Mark::Label { x, y, width, style, text, .. } if text != "Agents ▾" && text != "Changes" && header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width), matches!(style, Style::Title))),
+                    Mark::Label { x, y, width, style, text, .. } if text != "New task" && text != "Changes" && header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width), matches!(style, Style::Title))),
                     _ => None,
                 });
                 for (x, width, title) in labels.collect::<Vec<_>>() {

@@ -252,7 +252,7 @@ echo '{"type":"agent_settled","aborted":false}'
     let mut app = AppWindow::open_app(&ms);
     let button = format!("{parent}.agents");
     let scene = app.describe_until(|s| s.find("button", &button).is_some());
-    app.click_at(scene.center("button", &button));
+    right_click(&mut app, scene.center("button", &button), "");
     assert_eq!(app.ask("context-choose Message Pi…"), "ok");
     assert_eq!(app.ask("paste Query"), "ok");
     app.describe_until(|s| s.find("composer", "model").is_some() || s.find("composer", "retry").is_some());
@@ -293,7 +293,7 @@ esac
     let mut app = AppWindow::open_app(&ms);
     let button = format!("{parent}.agents");
     let scene = app.describe_until(|s| s.find("button", &button).is_some());
-    app.click_at(scene.center("button", &button));
+    right_click(&mut app, scene.center("button", &button), "");
     assert_eq!(app.ask("context-choose Message Codex…"), "ok");
     assert_eq!(app.ask("paste Explain the errr"), "ok");
     key(&mut app, "down", 0x7b, 0, LEFT);
@@ -320,7 +320,7 @@ esac
     let shown = app.describe_until(|s| s.find("button", &hide).is_some());
     app.click_at(shown.center("button", &hide));
     let shown = app.describe_until(|s| s.find("button", &button).is_some());
-    app.click_at(shown.center("button", &button));
+    right_click(&mut app, shown.center("button", &button), "");
     assert_eq!(app.ask("context-choose Message Codex…"), "ok");
     app.describe_until(|s| s.find("composer", "model").is_some());
     assert!(described_text(&mut app).contains("codex second@high"));
@@ -825,6 +825,19 @@ fn agents_button_opens_installed_and_custom_providers_without_a_right_click() {
     let shown = app.describe_until(|d| d.find("button", &format!("{parent}.new-helper")).is_some());
     assert!(shown.find("button", &button).is_some(), "agent discovery requires a right click");
     app.click_at(shown.center("button", &button));
+    for provider in ["codex", "claude", "local-review", "agy"] {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let text=described_text(&mut app);
+            if text.contains(&format!("inbox provider {provider} ")) { break; }
+            assert!(Instant::now()<deadline,"missing {provider} in {text}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    key(&mut app,"down",0x35,0,["\u{1b}";3]);
+    key(&mut app,"down",0x35,0,["\u{1b}";3]);
+    // A quick-action menu still works from the same header control.
+    right_click(&mut app, shown.center("button", &button),"");
     let menu = context_shown(&mut app);
     for label in ["Message Codex…", "Message local-review…", "Message Gemini · Antigravity…", "Message Claude Code…"] {
         assert!(menu.contains(&label.to_owned()), "{menu:?}");
@@ -841,7 +854,7 @@ fn agents_button_opens_installed_and_custom_providers_without_a_right_click() {
     let visible = app.describe_until(|d| d.find("button", &hide).is_some());
     app.click_at(visible.center("button", &hide));
     let shown = app.describe_until(|d| d.find("button", &button).is_some() && d.find("popup", &helper).is_none());
-    app.click_at(shown.center("button", &button));
+    right_click(&mut app, shown.center("button", &button),"");
     let resume = format!("Continue local-review @{helper}");
     let items = context_shown(&mut app);
     assert!(items.contains(&resume), "{items:?}");

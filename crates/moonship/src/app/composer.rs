@@ -1,5 +1,7 @@
 //! Start a conversation. The draft outlives the model picker, discovery
 //! and recoverable send failures. A picker never submits the draft.
+mod submit;
+pub(crate) use submit::Submission;
 use super::{
     card,
     connection::Connection,

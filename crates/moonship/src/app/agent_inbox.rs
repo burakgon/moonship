@@ -4,6 +4,7 @@
 mod input;
 mod launcher;
 mod layout;
+mod task;
 mod transport;
 
 use super::{
@@ -34,7 +35,7 @@ impl Filter {
         match self {
             Self::All => "All",
             Self::Needs => "Needs you",
-            Self::Active => "Working",
+            Self::Active => "Live",
             Self::Results => "Results",
         }
     }
@@ -62,6 +63,19 @@ enum Action {
     Parent,
     Help,
     NewTab,
+    NewTask,
+    Write,
+    Provider(usize),
+    Providers,
+    PickModel,
+    PickEffort,
+    Pick(usize),
+    PickBack,
+    TabMode,
+    ReadOnly,
+    AllowEdits,
+    Submit,
+    RetryTask,
     Choose(crate::agents::Agent),
     Other,
     ReloadApps,
@@ -80,6 +94,7 @@ enum Activity {
     Error,
     Attention,
     InProgress,
+    Idle,
     Saved,
     Finished,
     Turn(State),
@@ -95,7 +110,9 @@ impl Activity {
             | Error
             | Attention
             | Saved => Filter::Needs,
-            InProgress | Turn(State::Running | State::Queued | State::Stopping) => Filter::Active,
+            Idle | InProgress | Turn(State::Running | State::Queued | State::Stopping) => {
+                Filter::Active
+            }
             Finished | Turn(_) => Filter::Results,
         }
     }
@@ -115,13 +132,14 @@ impl Activity {
             InProgress | Turn(State::Running) => "Working",
             Finished | Turn(State::Answered) => "Done",
             Attention => "Check",
+            Idle => "Ready",
             Saved => "Draft",
         }
     }
     fn color(self) -> &'static str {
         match self {
             Self::Error | Self::Turn(State::Failed) => "error",
-            Self::Turn(State::Cancelled) => "idle",
+            Self::Idle | Self::Turn(State::Cancelled) => "idle",
             _ => match self.group() {
                 Filter::Needs => "blocked",
                 Filter::Results => "done",
@@ -287,6 +305,7 @@ impl Host {
                     ("working", _) => Activity::InProgress,
                     ("error", _) => Activity::Error,
                     ("done", _) => Activity::Finished,
+                    ("idle", _) if !f.app.is_empty() && !f.conversation => Activity::Idle,
                     _ if f.conversation => Activity::Finished,
                     _ => return None,
                 };
@@ -353,6 +372,7 @@ pub enum Outcome {
     Stay,
     Close,
     Visit(Connection, u32),
+    Start,
 }
 
 pub struct Inbox {
@@ -371,6 +391,8 @@ pub struct Inbox {
     notice: Option<String>,
     source: Option<launcher::Source>,
     launcher: Option<launcher::Launcher>,
+    tasks: Vec<task::Task>,
+    composing: Option<usize>,
     opened: Option<u32>,
     help: bool,
     help_scroll: f64,
@@ -394,6 +416,8 @@ impl Inbox {
             notice: None,
             source: None,
             launcher: None,
+            tasks: vec![],
+            composing: None,
             opened: None,
             help: false,
             help_scroll: 0.,
@@ -405,6 +429,7 @@ impl Inbox {
         self.pressed = None;
         self.help = false;
         self.source = None;
+        self.composing = None;
         self.launcher = None;
         self.detail = None;
         self.query = TextField::new(String::new(), false);
@@ -414,10 +439,12 @@ impl Inbox {
         self.refresh();
     }
     pub fn ticking(&self) -> bool {
-        self.visible || self.sending.is_some()
+        self.visible || self.sending.is_some() || self.tasks.iter().any(task::Task::busy)
     }
     pub fn retain_drafts(&self) -> bool {
-        self.sending.is_some() || self.drafts.iter().any(|d| !d.editor.field.value.is_empty())
+        self.tasks.iter().any(task::Task::keep)
+            || self.sending.is_some()
+            || self.drafts.iter().any(|d| !d.editor.field.value.is_empty())
     }
     fn refresh(&mut self) {
         for h in &mut self.hosts {
@@ -425,6 +452,7 @@ impl Inbox {
         }
     }
     pub fn sync(&mut self, view: View, sources: &[(&Connection, &Bar)]) {
+        self.update_tasks(view, sources);
         self.update_launcher(view, sources);
         for h in &mut self.hosts {
             h.present = false;
@@ -529,8 +557,14 @@ impl Inbox {
                 _ => 3,
             });
             if self.entries != entries {
+                // Do not lose a click to another terminal's status update. A row
+                // may move, but pressing it must never select a different task.
+                if let Some(Action::Row(i)) = self.pressed
+                    && self.entries.get(i).map(|e| &e.key) != entries.get(i).map(|e| &e.key)
+                {
+                    self.pressed = None;
+                }
                 self.entries = entries;
-                self.pressed = None;
                 self.hover = None;
                 let filtered = self.filtered();
                 if !filtered
@@ -806,16 +840,27 @@ impl Inbox {
                 self.launcher = None;
                 return Outcome::Close;
             }
+            NewTask => self.new_task(view),
+            Submit => return Outcome::Start,
+            Providers | Provider(_) | PickModel | PickEffort | Pick(_) | TabMode | ReadOnly
+            | AllowEdits | RetryTask | PickBack => {
+                if let Some(task) = self.task_mut() {
+                    task.action(view, a);
+                }
+            }
             NewTab => self.launch(view),
-            Choose(_) | Other | ReloadApps | BrowserSwitch | ReviewSwitch | QuestionSwitch | CopyMcp
-            | StartTab => self.launch_action(view, a),
+            Choose(_) | Other | ReloadApps | BrowserSwitch | ReviewSwitch | QuestionSwitch
+            | CopyMcp | StartTab => self.launch_action(view, a),
             Back => {
+                self.composing = None;
                 self.launcher = None;
                 self.detail = None;
                 self.help = false;
                 self.notice = None;
             }
             Help => {
+                self.composing = None;
+                self.detail = None;
                 self.help = true;
                 self.help_scroll = 0.;
                 self.notice = None;
@@ -828,7 +873,12 @@ impl Inbox {
                 self.filter = f;
                 self.edited();
             }
-            Row(i) => self.open(view, i),
+            Row(i) => {
+                self.composing = None;
+                self.help = false;
+                self.launcher = None;
+                self.open(view, i)
+            }
             Refresh => {
                 self.refresh();
                 self.notice = None;
@@ -860,7 +910,16 @@ impl Inbox {
                 }
             }
             CopyDraft => {
-                if let Some(d) = self.draft() {
+                if let Some(d) = self.task() {
+                    self.notice = Some(
+                        if view.set_pasteboard_text(&d.editor.field.value).is_ok() {
+                            "Draft copied"
+                        } else {
+                            "Could not copy"
+                        }
+                        .into(),
+                    );
+                } else if let Some(d) = self.draft() {
                     self.notice = Some(
                         if view.set_pasteboard_text(&d.editor.field.value).is_ok() {
                             "Draft copied"

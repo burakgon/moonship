@@ -1988,7 +1988,8 @@ fn a_smaller_window_shows_all_four_corners_while_another_sizes_the_terminal() {
     assert_eq!(small.ask("link"), "ok https://example.com/link");
     small.settles();
     assert_eq!(ms.ok(&["read", &id]).lines().count(), tall);
-    small.ask("click 400 240");
+    let point = small.describe().center("pane", &id);
+    small.click_at(point);
     ms.wait_for_screen(&id, |screen| screen.len() == short);
 }
 
@@ -6650,7 +6651,9 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
     };
     let has = |title: &str, start: &str| menu(title).iter().any(|line| line.starts_with(start));
     assert!(has("View", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("View"));
-    assert!(has("File", "item Review Changes…\tcommand:\tg\t180000\t"), "{:#?}", menu("File"));
+    assert!(has("Project", "item Review Changes…\tcommand:\tg\t180000\t"), "{:#?}", menu("Project"));
+    assert!(has("Agents", "item New Task…\tcommand:\tn\t120000\t"), "{:#?}", menu("Agents"));
+    assert!(has("Agents", "item Agent Inbox…\tcommand:\ti\t180000\t"));
     // As every Mac app's: the App's menu offers the Services, ...
     assert!(menus.contains("submenu Services\tservices"), "{menus}");
     // ... the View menu full screen, with ⌃⌘F, for a window that may take
@@ -15258,14 +15261,19 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     }
 
     // 4. Windowed layout baseline: Commands sits on the traffic-light line (higher than
-    //    the card header's center), computer header aligns with the Pane top, and
+    //    the card header's center), the navigation tools precede the first computer, and
     //    clicking the Sidebar head or lone card header moves the window.
     let win_commands = windowed.find("button", "commands").unwrap();
     let win_header = windowed.find("header", &id).unwrap();
     let win_row = windowed.find("machine", "local").unwrap();
     let win_pane = windowed.find("pane", &id).unwrap();
     assert!(win_commands[1] + win_commands[3] / 2 < win_header[1] + win_header[3] / 2, "windowed commands {win_commands:?} should align above header {win_header:?}");
-    assert_eq!(win_row[1], win_pane[1], "computer header top should match pane top");
+    let agents = windowed.find("button", "nav-agents").unwrap();
+    let ports = windowed.find("button", "nav-ports").unwrap();
+    assert!(win_commands[1]+win_commands[3] <= agents[1] && agents[1] < ports[1]);
+    assert!(ports[1]+ports[3] <= win_row[1]);
+    // Navigation never eats into the terminal's height.
+    assert!(win_pane[1] <= agents[1]+agents[3]);
     app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
     assert_eq!(app.ask("moves"), "ok 1");
     app.click_at(windowed.center("header", &id));
@@ -15273,7 +15281,7 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
 
     // 5. Entering full screen (title bar and traffic lights hide): Commands shifts down
     //    to center on the card header's line with clean clearance from the top
-    //    edge and above the computer header; computer header still aligns with the Pane top;
+    //    edge and above navigation; sidebar and terminal content keep their y offsets;
     //    clicking the Sidebar head or lone card header does NOT move the window.
     assert_eq!(app.ask("fullscreen enter"), "ok");
     let full = app.describe();
@@ -15285,7 +15293,10 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     assert_eq!(full_commands[1] + full_commands[3] / 2, full_header[1] + full_header[3] / 2, "full-screen commands {full_commands:?} should align with header {full_header:?}");
     assert!(full_commands[1] >= full_header[1], "full-screen commands {full_commands:?} too close to screen top");
     assert!(full_commands[1] + full_commands[3] < full_row[1], "full-screen commands {full_commands:?} overlaps computer header {full_row:?}");
-    assert_eq!(full_row[1], full_pane[1], "computer header top should still match pane top in full screen");
+    assert_eq!(full_row[1], win_row[1]);
+    assert_eq!(full_pane[1], win_pane[1]);
+    let first = full.find("button", "nav-agents").unwrap();
+    assert!(full_commands[1] + full_commands[3] <= first[1], "full screen controls must not overlap");
     app.click_at((full_commands[0] / 2, full_commands[1] + full_commands[3] / 2));
     app.click_at(full.center("header", &id));
     assert_eq!(app.ask("moves"), "ok 1,1", "full-screen clicks must not drag the window");

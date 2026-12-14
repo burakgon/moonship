@@ -110,10 +110,11 @@ pub enum Command {
     AgentInbox,
     AgentTab,
     OpenFile,
+    NewTask,
 }
 
 impl Command {
-    const ALL: [Command; 72] = [
+    const ALL: [Command; 73] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -186,6 +187,7 @@ impl Command {
         Command::AgentInbox,
         Command::AgentTab,
         Command::OpenFile,
+        Command::NewTask,
     ];
 
     pub fn browser_action(self) -> Option<&'static str> {
@@ -296,18 +298,38 @@ const APP_VIEW: Menu = view!(
 
 /// The App's menus: the Sidebar's Terminals are opened and gone through
 /// from them.
-pub const APP: [Menu; 6] = [
+pub const APP: [Menu; 8] = [
     MOONSHIP,
     Menu {
         title: "File",
         items: &[
             Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND),
-            Do("New Agent Tab…", Command::AgentTab as isize, "", 0),
             Do("New Helper", Command::NewHelper as isize, "t", COMMAND | OPTION),
             Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Do("Open File…", Command::OpenFile as isize, "o", COMMAND),
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND | OPTION),
+            Separator,
+            Do("Rename Terminal…", Command::RenameTerminal as isize, "", 0),
+            Separator,
+            Do("Close Terminal", Command::CloseTerminal as isize, "w", COMMAND),
+        ],
+    },
+    EDIT,
+    APP_VIEW,
+    Menu {
+        title: "Agents",
+        items: &[
+            Do("New Task…", Command::NewTask as isize, "n", COMMAND | SHIFT),
+            Do("New Agent Tab…", Command::AgentTab as isize, "", 0),
+            Separator,
+            Do("Agent Inbox…", Command::AgentInbox as isize, "i", COMMAND | OPTION),
+            Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
+        ],
+    },
+    Menu {
+        title: "Project",
+        items: &[
             Do("Workspaces…", Command::Workspaces as isize, "j", COMMAND | OPTION),
             Do("Review Changes…", Command::Review as isize, "g", COMMAND | OPTION),
             Separator,
@@ -331,14 +353,8 @@ pub const APP: [Menu; 6] = [
                 "",
                 0,
             ),
-            Separator,
-            Do("Rename Terminal…", Command::RenameTerminal as isize, "", 0),
-            Separator,
-            Do("Close Terminal", Command::CloseTerminal as isize, "w", COMMAND),
         ],
     },
-    EDIT,
-    APP_VIEW,
     Menu {
         title: "Window",
         items: &[
@@ -350,8 +366,6 @@ pub const APP: [Menu; 6] = [
             // Shift and Tab type the back tab.
             Do("Show Previous Terminal", Command::PreviousTerminal as isize, "\u{19}", CONTROL | SHIFT),
             Hidden(Command::PreviousTerminal as isize, "[", COMMAND | SHIFT),
-            Do("Agent Inbox…", Command::AgentInbox as isize, "i", COMMAND | OPTION),
-            Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Do("Go to Terminal…", Command::GoToTerminal as isize, "p", COMMAND),
             Do("Navigate Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),
             Do("Navigate Forward", Command::NavigateForward as isize, "]", COMMAND | OPTION),
