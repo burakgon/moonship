@@ -210,11 +210,17 @@ struct RequestTags {
     used: usize,
     remaining: usize,
     writing: bool,
+    seen: bool,
+    preview: bool,
 }
 
 impl RequestTags {
     fn includes_write(&mut self, mut bytes: &[u8]) -> bool {
         let mut input = false;
+        if self.preview {
+            self.remaining = self.remaining.saturating_sub(bytes.len());
+            return false;
+        }
         while !bytes.is_empty() {
             if self.remaining == 0 {
                 let n = bytes.len().min(4 - self.used);
@@ -226,6 +232,15 @@ impl RequestTags {
                 }
                 self.remaining = u32::from_le_bytes(self.length) as usize;
                 self.used = 0;
+                if !std::mem::replace(&mut self.seen, true)
+                    && self.remaining == 21
+                    && bytes[0] == Request::PREVIEW_TAG
+                {
+                    // The browser's payload is never a terminal request.
+                    self.preview = true;
+                    self.remaining = self.remaining.saturating_sub(bytes.len());
+                    break;
+                }
                 self.writing = self.remaining != 0 && bytes[0] == Request::WRITE_TAG;
             }
             let n = bytes.len().min(self.remaining);
@@ -238,6 +253,13 @@ impl RequestTags {
 }
 
 struct Channel {
+    // Only a fresh host stream may become a development preview. Once
+    // switched it terminates at the relay, never the Moonship Core.
+    fresh: bool,
+    preview: bool,
+    // Upload credit is negotiated per preview. An older local supervisor
+    // relays requests transparently and cannot receive reverse credits.
+    duplex: bool,
     outgoing: RequestTags,
     bulk: bool,
     socket: UnixStream,
@@ -426,6 +448,9 @@ impl Link<'_> {
         self.channels.insert(
             id,
             Channel {
+                fresh: true,
+                preview: false,
+                duplex: false,
                 outgoing: RequestTags::default(),
                 socket,
                 read,
@@ -482,13 +507,22 @@ impl Link<'_> {
         }
         match ch.socket.read(&mut buffer[..self.flight.quantum().min(ch.available)]) {
             Ok(n @ 1..) => {
-                if self.local.is_none() {
+                if self.local.is_none() || ch.duplex {
                     ch.available -= n;
                 } else if ch.outgoing.includes_write(&buffer[..n]) {
                     self.heartbeat.last_write = Some(Instant::now());
                 }
                 ch.bulk = n >= 1024;
+                let negotiate = ch.outgoing.preview && !ch.duplex && ch.outgoing.remaining == 0;
+                if negotiate {
+                    ch.duplex = true;
+                }
                 self.packet(DATA, id, &buffer[..n]);
+                if negotiate {
+                    // The zero-byte credit costs no window and is harmless
+                    // to an older peer. Send only after the whole request.
+                    self.packet(CREDIT, id, &0u32.to_le_bytes());
+                }
                 let blocked = (self.flight.full(), self.flight.blocked(false));
                 if let Some(mark) = self.flight.sent(n) {
                     self.packet(MARK, mark, &[]);
@@ -536,7 +570,7 @@ impl Link<'_> {
         self.pending -= n;
         if ch.ready.is_empty() && ch.closing {
             self.remove(id, false);
-        } else if self.local.is_some() {
+        } else if self.local.is_some() || ch.duplex {
             ch.delivered += n;
             if ch.delivered >= WINDOW / 8 {
                 let bytes = std::mem::take(&mut ch.delivered) as u32;
@@ -577,9 +611,15 @@ impl Link<'_> {
                     self.deliver(id)?;
                 }
             }
-            CREDIT if self.local.is_none() && bytes.len() == 4 => {
+            CREDIT if bytes.len() == 4 => {
                 if let Some(ch) = self.channels.get_mut(&id) {
                     let n = u32::from_le_bytes(bytes.try_into().unwrap()) as usize;
+                    if self.local.is_some() && !ch.duplex {
+                        return Err(invalid());
+                    }
+                    if ch.preview && n == 0 {
+                        ch.duplex = true;
+                    }
                     if n > WINDOW - ch.available {
                         return Err(invalid());
                     }
@@ -595,8 +635,14 @@ impl Link<'_> {
                     return Err(invalid());
                 }
                 let before = ch.ready.len() + ch.partial.len();
-                if self.local.is_some() {
+                if self.local.is_some() || ch.preview {
                     if ch.ready.len() + bytes.len() > WINDOW {
+                        // A stalled browser upload may close its own stream,
+                        // never the user's terminals.
+                        if ch.preview {
+                            self.remove(id, true);
+                            return Ok(());
+                        }
                         return Err(invalid());
                     }
                     ch.ready.push(bytes);
@@ -607,6 +653,35 @@ impl Link<'_> {
                     loop {
                         let request = match ch.partial.take_frame(MAX_REQUEST) {
                             Ok(Some(frame)) => {
+                                let first = std::mem::take(&mut ch.fresh);
+                                if first
+                                    && frame.len() <= 21
+                                    && ch.partial.is_empty()
+                                    && let Some(
+                                        request @ (Request::DevelopmentServers
+                                        | Request::Preview { .. }),
+                                    ) = Request::decode(&frame)
+                                {
+                                    let service = match request {
+                                        Request::Preview { service } => Some(service),
+                                        _ => None,
+                                    };
+                                    self.pending = self.pending - before + ch.ready.len();
+                                    self.remove(id, false);
+                                    // Refuse a new preview without interrupting the
+                                    // terminal if the OS cannot allocate another pair.
+                                    let Ok((read, write)) = UnixStream::pair() else {
+                                        self.packet(CLOSE, id, &[]);
+                                        return Ok(());
+                                    };
+                                    self.add(id, read)?;
+                                    if let Some(ch) = self.channels.get_mut(&id) {
+                                        ch.fresh = false;
+                                        ch.preview = true;
+                                    }
+                                    super::preview::serve(write, service);
+                                    return Ok(());
+                                }
                                 // A catalog has a dedicated, one-shot stream. Keep CLI
                                 // startup off both the SSH loop and the PTY event loop.
                                 if frame.len() <= 64 && let Some(Request::Models { agent }) = Request::decode(&frame) {
@@ -825,6 +900,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         ) => {}
         // Neither protocol allows a Bridge to act as the running Helper.
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
+        Request::DevelopmentServers | Request::Preview { .. } => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
         Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } => return Err(invalid()),
         _ => {}
@@ -835,6 +911,16 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_are_never_reinterpreted_by_the_core() {
+        for request in [Request::DevelopmentServers, Request::Preview { service: [7;16] }] {
+            let frame = request.encode();
+            assert!(host_request(&frame[4..]).is_err());
+            assert!(Request::decode(&[&frame[4..], &[1]].concat()).is_none());
+        }
+        assert!(Request::decode(&[44, 0, 0, 0, 0]).is_none());
+    }
     #[test]
     fn both_consultation_protocols_use_the_host_environment_and_reject_helper_actions() {
         use crate::consult::{Call, Question};
@@ -870,6 +956,28 @@ mod tests {
         assert_eq!(pulse.poll(t + s(4), true).unwrap(), (Some(3), s(12)));
         pulse.progress = t + s(15);
         assert!(pulse.poll(t + s(16), true).is_err());
+    }
+
+    #[test]
+    fn preview_credit_waits_for_a_complete_request_and_ignores_all_browser_bytes() {
+        let preview = Request::Preview { service: [8; 16] }.encode();
+        let write = Request::Write {
+            id: 3,
+            bytes: vec![1],
+        }
+        .encode();
+        for i in 0..preview.len() {
+            let mut tags = RequestTags::default();
+            assert!(!tags.includes_write(&preview[..i]));
+            assert!(!tags.preview || tags.remaining != 0);
+            assert!(!tags.includes_write(&preview[i..]));
+            assert!(tags.preview && tags.remaining == 0);
+            assert!(!tags.includes_write(&write));
+        }
+        let mut tags = RequestTags::default();
+        assert!(tags.includes_write(&write));
+        assert!(!tags.includes_write(&preview));
+        assert!(!tags.preview);
     }
 
     #[test]

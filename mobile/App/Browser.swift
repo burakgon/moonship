@@ -267,6 +267,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     let web: WKWebView
     let site: Site
     let forward: PortForward?
+    private(set) var stopped = false
     var capture: Capture?
     let recorder = PageRecorder()
     var title = ""
@@ -340,6 +341,8 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     }
 
     func stop() {
+        guard !stopped else { return }
+        stopped = true
         inspectable = false
         recorder.discard()
         capture = nil

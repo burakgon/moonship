@@ -421,8 +421,10 @@ struct Overview: View {
                 let host = group.host
                 VStack(alignment: .leading, spacing: searching ? 8 : 14) {
                     HStack {
-                        StatusDot(color: host.statusColor).accessibilityLabel(host.statusLabel)
+                        StatusDot(color: host.statusColor).accessibilityHidden(true)
                         Text(verbatim: host.profile.name).font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityValue(Text(host.statusLabel))
                         Spacer()
                         if !searching && host.online && host.profile.mode == .moonship {
                             Button {

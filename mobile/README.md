@@ -193,11 +193,19 @@ servers or `Tailscale` to open discovery. You choose which network to use.
 Use **Port forwarding** in a connected SSH session to create a forward.
 In any session open **Commands → Forwarded ports** or **Computers →
 Forwarded ports** to manage existing forwards. Search by computer,
-account, local port or remote port. Type `remote:30` for remote ports
-starting with 30, or `local:30` for local ones. Copy the local address or close one
-port from the row. **Close listed ports** asks you to review the ports
-on that computer before closing them. Other computers, filtered-out
-rows and browser previews stay open.
+account, tab title, terminal, local port or remote port. Type `remote:30`
+for remote ports starting with 30 or `local:30` for local ones. Copy the
+local address or close one port from its row. When several manual forwards
+match, the close button shows how many will close. Review the computer
+and the ports before confirming. Other computers, filtered-out rows
+and browser previews stay open.
+
+Under **Browser previews**, tap a page to return to its existing tab,
+even if you are in another terminal. Copy its local address with the
+copy button. Closing a preview asks for confirmation because it closes
+the tab and its listener together. Unsaved changes in the tab will be
+lost. Reserved ports retain their original computer and account during
+a brief interruption.
 
 ## Remote desktop and live windows
 

@@ -30,6 +30,7 @@ unsafe extern "C" {
         timeout: *const Timespec,
     ) -> c_int;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_pidfdinfo(pid: c_int, fd: c_int, flavor: c_int, buffer: *mut c_void, size: c_int) -> c_int;
     /// CommonCrypto's, in libSystem.
     fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
 }
@@ -95,6 +96,51 @@ pub fn process(pid: Pid) -> Option<Process> {
     let name = Some(text(&info.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&info.comm));
     let started = info.start_tvsec.saturating_mul(1_000_000).saturating_add(info.start_tvusec);
     Some(Process { name, parent: info.ppid as Pid, foreground: info.tpgid as Pid, started })
+}
+
+/// Generation of one listening TCP socket. The offsets are from the 64-bit
+/// Darwin SDK's socket_fdinfo.psi and soi_proto.pri_tcp. Read only when
+/// libproc returned the exact layout. Never keep the kernel's socket pointer.
+pub fn listener_id(pid: Pid, fd: RawFd, address: std::net::SocketAddr) -> Option<u64> {
+    const PROC_PIDFDSOCKETINFO: c_int = 3;
+    const SOCKINFO_TCP: i32 = 2;
+    const TSI_S_LISTEN: i32 = 1;
+    const SIZE: usize = 792;
+    let mut data = [0u8; SIZE];
+    // SAFETY: this is an output buffer with the advertised byte capacity.
+    let n = unsafe {
+        proc_pidfdinfo(
+            pid,
+            fd,
+            PROC_PIDFDSOCKETINFO,
+            data.as_mut_ptr().cast(),
+            SIZE as c_int,
+        )
+    };
+    if n != SIZE as c_int {
+        return None;
+    }
+    let field = |at: usize| i32::from_ne_bytes(data[at..at + 4].try_into().unwrap());
+    if field(256) != SOCKINFO_TCP
+        || field(344) != TSI_S_LISTEN
+        || u16::from_be_bytes([data[268], data[269]]) != address.port()
+    {
+        return None;
+    }
+    let ip = match field(184) {
+        2 if address.is_ipv4() => std::net::IpAddr::V4(std::net::Ipv4Addr::from(
+            <[u8; 4]>::try_from(&data[324..328]).ok()?,
+        )),
+        30 if address.is_ipv6() => std::net::IpAddr::V6(std::net::Ipv6Addr::from(
+            <[u8; 16]>::try_from(&data[312..328]).ok()?,
+        )),
+        _ => return None,
+    };
+    if !ip.is_unspecified() && ip != address.ip() {
+        return None;
+    }
+    let generation = u64::from_ne_bytes(data[272..280].try_into().ok()?);
+    (generation != 0).then_some(generation)
 }
 
 /// The SHA-256 digest of `data`.

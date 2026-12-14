@@ -1,0 +1,584 @@
+//! Development services belonging to the signed-in account. Never accept
+//! an address or a command from the peer. A preview must still match the
+//! process selected from the inventory before any traffic is forwarded.
+use crate::wire::{self, Reader, Reply, Request, Writer};
+use std::collections::BTreeMap;
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+const READ_ERROR: &str = "Could not read local servers";
+const MISSING: &str = "Install lsof to list servers";
+const TIMEOUT: &str = "Listing local servers timed out";
+const LIMIT: &str = "Too many local listeners";
+const GONE: &str = "Server changed. Refresh to choose again";
+const UNSUPPORTED: &str = "Update Moonship on the other computer";
+const INVALID: &str = "Invalid server list";
+const BUSY: &str = "Server list busy. Try again";
+const UNREACHABLE: &str = "Cannot reach this server";
+pub(crate) type Report = Result<Vec<Server>, &'static str>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Server {
+    pub runtime: &'static str,
+    pub port: u16,
+    pub ipv6: bool,
+    service: [u8; 16],
+}
+
+impl Server {
+    fn socket(&self) -> SocketAddr {
+        if self.ipv6 {
+            SocketAddr::from((Ipv6Addr::LOCALHOST, self.port))
+        } else {
+            SocketAddr::from((Ipv4Addr::LOCALHOST, self.port))
+        }
+    }
+
+    pub(crate) fn endpoint(&self) -> String {
+        self.socket().to_string()
+    }
+
+    pub(crate) fn url(&self, secure: bool) -> String {
+        format!(
+            "{}://{}/",
+            if secure { "https" } else { "http" },
+            self.endpoint()
+        )
+    }
+}
+
+// Keep these aliases in step with MoonshipLink.DevelopmentServer. Process
+// names are untrusted display input. Only allow fixed public labels.
+// The same allowlist identifies local tools and validates the labels sent
+// over a bridge. Only the public label goes on the wire.
+const TOOLS: &[(&str, &[&str])] = &[
+    ("Python", &["python"]),
+    ("PHP", &["php"]),
+    ("Ruby", &["ruby", "puma"]),
+    ("Node.js", &["node", "nodejs", "npm"]),
+    ("Vite", &["vite"]),
+    ("Next.js", &["next-serv", "next-server"]),
+    ("Bun", &["bun"]),
+    ("Deno", &["deno"]),
+    ("Java", &["java"]),
+    (".NET", &["dotnet"]),
+    ("nginx", &["nginx"]),
+    ("Uvicorn", &["uvicorn"]),
+    ("Gunicorn", &["gunicorn"]),
+    ("Caddy", &["caddy"]),
+    ("Flask", &["flask"]),
+    ("Hugo", &["hugo"]),
+    ("Jekyll", &["jekyll"]),
+    ("Parcel", &["parcel"]),
+    ("Swift", &["swift"]),
+    ("Vapor", &["vapor"]),
+    ("Rails", &["rails"]),
+    ("webpack", &["webpack"]),
+    ("http-server", &["http-serv", "http-server"]),
+    ("Apache", &["httpd"]),
+    ("Rack", &["rackup"]),
+    ("Elixir", &["mix", "elixir", "beam.smp"]),
+];
+fn runtime(name: &str) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    let versionless = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let tool = match versionless {
+        "python" | "php" | "ruby" => versionless,
+        _ => &name,
+    };
+    TOOLS
+        .iter()
+        .find(|(_, aliases)| aliases.contains(&tool))
+        .map(|(label, _)| *label)
+}
+
+// Only the host keeps the association with a process and local descriptor.
+// Reading one descriptor is much cheaper than running lsof on each asset.
+// It is rechecked both before and after connect, before any browser bytes.
+#[derive(Clone, Copy)]
+struct Listener {
+    server: Server,
+    pid: i32,
+    started: u64,
+    fd: i32,
+    generation: u64,
+}
+impl Listener {
+    fn current(self) -> bool {
+        crate::sys::process(self.pid).is_some_and(|p| p.started == self.started)
+            && crate::sys::listener_id(self.pid, self.fd, self.server.socket())
+                == Some(self.generation)
+    }
+}
+
+static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
+
+fn parse_inventory(
+    data: &[u8],
+    start: impl Fn(i32) -> Option<u64>,
+    mut remember: impl FnMut(Listener),
+) -> Vec<Server> {
+    let mut process = None;
+    let mut descriptor = None;
+    let mut tool = None;
+    let mut family = "";
+    let mut rows = BTreeMap::new();
+    let mut starts = BTreeMap::new();
+    let text = String::from_utf8_lossy(data);
+    for line in text.lines() {
+        let Some((key, value)) = line.split_at_checked(1) else {
+            continue;
+        };
+        match key {
+            "p" => {
+                process = value.parse::<i32>().ok().filter(|pid| *pid > 0);
+                descriptor = None;
+                tool = None;
+                family = "";
+            }
+            "c" => tool = runtime(value),
+            "f" => {
+                descriptor = value.parse::<i32>().ok().filter(|n| *n >= 0);
+                family = "";
+            }
+            "t" => family = value,
+            "n" => {
+                let (Some(runtime), Some((addr, raw))) = (tool, value.rsplit_once(':')) else {
+                    continue;
+                };
+                let Ok(port) = raw.parse::<u16>() else {
+                    continue;
+                };
+                if port < 1024 || !raw.bytes().all(|b| b.is_ascii_digit()) {
+                    continue;
+                }
+                let ipv6 = match addr {
+                    "[::]" | "[::1]" => true,
+                    "127.0.0.1" | "0.0.0.0" => false,
+                    "*" if matches!(family, "IPv4" | "IPv6") => family == "IPv6",
+                    _ => continue,
+                };
+                let Some(pid) = process else { continue };
+                let Some(started) = *starts.entry(pid).or_insert_with(|| start(pid)) else {
+                    continue;
+                };
+                // Bind selection to one listener's process lifetime. The raw PID,
+                // command line and user account never leave this computer.
+                let mut server = Server {
+                    port,
+                    service: [0; 16],
+                    runtime,
+                    ipv6,
+                };
+                let identity = descriptor.and_then(|fd| {
+                    crate::sys::listener_id(pid, fd, server.socket())
+                        .map(|generation| (fd, generation))
+                });
+                let name = format!("{pid} {started} {ipv6} {port} {runtime} {identity:?}");
+                server
+                    .service
+                    .copy_from_slice(&crate::sys::sha256(name.as_bytes())[..16]);
+                let listener = identity.map(|(fd, generation)| Listener {
+                    server,
+                    pid,
+                    started,
+                    fd,
+                    generation,
+                });
+                if !ipv6 || !rows.contains_key(&port) {
+                    rows.insert(port, (server, listener));
+                }
+            }
+            _ => {}
+        }
+    }
+    rows.into_values()
+        .take(128)
+        .map(|(row, listener)| {
+            if let Some(l) = listener {
+                remember(l);
+            }
+            row
+        })
+        .collect()
+}
+
+#[cfg(test)]
+fn parse(data: &[u8], start: impl Fn(i32) -> Option<u64>) -> Vec<Server> {
+    parse_inventory(data, start, |_| {})
+}
+
+pub(crate) fn inventory() -> Report {
+    let tool = ["/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+        .ok_or(MISSING)?;
+    // Bound the child and pipe so dismissal never waits on I/O.
+    let mut child = Command::new(tool)
+        .args([
+            "-nP",
+            "-a",
+            "-u",
+            &crate::sys::uid().to_string(),
+            "-iTCP",
+            "-sTCP:LISTEN",
+            "-Fpcfnt",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| READ_ERROR)?;
+    let result = read(&mut child);
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+fn read(child: &mut std::process::Child) -> Report {
+    let mut out = child.stdout.take().ok_or(READ_ERROR)?;
+    crate::sys::set_nonblocking(out.as_raw_fd()).map_err(|_| READ_ERROR)?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut data = Vec::new();
+    let mut chunk = [0; 8192];
+    while Instant::now() < deadline {
+        match out.read(&mut chunk) {
+            Ok(0) => {
+                if let Some(status) = child.try_wait().map_err(|_| READ_ERROR)? {
+                    return if status.success() || (status.code() == Some(1) && data.is_empty()) {
+                        let mut listeners = Vec::new();
+                        let rows = parse_inventory(
+                            &data,
+                            |pid| crate::sys::process(pid).map(|p| p.started),
+                            |l| listeners.push(l),
+                        );
+                        *LISTENERS
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = listeners;
+                        Ok(rows)
+                    } else {
+                        Err(READ_ERROR)
+                    };
+                }
+            }
+            Ok(n) => {
+                if data.len() + n > 256 << 10 {
+                    return Err(LIMIT);
+                }
+                data.extend_from_slice(&chunk[..n]);
+                continue;
+            }
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    || e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(READ_ERROR),
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    Err(TIMEOUT)
+}
+
+#[cfg(test)]
+pub(crate) fn parse_fixture(data: &[u8]) -> Vec<Server> {
+    parse(data, |_| Some(1))
+}
+
+// Fixed tokens only. No text received from the peer becomes a URL,
+// a diagnostic in the picker or a process name to execute.
+const ERRORS: &[&str] = &[READ_ERROR, MISSING, TIMEOUT, LIMIT, GONE, BUSY, UNREACHABLE];
+fn catalog(rows: &[Server]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.tag(1).u32(rows.len() as u32);
+    for row in rows {
+        w.str(row.runtime)
+            .u32(u32::from(row.port))
+            .u32(u32::from(row.ipv6))
+            .bytes(&row.service);
+    }
+    w.finish()
+}
+fn decode(bytes: &[u8]) -> Option<Vec<Server>> {
+    let mut r = Reader(bytes);
+    if r.u8()? != 1 {
+        return None;
+    }
+    let count = r.u32()?;
+    if count > 128 {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let mut prev = 1023;
+    for _ in 0..count {
+        let label = r.str()?;
+        let runtime = TOOLS.iter().find(|(s, _)| *s == label)?.0;
+        let port = u16::try_from(r.u32()?).ok()?;
+        if port <= prev {
+            return None;
+        }
+        prev = port;
+        let ipv6 = match r.u32()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let service = r.bytes()?.try_into().ok()?;
+        rows.push(Server {
+            runtime,
+            port,
+            ipv6,
+            service,
+        });
+    }
+    r.end(rows)
+}
+
+fn fail(stream: &mut UnixStream, reason: &'static str) {
+    let _ = stream.write_all(
+        &Reply::Failed {
+            reason: reason.into(),
+        }
+        .encode(),
+    );
+}
+fn send(stream: &mut UnixStream, request: Request) -> Result<(), &'static str> {
+    let mut exchange = || -> io::Result<_> {
+        stream.set_read_timeout(Some(Duration::from_secs(8)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        wire::send(stream, &request.encode())?;
+        wire::receive(stream, 512)
+    };
+    let reply = match exchange() {
+        Ok(bytes) => Reply::decode(&bytes),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) =>
+        {
+            return Err("Computer took too long. Try again");
+        }
+        Err(_) => return Err(UNSUPPORTED),
+    };
+    match reply {
+        Some(Reply::Done) => Ok(()),
+        Some(Reply::Failed { reason }) => Err(ERRORS
+            .iter()
+            .copied()
+            .find(|s| *s == reason)
+            .unwrap_or(READ_ERROR)),
+        _ => Err(UNSUPPORTED),
+    }
+}
+pub(crate) fn list(mut stream: UnixStream) -> Report {
+    send(&mut stream, Request::DevelopmentServers)?;
+    let data = wire::receive(&mut stream, 8192).map_err(|_| INVALID)?;
+    decode(&data).ok_or(INVALID)
+}
+pub(crate) fn connect(mut stream: UnixStream, server: &Server) -> Result<UnixStream, &'static str> {
+    send(
+        &mut stream,
+        Request::Preview {
+            service: server.service,
+        },
+    )?;
+    stream.set_read_timeout(None).map_err(|_| UNREACHABLE)?;
+    stream.set_write_timeout(None).map_err(|_| UNREACHABLE)?;
+    Ok(stream)
+}
+
+// Never start a subprocess on the Bridge's event thread. Cap both
+// concurrent discovery processes and open preview sockets.
+static JOBS: AtomicUsize = AtomicUsize::new(0);
+struct Permit;
+impl Permit {
+    fn take() -> Option<Self> {
+        let active = JOBS.fetch_add(1, Ordering::Relaxed);
+        // The guard balances the counter even on refusal.
+        (active < 32).then_some(Self)
+    }
+}
+impl Drop for Permit {
+    fn drop(&mut self) {
+        JOBS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn lookup(service: [u8; 16]) -> Option<Listener> {
+    LISTENERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|l| l.server.service == service)
+        .copied()
+}
+
+fn dial(service: [u8; 16]) -> Result<TcpStream, &'static str> {
+    let (server, identity) = if let Some(identity) = lookup(service) {
+        (identity.server, Some(identity))
+    } else {
+        // Fresh Bridge or a platform without descriptor metadata. Rebuild
+        // the account-scoped inventory rather than trusting a cached port.
+        let server = inventory()?
+            .into_iter()
+            .find(|s| s.service == service)
+            .ok_or(GONE)?;
+        (server, lookup(service))
+    };
+    if identity.is_some_and(|l| !l.current()) {
+        return Err(GONE);
+    }
+    let tcp = TcpStream::connect_timeout(&server.socket(), Duration::from_secs(2))
+        .map_err(|_| UNREACHABLE)?;
+    let verified = if let Some(listener) = identity {
+        listener.current()
+    } else {
+        inventory()?.iter().any(|s| s.service == service)
+    };
+    if !verified {
+        return Err(GONE);
+    }
+    Ok(tcp)
+}
+
+pub(super) fn serve(mut channel: UnixStream, service: Option<[u8; 16]>) {
+    let Some(permit) = Permit::take() else {
+        fail(&mut channel, BUSY);
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("server-preview".into())
+        .spawn(move || {
+            let _permit = permit;
+            let _ = channel.set_write_timeout(Some(Duration::from_secs(4)));
+            let ok = Reply::Done.encode();
+            let Some(service) = service else {
+                let rows = match inventory() {
+                    Ok(rows) => rows,
+                    Err(reason) => return fail(&mut channel, reason),
+                };
+                if channel.write_all(&ok).is_ok() {
+                    let _ = channel.write_all(&catalog(&rows));
+                }
+                return;
+            };
+            let tcp = match dial(service) {
+                Ok(tcp) => tcp,
+                Err(reason) => return fail(&mut channel, reason),
+            };
+            if channel.write_all(&ok).is_ok() {
+                let _ = relay(tcp, channel);
+            }
+        });
+}
+
+// One direction per thread, constant memory, no shared traffic queues.
+// Either endpoint going away wakes the opposite half, including idle
+// WebSockets and keep-alive connections when the tab or route closes.
+pub(crate) fn relay(tcp: TcpStream, stream: UnixStream) -> io::Result<()> {
+    tcp.set_nodelay(true)?;
+    tcp.set_write_timeout(Some(Duration::from_secs(20)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(20)))?;
+    let mut from = tcp.try_clone()?;
+    let mut to = stream.try_clone()?;
+    let upload = std::thread::Builder::new()
+        .name("preview-request".into())
+        .spawn(move || {
+            let result = io::copy(&mut from, &mut to);
+            let _ = to.shutdown(Shutdown::Both);
+            let _ = from.shutdown(Shutdown::Both);
+            result
+        })?;
+    let result = io::copy(&mut &stream, &mut &tcp);
+    let _ = stream.shutdown(Shutdown::Both);
+    let _ = tcp.shutdown(Shutdown::Both);
+    let _ = upload.join();
+    result.map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preview_rechecks_the_actual_socket_even_when_the_process_stays_alive() {
+        use std::net::TcpListener;
+        for address in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(listener) = TcpListener::bind(address) else {
+                continue;
+            };
+            let socket = listener.local_addr().unwrap();
+            let pid = std::process::id() as i32;
+            let fd = listener.as_raw_fd();
+            let id = crate::sys::listener_id(pid, fd, socket).expect("test listener");
+            let input = format!("p{pid}\ncnode\nf{fd}\ntIPv4\nn{socket}\n");
+            let mut entry = None;
+            let servers = parse_inventory(
+                input.as_bytes(),
+                |pid| crate::sys::process(pid).map(|p| p.started),
+                |l| entry = Some(l),
+            );
+            let current = entry.unwrap();
+            assert_eq!(current.server, servers[0]);
+            assert_eq!(current.generation, id);
+            assert!(current.current());
+            drop(listener);
+            let _replacement = TcpListener::bind(socket).unwrap();
+            assert!(!current.current());
+        }
+    }
+    const SAMPLE: &[u8] = b"p123\ncpython3.14\ntIPv6\nn[::1]:5173\np456\ncnode\ntIPv4\nn*:8080\n";
+    #[test]
+    fn preview_only_accepts_known_tools_loopback_and_complete_records() {
+        let rows = parse_fixture(SAMPLE);
+        assert_eq!(rows.len(), 2);
+        let encoded = catalog(&rows);
+        assert_eq!(decode(&encoded[4..]).unwrap(), rows);
+        for size in 4..encoded.len() {
+            assert_eq!(decode(&encoded[4..size]), None);
+        }
+        let mut invalid = encoded.clone();
+        invalid.push(1);
+        assert!(decode(&invalid[4..]).is_none());
+        let mut invalid = rows.clone();
+        invalid[0].runtime = "user:pw@evil.local/";
+        assert!(decode(&catalog(&invalid)[4..]).is_none());
+        invalid = rows.clone();
+        invalid[0].port = 22;
+        assert!(decode(&catalog(&invalid)[4..]).is_none());
+        assert!(decode(&catalog(&[rows[0], rows[0]])[4..]).is_none());
+        assert!(parse_fixture(b"cnode\ntIPv4\nn*:8080\n").is_empty());
+        assert!(parse(SAMPLE, |_| None).is_empty());
+    }
+    #[test]
+    fn preview_a_replacement_process_does_not_inherit_an_open_service() {
+        let old = parse_fixture(SAMPLE)[0];
+        let new = parse(SAMPLE, |_| Some(2))[0];
+        assert_eq!(old.endpoint(), new.endpoint());
+        assert_ne!(old.service, new.service);
+        let moved = parse_fixture(b"p123\ncpython3.14\ntIPv4\nn127.0.0.1:5173\n")[0];
+        assert_ne!(old.service, moved.service);
+    }
+    #[test]
+    fn preview_rejects_unknown_diagnostics_and_older_hosts_without_sending_data() {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        b.write_all(
+            &Reply::Failed {
+                reason: "untrusted remote text".into(),
+            }
+            .encode(),
+        )
+        .unwrap();
+        assert_eq!(list(a), Err(READ_ERROR));
+        let (a, b) = UnixStream::pair().unwrap();
+        drop(b);
+        assert_eq!(list(a), Err(UNSUPPORTED));
+    }
+}

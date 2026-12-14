@@ -57,9 +57,10 @@ struct CommandSearch {
         return matches(host.profile, status: state)
     }
 
-    func matches(_ profile: Profile, localPort: Int, remotePort: Int) -> Bool {
+    func matches(_ profile: Profile, localPort: Int, remotePort: Int, context: String = "") -> Bool {
         guard !isEmpty else { return true }
-        let label = Self.normalize("\(profile.name) \(profile.accountLabel) 127.0.0.1:\(localPort) \(remotePort)")
+        let label = Self.normalize(
+            "\(profile.name) \(profile.accountLabel) 127.0.0.1:\(localPort) \(remotePort) \(context)")
         return terms.allSatisfy { term in
             if let colon = term.firstIndex(of: ":") {
                 let number = term[term.index(after: colon)...]
@@ -269,10 +270,10 @@ extension Fleet {
                 self.panel = .servers(candidates.filter { $0.canInspectServices }.map(\.id))
             }
         }
-        if computers.contains(where: { !$0.forwards.isEmpty }) {
+        if computers.contains(where: \.hasForwardedPorts) {
             item(
                 "forwarded-ports", String(localized: "Forwarded ports"), "point.3.connected.trianglepath.dotted",
-                "manage close port forward tunnel tunnels yönlendirme tünel portları kapat"
+                "manage close port forward tunnel tunnels browser previews yönlendirme tünel portları kapat tarayıcı önizleme"
             ) {
                 self.panel = .forwardedPorts
             }

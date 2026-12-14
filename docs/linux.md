@@ -18,8 +18,12 @@ Ctrl+T opens a browser tab and Ctrl+Alt+B returns to the terminal.
 
 Choose **Browser → Open Development Server…** or press Ctrl+Shift+P
 and type `localhost`. Install `lsof` to list supported tools running
-under your local account. Filter by name or port and use ← for HTTP
-or → for HTTPS. Press Enter to open a tab or Ctrl+R to refresh the list.
+under your account on the selected computer. Filter by name or port
+and use ← for HTTP or → for HTTPS. Press Enter to select or Ctrl+R to
+refresh. For a [remote preview](bridges.md#preview-a-remote-server),
+choose a browser or copy the local URL. **Browser → Forwarded Ports…**
+lists the previews in this window. Both commands work in the Linux
+client without Chromium using the default browser or clipboard.
 
 The release was tested on CachyOS x86-64. Other distributions may have
 different library versions or Chromium sandbox policies. Leave sandbox
@@ -29,7 +33,7 @@ tar, xz and sha256sum. The desktop libraries are loaded on demand.
 ## Install the release
 
 Download the Linux archive and both manifest files from the
-[release](https://github.com/burakgon/moonship/releases/tag/v0.6.0).
+[release](https://github.com/burakgon/moonship/releases/tag/v0.7.0).
 These commands fetch and check them in a private temporary directory.
 Check the public key digest against a trusted checkout of
 [linux-release.pem](../tools/linux-release.pem) before your first install.
@@ -41,7 +45,7 @@ Check the public key digest against a trusted checkout of
   trap 'rm -rf "$d"' EXIT
   cd "$d"
   repo=https://github.com/burakgon/moonship
-  version=0.6.0
+  version=0.7.0
   base=$repo/releases/download/v$version
   get() { curl --proto '=https' --proto-redir '=https' -fLsS "$1" -o "$2"; }
   get "https://raw.githubusercontent.com/burakgon/moonship/v$version/tools/linux-release.pem" public.pem
@@ -111,7 +115,7 @@ without the browser. A package you build yourself updates by hand.
 cargo build --release --locked -p moonship
 sh tools/bundle-linux.sh
 xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --locked --workspace -- --test-threads=4
-archive=target/linux-0.6.0/Moonship-0.6.0-linux-x86_64.tar.xz
+archive=target/linux-0.7.0/Moonship-0.7.0-linux-x86_64.tar.xz
 python3 -I tools/test-linux-install.py "$archive"
 test_dir=$(mktemp -d)
 tar -xf "$archive" -C "$test_dir"

@@ -4,6 +4,7 @@ mod incoming;
 mod measure;
 mod mux;
 mod profile;
+pub(crate) mod preview;
 mod worker;
 use crate::wire::{self, Reply, Request};
 use profile::Host;

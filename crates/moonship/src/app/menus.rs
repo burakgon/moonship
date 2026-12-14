@@ -101,10 +101,11 @@ pub enum Command {
     MarkupBrowser,
     Computers,
     DevelopmentServers,
+    ForwardedPorts,
 }
 
 impl Command {
-    const ALL: [Command; 63] = [
+    const ALL: [Command; 64] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -168,11 +169,8 @@ impl Command {
         Command::MarkupBrowser,
         Command::Computers,
         Command::DevelopmentServers,
+        Command::ForwardedPorts,
     ];
-
-    pub fn needs_browser(self) -> bool {
-        self.browser_action().is_some() || self == Self::DevelopmentServers
-    }
 
     pub fn browser_action(self) -> Option<&'static str> {
         Some(match self {
@@ -295,6 +293,7 @@ pub const APP: [Menu; 6] = [
                 "",
                 0,
             ),
+            Do("Forwarded Ports…", Command::ForwardedPorts as isize, "", 0),
             Do(
                 "Reopen Closed Browser Tab",
                 Command::ReopenBrowser as isize,

@@ -88,6 +88,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
             &[
                 "New Browser Tab",
                 "Open Development Server…",
+                "Forwarded Ports…",
                 "Reopen Closed Browser Tab",
                 "Restore Saved Browser Tabs",
             ],
@@ -150,7 +151,7 @@ pub(super) fn is_linux_command(title: &str, browser: bool) -> bool {
     if title == "Secure Keyboard Entry" {
         return false;
     }
-    if (title.contains("Browser") || title == "Open Development Server…") && !browser {
+    if title.contains("Browser") && !browser {
         return false;
     }
     true
@@ -985,6 +986,7 @@ pub(super) mod sample {
                 Separator,
                 Do("New Browser Tab", 58, "", 0),
                 Do("Open Development Server…", 63, "", 0),
+                Do("Forwarded Ports…", 64, "", 0),
                 Do("Reopen Closed Browser Tab", 60, "t", COMMAND | SHIFT),
                 Do("Restore Saved Browser Tabs", 59, "", 0),
                 Separator,
@@ -1127,7 +1129,7 @@ mod tests {
             first,
             [
                 vec!["New Terminal", "New Helper", "New Pane to the Right", "New Pane Below"],
-                vec!["Edit >", "View >", "Terminal >", "Panes >"],
+                vec!["Edit >", "View >", "Terminal >", "Panes >", "Browser >"],
                 vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
                 vec!["Help", "About Moonship"],
                 vec!["Quit"],
@@ -1281,7 +1283,8 @@ mod tests {
         assert!(is_linux_command("New Terminal", false));
         assert!(!is_linux_command("New Browser Tab", false));
         assert!(is_linux_command("New Browser Tab", true));
-        assert!(!is_linux_command("Open Development Server…", false));
+        assert!(is_linux_command("Open Development Server…", false));
+        assert!(is_linux_command("Forwarded Ports…", false));
         assert!(is_linux_command("Open Development Server…", true));
         assert!(is_linux_action(b"copy:"));
         assert!(is_linux_action(b"paste:"));

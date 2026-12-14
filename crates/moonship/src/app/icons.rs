@@ -23,6 +23,7 @@ pub enum Icon {
     Monitor,
     Server,
     Pencil,
+    Copy,
     Trash,
     Power,
     More,
@@ -122,7 +123,7 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
         Icon::Computers
-        | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash
+        | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash | Icon::Copy
         | Icon::Power | Icon::More
         | Icon::Search
         | Icon::Browser
@@ -145,7 +146,7 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
     let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
     let parts = match icon {
         Icon::Plus => vec![line((7.0, 2.2), (7.0, 11.8), 1.6), line((2.2, 7.0), (11.8, 7.0), 1.6)],
-        Icon::Monitor | Icon::Server => {
+        Icon::Monitor | Icon::Server | Icon::Copy => {
             let mut parts = vec![];
             let mut box_at = |l,t,r,b| {
                 let q = 1.45;
@@ -156,7 +157,14 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
                     parts.push(Part { form: Form::Arc { center, radius:q, from:i as f64*TAU/4., to:(i+1) as f64*TAU/4.,width:w }, ink:1. });
                 }
             };
-            if icon == Icon::Monitor {
+            if icon == Icon::Copy {
+                box_at(4.75,4.75,12.5,12.5);
+                parts.extend([
+                    line((1.5,8.7),(1.5,2.9),1.18),
+                    line((1.5,2.9),(2.9,1.5),1.18),
+                    line((2.9,1.5),(8.7,1.5),1.18),
+                ]);
+            } else if icon == Icon::Monitor {
                 box_at(1.,1.65,13.,10.);
                 parts.extend([line((7.,10.),(7.,12.5),1.25),line((4.2,12.5),(9.8,12.5),1.25)]);
             } else {

@@ -124,7 +124,12 @@ impl Fleet {
         });
     }
 
-    fn poll(&mut self, view: View, active: &Connection) -> bool {
+    fn poll(
+        &mut self,
+        view: View,
+        active: &Connection,
+        forwards: &mut super::super::forwards::Forwards,
+    ) -> bool {
         self.jobs.retain(|name, rx| {
             let result = match rx.try_recv() {
                 Ok(result) => result,
@@ -147,6 +152,7 @@ impl Fleet {
                     self.scan = None;
                     self.hosts = scan.hosts;
                     for old in scan.obsolete {
+                        forwards.stop_route(&old);
                         let name = old.name();
                         if self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
                             self.pressed = None;
@@ -257,8 +263,11 @@ impl Viewer {
         if self.bar.is_none() {
             return;
         }
-        if self.fleet.poll(view, &self.connection) {
+        if self.fleet.poll(view, &self.connection, &mut self.forwards) {
             self.update_groups(view);
+            if let Some(picker) = self.switching.as_mut().filter(|s| s.has_ports()) {
+                picker.refresh_ports(self.forwards.list());
+            }
         }
         let due: Vec<_> = self
             .fleet
@@ -334,6 +343,24 @@ impl Viewer {
         if let Some((_, route, id)) = current.into_iter().chain(others).min_by_key(|e| e.0) {
             self.visit_terminal(view, &route, id);
         }
+    }
+
+    pub(super) fn local_preview(&self) -> Option<super::super::switcher::Local> {
+        if !desktop::browser::available() {
+            return None;
+        }
+        let (route, bar) = if self.connection.remote() {
+            let local = self.fleet.others.get("local").filter(|p| p.ready())?;
+            (&local.connection, &local.bar)
+        } else {
+            (&self.connection, self.bar.as_ref()?)
+        };
+        let anchor = bar.browser_target()?;
+        (!route.stale() && !route.remote()).then(|| super::super::switcher::Local {
+            route: route.clone(),
+            anchor,
+            name: bar.name(anchor).into_owned(),
+        })
     }
 
     pub(super) fn visit_terminal(&mut self, view: View, route: &Connection, id: u32) {

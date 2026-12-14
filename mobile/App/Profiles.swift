@@ -95,6 +95,15 @@ struct Profile: Identifiable, Equatable, Codable {
         return user + host + ":" + String(endpoint.port)
     }
 
+    var spokenAccount: String {
+        var parts = [
+            String(localized: "Username"), endpoint.user,
+            String(localized: "Hostname or IP address"), endpoint.host,
+        ]
+        if endpoint.port != 22 { parts += [String(localized: "SSH port"), String(endpoint.port)] }
+        return parts.joined(separator: ", ")
+    }
+
     var key: String { "computer." + id.uuidString }
     var deviceKey: String { "device-key." + id.uuidString }
     var routes: [Endpoint] {

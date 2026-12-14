@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import socket
 import subprocess
 import sys
@@ -183,7 +184,27 @@ def exercise(home, cli, httpd, listener, window_input=False):
         ask("key down 24 0 0d 0d 0d")
         retry(lambda: "switcher card" not in ask("describe"))
 
+    peer = None
     try:
+        if "--remote-servers" in sys.argv:
+            # Exercise the packaged renderer and two Cores without a network
+            # SSH connection, system browser launch or an existing profile.
+            remote = home / "peer"
+            remote.mkdir(mode=0o700)
+            peer = dict(HOME=str(remote), PATH="/usr/bin:/bin", SHELL="/bin/sh",
+                        MOONSHIP_RUNTIME_DIR=str(remote / "run"),
+                        MOONSHIP_RESTORE=str(remote / "restore"),
+                        MOONSHIP_SETTINGS=str(remote / "settings"))
+            ssh = home / "ssh"
+            ssh.write_text("#!/bin/sh\nexec " + shlex.join(
+                ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in peer.items()),
+                 str(cli), "bridge", "serve"]) + "\n")
+            ssh.chmod(0o700)
+            env["PATH"] = str(home) + ":" + env["PATH"]
+            remote_id = subprocess.check_output([cli, "open", "--", "cat"], env=peer, cwd=remote,
+                                                timeout=12, text=True).strip()
+            ms("bridge", "add", "studio", "dev@studio")
+            ms("bridge", "connect", "studio")
         tid, run = terminal()
         retry(lambda: url in ms("read", tid))
         if window_input:
@@ -222,6 +243,56 @@ def exercise(home, cli, httpd, listener, window_input=False):
             pane = re.search(r"^pane " + tid + r" \d+ \d+ (\d+)",
                              ask("describe").replace("\\n", "\n"), re.M)
             return int(pane[1]) if pane else None
+
+        if peer:
+            def scene():
+                return ask("describe").replace("\\n", "\n")
+
+            def choose(prefix):
+                match = retry(lambda: re.search(r"^" + re.escape(prefix) + r" (\d+) (\d+) (\d+) (\d+)", scene(), re.M))
+                x, y, w, h = map(int, match.groups())
+                ask(f"click {x+w//2} {y+h//2} 0")
+
+            choose("machine-row studio." + remote_id)
+            retry(lambda: "bridge studio 0 0 0 0 online" in scene())
+            ask("command 63")
+            ask(f"commit python {httpd.server_port}")
+            retry(lambda: "choice " + url + " " in scene())
+            ask("key down 24 0 0d 0d 0d")
+            retry(lambda: "port-action 0 " in scene())
+            assert not state()["started"]
+            if output := os.environ.get("MOONSHIP_TEST_PICKER_DIR"):
+                for w, h in [(780, 460), (420, 255), (270, 205), (210, 178)]:
+                    ask(f"resize {w} {h}")
+                    retry(lambda: "port-action 0 " in scene())
+                    assert scene().count("port-action ") == 3
+                    ask("frame " + str(Path(output).resolve() / f"choose-{w}.png"))
+                ask("resize 960 660")
+            choose("port-action 0")
+            retry(lambda: "active-computer local " in scene())
+            retry(lambda: state()["loaded"] and state()["attached"])
+            address = state()["address"]
+            assert re.fullmatch(r"http://127\.0\.0\.1:\d+/", address) and address != url, address
+            page = str(state()["page"])
+            run("wait", page, "#name")
+            run("eval", page, "document.getElementById('name').value='studio';document.getElementById('send').click();true")
+            retry(lambda: b"studio" in httpd.received)
+            assert not ask("links")
+            if output:
+                ask("frame " + str(Path(output).resolve() / "remote-website.png"))
+            local = address.split(":")[-1].rstrip("/")
+            ask("command 64")
+            choose("forward " + local)
+            if output:
+                ask("frame " + str(Path(output).resolve() / "manage-preview.png"))
+                ask("resize 210 178")
+                assert scene().count("port-action ") == 4
+                ask("frame " + str(Path(output).resolve() / "stop-210.png"))
+            choose("port-action 3")
+            assert "forward " not in scene()
+            assert state()["pages"] == 1
+            print("Remote development server preview passed", flush=True)
+            return
 
         if "--servers" in sys.argv:
             # Limit the screenshot and the navigation to our test server.
@@ -885,6 +956,9 @@ def exercise(home, cli, httpd, listener, window_input=False):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+        if peer:
+            subprocess.run([cli, "bridge", "disconnect", "studio"], env=env, cwd=home, timeout=12)
+            subprocess.run([cli, "shutdown"], env=peer, cwd=remote, timeout=12)
         ms("shutdown")
 
 

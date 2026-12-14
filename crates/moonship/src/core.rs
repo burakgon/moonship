@@ -938,6 +938,8 @@ impl Core {
                 Reply::Done
             }
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
+            Request::DevelopmentServers | Request::Preview { .. } =>
+                Reply::Failed { reason: "previews require an active Bridge".into() },
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }

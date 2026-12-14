@@ -63,6 +63,11 @@ struct EngineTests {
         profile.bookmarks = [URL(filePath: "/recipient")]
         profile.endpoint.fingerprints = ["SHA256:private"]
         #expect(profile.accountLabel == "build@atlas.local:2244")
+        #expect(profile.spokenAccount.contains("build"))
+        #expect(profile.spokenAccount.contains("atlas.local"))
+        #expect(profile.spokenAccount.hasSuffix("2244"))
+        #expect(!profile.spokenAccount.contains("100.64.0.4"))
+        #expect(!profile.spokenAccount.contains("private"))
         #expect(CommandSearch("istanbul build 2244").matches(profile))
         #expect(CommandSearch("atlas.local:2244").matches(profile))
         #expect(!CommandSearch("atlas:2233").matches(profile))
@@ -73,6 +78,7 @@ struct EngineTests {
         #expect(!CommandSearch("istanbul build 2244").matches(profile))
         profile.endpoint.port = 22
         #expect(profile.accountLabel == "build@atlas.local")
+        #expect(profile.spokenAccount.hasSuffix("atlas.local"))
         for host in ["2001:db8::3", "[2001:db8::3]"] {
             profile.endpoint = .init(host: host, port: 2202, user: "dev")
             #expect(profile.accountLabel == "dev@[2001:db8::3]:2202")
@@ -93,6 +99,12 @@ struct EngineTests {
         #expect(!matches("local:8080"))
         #expect(!matches("uzak:3000"))
         #expect(!matches("yerel:8080"))
+        let preview = "Önizleme · project"
+        #expect(
+            CommandSearch("onizleme remote:80").matches(profile, localPort: 48123, remotePort: 8080, context: preview))
+        #expect(
+            !CommandSearch("project yerel:8080").matches(profile, localPort: 48123, remotePort: 8080, context: preview))
+        #expect(!matches("project"))
     }
 
     @Test func savedComputerStatusSearchUsesWholeWordsAndOnlyTheVisibleAccount() {

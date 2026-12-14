@@ -229,6 +229,7 @@ struct DraftRecovery: View {
 }
 
 struct DraftSettings: View {
+    @Environment(\.theme) private var theme
     @Environment(Preferences.self) private var preferences
     @State private var confirming = false
     @State private var failed = false
@@ -247,7 +248,7 @@ struct DraftSettings: View {
         } footer: {
             Text(
                 "Keep up to 32 encrypted drafts on this device for 7 days. Covers Compose in Moonship and named sessions, and agent messages. Review before sending."
-            )
+            ).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
         }
         .confirmationDialog(
             "Delete all saved drafts on this device?", isPresented: $confirming, titleVisibility: .visible
