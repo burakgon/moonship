@@ -84,6 +84,12 @@ vazgeçebilirsin. Seçim yapana kadar hiçbir tarayıcı açılmaz.
 
 ## İlk bağlantı
 
+Mac’te Moonship 0.8 veya daha yeni bir sürüm kullanıyorsan
+[Direct ile eşle](#moonship-direct-ile-bağlan). Linux, eski sürümler ve
+SSH ile bağlanmayı tercih ettiğin bilgisayarlar için aşağıdaki adımları izle.
+
+### SSH ile bağlan
+
 1. Mac veya Linux bilgisayarında Moonship’i aç. SSH ile giriş yapabildiğin
    bir hesap kullan. Mac’te bu ayarın adı **Uzaktan Oturum Açma**.
 2. Bilgisayarda **Computers → Connect phone**’a tıkla. Aynı ağdaysan
@@ -117,35 +123,36 @@ Mosh için sunucuda `mosh-server` ve doğrudan UDP erişimi gerekir.
 
 ## Moonship Direct ile bağlan
 
-Terminal için Mac’teki **Moonship Direct** yardımcısını kullanabilirsin.
-Yardımcı menü çubuğunda çalışır. Penceresini kapattığında çalışmaya
-devam eder. **Durdur** bağlantıları kapatır, **Çık** uygulamayı kapatır.
-Yeniden açmak için Finder’da **Git → Klasöre Git** komutuyla
-`~/Library/Application Support/Moonship/Tools` klasörünü aç ve
-**Moonship Direct**’e çift tıkla. Ağ seçimini kontrol edip **Başlat**’a bas.
-Kurulum bunu giriş öğelerine eklemez.
+Mac’te Moonship’i açtığında Direct de açılır. İlk kurulumda özel yerel
+ağ adreslerinde UDP 47761’i kullanır. Tailscale isteğe bağlıdır. Mac’te
+**Uzaktan Oturum Açma** kapalı kalabilir.
 
-1. Mac’te yalnızca kullanacağın yerel ağ veya VPN adreslerini seç.
-   Tailscale isteğe bağlı. Wi‑Fi adresin değişirse yeni adresi Mac’te
-   seç ve iPhone’daki bilgisayar ayarını güncelle. İki adres kaydedersen
-   ikisi de aynı Mac’e gitmeli.
-2. iPhone’da ilk kez doğruladığın Mac hesabına SSH ile bağlan.
-   **Bilgisayarlar → Moonship Direct → Bu iPhone veya iPad’i eşle**’yi seç.
-   **Terminal erişimine izin ver** bu aygıtın o hesapla terminal açabilmesine
-   izin verir. Özel anahtar aygıtta üretilir. Eşleşme en fazla 90 gün geçerlidir.
-3. **Direct adresi** boşken kayıtlı adresler denenir. **Direct’i denetle**
-   eşleşmeyi denetler ve gidiş dönüş süresini aynı satırda gösterir.
-   Yeniden ölçmek için sonuca dokun. Etkin bağlantı
-   **Direct · QUIC** olarak görünür.
+1. Mac’te **Computers → Connect phone**’a tıkla. Telefonun ulaşabildiği
+   ağı seç. iPhone’da **Eşleme kodunu tara**’ya dokun. Gerekirse **Kodu
+   kopyala** ve **Yapıştır** ile de eşleyebilirsin. Kodu gizli tut.
+   Tek kullanımlıktır ve iki dakika sonra geçersiz olur.
+2. Bilgisayarı ve hesabı kontrol et. İki aygıttaki altı rakam aynıysa
+   Mac’te **Terminal erişimine izin ver**’e tıkla. Telefon bu hesapla
+   terminal açabilir ve dosyalara erişebilir. Özel anahtar telefonda
+   kalır. Eşleşme en fazla 90 gün geçerlidir.
+3. Bağlantı kurulduğunda **Direct · QUIC** görünür. **Bilgisayarlar →
+   Moonship Direct → Direct’i denetle** ile erişimi ve gidiş dönüş süresini
+   kontrol et. Kayıtlı iki adresi de denemek için **Direct adresi**’ni boş bırak.
+
+Ağları ve ek izinleri Mac’te **Moonship → Moonship Direct…** bölümünden
+seç ve **Değişiklikleri uygula**’ya tıkla. Bu pencereyi kapattığında
+Direct çalışmaya devam eder. **Durdur** bağlantıları kapatır. Yeniden
+başlatana kadar Direct kapalı kalır. Eski bağımsız uygulama hâlâ
+çalışıyorsa önce ondan çık.
 
 | Seçim | Ne zaman kullanılır |
 | --- | --- |
-| **Otomatik** | Terminal için önce Direct’i dener. Dosya ve diğer SSH araçları için SSH bağlantısı açabilir. UDP engelliyse SSH’ye geçebilir. |
-| **Yalnızca Direct** | Terminal, izin verilen pencere akışı ve geliştirme sunucuları QUIC kullanır. SFTP ve genel SSH tünelleri kullanılamaz. |
-| **Yalnızca SSH** | Eşleşme kaydını korur ve bu bilgisayarda Direct’i kullanmaz. |
+| **Otomatik** | Önce Direct’i dener. SSH ayarlıysa UDP engellendiğinde, eski sürümlerde dosya erişimi için veya ek araçlar için SSH’yi kullanabilir. |
+| **Yalnızca Direct** | Güncel Mac’te terminal, Git ve dosyalar Direct’i kullanır. Ekran paylaşımı ve önizlemeler ayrıca izin gerektirir. Genel SSH tünelleri kullanılamaz. |
+| **Yalnızca SSH** | Eşleşmeyi korur ve bu bilgisayarda SSH kullanır. |
 
-Aygıtın erişimini kesmek için Mac’te yardımcının **Aygıt anahtarları**
-bölümünde anahtarın kısa kodunu karşılaştır ve **İptal et**’i seç.
+Erişimi kesmek için Mac’te Direct ayarlarında aygıt anahtarının kısa
+kodunu karşılaştır ve **İptal et**’i seç.
 iPhone’da SSH erişimin varsa **Mac’te erişimi iptal et**’i de kullanabilirsin.
 **Bu aygıtta unut** yalnızca telefondaki eşleşmeyi siler.
 
@@ -238,11 +245,10 @@ adresi ve bağlantı noktasını kontrol et. İstersen **Yalnızca izle**’yi a
 ## Yalnızca bir uygulamayı paylaş
 
 **Canlı ekranlar** seçtiğin ekranı, tarayıcıyı, simülatörü veya başka bir
-uygulama penceresini gösterir. Mac’te Direct’i durdur, **Ekran ve pencereleri
-paylaş**’ı aç, gerekiyorsa **Ekran kaydı izni iste**’ye dokun ve Direct’i yeniden
-başlat. macOS onay istemini yalnızca izin vermek istiyorsan kabul et.
-Ayarları değiştirirken Direct bağlantıları kesileceğinden önce devam eden
-aktarımların bitmesini bekle.
+uygulama penceresini gösterir. Mac’te **Moonship → Moonship Direct…**
+bölümünde **Ekran ve pencereleri paylaş**’ı aç. Gerekirse **Ekran kaydı
+izni iste**’ye tıkla ve macOS’te izni onayla. Devam eden aktarımların
+bitmesini bekleyip **Değişiklikleri uygula**’ya tıkla.
 
 Kontrol için ayrıca **Klavye ve imleç kontrolüne izin ver** seçeneği ve macOS
 Erişilebilirlik izni gerekir. Telefonda bir pencere açıp **Kontrolü al**’a dokun.
@@ -310,9 +316,10 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
 
 ## Bir değişikliği telefondan incele
 
-1. **Değişiklikler**’de dosyayı aç. Bir satıra dokunup yorum simgesiyle
-   taslağa ekle. Git’te bir dosyayı hazırladığında bilgisayardaki bir
-   sonraki commit’in içeriği değişir.
+1. **Değişiklikler**’de dosyayı aç. **Yama ayrıntıları** ile dosya
+   başlığını inceleyebilirsin. Bir satıra dokunup yorum simgesiyle taslağa
+   ekle. **Hazırla**’yı onayladığında bilgisayardaki bir sonraki commit’in
+   içeriği değişir. Önizleme eskidiyse yenileyip tekrar kontrol et.
 2. **Asistanlar**’da **Sor** veya **Görev**’i seç. **Yaz**’da sesle yazabilir,
    görsel ekleyebilir ve metni göndermeden önce gözden geçirebilirsin.
    Bir yanıtın bir bölümünü **Yanıtı alıntıla** ile taslağa al.

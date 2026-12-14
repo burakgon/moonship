@@ -46,17 +46,15 @@ identifies GPLv3 or later terms and retained MIT contributions. The
 only to a temporary archive. Neither the standalone app nor its updater
 is part of this target.
 
-### Optional Mac helper
+### Moonship Direct in the Mac app
 
-Moonship Direct uses the system QUIC and TLS implementation and shares
-MoonshipLink with the phone. Certificate issuance uses
-[swift-certificates 1.22.0](https://github.com/apple/swift-certificates/tree/1.22.0)
-instead of a custom DER and X.509 implementation. The helper's Release
-link map attributed 1,504,127 live symbol bytes to X509 and its internals,
-277,084 to SwiftASN1 and 1,722,850 to swift-crypto including its BoringSSL
-objects. Its [lock file](../mobile/Host/Package.resolved) includes the
-Bridge graph for tests. Neither the phone nor the Rust desktop needs
-the issuer. The helper bundles the Swift package licenses and notices.
+The Mac app uses Network.framework for QUIC and TLS. It shares
+MoonshipLink with iOS. [swift-certificates 1.22.0](https://github.com/apple/swift-certificates/tree/1.22.0)
+issues device certificates on the Mac. The [host package lock](../mobile/Host/Package.resolved)
+includes the Bridge graph for tests. The phone does not issue certificates.
+[The bundle script](../mobile/Scripts/direct.sh) signs the in-process
+library and CLI and includes their license notices. An authorized file
+channel uses the system SFTP server over pipes. It needs no SSH listener.
 
 ### Optional host tools
 

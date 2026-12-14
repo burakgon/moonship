@@ -57,11 +57,13 @@ Use your LAN, a VPN or an SSH alias with a jump host. [The Bridge guide](docs/br
 
 ### iPhone, iPad and Apple Watch
 
-On your Mac or Linux desktop, open **Computers → Connect phone**. Tap
-**Scan pairing code** in [Moonship on your phone](mobile/README.md#connect-a-computer).
-Check the computer and account, then sign in with SSH. You can use your
-local network, Tailscale or both. You can also pair a Mac for
-[Direct over QUIC](mobile/README.md#moonship-direct-on-a-mac).
+On a Mac, open **Computers → Connect phone**. Tap **Scan pairing code**
+in [Moonship on your phone](mobile/README.md#connect-a-computer).
+Check the six digits on both devices, then allow terminal access on the
+Mac. [Moonship Direct](mobile/README.md#moonship-direct-on-a-mac) runs
+inside the Mac app and starts on private local networks by default.
+Terminals, Git and files can use QUIC without an SSH login. Tailscale
+is optional. Linux and earlier versions use [SSH pairing](docs/bridges.md#ssh-pairing).
 
 The iPhone Duo keeps the Terminal on screen while you unfold it. Switch
 to [OpenScreens or a shared window](mobile/README.md#remote-desktop-and-live-windows)
@@ -106,6 +108,20 @@ The conversation opens under its Terminal. The card shows each message, its mode
 **Agents that know where they are.** Set Up Agents… in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill that teaches them all of that, and tells Claude Code and Codex at the start of each conversation that it runs in a Moonship terminal. Your agent can discover installed programs, see which Helpers accept follow-ups and ask for help without taking your focus. It can also run a dev server or tests in a separate Helper.
 
 Moonship refreshes its installed skill on app updates and at launch. It preserves edits and leaves removed skills alone. Agents that cache skills may need a new conversation. Use `moonship skill version` for the bundled revision, `moonship skill status` for each agent and `moonship skill refresh` to repeat the check.
+
+### Review an agent’s changes
+
+Open **Changes** above the terminal or choose **File → Review Changes…**
+(⌥⌘G on Mac, Ctrl+Alt+Shift+G on Linux). Pick a file to compare lines
+and ask about a change. **Ask agent…** opens a draft for review.
+**Stage file…** and **Unstage file…** ask for confirmation before
+changing the Git index on the selected computer. If the patch changed
+while you were reading it, refresh and review it again.
+
+![Changes in a connected workspace with a file list and a line-by-line Git diff](docs/images/changes.png)
+
+On iPhone or iPad, open **Changes** and tap a line to include it in a
+draft. In a narrow desktop window, **Files** returns to the list.
 
 ## The window
 

@@ -56,12 +56,18 @@ on a valid signing profile.
 
 ## Connect a computer
 
+On a Mac with Moonship 0.8 or later, start with [Direct](#moonship-direct-on-a-mac).
+Open **Computers → Connect phone**, scan the code and compare the six
+digits. With an earlier version or Linux, follow the SSH steps below.
+
+### Connect over SSH
+
 1. On the computer, use an account you control with SSH access. Choose
    **Moonship** for the desktop's Bridge, terminals and agents. Moonship
    must be installed on that computer and support `moonship bridge serve`.
    Use **SSH** for a plain shell, or choose a named tmux, Zellij or Herdr
    session. The named program must be installed there.
-2. On a Mac or Linux desktop running Moonship 0.4.0 or later, open
+2. On Linux or a Mac running Moonship 0.4 through 0.7, open
    [**Computers → Connect phone**](../docs/bridges.md#connect-a-phone-or-ipad).
    Tap **Scan pairing code** on the phone, aim at the code and review the
    computer and username. Without a camera, select **Copy code** on the
@@ -105,43 +111,44 @@ settings, launch arguments or source control.
 
 ## Moonship Direct on a Mac
 
-Direct carries the Moonship terminal over QUIC. Tailscale is optional.
-Use a local network, a reachable VPN address or an address you enter.
-For an ordinary SSH host, a jump host or a proxy, continue using SSH.
+Moonship Direct starts with the Mac app. A fresh installation listens
+on private local networks on UDP 47761. Tailscale is optional.
 
-1. On a Mac with Moonship installed, run `mobile/Scripts/direct.sh build`
-   to create `target/Moonship Direct.app`. Run `mobile/Scripts/direct.sh install`
-   to place the signed menu bar app in `~/Library/Application Support/Moonship/Tools`.
-   Stop and quit an earlier copy first. The script uses an Apple Development
-   identity if available. Choose one with `MS_MAC_SIGN_IDENTITY`. Without
-   one it signs ad hoc. Installation does not start a service or add a login item.
-2. Open Moonship Direct on the Mac. Select the addresses that should accept
-   connections, review optional access and click **Start**. The usual port
-   is UDP 47761. Select a new local address if your DHCP assignment changes.
-   Local Bonjour announcements have a separate switch. Closing the window
-   leaves the helper running. **Stop** closes its connections.
-3. In the phone app, sign in to the intended Mac over verified SSH using a
-   Moonship profile. Open **Computers → Moonship Direct → Pair this iPhone
-   or iPad**. **Allow terminal access** authorizes this device to run a
-   terminal as that Mac user. The phone generates the private key. The Mac
-   issues a device certificate valid for up to 90 days. Do this only on a
-   device and account you control.
-4. Leave **Direct address** blank to try the saved addresses. A dedicated
-   address overrides them for Direct. **Check Direct** checks the paired
-   service and reports a round trip. **Apply and connect** uses the selected
-   mode. Look for **Direct · QUIC** on an active Direct connection.
+1. In **Computers → Connect phone**, choose the network your phone can
+   reach. Tap **Scan pairing code** on the phone. You can also use
+   **Copy code** on the Mac and **Paste** on the phone. Keep the code
+   private. It expires after two minutes.
+2. Check the Mac and account. Compare the six digits on both devices.
+   Only if they match, click **Allow terminal access** on the Mac. This
+   gives the device access to your shell and files for up to 90 days.
+   The private key stays on your device. Remote Login can stay off.
+3. Look for **Direct · QUIC** on the connection. Under **Computers →
+   Moonship Direct**, tap **Check Direct** to verify access and measure
+   round-trip time. Leave **Direct address** blank to try both saved
+   addresses, or enter a single address to use for Direct.
 
-| Mode | Behavior |
+In **Moonship → Moonship Direct…** on the Mac, select networks and
+optional permissions and click **Apply changes**. Local announcements
+are optional. Closing settings keeps Direct running. **Stop** disconnects
+devices and keeps Direct off until you start it again. Quit any earlier
+standalone copy before using the integrated version.
+
+For a new Moonship sign-in over SSH, **Use Direct when available** is
+on by default for supported saved credentials. It requests pairing
+through the verified account if Direct is running. An existing SSH
+profile can pair under **Computers → Moonship Direct**.
+
+| Connection | Behavior |
 | --- | --- |
-| Automatic | Try Direct first. Use SSH for files and general forwards and as a backup if UDP is unavailable. |
-| Direct only | Keep the SSH connection closed. Use the Bridge, authorized video and preview services. SSH tools stay unavailable. |
+| Automatic | Prefer Direct. With SSH configured, use it for additional tools, older file servers or when UDP is unavailable. |
+| Direct only | Terminals, Git and files use Direct with a current Mac. Optional previews and video need permission. General SSH tunnels are unavailable. |
 | SSH only | Keep the pairing and use SSH for this computer. |
 
 Use the device fingerprint in Moonship Direct on the Mac to revoke access.
 **Revoke on Mac** also works from the phone with SSH access. **Forget on
 this device** removes only the phone's copy. Keep the state under
 `~/Library/Application Support/Moonship/Direct` private. It includes the
-helper's signing material. Never publish it in a connection card.
+Mac's signing material. Never publish it in a connection card.
 
 ## Find computers and servers
 
@@ -169,7 +176,7 @@ refresh the server list or open a preview.
   to fill the address, then verify the computer before signing in.
 - **Tailscale → Find online computers** reads `tailscale status --json`
   on a computer you select. Use a signed-in SSH connection or a paired
-  helper with **Share the Tailscale device list over Direct** enabled.
+  Mac with **Share the Tailscale device list over Direct** enabled.
   An imported status file represents the time of export and triggers
   no connections. Devices hidden from the account stay out of this list.
 - Online status is a directory hint. The verified filter requires an
@@ -211,7 +218,7 @@ a brief interruption.
 
 **Remote desktop** (⇧⌘R) opens the [OpenScreens](https://github.com/burakgon/OpenScreens/releases/tag/v1.6.6)
 session UI inside Moonship. A desktop has its own address, port and login.
-It works independently of SSH and the Direct helper. On a Mac, allow
+It works independently of SSH and Direct. On a Mac, allow
 the intended account under **System Settings → General → Sharing → Screen
 Sharing**. Try **High Performance** on a compatible Mac. **Standard** and
 **Full Quality** are available too. VNC and RDP are separate choices. Some VNC
@@ -225,10 +232,11 @@ lists remembered identities. Removing an identity also removes matching
 screen logins for that host and port. Confirm any changed fingerprint
 on the computer before trusting a replacement.
 
-**Live screens** uses the paired Mac helper for a single window or
-display, including a browser or simulator. It sends no audio. Stop Direct
-before changing access. Enable **Share displays and windows**, grant macOS
-screen recording permission if desired, then start Direct again. Control
+**Live screens** uses Direct on a paired Mac for a single window or
+display, including a browser or simulator. It sends no audio. In
+**Moonship → Moonship Direct…**, enable **Share displays and windows**,
+grant macOS screen recording permission if desired and choose **Apply
+changes**. Wait for transfers to finish before changing access. Control
 also requires **Allow keyboard and pointer control**, macOS Accessibility
 access and an explicit choice on the phone. A connected Terminal is
 optional. A paused connection stops control. Wait for a fresh picture
@@ -379,7 +387,8 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   confirmation, and stops if the plan or session changed. It never passes
   the force flag. Codex, OpenCode and Pi share the skill file. Removing
   it affects all three. A new Codex session hook needs approval in Codex.
-- **Files** uses SFTP. Open **Save to Files** from a file's menu or select
+- **Files** uses SFTP over Direct or SSH. Open **Save to Files** from
+  a file's menu or select
   **Upload** for a file-backed transfer. You can also drag a single file
   from Files onto a terminal in Split View. Review the destination before
   uploading. **Insert path in terminal** adds a shell-quoted path and
@@ -391,8 +400,9 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   source and checks the file mode before the final rename. A concurrent
   writer can still race that last step. Replacing a file changes its inode
   and may lose extended attributes or break hard links. Use version control.
-- **Changes** reads the active folder's Git repository. Review a file's
-  patch and confirm before staging or unstaging. These actions change the
+- **Changes** reads the active folder's Git repository. Expand **Patch
+  details** to see the complete header. If the preview changed, refresh
+  before staging or unstaging. Confirm only after reviewing the patch. These actions change the
   computer's real index. In a Moonship workspace, tap a line and use the
   speech bubble to add it to an agent draft. The context menu can add the
   surrounding change. Sending requires another action.
