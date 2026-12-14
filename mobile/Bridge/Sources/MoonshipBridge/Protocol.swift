@@ -163,6 +163,7 @@ public enum Request: Sendable {
     case programs
     case models(String)
     case review(GitReview)
+    case workspace(WorkspaceRequest)
     case restore
     case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case history(String)
@@ -281,6 +282,8 @@ public enum Request: Sendable {
             w.string(receipt)
         case .review(let call):
             call.encode(into: &w)
+        case .workspace(let call):
+            try call.encode(into: &w)
         case .models(let agent):
             w.tag(41)
             w.string(agent)
@@ -308,6 +311,7 @@ public enum Reply: Sendable, Equatable {
     case moved(Position, UInt64)
     case turns([Turn])
     case review(Data)
+    case workspace(Data)
 
     public static func decode(_ data: Data) throws -> Self {
         var r = Reader(data)

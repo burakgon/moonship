@@ -792,3 +792,74 @@ private let unfolded = WindowSize(
     await #expect(throws: BridgeFailure.self) { try await request.catalog(tooMany) }
     await #expect(throws: BridgeFailure.self) { try await request.catalog(Data([4, 0, 0, 0, 0, 0, 0, 0, 0, 1])) }
 }
+
+@Test func workspaceNamesAreValidOnBothSidesAndRepliesAreBounded() async throws {
+    #expect(WorkspaceProject.slug("  Plan / Bug + #18 🎉  ") == "plan-bug-18")
+    #expect(WorkspaceProject.slug("Yeni özelliği yaz") == "yeni-özelliği-yaz")
+    #expect(WorkspaceProject.slug(String(repeating: "東京", count: 100)).utf8.count <= 64)
+    var call = try WorkspaceRequest(7, folder: "/work", greeting: Greeting(hello))
+    let key = Data(repeating: 1, count: 32)
+    let base = Data(repeating: 2, count: 32)
+    var wire = Writer()
+    wire.tag(1)
+    wire.string("Orbit")
+    wire.string("/home/Moonship Workspaces/orbit-4")
+    wire.u32(2)
+    for (i, path) in ["/home/Orbit", "/home/Orbit/Tools"].enumerated() {
+        wire.blob(i == 0 ? key : Data(repeating: 4, count: 32))
+        wire.string(path)
+        wire.string(i == 0 ? "main" : "work")
+        wire.string(String(repeating: "a", count: 40))
+        wire.u32(i == 0 ? 3 : 0)
+    }
+    wire.u32(1)
+    wire.blob(base)
+    wire.string("main")
+    wire.string("Current branch")
+    wire.string("01abcdef0")
+    wire.u32(1)
+    wire.string("codex")
+    let project = try await call.project(wire.data)
+    #expect(project.agents == [.codex])
+    #expect(project.shortPath("/home/Orbit") == "~/Orbit")
+    #expect(project.owner(of: "/home/Orbit/Tools/notes")?.branch == "work")
+    #expect(project.owner(of: "/home/Orbital") == nil)
+    let bytes = wire.data
+    let listing = call
+    await #expect(throws: BridgeFailure.self) { try await listing.project(bytes + Data([0])) }
+    await #expect(throws: BridgeFailure.self) { try await listing.project(bytes.dropLast()) }
+    call.selection = .create(base, "..", nil)
+    #expect(throws: WorkspaceIssue.invalid) { try Request.workspace(call).encode() }
+    call.selection = .folders(.init().inside("../elsewhere"), nil)
+    #expect(throws: WorkspaceIssue.missing) { try Request.workspace(call).encode() }
+    call.selection = .existing(key, .codex)
+    let request = try Request.workspace(call).encode()
+    #expect(request[4] == 46)
+    #expect(!request.contains(Data("Orbit".utf8)))
+    var response = Writer()
+    response.tag(2, 99)
+    guard case .opened(let id) = try call.result(response.data) else { throw BridgeFailure.malformed }
+    #expect(id == 99)
+    #expect(throws: WorkspaceIssue.check) { try call.result(response.data + Data([1])) }
+    #expect(throws: WorkspaceIssue.check) { try listing.result(response.data) }
+}
+
+@Test @MainActor func workspaceInterruptedStartDoesNotReplayOrCloseTheTerminal() async throws {
+    var writes = [Data]()
+    let client = Bridge(send: { writes.append($0) }, stop: {})
+    let proof = try Greeting(hello)
+    try client.receive(hello, device: proof.device, keeper: proof.keeper) { _ in }
+    let sub = try client.subscribe(.sidebar) { _ in }
+    var call = try WorkspaceRequest(5, folder: "/home", greeting: proof)
+    call.selection = .existing(Data(repeating: 3, count: 32), nil)
+    let before = writes.count
+    defer { client.close() }
+    var received: BridgeFailure?
+    let stream = try client.subscribe(.workspace(call), single: true) { result in
+        if case .failure(let error) = result { received = error as? BridgeFailure }
+    }
+    #expect(stream != sub)
+    try client.receive(Packet.make(3, stream))
+    #expect(received == .ended)
+    #expect(client.ready && writes.count == before + 1)
+}
