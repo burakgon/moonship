@@ -159,3 +159,36 @@ for the physical display are outside this measurement.
 | 5 ms | 20 | 5.253 | 8.760 | 100 | 2.35 |
 | 20 ms | 50 | 20.452 | 27.422 | 100 | 5.51 |
 | 80 ms | 100 | 80.575 | 92.068 | 20 | 7.91 |
+
+## Changing routes during a transfer
+
+A fast local network can give way to a longer path without closing the
+connection. Previously the shortest round trip ever seen by a Bridge
+could leave it sending only a few KiB at a time for the rest of the
+transfer. Now it checks for a new baseline over five independent round
+trips with little data in flight. A single delayed echo or several
+receipts for one queued burst cannot raise the baseline.
+
+```sh
+python3 -I tools/bench/bridge-link.py target/release/moonship 8 50 --switch 115 20 --samples 64
+```
+
+Both directions change after the first 128 KiB of server traffic.
+Previously queued bytes keep their delivery order. Each row below is one
+run of the simulator above with 0.5.0 and one with the 0.5.1 flow
+controller. The rates cover the entire 16 MiB transfer. Echo includes
+the transition, with up to 64 samples while the transfer is running.
+
+| Path before → after (ms, Mbit/s) | MiB/s before → after update | Busy p95 (ms) | Busy p99 (ms) | Busy samples |
+| --- | ---: | ---: | ---: | ---: |
+| 8, 50 → 115, 20 | 0.07 → 1.52 | 117 → 128 | 117 → 132 | 64 → 64 |
+| 8, 50 → 80, 50 | 0.10 → 3.71 | 82 → 99 | 83 → 100 | 64 → 40 |
+| 80, 50 → 8, 50 | 5.60 → 5.44 | 20 → 25 | 91 → 85 | 64 → 64 |
+| 40, 60 → 40, 5 | 0.17 → 0.34 | 80 → 57 | 344 → 134 | 64 → 64 |
+| 8, 50 → 8, 2 | 0.24 → 0.24 | 82 → 81 | 246 → 340 | 64 → 64 |
+
+Recovering bulk throughput can cost a few milliseconds of echo on a
+longer path. When bandwidth suddenly falls to 2 Mbit/s, queued output
+can still delay an individual echo considerably. With these sample
+counts p99 represents the slowest observed echo. Repeat on the intended
+network before estimating interactive latency on a real device.
