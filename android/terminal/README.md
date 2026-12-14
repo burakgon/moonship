@@ -117,7 +117,9 @@ Use `requestKeyboard()` after explicit activation. Return true from
 `onShortcut` only for a shortcut the host consumed. Android can request two
 input connections while installing just one. The serving editor stays usable
 until another takes over. Losing focus, cancelling input or switching the
-target retires both connections.
+target retires both connections. A thin outline marks keyboard focus without
+tinting ANSI colors. It disappears on touch or when another window takes focus.
+
 The IME sees its local preedit and a disposable boundary. Previously sent
 text stays in the terminal. Wait for `hasComposingText` to clear before
 switching an active session to a different transport.

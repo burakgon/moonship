@@ -264,6 +264,48 @@ class TerminalWindowTest {
         return pixels to grid
     }
 
+    @Test fun keyboardFocusMarksOnlyTheBoundaryAndTouchRestoresTheGrid() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val intent = android.content.Intent(instrument.targetContext, TerminalTestActivity::class.java)
+            .putExtra("stableWindow", true)
+        ActivityScenario.launch<TerminalTestActivity>(intent).use { scenario ->
+            scenario.awaitWindow()
+            val point = IntArray(2)
+            val theme = TerminalTheme.Dark
+            val (focused, _) = scenario.captureTop { pane ->
+                assertTrue(pane.requestFocusFromTouch())
+                assertFalse(pane.isInTouchMode)
+                pane.jumpDrawablesToCurrentState()
+                pane.getLocationOnScreen(point)
+                point[0] += pane.width / 2
+                point[1] += pane.height / 2
+            }
+            fun color(image: Bitmap, x: Int) = image.getPixel(x, image.height / 2) and 0xffffff
+            scenario.onActivity { assertTrue(it.bottom.requestFocus()) }
+            val (other, _) = scenario.captureTop { pane -> assertFalse(pane.isFocused) }
+            scenario.onActivity { assertTrue(it.hasWindowFocus() && it.top.requestFocus()) }
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    point[0].toFloat(), point[1].toFloat(), 0)
+                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                try { instrument.sendPointerSync(event) } finally { event.recycle() }
+            }
+            val (touched, _) = scenario.captureTop { pane ->
+                assertTrue(pane.isInTouchMode)
+                assertTrue(pane.isFocused)
+            }
+            for (image in listOf(focused, other, touched)) {
+                assertEquals(theme.background, color(image, image.width / 2))
+                assertEquals(theme.background, color(image, image.width - 12))
+            }
+            assertEquals(theme.cursor, color(focused, 0))
+            assertEquals(theme.background, color(other, 0))
+            assertEquals(theme.background, color(touched, 0))
+            listOf(focused, other, touched).forEach { it.recycle() }
+        }
+    }
+
     @Test fun denseForegroundColorsAndGlyphsMatchTheDirectPainter() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = android.content.Intent(context, TerminalTestActivity::class.java).putExtra("stableWindow", true)
