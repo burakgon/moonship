@@ -90,6 +90,11 @@ class MainActivity : ComponentActivity() {
         fleet.foreground(true)
     }
 
+    override fun onPause() {
+        BrowserDebugging.owner?.takeIf { it.browser.host in fleet.saved }?.let(BrowserDebugging::disable)
+        super.onPause()
+    }
+
     override fun onStop() {
         if (!isChangingConfigurations) fleet.foreground(false)
         auth?.cancel()

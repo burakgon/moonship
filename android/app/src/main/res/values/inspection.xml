@@ -1,0 +1,35 @@
+<resources>
+    <string name="inspect_page">Page report</string>
+    <string name="inspect_pick">Inspect element</string>
+    <string name="inspect_pick_hint">Tap an element to inspect it without activating it.</string>
+    <string name="inspect_center">Inspect the center of the page</string>
+    <string name="inspect_failed">Couldn’t inspect the page. Let it finish loading or open this address in a new tab.</string>
+    <string name="inspect_legacy">This WebView runs measurements in the page itself. Review the reported values before sharing them.</string>
+    <string name="inspect_debug">Allow Chrome DevTools</string>
+    <string name="inspect_debug_note">Close other browser tabs first. Inspection ends when you leave this page.</string>
+    <string name="inspect_debug_warning">Connected debugging tools can read and change this page, including signed-in content, cookies and storage. Only continue with a trusted computer.</string>
+    <string name="inspect_debug_on">DevTools is on</string>
+    <string name="inspect_metrics">Page load</string>
+    <string name="inspect_first">First byte</string>
+    <string name="inspect_interactive">Interactive</string>
+    <string name="inspect_complete">Load complete</string>
+    <string name="inspect_resources">Resources</string>
+    <string name="inspect_document">Document</string>
+    <string name="inspect_size">Size</string>
+    <string name="inspect_viewport">Viewport</string>
+    <string name="inspect_elements">Elements</string>
+    <string name="inspect_headings">Headings</string>
+    <string name="inspect_missing">Images without alt text</string>
+    <string name="inspect_overflow">Content exceeds the page width</string>
+    <string name="inspect_network">Network</string>
+    <string name="inspect_here">This site</string>
+    <string name="inspect_resource_limit">Up to 120 recent resources. Sites may hide timing, size and status.</string>
+    <string name="inspect_font">Font</string>
+    <string name="inspect_foreground">Text color</string>
+    <string name="inspect_background">Background</string>
+    <string name="inspect_copy">Copy selector</string>
+    <string name="inspect_report_copy">Copy report</string>
+    <string name="inspect_note">Feedback for the agent</string>
+    <string name="inspect_transfer">Add to agent draft</string>
+    <string name="inspect_hint">Review these details and your note in the draft before sending.</string>
+</resources>

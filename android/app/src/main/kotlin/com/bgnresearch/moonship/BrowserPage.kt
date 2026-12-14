@@ -15,6 +15,8 @@ internal class BrowserPage(
     var tool by mutableStateOf<BrowserTool?>(null)
     var full by mutableStateOf(false)
     var search by mutableStateOf(false)
+    var picking by mutableStateOf<WebInspection?>(null)
+    var inspection by mutableStateOf<WebInspection?>(null)
     var edit by mutableStateOf("")
     var replace by mutableStateOf<WebTab?>(null)
     var request by mutableStateOf<WebVisit?>(null)
@@ -128,8 +130,26 @@ internal class BrowserPage(
         }
     }
 
+    fun inspect(pick: Boolean) {
+        val subject = tab ?: return
+        if (!subject.loadedPage || once != null || busy) return
+        tool = null
+        search = false
+        subject.clearMatches()
+        val source = WebInspection(subject, pick)
+        if (pick) picking = source else read(source)
+    }
+
+    fun read(source: WebInspection, x: Float = 0f, y: Float = 0f) {
+        if (busy) return
+        picking = null
+        inspection = source
+        run(onError = { source.error = R.string.inspect_failed }) { source.read(x, y) }
+    }
+
     fun back(fleet: Fleet) {
         when {
+            picking != null -> picking = null
             tool != null -> tool = null
             search -> { tab?.clearMatches(); search = false }
             full -> full = false
@@ -139,7 +159,7 @@ internal class BrowserPage(
     }
 
     fun shortcut(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN || tool != null || busy || request != null) return false
+        if (event.action != KeyEvent.ACTION_DOWN || tool != null || busy || request != null || inspection != null || picking != null) return false
         val key = event.keyCode
         if (event.isAltPressed && key == KeyEvent.KEYCODE_DPAD_LEFT) { tab?.previous(); return true }
         if (event.isAltPressed && key == KeyEvent.KEYCODE_DPAD_RIGHT) { tab?.forward(); return true }
@@ -168,6 +188,8 @@ internal class BrowserPage(
     }
 
     override fun hide() {
+        picking = null
+        inspection = null
         if (once != null) {
             departed = true
             cancelTask()

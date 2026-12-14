@@ -64,7 +64,7 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                             .background(ink.layer).clickable(!private, role = Role.Button) { page.address(true) }
                             .testTag("browser-location").padding(horizontal = 13.dp, vertical = 7.dp)) {
-                            Text(tab.address.url, fontWeight = FontWeight.Medium, fontSize = 14.sp,
+                            Text(tab.address.saved(false), fontWeight = FontWeight.Medium, fontSize = 14.sp,
                                 lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(if (private) t(R.string.web_private) + " · " + host.profile.name else host.profile.name,
                                 color = ink.muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -85,8 +85,19 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
             if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (tab != null) {
                 if (page.search) FindOnPage(page, tab)
-                Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (page.picking != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CopyText(t(R.string.inspect_pick_hint), Modifier.weight(1f))
+                    Tool(G.X, t(R.string.cancel)) { page.picking = null }
+                }
+                if (BrowserDebugging.owner === tab) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CopyText(t(R.string.inspect_debug_on), Modifier.weight(1f), color = ink.warning)
+                    Tool(G.X, t(R.string.stop)) { BrowserDebugging.disable(tab) }
+                }
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     key(tab) { PageSurface(tab, !host.background) }
+                    page.picking?.let { PickSurface(page, it) }
                 }
                 if (!page.full) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -115,6 +126,7 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
         if (page.full && tab != null) FloatingBrowserTools(page)
     }
     BrowserDialogs(fleet, page)
+    page.inspection?.let { WebInspectorSheet(fleet, page, it) }
 }
 
 @Composable

@@ -1,0 +1,35 @@
+<resources>
+    <string name="inspect_page">Sayfa raporu</string>
+    <string name="inspect_pick">Öğeyi incele</string>
+    <string name="inspect_pick_hint">Bir öğeyi çalıştırmadan incelemek için üzerine dokunun.</string>
+    <string name="inspect_center">Sayfanın ortasını incele</string>
+    <string name="inspect_failed">Sayfa incelenemedi. Yüklenmesini bekleyin veya adresi yeni bir sekmede açın.</string>
+    <string name="inspect_legacy">Bu WebView sürümü ölçümleri sayfa içinde çalıştırır. Paylaşmadan önce bildirilen değerleri inceleyin.</string>
+    <string name="inspect_debug">Chrome DevTools’a izin ver</string>
+    <string name="inspect_debug_note">Önce diğer tarayıcı sekmelerini kapatın. Bu sayfadan çıktığınızda inceleme sona erer.</string>
+    <string name="inspect_debug_warning">Bağlı hata ayıklama araçları oturum açtığınız içerikler, çerezler ve depolama dahil bu sayfayı okuyabilir ve değiştirebilir. Yalnızca güvendiğiniz bir bilgisayarla devam edin.</string>
+    <string name="inspect_debug_on">DevTools açık</string>
+    <string name="inspect_metrics">Sayfa yüklemesi</string>
+    <string name="inspect_first">İlk bayt</string>
+    <string name="inspect_interactive">Etkileşime hazır</string>
+    <string name="inspect_complete">Yükleme tamamlandı</string>
+    <string name="inspect_resources">Kaynaklar</string>
+    <string name="inspect_document">Belge</string>
+    <string name="inspect_size">Boyut</string>
+    <string name="inspect_viewport">Görünür alan</string>
+    <string name="inspect_elements">Öğeler</string>
+    <string name="inspect_headings">Başlıklar</string>
+    <string name="inspect_missing">Alternatif metni olmayan görseller</string>
+    <string name="inspect_overflow">İçerik sayfa genişliğini aşıyor</string>
+    <string name="inspect_network">Ağ</string>
+    <string name="inspect_here">Bu site</string>
+    <string name="inspect_resource_limit">En son 120 kaynak gösterilir. Siteler süre, boyut ve durum bilgilerini gizleyebilir.</string>
+    <string name="inspect_font">Yazı tipi</string>
+    <string name="inspect_foreground">Metin rengi</string>
+    <string name="inspect_background">Arka plan</string>
+    <string name="inspect_copy">Seçiciyi kopyala</string>
+    <string name="inspect_report_copy">Raporu kopyala</string>
+    <string name="inspect_note">Ajana iletilecek not</string>
+    <string name="inspect_transfer">Ajan taslağına ekle</string>
+    <string name="inspect_hint">Göndermeden önce bu bilgileri ve notunuzu taslakta inceleyin.</string>
+</resources>

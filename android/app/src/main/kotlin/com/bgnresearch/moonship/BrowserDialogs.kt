@@ -158,6 +158,13 @@ private fun WebTools(fleet: Fleet, page: BrowserPage, tab: WebTab, close: () -> 
         }
         if (!private) {
             Group {
+                Detail(t(R.string.inspect_pick), Modifier.testTag("web-pick"), icon = G.MousePointer2,
+                    enabled = tab.loadedPage) { page.inspect(true) }
+                Rule()
+                Detail(t(R.string.inspect_page), Modifier.testTag("web-report"), icon = G.ChartNoAxesCombined,
+                    enabled = tab.loadedPage) { page.inspect(false) }
+            }
+            Group {
                 Detail(t(R.string.web_mark), Modifier.testTag("web-mark"), icon = G.Bookmark) { page.bookmark(true) }
                 Rule()
                 Detail(t(R.string.web_save), Modifier.testTag("group-save"), icon = G.Save) { page.bookmark(false) }

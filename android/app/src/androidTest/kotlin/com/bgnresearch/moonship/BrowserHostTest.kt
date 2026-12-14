@@ -64,12 +64,12 @@ internal class BrowserHostTest : EmulatorClient() {
         return response.get()!!
     }
 
-    private fun tap(tab: WebTab, selector: String) {
+    private fun tap(tab: WebTab, selector: String, area: String = "browser-view") {
         val point = JSONArray(script(tab, """(() => {
             const r = document.querySelector('$selector').getBoundingClientRect()
             return [(r.left+r.width/2)/window.innerWidth, (r.top+r.height/2)/window.innerHeight]
         })()"""))
-        ui.onNodeWithTag("browser-view").performTouchInput {
+        ui.onNodeWithTag(area).performTouchInput {
             click(Offset(width * point.getDouble(0).toFloat(), height * point.getDouble(1).toFloat()))
         }
     }
@@ -94,6 +94,63 @@ internal class BrowserHostTest : EmulatorClient() {
         waitFor("full screen") { page.full }
         ui.onNodeWithTag("web-show-controls").performClick()
         waitFor("controls restored") { !page.full }
+    }
+
+    @Test fun directReadOnlyInspectionAndElementFeedback() {
+        loginDirect()
+        val page = openServer()
+        val tab = ui.runOnUiThread { checkNotNull(page.tab) }
+        val origin = ui.runOnUiThread { session }
+        ui.waitUntil(5000) { script(tab, "document.querySelector('#distance')?.textContent").contains("Ferry") }
+        script(tab, """history.replaceState({}, '', '/?token=private#section');
+            document.body.insertAdjacentHTML('beforeend','<input type=password value=secret><img width=4 height=4>')""")
+        waitFor("address contains private test parameters") { tab.address.parameters }
+        press("browser-options")
+        press("web-report")
+        waitFor("report read") { page.inspection?.page != null || page.inspection?.error != null }
+        ui.runOnUiThread {
+            val report = page.inspection!!
+            val content = report.page
+            assertNotNull("report isolated=${tab.inspector.isolated}, error=${report.error}", content)
+            checkNotNull(content)
+            assertTrue(content.width > 100 && content.height > 100)
+            assertEquals(2, content.headings)
+            assertEquals(1, content.missing)
+            assertFalse("private" in content.location || "section" in content.location)
+            assertFalse("secret" in content.summary || "lighthouse" in content.summary)
+            assertTrue(content.resources.any { it.domain == "" && it.kind == "fetch" })
+            assertNull(BrowserDebugging.owner)
+        }
+        capture("direct-web-report")
+        ui.runOnUiThread { page.inspection = null }
+        press("browser-options")
+        press("web-pick")
+        waitFor("inspect mode") { page.picking != null }
+        ui.waitForIdle()
+        capture("direct-web-pick")
+        tap(tab, "#visit", "inspect-area")
+        waitFor("picked element") { page.inspection?.element != null || page.inspection?.error != null }
+        ui.runOnUiThread {
+            val info = checkNotNull(page.inspection!!.element)
+            assertEquals("#visit", info.selector)
+            assertEquals("button", info.tag)
+            assertFalse("private" in info.summary || "secret" in info.summary)
+            assertTrue("px" in info.size && "rgb" in info.foreground)
+            assertTrue(origin.agent.text.isEmpty())
+        }
+        assertEquals("\"Save trip\"", script(tab, "document.querySelector('#visit').textContent"))
+        capture("direct-web-element")
+        ui.onNodeWithTag("inspect-notes").performTextInput("Make the button larger")
+        waitFor("feedback") { page.inspection?.notes == "Make the button larger" }
+        press("inspect-transfer")
+        waitFor("unsent review draft") {
+            fleet.panel is AgentPage && origin.agent.text.endsWith("Make the button larger")
+        }
+        ui.runOnUiThread {
+            assertTrue("#visit" in origin.agent.text && "secret" !in origin.agent.text && "private" !in origin.agent.text)
+            assertTrue(origin.draft.isEmpty() && !origin.agent.task && origin.agent.attempt == null)
+            host.disconnect()
+        }
     }
 
     @Test fun directStoppedComputerServesOnePrivateTabWithoutStartingTerminal() {
