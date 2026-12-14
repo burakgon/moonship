@@ -79,7 +79,16 @@ public final class Bridge {
         let single: Bool
         let blocksRecovery: Bool
         let blocksUpgrade: Bool
-        enum Payload { case terminal, review, workspace }
+        enum Payload {
+            case terminal, review, workspace, document
+            var limit: Int {
+                switch self {
+                case .terminal: 64 << 20
+                case .review, .workspace: 6 << 20
+                case .document: 9 << 20
+                }
+            }
+        }
         let payload: Payload
         var tail = Data()
         var delivered = 0
@@ -138,6 +147,7 @@ public final class Bridge {
             switch request {
             case .review: payload = .review
             case .workspace: payload = .workspace
+            case .document: payload = .document
             default: payload = .terminal
             }
             // Fresh subscriptions re-offer size and focus. A speculative
@@ -147,6 +157,9 @@ public final class Bridge {
             case .resize, .focused:
                 blocksRecovery = false
                 blocksUpgrade = false
+            case .document(let call) where call.update == nil:
+                blocksRecovery = false
+                blocksUpgrade = single
             case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox:
                 blocksRecovery = false
                 blocksUpgrade = single
@@ -162,6 +175,7 @@ public final class Bridge {
                     case .terminal: 20
                     case .review: 35
                     case .workspace: 125
+                    case .document: 42
                     }
                 deadline = .now + .seconds(seconds)
             }
@@ -508,21 +522,22 @@ public final class Bridge {
                 stream.tail.append(body)
                 while stream.tail.count >= 4 {
                     let size = Int(stream.tail.little(UInt32.self, at: 0))
-                    guard (1...(64 << 20)).contains(size) else { throw BridgeFailure.malformed }
+                    // Check the advertised size before waiting for the body.
+                    // One invalid project reply must not drop live terminals.
+                    guard (1...stream.payload.limit).contains(size) else {
+                        if stream.payload == .terminal { throw BridgeFailure.malformed }
+                        discard(id)
+                        stream.receive(.failure(size == 0 ? BridgeFailure.malformed : BridgeFailure.overflow))
+                        break
+                    }
                     guard stream.tail.count >= size + 4 else { break }
-                    // Project operations use one-shot streams. A malformed
-                    // response must not close an unrelated terminal.
                     let frame = stream.tail.dropFirst(4).prefix(size)
                     let result: Reply
-                    if stream.payload != .terminal {
-                        guard size <= 6 << 20 else {
-                            discard(id)
-                            stream.receive(.failure(BridgeFailure.overflow))
-                            break
-                        }
-                        result = stream.payload == .review ? .review(frame) : .workspace(frame)
-                    } else {
-                        result = try Reply.decode(frame)
+                    switch stream.payload {
+                    case .terminal: result = try Reply.decode(frame)
+                    case .review: result = .review(frame)
+                    case .workspace: result = .workspace(frame)
+                    case .document: result = .document(frame)
                     }
                     stream.tail.removeFirst(4 + size)
                     pendingBytes -= size + 4

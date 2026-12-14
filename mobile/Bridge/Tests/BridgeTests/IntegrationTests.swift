@@ -1095,6 +1095,41 @@ private func credentials() throws -> (Endpoint, Credential) {
     }
 
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
+    func projectFileWritesKeepTheTerminalResponsiveAndRespectOtherEdits() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let dir = try #require(env["MS_TEST_DIR"]) + "/Project files"
+        _ = try await link.session.run("git init -q -- " + Shell.quote(dir))
+        let name = "Orbit 🌖.swift"
+        let path = try await link.session.upload(Data("one\r\ntwo\r\n".utf8), name: name, folder: dir)
+        _ = try await link.session.run("cd " + Shell.quote(dir) + " && touch .env && ln -s .env link")
+        guard case .opened(let id) = try await client.request(.open(["/bin/cat"], dir)) else {
+            throw BridgeFailure.malformed
+        }
+        try link.watch(id)
+        try await link.wait { link.facts[id]?.folder == dir && link.first != nil && link.output.count >= link.snapshot }
+        let files = try await client.projectFiles(terminal: id, in: dir)
+        #expect(files.git && files.root == dir && files.contains(name) && !files.contains(".env"))
+        await #expect(throws: ProjectFileIssue.changed) {
+            try await client.projectFiles(terminal: id, in: dir + "/changed")
+        }
+        let original = try await client.openFile(name, in: files)
+        #expect(original.editable && original.crlf && original.text == "one\ntwo\n")
+        let content = String(repeating: "// Hello 🌎\n", count: 28_000)
+        async let saving = client.saveFile(original, text: content)
+        let times = try await echoes(link, id)
+        let saved = try await saving
+        #expect(times.count == 32 && saved.text == content && saved.crlf && saved.revision != original.revision)
+        let reopened = try await client.checkFile(saved)
+        #expect(reopened.text.utf8.elementsEqual(content.utf8) && reopened.revision == saved.revision)
+        _ = try await link.session.run("echo changed > " + Shell.quote(path))
+        await #expect(throws: ProjectFileIssue.conflict) { try await client.saveFile(saved, text: "overwritten") }
+        #expect(try await client.checkFile(saved).text == "changed\n")
+        #expect(try await client.request(.close(id, [])) == .done)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
     func reviewExactlyTheDisplayedDiffOnOneBridgeStream() async throws {
         let link = try await Link.connect()
         defer { link.stop() }
