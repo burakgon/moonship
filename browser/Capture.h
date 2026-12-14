@@ -27,5 +27,6 @@
 - (void)show;
 - (void)hide;
 - (void)update;
+- (BOOL)hasCover;
 - (BOOL)testClick:(NSString *)action;
 @end

@@ -1,13 +1,18 @@
 // Both the preview and the export draw the same vector paths in image
 // coordinates. Resizing the panel never moves a mark relative to the page.
 #import "Capture.h"
+#import "Markup.h"
 
 @interface Markup : NSView
 @property(nonatomic, strong) NSImage *image;
 @property(nonatomic, strong) NSMutableArray<NSMutableArray<NSValue *> *> *strokes;
 @property(nonatomic, strong) NSMutableArray<NSNumber *> *tools;
 @property(nonatomic, strong) NSSegmentedControl *tool;
-@property(nonatomic, strong) NSButton *undo;
+@property(nonatomic, strong) NSButton *undo, *redo;
+@property(nonatomic, strong) NSTextField *hint;
+@property(nonatomic, weak) Review *review;
+// Only this prefix is visible. A new mark discards the redo suffix.
+@property(nonatomic) NSUInteger applied, published;
 @property(nonatomic) BOOL drawing;
 - (NSData *)png;
 - (NSArray *)regions;
@@ -37,16 +42,40 @@
   return NSMakePoint(MAX(0, MIN(NSWidth(r), p.x - r.origin.x)) * factor,
                      MAX(0, MIN(NSHeight(r), p.y - r.origin.y)) * factor);
 }
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (void)refresh {
+  self.undo.enabled = !self.drawing && self.applied > 0;
+  self.redo.enabled = !self.drawing && self.applied < self.strokes.count;
+  if (self.tool.selectedSegment < 0 || self.tool.selectedSegment >= MarkCount)
+    self.tool.selectedSegment = MarkBox;
+  self.hint.stringValue = self.applied >= 100 ? @"100 marks · Undo to add more"
+                                              : @(markHints[self.tool.selectedSegment]);
+  self.needsDisplay = YES;
+}
+- (void)chooseTool:(id)sender {
+  [self.window makeFirstResponder:self];
+  [self refresh];
+}
 - (void)mouseDown:(NSEvent *)e {
   if (!NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.area) ||
-      self.strokes.count >= 100)
+      self.applied >= 100 || self.tool.selectedSegment < 0 ||
+      self.tool.selectedSegment >= MarkCount)
     return;
+  [self.window makeFirstResponder:self];
+  NSRange future = NSMakeRange(self.applied, self.strokes.count - self.applied);
+  if (self.published > self.applied)
+    self.published = NSNotFound;
+  [self.strokes removeObjectsInRange:future];
+  [self.tools removeObjectsInRange:future];
   self.drawing = YES;
   [self.strokes
       addObject:[NSMutableArray arrayWithObject:[NSValue valueWithPoint:[self position:e]]]];
   [self.tools addObject:@(self.tool.selectedSegment)];
-  self.undo.enabled = YES;
-  self.needsDisplay = YES;
+  self.applied++;
+  [self.review update];
+  [self refresh];
 }
 - (void)mouseDragged:(NSEvent *)e {
   if (!self.drawing)
@@ -54,9 +83,9 @@
   NSMutableArray *points = self.strokes.lastObject;
   NSInteger tool = self.tools.lastObject.integerValue;
   NSValue *point = [NSValue valueWithPoint:[self position:e]];
-  if (tool == 3)
+  if (tool == MarkPin)
     points[0] = point;
-  else if (tool != 2 && points.count > 1)
+  else if (tool != MarkPen && points.count > 1)
     points[1] = point;
   else if (points.count < 4096)
     [points addObject:point];
@@ -69,20 +98,34 @@
   self.drawing = NO;
   NSPoint a = self.strokes.lastObject.firstObject.pointValue;
   NSPoint b = self.strokes.lastObject.lastObject.pointValue;
-  if (self.tools.lastObject.integerValue < 2 && hypot(a.x - b.x, a.y - b.y) < 3)
-    self.tools[self.tools.count - 1] = @3; // A click always pins a location.
+  NSInteger tool = self.tools.lastObject.integerValue;
+  if ((tool == MarkBox || tool == MarkArrow) && hypot(a.x - b.x, a.y - b.y) < 3)
+    self.tools[self.applied - 1] = @(MarkPin);
+  [self refresh];
+}
+- (void)interrupt {
+  // Keep the final visible geometry, especially a cover, on focus loss.
+  self.drawing = NO;
+  [self refresh];
 }
 - (void)undoMark:(id)sender {
-  self.drawing = NO;
-  [self.strokes removeLastObject];
-  [self.tools removeLastObject];
-  self.undo.enabled = self.strokes.count > 0;
-  self.needsDisplay = YES;
+  if (!self.drawing && self.applied) {
+    self.applied--;
+    [self.review update];
+    [self chooseTool:nil];
+  }
+}
+- (void)redoMark:(id)sender {
+  if (!self.drawing && self.applied < self.strokes.count) {
+    self.applied++;
+    [self.review update];
+    [self chooseTool:nil];
+  }
 }
 - (NSArray *)regions {
   NSMutableArray *list = [NSMutableArray array];
   NSInteger pin = 0;
-  for (NSUInteger i = 0; i < self.strokes.count; i++) {
+  for (NSUInteger i = 0; i < self.applied; i++) {
     NSArray<NSValue *> *points = self.strokes[i];
     NSPoint a = points.firstObject.pointValue;
     CGFloat x = a.x, y = a.y, right = x, bottom = y;
@@ -94,16 +137,24 @@
       bottom = MAX(bottom, p.y);
     }
     int tool = self.tools[i].intValue;
+    if (tool == MarkCover) {
+      NSSize size = self.image.size;
+      CoveredArea area = coveredArea(x, y, right, bottom, size.width, size.height);
+      x = area.x;
+      y = area.y;
+      right = x + area.width;
+      bottom = y + area.height;
+    }
     NSMutableDictionary *entry = [@{
-      @"shape" : @[ @"box", @"arrow", @"pen", @"pin" ][tool],
+      @"shape" : @(markNames[tool]),
       @"x" : @(x),
       @"y" : @(y),
       @"width" : @(right - x),
       @"height" : @(bottom - y)
     } mutableCopy];
-    if (tool == 3)
+    if (tool == MarkPin)
       entry[@"number"] = @(++pin);
-    if (tool == 1) {
+    if (tool == MarkArrow) {
       NSPoint tip = points.lastObject.pointValue;
       entry[@"tip"] = @[ @(tip.x), @(tip.y) ];
     }
@@ -124,12 +175,18 @@
   CGFloat unit = MAX(1, MAX(size.width, size.height) / 950);
   NSColor *red = [NSColor colorWithSRGBRed:0.9 green:0.08 blue:0.19 alpha:1];
   NSInteger pin = 0;
-  for (NSUInteger i = 0; i < self.strokes.count; i++) {
+  for (NSUInteger i = 0; i < self.applied; i++) {
     NSArray<NSValue *> *points = self.strokes[i];
     NSPoint a = points.firstObject.pointValue, b = points.lastObject.pointValue;
     NSInteger tool = self.tools[i].integerValue;
+    if (tool == MarkCover) {
+      CoveredArea area = coveredArea(a.x, a.y, b.x, b.y, size.width, size.height);
+      [NSColor.blackColor setFill];
+      NSRectFill(NSMakeRect(area.x, area.y, area.width, area.height));
+      continue;
+    }
     NSBezierPath *path = [NSBezierPath bezierPath];
-    if (tool == 3) {
+    if (tool == MarkPin) {
       NSRect rect = NSMakeRect(a.x - 12 * unit, a.y - 12 * unit, 24 * unit, 24 * unit);
       path = [NSBezierPath bezierPathWithOvalInRect:rect];
       path.lineWidth = 3 * unit;
@@ -146,14 +203,14 @@
       [label drawAtPoint:NSMakePoint(a.x - s.width / 2, a.y - s.height / 2) withAttributes:attrs];
       continue;
     }
-    if (tool == 0) {
+    if (tool == MarkBox) {
       NSRect box = NSMakeRect(MIN(a.x, b.x), MIN(a.y, b.y), fabs(a.x - b.x), fabs(a.y - b.y));
       path = [NSBezierPath bezierPathWithRoundedRect:box xRadius:3 * unit yRadius:3 * unit];
     } else {
       [path moveToPoint:a];
       for (NSValue *value in points)
         [path lineToPoint:value.pointValue];
-      if (tool == 1) {
+      if (tool == MarkArrow) {
         CGFloat angle = atan2(b.y - a.y, b.x - a.x),
                 len = MIN(hypot(b.y - a.y, b.x - a.x) * 0.45, 16 * unit);
         for (int dir = -1; dir <= 1; dir += 2) {
@@ -197,10 +254,15 @@
                                                                 bitsPerPixel:0];
   if (!rep)
     return nil;
-  [NSGraphicsContext saveGraphicsState];
   NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-  NSGraphicsContext.currentContext =
-      [NSGraphicsContext graphicsContextWithCGContext:context.CGContext flipped:YES];
+  if (!context.CGContext)
+    return nil;
+  NSGraphicsContext *flipped = [NSGraphicsContext graphicsContextWithCGContext:context.CGContext
+                                                                       flipped:YES];
+  if (!flipped)
+    return nil;
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = flipped;
   NSAffineTransform *t = [NSAffineTransform transform];
   [t translateXBy:0 yBy:size.height];
   [t scaleXBy:1 yBy:-1];
@@ -214,6 +276,7 @@
 // The main app maps Command-W to Close Terminal. A capture never
 // forwards that command to the Terminal behind it.
 @interface ReviewPanel : NSPanel
+@property(nonatomic, weak) Markup *canvas;
 @end
 @implementation ReviewPanel
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
@@ -226,6 +289,15 @@
     [self performClose:nil];
     return YES;
   }
+  if (self.canvas && ![self.firstResponder isKindOfClass:NSTextView.class] &&
+      (flags & ~NSEventModifierFlagShift) == NSEventModifierFlagCommand &&
+      [event.charactersIgnoringModifiers.lowercaseString isEqual:@"z"]) {
+    if (flags & NSEventModifierFlagShift)
+      [self.canvas redoMark:nil];
+    else
+      [self.canvas undoMark:nil];
+    return YES;
+  }
   return [super performKeyEquivalent:event];
 }
 - (void)cancelOperation:(id)sender {
@@ -233,9 +305,9 @@
 }
 @end
 
-@interface Review ()
+@interface Review () <NSTextViewDelegate>
 @property(nonatomic, weak) Capture *capture;
-@property(nonatomic, strong) NSPanel *panel;
+@property(nonatomic, strong) ReviewPanel *panel;
 @property(nonatomic, strong) Markup *canvas;
 @property(nonatomic, strong) NSView *preview;
 @property(nonatomic, strong) id<MoonshipVideo> video;
@@ -283,37 +355,51 @@
     preview = [video preview:frame];
   } else {
     self.canvas = [[Markup alloc] initWithFrame:frame];
+    self.panel.canvas = self.canvas;
+    self.canvas.review = self;
     self.canvas.strokes = [NSMutableArray array];
     self.canvas.tools = [NSMutableArray array];
     self.canvas.image = [[NSImage alloc] initWithData:data];
     NSImageRep *rep = self.canvas.image.representations.firstObject;
+    if (!rep || rep.pixelsWide <= 0 || rep.pixelsHigh <= 0)
+      return nil;
     self.canvas.image.size = NSMakeSize(rep.pixelsWide, rep.pixelsHigh);
     self.canvas.accessibilityLabel =
-        @"Annotation canvas. Click to pin a point or drag to mark a region.";
+        @"Annotation canvas. Drag to mark a region. Use Cover to hide pixels in the image.";
     preview = self.canvas;
+    NSMutableArray *labels = [NSMutableArray array];
+    for (int i = 0; i < MarkCount; i++)
+      [labels addObject:@(markLabels[i])];
     NSSegmentedControl *tool =
-        [NSSegmentedControl segmentedControlWithLabels:@[ @"Box", @"Arrow", @"Pen", @"Pin" ]
+        [NSSegmentedControl segmentedControlWithLabels:labels
                                           trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                target:nil
-                                                action:nil];
-    tool.frame = NSMakeRect(13, 568, 296, 29);
+                                                target:self.canvas
+                                                action:@selector(chooseTool:)];
+    tool.frame = NSMakeRect(13, 568, 318, 29);
+    for (int i = 0; i < MarkCount; i++)
+      [tool setToolTip:@(markHints[i]) forSegment:i];
     tool.selectedSegment = 0;
     tool.autoresizingMask = NSViewMinYMargin;
     tool.accessibilityLabel = @"Drawing tool";
     [view addSubview:tool];
     self.canvas.tool = tool;
-    NSButton *undo = [self button:@"Undo" x:318 y:566 w:70 action:@selector(undoMark:)];
-    undo.target = self.canvas;
-    undo.enabled = NO;
-    undo.autoresizingMask = NSViewMinYMargin;
-    self.canvas.undo = undo;
-    NSTextField *hint = [NSTextField labelWithString:@"Drag to draw  ·  Click to place a pin"];
+    self.canvas.undo = [self button:@"Undo" x:340 y:566 w:70 action:@selector(undoMark:)];
+    self.canvas.redo = [self button:@"Redo" x:411 y:566 w:70 action:@selector(redoMark:)];
+    self.canvas.undo.toolTip = @"Undo mark (⌘Z)";
+    self.canvas.redo.toolTip = @"Redo mark (⇧⌘Z)";
+    for (NSButton *button in @[ self.canvas.undo, self.canvas.redo ]) {
+      button.target = self.canvas;
+      button.autoresizingMask = NSViewMinYMargin;
+    }
+    NSTextField *hint = [NSTextField labelWithString:@""];
     hint.textColor = NSColor.secondaryLabelColor;
     hint.font = [NSFont systemFontOfSize:12];
     hint.alignment = NSTextAlignmentRight;
-    hint.frame = NSMakeRect(402, 573, 400, 17);
+    hint.frame = NSMakeRect(489, 573, 313, 17);
     hint.autoresizingMask = NSViewMinYMargin | NSViewWidthSizable;
     [view addSubview:hint];
+    self.canvas.hint = hint;
+    [self.canvas refresh];
   }
   self.preview = preview;
   preview.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -333,6 +419,7 @@
   self.note.font = [NSFont systemFontOfSize:13];
   self.note.allowsUndo = YES;
   self.note.accessibilityLabel = @"Note for the agent";
+  self.note.delegate = self;
   [view addSubview:scroll];
   self.discard = [self button:@"Discard" x:12 y:10 w:86 action:@selector(discard:)];
   [self button:@"Save…" x:100 y:10 w:80 action:@selector(save:)].keyEquivalent = @"s";
@@ -344,23 +431,52 @@
   for (NSButton *button in @[ self.share, self.unshare, self.prompt ])
     button.autoresizingMask = NSViewMinXMargin;
   self.share.bezelColor = NSColor.controlAccentColor;
+  self.unshare.toolTip =
+      @"Stop agents from retrieving this share. Files already saved are unchanged.";
   self.prompt.toolTip = @"Copy a request for the agent. Nothing is sent to the Terminal.";
   [self update];
   return self;
 }
+- (void)textDidChange:(NSNotification *)notification {
+  [self update];
+}
+- (BOOL)hasCover {
+  for (NSUInteger i = 0; i < self.canvas.applied; i++)
+    if (self.canvas.tools[i].integerValue == MarkCover)
+      return YES;
+  return NO;
+}
+- (BOOL)pendingEdits {
+  return self.capture.feedback && (self.canvas.applied != self.canvas.published ||
+                                   ![self.note.string isEqual:self.capture.feedback[@"note"]]);
+}
 - (void)update {
   BOOL shared = self.capture.feedback != nil;
+  BOOL pending = self.pendingEdits;
   self.share.title = shared ? @"Update Share" : @"Share with Agents";
-  self.prompt.hidden = self.unshare.hidden = !shared;
-  self.status.stringValue = shared ? @"Shared with all Moonship agents  ·  Update to include edits"
-                                   : @"Draft  ·  Share the capture and note with all Moonship agents";
-  self.status.textColor = shared ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
-  self.status.frame =
-      NSMakeRect(18, 104, NSWidth(self.panel.contentView.bounds) - 36, 19);
-  self.discard.title = shared ? @"Done" : @"Discard";
-  self.discard.toolTip =
-      shared ? @"Keep the shared version and close the editor. Revoke removes agent access."
-             : @"Delete this draft";
+  self.share.enabled = !shared || pending;
+  self.prompt.hidden = !shared || pending;
+  self.unshare.hidden = !shared;
+  if (pending)
+    self.status.stringValue =
+        @"Agents still see the previous version. Choose Update Share or Revoke.";
+  else if (self.hasCover)
+    self.status.stringValue =
+        shared ? @"Shared with all agents without the URL. The live tab is still accessible."
+               : @"Draft  ·  All agents will see the image and note. Cover leaves the live tab "
+                 @"accessible.";
+  else
+    self.status.stringValue =
+        shared ? @"Shared with all Moonship agents"
+               : @"Draft  ·  Share the capture, URL and note with all Moonship agents";
+  self.status.textColor = pending ? NSColor.labelColor : NSColor.secondaryLabelColor;
+  self.status.font = [NSFont systemFontOfSize:12
+                                       weight:pending ? NSFontWeightSemibold : NSFontWeightMedium];
+  self.status.frame = NSMakeRect(18, 104, NSWidth(self.panel.contentView.bounds) - 36, 19);
+  self.discard.title = pending ? @"Hide" : shared ? @"Done" : @"Discard";
+  self.discard.toolTip = pending  ? @"Keep this draft for later. The previous version stays shared."
+                         : shared ? @"Keep the shared version and close the editor."
+                                  : @"Delete this draft";
 }
 - (void)show {
   NSWindow *owner = self.capture.page.nativeWindow;
@@ -381,7 +497,11 @@
     [self.panel makeKeyAndOrderFront:nil];
   }
 }
+- (void)windowDidResignKey:(NSNotification *)notification {
+  [self.canvas interrupt];
+}
 - (void)hide {
+  [self.canvas interrupt];
   [self.video pause];
   [self.panel.parentWindow removeChildWindow:self.panel];
   [self.panel orderOut:nil];
@@ -391,32 +511,50 @@
   return NO;
 }
 - (void)discard:(id)sender {
-  [self.capture perform:@"discard"];
+  if (self.pendingEdits)
+    [self hide];
+  else
+    [self.capture perform:@"discard"];
 }
 - (NSData *)attachment {
-  NSData *data = self.canvas.strokes.count ? self.canvas.png : self.data;
+  if (self.canvas.drawing) {
+    self.status.stringValue = @"Finish drawing before exporting.";
+    return nil;
+  }
+  NSData *data = self.canvas.applied ? self.canvas.png : self.data;
   if (!data.length || data.length > 32 * 1024 * 1024) {
     self.status.stringValue = @"Could not export this capture. Try a smaller viewport.";
     return nil;
   }
   return data;
 }
+- (void)exportStatus:(NSString *)result {
+  self.status.stringValue =
+      self.pendingEdits
+          ? [result stringByAppendingString:@"  ·  Agents still see the previous version."]
+          : result;
+}
 - (void)copyImage:(id)sender {
   NSData *data = self.attachment;
   if (!data)
     return;
   [NSPasteboard.generalPasteboard clearContents];
-  [NSPasteboard.generalPasteboard setData:data forType:NSPasteboardTypePNG];
-  self.status.stringValue = @"Image copied";
+  BOOL copied = [NSPasteboard.generalPasteboard setData:data forType:NSPasteboardTypePNG];
+  [self exportStatus:copied ? @"Image copied" : @"Could not copy the image"];
 }
 - (void)copyRequest:(id)sender {
+  if (!self.capture.feedback || self.pendingEdits)
+    return;
   int page = self.capture.page.number;
   NSString *prompt = [NSString
       stringWithFormat:@"Review my shared %@ and note using `moonship browser feedback %d`, then "
                        @"fetch the attachment with `moonship browser attachment %d %@ "
-                       @"./moonship-%@.%@`. Check the live page before making changes.",
+                       @"./moonship-%@.%@`. %@",
                        self.capture.feedback[@"kind"], page, page, self.capture.feedback[@"id"],
-                       self.capture.feedback[@"id"], self.capture.feedback[@"kind"]];
+                       self.capture.feedback[@"id"], self.capture.feedback[@"kind"],
+                       self.hasCover
+                           ? @"Respect the covered areas. Do not look up the hidden details."
+                           : @"Check the live page before making changes."];
   [NSPasteboard.generalPasteboard clearContents];
   [NSPasteboard.generalPasteboard setString:prompt forType:NSPasteboardTypeString];
   self.status.stringValue = @"Request copied  ·  Paste it into your agent conversation";
@@ -431,15 +569,16 @@
                completionHandler:^(NSModalResponse answer) {
                  if (answer == NSModalResponseOK) {
                    NSError *error;
-                   self.status.stringValue = [data writeToURL:save.URL
-                                                      options:NSDataWritingAtomic
-                                                        error:&error]
-                                                 ? @"Capture saved"
-                                                 : error.localizedDescription;
+                   if ([data writeToURL:save.URL options:NSDataWritingAtomic error:&error])
+                     [self exportStatus:@"Capture saved"];
+                   else
+                     self.status.stringValue = error.localizedDescription;
                  }
                }];
 }
 - (void)share:(id)sender {
+  if (self.capture.feedback && !self.pendingEdits)
+    return;
   if (self.note.string.length > 8192) {
     self.status.stringValue = @"Shorten the note to 8,192 characters or fewer.";
     return;
@@ -454,6 +593,7 @@
     details[@"height"] = @(self.canvas.image.size.height);
     details[@"regions"] = self.canvas.regions;
   }
+  self.canvas.published = self.canvas.applied;
   [self.capture publish:data details:details];
 }
 - (void)revoke:(id)sender {
@@ -462,14 +602,23 @@
 - (BOOL)testClick:(NSString *)action {
   if (!self.panel.isVisible)
     return NO;
-  NSInteger tool = [@[ @"box", @"arrow", @"pen", @"pin" ] indexOfObject:action];
-  if (tool != NSNotFound && self.canvas) {
+  BOOL tap = [action isEqual:@"cover-tap"], hold = [action isEqual:@"cover-drag"];
+  int tool = (tap || hold) ? MarkCover : 0;
+  while (tool < MarkCount && !tap && !hold && ![action isEqual:@(markNames[tool])])
+    tool++;
+  if (tool < MarkCount && self.canvas) {
     self.canvas.tool.selectedSegment = tool;
+    [self.canvas chooseTool:nil];
     NSRect area = self.canvas.area;
     for (NSNumber *event in @[
            @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseDragged), @(NSEventTypeLeftMouseUp)
          ]) {
-      CGFloat fraction = event.integerValue == NSEventTypeLeftMouseDown ? 0.1 : 0.6;
+      if (hold && event.integerValue == NSEventTypeLeftMouseUp)
+        break;
+      BOOL start = event.integerValue == NSEventTypeLeftMouseDown;
+      CGFloat fraction = tap                 ? 0.8
+                         : tool == MarkCover ? (start ? 0.61 : 0.17)
+                                             : (start ? 0.1 : 0.6);
       NSPoint p = NSMakePoint(area.origin.x + fraction * area.size.width,
                               area.origin.y + fraction * area.size.height);
       NSEvent *e = [NSEvent mouseEventWithType:event.integerValue
@@ -484,6 +633,12 @@
       [self.panel sendEvent:e];
     }
     return YES;
+  }
+  if ([action isEqual:@"pending"] || [action isEqual:@"current"]) {
+    BOOL pending = [action isEqual:@"pending"];
+    return self.capture.feedback && self.pendingEdits == pending && self.prompt.hidden == pending &&
+           self.share.enabled == pending && !self.unshare.hidden &&
+           [self.discard.title isEqual:pending ? @"Hide" : @"Done"];
   }
   if ([action isEqual:@"dismiss"] || [action isEqual:@"close"]) {
     BOOL escape = [action isEqual:@"dismiss"];
@@ -500,15 +655,33 @@
                                        keyCode:escape ? 53 : 13];
     return [self.panel performKeyEquivalent:event] && !self.panel.visible;
   }
-  if ([action isEqual:@"undo"] && self.canvas) {
-    [self.canvas.undo performClick:nil];
+  if (([action isEqual:@"undo"] || [action isEqual:@"redo"]) && self.canvas) {
+    NSButton *button = [action isEqual:@"redo"] ? self.canvas.redo : self.canvas.undo;
+    if (button.enabled)
+      [button performClick:nil];
     return YES;
+  }
+  if (([action isEqual:@"undo-key"] || [action isEqual:@"redo-key"]) && self.canvas) {
+    NSUInteger flags = NSEventModifierFlagCommand;
+    if ([action isEqual:@"redo-key"])
+      flags |= NSEventModifierFlagShift;
+    NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                    location:NSZeroPoint
+                               modifierFlags:flags
+                                   timestamp:NSProcessInfo.processInfo.systemUptime
+                                windowNumber:self.panel.windowNumber
+                                     context:nil
+                                  characters:@"z"
+                 charactersIgnoringModifiers:@"z"
+                                   isARepeat:NO
+                                     keyCode:6];
+    return [self.panel performKeyEquivalent:key];
   }
   NSButton *button =
       @{@"share" : self.share, @"discard" : self.discard, @"revoke" : self.unshare}[action];
   if (!button || button.hidden)
     return NO;
-  if (button == self.share)
+  if (button == self.share && !self.capture.feedback)
     self.note.string = @"Gönder düğmesini kontrol et 🌙";
   [button performClick:nil];
   return YES;

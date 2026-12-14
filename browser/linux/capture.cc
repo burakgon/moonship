@@ -2,6 +2,7 @@
 // Chromium already painted for the pane, so nothing is rendered twice.
 // User drafts stay local until an explicit, revision-specific share.
 #include "page.h"
+#include "../Markup.h"
 
 #include <algorithm>
 #include <atomic>
@@ -478,14 +479,16 @@ struct Review {
   std::string data;
   std::shared_ptr<Movie> video;
   int width = 0, height = 0, tool = 0;
+  // Undo and redo only move this boundary. A new stroke replaces the suffix.
+  size_t applied = 0, published = 0;
   std::vector<std::vector<Point>> strokes;
   std::vector<int> tools;
   bool drawing = false, visible = false;
-  std::string note, message;
+  std::string note;
   cairo_surface_t *image = nullptr;
   GtkWidget *window = nullptr, *canvas = nullptr, *status = nullptr, *text = nullptr,
             *share = nullptr, *prompt = nullptr, *unshare = nullptr, *discard = nullptr,
-            *undo = nullptr, *preview = nullptr;
+            *undo = nullptr, *redo = nullptr, *hint = nullptr, *preview = nullptr;
   double startX = 0, startY = 0;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
@@ -505,15 +508,33 @@ struct Review {
     if (canvas)
       gtk_widget_queue_draw(canvas);
     if (undo)
-      gtk_widget_set_sensitive(undo, !strokes.empty());
+      gtk_widget_set_sensitive(undo, !drawing && applied > 0);
+    if (redo)
+      gtk_widget_set_sensitive(redo, !drawing && applied < strokes.size());
+    if (hint)
+      gtk_label_set_text(GTK_LABEL(hint),
+                         applied >= 100 ? "100 marks · Undo to add more" : markHints[tool]);
+  }
+  void interrupt() {
+    // Keep the last visible geometry if the gesture was cancelled.
+    drawing = false;
+    redraw();
   }
   // Positions are in the image's own pixels.
   void down(double x, double y) {
-    if (strokes.size() >= 100)
+    if (applied >= 100)
       return;
+    if (canvas)
+      gtk_widget_grab_focus(canvas);
+    if (published > applied)
+      published = SIZE_MAX;
+    strokes.resize(applied);
+    tools.resize(applied);
     drawing = true;
     strokes.push_back({Point(x, y)});
     tools.push_back(tool);
+    applied++;
+    update();
     redraw();
   }
   void drag(double x, double y) {
@@ -521,9 +542,9 @@ struct Review {
       return;
     auto &points = strokes.back();
     int kind = tools.back();
-    if (kind == 3)
+    if (kind == MarkPin)
       points[0] = Point(x, y);
-    else if (kind != 2 && points.size() > 1)
+    else if (kind != MarkPen && points.size() > 1)
       points[1] = Point(x, y);
     else if (points.size() < 4096)
       points.push_back(Point(x, y));
@@ -535,23 +556,35 @@ struct Review {
     drag(x, y);
     drawing = false;
     Point a = strokes.back().front(), b = strokes.back().back();
-    if (tools.back() < 2 && hypot(a.first - b.first, a.second - b.second) < 3)
-      tools.back() = 3; // A click always pins a location.
+    if ((tools.back() == MarkBox || tools.back() == MarkArrow) &&
+        hypot(a.first - b.first, a.second - b.second) < 3)
+      tools.back() = MarkPin;
     redraw();
   }
-  void undoMark() {
-    drawing = false;
-    if (!strokes.empty()) {
-      strokes.pop_back();
-      tools.pop_back();
-    }
+  void history(bool forward) {
+    if (drawing || (forward ? applied >= strokes.size() : applied == 0))
+      return;
+    if (forward)
+      applied++;
+    else
+      applied--;
+    if (canvas)
+      gtk_widget_grab_focus(canvas);
+    update();
     redraw();
+  }
+  bool historyKey(guint keyval, unsigned held) {
+    if (video || gdk_keyval_to_lower(keyval) != 'z' ||
+        (held != GDK_CONTROL_MASK && held != (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) ||
+        (text && gtk_widget_has_focus(text)))
+      return false;
+    history(held & GDK_SHIFT_MASK);
+    return true;
   }
   Json regions() {
-    static const char *shapes[] = {"box", "arrow", "pen", "pin"};
     Json list = Json::array();
     int pin = 0;
-    for (size_t i = 0; i < strokes.size(); i++) {
+    for (size_t i = 0; i < applied; i++) {
       auto &points = strokes[i];
       double x = points[0].first, y = points[0].second, right = x, bottom = y;
       for (auto &p : points) {
@@ -561,15 +594,22 @@ struct Review {
         bottom = MAX(bottom, p.second);
       }
       int kind = tools[i];
+      if (kind == MarkCover) {
+        CoveredArea area = coveredArea(x, y, right, bottom, width, height);
+        x = area.x;
+        y = area.y;
+        right = x + area.width;
+        bottom = y + area.height;
+      }
       Json entry = Json::object();
-      entry.set("shape", shapes[kind]);
+      entry.set("shape", markNames[kind]);
       entry.set("x", x);
       entry.set("y", y);
       entry.set("width", right - x);
       entry.set("height", bottom - y);
-      if (kind == 3)
+      if (kind == MarkPin)
         entry.set("number", ++pin);
-      if (kind == 1) {
+      if (kind == MarkArrow) {
         Json tip = Json::array();
         tip.push(points.back().first);
         tip.push(points.back().second);
@@ -594,12 +634,19 @@ struct Review {
     int pin = 0;
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    for (size_t i = 0; i < strokes.size(); i++) {
+    for (size_t i = 0; i < applied; i++) {
       auto &points = strokes[i];
       Point a = points.front(), b = points.back();
       int kind = tools[i];
       cairo_new_path(cr);
-      if (kind == 3) {
+      if (kind == MarkCover) {
+        CoveredArea area = coveredArea(a.first, a.second, b.first, b.second, width, height);
+        cairo_set_source_rgb(cr, 0, 0, 0);
+        cairo_rectangle(cr, area.x, area.y, area.width, area.height);
+        cairo_fill(cr);
+        continue;
+      }
+      if (kind == MarkPin) {
         cairo_arc(cr, a.first, a.second, 12 * unit, 0, 2 * G_PI);
         cairo_set_line_width(cr, 3 * unit);
         cairo_set_source_rgb(cr, 1, 1, 1);
@@ -621,7 +668,7 @@ struct Review {
         g_object_unref(layout);
         continue;
       }
-      if (kind == 0) {
+      if (kind == MarkBox) {
         double x = MIN(a.first, b.first), y = MIN(a.second, b.second);
         double w = fabs(a.first - b.first), h = fabs(a.second - b.second);
         double r = MIN(3 * unit, MIN(w, h) / 2);
@@ -635,7 +682,7 @@ struct Review {
         cairo_move_to(cr, a.first, a.second);
         for (auto &p : points)
           cairo_line_to(cr, p.first, p.second);
-        if (kind == 1) {
+        if (kind == MarkArrow) {
           double angle = atan2(b.second - a.second, b.first - a.first);
           double length = MIN(hypot(b.second - a.second, b.first - a.first) * 0.45, 16 * unit);
           for (int dir = -1; dir <= 1; dir += 2) {
@@ -656,42 +703,57 @@ struct Review {
   }
   std::string png() {
     std::string out;
-    if (width < 1 || height < 1)
+    if (width < 1 || height < 1 || !surface())
       return out;
     cairo_surface_t *flat = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
     cairo_t *cr = cairo_create(flat);
     paint(cr);
+    bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
     cairo_destroy(cr);
-    if (!encodePNG(flat, out))
+    if (!ok || !encodePNG(flat, out))
       out.clear();
     cairo_surface_destroy(flat);
     return out;
   }
   void say(const std::string &words, bool accent = false) {
-    message = words;
     if (!status)
       return;
     char *escaped = g_markup_escape_text(words.c_str(), -1);
-    std::string markup = accent ? std::string("<span foreground=\"#4f7dff\">") + escaped + "</span>"
-                                : std::string("<span alpha=\"70%\">") + escaped + "</span>";
+    std::string markup = accent ? std::string("<b>") + escaped + "</b>"
+                                : std::string("<span alpha=\"85%\">") + escaped + "</span>";
     gtk_label_set_markup(GTK_LABEL(status), markup.c_str());
     g_free(escaped);
   }
+  bool hasCover() const {
+    auto end = tools.begin() + applied;
+    return std::find(tools.begin(), end, MarkCover) != end;
+  }
   bool shared() { return !capture->feedback.isNull(); }
+  bool pendingEdits() {
+    return shared() && (applied != published || noteText() != capture->feedback["note"].str());
+  }
   void update() {
-    bool on = shared();
-    say(on ? "Shared with all Moonship agents  ·  Update to include edits"
-           : "Draft  ·  Share the capture and note with all Moonship agents",
-        on);
-    if (!window)
+    bool on = shared(), pending = pendingEdits();
+    if (pending)
+      say("Agents still see the previous version. Choose Update Share or Revoke.", true);
+    else if (hasCover())
+      say(on ? "Shared with all agents without the URL. The live tab is still accessible."
+             : "Draft  ·  All agents will see the image and note. Cover leaves the live tab "
+               "accessible.");
+    else
+      say(on ? "Shared with all Moonship agents"
+             : "Draft  ·  Share the capture, URL and note with all Moonship agents");
+    if (!share)
       return;
     gtk_button_set_label(GTK_BUTTON(share), on ? "Update Share" : "Share with Agents");
-    gtk_widget_set_visible(prompt, on);
+    gtk_widget_set_sensitive(share, !on || pending);
+    gtk_widget_set_visible(prompt, on && !pending);
     gtk_widget_set_visible(unshare, on);
-    gtk_button_set_label(GTK_BUTTON(discard), on ? "Done" : "Discard");
+    gtk_button_set_label(GTK_BUTTON(discard), pending ? "Hide" : on ? "Done" : "Discard");
     gtk_widget_set_tooltip_text(
-        discard, on ? "Keep the shared version and close the editor. Revoke removes agent access."
-                    : "Delete this draft");
+        discard, pending ? "Keep this draft for later. The previous version stays shared."
+                 : on    ? "Keep the shared version and close the editor."
+                         : "Delete this draft");
   }
   std::string noteText() {
     if (text) {
@@ -705,7 +767,11 @@ struct Review {
     return note;
   }
   std::string attachment() {
-    std::string out = strokes.empty() ? data : png();
+    if (drawing) {
+      say("Finish drawing before exporting.");
+      return {};
+    }
+    std::string out = applied ? png() : data;
     if (out.empty() || out.size() > kLimit) {
       say("Could not export this capture. Try a smaller viewport.");
       out.clear();
@@ -713,6 +779,8 @@ struct Review {
     return out;
   }
   void shareNow() {
+    if (shared() && !pendingEdits())
+      return;
     std::string words = noteText();
     if (g_utf8_strlen(words.c_str(), -1) > 8192) {
       say("Shorten the note to 8,192 characters or fewer.");
@@ -729,20 +797,27 @@ struct Review {
       details.set("height", height);
       details.set("regions", regions());
     }
+    published = applied;
     capture->publish(bytes, details);
   }
   void copyRequest() {
-    if (!shared())
+    if (!shared() || pendingEdits())
       return;
     const Json &feedback = capture->feedback;
     std::string page = std::to_string(capture->page->number), id = feedback["id"].str(),
                 kind = feedback["kind"].str();
-    std::string request = "Review my shared " + kind + " and note using `moonship browser feedback " +
-                          page + "`, then fetch the attachment with `moonship browser attachment " +
-                          page + " " + id + " ./moonship-" + id + "." + kind +
-                          "`. Check the live page before making changes.";
+    std::string request =
+        "Review my shared " + kind + " and note using `moonship browser feedback " + page +
+        "`, then fetch the attachment with `moonship browser attachment " + page + " " + id +
+        " ./moonship-" + id + "." + kind + "`. " +
+        (hasCover() ? "Respect the covered areas. Do not look up the hidden details."
+                    : "Check the live page before making changes.");
     gdk_clipboard_set_text(gdk_display_get_clipboard(gdk_display_get_default()), request.c_str());
     say("Request copied  ·  Paste it into your agent conversation");
+  }
+  void exportStatus(const std::string &result) {
+    bool pending = pendingEdits();
+    say(pending ? result + "  ·  Agents still see the previous version." : result, pending);
   }
   void copyImage() {
     std::string bytes = attachment();
@@ -755,7 +830,7 @@ struct Review {
       return;
     gdk_clipboard_set_texture(gdk_display_get_clipboard(gdk_display_get_default()), texture);
     g_object_unref(texture);
-    say("Image copied");
+    exportStatus("Image copied");
   }
   void save();
   void build();
@@ -774,7 +849,13 @@ struct Review {
   // The window is gone. The draft, its marks and its note remain.
   void closed() {
     noteText();
-    window = canvas = status = text = share = prompt = unshare = discard = undo = preview = nullptr;
+    if (text)
+      g_signal_handlers_disconnect_by_data(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), this);
+    if (preview && GTK_IS_VIDEO(preview))
+      if (auto *stream = gtk_video_get_media_stream(GTK_VIDEO(preview)))
+        g_signal_handlers_disconnect_by_data(stream, this);
+    window = canvas = status = text = share = prompt = unshare = discard = nullptr;
+    undo = redo = hint = preview = nullptr;
     visible = false;
     drawing = false;
     g_clear_pointer(&image, cairo_surface_destroy);
@@ -790,31 +871,42 @@ struct Review {
   bool testClick(const std::string &action) {
     if (!visible)
       return false;
-    static const char *names[] = {"box", "arrow", "pen", "pin"};
-    for (int i = 0; i < 4; i++)
-      if (action == names[i] && !video) {
+    bool tap = action == "cover-tap", hold = action == "cover-drag";
+    for (int i = 0; i < MarkCount; i++)
+      if (!video && (action == markNames[i] || ((tap || hold) && i == MarkCover))) {
         tool = i;
-        down(0.1 * width, 0.1 * height);
-        drag(0.6 * width, 0.6 * height);
-        up(0.6 * width, 0.6 * height);
+        double from = tap ? 0.8 : i == MarkCover ? 0.61 : 0.1;
+        double to = tap ? 0.8 : i == MarkCover ? 0.17 : 0.6;
+        down(from * width, from * height);
+        drag(to * width, to * height);
+        if (!hold)
+          up(to * width, to * height);
         return true;
       }
     if (action == "dismiss" || action == "close") {
       hide();
       return !visible;
     }
-    if (action == "undo" && !video) {
-      undoMark();
+    if ((action == "undo" || action == "redo") && !video) {
+      history(action == "redo");
       return true;
     }
+    if (action == "undo-key" || action == "redo-key")
+      return historyKey(GDK_KEY_z, GDK_CONTROL_MASK | (action == "redo-key" ? GDK_SHIFT_MASK : 0));
     if (action == "share") {
-      note = "Gönder düğmesini kontrol et 🌙";
+      if (!shared())
+        note = "Gönder düğmesini kontrol et 🌙";
       shareNow();
       return true;
     }
     Capture *owner = capture;
+    if (action == "pending" || action == "current")
+      return shared() && pendingEdits() == (action == "pending");
     if (action == "discard") {
-      owner->perform("discard");
+      if (pendingEdits())
+        hide();
+      else
+        owner->perform("discard");
       return true;
     }
     if (action == "revoke" && shared()) {
@@ -837,13 +929,21 @@ void canvasDraw(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer data) {
   cairo_paint(cr);
   double x, y, scale;
   area(r, w, h, x, y, scale);
-  cairo_translate(cr, x, y);
-  cairo_scale(cr, scale, scale);
-  r->paint(cr);
+  if (scale > 0) {
+    cairo_translate(cr, x, y);
+    cairo_scale(cr, scale, scale);
+    r->paint(cr);
+  }
 }
 bool canvasPoint(Review *r, double px, double py, double &ix, double &iy) {
   double x, y, scale;
+  if (!r->canvas)
+    return false;
   area(r, gtk_widget_get_width(r->canvas), gtk_widget_get_height(r->canvas), x, y, scale);
+  if (scale <= 0) {
+    r->interrupt();
+    return false;
+  }
   bool inside = px >= x && py >= y && px <= x + r->width * scale && py <= y + r->height * scale;
   ix = CLAMP(px - x, 0.0, r->width * scale) / scale;
   iy = CLAMP(py - y, 0.0, r->height * scale) / scale;
@@ -859,19 +959,26 @@ void dragBegin(GtkGestureDrag *, double x, double y, gpointer data) {
 }
 void dragUpdate(GtkGestureDrag *, double dx, double dy, gpointer data) {
   Review *r = (Review *)data;
-  double ix, iy;
+  if (!r->drawing)
+    return;
+  double ix = 0, iy = 0;
   canvasPoint(r, r->startX + dx, r->startY + dy, ix, iy);
   r->drag(ix, iy);
 }
 void dragEnd(GtkGestureDrag *, double dx, double dy, gpointer data) {
   Review *r = (Review *)data;
-  double ix, iy;
+  if (!r->drawing)
+    return;
+  double ix = 0, iy = 0;
   canvasPoint(r, r->startX + dx, r->startY + dy, ix, iy);
   r->up(ix, iy);
 }
 void toolChosen(GtkToggleButton *button, gpointer data) {
-  if (gtk_toggle_button_get_active(button))
-    ((Review *)data)->tool = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "moonship-tool"));
+  if (gtk_toggle_button_get_active(button)) {
+    Review *r = (Review *)data;
+    r->tool = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "moonship-tool"));
+    r->redraw();
+  }
 }
 // A button may end the review it belongs to. Leave its handler first.
 void later(Review *r, std::function<void(Review *)> work) {
@@ -886,8 +993,8 @@ void clicked(GtkButton *button, gpointer data) {
   std::string action = (const char *)g_object_get_data(G_OBJECT(button), "moonship-action");
   later(r, [action](Review *r) {
     Capture *owner = r->capture;
-    if (action == "undo")
-      r->undoMark();
+    if (action == "undo" || action == "redo")
+      r->history(action == "redo");
     else if (action == "share")
       r->shareNow();
     else if (action == "copy-image")
@@ -896,6 +1003,8 @@ void clicked(GtkButton *button, gpointer data) {
       r->copyRequest();
     else if (action == "save")
       r->save();
+    else if (action == "discard" && r->pendingEdits())
+      r->hide();
     else if (action == "discard")
       owner->perform("discard");
     else if (action == "revoke")
@@ -911,6 +1020,8 @@ gboolean reviewKey(GtkEventControllerKey *, guint keyval, guint, GdkModifierType
                    gpointer data) {
   Review *r = (Review *)data;
   unsigned held = state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
+  if (r->historyKey(keyval, held))
+    return TRUE;
   if ((!held && keyval == GDK_KEY_Escape) ||
       (held == GDK_CONTROL_MASK && gdk_keyval_to_lower(keyval) == 'w')) {
     if (r->window)
@@ -940,6 +1051,8 @@ void posterInstead(Review *r) {
   g_mutex_unlock(&r->video->lock);
   gtk_widget_set_vexpand(picture, TRUE);
   gtk_box_insert_child_after(GTK_BOX(box), picture, r->preview);
+  if (auto *stream = gtk_video_get_media_stream(GTK_VIDEO(r->preview)))
+    g_signal_handlers_disconnect_by_data(stream, r);
   gtk_box_remove(GTK_BOX(box), r->preview);
   r->preview = picture;
   r->say("First frame shown. Save the clip to play it in a video player.");
@@ -979,8 +1092,12 @@ void Review::save() {
               auto *saving = (Saving *)data;
               GError *error = nullptr;
               bool ok = g_file_replace_contents_finish(G_FILE(source), result, nullptr, &error);
-              if (*saving->alive)
-                saving->review->say(ok ? "Capture saved" : error ? error->message : "Not saved");
+              if (*saving->alive) {
+                if (ok)
+                  saving->review->exportStatus("Capture saved");
+                else
+                  saving->review->say(error ? error->message : "Not saved");
+              }
               g_clear_error(&error);
               g_bytes_unref(saving->bytes);
               delete saving;
@@ -1013,10 +1130,10 @@ void Review::build() {
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *choices = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(choices, "linked");
-    static const char *names[] = {"Box", "Arrow", "Pen", "Pin"};
     GtkWidget *first = nullptr;
-    for (int i = 0; i < 4; i++) {
-      GtkWidget *choice = gtk_toggle_button_new_with_label(names[i]);
+    for (int i = 0; i < MarkCount; i++) {
+      GtkWidget *choice = gtk_toggle_button_new_with_label(markLabels[i]);
+      gtk_widget_set_tooltip_text(choice, markHints[i]);
       if (first)
         gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(choice), GTK_TOGGLE_BUTTON(first));
       else
@@ -1029,26 +1146,37 @@ void Review::build() {
     gtk_accessible_update_property(GTK_ACCESSIBLE(choices), GTK_ACCESSIBLE_PROPERTY_LABEL,
                                    "Drawing tool", -1);
     undo = button("Undo", "undo");
-    gtk_widget_set_sensitive(undo, !strokes.empty());
-    GtkWidget *hint = gtk_label_new("Drag to draw  ·  Click to place a pin");
+    redo = button("Redo", "redo");
+    gtk_widget_set_tooltip_text(undo, "Undo mark (Ctrl+Z)");
+    gtk_widget_set_tooltip_text(redo, "Redo mark (Ctrl+Shift+Z)");
+    hint = gtk_label_new("");
+    gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
+    redraw();
     gtk_widget_add_css_class(hint, "dim-label");
     gtk_widget_set_hexpand(hint, TRUE);
     gtk_label_set_xalign(GTK_LABEL(hint), 1);
     gtk_box_append(GTK_BOX(bar), choices);
     gtk_box_append(GTK_BOX(bar), undo);
+    gtk_box_append(GTK_BOX(bar), redo);
     gtk_box_append(GTK_BOX(bar), hint);
     gtk_box_append(GTK_BOX(box), bar);
     canvas = gtk_drawing_area_new();
+    gtk_widget_set_focusable(canvas, TRUE);
     gtk_widget_set_vexpand(canvas, TRUE);
     gtk_widget_set_hexpand(canvas, TRUE);
     gtk_widget_set_cursor_from_name(canvas, "crosshair");
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(canvas), canvasDraw, this, nullptr);
     gtk_accessible_update_property(
         GTK_ACCESSIBLE(canvas), GTK_ACCESSIBLE_PROPERTY_LABEL,
-        "Annotation canvas. Click to pin a point or drag to mark a region.", -1);
+        "Annotation canvas. Drag to mark a region. Use Cover to hide pixels in the image.", -1);
     GtkGesture *drag = gtk_gesture_drag_new();
     g_signal_connect(drag, "drag-begin", G_CALLBACK(dragBegin), this);
     g_signal_connect(drag, "drag-update", G_CALLBACK(dragUpdate), this);
+    g_signal_connect(drag, "cancel",
+                     G_CALLBACK(+[](GtkGesture *, GdkEventSequence *, gpointer data) {
+                       ((Review *)data)->interrupt();
+                     }),
+                     this);
     g_signal_connect(drag, "drag-end", G_CALLBACK(dragEnd), this);
     gtk_widget_add_controller(canvas, GTK_EVENT_CONTROLLER(drag));
     gtk_box_append(GTK_BOX(box), canvas);
@@ -1075,7 +1203,12 @@ void Review::build() {
   gtk_text_view_set_right_margin(GTK_TEXT_VIEW(text), 6);
   gtk_text_view_set_top_margin(GTK_TEXT_VIEW(text), 5);
   gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(text), 5);
-  gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), note.c_str(), -1);
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(text));
+  gtk_text_buffer_set_text(buffer, note.c_str(), -1);
+  gtk_text_buffer_set_enable_undo(buffer, TRUE);
+  g_signal_connect(buffer, "changed",
+                   G_CALLBACK(+[](GtkTextBuffer *, gpointer data) { ((Review *)data)->update(); }),
+                   this);
   gtk_accessible_update_property(GTK_ACCESSIBLE(text), GTK_ACCESSIBLE_PROPERTY_LABEL,
                                  "Note for the agent", -1);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), text);
@@ -1091,6 +1224,8 @@ void Review::build() {
   gtk_widget_set_hexpand(gap, TRUE);
   gtk_box_append(GTK_BOX(row), gap);
   unshare = button("Revoke", "revoke");
+  gtk_widget_set_tooltip_text(
+      unshare, "Stop agents from retrieving this share. Files already saved are unchanged.");
   prompt = button("Copy Request", "copy-request");
   gtk_widget_set_tooltip_text(prompt,
                               "Copy a request for the agent. Nothing is sent to the Terminal.");
@@ -1333,7 +1468,8 @@ void Capture::publish(const std::string &data, Json details) {
   for (auto &c : id)
     c = g_ascii_toupper(c);
   details.set("id", id);
-  details.set("url", address);
+  // The live tab remains available. Keep its address out of covered revisions.
+  details.set("url", review->hasCover() ? "" : address);
   details.set("page", page->number);
   details.set("bytes", (unsigned long)data.size());
   attachment = data;

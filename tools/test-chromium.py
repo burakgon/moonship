@@ -11,11 +11,13 @@ import re
 import select
 import shlex
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import zlib
 
 LINUX = sys.platform == "linux"
 
@@ -108,6 +110,65 @@ def retry(fn):
             raise TimeoutError(str(fn))
         time.sleep(0.03)
     return value
+
+
+def check_cover(path, share):
+    """Read the PNG an agent actually received, including the boundary pixels."""
+    with path.open("rb") as file:
+        assert file.read(8) == b"\x89PNG\r\n\x1a\n"
+        compressed = bytearray()
+        while True:
+            size, kind = struct.unpack(">I4s", file.read(8))
+            data = file.read(size)
+            file.read(4)  # CRC
+            if kind == b"IHDR":
+                width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", data)
+                assert (width, height) == (share["width"], share["height"])
+                assert depth == 8 and color in (2, 6) and not interlace
+                channels = 3 if color == 2 else 4
+            if kind == b"IDAT":
+                compressed.extend(data)
+            if kind == b"IEND":
+                break
+    stride = width * channels
+    raw = zlib.decompress(compressed)
+    assert len(raw) == height * (stride + 1)
+
+    def paeth(a, b, c):
+        p = a + b - c
+        x, y, z = abs(p - a), abs(p - b), abs(p - c)
+        return a if x <= y and x <= z else (b if y <= z else c)
+
+    black = (b"\0\0\0\xff" if channels == 4 else b"\0\0\0")
+    covers = []
+    for mark in share["regions"]:
+        if mark["shape"] == "cover":
+            rect = tuple(mark[k] for k in ("x", "y", "width", "height"))
+            x, y, w, h = map(int, rect)
+            assert rect == (x, y, w, h) and 0 <= x < x + w <= width and 0 <= y < y + h <= height
+            covers.append((x, y, w, h))
+    assert len(covers) == 2
+    assert covers[0][2] > width * 0.4 and covers[0][3] > height * 0.4
+    assert covers[1][2] == covers[1][3] >= 4
+    above = bytearray(stride)
+    for y in range(height):
+        pos = y * (stride + 1)
+        mode = raw[pos]
+        row = bytearray(raw[pos + 1:pos + 1 + stride])
+        assert mode <= 4
+        if mode:
+            for i in range(stride):
+                a = row[i - channels] if i >= channels else 0
+                b = above[i]
+                c = above[i - channels] if i >= channels else 0
+                delta = a if mode == 1 else b if mode == 2 else (a + b) // 2 if mode == 3 else paeth(a, b, c)
+                row[i] = (row[i] + delta) & 255
+        for left, top, w, h in covers:
+            if top <= y < top + h:
+                assert row[left * channels:(left + w) * channels] == black * w, (left, top, w, h, y)
+        if y == height - 1:
+            assert row[-channels:] != black
+        above = row
 
 
 def exercise(home, cli, httpd, listener, window_input=False):
@@ -698,22 +759,70 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert run("feedback", tab) is None
         state("click-annotate")
         wait_for_draft()
-        for op in ("box", "arrow", "pen", "pin", "undo", "pin"):
+        # A new pin branches the history. Redo must not bring back that
+        # old cover. Keyboard and button actions share one undo history.
+        for op in ("box", "arrow", "pen", "cover", "undo", "pin", "redo",
+                   "cover", "undo-key", "redo", "cover-tap", "undo", "redo-key"):
             state("click-review-" + op)
         assert not run("list")[0]["feedback"]
         state("click-review-share")
         assert run("list")[0]["feedback"]
         first_share = run("feedback", "current")
+        # The live page has its own address. A covered image must not
+        # copy it into the saved feedback alongside the opaque pixels.
+        assert first_share["url"] == "" and run("list")[0]["url"] == url
         assert first_share["kind"] == "png" and first_share["note"].endswith("🌙"), first_share
         regions = first_share["regions"]
-        assert [r["shape"] for r in regions] == ["box", "arrow", "pen", "pin"], first_share
+        assert [r["shape"] for r in regions] == ["box", "arrow", "pen", "pin", "cover", "cover"], first_share
         assert abs(regions[0]["x"] / first_share["width"] - 0.1) < 0.005 and regions[3]["number"] == 1
         marked = home / "marked.png"
         run("attachment", tab, first_share["id"], str(marked))
         assert marked.read_bytes().startswith(b"\x89PNG") and (marked.stat().st_mode & 0o777) == 0o600
+        check_cover(marked, first_share)
         run("attachment", tab, first_share["id"], str(marked), deny=True)
+        state("click-review-current")
+        state("click-review-undo")
+        state("click-review-pending")
+        state("click-review-redo-key")
+        state("click-review-current")
+        # Undoing an edit returns to the existing revision. An extra click
+        # must not break an attachment request already on the clipboard.
         state("click-review-share")
+        assert run("feedback", tab) == first_share
+        # Do not replace a share with an unfinished stroke. Keep the cover
+        # at the last visible position if the user closes the editor.
+        state("click-review-undo")
+        state("click-review-undo-key")
+        state("click-review-cover-drag")
+        state("click-review-share")
+        assert run("feedback", tab) == first_share
+        state("click-review-dismiss")
+        assert state("click-review")["draft"]
+        state("click-review-cover-tap")
+        # Same mark count on a new branch cannot identify the old revision.
+        state("click-review-pending")
+        state("click-review-discard")  # Hide retains edits and the previous share.
+        assert state("click-review")["draft"]
+        state("click-review-pending")
+        assert run("feedback", tab) == first_share
+        state("click-review-share")
+        state("click-review-current")
+        updated = run("feedback", tab)
+        assert updated["id"] != first_share["id"] and updated["regions"] == regions
+        assert updated["url"] == ""
+        revised = home / "updated.png"
+        run("attachment", tab, updated["id"], str(revised))
+        check_cover(revised, updated)
+        print("Both shared revisions contain only opaque pixels inside both covers")
         run("attachment", tab, first_share["id"], str(home / "stale.png"), deny=True)
+        state("click-review-revoke")
+        assert run("feedback", tab) is None
+        # With both covers undone, a new, explicit share includes the URL.
+        state("click-review-undo")
+        state("click-review-undo")
+        state("click-review-share")
+        unmasked = run("feedback", tab)
+        assert unmasked["url"] == url and not any(r["shape"] == "cover" for r in unmasked["regions"])
         state("click-review-revoke")
         assert run("feedback", tab) is None
         state("click-review-discard")
@@ -738,7 +847,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert run("feedback", tab) is None
         state("click-review-share")
         feedback = run("feedback", tab)
-        assert feedback["kind"] == "mp4"
+        assert feedback["kind"] == "mp4" and feedback["url"] == url
         clip = home / "review.mp4"
         run("attachment", tab, feedback["id"], str(clip))
         check_video(clip)

@@ -85,9 +85,14 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   }
 }
 - (void)present:(NSData *)data {
+  Review *review = [[Review alloc] initWithCapture:self data:data video:self.encoder];
+  if (!review) {
+    [self fail:@"Could not open this capture. Try a smaller viewport."];
+    return;
+  }
   self.feedback = nil;
   self.attachment = nil;
-  self.review = [[Review alloc] initWithCapture:self data:data video:self.encoder];
+  self.review = review;
   [self reset:nil];
   if (self.page.nativeWindow.parentWindow)
     [self.review show];
@@ -297,7 +302,10 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
     return;
   NSMutableDictionary *info = [details mutableCopy];
   info[@"id"] = NSUUID.UUID.UUIDString;
-  info[@"url"] = self.address ?: @"";
+  // A URL can repeat the very text the user covered. Preserve the field
+  // for clients without retaining the page address in this revision.
+  BOOL covered = [self.review hasCover];
+  info[@"url"] = covered ? @"" : (self.address ?: @"");
   info[@"page"] = @(self.page.number);
   info[@"bytes"] = @(data.length);
   self.attachment = data;
