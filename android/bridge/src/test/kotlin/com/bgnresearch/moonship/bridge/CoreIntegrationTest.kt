@@ -404,4 +404,93 @@ class CoreIntegrationTest {
             expectIssue(ProjectIssue.FolderChanged) { Project(opened.id, home.path, bridge::request).review.list() }
         }
     }
+
+    @Test fun documentsBindEveryOperationToTheTerminalCheckoutAndSavedBytes() = isolated {
+        val repo = TestRepository(File(home, "Örnek proje"))
+        val sub = File(repo.folder, "src")
+        assertTrue(sub.mkdir())
+        val file = repo.write("src/başlık.md", "\uFEFForbit\r\nlaunch\r\n")
+        repo.write(".gitignore", "ignored\n")
+        repo.commit("Baseline")
+        repo.write(".env", "hidden")
+        repo.write("ignored", "ignored")
+        repo.write("binary", "A\u0000B")
+        repo.write("mixed", "A\r\nB\n")
+        repo.write("large", "y".repeat(ProjectDocuments.MAX_TEXT + 1))
+        java.nio.file.Files.createSymbolicLink(File(repo.folder, "alias").toPath(), file.toPath())
+        connect().use { bridge ->
+            val events = Inbox<Reply>(Inbox.UNLIMITED)
+            bridge.subscribe(Request.sidebar()) { it.onSuccess(events::trySend) }
+            bridge.start()
+            val id = (bridge.request(Request.open(listOf("cat"), sub.path)) as Reply.Opened).id
+            while (true) {
+                val info = (events.receive() as? Reply.Info)?.facts ?: continue
+                if (info.id == id && info.folder == sub.path) break
+            }
+            val api = Project(id, sub.path, bridge::request).documents(bridge.greeting)
+            val listing = runCatching { api.catalog() }
+            val expected = System.getenv("MOONSHIP_TEST_DOCS")?.toBooleanStrictOrNull()
+            if (expected != null) assertEquals(expected, listing.isSuccess)
+            if (listing.isFailure) {
+                assertEquals(DocumentIssue.Update, (listing.exceptionOrNull() as DocumentException).issue)
+                assertTrue(bridge.ping() >= 0)
+                assertTrue(bridge.write(id, "old-host\n".encodeToByteArray()))
+                while ("old-host" !in (bridge.request(Request.text(id)) as Reply.Text).text) delay(10)
+                bridge.request(Request.close(id, emptyList()))
+                return@use
+            }
+            suspend fun expect(reason: DocumentIssue, attempt: suspend () -> Unit) {
+                val error = runCatching { attempt() }.exceptionOrNull()
+                assertEquals(reason, (error as? DocumentException)?.issue)
+            }
+            val swapped = Project(id, sub.path, bridge::request)
+                .documents(bridge.greeting.copy(keeper = "replaced"))
+            expect(DocumentIssue.Changed) { swapped.catalog() }
+            val index = listing.getOrThrow()
+            assertTrue(index.git)
+            assertEquals(repo.folder.path, index.root)
+            assertEquals(listOf(".gitignore", "alias", "binary", "large", "mixed", "src/başlık.md"), index.paths)
+            expect(DocumentIssue.Changed) { Project(id, home.path, bridge::request).documents(bridge.greeting).catalog() }
+            expect(DocumentIssue.Changed) { api.open(index, ".env") }
+            expect(DocumentIssue.Changed) { api.open(index, "../other") }
+            expect(DocumentIssue.Unsupported) { api.open(index, "binary") }
+            expect(DocumentIssue.Unsupported) { api.open(index, "alias") }
+            expect(DocumentIssue.Large) { api.open(index, "large") }
+            expect(DocumentIssue.Mixed) { api.open(index, "mixed") }
+            val old = api.open(index, "src/başlık.md")
+            assertTrue(old.editable && old.crlf && old.matches(index))
+            assertEquals("orbit\nlaunch\n", old.text)
+            val bytes = "◐\n".repeat(88_000)
+            val saved = api.save(old, bytes)
+            assertEquals(bytes, saved.text)
+            assertNotEquals(old.revision, saved.revision)
+            assertEquals("\uFEFF" + bytes.replace("\n", "\r\n"), file.readText())
+            expect(DocumentIssue.Conflict) { api.save(old, "older") }
+            val unrelated = repo.write("other", "separate change")
+            repo.git("add", unrelated.name)
+            repo.git("commit", "-qm", "Advance same checkout")
+            val latest = api.save(saved, "new\n")
+            assertEquals("\uFEFFnew\r\n", file.readText())
+            repo.git("switch", "-qc", "other")
+            expect(DocumentIssue.Changed) { api.open(index, old.path) }
+            expect(DocumentIssue.Changed) { api.save(latest, "wrong checkout") }
+            assertNotEquals(index.project, api.catalog().project)
+            assertEquals("\uFEFFnew\r\n", file.readText())
+            repo.git("switch", "-q", "main")
+            var attempts = 0
+            val lost = Project(id, sub.path) { request ->
+                attempts++
+                bridge.request(request)
+                throw LinkException(Failure.Ended)
+            }.documents(bridge.greeting)
+            val current = api.open(api.catalog(), old.path)
+            expect(DocumentIssue.Unknown) { lost.save(current, "lost reply\n") }
+            assertEquals(1, attempts)
+            assertEquals("lost reply\n", api.check(current).text)
+            assertTrue(bridge.ping() >= 0)
+            assertTrue(bridge.write(id, "same-terminal\n".encodeToByteArray()))
+            while ("same-terminal" !in (bridge.request(Request.text(id)) as Reply.Text).text) delay(10)
+            bridge.request(Request.close(id, emptyList()))
+        }
+    }
 }
