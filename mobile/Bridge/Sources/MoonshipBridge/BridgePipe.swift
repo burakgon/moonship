@@ -14,6 +14,7 @@ public final class DirectPipe: BridgePipe {
     public let output: AsyncThrowingStream<SSHOutput, Error>
     private let stream: DirectStream
     let preview: TerminalID?
+    public var offersFileAccess: Bool { stream.offersFileAccess }
     private init(_ stream: DirectStream, preview: TerminalID?) {
         self.stream = stream
         self.preview = preview

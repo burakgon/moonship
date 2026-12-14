@@ -383,9 +383,9 @@ struct FilesView: View {
         failure = nil
         defer { if current == revision { loading = false } }
         do {
-            guard let session = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
+            guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
             let result = try await session.files(in: address.isEmpty ? initial : address)
-            guard current == revision, !Task.isCancelled, session === host.ssh else { return }
+            guard current == revision, !Task.isCancelled, session === host.fileSession else { return }
             (folder, entries) = result
             address = folder
         } catch {
@@ -410,13 +410,13 @@ struct FilesView: View {
     private func edit(_ file: RemoteFile?) {
         let location = folder
         perform {
-            guard let session = host.ssh, host.canInteract, terminal.fileDraft == nil else {
+            guard let session = host.fileSession, host.canInteract, terminal.fileDraft == nil else {
                 throw BridgeFailure.disconnected
             }
             let original: RemoteRevision?
             if let file { original = try await session.revision(of: file.path) } else { original = nil }
             try Task.checkCancellation()
-            guard session === host.ssh, terminal.fileDraft == nil else { throw BridgeFailure.disconnected }
+            guard session === host.fileSession, terminal.fileDraft == nil else { throw BridgeFailure.disconnected }
             let draft = try FileDraft(session: session, folder: location, original: original)
             terminal.fileDraft = draft
             editor = draft
@@ -425,18 +425,18 @@ struct FilesView: View {
 
     private func makeFolder(_ name: String, in directory: String) {
         perform {
-            guard let session = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
+            guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
             _ = try await session.makeFolder(name, in: directory)
-            if host.ssh === session { refresh() }
+            if host.fileSession === session { refresh() }
         }
     }
 
     private func upload(_ file: PendingUpload, to directory: String?) {
         perform {
-            guard let session = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
+            guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
             total = file.size
             let path = try await file.send(over: session, to: directory) { completed = $0 }
-            guard !Task.isCancelled, host.ssh === session else { return }
+            guard !Task.isCancelled, host.fileSession === session else { return }
             uploaded = SavedFile(path: path)
             refresh()
         }
@@ -454,7 +454,7 @@ struct FilesView: View {
             guard export || (file.size ?? 0) <= 32 << 20, let size = Int(exactly: file.size ?? 0) else {
                 throw CocoaError(.fileReadTooLarge)
             }
-            guard let session = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
+            guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
             guard !file.name.isEmpty, !file.name.contains("/"), file.name != ".", file.name != ".." else {
                 throw BridgeFailure.malformed
             }
@@ -473,7 +473,7 @@ struct FilesView: View {
                     try data.write(to: url, options: [.withoutOverwriting, .completeFileProtection])
                 }
                 try Task.checkCancellation()
-                guard host.ssh === session, host.canInteract else { throw BridgeFailure.disconnected }
+                guard host.fileSession === session, host.canInteract else { throw BridgeFailure.disconnected }
                 clearPreview()
                 temporary = dir
                 if export { exporting = FileExport(source: url) } else { preview = url }

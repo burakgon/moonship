@@ -22,7 +22,8 @@ enum PendingUpload: Sendable {
         }
     }
 
-    func send(over session: SSHSession, to folder: String?, progress: @escaping TransferProgress) async throws -> String
+    func send(over session: any FileSession, to folder: String?, progress: @escaping TransferProgress) async throws
+        -> String
     {
         switch self {
         case .image(let attachment):
@@ -35,7 +36,7 @@ enum PendingUpload: Sendable {
     }
 }
 
-/// Use the system's file picker for the final copy. The SSH channel only
+/// Use the system's file picker for the final copy. The file channel only
 /// publishes to the app's private temporary directory.
 struct FileExport: Identifiable {
     let id = UUID()

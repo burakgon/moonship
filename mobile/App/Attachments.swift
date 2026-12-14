@@ -90,12 +90,12 @@ struct AttachmentReference: Identifiable, Equatable {
 @MainActor
 struct ReviewedUpload {
     let file: Attachment
-    let session: SSHSession
+    let session: any FileSession
     let terminal: Terminal?
     let destination: String
 
     init(_ file: Attachment, on host: Computer, terminal: Terminal?) throws {
-        guard let session = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
+        guard let session = host.fileSession, host.canInteract else { throw BridgeFailure.disconnected }
         self.file = file
         self.session = session
         self.terminal = terminal
@@ -109,7 +109,7 @@ struct ReviewedUpload {
     }
 
     func matches(_ host: Computer) -> Bool {
-        host.canInteract && host.ssh === session && session.active
+        host.canInteract && host.fileSession === session && session.active
     }
 
     func canInsert(on host: Computer) -> Bool {
@@ -144,7 +144,7 @@ struct PreviewUploadButton: View {
 
     var body: some View {
         Button("Upload", systemImage: "laptopcomputer", action: review)
-            .disabled(sending || !host.canInteract || host.ssh == nil)
+            .disabled(sending || !host.canInteract || host.fileSession == nil)
             .overlay { if sending { ProgressView().padding(6).background(.regularMaterial, in: .circle) } }
             .alert(
                 "Upload to private folder?",
@@ -191,7 +191,7 @@ struct PreviewUploadButton: View {
     }
 
     private func review() {
-        guard !sending, let session = host.ssh, host.canInteract else { return }
+        guard !sending, let session = host.fileSession, host.canInteract else { return }
         sending = true
         Task {
             defer { sending = false }
@@ -203,7 +203,7 @@ struct PreviewUploadButton: View {
                 case .movie(let clip):
                     attachment = try await Attachment.read(clip.url)
                 }
-                guard host.ssh === session else { throw BridgeFailure.disconnected }
+                guard host.fileSession === session else { throw BridgeFailure.disconnected }
                 pending = try ReviewedUpload(attachment, on: host, terminal: terminal)
             } catch { issue = error.localizedDescription }
         }

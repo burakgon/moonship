@@ -1045,6 +1045,15 @@ final class Flows: XCTestCase {
 
     func testEditRemoteFile() throws {
         try start()
+        try editRemoteFile()
+    }
+
+    func testEditFileOverDirect() throws {
+        try useDirectOnly()
+        try editRemoteFile()
+    }
+
+    private func editRemoteFile() throws {
         button("terminal-menu").tap()
         button("Files").tap()
         let slug = "notes-" + String(UUID().uuidString.lowercased().prefix(6)) + ".txt"

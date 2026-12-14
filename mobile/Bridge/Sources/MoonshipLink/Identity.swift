@@ -83,14 +83,17 @@ public enum LinkSecurity {
     public typealias Verifier = @Sendable (Data) -> Bool
     public static let alpn = "moonship-direct-1"
     static let terminalALPN = "moonship-terminal-lz4-1"
+    // Same terminal framing, with the host also providing file and Git streams.
+    static let workspaceALPN = "moonship-terminal-lz4-2"
     static let handshakes = DispatchQueue(label: "Moonship identities", qos: .userInitiated, attributes: .concurrent)
 
     /// Both ends require a pinned leaf certificate. Never accept early
     /// application data, including input that a network could replay.
     public static func parameters(
-        identity: DeviceIdentity, terminalBlocks: Bool = false, trust: @escaping Verifier
+        identity: DeviceIdentity, terminalBlocks: Bool = false, workspace: Bool = true, trust: @escaping Verifier
     ) throws -> NWParameters {
-        let protocols = terminalBlocks ? [terminalALPN, alpn] : [alpn]
+        var protocols = terminalBlocks ? [terminalALPN, alpn] : [alpn]
+        if terminalBlocks && workspace { protocols.insert(workspaceALPN, at: 0) }
         let quic = NWProtocolQUIC.Options(alpn: protocols)
         // A stream can move from a large LAN path to a tunnel which
         // silently loses bigger packets. Advertise the QUIC minimum

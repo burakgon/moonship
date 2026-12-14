@@ -23,6 +23,7 @@ final class LinkListener: Sendable {
 
     init(
         store: HostStore, address: String, port: UInt16, advertise: Bool = false, terminalBlocks: Bool = true,
+        workspace: Bool = true,
         handler: @escaping Handler
     ) throws {
         guard HostStore.Settings.isUnicast(address),
@@ -30,7 +31,9 @@ final class LinkListener: Sendable {
         else { throw LinkFailure.invalid }
         self.store = store
         self.handler = handler
-        let params = try LinkSecurity.parameters(identity: store.identity(), terminalBlocks: terminalBlocks) {
+        let params = try LinkSecurity.parameters(
+            identity: store.identity(), terminalBlocks: terminalBlocks, workspace: workspace
+        ) {
             store.allowed($0)
         }
         // NECP reserves a listener port even for another local IP in

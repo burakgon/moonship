@@ -21,6 +21,18 @@ struct ReviewPatch: Sendable {
     private(set) var deletions = 0
     private(set) var numberWidth = 1
     private(set) var firstChange: Int?
+    // Keep mode changes, renames and other meaningful metadata visible.
+    // Only the mechanical preamble of a text hunk can be collapsed.
+    var collapsibleHeader: Int {
+        guard let first = ranges.first, (1...4).contains(first) else { return 0 }
+        let prefixes = ["diff --git ", "index ", "--- ", "+++ "]
+        guard
+            lines.prefix(first).allSatisfy({ row in
+                row.kind == .header && prefixes.contains(where: row.text.hasPrefix)
+            })
+        else { return 0 }
+        return first
+    }
 
     init(_ text: String, untracked: Bool) throws {
         original = text

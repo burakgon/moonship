@@ -72,20 +72,20 @@ extension SSHFields {
     }
 }
 
-/// A separate SSH subsystem channel per operation keeps file transfers off
+/// A separate SFTP channel per operation keeps file transfers off
 /// the terminal stream. A single task owns the iterator, request numbers,
 /// and file handle for its entire lifetime.
 private final class SFTP {
-    let session: SSHSession
-    let pipe: SSHPipe
+    let session: any FileSession
+    let pipe: any FilePipe
     var reader: AsyncThrowingStream<SSHOutput, Error>.Iterator
     var next: UInt32 = 1
     var input = Data()
     var extensions = [String: String]()
 
-    init(session: SSHSession) async throws {
+    init(session: any FileSession) async throws {
         self.session = session
-        pipe = try await session.open(.files)
+        pipe = try await session.openFilePipe()
         reader = pipe.output.makeAsyncIterator()
         var hello = Data([1])
         hello.put(3)
@@ -107,14 +107,14 @@ private final class SFTP {
         try Task.checkCancellation()
         var packet = Data()
         packet.field(data)
-        let timeout = pipe.expire(after: 20)
-        defer { timeout.cancel() }
+        let timeout = pipe.armTimeout()
+        defer { timeout() }
         try await pipe.send(packet)
     }
 
     func read() async throws -> (UInt8, Data) {
-        let timeout = pipe.expire(after: 20)
-        defer { timeout.cancel() }
+        let timeout = pipe.armTimeout()
+        defer { timeout() }
         while true {
             try Task.checkCancellation()
             if input.count >= 4 {
@@ -461,7 +461,7 @@ private final class SFTP {
 
 public typealias TransferProgress = @MainActor @Sendable (Int) -> Void
 
-extension SSHSession {
+extension FileSession {
     public func makeFolder(_ name: String, in directory: String) async throws -> String {
         let sftp = try await SFTP(session: self)
         defer { sftp.pipe.close() }

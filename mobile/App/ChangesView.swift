@@ -143,6 +143,7 @@ private struct PatchView: View {
     @State private var pending = false
     @State private var busy = false
     @State private var wrap = true
+    @State private var showHeader = false
     @State private var issue: String?
 
     var body: some View {
@@ -153,7 +154,16 @@ private struct PatchView: View {
                 ScrollViewReader { reader in
                     ScrollView(wrap ? .vertical : [.vertical, .horizontal]) {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(patch.lines) { row in
+                            let header = patch.collapsibleHeader
+                            if header > 0 {
+                                DisclosureGroup("Patch details", isExpanded: $showHeader) {
+                                    ForEach(patch.lines.prefix(header)) { row in line(row, patch: patch) }
+                                }
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .padding(.horizontal, 12).frame(minHeight: 44)
+                                .accessibilityIdentifier("patch-details")
+                            }
+                            ForEach(patch.lines.dropFirst(header)) { row in
                                 line(row, patch: patch)
                             }
                         }.padding(.vertical, 8)
@@ -186,6 +196,7 @@ private struct PatchView: View {
             selected = nil
             patch = nil
             reviewed = nil
+            showHeader = false
             do {
                 guard host.canInteract, host.terminals[terminal.id] === terminal else {
                     throw BridgeFailure.disconnected

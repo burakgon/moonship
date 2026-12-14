@@ -86,6 +86,11 @@ final class Computer: Identifiable {
     var visible: [TerminalID] = []
     var ssh: SSHSession?
     private(set) var directDestination: DirectDestination?
+    private var directFiles: DirectFileSession?
+    var fileSession: (any FileSession)? {
+        if let directFiles { return directFiles }
+        return ssh
+    }
     var transportName: String { directDestination != nil ? "Direct · QUIC" : profile.usesMosh ? "Mosh" : "SSH" }
     @ObservationIgnored private var auxiliary: Task<Void, Never>?
     @ObservationIgnored private var toolsEndpoint: Endpoint?
@@ -604,6 +609,11 @@ final class Computer: Identifiable {
                         guard let self, token == generation else { throw CancellationError() }
                         profile.installation = hello.device
                         profile.keeper = hello.keeper
+                        if let direct, direct.pipe.offersFileAccess {
+                            directFiles = try? DirectFileSession(
+                                host: direct.destination.host, user: profile.endpoint.user,
+                                ticket: direct.destination.ticket, installation: hello.device)
+                        }
                         if let session, direct == nil {
                             enrollIfRequested(session, proof: hello, token: token)
                         }
@@ -1319,6 +1329,8 @@ final class Computer: Identifiable {
         }
         auxiliary?.cancel()
         auxiliary = nil
+        directFiles?.close()
+        directFiles = nil
         directDestination = nil
         if !keepingTools {
             ssh?.close()

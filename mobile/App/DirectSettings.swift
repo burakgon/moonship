@@ -74,9 +74,8 @@ struct DirectSettings: View {
                     } footer: {
                         switch mode {
                         case .automatic:
-                            Text(
-                                "Try Direct first. Use SSH for files, tunnels and as a backup when UDP is unavailable.")
-                        case .direct: Text("Use only QUIC. SSH tools such as files and tunnels stay offline.")
+                            Text("Try Direct first. Keep SSH available for tunnels, older computers and backup.")
+                        case .direct: Text("Use only Direct. SSH port forwarding stays off.")
                         case .ssh: Text("Keep the pairing on this device and connect using SSH.")
                         }
                     }

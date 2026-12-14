@@ -5,7 +5,7 @@ extension HostStore.Settings {
     func allows(_ channel: LinkChannel) -> Bool {
         guard enabled != false else { return false }
         switch channel {
-        case .terminal, .resume, .latency: return true
+        case .terminal, .resume, .latency, .files: return true
         case .servers, .browser: return web == true
         case .openLink: return links == true
         case .directory: return directory
@@ -90,16 +90,22 @@ actor HostRuntime {
             guard !Task.isCancelled, !stopped else { return }
             let store = store
             let media = media
-            let tail = address == tailAddress ? address : nil
+            // Tailscale may be enabled after a listener was bound by IP.
+            // Use the last validated address at connection time.
             let listener = try LinkListener(
                 store: store, address: address, port: settings.port,
                 advertise: settings.advertise
                     && interfaces.contains { $0.address == address && $0.privateLAN }
-            ) { channel, stream, pin in
+            ) { [weak self] channel, stream, pin in
+                let tail = await self?.tailAddress
                 let effective = try store.settings()
-                guard effective.enabled != false, effective.port == settings.port, effective.allows(channel),
+                guard effective.enabled != false, effective.port == settings.port,
                     effective.endpoints(on: HostInterface.available, tailscale: tail).contains(address)
                 else { throw LinkFailure.rejected }
+                guard effective.allows(channel) else {
+                    try await stream.reply(Data([0]))
+                    return
+                }
                 if channel == .video || channel == .displays || channel == .input {
                     try await media.handle(channel, stream: stream, pin: pin, settings: effective)
                 } else {
@@ -125,6 +131,8 @@ actor HostRuntime {
         switch channel {
         case .terminal, .resume:
             try await TerminalRelay.installed().serve(stream, resume: channel == .resume)
+        case .files:
+            try await TerminalRelay.installed().files(stream)
         case .latency:
             try await stream.confirm()
             while !Task.isCancelled {

@@ -19,7 +19,7 @@ struct FileEditor: View {
     @FocusState private var naming: Bool
 
     private var available: Bool {
-        host.canInteract && host.ssh?.account == draft.account && host.terminals[terminal.id] === terminal
+        host.canInteract && host.fileSession?.account == draft.account && host.terminals[terminal.id] === terminal
     }
     private var canSave: Bool {
         available && !draft.saving && !draft.saveUncertain && FileDraft.valid(draft.name)
@@ -140,7 +140,7 @@ struct FileEditor: View {
     }
 
     private func send(_ copy: String? = nil) {
-        guard available, let session = host.ssh, terminal.fileDraft === draft else { return }
+        guard available, let session = host.fileSession, terminal.fileDraft === draft else { return }
         textView?.resignFirstResponder()
         Task {
             do {
@@ -153,13 +153,15 @@ struct FileEditor: View {
     }
 
     private func refresh() {
-        guard available, let original = draft.original, let session = host.ssh else { return }
+        guard available, let original = draft.original, let session = host.fileSession else { return }
         draft.saving = true
         Task {
             defer { draft.saving = false }
             do {
                 let fresh = try await session.revision(of: original.file.path)
-                guard host.ssh === session, terminal.fileDraft === draft else { throw BridgeFailure.disconnected }
+                guard host.fileSession === session, terminal.fileDraft === draft else {
+                    throw BridgeFailure.disconnected
+                }
                 terminal.fileDraft = try FileDraft(session: session, folder: draft.folder, original: fresh)
                 dismiss()
             } catch { draft.message = error.localizedDescription }
