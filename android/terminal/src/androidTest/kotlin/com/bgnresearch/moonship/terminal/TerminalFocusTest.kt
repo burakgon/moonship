@@ -34,6 +34,7 @@ class TerminalFocusTest {
                 val now = SystemClock.uptimeMillis()
                 down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 0)
                 assertTrue(activity.dispatchKeyEvent(down))
+                assertTrue(view.sendKey(TerminalKey.LEFT))
                 old = checkNotNull(view.onCreateInputConnection(EditorInfo()))
                 assertTrue(old.setComposingText("local", 1))
                 view.lockedModifiers = TerminalKey.CTRL
@@ -50,6 +51,8 @@ class TerminalFocusTest {
                     assertFalse(view.hasWindowFocus())
                     assertFalse(view.hasComposingText)
                     assertFalse(old.commitText("stale", 1))
+                    assertFalse(view.sendKey(TerminalKey.LEFT, action = TerminalKey.REPEAT))
+                    assertFalse(view.sendKey(TerminalKey.BACKSPACE))
                     assertNull(view.onCreateInputConnection(EditorInfo()))
                     assertEquals(0, view.modifiers)
                     assertEquals(0, view.lockedModifiers)
@@ -67,10 +70,41 @@ class TerminalFocusTest {
                 assertTrue(view.hasFocus())
                 activity.dispatchKeyEvent(KeyEvent.changeTimeRepeat(down, SystemClock.uptimeMillis(), 1))
                 activity.dispatchKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
-                assertEquals(1, activity.topEvents.writes.size)
+                assertFalse(view.sendKey(TerminalKey.LEFT, action = TerminalKey.REPEAT))
+                assertFalse(view.sendKey(TerminalKey.LEFT, action = TerminalKey.RELEASE))
+                assertEquals(2, activity.topEvents.writes.size)
                 val fresh = checkNotNull(view.onCreateInputConnection(EditorInfo()))
                 assertTrue(fresh.commitText("fresh", 1))
-                assertEquals(listOf("fresh"), activity.topEvents.writes.drop(1))
+                assertEquals(listOf("fresh"), activity.topEvents.writes.drop(2))
+            }
+        }
+    }
+
+    @Test fun stripRepeatsKeepTheirOriginalChordAndCannotCrossAnInputGeneration() = onMain {
+        val code = TerminalKey.LEFT
+        val ctrl = TerminalKey.CTRL
+        val kitty = "\u001b[>11u".encodeToByteArray()
+        TerminalScreen(22, 6, initial = kitty).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            view.modifiers = ctrl
+            assertTrue(view.sendKey(code))
+            assertEquals(0, view.modifiers)
+            view.modifiers = TerminalKey.SHIFT
+            assertTrue(view.sendKey(code, action = TerminalKey.REPEAT))
+            assertTrue(view.sendKey(code, action = TerminalKey.RELEASE))
+            assertEquals((0..2).map { screen.key(code, ctrl, action = it).decodeToString() }, events.writes)
+            assertEquals(TerminalKey.SHIFT, view.modifiers)
+            assertFalse(view.sendKey(code, action = TerminalKey.RELEASE))
+            assertTrue(view.sendKey(code))
+            assertEquals(screen.key(code, TerminalKey.SHIFT).decodeToString(), events.writes.last())
+            TerminalScreen(22, 6, initial = kitty).use { next ->
+                view.screen = next
+                assertFalse(view.sendKey(code, action = TerminalKey.REPEAT))
+                assertFalse(view.sendKey(code, action = TerminalKey.RELEASE))
+                assertEquals(4, events.writes.size)
+                assertTrue(view.sendKey(code))
+                assertEquals(next.key(code).decodeToString(), events.writes.last())
             }
         }
     }

@@ -30,7 +30,12 @@ class TerminalView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0,
 ) : View(context, attrs, defStyleAttr) {
     private val input = TerminalInput(this)
-    private val firstGrid = FirstGridInput { callbacks.onInputRejected() }
+    private val firstGrid = FirstGridInput {
+        // A lost press must not be followed by a repeat from an old editor
+        // or key strip when a delayed screen finally arrives.
+        input.cancel()
+        callbacks.onInputRejected()
+    }
     internal val pages = HistoryPages(this)
     private val touch = TerminalTouch(this)
     private val access = TerminalAccessibility(this)
@@ -143,10 +148,16 @@ class TerminalView @JvmOverloads constructor(
                             destination === screen && owner === callbacks
                     },
                     send = { write(it.encode(checkNotNull(destination)), reportFailure = false) },
-                    onFailure = { owner.onInputRejected() },
+                    onFailure = {
+                        if (ticket == inputGeneration && owner === callbacks) cancelInput()
+                        owner.onInputRejected()
+                    },
                 )
                 if (destination == null) cancelInput()
-                else pages.warm()
+                else {
+                    if (firstGrid.failed) restartEditor()
+                    pages.warm()
+                }
             }
             access.contentChanged()
             invalidate()
@@ -217,7 +228,7 @@ class TerminalView @JvmOverloads constructor(
     internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && !detached && !releasing &&
         (awaitingScreen || screen?.isClosed == false)
     internal val acceptsPointer get() = acceptsInput && !awaitingScreen
-    internal val acceptsKeyboard get() = acceptsInput && !windowSuspended
+    internal val acceptsKeyboard get() = acceptsInput && !windowSuspended && !(awaitingScreen && firstGrid.failed)
     // Native copy and link queries always see the latest VT state. Only
     // resolve a visible cell when that state matches the displayed page.
     internal val canSelect get() = !previewOnly && !awaitingScreen && pages.settled &&
@@ -523,12 +534,13 @@ class TerminalView @JvmOverloads constructor(
 
     fun sendKey(code: Int, modifiers: Int = 0, text: String = "", action: Int = 0): Boolean {
         require(code in 0..65535 && modifiers in 0..255 && action in 0..2)
+        if (windowSuspended || awaitingScreen && firstGrid.failed) return false
         return input.externalKey(code, this.modifiers or modifiers, text, action)
     }
 
     internal fun sendStroke(code: Int, mods: Int, text: String, action: Int): Boolean {
         require(code in 0..65535 && mods in 0..255 && action in 0..2)
-        return submit(TerminalCommand.Key(code, mods, text, action), consume = action != TerminalKey.RELEASE)
+        return submit(TerminalCommand.Key(code, mods, text, action), consume = action == TerminalKey.PRESS)
     }
 
     internal fun sendKeys(code: Int, count: Int, mods: Int = 0): Boolean =

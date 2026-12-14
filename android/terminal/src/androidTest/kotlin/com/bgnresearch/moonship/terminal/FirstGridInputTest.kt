@@ -155,14 +155,44 @@ class FirstGridInputTest {
             view.paste("first")
             view.paste("second")
             view.sendKey(TerminalKey.ENTER)
+            val old = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertTrue(old.setComposingText("draft", 1))
             TerminalScreen(40, 8).use {
                 view.screen = it
                 view.awaitingScreen = false
                 assertEquals(listOf("first"), events.writes)
                 assertEquals(1, events.rejected)
                 view.inputEnabled = true
+                assertFalse(view.hasComposingText)
+                assertFalse(old.commitText("stale", 1))
+                assertFalse(view.sendKey(TerminalKey.ENTER, action = TerminalKey.REPEAT))
                 assertEquals(1, events.writes.size)
             }
+        }
+    }
+
+    @Test fun failureOfAnOldDrainCannotClearTheNewTargetsEditor() = onMain {
+        lateinit var view: TerminalView
+        val next = Events()
+        val original = object : Events() {
+            override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                view.callbacks = next
+                val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+                assertTrue(ime.setComposingText("new", 1))
+                return false
+            }
+        }
+        view = waiting(original)
+        assertTrue(view.sendKey(TerminalKey.BACKSPACE))
+        TerminalScreen(32, 8).use {
+            view.screen = it
+            view.awaitingScreen = false
+            assertEquals(1, original.rejected)
+            assertEquals(0, next.rejected)
+            assertFalse(view.sendKey(TerminalKey.BACKSPACE, action = TerminalKey.REPEAT))
+            assertTrue(view.hasComposingText)
+            assertTrue(view.sendKey(TerminalKey.RIGHT))
+            assertEquals(listOf("new", "\u001b[C"), next.writes)
         }
     }
 
@@ -175,10 +205,17 @@ class FirstGridInputTest {
             }
         }
         lateinit var view: TerminalView
+        lateinit var key: KeyEvent
+        lateinit var old: android.view.inputmethod.InputConnection
         val start = SystemClock.elapsedRealtime()
         onMain {
             view = waiting(events)
             assertTrue(view.paste("expires"))
+            key = KeyEvent(12, 12, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, 0)
+            assertTrue(view.onKeyDown(key.keyCode, key))
+            assertTrue(view.sendKey(TerminalKey.RIGHT))
+            old = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertTrue(old.setComposingText("draft", 1))
         }
         assertTrue(rejected.await(4, TimeUnit.SECONDS))
         assertTrue(SystemClock.elapsedRealtime() - start >= 950)
@@ -186,8 +223,16 @@ class FirstGridInputTest {
             TerminalScreen(40, 8).use {
                 view.screen = it
                 view.awaitingScreen = false
+                view.onKeyDown(key.keyCode, KeyEvent.changeTimeRepeat(key, 1200, 1))
+                view.onKeyUp(key.keyCode, KeyEvent.changeAction(key, KeyEvent.ACTION_UP))
+                view.sendKey(TerminalKey.RIGHT, action = TerminalKey.REPEAT)
+                view.sendKey(TerminalKey.RIGHT, action = TerminalKey.RELEASE)
+                assertFalse(old.commitText("late", 1))
+                assertFalse(view.hasComposingText)
                 assertEquals(1, events.rejected)
                 assertTrue(events.writes.isEmpty())
+                assertTrue(checkNotNull(view.onCreateInputConnection(EditorInfo())).commitText("new", 1))
+                assertEquals(listOf("new"), events.writes)
             }
         }
     }

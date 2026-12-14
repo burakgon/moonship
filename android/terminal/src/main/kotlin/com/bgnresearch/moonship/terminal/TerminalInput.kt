@@ -6,6 +6,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.Selection
 import android.text.SpannableStringBuilder
+import android.util.SparseArray
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
@@ -27,7 +28,7 @@ import java.util.Locale
 internal class TerminalInput(private val view: TerminalView) {
     private var current: Connection? = null
     private val held = mutableMapOf<Long, Stroke>()
-    private val localButtons = mutableSetOf<Int>()
+    private val buttons = SparseArray<Button>()
     private var accent = 0
     private val graphemes by lazy { BreakIterator.getCharacterInstance(Locale.ROOT) }
     var composing = ""
@@ -44,7 +45,7 @@ internal class TerminalInput(private val view: TerminalView) {
         current?.retire()
         current = null
         held.clear()
-        localButtons.clear()
+        buttons.clear()
         accent = 0
         if (composing.isNotEmpty()) {
             composing = ""
@@ -98,21 +99,26 @@ internal class TerminalInput(private val view: TerminalView) {
             current === editor && view.acceptsInput
     }
 
-    /** External key strips supply their own phases. A hold can start as a
-     * local edit and reach the terminal only after the preedit is empty. */
+    /** The strip supplies text with each phase. Retain only the original
+     * chord and whether the press has left the preedit buffer. */
+    private class Button(val modifiers: Int, var sent: Boolean = false)
+
     fun externalKey(code: Int, mods: Int, text: String, action: Int): Boolean {
+        val button = if (action == TerminalKey.PRESS) Button(mods).also { buttons.put(code, it) }
+            else buttons[code] ?: return false
         if (action == TerminalKey.RELEASE) {
-            if (localButtons.remove(code)) return true
-            return view.sendStroke(code, mods, text, action)
+            buttons.remove(code)
+            return !button.sent || view.sendStroke(code, button.modifiers, text, action)
         }
-        if (action == TerminalKey.PRESS) localButtons.remove(code)
-        if (code == TerminalKey.ESCAPE && code in localButtons) return true
-        if (current?.editLocally(code) == true) {
-            localButtons.add(code)
-            return true
+        if (!button.sent) {
+            if (code == TerminalKey.ESCAPE && action == TerminalKey.REPEAT) return true
+            if (current?.editLocally(code) == true) return true
         }
-        val phase = if (localButtons.remove(code)) TerminalKey.PRESS else action
-        return finishBeforeCommand() && view.sendStroke(code, mods, text, phase)
+        val phase = if (button.sent) TerminalKey.REPEAT else TerminalKey.PRESS
+        val accepted = finishBeforeCommand() && buttons[code] === button &&
+            view.sendStroke(code, button.modifiers, text, phase)
+        if (accepted) button.sent = true else if (buttons[code] === button) buttons.remove(code)
+        return accepted
     }
 
     @RequiresApi(34)

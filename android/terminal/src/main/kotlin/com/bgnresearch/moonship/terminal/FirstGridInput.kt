@@ -65,7 +65,8 @@ internal class FirstGridInput(private val rejected: () -> Unit) {
     private val commands = ArrayDeque<TerminalCommand>()
     private var size = 0
     private var deadline = 0L
-    private var failed = false
+    var failed = false
+        private set
     private val expire = Runnable { cancel() }
 
     val pending get() = commands.isNotEmpty()
