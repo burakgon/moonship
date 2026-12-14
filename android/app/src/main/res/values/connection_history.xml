@@ -1,0 +1,31 @@
+<resources>
+    <string name="events_history">Connection history</string>
+    <string name="events_elapsed">Time since each event</string>
+    <string name="events_empty">No interruptions or checks yet.</string>
+    <string name="events_private">The last 16 events stay in memory until you disconnect. No names, addresses or terminal text are recorded.</string>
+    <string name="events_copy">Copy diagnostics</string>
+    <string name="events_copy_hint">Includes the app version, connection events and performance measurements. Names, addresses and terminal contents are excluded.</string>
+    <string name="events_copied">Diagnostics copied</string>
+    <string name="events_age">%1$d s ago</string>
+    <string name="events_verifying">Checking after return</string>
+    <string name="events_verified">Connection verified</string>
+    <string name="events_verify_failed">Couldn’t verify after return</string>
+    <string name="events_closed">Connection interrupted</string>
+    <string name="events_timeout">Connection timed out</string>
+    <string name="events_ready">Terminal ready again</string>
+    <string name="events_screen_closed">Screen stream ended</string>
+    <string name="events_screen_timeout">Screen update timed out</string>
+    <string name="events_screen_failed">Screen update failed</string>
+    <string name="events_screen_repaired">Screen restored</string>
+    <string name="events_screen_refresh">Screen refresh requested</string>
+    <string name="events_list_retry">Requesting terminal list again</string>
+    <string name="events_scroll_timeout">Scroll response timed out</string>
+    <string name="events_input_timeout">Input response timed out</string>
+    <string name="events_input_unsent">Input wasn’t sent</string>
+    <string name="events_input_uncertain">Input confirmation lost</string>
+    <string name="events_input_resumed">Typing resumed</string>
+    <string name="events_path">Switched to a verified route</string>
+    <string name="events_trip">Recent round trips · %1$d</string>
+    <string name="events_trip_summary">Median %1$d ms · 95th percentile %2$d ms</string>
+    <string name="events_quiet">Silence before last interruption</string>
+</resources>

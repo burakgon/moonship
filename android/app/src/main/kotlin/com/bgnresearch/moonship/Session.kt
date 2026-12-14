@@ -151,6 +151,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     private val snapshot = Snapshot()
     private var retry: Job? = null
     private val attempts = ViewRetries()
+    private var interruptedAt: Long? = null
     private var stream: Closeable? = null
     private var generation = 0L
     private var shell: RawShell? = null
@@ -204,16 +205,23 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
 
     fun reportMissed() {
-        if (issue == null && !closing && !ended) issue = InputIssue.Missed
+        if (issue == null && !closing && !ended) {
+            issue = InputIssue.Missed
+            host.record(LinkEvent.Unsent)
+        }
     }
 
     fun reportUncertain() {
+        if (issue != InputIssue.Uncertain) host.record(LinkEvent.Uncertain)
         issue = InputIssue.Uncertain
         cancelInput()
     }
 
     fun acknowledge() {
-        if (ready && host.interactive) issue = null
+        if (issue != null && ready && host.interactive) {
+            issue = null
+            host.record(LinkEvent.Resumed)
+        }
     }
 
     fun select() {
@@ -304,6 +312,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         retry?.cancel()
         retry = null
         attempts.reset()
+        interruptedAt = null
         recovering = false
         error = null
     }
@@ -328,7 +337,14 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
             stopRetries()
             return
         }
-        val wait = attempts.next(failure, SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        if (interruptedAt == null) interruptedAt = now
+        host.record(when (failure) {
+            Failure.Timeout -> LinkEvent.ViewerStalled
+            Failure.Ended, Failure.Offline -> LinkEvent.ViewerClosed
+            else -> LinkEvent.ViewerError
+        })
+        val wait = attempts.next(failure, now)
         if (wait == null) {
             recovering = false
             error = failure
@@ -347,6 +363,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         val bridge = host.bridge ?: return
         if (!mayRecover(bridge) || ready || attached || error == null) return
         stopRetries()
+        host.record(LinkEvent.ManualRefresh)
+        interruptedAt = SystemClock.elapsedRealtime()
         recovering = true
         attach(bridge)
     }
@@ -392,7 +410,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     private fun publish(next: TerminalScreen) {
         val previous = screen
         attempts.ready(SystemClock.elapsedRealtime())
-        if (recovering) host.restoredView()
+        if (recovering) host.restoredView(interruptedAt?.let { SystemClock.elapsedRealtime() - it })
+        interruptedAt = null
         recovering = false
         screen = next
         ready = true

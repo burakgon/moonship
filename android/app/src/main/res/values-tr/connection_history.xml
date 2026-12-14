@@ -1,0 +1,31 @@
+<resources>
+    <string name="events_history">Bağlantı geçmişi</string>
+    <string name="events_elapsed">Olayların üzerinden geçen süre</string>
+    <string name="events_empty">Henüz kesinti veya bağlantı denetimi yok.</string>
+    <string name="events_private">Son 16 olay, bağlantıyı kesene kadar bellekte kalır. Adlar, adresler ve terminal metni kaydedilmez.</string>
+    <string name="events_copy">Tanı bilgilerini kopyala</string>
+    <string name="events_copy_hint">Uygulama sürümünü, bağlantı olaylarını ve performans ölçümlerini içerir. Adlar, adresler ve terminal içeriği yer almaz.</string>
+    <string name="events_copied">Tanı bilgileri kopyalandı</string>
+    <string name="events_age">%1$d sn önce</string>
+    <string name="events_verifying">Dönüşte bağlantı denetleniyor</string>
+    <string name="events_verified">Bağlantı doğrulandı</string>
+    <string name="events_verify_failed">Dönüşte bağlantı doğrulanamadı</string>
+    <string name="events_closed">Bağlantı kesildi</string>
+    <string name="events_timeout">Bağlantı zaman aşımına uğradı</string>
+    <string name="events_ready">Terminal yeniden hazır</string>
+    <string name="events_screen_closed">Ekran akışı sona erdi</string>
+    <string name="events_screen_timeout">Ekran güncellemesi zaman aşımına uğradı</string>
+    <string name="events_screen_failed">Ekran güncellenemedi</string>
+    <string name="events_screen_repaired">Ekran geri geldi</string>
+    <string name="events_screen_refresh">Ekranı yenileme isteği gönderildi</string>
+    <string name="events_list_retry">Terminal listesi yeniden isteniyor</string>
+    <string name="events_scroll_timeout">Kaydırma yanıtı gecikti</string>
+    <string name="events_input_timeout">Giriş yanıtı gecikti</string>
+    <string name="events_input_unsent">Giriş gönderilmedi</string>
+    <string name="events_input_uncertain">Giriş onayı alınamadı</string>
+    <string name="events_input_resumed">Yazmaya devam edildi</string>
+    <string name="events_path">Doğrulanmış bir yola geçildi</string>
+    <string name="events_trip">Son ölçümler · %1$d</string>
+    <string name="events_trip_summary">Ortanca %1$d ms · Yüzde 95 dilimi %2$d ms</string>
+    <string name="events_quiet">Son kesintiden önceki sessizlik</string>
+</resources>

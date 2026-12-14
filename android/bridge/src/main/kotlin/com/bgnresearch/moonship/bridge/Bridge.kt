@@ -111,6 +111,8 @@ class Bridge private constructor(
         }
     var fastRecovery = false
     var conserving = false
+    val pendingWrites get() = receipts.count
+    val quietMillis get() = (clock() - lastProgress).coerceAtLeast(0L)
     val awaitingInput get() = receipts.awaitingKey
     val canReplace get() = active && !awaitingInput && streams.values.none { it.blocksRecovery }
     val allowsUpgrade get() = active && started && interactive && !paused && !returning && !quietReported &&
@@ -674,6 +676,7 @@ internal class Receipts {
     // A pong and a receipt can share a clock millisecond. Remember their
     // actual ordering, including when we have just resumed from background.
     private var pongSinceProgress = false
+    val count get() = queue.size
     val awaitingKey get() = keys != 0
     val empty get() = queue.isEmpty()
     val lastKeyAt get() = queue.lastOrNull { it.terminal != null }?.at

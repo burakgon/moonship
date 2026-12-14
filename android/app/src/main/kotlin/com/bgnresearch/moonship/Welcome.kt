@@ -365,6 +365,7 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
                 R.string.terminal_list to health.listed,
                 R.string.first_screen to health.firstGrid,
                 R.string.recovery_time to health.recovered,
+                R.string.events_quiet to health.lastSilence,
             )
             for ((key, time) in steps) if (time != null) {
                 Rule()
@@ -389,6 +390,7 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
                 Detail(t(R.string.transfer_size), subtitle = bytes, icon = G.ArrowUpRight)
             }
         }
+        ConnectionCard(host)
         CopyText(t(R.string.privacy_note))
     }
 }

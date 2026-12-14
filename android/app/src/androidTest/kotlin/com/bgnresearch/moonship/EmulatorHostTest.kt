@@ -1031,6 +1031,9 @@ internal class EmulatorHostTest : EmulatorClient() {
         }
         ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         waitFor("foreground verification") { terminal.acceptsInput && terminal.view?.inputEnabled == true }
+        val latest = ui.runOnUiThread { host.health.events.takeLast(2) }
+        assertEquals(listOf(LinkEvent.Verifying, LinkEvent.Verified), latest.map { it.kind })
+        assertNotNull(latest.last().duration)
         assertFalse(ui.runOnUiThread { session.screen?.text?.contains("not sent") == true })
         ui.runOnUiThread { host.disconnect() }
     }

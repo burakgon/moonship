@@ -217,6 +217,26 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         ) ui.onNodeWithText(ui.activity.getString(label)).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Choose a profile", substring = true).assertDoesNotExist()
         capture("prompt-diagnostics")
+        val kinds = health.events.map { it.kind }
+        assertTrue(kinds.containsAll(listOf(LinkEvent.ScrollTimeout, LinkEvent.InputTimeout,
+            LinkEvent.Uncertain, LinkEvent.Resumed)))
+        assertTrue(health.events.all { it.transport == LinkTransport.Direct })
+        click("copy-diagnostics")
+        val report = checkNotNull(ui.runOnUiThread { ui.activity.pasted() })
+        assertTrue(report.contains("inputTimeout"))
+        assertTrue(report.contains("scrollTimeout"))
+        assertTrue(report.contains("resumed"))
+        assertFalse(report.contains("Choose a profile") || report.contains("10.0.2.2") ||
+            report.contains("Moonship Lab") || report.contains("guest"))
+        click("connection-history")
+        ui.onNodeWithTag("history-event-0").assertTextContains(ui.activity.getString(R.string.events_input_resumed)).assertIsDisplayed()
+        ui.onNodeWithText(ui.activity.getString(R.string.events_scroll_timeout)).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Choose a profile", substring = true).assertDoesNotExist()
+        capture("prompt-history")
+        ui.runOnUiThread {
+            host.disconnect()
+            assertEquals(Health(), host.health)
+        }
     }
 
     @Test fun directRepeatedViewerLossOffersManualRefreshWithoutReplayingInput() {
@@ -241,6 +261,9 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         }
         press("arrow-enter")
         waitFor("prompt still usable") { owner.screen?.text?.contains("Enter 1") == true }
+        val incident = ui.runOnUiThread { host.health.events.map { it.kind } }
+        assertTrue(incident.contains(LinkEvent.ViewerClosed))
+        assertEquals(listOf(LinkEvent.ManualRefresh, LinkEvent.ViewerRepaired), incident.takeLast(2))
         assertFalse("mark" in events("prompt-events-${owner.id}"))
     }
 
@@ -297,6 +320,13 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         ui.onNodeWithText(ui.activity.getString(R.string.restored_lists)).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Choose a profile", substring = true).assertDoesNotExist()
         capture("restored-sidebar-diagnostics")
+        val events = ui.runOnUiThread { host.health.events }
+        val restored = events.single { it.kind == LinkEvent.ViewerRepaired }
+        assertNotNull(restored.duration)
+        assertEquals(if (direct) LinkTransport.Direct else LinkTransport.SSH, restored.transport)
+        assertTrue(events.any { it.kind == LinkEvent.GridReady })
+        assertTrue(events.any { it.kind == LinkEvent.ViewerStalled })
+        assertEquals(2, events.count { it.kind == LinkEvent.ListRetry })
     }
 
     @Test fun directSilentRouteChangesOnlyAfterTheVerifiedCandidateAnswers() {

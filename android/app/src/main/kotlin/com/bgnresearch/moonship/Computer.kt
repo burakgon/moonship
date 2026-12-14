@@ -57,13 +57,6 @@ internal class Retry {
     }
 }
 
-internal data class Health(
-    val authenticated: Long? = null, val listed: Long? = null, val firstGrid: Long? = null,
-    val latency: Double? = null, val interruptions: Int = 0, val recovered: Long? = null,
-    val restoredViews: Int = 0, val restoredLists: Int = 0, val handovers: Int = 0,
-    val stalledInput: Int = 0, val stalledScroll: Int = 0,
-)
-
 internal class Computer(
     val app: MoonshipApp,
     initial: Profile,
@@ -120,6 +113,7 @@ internal class Computer(
     private var temporary: Credential? = null
     private var connection: Job? = null
     private var probe: Job? = null
+    private var verificationAt: Long? = null
     private var replacement: Job? = null
     private var upgrade: Job? = null
     private var directRetry = DirectRetry()
@@ -168,6 +162,16 @@ internal class Computer(
 
     private fun now() = SystemClock.elapsedRealtime()
     private fun elapsed() = now() - openedAt
+    private val transport get() = link?.let { if (it.direct != null) LinkTransport.Direct else LinkTransport.SSH }
+
+    fun record(kind: LinkEvent, duration: Long? = null) {
+        health = health.record(kind, transport ?: return, now(), duration)
+    }
+
+    fun diagnostics() = health.summary(
+        now(), transport, sessions.values.count { it.acceptsInput }, bridge?.pendingWrites ?: 0,
+    )
+
 
     fun dialer(value: Profile = profile, key: Credential? = temporary ?: value.login): Dialer {
         val jump = value.jump?.let(lookup)
@@ -261,13 +265,16 @@ internal class Computer(
     }
 
     private fun failed(reason: Failure) {
+        verificationAt?.let { record(LinkEvent.VerificationFailed, now() - it) }
         val prior = liveSince?.let { now() - it }
         if (prior != null && reason.retryable) link?.direct?.let {
             directRetry.lost(it.host, prior, now(), constrained)
         }
         if (prior != null && lostAt == null) {
             lostAt = now()
-            health = health.copy(interruptions = health.interruptions + 1)
+            val silent = bridge?.quietMillis
+            health = health.copy(interruptions = health.interruptions + 1, lastSilence = silent)
+            record(if (reason == Failure.Timeout) LinkEvent.LinkTimeout else LinkEvent.LinkClosed, silent)
         }
         val prepared = if (reason.retryable && !retired && wantsConnection && visible && !background && pathReady)
             standby.take() else null
@@ -303,6 +310,7 @@ internal class Computer(
                     used = true
                     health = health.copy(handovers = health.handovers + 1)
                     install(next)
+                    record(LinkEvent.Switched, elapsed())
                     return@launch
                 }
             } catch (cancelled: CancellationException) {
@@ -343,7 +351,7 @@ internal class Computer(
         }
         client.onLatency = { ms ->
             if (bridge === client) {
-                health = health.copy(latency = ms)
+                health = health.measured(ms)
                 if (value.login != null) {
                     standby.primaryAnswered()
                     tryDirectUpgrade(value)
@@ -351,14 +359,20 @@ internal class Computer(
             }
         }
         client.onReceiptTimeout = { hadKeys ->
-            if (bridge === client) health = if (hadKeys) health.copy(stalledInput = health.stalledInput + 1)
-            else health.copy(stalledScroll = health.stalledScroll + 1)
+            if (bridge === client) {
+                health = if (hadKeys) health.copy(stalledInput = health.stalledInput + 1)
+                else health.copy(stalledScroll = health.stalledScroll + 1)
+                record(if (hadKeys) LinkEvent.InputTimeout else LinkEvent.ScrollTimeout)
+            }
         }
         client.onLostInput = { ids -> ids.forEach { sessions[it]?.reportUncertain() } }
         client.onSizeError = { if (bridge === client) notice = R.string.failure_invalid }
         client.onClosed = { if (bridge === client) failed(it.failure) }
         client.watchSidebar(onRetry = {
-            if (bridge === client) health = health.copy(restoredLists = health.restoredLists + 1)
+            if (bridge === client) {
+                health = health.copy(restoredLists = health.restoredLists + 1)
+                record(LinkEvent.ListRetry)
+            }
         }) { result ->
             if (bridge !== client || !client.active) return@watchSidebar
             when (val reply = result.getOrNull()) {
@@ -471,6 +485,7 @@ internal class Computer(
     private fun adoptRoute(source: Connected, next: Connected, started: Long) {
         standby.reset()
         probe?.cancel()
+        verificationAt = null
         focused = null
         liveSince = null
         requestedSelection = null
@@ -490,6 +505,7 @@ internal class Computer(
         openedAt = started
         health = health.copy(handovers = health.handovers + 1)
         install(next)
+        record(LinkEvent.Switched, now() - started)
     }
 
     private fun established() {
@@ -518,10 +534,14 @@ internal class Computer(
         programs = installedAgents((request(Request.programs()) as? Reply.Text)?.text.orEmpty())
     }
 
-    fun restoredView() { health = health.copy(restoredViews = health.restoredViews + 1) }
+    fun restoredView(ms: Long?) {
+        health = health.copy(restoredViews = health.restoredViews + 1)
+        record(LinkEvent.ViewerRepaired, ms)
+    }
 
     fun firstScreen(id: Int) {
         if (selected != id || !online) return
+        lostAt?.let { record(LinkEvent.GridReady, now() - it) }
         health = health.copy(
             firstGrid = health.firstGrid ?: elapsed(),
             recovered = lostAt?.let { now() - it } ?: health.recovered,
@@ -690,6 +710,7 @@ internal class Computer(
         if (background == !value || retired) return
         background = !value
         probe?.cancel()
+        verificationAt = null
         if (!value) {
             upgrade?.cancel()
             browser.pause()
@@ -706,11 +727,17 @@ internal class Computer(
             if (wantsConnection) reconnect(0)
             return
         }
-        if (liveSince != null) phase = Phase.Verifying
+        if (liveSince != null) {
+            phase = Phase.Verifying
+            verificationAt = now()
+            record(LinkEvent.Verifying)
+        }
         probe = scope.launch {
             try {
                 if (current.bridge != null) current.bridge.ping() else current.login?.ssh?.check()
                 if (!background && link === current && liveSince != null) {
+                    verificationAt?.let { record(LinkEvent.Verified, now() - it) }
+                    verificationAt = null
                     phase = Phase.Online
                     browser.resume()
                     reconcile()
@@ -976,6 +1003,7 @@ internal class Computer(
         upgrade?.cancel()
         cancelAlternative()
         probe?.cancel()
+        verificationAt = null
         focused = null
         liveSince = null
         requestedSelection = null
@@ -1009,6 +1037,7 @@ internal class Computer(
         phase = Phase.Idle
         browser.close()
         teardown()
+        health = Health()
         lostAt = null
         temporary = null
         hasLogin = profile.login != null
