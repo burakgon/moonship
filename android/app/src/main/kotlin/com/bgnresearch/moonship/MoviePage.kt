@@ -7,6 +7,7 @@ internal class MoviePage(
     val clip: PageClip,
     private val discard: () -> Unit,
     private val retake: (() -> Unit)?,
+    private val ownsFile: Boolean = false,
 ) : PreviewPage(clip.destination) {
     var deleting by mutableStateOf(false)
     val canRetake get() = retake != null
@@ -22,6 +23,11 @@ internal class MoviePage(
     override fun hide() {
         playing = false
         super.hide()
+    }
+
+    override fun close() {
+        super.close()
+        if (ownsFile) clip.close()
     }
 
     fun remove(fleet: Fleet) {

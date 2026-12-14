@@ -2,6 +2,8 @@ package com.bgnresearch.moonship
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.core.graphics.createBitmap
@@ -56,6 +58,35 @@ internal class PageClip(
         fun prune(context: Context) {
             base(context).listFiles()?.filter { it.name != session }?.forEach { it.deleteRecursively() }
         }
+        suspend fun fromDesktop(data: ByteArray, destination: PreviewTarget): PageClip {
+            val file = create(destination.host.app)
+            try {
+                return withContext(Dispatchers.IO) {
+                    if (data.size !in 1..(32 shl 20)) throw LinkException(Failure.Overflow)
+                    file.writeBytes(data)
+                    val reader = MediaExtractor()
+                    try {
+                        reader.setDataSource(file.path)
+                        if (reader.trackCount != 1) throw LinkException(Failure.Invalid)
+                        val track = reader.getTrackFormat(0)
+                        val mime = track.getString(MediaFormat.KEY_MIME)
+                        val width = track.getInteger(MediaFormat.KEY_WIDTH)
+                        val height = track.getInteger(MediaFormat.KEY_HEIGHT)
+                        val duration = track.getLong(MediaFormat.KEY_DURATION)
+                        if (mime?.startsWith("video/") != true || width !in 1..8192 || height !in 1..8192 ||
+                            duration !in 1L..65_000_000L
+                        ) throw LinkException(Failure.Invalid)
+                        PageClip(file, Dimensions(width, height), duration, 0, destination)
+                    } finally {
+                        reader.release()
+                    }
+                }
+            } catch (failure: Throwable) {
+                file.delete()
+                throw failure
+            }
+        }
+
         fun create(context: Context): File {
             val directory = File(base(context), session)
             if (!directory.isDirectory && !directory.mkdirs()) throw LinkException(Failure.CannotWrite)

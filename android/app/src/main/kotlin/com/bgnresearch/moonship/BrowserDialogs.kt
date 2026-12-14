@@ -210,6 +210,10 @@ private fun WebTools(fleet: Fleet, page: BrowserPage, tab: WebTab, close: () -> 
                 }
             }
             Group {
+                if (host.profile.isBridge) host.selectedSession?.let { source ->
+                    DesktopTabsLink(fleet, source, close)
+                    Rule()
+                }
                 Detail(t(R.string.web_apps), Modifier.testTag("web-services"), icon = G.Radio,
                     enabled = host.canReadServices) { close(); fleet.open(ServicesPage(host)) }
                 Rule()

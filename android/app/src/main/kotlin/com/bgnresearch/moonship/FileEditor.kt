@@ -1,8 +1,6 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,20 +9,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.Image
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -77,36 +69,7 @@ internal fun PreviewScreen(page: FileBrowser, preview: FilePreview, expanded: Bo
                     }
                 }
             }
-            bitmap != null -> Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                var scale by remember(preview) { mutableFloatStateOf(1f) }
-                var pan by remember(preview) { mutableStateOf(Offset.Zero) }
-                Image(
-                    bitmap.asImageBitmap(), file.name, Modifier.fillMaxSize()
-                        .pointerInput(preview) {
-                            detectTapGestures(onDoubleTap = {
-                                scale = if (scale > 1f) 1f else 2f
-                                pan = Offset.Zero
-                            })
-                        }
-                        .pointerInput(preview) {
-                            detectTransformGestures { center, move, zoom, _ ->
-                                val next = (scale * zoom).coerceIn(1f, 8f)
-                                val relative = center - Offset(size.width / 2f, size.height / 2f)
-                                val transform = relative + (pan - relative) * (next / scale) + move
-                                scale = next
-                                val x = size.width * (next - 1f) / 2
-                                val y = size.height * (next - 1f) / 2
-                                pan = Offset(transform.x.coerceIn(-x, x), transform.y.coerceIn(-y, y))
-                            }
-                        }
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = pan.x
-                            translationY = pan.y
-                        },
-                )
-            }
+            bitmap != null -> ZoomPicture(bitmap, file.name, Modifier.weight(1f).fillMaxWidth())
             else -> Column(Modifier.weight(1f).fillMaxWidth().padding(28.dp),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Glyph(G.File, size = 42.dp)

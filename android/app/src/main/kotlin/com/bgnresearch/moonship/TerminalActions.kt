@@ -109,7 +109,11 @@ internal fun Tools(fleet: Fleet) {
     Page(t(R.string.workspace_tools), fleet::back, host.profile.name) {
         QuickTools(fleet, host)
         if (host.profile.isBridge) host.selectedSession?.let { session ->
-            Group { NewAgentTab(fleet, session) }
+            Group {
+                NewAgentTab(fleet, session)
+                Rule()
+                DesktopTabsLink(fleet, session)
+            }
         }
         ToolLinks(fleet, host)
     }
@@ -178,7 +182,11 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
     }
     Sheet(title, dismiss) {
         QuickTools(state.fleet, host, terminal, dismiss)
-        if (host.profile.isBridge) Group { NewAgentTab(state.fleet, terminal, dismiss) }
+        if (host.profile.isBridge) Group {
+            NewAgentTab(state.fleet, terminal, dismiss)
+            Rule()
+            DesktopTabsLink(state.fleet, terminal, dismiss)
+        }
         Group {
             Detail(t(R.string.compose), Modifier.testTag("compose-command"), icon = G.SquarePen) { dismiss(); state.composing = target }
             Rule()

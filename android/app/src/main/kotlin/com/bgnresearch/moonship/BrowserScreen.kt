@@ -152,6 +152,10 @@ private fun ColumnScope.BrowserStart(fleet: Fleet, page: BrowserPage) {
             CopyText(t(R.string.web_hint, host.profile.name))
             Action(t(R.string.web_url), Modifier.testTag("browser-enter"), G.Globe) { page.address(false) }
             Group {
+                if (host.profile.isBridge) host.selectedSession?.let { source ->
+                    DesktopTabsLink(fleet, source)
+                    Rule()
+                }
                 Detail(t(R.string.web_apps), Modifier.testTag("browser-servers"), icon = G.Radio,
                     enabled = host.canReadServices) { fleet.open(ServicesPage(host)) }
                 Rule()

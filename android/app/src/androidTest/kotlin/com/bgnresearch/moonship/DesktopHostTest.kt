@@ -14,6 +14,127 @@ import org.junit.runner.RunWith
  * channel, Bridge, PTY, Helper identity and relay are real processes. */
 @RunWith(AndroidJUnit4::class)
 internal class DesktopHostTest : EmulatorClient() {
+    private fun press(tag: String) {
+        ui.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun openDesktop(): DesktopPage {
+        loginSSH()
+        openTerminal()
+        val source = ui.runOnUiThread { session }
+        val count = ui.runOnUiThread { host.sessions.size }
+        press("workspace-tools")
+        press("desktop-tabs")
+        waitFor("invitation only") { fleet.panel is DesktopPage }
+        val page = ui.runOnUiThread { fleet.panel as DesktopPage }
+        assertTrue(ui.runOnUiThread { !page.connected && page.helper == null && host.sessions.size == count })
+        capture("desktop-request")
+        press("desktop-connect")
+        waitFor("temporary helper linked") {
+            page.connected && !page.busy && page.rows.size == 1 && session === source &&
+                host.sidebar.parents[page.helper] == source.id
+        }
+        capture("desktop-tabs")
+        press("desktop-page-73")
+        waitFor("desktop picture") { page.photo != null && !page.busy }
+        return page
+    }
+
+    private fun menu(tag: String) {
+        press("desktop-options")
+        press("desktop-$tag")
+    }
+
+    private fun openNode(page: DesktopPage, id: Int) {
+        press("desktop-elements")
+        waitFor("page elements") { page.detail?.nodes?.size == 4 && !page.busy }
+        ui.onNodeWithTag("desktop-node-@4").assertHasNoClickAction()
+        press("desktop-node-@$id")
+    }
+
+    private fun lastAction(page: DesktopPage, name: String) {
+        menu("report-feedback")
+        waitFor("reported $name") { page.detail?.body?.contains(name) == true && !page.busy }
+        press("desktop-report-back")
+    }
+
+    @Test fun sshInspectAndReviewElementChangesWithoutReplaying() {
+        val page = openDesktop()
+        val helper = ui.runOnUiThread { page.helper!! }
+        menu("report-text")
+        waitFor("decoded text") { page.detail?.body == "Atlas\nA trip to the coast" }
+        press("desktop-report-back")
+        openNode(page, 1)
+        press("desktop-hover")
+        waitFor("hover reviewed") { page.detail == null && page.photo != null && !page.busy }
+        lastAction(page, "hover")
+        openNode(page, 1)
+        press("desktop-click")
+        waitFor("click once") { page.detail == null && page.photo != null && !page.busy }
+        lastAction(page, "click")
+        for ((index, value) in listOf(2 to "İzmir '26", 3 to "ferry")) {
+            openNode(page, index)
+            ui.onNodeWithTag("desktop-field").performTextInput(value)
+            press("desktop-edit-review")
+            waitFor("typed value review") { page.detail?.reviewing == true && page.detail?.text == value }
+            capture("desktop-edit-$index")
+            press("desktop-edit-confirm")
+            waitFor("edited once") { page.detail == null && page.photo != null && !page.busy }
+            lastAction(page, if (index == 2) "fill" else "select")
+        }
+        openNode(page, 1)
+        remoteFiles { it.upload("changed".toByteArray(), "button-changed", "/home/guest") }
+        press("desktop-click")
+        waitFor("remote node changed, old button was never clicked") {
+            page.problem == R.string.desktop_changed && page.photo == null && !page.busy
+        }
+        press("desktop-refresh")
+        waitFor("read-only refresh") { page.photo != null && !page.busy }
+        lastAction(page, "select")
+        ui.runOnUiThread { page.tabs() }
+        waitFor("desktop list") { page.selected == null && !page.busy }
+        press("desktop-exit")
+        waitFor("only the helper closed") { page.helper == null && helper !in host.sessions && session.acceptsInput }
+    }
+
+    @Test fun sshDesktopViewportMarkupMovieAndBackgroundCleanup() {
+        val page = openDesktop()
+        val helper = ui.runOnUiThread { page.helper!! }
+        menu("phone")
+        waitFor("phone viewport") { page.photo?.width == 390 && page.photo?.height == 844 && !page.busy }
+        menu("fullpage")
+        waitFor("full capture") { page.full && page.photo?.height == 1688 && !page.busy }
+        press("desktop-fullscreen")
+        waitFor("fullscreen") { page.immersive }
+        press("desktop-restore")
+        menu("tablet")
+        waitFor("tablet viewport") { !page.full && page.photo?.width == 820 && !page.busy }
+        press("desktop-down")
+        waitFor("scrolled") { page.enabled && page.photo != null }
+        lastAction(page, "scroll")
+        capture("desktop-image")
+        press("desktop-mark")
+        waitFor("edit without leaving helper") { fleet.panel is MarkupPage && page.helper == helper }
+        press("markup-back")
+        waitFor("return to same desktop page") { fleet.panel === page && page.connected && page.photo != null }
+        menu("record")
+        press("confirm-action")
+        waitFor("record on host") { page.recording && !page.busy }
+        press("desktop-record-stop")
+        waitFor("review validated silent MP4 from desktop") {
+            (fleet.panel as? MoviePage)?.prepared == true && page.helper == helper
+        }
+        val clip = ui.runOnUiThread { (fleet.panel as MoviePage).clip }
+        press("movie-back")
+        waitFor("desktop helper and movie release") { fleet.panel === page && page.connected && !clip.file.exists() }
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        waitFor("background clears helper, tab names and images") {
+            page.helper == null && !page.connected && page.rows.isEmpty() && page.photo == null &&
+                helper !in host.sessions && host.interactive
+        }
+    }
+
     @Test fun sshRelayAuthenticatesTemporaryHelperAndRejectsStaleActions() {
         loginSSH()
         openTerminal()
