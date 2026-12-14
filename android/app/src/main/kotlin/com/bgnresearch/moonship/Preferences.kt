@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -39,13 +40,13 @@ class Preferences(context: Context) {
     var drafts by mutableStateOf(file.getBoolean("drafts", false))
         private set
 
-    fun selectTheme(name: String) { theme = name; file.edit().putString("theme", name).apply() }
-    fun size(value: Float) { fontSize = value.coerceIn(8f, 30f); file.edit().putFloat("size", fontSize).apply() }
+    fun selectTheme(name: String) { theme = name; file.edit { putString("theme", name) } }
+    fun size(value: Float) { fontSize = value.coerceIn(8f, 30f); file.edit { putFloat("size", fontSize) } }
     fun spacing(value: Float) {
         lineSpacing = value.coerceIn(1f, 1.8f)
-        file.edit().putFloat("spacing", lineSpacing).apply()
+        file.edit { putFloat("spacing", lineSpacing) }
     }
-    fun cursor(value: TerminalCursor) { cursor = value; file.edit().putInt("cursor", value.ordinal).apply() }
+    fun cursor(value: TerminalCursor) { cursor = value; file.edit { putInt("cursor", value.ordinal) } }
     fun toggle(key: String, value: Boolean) {
         when (key) {
             "bright" -> bright = value
@@ -59,7 +60,7 @@ class Preferences(context: Context) {
             "drafts" -> drafts = value
             else -> error("Unknown option")
         }
-        file.edit().putBoolean(key, value).apply()
+        file.edit { putBoolean(key, value) }
     }
 }
 

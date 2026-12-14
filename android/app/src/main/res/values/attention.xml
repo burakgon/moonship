@@ -1,0 +1,19 @@
+<resources>
+    <string name="needs_reply">Needs a reply</string>
+    <string name="needs_input">Needs input</string>
+    <string name="needs_approval">Needs approval</string>
+    <string name="needs_auth">Sign-in required</string>
+    <string name="waiting_for_you">Waiting for you</string>
+    <string name="inferred">Inferred</string>
+    <string name="exited">Exited</string>
+    <string name="next_waiting">Next waiting agent</string>
+    <string name="all_computers">All computers</string>
+    <string name="all_activity">All activity</string>
+    <string name="no_attention">No requests waiting</string>
+    <string name="needs_decision">Needs a decision</string>
+    <string name="restart">Restart</string>
+    <string name="attention_filter">Search by computer, agent or folder</string>
+    <string name="inbox">Inbox</string>
+    <string name="recent_activity">Recent activity</string>
+    <string name="attention_hint">Waiting requests appear here while your computers are connected.</string>
+</resources>

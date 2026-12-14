@@ -93,6 +93,10 @@ func testOffer(a *testAuthority, l *quic.Listener) *invitation {
 }
 
 func hostPair(ctx context.Context, a *testAuthority, l *quic.Listener, i *invitation, port uint16, show chan<- string) error {
+	return hostPairFor(ctx, a, l, i, port, show, bytes.Repeat([]byte{2}, 16))
+}
+
+func hostPairFor(ctx context.Context, a *testAuthority, l *quic.Listener, i *invitation, port uint16, show chan<- string, installation []byte) error {
 	c, err := l.Accept(ctx)
 	if err != nil {
 		return err
@@ -133,7 +137,7 @@ func hostPair(ctx context.Context, a *testAuthority, l *quic.Listener, i *invita
 	}
 	response, err := json.Marshal(map[string]any{
 		"grant":        grant{Version: 1, Certificate: der, Server: a.pin, Port: port, Expires: time.Now().Unix() + 3600},
-		"installation": bytes.Repeat([]byte{2}, 16),
+		"installation": installation,
 	})
 	if err != nil {
 		return err

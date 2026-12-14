@@ -131,7 +131,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
 
     fun refreshInput() {
-        if (!acceptsInput) view?.inputEnabled = false
+        if (!acceptsInput && !waitingForGrid) view?.inputEnabled = false
     }
 
     fun cancelInput() {
@@ -139,6 +139,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         val target = view
         target?.inputEnabled = false
         target?.cancelInput()
+        target?.awaitingScreen = false
         modifiers = 0
         locked = 0
     }
@@ -281,7 +282,10 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         selection = null
         error = null
         val target = view
-        if (target != null && target.screen === previous) target.screen = next
+        if (target != null && target.screen === previous) {
+            target.screen = next
+            if (acceptsInput) target.awaitingScreen = false else cancelInput()
+        }
         previous?.close()
         if (!located) {
             located = true
@@ -332,7 +336,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     /** Encode with the active terminal's live modes, never with a stored grid. */
     fun paste(text: String, enter: Boolean = false): Boolean {
-        if (!acceptsInput || text.isEmpty()) return false
+        if ((!acceptsInput && !waitingForGrid) || text.isEmpty()) return false
         val visible = view
         if (visible != null) return visible.paste(text, enter)
         val surface = screen ?: return false

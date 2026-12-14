@@ -7,6 +7,7 @@ android {
     namespace = "com.bgnresearch.moonship"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "com.bgnresearch.moonship"
@@ -69,4 +70,22 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+abstract class AppLicenses : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val files: ConfigurableFileCollection
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction fun copyNotices() {
+        files.forEach { file -> file.copyTo(assets.file(file.name).get().asFile, overwrite = true) }
+    }
+}
+
+val appLicenses = tasks.register<AppLicenses>("appLicenses") {
+    files.from(rootDir.resolve("../LICENSE"), rootDir.resolve("../LICENSE-UNICODE"))
+    assets.set(layout.buildDirectory.dir("generated/appLicenses"))
+}
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(appLicenses, AppLicenses::assets)
 }

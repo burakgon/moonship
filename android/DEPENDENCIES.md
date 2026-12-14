@@ -34,3 +34,11 @@ WebView integration, window posture and accessibility. CameraX sends QR
 image frames to ZXing Core locally. No cloud scanning service is needed.
 Gradle, the Android Gradle Plugin, JUnit and AndroidX Test run at build
 or test time. The Gradle distribution is verified against its SHA-256.
+
+Moonship embeds its own license and Unicode notices from the repository root.
+Kotlin, the AndroidX components and ZXing are distributed under Apache 2.0.
+The [bundled notice](app/src/main/assets/Apache.txt) is available in Settings.
+[Lucide 1.91.0](https://github.com/lucide-icons/lucide/tree/1.91.0) supplies
+the line icons under [ISC and MIT](app/src/main/res/raw/lucide_license.txt).
+The [conversion tool](tools/icons.py) checks the npm tarball's SHA-512 before
+reading the icon geometry. It is only needed to change the icon set.
