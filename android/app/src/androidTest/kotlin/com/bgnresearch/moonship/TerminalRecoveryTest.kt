@@ -417,4 +417,142 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         assertPromptKeys(owner)
         assertFalse("mark" in events("prompt-events-${owner.id}"))
     }
+
+    private fun enableStandby(owner: Session) {
+        val trace = events("trace-${owner.id}")
+        ui.runOnUiThread {
+            assertFalse(host.profile.usesStandby)
+            fleet.open(Panel.Manage(host))
+        }
+        ui.onNodeWithTag("manage-standby").performScrollTo().assertIsOff().performClick()
+        waitFor("idle SSH proved") {
+            host.profile.usesStandby && host.standby.state == StandbyState.Ready &&
+                host.bridge!!.fastRecovery && host.link?.login?.ssh?.hasSingleChannel == true
+        }
+        ui.onNodeWithTag("manage-standby").assertIsOn()
+        capture("ssh-standby")
+        ui.runOnUiThread { fleet.back() }
+        waitFor("interactive terminal retained") { session === owner && owner.view?.inputEnabled == true }
+        // A dormant SSH bridge has no sidebar, viewer, focus or size offer.
+        assertEquals(trace, events("trace-${owner.id}"))
+    }
+
+    @Test fun sshStandbyIsVisibleOnlyAndRequiresAFreshResponseToTakeOver() {
+        val owner = open(false)
+        enableStandby(owner)
+        val primary = ui.runOnUiThread { host.bridge!! }
+        ui.runOnUiThread {
+            host.foreground(false)
+            assertEquals(StandbyState.Idle, host.standby.state)
+            assertFalse(primary.fastRecovery)
+            host.foreground(true)
+        }
+        waitFor("visible again with a fresh spare") {
+            host.interactive && host.standby.state == StandbyState.Ready && owner.view?.inputEnabled == true
+        }
+        ui.runOnUiThread {
+            val original = host
+            fleet.home()
+            assertEquals(StandbyState.Idle, original.standby.state)
+            fleet.show(original)
+        }
+        waitFor("reopened original workspace") {
+            host.interactive && host.standby.state == StandbyState.Ready && owner.view?.inputEnabled == true &&
+                host.link?.login?.ssh?.hasSingleChannel == true
+        }
+        val trace = events("trace-${owner.id}")
+        marker("quiet", owner)
+        waitFor("verified idle route took over") {
+            host.interactive && host.bridge !== primary && host.health.handovers == 1 &&
+                host.standby.state == StandbyState.Ready && owner === session &&
+                owner.ready && owner.view?.inputEnabled == true && owner.issue == null
+        }
+        assertEquals(1, events("trace-${owner.id}").drop(trace.size).count { it == "attach" })
+        ui.runOnUiThread {
+            assertFalse(primary.active)
+            assertEquals(0, host.health.interruptions)
+            assertNull(host.profile.login)
+        }
+        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
+        assertPromptKeys(owner)
+        ui.runOnUiThread { fleet.open(Panel.Manage(host)) }
+        click("manage-standby")
+        waitFor("standby retired immediately") {
+            !host.profile.usesStandby && host.standby.state == StandbyState.Idle && !host.bridge!!.fastRecovery
+        }
+        ui.runOnUiThread { fleet.open(Panel.Diagnostics(host)) }
+        ui.onNodeWithText(ui.activity.getString(R.string.path_handovers)).performScrollTo().assertIsDisplayed()
+        capture("ssh-standby-switch")
+    }
+
+    @Test fun sshPrimaryRespondingDuringFreshProofKeepsTheSameInputChannel() {
+        val owner = open(false)
+        enableStandby(owner)
+        val primary = ui.runOnUiThread { host.bridge!! }
+        marker("bounce", owner)
+        waitFor("spare consumed, waiting for a fresh pong") { host.standby.state != StandbyState.Ready }
+        waitFor("same SSH with a newly proven standby") {
+            host.standby.state == StandbyState.Ready && host.bridge === primary && owner.view?.inputEnabled == true
+        }
+        assertEquals(0, ui.runOnUiThread { host.health.handovers })
+        assertEquals(listOf("attach", "resumed"), events("trace-${owner.id}").dropWhile { it != "quiet" }.drop(1))
+        assertPromptKeys(owner)
+    }
+
+    @Test fun sshFileChannelPreventsSpeculativeReplacement() {
+        val owner = open(false)
+        enableStandby(owner)
+        val primary = ui.runOnUiThread { host.bridge!! }
+        val ssh = runBlocking(Dispatchers.Main) { host.service() }
+        runBlocking { ssh.files() }.use {
+            assertFalse(ssh.hasSingleChannel)
+            marker("quiet", owner)
+            waitEvent(owner, "quiet")
+            ui.runOnUiThread { primary.probe(fresh = true) }
+            val start = android.os.SystemClock.elapsedRealtime()
+            ui.waitUntil(2_000) { android.os.SystemClock.elapsedRealtime() - start > 1_150 }
+            marker("answer", owner)
+            waitEvent(owner, "resumed")
+            assertFalse(ssh.hasSingleChannel)
+            assertTrue(ssh.active && primary.active)
+        }
+        assertTrue(ssh.hasSingleChannel)
+        val trace = events("trace-${owner.id}")
+        assertEquals(1, trace.count { it == "attach" })
+        assertSame(primary, ui.runOnUiThread { host.bridge })
+        assertPromptKeys(owner)
+    }
+
+    @Test fun sshWithoutIdleConnectionReconnectsOnlyOnDemand() {
+        val owner = open(false)
+        val primary = ui.runOnUiThread { host.bridge!! }
+        waitFor("primary is the only active channel") {
+            host.standby.state == StandbyState.Idle && host.link?.login?.ssh?.hasSingleChannel == true &&
+                !primary.awaitingInput && !primary.fastRecovery
+        }
+        marker("quiet", owner)
+        waitFor("new verified SSH route") {
+            host.interactive && host.bridge !== primary && host.health.handovers == 1 &&
+                owner === session && owner.ready && owner.view?.inputEnabled == true && owner.issue == null
+        }
+        assertEquals(StandbyState.Idle, ui.runOnUiThread { host.standby.state })
+        assertEquals(0, ui.runOnUiThread { host.health.interruptions })
+        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
+        assertPromptKeys(owner)
+    }
+
+    @Test fun sshClosedPrimaryConsumesAndRechecksTheDormantLogin() {
+        val owner = open(false)
+        enableStandby(owner)
+        val before = ui.runOnUiThread { host.connectionId }
+        val prior = events("trace-${owner.id}")
+        ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Ended)) }
+        waitFor("ordinary disconnect invalidated old actions and rechecked standby") {
+            host.interactive && host.connectionId != before && host.health.interruptions == 1 &&
+                host.health.handovers == 1 && owner === session && owner.ready && owner.view?.inputEnabled == true
+        }
+        assertEquals(1, events("trace-${owner.id}").drop(prior.size).count { it == "attach" })
+        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
+        assertPromptKeys(owner)
+    }
 }

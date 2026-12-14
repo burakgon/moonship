@@ -152,4 +152,32 @@ class AppModelTest {
         assertTrue(two.cells.values.all { it.width.isFinite() && it.width >= 145f })
         assertEquals(950_000, two.handles.single().millionths(1_000f))
     }
+
+    @Test fun standbyRequiresAnOptedInSimplePinnedSshWorkspace() {
+        val p = Profile("Build", endpoint, installation = device, keeper = keeper)
+        assertFalse(p.usesStandby)
+        val active = Profile.restored(p.copy(standby = true).storage())
+        assertTrue(active.usesStandby)
+        assertFalse(active.copy(mode = Mode.Shell).usesStandby)
+        assertFalse(active.copy(jump = "bastion").usesStandby)
+        assertFalse(active.copy(endpoint = endpoint.copy(fingerprints = emptyList())).usesStandby)
+        assertFalse(active.copy(route = Route.Direct).usesStandby)
+        val paired = active.copy(direct = DirectAccess(ticket, endpoint.user, device))
+        assertFalse(paired.usesStandby)
+        assertTrue(paired.copy(route = Route.SSH).usesStandby)
+    }
+
+    @Test fun idleRouteRetryStopsOnIdentityOrCredentialFailure() {
+        val backoff = StandbyRetry()
+        assertFalse(backoff.due(Long.MAX_VALUE))
+        for (seconds in listOf(4, 8, 16, 32, 64, 120, 120)) {
+            backoff.failed(Failure.Timeout, 400L)
+            assertFalse(backoff.due(399L + 1_000 * seconds))
+            assertTrue(backoff.due(400L + 1_000 * seconds))
+        }
+        for (failure in listOf(Failure.Identity, Failure.Authentication, Failure.HostKey, Failure.Installation, Failure.Keeper)) {
+            backoff.failed(failure, 0)
+            assertFalse(backoff.due(Long.MAX_VALUE))
+        }
+    }
 }

@@ -124,7 +124,7 @@ internal class Dialer(
             // For two routes, race read-only host key probes. Do not issue
             // two authentication attempts for the same password.
             val host = if (hosts.size > 1 && profile.simpleRoute) {
-                firstRoute(hosts, 150) { address ->
+                firstRoute(hosts, 150, stopOnRejection = exactPin != null) { address ->
                     val pin = SSH.fingerprint(pinned.copy(host = address))
                     if (pin !in pinned.fingerprints) throw LinkException(Failure.Identity, fingerprint = pin)
                     VerifiedHost(address)

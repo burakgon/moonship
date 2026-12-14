@@ -56,6 +56,8 @@ data class Profile(
     val isBridge get() = mode == Mode.Moonship
     val simpleRoute get() = proxy == null && jump == null
     val canEnroll get() = isBridge && simpleRoute && endpoint.fingerprints.isNotEmpty()
+    val supportsStandby get() = canEnroll && route != Route.Direct && (route == Route.SSH || access == null)
+    val usesStandby get() = standby && supportsStandby
     val access: DirectAccess?
         get() = direct?.takeIf {
             simpleRoute && isBridge && endpoint.user == it.user &&
