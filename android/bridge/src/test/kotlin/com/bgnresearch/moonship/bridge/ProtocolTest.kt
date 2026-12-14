@@ -24,7 +24,20 @@ class ProtocolTest {
         assertTrue(facts(1).conversation)
         assertTrue(facts(0, 3).needsAttention)
         assertEquals(3, facts(0, 3, 42).openAsyncQuestions)
+        assertEquals(0, facts(1).questionRevision)
+        assertEquals(0x2_0000_0003L, facts(1, 5, 3, 2, 9).questionRevision)
         assertEquals("working", facts(0, 3).status)
+    }
+
+    @Test fun askAndStartTabsUseTheSameQuestionPayloadButDistinctCommands() {
+        assertArrayEquals(byteArrayOf(5, 0, 0, 0, 40, 14, 0, 0, 0), Request.overview().frame)
+        val helper = Request.ask(7, "codex", "model", false, "question", "receipt").frame
+        for ((tab, start, code) in listOf(
+            Triple(false, false, 1), Triple(false, true, 6), Triple(true, false, 15), Triple(true, true, 17),
+        )) {
+            val request = Request.ask(7, "codex", "model", false, "question", "receipt", tab, start)
+            assertArrayEquals(helper.copyOf().apply { this[5] = code.toByte() }, request.frame)
+        }
     }
 
     @Test fun reassembleOuterPacketsAndCoreFramesAcrossEveryBoundary() {

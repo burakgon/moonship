@@ -76,6 +76,7 @@ private fun Reader.facts(): Facts {
         name = if (remaining > 0) string() else "",
         conversation = remaining > 0 && flag(),
         openAsyncQuestions = if (remaining >= 4) int().coerceAtLeast(0) else 0,
+        questionRevision = if (remaining >= 8) long() else 0,
     )
 }
 

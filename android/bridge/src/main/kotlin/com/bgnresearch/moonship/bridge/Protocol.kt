@@ -151,6 +151,7 @@ data class Facts(
     val name: String = "",
     val conversation: Boolean = false,
     val openAsyncQuestions: Int = 0,
+    val questionRevision: Long = 0,
 ) {
     val label get() = name.ifBlank { title.ifBlank { app.ifBlank { program.ifBlank { "Terminal $id" } } } }
     val needsAttention get() = openAsyncQuestions > 0 || status == "blocked" || status == "done" || status == "error"
@@ -261,7 +262,13 @@ class Request private constructor(
 
         fun ask(
             parent: Int, agent: String, model: String, task: Boolean, text: String, receipt: String,
-        ) = command(40, 1, parent) {
+            tab: Boolean = false, start: Boolean = false,
+        ) = command(40, when {
+            start && tab -> 17
+            tab -> 15
+            start -> 6
+            else -> 1
+        }, parent) {
             string(agent)
             string(model)
             flag(task)
@@ -281,6 +288,7 @@ class Request private constructor(
             string(receipt)
             flag(queued)
         }
+        fun overview() = command(40, 14)
         fun inbox(parent: Int) = command(40, 11, parent)
         fun collected(receipt: String) = command(40, 12) { string(receipt) }
         fun models(agent: String) = command(41) { string(agent) }
