@@ -6576,7 +6576,9 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
     assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
-    assert!(app_menu[at - 3].starts_with("item Settings…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Set Up Agents…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 3].starts_with("item Moonship Direct…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 4].starts_with("item Settings…\t"), "{app_menu:#?}");
     let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
     assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
     assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
@@ -6616,6 +6618,8 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
         menus.lines().skip_while(|line| line.split('\t').next() != Some(&format!("menu {title}"))).skip(1).take_while(|line| !line.starts_with("menu ")).map(str::to_owned).collect()
     };
     let has = |title: &str, start: &str| menu(title).iter().any(|line| line.starts_with(start));
+    assert!(has("View", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("View"));
+    assert!(has("File", "item Review Changes…\tcommand:\tg\t180000\t"), "{:#?}", menu("File"));
     // As every Mac app's: the App's menu offers the Services, ...
     assert!(menus.contains("submenu Services\tservices"), "{menus}");
     // ... the View menu full screen, with ⌃⌘F, for a window that may take
@@ -11741,7 +11745,11 @@ fn set_up_agents(app: &mut AppWindow) -> String {
     // Under Settings, with it: what the App itself is set up by, and what
     // it sets up.
     let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    let direct = usize::from(cfg!(target_os = "macos"));
+    if direct == 1 {
+        assert!(app_menu[at - 1].starts_with("item Moonship Direct…\tcommand:\t\t0\t"), "{app_menu:#?}");
+    }
+    assert!(app_menu[at - 1 - direct].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 
