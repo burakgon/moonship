@@ -262,6 +262,18 @@ public enum SSHOutput: Sendable {
     case status(Int)
 }
 
+/// Count progress without retaining any packet data. This sits before
+/// the SSH codec so a large upload's window updates also count.
+private final class TransportProgress: ChannelInboundHandler, Sendable {
+    typealias InboundIn = ByteBuffer
+    let reads = Atomic<UInt64>(0)
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        reads.wrappingAdd(1, ordering: .relaxed)
+        context.fireChannelRead(data)
+    }
+}
+
 private final class OutputHandler: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
     let source: AsyncThrowingStream<SSHOutput, Error>.Continuation
@@ -436,9 +448,42 @@ public final class SSHSession: Sendable {
     private let channels = Mutex(0)
     public var hasChannels: Bool { channels.withLock { $0 > 0 } }
     public var hasSingleChannel: Bool { channels.withLock { $0 == 1 } }
+    private struct ForwardOpens {
+        var count = 0
+        var since = ContinuousClock.now
+        var reads: UInt64 = 0
+    }
+    private let openingForwards = Mutex(ForwardOpens())
+
+    /// Give a transfer or a relaying socket more time than a new open.
+    public var hasEstablishedChannels: Bool {
+        let opening = openingForwards.withLock { $0.count }
+        return channels.withLock { $0 > opening }
+    }
+
+    /// Only a pending channel open can request recovery. Silence while
+    /// a server is computing a response is normal and must not retry it.
+    public var hasStalledForward: Bool {
+        let now = ContinuousClock.now
+        return openingForwards.withLock { pending in
+            guard pending.count > 0 else { return false }
+            let observed = inboundGeneration
+            if pending.reads != observed {
+                pending.reads = observed
+                pending.since = now
+            }
+            return now - pending.since >= .milliseconds(400)
+        }
+    }
+
+    public var inboundGeneration: UInt64 { progress.reads.load(ordering: .relaxed) }
     public let account: Account
     let datagramHost: String?
-    private init(channel: Channel, via jump: SSHSession?, account: Account, datagramHost: String?) {
+    private let progress: TransportProgress
+    private init(
+        channel: Channel, via jump: SSHSession?, account: Account, datagramHost: String?, progress: TransportProgress
+    ) {
+        self.progress = progress
         self.datagramHost = datagramHost
         self.channel = channel
         self.jump = jump
@@ -521,6 +566,7 @@ public final class SSHSession: Sendable {
         try Task.checkCancellation()
         guard endpoint.valid else { throw BridgeFailure.remote(String(localized: "Invalid SSH address.")) }
         let attempt = DialAttempt()
+        let progress = TransportProgress()
         let (events, ready) = AsyncThrowingStream<String, Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let attach: @Sendable (Channel) -> EventLoopFuture<Void> = { channel in
             channel.eventLoop.makeCompletedFuture {
@@ -534,6 +580,7 @@ public final class SSHSession: Sendable {
                 if case .proxy(let proxy) = path {
                     try pipeline.addHandler(ProxyTunnel(proxy: proxy, destination: endpoint))
                 }
+                try pipeline.addHandler(progress)
                 try pipeline.addHandler(ssh)
                 try pipeline.addHandler(LoginEvents(login: login, ready: ready))
             }
@@ -601,7 +648,7 @@ public final class SSHSession: Sendable {
             }
             return SSHSession(
                 channel: connection, via: parent, account: .init(user: endpoint.user, fingerprint: key),
-                datagramHost: udp)
+                datagramHost: udp, progress: progress)
         } catch {
             connection.close(promise: nil)
             throw error
@@ -629,6 +676,25 @@ public final class SSHSession: Sendable {
     /// Send a fresh channel-open request without invoking a program. A
     /// refusal by a server with MaxSessions=1 also proves the path is live.
     public func probe() async throws {
+        try await probe(timeout: .seconds(10))
+    }
+
+    /// Validate an established file/preview connection during a Direct
+    /// handover. A refused channel or traffic on any existing channel is
+    /// enough to keep the login. This check never closes the parent.
+    public func responds(withinMilliseconds limit: Int) async -> Bool {
+        guard !Task.isCancelled, active else { return false }
+        let before = inboundGeneration
+        do {
+            try await probe(timeout: .milliseconds(Int64(min(10_000, max(1, limit)))))
+            return active && !Task.isCancelled
+        } catch {
+            return active && !Task.isCancelled && inboundGeneration != before
+        }
+    }
+
+    private func probe(timeout: TimeAmount) async throws {
+        try Task.checkCancellation()
         guard active else { throw BridgeFailure.disconnected }
         let pending = channel.eventLoop.flatSubmit { [channel] in
             guard let mux = try? channel.pipeline.syncOperations.handler(type: NIOSSHHandler.self) else {
@@ -639,7 +705,7 @@ public final class SSHSession: Sendable {
             return handle.futureResult
         }
         do {
-            let child = try await awaitChannel(pending)
+            let child = try await awaitChannel(pending, timeout: timeout)
             child.close(promise: nil)
         } catch let error as NIOSSHError where error.type == .channelSetupRejected && active {
             return
@@ -648,6 +714,18 @@ public final class SSHSession: Sendable {
 
     public func open(_ request: SSHRequest) async throws -> SSHPipe {
         guard active else { throw BridgeFailure.disconnected }
+        if case .forward = request {
+            openingForwards.withLock { pending in
+                if pending.count == 0 {
+                    pending.since = .now
+                    pending.reads = inboundGeneration
+                }
+                pending.count += 1
+            }
+        }
+        defer {
+            if case .forward = request { openingForwards.withLock { $0.count -= 1 } }
+        }
         let (stream, source) = AsyncThrowingStream<SSHOutput, Error>.makeStream(bufferingPolicy: .bufferingOldest(512))
         try Task.checkCancellation()
         let pending = channel.eventLoop.flatSubmit { [channel] in
@@ -711,13 +789,15 @@ public final class SSHSession: Sendable {
 
     /// A silent or cancelled channel open must not stall the rest of the
     /// session. If a peer accepts a late open, close that child immediately.
-    private func awaitChannel(_ future: EventLoopFuture<Channel>) async throws -> Channel {
+    private func awaitChannel(_ future: EventLoopFuture<Channel>, timeout: TimeAmount = .seconds(10)) async throws
+        -> Channel
+    {
         channels.withLock { $0 += 1 }
         var opened = false
         defer { if !opened { channels.withLock { $0 -= 1 } } }
         let (result, continuation) = AsyncThrowingStream<Channel, Error>.makeStream(
             bufferingPolicy: .bufferingOldest(1))
-        let deadline = channel.eventLoop.scheduleTask(in: .seconds(10)) {
+        let deadline = channel.eventLoop.scheduleTask(in: timeout) {
             continuation.finish(throwing: BridgeFailure.timeout)
         }
         defer { deadline.cancel() }

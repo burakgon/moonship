@@ -612,6 +612,18 @@ Automatic can keep an independent SSH login for files and previews
 through the next dial. It checks the saved account and key before
 reusing the login. A changed identity still stops the terminal.
 
+When the terminal changes networks, the phone checks the file and
+preview login in parallel. A TCP socket can look connected even when
+the old path has stopped delivering bytes. If only the preview stops,
+a pending channel open triggers a check. Time spent waiting for a web
+server to generate a page does not. Recent traffic or a reply keeps
+the original login. Existing transfers receive more time to answer.
+A replacement must prove the same SSH account, host key, installation
+and Keeper. A recoverable forward keeps its local address. An unopened
+channel can move once if it has not read any request bytes. The phone
+never resends a request that has already started. A transfer or stream
+interrupted after it starts may still need to be restarted by the user.
+
 While the SSH terminal remains usable, Automatic checks for Direct
 again at increasing intervals. A network change can trigger an earlier
 attempt. A single short-lived connection can retry after three seconds
@@ -787,6 +799,16 @@ hard close instead. It restarts only the isolated loopback listener and
 requires a working HTTP response on the original port at each new grid.
 Combine it with `--outage 4` to require the SSH fallback and keep
 checking the original preview until Direct takes over again.
+
+Add `--stale-login` to `--switch --hold 125 --delay 300 --stream`
+to silence the original SSH socket without closing it on every change.
+Repeat with `--outage 4`. The test reports the first interactive screen,
+the first verified response at the original HTTP address and the
+return to Direct separately. Each cut must use exactly one new login.
+Run `--stale-tools --stream --delay 115` separately to keep the terminal
+on Direct while only the SSH socket goes silent. Three simultaneous
+requests must all finish without caller retries. An 850 ms pause before
+the first cut checks that a delayed login stays in use.
 
 Use `--load 75 --delay 115 --drop-every 33` to drop every 33rd datagram
 in each direction while generating both short updates and bursts. The

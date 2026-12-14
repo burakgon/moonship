@@ -164,6 +164,108 @@ async def check_routes(args, gates, report, fixture, first):
     return previous
 
 
+async def stale_tools(args, relay, gate, report, fixture, first):
+    """Drop just the authenticated preview login. QUIC stays live."""
+    if not first["direct"] or len(gate.sessions) != 1:
+        raise RuntimeError("Expected a verified Direct terminal")
+    await asyncio.wait_for(base["check_forward"](first["local"]), 5)
+    async def parallel_requests():
+        # Open three different sockets before reading any response. A
+        # caller retry must not hide an error on any of the originals.
+        await asyncio.wait_for(asyncio.gather(*(
+            base["check_forward"](first["local"]) for _ in range(3)
+        )), 6)
+
+    samples = []
+    original = set(gate.sessions)
+    healthy = relay.live()
+    accepted = relay.accepted
+    relay.traffic.clear()
+    try:
+        waiting = asyncio.create_task(parallel_requests())
+        await asyncio.sleep(.85)
+    finally:
+        relay.traffic.set()
+    await waiting
+    await asyncio.sleep(.5)
+    if relay.live() != healthy or relay.accepted != accepted:
+        raise RuntimeError("A slow but healthy SSH connection was displaced")
+    print("Retained login through an 850 ms pause with 3 pending HTTP requests")
+    for _ in range(args.count):
+        await asyncio.sleep(.25)
+        connections = relay.accepted
+        relay.interrupt(True, False, False)
+        start = time.monotonic()
+        await parallel_requests()
+        samples.append((time.monotonic() - start) * 1000)
+        if relay.accepted != connections + 1 or len(relay.live()) != 1:
+            raise RuntimeError("Expected exactly one new login for tools")
+        if fixture.returncode is not None or json.loads(report.read_text()) != first or set(gate.sessions) != original:
+            raise RuntimeError("Replacing the silent preview affected the Direct terminal")
+    print("First 3 HTTP requests after a silent login", base["quantiles"](samples), "changes", len(samples))
+
+
+async def stale_login(args, relay, gates, report, fixture, first):
+    """The old TCP socket looks established after the network changes."""
+    if not first["direct"]:
+        raise RuntimeError("The first verified screen must use Direct")
+    previous = first
+    verified, previews, direct = [], [], []
+    await asyncio.wait_for(base["check_forward"](first["local"]), 5)
+    for index in range(args.count):
+        before, after = gates if index % 2 == 0 else reversed(gates)
+        await asyncio.sleep((args.hold if args.hold is not None else 750) / 1000)
+        if not before.sessions or len(relay.live()) != 1:
+            raise RuntimeError("Expected one active SSH connection and the selected UDP route")
+        original = relay.accepted
+        cut = time.monotonic()
+        relay.interrupt(True, False, False)
+        before.block = True
+        before.interrupt()
+        restored = None
+        live = None
+        while time.monotonic() - cut < args.outage + 30:
+            now = time.monotonic()
+            if restored is None and now - cut >= args.outage:
+                restored = now
+                after.block = False
+            row = json.loads(report.read_text())
+            if fixture.returncode is not None or row["pid"] != first["pid"] or row["terminal"] != first["terminal"]:
+                raise RuntimeError("The app or the selected terminal changed")
+            if row["errors"] > previous["errors"]:
+                if row["grid"] < 0 or row["ssh"] < 0 or row["recovery"] < 0:
+                    raise RuntimeError("Expected a new interactive draw")
+                if live is None:
+                    live = now
+                    verified.append((now - cut) * 1000)
+                    print("Interactive draw", round(verified[-1]), "ms", "Direct" if row["direct"] else "SSH", flush=True)
+                if len(previews) == index and relay.live():
+                    try:
+                        await asyncio.wait_for(base["check_forward"](first["local"]), timeout=2)
+                    except (asyncio.TimeoutError, OSError, asyncio.IncompleteReadError):
+                        pass
+                    else:
+                        previews.append((time.monotonic() - cut) * 1000)
+                        print("Preview verified", round(previews[-1]), "ms", flush=True)
+                if row["direct"] and restored is not None and len(direct) == index:
+                    direct.append((now - restored) * 1000)
+                if row["direct"] and len(previews) > index and after.sessions:
+                    break
+            await asyncio.sleep(.025)
+        else:
+            raise TimeoutError(f"Cut {index+1} failed, draws {len(verified)}, previews {len(previews)}, "
+                               f"Direct returns {len(direct)}, new logins {relay.accepted-original}")
+        if len(relay.live()) != 1 or relay.accepted != original + 1:
+            raise RuntimeError(f"Unexpected extra login during handoff: {relay.accepted-original}")
+        if row["errors"] != previous["errors"] + 1:
+            raise RuntimeError(f"More than one interruption per change: {row['errors']-previous['errors']}")
+        previous = row
+    print("Cut to first interactive draw", base["quantiles"](verified))
+    print("Cut to same HTTP origin", base["quantiles"](previews))
+    print("UDP restored to Direct ready", base["quantiles"](direct))
+    return previous
+
+
 async def picture(path, pid, expected, timeout=12):
     start = time.monotonic()
     while time.monotonic() - start < timeout:
@@ -245,8 +347,12 @@ async def run(args):
         (home / "output-marker").write_text(marker)
         env["SIMCTL_CHILD_MS_TEST_OUTPUT_MARKER"] = marker
         env["MS_TEST_LOAD"] = "3600"
-    other = fixture = None
+    other = fixture = listener = None
     try:
+        if args.stale_login or args.stale_tools:
+            relay = base["Relay"](int(env["MS_TEST_PORT"]))
+            listener = await asyncio.start_server(relay.accept, "127.0.0.1", 0)
+            env["MS_TEST_PORT"] = str(listener.sockets[0].getsockname()[1])
         if switching:
             port = transport.get_extra_info("sockname")[1]
             _, other = await loop.create_datagram_endpoint(
@@ -258,13 +364,23 @@ async def run(args):
         frame = base["frame"]
         first = await frame(report, fixture)
         print("First verified grid", first, flush=True)
+        if args.stale_tools:
+            if args.stream:
+                (home / "start-output").touch()
+            await stale_tools(args, relay, gate, report, fixture, first)
+            if args.stream:
+                await base["finish_output"](home, receipt, report, first)
+            return
         if args.load:
             await load_terminal(args, gate, report, fixture, first, home, receipt)
             return
         if switching:
             if args.stream:
                 (home / "start-output").touch()
-            row = await check_routes(args, (gate, other), report, fixture, first)
+            if args.stale_login:
+                row = await stale_login(args, relay, (gate, other), report, fixture, first)
+            else:
+                row = await check_routes(args, (gate, other), report, fixture, first)
             if args.stream:
                 await base["finish_output"](home, receipt, report, row)
             return
@@ -350,6 +466,11 @@ async def run(args):
             fixture.stdin.write(b"\n")
             fixture.stdin.close()
             await fixture.wait()
+        if listener is not None:
+            listener.close()
+            await listener.wait_closed()
+            for writer in tuple(relay.clients):
+                writer.close()
         gate.close()
         if other is not None:
             other.close()
@@ -382,7 +503,17 @@ if __name__ == "__main__":
     mode.add_argument("--block", action="store_true")
     mode.add_argument("--restore", action="store_true", help="restore QUIC on the second address after SSH fallback")
     mode.add_argument("--switch", action="store_true", help="alternate a fast local and a delayed second address")
+    parser.add_argument("--stale-login", action="store_true",
+                        help="silence the old SSH socket as well as UDP on each address change")
+    mode.add_argument("--stale-tools", action="store_true",
+                      help="keep the Direct terminal live while the original preview socket is silent")
     options = parser.parse_args()
+    if options.stale_tools:
+        if options.background:
+            parser.error("Use --stale-tools with a visible workspace")
+        options.forward = True
+    if options.stale_login and not options.switch:
+        parser.error("Use --stale-login with --switch")
     if not (1 <= options.count <= 200 and 0 <= options.delay <= 300 and 0 <= options.background <= 180):
         parser.error("Bad repeat count or timing")
     if not 0 <= options.selection_delay <= 3000 or (options.selection_delay and not options.video):
@@ -394,8 +525,8 @@ if __name__ == "__main__":
         parser.error("Use --video or --switch with --hold between 100 and 60000 ms")
     if options.video and (options.forward or options.background):
         parser.error("Use --video alone")
-    if options.stream and not (options.restore or options.switch):
-        parser.error("Use --stream with --restore or --switch")
+    if options.stream and not (options.restore or options.switch or options.stale_tools):
+        parser.error("Use --stream with --restore, --switch or --stale-tools")
     if options.drop_every and (not options.load or not 10 <= options.drop_every <= 1000):
         parser.error("Use --drop-every with --load and an interval from 10 to 1000")
     if options.load:

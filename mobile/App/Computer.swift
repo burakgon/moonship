@@ -282,10 +282,28 @@ final class Computer: Identifiable {
         return lastRoute == 1 && current.count == 2 ? current.reversed() : current
     }
 
+    /// A Direct handover can finish before the parallel SSH probe.
+    /// Carry its original deadline across the handover instead of making
+    /// slow networks wait for a second channel open and timeout.
+    private struct ToolsCheck {
+        let session: SSHSession
+        let reads: UInt64
+        let deadline: ContinuousClock.Instant
+
+        init(_ session: SSHSession, timeout: Int) {
+            self.session = session
+            reads = session.inboundGeneration
+            deadline = .now + .milliseconds(timeout)
+        }
+
+        var progressed: Bool { session.active && session.inboundGeneration != reads }
+    }
+
     private func run(_ credential: Credential?, token: UUID) async {
         var retry = ConnectionRetry()
         var prepared: PreparedBridge?
         var nextDirect: DirectConnection?
+        var nextToolsCheck: ToolsCheck?
         var upgrade: (DirectConnection, Bridge)?
         while !Task.isCancelled && token == generation && !userStopped {
             // A retry delay can end after the user has switched apps.
@@ -305,6 +323,8 @@ final class Computer: Identifiable {
             upgrade = nil
             var direct = returning?.0 ?? nextDirect
             nextDirect = nil
+            let previousCheck = nextToolsCheck
+            nextToolsCheck = nil
             started = recovered?.started ?? direct?.started ?? .now
             authenticatedMs = nil
             firstScreenMs = nil
@@ -337,7 +357,7 @@ final class Computer: Identifiable {
                     route = direct.route
                 } else if automatic, profile.activeDirect?.mode == .automatic,
                     let tools = ssh, tools.active, let endpoint = toolsEndpoint, routes.contains(endpoint),
-                    tools.account.matches(endpoint)
+                    tools.account.matches(endpoint), await tools.responds(withinMilliseconds: toolsProbeLimit)
                 {
                     // The listener can be down while the pinned SSH login
                     // still works. Open a new channel on that login. The
@@ -345,6 +365,7 @@ final class Computer: Identifiable {
                     session = tools
                     route = endpoint
                 } else {
+                    guard !Task.isCancelled, token == generation else { return }
                     if ssh != nil { teardown(keepingMosh: profile.usesMosh) }
                     if automatic, let access = profile.directAccess, access.mode == .direct {
                         guard access.ticket.valid else {
@@ -420,23 +441,31 @@ final class Computer: Identifiable {
                         client.hasStandby = { true }
                         client.onQuiet = { [weak self, weak client] in
                             guard let self, let client, let proof = client.greeting else { return }
+                            let routes = connectionAddresses
+                            let selection = selected
                             @MainActor func stillQuiet() -> Bool {
                                 !Task.isCancelled && token == generation && bridge === client && client.ready
                                     && !client.hasPendingKeys && showing && online && !background
-                                    && !userStopped
+                                    && !userStopped && connectionAddresses == routes && selected == selection
                                     && profile.activeDirect == access && profile.installation == proof.device
                                     && profile.keeper == proof.keeper
                             }
                             guard stillQuiet() else { return }
+                            let tools = ssh
+                            let endpoint = toolsEndpoint
+                            // A TCP socket can look open after an interface change.
+                            // Check it in parallel without making Direct wait.
+                            let timeout = toolsProbeLimit
+                            let check = tools.map { ToolsCheck($0, timeout: timeout) }
+                            async let responsive = tools?.responds(withinMilliseconds: timeout)
                             let candidate: DirectConnection?
-                            let routes = connectionAddresses
                             do {
                                 candidate = try await DirectConnection.open(
                                     using: access, destinations: access.routes(routes), keeper: proof.keeper,
                                     selected: selected,
                                     budget: DirectConnection.handshakeBudget(
                                         for: access.mode, rtt: roundTrips.percentile(90),
-                                        hasLogin: credential != nil, ready: ssh?.active == true,
+                                        hasLogin: credential != nil, ready: tools?.active == true,
                                         switchingAddress: access.routes(routes).count > 1))
                             } catch {
                                 // Do not switch paths on an explicit identity error.
@@ -447,17 +476,40 @@ final class Computer: Identifiable {
                                 return
                             }
                             if let candidate {
+                                nextToolsCheck = check
                                 nextDirect = candidate
                             } else {
-                                guard access.mode == .automatic, let tools = ssh, tools.active,
-                                    let endpoint = toolsEndpoint, profile.routes.contains(endpoint),
-                                    let fresh = try? await PreparedBridge.borrowing(
-                                        tools, on: endpoint, greeting: proof)
+                                guard access.mode == .automatic, let tools, let endpoint,
+                                    profile.routes.contains(endpoint), tools.account.matches(endpoint)
                                 else { return }
-                                guard stillQuiet(), ssh === tools, tools.active, toolsEndpoint == endpoint,
-                                    profile.routes.contains(endpoint)
+                                let borrow = (await responsive == true || check?.progressed == true) && tools.active
+                                guard stillQuiet(), ssh === tools, toolsEndpoint == endpoint else { return }
+                                let fresh: PreparedBridge
+                                do {
+                                    if borrow {
+                                        fresh = try await PreparedBridge.borrowing(tools, on: endpoint, greeting: proof)
+                                    } else if let credential {
+                                        fresh = try await PreparedBridge.open(
+                                            routes: routes, credential: credential,
+                                            matching: tools.account, greeting: proof)
+                                    } else {
+                                        return
+                                    }
+                                } catch {
+                                    guard stillQuiet(), ssh === tools else { return }
+                                    // A rejected credential or identity change must
+                                    // not cause another speculative sign-in.
+                                    switch error as? BridgeFailure {
+                                    case .changedKeeper, .changedDevice, .authentication, .hostKey:
+                                        client.close(error)
+                                    default: break
+                                    }
+                                    return
+                                }
+                                guard stillQuiet(), ssh === tools, toolsEndpoint == endpoint, fresh.session.active,
+                                    profile.routes.contains(fresh.endpoint)
                                 else {
-                                    fresh.pipe.close()
+                                    if borrow { fresh.pipe.close() } else { fresh.session.close() }
                                     return
                                 }
                                 prepared = fresh
@@ -523,8 +575,14 @@ final class Computer: Identifiable {
                             focusChanged()
                             if !background { reconcile() }
                         }
-                        if directDestination != nil, let credential, showing, !background, online, toolsRetry.due() {
-                            startTools(using: credential, routes: connectionAddresses)
+                        if directDestination != nil, let credential, showing, !background, online {
+                            if ssh == nil, toolsRetry.due() {
+                                startTools(using: credential, routes: connectionAddresses)
+                            } else if let ssh, let proof = client.greeting, activeProbe == nil,
+                                toolsRetry.due() || (toolsRetry.earliest == nil && ssh.hasStalledForward)
+                            {
+                                checkTools(using: credential, proof: proof)
+                            }
                         }
                         if profile.usesStandby, showing, !background, !visible.isEmpty {
                             standby.primaryAnswered()
@@ -552,7 +610,11 @@ final class Computer: Identifiable {
                         }
                         if recovered?.reusedLogin == true { standby.switched() }
                         if directDestination != nil, let credential, profile.activeDirect?.mode == .automatic {
-                            startTools(using: credential, routes: connectionAddresses)
+                            if ssh != nil && returning == nil {
+                                checkTools(using: credential, proof: hello, previous: previousCheck)
+                            } else {
+                                startTools(using: credential, routes: connectionAddresses)
+                            }
                         }
                         changed?()
                         seenSidebar = false
@@ -628,7 +690,7 @@ final class Computer: Identifiable {
                     && DirectConnection.interrupted(error)
                 let keepTools =
                     !background && directDestination != nil && ssh?.active == true
-                    && (nextDirect != nil || prepared?.session === ssh || interrupted)
+                    && (prepared.map { $0.session === ssh } ?? (nextDirect != nil || interrupted))
                 teardown(keepingMosh: profile.usesMosh, keepingTools: keepTools)
                 detail = error.localizedDescription
                 // Only transient path failures may keep a preview alive.
@@ -807,6 +869,75 @@ final class Computer: Identifiable {
             }
         }
         reconcile()
+    }
+
+    private var toolsProbeLimit: Int {
+        let measured = roundTrips.percentile(90) ?? 100
+        let floor = ssh?.hasEstablishedChannels == true ? 1_800 : 700
+        return max(floor, Int(min(2_500, measured * 4)))
+    }
+
+    /// Direct can move while the file and preview login silently stays
+    /// on the old interface. Keep the channels until a new login proves
+    /// the same account and workspace.
+    private func checkTools(using credential: Credential, proof: Greeting, previous: ToolsCheck? = nil) {
+        guard activeProbe == nil, let original = ssh, original.active, let endpoint = toolsEndpoint,
+            let access = profile.activeDirect, access.mode == .automatic, directDestination != nil,
+            !background, !userStopped, profile.routes.contains(endpoint), original.account.matches(endpoint)
+        else { return }
+        let current = connectionID
+        let routes = connectionAddresses
+        let limit = toolsProbeLimit
+        let ongoing = previous?.session === original ? previous : nil
+        let check = ongoing ?? ToolsCheck(original, timeout: limit)
+        activeProbe = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.activeProbe = nil } }
+            let answered: Bool
+            if let ongoing {
+                if !ongoing.progressed && original.active {
+                    try? await Task.sleep(until: ongoing.deadline, clock: .continuous)
+                }
+                answered = ongoing.progressed
+            } else {
+                answered = await original.responds(withinMilliseconds: limit)
+            }
+            guard !Task.isCancelled, let self else { return }
+            @MainActor func eligible() -> Bool {
+                !Task.isCancelled && self.connectionID == current && !self.background && !self.userStopped
+                    && self.ssh === original
+                    && self.toolsEndpoint == endpoint && self.directDestination != nil
+                    && self.connectionAddresses == routes
+                    && self.profile.activeDirect == access && self.profile.installation == proof.device
+                    && self.profile.keeper == proof.keeper
+            }
+            guard eligible() else { return }
+            if answered || check.progressed {
+                toolsRetry = StandbyRetry()
+                return
+            }
+            do {
+                let replacement = try await PreparedBridge.open(
+                    routes: routes, credential: credential, matching: original.account, greeting: proof)
+                replacement.pipe.close()
+                guard eligible(), replacement.session.active, !check.progressed else {
+                    replacement.session.close()
+                    return
+                }
+                for browser in browsers { browser.replaceSSHPreviews(original, with: replacement.session) }
+                for forward in forwards { forward.replace(original, with: replacement.session) }
+                original.close()
+                retainTools(replacement.session, endpoint: replacement.endpoint)
+                if online { resumeTools() }
+            } catch {
+                guard eligible(), !check.progressed else { return }
+                toolsRetry.failed(error)
+                if toolsRetry.earliest == nil {
+                    ssh = nil
+                    toolsEndpoint = nil
+                    original.close()
+                }
+            }
+        }
     }
 
     // SFTP and TCP previews can open after the first QUIC grid. A
