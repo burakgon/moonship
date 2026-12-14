@@ -22,9 +22,9 @@ import org.json.JSONArray
 
 /** The AES key cannot be exported. Bind each file name to its authentication
  * tag so a copied draft or profile cannot be opened as another record. */
-class Vault(context: Context) {
+class Vault(context: Context, private val draftKey: java.util.UUID? = null) {
     private val folder = context.noBackupFilesDir
-    private val alias = context.packageName + ".local.v1"
+    private val alias = context.packageName + (draftKey?.let { ".draft.$it.v1" } ?: ".local.v1")
     private val io = Dispatchers.IO.limitedParallelism(1)
     private val key: SecretKey by lazy {
         val provider = "AndroidKeyStore"
@@ -86,6 +86,13 @@ class Vault(context: Context) {
         }
     }
 
+    internal suspend fun eraseDrafts() = withContext(io) {
+        require(draftKey != null)
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (store.containsAlias(alias)) store.deleteEntry(alias)
+        file("drafts").delete()
+    }
+
     private companion object { const val MAX = 16 * 1024 * 1024 }
 }
 
@@ -95,6 +102,7 @@ class MoonshipApp : Application() {
     val vault by lazy { Vault(this) }
     val settings by lazy { Preferences(this) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val drafts by lazy { DraftCenter(this, scope) }
     private val records = MutableStateFlow<List<Profile>?>(null)
     val profiles = records.asStateFlow()
     val storageError = MutableStateFlow(false)
@@ -135,6 +143,7 @@ class MoonshipApp : Application() {
 
     fun forget(id: String) {
         val existing = records.value ?: return
+        drafts.forget(id)
         save(existing.filter { it.id != id })
     }
 

@@ -55,7 +55,7 @@ data class AgentMessage(
     val replyTo: String? = null,
     val tab: Boolean = false,
 ) {
-    val valid get() = parent > 0 && !body.isBlank() && body.toByteArray().size <= MAX_BYTES &&
+    val valid get() = parent > 0 && body.isNotBlank() && body.toByteArray().let { it.size <= MAX_BYTES && it.decodeToString() == body } &&
         !body.contains('\u0000') && validModel(model, 192) &&
         (if (target == null) agentName.matches(program) && replyTo == null
         else target > 0 && !tab && model.isEmpty() &&

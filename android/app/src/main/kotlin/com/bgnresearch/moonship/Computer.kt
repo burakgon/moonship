@@ -575,6 +575,7 @@ internal class Computer(
                 val session = Session(this@Computer, id)
                 sessions[id] = session
                 session.shellName = name
+                session.shellMode = mode
                 facts[id] = Facts(id, title = if (name.isEmpty()) "SSH $id" else name, app = mode.label)
                 sidebar = sidebar.copy(rows = sidebar.rows + Pane.Terminal(id))
                 select(id)

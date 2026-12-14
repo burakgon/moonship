@@ -323,6 +323,132 @@ class EmulatorHostTest {
         }
     }
 
+    @Test fun directLateQuestionKeepsANormalDraftSeparateFromTaskPermission() {
+        loginDirect()
+        openTerminal()
+        waitFor("synthetic provider") { "orbit" in host.programs }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-agents")
+        waitFor("inbox support") { (fleet.panel as? AgentPage)?.modern == true }
+        val page = ui.runOnUiThread { fleet.panel as AgentPage }
+        ui.onNodeWithTag("agent-program").performClick()
+        click("agent-program-orbit")
+        ui.onNodeWithTag("agent-mode").performClick()
+        ui.onNodeWithTag("agent-text").performTextInput("Hold to review")
+        waitFor("explicit task") { page.canSend && page.draft.task }
+        ui.onNodeWithTag("agent-send").performSemanticsAction(SemanticsActions.OnClick)
+        click("agent-confirm-send")
+        waitFor("running") { page.history.singleOrNull()?.state == Turn.State.Running && !page.draft.task && page.ready }
+        ui.onNodeWithTag("agent-text").performTextInput("A different question")
+        waitFor("ordinary draft") {
+            page.canSend && page.envelope()?.message?.task == false && page.draft.replyTo == null
+        }
+        remoteFiles { it.upload("ok".toByteArray(), "release", "/home/guest") }
+        waitFor("question arrived") { page.waiting?.task == true && page.ready && !page.canSend }
+        ui.runOnUiThread {
+            assertTrue(page.draft.stale(page.waiting))
+            assertNull(page.envelope())
+            assertEquals("A different question", page.draft.text)
+        }
+        capture("direct-late-question")
+        ui.runOnUiThread {
+            page.draft.readdress(page.waiting)
+            assertTrue(page.envelope()?.message?.task == true)
+        }
+        ui.onNodeWithTag("agent-send").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("task confirmation still required") { page.delivery?.message?.task == true }
+        assertTrue(ui.runOnUiThread { page.history.size == 1 && page.draft.attempt == null })
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    @Test fun preparePrivateDraftsForNextLaunch() {
+        loginDirect()
+        openTerminal()
+        val terminal = ui.runOnUiThread { session }
+        ui.runOnUiThread {
+            assertFalse(fleet.app.drafts.enabled)
+            fleet.open(Panel.Settings)
+        }
+        ui.onNodeWithText(context.getString(R.string.draft_recovery)).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("enabled recovery") { fleet.app.drafts.enabled }
+        ui.runOnUiThread {
+            fleet.back()
+            terminal.draft = "printf 'pending command'"
+        }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-agents")
+        waitFor("writable draft") { (fleet.panel as? AgentPage)?.ready == true }
+        ui.onNodeWithTag("agent-mode").performClick()
+        ui.onNodeWithTag("agent-text").performTextInput("Pending agent draft 🌙")
+        waitFor("agent draft") { terminal.agent.text.contains("Pending agent") && terminal.agent.task }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        val token = ui.runOnUiThread { fleet.app.drafts.generation!! }
+        runBlocking {
+            val vault = Vault(context, java.util.UUID.fromString(token))
+            kotlinx.coroutines.withTimeout(12_000L) {
+                while (true) {
+                    val json = vault.read("drafts").orEmpty()
+                    if ("pending command" in json && "Pending agent" in json) break
+                    kotlinx.coroutines.delay(30)
+                }
+            }
+        }
+        val raw = File(context.noBackupFilesDir, "drafts.vault").readText()
+        assertFalse(raw.contains("pending command") || raw.contains("Pending agent"))
+        File(context.cacheDir, "test-cold").writeText("${terminal.id}")
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    }
+
+    /** Run in a new process with the private package from the previous test. */
+    @Test fun reviewPrivateDraftsAfterColdLaunch() {
+        val marker = File(context.cacheDir, "test-cold")
+        assumeTrue(BuildConfig.DEBUG && options.getString("fixture") == "yes" &&
+            Build.FINGERPRINT.contains("sdk_gphone") && marker.isFile)
+        val id = marker.readText().toInt()
+        waitFor("cold profile") { fleet.loaded && fleet.selected?.selectedSession?.ready == true }
+        assertTrue(ui.runOnUiThread {
+            fleet.saved.size == 1 && host.profile.directOnly && host.profile.name == "Moonship Lab" &&
+                session.id == id && session.draft.isEmpty() && session.agent.text.isEmpty()
+        })
+        val uuid = ui.runOnUiThread { fleet.app.drafts.generation!! }
+        val alias = context.packageName + ".draft.$uuid.v1"
+        val keys = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertTrue(keys.containsAlias(alias))
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-agents")
+        waitFor("empty compose") { (fleet.panel as? AgentPage)?.ready == true }
+        ui.waitUntil(6_000) { ui.onAllNodesWithTag("review-drafts").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("review-drafts").performClick()
+        click("draft-review-0")
+        capture("direct-draft")
+        click("draft-accept")
+        waitFor("restored as Ask") {
+            session.agent.text == "Pending agent draft 🌙" && !session.agent.task &&
+                session.agent.attempt == null && !session.agent.sending && session.draft.isEmpty()
+        }
+        ui.runOnUiThread { fleet.back() }
+        waitFor("terminal with no replay") { session.view?.inputEnabled == true }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("compose-command")
+        ui.waitUntil(6_000) { ui.onAllNodesWithTag("review-drafts").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("review-drafts").performSemanticsAction(SemanticsActions.OnClick)
+        click("draft-review-0")
+        click("draft-accept")
+        waitFor("restored command") { session.draft == "printf 'pending command'" }
+        ui.runOnUiThread {
+            val text = session.screen?.text.orEmpty()
+            assertFalse("pending command" in text || "Pending agent" in text)
+            fleet.app.drafts.configure(false)
+        }
+        waitFor("clear all") { !fleet.app.drafts.enabled && !fleet.app.drafts.busy }
+        assertFalse(keys.containsAlias(alias))
+        assertFalse(File(context.noBackupFilesDir, "drafts.vault").exists())
+        assertTrue(File(context.noBackupFilesDir, "computers.vault").exists())
+        ui.runOnUiThread { host.disconnect() }
+    }
+
     @Test fun directAgentConversation() {
         loginDirect()
         agents("direct")

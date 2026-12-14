@@ -37,8 +37,6 @@ class Preferences(context: Context) {
         private set
     var alerts by mutableStateOf(file.getBoolean("alerts", false))
         private set
-    var drafts by mutableStateOf(file.getBoolean("drafts", false))
-        private set
 
     fun selectTheme(name: String) { theme = name; file.edit { putString("theme", name) } }
     fun size(value: Float) { fontSize = value.coerceIn(8f, 30f); file.edit { putFloat("size", fontSize) } }
@@ -57,7 +55,6 @@ class Preferences(context: Context) {
             "keepKeyboard" -> keepKeyboard = value
             "lock" -> locked = value
             "alerts" -> alerts = value
-            "drafts" -> drafts = value
             else -> error("Unknown option")
         }
         file.edit { putBoolean(key, value) }

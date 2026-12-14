@@ -26,7 +26,7 @@ internal data class ModelPick(val id: String = "", val effort: String = "") {
 
 /** A draft belongs to one conversation. A clarification also belongs to
  * one receipt. A new question never inherits a previous reply as consent. */
-internal class AgentDraft {
+internal class AgentDraft(val recovery: DraftWriter? = null) {
     var input by mutableStateOf(TextFieldState())
         private set
     val text get() = input.text.toString()
@@ -38,6 +38,8 @@ internal class AgentDraft {
     var recalled by mutableStateOf<Turn?>(null)
     var attempt by mutableStateOf<AgentAttempt?>(null)
         private set
+    private var prior: AgentAttempt? = null
+    private var priorStart = false
     var start by mutableStateOf(false)
         private set
     var replyTo by mutableStateOf<String?>(null)
@@ -45,6 +47,20 @@ internal class AgentDraft {
     val uncertain get() = !sending && attempt != null
     val editable get() = !sending && attempt == null
     val size get() = text.toByteArray().size
+
+    fun savedBody(): DraftBody {
+        val previous = attempt ?: prior?.takeIf { it.message.body == text }
+        return DraftBody(text, replyTo, previous, if (attempt != null) start else priorStart)
+    }
+
+    fun review(body: DraftBody) {
+        if (!editable || text.isNotEmpty()) return
+        task = false
+        prior = body.attempt?.takeIf { it.message.body == body.text }
+        priorStart = body.start
+        replyTo = body.replyTo
+        input.setTextAndPlaceCursorAtEnd(body.text)
+    }
 
     fun arm(waiting: Turn?) {
         if (editable && text.isBlank()) replyTo = waiting?.id
@@ -55,6 +71,7 @@ internal class AgentDraft {
         if (text.isBlank()) replyTo = waiting?.id
         input.setTextAndPlaceCursorAtEnd(value)
         if (value.isBlank()) replyTo = waiting?.id
+        recovery?.schedule(savedBody())
     }
 
     fun stale(waiting: Turn?) = text.isNotBlank() && replyTo != waiting?.id
@@ -75,7 +92,7 @@ internal class AgentDraft {
         if (sending || message.body != text || previous != null && (previous.message != message || launch != start)) {
             throw LinkException(Failure.Conflict)
         }
-        val next = message.attempt(previous)
+        val next = message.attempt(previous ?: prior?.takeIf { priorStart == launch })
         start = launch
         attempt = next
         sending = true
@@ -97,10 +114,13 @@ internal class AgentDraft {
     fun clear() {
         if (sending) return
         attempt = null
+        prior = null
+        priorStart = false
         start = false
         task = false
         input = TextFieldState()
         replyTo = null
+        recovery?.schedule(DraftBody(""), immediate = true)
     }
 
     fun restore(turn: Turn) {
@@ -129,7 +149,12 @@ internal class AgentBook(private val host: Computer) {
         (support == false || revision == host.sidebar.inboxRevision)
     private val latest = mutableMapOf<Int, String>()
 
-    fun draft(id: Int): AgentDraft = drafts.getOrPut(id) { AgentDraft() }
+    fun draft(id: Int): AgentDraft = drafts.getOrPut(id) {
+        val keeper = host.profile.greeting
+        AgentDraft(DraftWriter(host.app.drafts) {
+            if (keeper != host.profile.greeting) null else DraftScope.of(host.profile, id, DraftKind.Conversation)
+        })
+    }
     fun preview(id: Int) = previews.filter { it.terminal == id }.maxByOrNull(Turn::number)
     fun receipt(id: Int) = preview(id)?.id ?: latest[id] ?: host.profile.receipts[id]
 

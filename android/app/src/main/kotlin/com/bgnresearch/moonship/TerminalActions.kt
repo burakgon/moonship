@@ -167,7 +167,7 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
     Sheet(title, dismiss) {
         QuickTools(state.fleet, host, terminal, dismiss)
         Group {
-            Detail(t(R.string.compose), icon = G.SquarePen) { dismiss(); state.composing = target }
+            Detail(t(R.string.compose), Modifier.testTag("compose-command"), icon = G.SquarePen) { dismiss(); state.composing = target }
             Rule()
             Detail(t(R.string.terminal_find), icon = G.Search) { dismiss(); state.finding = target }
             Rule()
@@ -379,8 +379,17 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
             cancel()
         } else host.notice = R.string.target_changed
     }
+    DisposableEffect(session) { onDispose { session.recovery.flush() } }
     Sheet(t(R.string.compose), cancel) {
-        CopyText(title)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CopyText(title, Modifier.weight(1f))
+            DraftReview(session.recovery, session.draft.isEmpty() && target.selected) {
+                if (target.selected && session.draft.isEmpty()) {
+                    session.draft = it.text
+                    true
+                } else false
+            }
+        }
         Field(
             session.draft, t(R.string.compose_message), Modifier.testTag("draft"), single = false,
             minLines = 5, maxLines = 12, focus = true,

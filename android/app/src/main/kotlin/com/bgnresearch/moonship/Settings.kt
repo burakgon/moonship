@@ -98,6 +98,9 @@ internal fun SettingsScreen(fleet: Fleet) {
                 Toggle(t(R.string.keep_keyboard), p.keepKeyboard, icon = G.Keyboard) { p.toggle("keepKeyboard", it) }
             }
         }
+        if (match(R.string.draft_recovery, R.string.draft_clear, R.string.privacy)) {
+            DraftSettings(fleet.app.drafts)
+        }
         if (match(R.string.privacy, R.string.app_lock, R.string.language)) {
             Section(t(R.string.privacy))
             Group {

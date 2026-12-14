@@ -53,6 +53,14 @@ internal fun AgentScreen(fleet: Fleet, page: AgentPage) {
     val draft = page.draft
     val waiting = page.waiting
     if (draft.text.isBlank()) SideEffect { draft.arm(waiting) }
+    val writer = draft.recovery
+    val generation = writer?.center?.generation
+    if (writer != null && generation != null) {
+        LaunchedEffect(writer, generation) {
+            snapshotFlow { draft.savedBody() }.collect { value -> writer.schedule(value, immediate = value.attempt != null) }
+        }
+        DisposableEffect(writer, generation) { onDispose { writer.flush() } }
+    }
     when {
         quote != null -> QuoteAnswer(quote.answer, draft.text, back) { value ->
             if (!draft.editable || draft.stale(page.waiting) ||
@@ -437,6 +445,12 @@ private fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
         val size = draft.size
         if (size > AgentMessage.MAX_BYTES) CopyText(t(R.string.agent_too_long), color = ink.danger)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            DraftReview(draft.recovery, draft.text.isEmpty() && page.ready) {
+                if (draft === page.draft && draft.editable && draft.text.isEmpty() && page.ready) {
+                    draft.review(it)
+                    true
+                } else false
+            }
             Tool(G.Paperclip, t(R.string.agent_attach), Modifier.testTag("agent-add"), enabled = editable) { page.dialog = AgentDialog.Insert }
             Box(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(ink.base).padding(13.dp, 12.dp)) {
                 if (draft.text.isEmpty()) Text(prompt, maxLines = 1, color = ink.quiet, fontSize = 16.sp)

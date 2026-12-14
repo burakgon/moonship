@@ -12,6 +12,8 @@ import com.bgnresearch.moonship.bridge.queued
 import com.bgnresearch.moonship.bridge.waiting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -273,6 +275,16 @@ internal class AgentPage(
         // the result, or leaves a submitted message marked editable.
         host.scope.launch {
             try {
+                note.recovery?.beforeSend(note.savedBody())
+                currentCoroutineContext().ensureActive()
+                if (host.connectionId != requested.link || !live || host.sessions[message.parent] == null ||
+                    message.target != null && host.sessions[message.target] == null ||
+                    message.target == null && host.sessions[message.parent]?.facts?.folder != requested.folder
+                ) {
+                    note.failed(attempt, refused = true)
+                    if (!closing) problem = R.string.agent_changed else host.notice = R.string.agent_changed
+                    return@launch
+                }
                 if (requested.start) {
                     val terminal = book.api.start(attempt, protocol)
                     note.complete(attempt)

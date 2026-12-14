@@ -150,6 +150,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun foreground(value: Boolean) {
         visible = value
+        if (!value) app.drafts.flush()
         if (!value && settings.locked) locked = true
         saved.forEach { it.foreground(value && !locked) }
         automatic()

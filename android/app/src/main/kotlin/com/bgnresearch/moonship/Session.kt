@@ -94,11 +94,23 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var modifiers by mutableStateOf(0)
     var locked by mutableStateOf(0)
     var keyboard by mutableStateOf(false)
-    var draft by mutableStateOf("")
+    private var textDraft by mutableStateOf("")
+    var draft: String
+        get() = textDraft
+        set(value) {
+            textDraft = value
+            recovery.schedule(DraftBody(value))
+        }
     var fileDraft by mutableStateOf<DocumentDraft?>(null)
     val review = ReviewBook()
-    val agent = AgentDraft()
     var shellName: String = ""
+    var shellMode = Mode.Shell
+    val recovery = DraftWriter(host.app.drafts) {
+        if (host.sessions[id] !== this) null else DraftScope.of(host.profile, id, DraftKind.Command, shellMode, shellName)
+    }
+    val agent = AgentDraft(DraftWriter(host.app.drafts) {
+        if (host.sessions[id] !== this) null else DraftScope.of(host.profile, id, DraftKind.NewAgent)
+    })
     private val snapshot = Snapshot()
     private var stream: Closeable? = null
     private var generation = 0L
@@ -374,7 +386,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         screen?.close()
         screen = null
         currentView = null
-        draft = ""
+        recovery.flush()
+        agent.recovery?.flush()
+        textDraft = ""
         fileDraft = null
     }
 }
