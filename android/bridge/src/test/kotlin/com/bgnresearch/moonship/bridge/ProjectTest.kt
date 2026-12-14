@@ -170,6 +170,9 @@ class ProjectTest {
         review.apply(review.preview(staged, staged.changes.single { it.staged }))
         assertEquals(2, review.list().changes.count { !it.staged })
         assertEquals("late\n", file.readText())
+        File(repo.folder, "binary.dat").writeBytes(byteArrayOf(0, 1, 2))
+        val binary = review.list()
+        expectIssue(ProjectIssue.Unsupported) { review.preview(binary, binary.changes.single { it.path == "binary.dat" }) }
     }
 
     @Test fun renameAndConflictKeepIndexAndWorkingSourceSeparate() {

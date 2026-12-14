@@ -168,13 +168,15 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             is SignIn -> LoginForm(fleet, page)
                             is Pairing -> PairForm(fleet, page)
                             is FileBrowser -> FilesScreen(fleet, page)
+                            is WorkspacePage -> WorkspacesScreen(fleet, page)
+                            is ReviewPage -> ReviewScreen(fleet, page)
                         }
                     }
                 }
             }
         }
         if (!fleet.locked) {
-            val aboveTools = page is FileBrowser || (page == null && host != null)
+            val aboveTools = page is FileBrowser || page is ReviewPage || page is WorkspacePage || (page == null && host != null)
             SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (aboveTools) 68.dp else 8.dp))
         }
     }

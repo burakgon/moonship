@@ -108,6 +108,7 @@ internal class Computer(
     var hasLogin by mutableStateOf(initial.login != null)
         private set
     var onAttention: (Facts) -> Unit = {}
+    var workspaceOpening by mutableStateOf(false)
     private var temporary: Credential? = null
     private var connection: Job? = null
     private var probe: Job? = null
@@ -533,14 +534,16 @@ internal class Computer(
             if (value !== bridge) return@submit
             result.fold(
                 onSuccess = { reply ->
-                    if (reply is Reply.Opened) {
-                        if (reply.id in sessions) select(reply.id) else requestedSelection = reply.id
-                    }
+                    if (reply is Reply.Opened) selectOpened(reply.id)
                     success(reply)
                 },
                 onFailure = { notice = it.failure().message() },
             )
         }
+    }
+
+    fun selectOpened(id: Int) {
+        if (id in sessions) select(id) else requestedSelection = id
     }
 
     fun newTerminal(folder: String = "") {

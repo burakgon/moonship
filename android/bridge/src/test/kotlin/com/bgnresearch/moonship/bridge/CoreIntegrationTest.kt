@@ -195,6 +195,10 @@ class CoreIntegrationTest {
             assertTrue(updated.conflict("android-kit"))
             expectIssue(ProjectIssue.Conflict) { origin.create(updated, updated.bases.first(), "android-kit") }
             assertTrue(origin.open(updated, tree) is WorkspaceResult.Opened)
+            repo.write("later", "commit\n")
+            repo.commit("Change the starting point")
+            expectIssue(ProjectIssue.Changed) { origin.create(updated, updated.bases.first(), "expired-base") }
+            assertFalse(File(updated.destination, "expired-base").exists())
             expectIssue(ProjectIssue.FolderChanged) { Project(opened.id, home.path, bridge::request).review.list() }
         }
     }

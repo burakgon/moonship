@@ -22,12 +22,18 @@ internal fun QuickTools(
 ) {
     fun launch(page: Panel) { hide(); fleet.open(page) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        QuickTool(G.List, R.string.terminals, "terminals") { launch(Panel.Terminals(host)) }
+        if (terminal != null && host.profile.isBridge) {
+            QuickTool(G.Folders, R.string.workspaces, "workspaces", enabled = host.interactive) {
+                launch(WorkspacePage(terminal))
+            }
+        } else QuickTool(G.List, R.string.terminals, "terminals") { launch(Panel.Terminals(host)) }
         QuickTool(G.Folder, R.string.files, "files", enabled = host.interactive) {
             if (host.canUseFiles) launch(FileBrowser(host, terminal))
             else { hide(); host.notice = R.string.file_sftp_missing; fleet.open(Panel.Manage(host)) }
         }
-        QuickTool(G.Laptop, R.string.computer, "computer") { launch(Panel.Manage(host)) }
+        if (terminal != null) QuickTool(G.GitPullRequest, R.string.changes, "changes", enabled = host.interactive) {
+            launch(ReviewPage(terminal))
+        } else QuickTool(G.Laptop, R.string.computer, "computer") { launch(Panel.Manage(host)) }
     }
 }
 

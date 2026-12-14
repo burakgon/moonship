@@ -40,13 +40,14 @@ class EmulatorHostTest {
     private val fleet get() = ViewModelProvider(ui.activity)[Fleet::class.java]
     private val host get() = checkNotNull(fleet.selected)
     private val session get() = checkNotNull(host.selectedSession)
+    private var project = ""
 
     private fun fixture(): JSONObject {
         assumeTrue(BuildConfig.DEBUG && options.getString("fixture") == "yes" &&
             Build.FINGERPRINT.contains("sdk_gphone"))
         waitFor("loaded profile registry") { fleet.loaded }
         assertTrue(ui.runOnUiThread { fleet.saved.isEmpty() })
-        return JSONObject(File(context.cacheDir, "test-access").readText())
+        return JSONObject(File(context.cacheDir, "test-access").readText()).also { project = it.optString("project") }
     }
 
     private fun waitFor(label: String, timeout: Long = 15_000, predicate: () -> Boolean) {
@@ -68,6 +69,8 @@ class EmulatorHostTest {
     private fun capture(name: String) {
         if (options.getString("capture") != "yes") return
         ui.waitForIdle()
+        // Wait for framework windows such as AlertDialog to finish leaving the compositor.
+        try { instrumentation.uiAutomation.waitForIdle(180, 1_500) } catch (_: java.util.concurrent.TimeoutException) {}
         val image = instrumentation.uiAutomation.takeScreenshot() ?: return
         File(context.cacheDir, "test-$name.png").outputStream().use { output ->
             image.compress(Bitmap.CompressFormat.PNG, 100, output)
@@ -121,6 +124,99 @@ class EmulatorHostTest {
 
     private fun <T> remoteFiles(block: suspend (RemoteFiles) -> T): T =
         runBlocking(Dispatchers.Main) { block(host.files()) }
+
+    @Test fun directGitAndWorkspaces() {
+        loginDirect()
+        projects("direct")
+    }
+
+    @Test fun sshGitAndWorkspaces() {
+        loginSSH()
+        projects("ssh")
+    }
+
+    private fun projects(route: String) {
+        assumeTrue(project.startsWith("/home/guest/Orbit-"))
+        openTerminal()
+        waitFor("terminal folder") { session.facts.folder == "/home/guest" }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-workspaces")
+        waitFor("choose project") { (fleet.panel as? WorkspacePage)?.status == R.string.project_no_repo }
+        val picker = ui.runOnUiThread { fleet.panel as WorkspacePage }
+        ui.onNodeWithTag("workspace-folders").performClick()
+        waitFor("home folders") { picker.folders?.path == "/home/guest" && !picker.busy }
+        ui.onNodeWithText(project.substringAfterLast('/')).performClick()
+        waitFor("located project") { picker.folders?.path == project && !picker.busy }
+        ui.onNodeWithTag("open-project-folder").performClick()
+        waitFor("opened in project") { fleet.panel == null && session.facts.folder == project && session.ready }
+        val origin = ui.runOnUiThread { session }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-changes")
+        waitFor("change list") { (fleet.panel as? ReviewPage)?.repo?.changes?.size == 2 }
+        val review = ui.runOnUiThread { fleet.panel as ReviewPage }
+        ui.onNodeWithTag("change-false-orbit.kt").performClick()
+        waitFor("diff") { review.detail?.patch?.firstChange != null && !review.busy }
+        val index = ui.runOnUiThread { review.detail!!.patch.firstChange!! }
+        capture("$route-patch")
+        ui.onNodeWithTag("diff-line-$index").performClick()
+        click("extend-lines")
+        ui.onNodeWithTag("diff-line-${index + 1}").performClick()
+        click("add-note")
+        ui.onNodeWithTag("review-message").performTextInput("Explain the threshold")
+        click("review-save")
+        waitFor("saved review") { review.notes.size == 1 }
+        ui.onNodeWithTag("review-notes").performClick()
+        ui.onNodeWithTag("remove-note").performClick()
+        waitFor("removed review note") { review.notes.isEmpty() && review.canRestore }
+        ui.onNodeWithTag("notes-undo").performClick()
+        waitFor("restored review note") { review.notes.size == 1 && !review.canRestore }
+        capture("$route-notes")
+        ui.onNodeWithTag("review-transfer").performClick()
+        waitFor("unsent draft") { origin.draft.contains("Explain the threshold") && review.composing }
+        ui.runOnUiThread {
+            assertTrue(origin.draft.contains("-const val MIN = 3"))
+            assertTrue(origin.draft.contains("+const val MIN = 5"))
+            assertFalse(origin.screen?.text?.contains("Explain the threshold") == true)
+            review.composing = false
+        }
+        ui.onNodeWithTag("review-apply").performClick()
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("staged from approval") { !review.busy && review.repo?.changes?.any { it.staged } == true }
+        capture("$route-changes")
+        ui.onNodeWithTag("change-true-orbit.kt").performClick()
+        waitFor("staged preview") { review.detail?.file?.staged == true && !review.busy }
+        ui.onNodeWithTag("review-apply").performClick()
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("unstaged from approval") { !review.busy && review.repo?.changes?.none { it.staged } == true }
+        ui.onNodeWithTag("review-history").performClick()
+        waitFor("history") { review.history?.commits?.size == 2 }
+        ui.onNodeWithTag("history-branches").performClick()
+        val short = ui.runOnUiThread { review.history!!.branches.first { it.name == "stable" }.short }
+        ui.onNodeWithTag("revision-$short").performClick()
+        waitFor("pinned comparison") { review.repo?.readOnly == true && !review.busy }
+        assertEquals(1, ui.runOnUiThread { review.repo!!.changes.size })
+        ui.onNodeWithTag("review-working").performClick()
+        waitFor("working tree") { review.repo?.readOnly == false && !review.busy }
+        ui.runOnUiThread { fleet.back() }
+        waitFor("terminal return") { origin.view?.inputEnabled == true }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-workspaces")
+        waitFor("project loaded") { (fleet.panel as? WorkspacePage)?.project?.workspaces?.size == 1 }
+        capture("$route-workspaces")
+        ui.onNodeWithTag("workspace-new").performClick()
+        ui.onNodeWithTag("workspace-title").performTextInput("Moon Task")
+        click("workspace-create")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("fresh worktree", 25_000) {
+            fleet.panel == null && session !== origin && session.facts.folder.endsWith("/moon-task") && session.ready
+        }
+        ui.runOnUiThread {
+            assertEquals(project, origin.facts.folder)
+            assertTrue(origin.draft.contains("Explain the threshold"))
+            assertFalse(session.draft.contains("Explain the threshold"))
+            host.disconnect()
+        }
+    }
 
     @Test fun sshFilesAndEditor() {
         loginSSH()

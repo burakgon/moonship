@@ -327,7 +327,7 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
             }
         }
     }
-    state.composing?.let { target -> Composer(state, target) }
+    state.composing?.let { target -> Composer(target) { state.composing = null } }
     val terminal = host.selectedSession
     if (state.actions == null && state.composing == null) terminal?.clipboard?.let { text ->
         Confirm(t(R.string.terminal_clipboard), text.take(1_024), t(R.string.copy),
@@ -364,10 +364,9 @@ private fun LinkReview(link: LinkTarget, close: () -> Unit) {
 }
 
 @Composable
-private fun Composer(state: WorkspaceState, target: Target) {
+internal fun Composer(target: Target, cancel: () -> Unit) {
     val session = target.session
     val host = target.host
-    val cancel = { state.composing = null }
     val ready = target.selected && session.acceptsInput && session.draft.isNotEmpty()
     var send by remember { mutableStateOf(false) }
     val title = t(R.string.compose_target, session.facts.label, host.profile.name)

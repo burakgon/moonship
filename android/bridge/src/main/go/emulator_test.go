@@ -83,8 +83,13 @@ func TestEmulatorHost(t *testing.T) {
 		go func() {
 			_ = hostPairFor(ctx, a, invitationPort, i, listenPort(direct), codes, hello[8:24])
 		}()
+		project := ""
+		if os.Remove("/control/new-project") == nil {
+			project = testProject(t, ctx)
+		}
 		access, err := json.Marshal(map[string]any{
-			"direct": i, "password": password, "pin": pin, "port": port,
+			"project": project,
+			"direct":  i, "password": password, "pin": pin, "port": port,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -110,6 +115,41 @@ func TestEmulatorHost(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A fresh local repository, created strictly within the test namespace.
+func testProject(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	folder, err := os.MkdirTemp("/home/guest", "Orbit-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		cmd := exec.CommandContext(ctx, "/usr/bin/git", args...)
+		cmd.Dir = folder
+		if err := cmd.Run(); err != nil {
+			t.Fatal("create test repository", err)
+		}
+	}
+	save := func(name, value string) {
+		if err := os.WriteFile(folder+"/"+name, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q", "--initial-branch=main")
+	run("config", "user.name", "Test")
+	run("config", "user.email", "test@example.invalid")
+	run("config", "commit.gpgSign", "false")
+	save("orbit.kt", "fun orbit(distance: Int) = distance\n")
+	run("add", "orbit.kt")
+	run("commit", "-qm", "First orbit")
+	run("branch", "stable")
+	save("orbit.kt", "const val MIN = 3\n\nfun orbit(distance: Int) = distance.coerceAtLeast(MIN)\n")
+	run("add", "orbit.kt")
+	run("commit", "-qm", "Keep a safe distance")
+	save("orbit.kt", "const val MIN = 5\n\nfun orbit(distance: Int) = distance.coerceAtLeast(MIN)\n")
+	save("README.md", "# Orbit\n")
+	return folder
 }
 
 func testSSHServer(t *testing.T, ctx context.Context, password string) (int, string) {
