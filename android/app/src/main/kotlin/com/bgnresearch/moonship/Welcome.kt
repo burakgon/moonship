@@ -252,7 +252,8 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
 internal fun Manage(fleet: Fleet, host: Computer) {
     val p = host.profile
     var forget by remember { mutableStateOf(false) }
-    var revoke by remember { mutableStateOf(false) }
+    var revoke by remember(host, p.access, host.connectionId) { mutableStateOf(false) }
+    var removeDirect by remember(host, p.access) { mutableStateOf(false) }
     var authorize by remember(host.connectionId, p.greeting, p.access) { mutableStateOf(false) }
     var label by remember(p.name) { mutableStateOf(p.name) }
     val allow = localNetwork()
@@ -292,23 +293,9 @@ internal fun Manage(fleet: Fleet, host: Computer) {
         if (p.isBridge && p.simpleRoute) {
             Section(t(R.string.connection_route))
             Group {
-                if (p.canEnroll && p.access != null) {
-                    Route.entries.forEachIndexed { i, mode ->
-                        if (i != 0) Rule()
-                        val title = when (mode) {
-                            Route.Automatic -> R.string.route_auto
-                            Route.Direct -> R.string.route_direct
-                            Route.SSH -> R.string.route_ssh
-                        }
-                        Detail(t(title), subtitle = if (mode == Route.Automatic) t(R.string.route_auto_hint) else null, icon = G.Radio,
-                            hint = false, end = { if (p.route == mode) Glyph(G.Check) }) {
-                            if (p.route != mode) {
-                                host.change(p.copy(route = mode))
-                                open()
-                            }
-                        }
-                    }
-                } else if (p.access == null && p.canEnroll) {
+                if (p.access != null) {
+                    DirectSummary(fleet, host)
+                } else if (p.canEnroll) {
                     Detail(t(R.string.pair_direct), Modifier.testTag("manage-direct"), subtitle = t(R.string.route_enroll_note), icon = G.Radio,
                         enabled = host.interactive && host.canUseSSH && !host.enrolling) { authorize = true }
                     if (host.enrolling) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -322,10 +309,13 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                 }
                 if (p.access != null && p.canEnroll) {
                     Rule()
-                    Detail(t(R.string.revoke), icon = G.LinkBroken, enabled = host.interactive && host.canUseSSH,
+                    Detail(t(R.string.revoke), Modifier.testTag("manage-revoke"), icon = G.LinkBroken, enabled = host.interactive && host.canUseSSH && !host.revoking,
                         danger = true) { revoke = true }
+                    if (host.revoking) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (host.revocationUnconfirmed) ErrorNote(t(R.string.direct_unconfirmed))
                     Rule()
-                    Detail(t(R.string.forget_direct), icon = G.Trash, danger = true) { host.revoke(true) }
+                    Detail(t(R.string.forget_direct), Modifier.testTag("manage-forget-direct"),
+                        icon = G.Trash, danger = true, enabled = !host.revoking) { removeDirect = true }
                 }
             }
         }
@@ -353,7 +343,17 @@ internal fun Manage(fleet: Fleet, host: Computer) {
             if ((fleet.panel as? Panel.Manage)?.host === host && host.interactive && !fleet.locked) host.enroll(false)
         }
         if (revoke) Confirm(t(R.string.revoke_direct), p.endpoint.account,
-            t(R.string.revoke), { revoke = false }, danger = true) { revoke = false; host.revoke(false) }
+            t(R.string.revoke), { revoke = false }, danger = true) {
+            revoke = false
+            if (host.profile.access == p.access && (fleet.panel as? Panel.Manage)?.host === host &&
+                !fleet.locked && host.interactive) host.revoke(false)
+        }
+        if (removeDirect) Confirm(t(R.string.forget_direct), t(R.string.direct_forget_note, p.name),
+            t(R.string.remove), { removeDirect = false }, danger = true) {
+            removeDirect = false
+            if (host.profile.access == p.access && (fleet.panel as? Panel.Manage)?.host === host &&
+                !fleet.locked) host.revoke(true)
+        }
     }
 }
 

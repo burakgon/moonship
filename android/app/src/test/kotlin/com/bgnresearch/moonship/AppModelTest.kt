@@ -180,4 +180,37 @@ class AppModelTest {
             assertFalse(backoff.due(Long.MAX_VALUE))
         }
     }
+
+    @Test fun directOverrideValidatesBeforeNormalizingAndNeverReplacesSshAddresses() {
+        val profile = Profile("Build", endpoint, installation = device, keeper = keeper, alternate = "spare.local",
+            selected = 42, direct = DirectAccess(ticket, endpoint.user, device))
+        for (bad in listOf("ssh://server", "other:123", "[server]", "[2001:db8::1]:443", "invalid host")) {
+            assertNull(profile.withTransport(Route.Direct, bad))
+        }
+        val direct = checkNotNull(profile.withTransport(Route.Direct, "  [2001:db8::1]  "))
+        assertEquals(listOf("2001:db8::1"), direct.directAddresses)
+        assertEquals(profile.addresses, direct.addresses)
+        assertEquals(42, direct.selected)
+        assertEquals(profile.greeting, direct.greeting)
+        assertSame(ticket, direct.access?.ticket)
+        val ssh = checkNotNull(direct.withTransport(Route.SSH, "unreviewed"))
+        assertEquals(direct.directAddresses, ssh.directAddresses)
+        assertEquals(profile.addresses, ssh.withTransport(Route.Automatic, "")?.directAddresses)
+    }
+
+    @Test fun expiredGrantRequiresFreshPairingAndDirectOnlyCannotInventAnSshIdentity() {
+        val profile = Profile("Build", endpoint, installation = device, keeper = keeper,
+            direct = DirectAccess(ticket, endpoint.user, device))
+        val only = profile.copy(endpoint = endpoint.copy(fingerprints = emptyList()))
+        assertNull(only.withTransport(Route.Automatic, ""))
+        assertNull(only.withTransport(Route.SSH, ""))
+        assertTrue(checkNotNull(only.withTransport(Route.Direct, "")).directOnly)
+        val expired = Ticket.restored(JSONObject(ticket.storage()).apply {
+            getJSONObject("grant").put("expires", 1)
+        }.toString())
+        val paired = profile.copy(direct = DirectAccess(expired, endpoint.user, device))
+        assertNull(paired.withTransport(Route.Direct, ""))
+        assertNull(paired.withTransport(Route.Automatic, ""))
+        assertEquals(Route.SSH, paired.withTransport(Route.SSH, "")?.route)
+    }
 }

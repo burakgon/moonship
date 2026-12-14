@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
@@ -270,6 +271,17 @@ func enrollFixture(auth *testAuthority, port uint16, command string) []byte {
 		return nil
 	}
 	const helper = `exec "$(if [ -x /Applications/Moonship.app/Contents/Helpers/moonship-direct ]; then printf '%s' /Applications/Moonship.app/Contents/Helpers/moonship-direct; else printf '%s' "$HOME/Applications/Moonship.app/Contents/Helpers/moonship-direct"; fi)" `
+	if value, ok := strings.CutPrefix(command, helper+"revoke '"); ok {
+		pin, err := os.ReadFile("/control/enrolled-certificate")
+		if err != nil || value != base64.StdEncoding.EncodeToString(pin)+"'" ||
+			os.Remove("/home/guest/refuse-revocation") == nil {
+			return nil
+		}
+		if os.Remove("/control/enrolled-certificate") != nil {
+			return nil
+		}
+		return []byte{}
+	}
 	value, ok := strings.CutPrefix(command, helper+"authorize '")
 	if !ok {
 		return nil
@@ -288,6 +300,10 @@ func enrollFixture(auth *testAuthority, port uint16, command string) []byte {
 	}
 	cert, err := issue(auth, public)
 	if err != nil {
+		return nil
+	}
+	pin := sha256.Sum256(cert)
+	if os.WriteFile("/control/enrolled-certificate", pin[:], 0600) != nil {
 		return nil
 	}
 	response, _ := json.Marshal(grant{

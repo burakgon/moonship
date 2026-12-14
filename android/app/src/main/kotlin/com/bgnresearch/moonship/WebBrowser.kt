@@ -168,11 +168,11 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
     }
 
     suspend fun forward(remote: Int, local: Int, ipv6: Boolean, keep: Boolean) {
-        if (privateSession || !host.interactive) throw LinkException(Failure.Offline)
+        if (privateSession || !host.interactive || host.profile.route == Route.Direct) throw LinkException(Failure.Offline)
         val stamp = host.connectionId
         val route = ForwardRoute.ssh(host.service(), remote, ipv6)
         val link = PortForward.start(route, local, recoverable = keep)
-        if (!host.interactive || stamp != host.connectionId) {
+        if (!host.interactive || stamp != host.connectionId || host.profile.route == Route.Direct) {
             link.close()
             throw LinkException(Failure.Offline)
         }

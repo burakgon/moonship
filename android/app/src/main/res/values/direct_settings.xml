@@ -1,0 +1,19 @@
+<resources>
+    <string name="direct_checks">Address and latency</string>
+    <string name="direct_paired">Paired with this computer</string>
+    <string name="direct_expired">Pairing expired</string>
+    <string name="direct_expires">Expiry date · %1$s</string>
+    <string name="direct_only_note">Connect only through Direct. SSH port forwarding stays off.</string>
+    <string name="direct_ssh_note">Use SSH for terminals and keep this Direct pairing.</string>
+    <string name="direct_address">Direct address (optional)</string>
+    <string name="direct_address_error">Enter a hostname or IP address without a port or URL scheme.</string>
+    <string name="direct_address_note">Leave blank to use saved addresses, or enter a local, VPN or Tailscale address for Direct.</string>
+    <string name="direct_test">Check Direct</string>
+    <string name="direct_response">%1$s responded in %2$s</string>
+    <string name="direct_apply">Apply and connect</string>
+    <string name="direct_apply_note">Moonship verifies the new connection before switching away from a working terminal.</string>
+    <string name="direct_ports">Close active SSH port forwards and local SSH previews before switching to Direct only.</string>
+    <string name="direct_changed">The computer or its active session changed. Check your current terminal and try again.</string>
+    <string name="direct_forget_note">Remove the Direct pairing for %1$s from this device. This closes Direct connections. Your SSH login stays saved if you chose to remember it. The grant on the computer remains valid until revoked or expired.</string>
+    <string name="direct_unconfirmed">The computer did not confirm revocation. This device kept the pairing. Check Direct on your Mac before trying again.</string>
+</resources>

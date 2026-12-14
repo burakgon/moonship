@@ -201,6 +201,66 @@ class TerminalPointerTest {
         }
     }
 
+    @Test fun oneDeliberateNudgeInALiveQuestionProducesOneWheelAndNeverActivatesThePane() {
+        launch().use { scenario ->
+            val touches = Touches(scenario)
+            var start = 0f to 0f
+            var slop = 0f
+            var step = 0f
+            lateinit var events: Events
+            lateinit var expected: List<String>
+            scenario.onActivity { activity ->
+                val pane = activity.top
+                val screen = checkNotNull(pane.screen)
+                screen.resize(132, 60)
+                screen.feed(("\u001b[?1049h\u001b[?1002h\u001b[?1006h\u001b[21;60HContinue?" +
+                    "\u001b[23;60H  Yes\u001b[24;60H> No\u001b[26;60HEnter to accept").encodeToByteArray())
+                events = object : Events() {
+                    override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                        super.onWrite(bytes, wheel)
+                        // The remote app repaints its menu while the finger is still down.
+                        val choice = if (writes.size == 1) "> Yes\u001b[24;60H  No" else "  Yes\u001b[24;60H> No"
+                        screen.feed(("\u001b[?2026h\u001b[23;60H" + choice + "\u001b[?2026l").encodeToByteArray())
+                        return true
+                    }
+                }
+                events.swipe = true
+                pane.callbacks = events
+                val grid = checkNotNull(pane.projection)
+                start = grid.left + grid.colWidth * 62.5f to grid.top + grid.rowHeight * 23.5f
+                slop = ViewConfiguration.get(pane.context).scaledTouchSlop.toFloat()
+                step = maxOf(grid.rowHeight, 14f * pane.density) * 0.58f
+                expected = listOf(TerminalMouse.WHEEL_UP, TerminalMouse.WHEEL_DOWN).map {
+                    screen.mouse(it, 62, 23).decodeToString()
+                }
+                assertTrue(activity.bottom.requestFocus())
+            }
+            for ((index, direction) in listOf(1, -1).withIndex()) {
+                fun point(distance: Float) = start.first to start.second + direction * (slop + distance)
+                touches.send(MotionEvent.ACTION_DOWN, start)
+                touches.send(MotionEvent.ACTION_MOVE, point(1f))
+                scenario.onActivity { assertEquals(index, events.writes.size) }
+                touches.send(MotionEvent.ACTION_MOVE, point(step))
+                repeat(4) {
+                    touches.send(MotionEvent.ACTION_MOVE, point(step - 1f))
+                    touches.send(MotionEvent.ACTION_MOVE, point(step))
+                }
+                touches.send(MotionEvent.ACTION_UP, point(step))
+                val settled = CountDownLatch(1)
+                scenario.onActivity { it.top.postDelayed({ settled.countDown() }, 380) }
+                assertTrue(settled.await(3, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    assertEquals(expected.take(index + 1), events.writes)
+                    assertTrue(events.wheels.all { wheel -> wheel })
+                    assertTrue(events.swipes.isEmpty())
+                    assertEquals(0, events.activated)
+                    assertFalse(it.top.readingHistory)
+                    assertTrue(it.bottom.hasFocus())
+                }
+            }
+        }
+    }
+
     @Test fun onePixelBeyondRecognitionSlopScrollsExactlyOnePixelWithoutFlinging() {
         launch().use { scenario ->
             val touches = Touches(scenario)

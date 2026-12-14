@@ -2,7 +2,7 @@ package com.bgnresearch.moonship.bridge
 
 import kotlinx.coroutines.channels.Channel
 
-/** Leave a healthy SSH viewer in place until Direct can deliver a complete
+/** Leave the healthy viewer in place until a new path can deliver a complete
  * replacement. Inspect only the two preauthorized read streams. Their
  * original packets are retained by Bridge and delivered once on adoption. */
 internal class UpgradeCheck(private val terminal: Int) {

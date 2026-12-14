@@ -190,15 +190,16 @@ class Bridge private constructor(
         }
     }
 
-    /** An optional change from a live SSH route must prove both liveness
-     * and a complete selected screen before the existing viewer is retired. */
-    suspend fun proveUpgrade(timeoutMillis: Long) {
+    /** A voluntary route change must prove both liveness and a complete
+     * selected screen before the existing viewer is retired. SSH can reserve
+     * the same read streams as a Direct resume, without writing to the PTY. */
+    suspend fun proveUpgrade(timeoutMillis: Long, reserve: Int? = null) {
         try {
             verify(!listening && !started && active)
-            val check = UpgradeCheck(resumed ?: throw LinkException(Failure.Invalid))
+            val check = UpgradeCheck(resumed ?: reserve ?: throw LinkException(Failure.Invalid))
             upgrade = check
             withTimeoutOrNull(timeoutMillis) {
-                proveRoute(timeoutMillis)
+                proveRoute(timeoutMillis, reserve)
                 check.awaitFrame()
                 verify(active, Failure.Ended)
             } ?: throw LinkException(Failure.Timeout)
