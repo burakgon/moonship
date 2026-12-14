@@ -185,6 +185,20 @@ refresh the server list or open a preview.
   a Direct preview. A standalone preview can open while the Terminal is
   stopped. Its listener closes when dismissed or sent to the background.
 
+In **Commands** (⇧⌘P), search for `localhost` to bring up development
+servers or `Tailscale` to open discovery. You choose which network to use.
+
+### Manage forwarded ports
+
+Use **Port forwarding** in a connected SSH session to create a forward.
+In any session open **Commands → Forwarded ports** or **Computers →
+Forwarded ports** to manage existing forwards. Search by computer,
+account, local port or remote port. Type `remote:30` for remote ports
+starting with 30, or `local:30` for local ones. Copy the local address or close one
+port from the row. **Close listed ports** asks you to review the ports
+on that computer before closing them. Other computers, filtered-out
+rows and browser previews stay open.
+
 ## Remote desktop and live windows
 
 **Remote desktop** (⇧⌘R) opens the [OpenScreens](https://github.com/burakgon/OpenScreens/releases/tag/v1.6.6)

@@ -279,7 +279,14 @@ struct Connections: View {
                     Button("Add computer", systemImage: "plus") { fleet.panel = .computer(nil) }
                 }
             } else if filter.isEmpty {
-                Section { shortcuts }
+                Section {
+                    shortcuts
+                    if fleet.computers.contains(where: { !$0.forwards.isEmpty }) {
+                        Button("Forwarded ports", systemImage: "point.3.connected.trianglepath.dotted") {
+                            fleet.panel = .forwardedPorts
+                        }.labelStyle(FormActionLabel()).accessibilityIdentifier("computer-forwards")
+                    }
+                }
             } else if hosts.isEmpty {
                 EmptySearch("No matching computers", text: $query, id: "computers")
             }

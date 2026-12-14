@@ -37,6 +37,7 @@ enum Panel: Identifiable {
     case history(UUID, TerminalID)
     case connections
     case forwards(UUID)
+    case forwardedPorts
     case sessions(UUID, TerminalID?, Side?)
     case copyMode(UUID, TerminalID)
     case keyBar

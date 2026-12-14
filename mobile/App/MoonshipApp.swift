@@ -317,6 +317,7 @@ struct PanelContent: View {
         case .sessions(let h, let id, let side):
             if let c = host(h) { SessionsView(host: c, beside: id, side: side) } else { unavailable }
         case .forwards(let h): if let c = host(h) { ForwardsView(host: c) } else { unavailable }
+        case .forwardedPorts: ForwardedPorts()
         case .settings: PreferencesView()
         case .diagnostics: DiagnosticsView().sheetTitle("Diagnostics")
         case .commands: Commands()

@@ -188,6 +188,10 @@ bağlanmaz, sunucuları yeniden sorgulamaz ve önizleme açmaz.
   Terminal kapalıysa önizleme kendi penceresinde açılır, çıkınca veya uygulamayı
   arka plana alınca tünel kapanır. Bu özelliği yerel ağda Tailscale olmadan da kullanabilirsin.
 
+**Komutlar**’da (⇧⌘P) `localhost` yazarak geliştirme sunucularına,
+`tailscale` yazarak bilgisayar bulma ekranına ulaşabilirsin. Hangi ağı
+kullanacağını sen seçersin.
+
 ### Elle port yönlendirme
 
 SSH bağlantısı açıkken **Komutlar → Port yönlendirme**’yi aç.
@@ -195,6 +199,15 @@ Bilgisayarda çalışan uygulamanın portunu gir. Telefonun boş bir yerel
 port seçmesi için ikinci alanı boş bırak veya 1024 ile 65535 arasında
 bir sayı yaz. **Port yönlendir**’e dokun. Oluşan yerel adresi satırdaki
 kopyalama düğmesinden al. İşin bitince aynı satırdan portu kapat.
+
+Başka bir oturumdayken **Komutlar → Yönlendirilen portlar** veya
+**Bilgisayarlar → Yönlendirilen portlar**’ı aç. Bilgisayar, hesap,
+yerel port veya uzak port ile ara. Sadece 30 ile başlayan uzak portları
+görmek için `uzak:30`, yerel portlar için `yerel:30` yaz.
+**Listelenen portları kapat**’a
+dokunduğunda onay ekranında bilgisayarın adını ve portları görürsün.
+Yalnızca bu listedeki portlar kapanır. Diğer bilgisayarlar, aramada
+gizlenen portlar ve tarayıcı önizlemeleri açık kalır.
 
 ## OpenScreens ile masaüstü
 

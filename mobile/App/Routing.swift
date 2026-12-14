@@ -322,10 +322,7 @@ struct ForwardsView: View {
         Form {
             if !host.forwards.isEmpty {
                 Section("Local ports") {
-                    ForEach(host.forwards, id: \.id) { forward in row(forward) }
-                    if host.forwards.count > 1 {
-                        Button("Close all ports", role: .destructive) { host.closeForwards() }
-                    }
+                    PortRows(host: host, ports: host.forwards)
                 }
             }
             if host.ssh != nil {
@@ -353,31 +350,6 @@ struct ForwardsView: View {
             .onDisappear { opening?.cancel() }
     }
 
-    private func row(_ forward: PortForward) -> some View {
-        let address = "127.0.0.1:" + String(forward.localPort)
-        let stacked = type >= .xxLarge
-        let layout =
-            stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 4))
-        return layout {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: address).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
-                if host.online && forward.active {
-                    Label("Remote port \(String(forward.remotePort))", systemImage: "arrow.turn.down.right")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Label("Port reserved", systemImage: "pause.circle").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if !stacked { Spacer(minLength: 0) }
-            HStack(spacing: 8) {
-                Button("Copy address", systemImage: "doc.on.doc") { UIPasteboard.general.string = address }
-                    .accessibilityIdentifier("forward-copy").foregroundStyle(theme.tint)
-                Button("Close port", systemImage: "xmark.circle", role: .destructive) {
-                    forward.close()
-                }.accessibilityIdentifier("forward-close").foregroundStyle(StatusInk.error.color)
-            }.buttonStyle(IconAction()).labelStyle(.iconOnly)
-        }
-    }
     private func open() {
         guard valid, let ssh = host.ssh else { return }
         let port = remotePort
@@ -400,6 +372,121 @@ struct ForwardsView: View {
                 local = ""
                 target = ""
             } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
+}
+
+/// Lists only manually created forwards. Browser previews manage their
+/// tunnels with their tabs and never appear among these close actions.
+struct ForwardedPorts: View {
+    @Environment(Fleet.self) private var fleet
+    @State private var query = ""
+
+    private struct Group: Identifiable {
+        let host: Computer
+        let ports: [PortForward]
+        var id: UUID { host.id }
+    }
+
+    private var groups: [Group] {
+        let search = CommandSearch(query)
+        return fleet.computers.compactMap { host in
+            let ports = host.forwards.filter { forward in
+                search.matches(host.profile, localPort: forward.localPort, remotePort: forward.remotePort)
+            }
+            return ports.isEmpty ? nil : Group(host: host, ports: ports)
+        }
+    }
+
+    var body: some View {
+        let matches = groups
+        let hasPorts = fleet.computers.contains { !$0.forwards.isEmpty }
+        return List {
+            if !hasPorts {
+                ContentUnavailableView("No forwarded ports", systemImage: "point.3.connected.trianglepath.dotted")
+            } else if matches.isEmpty {
+                EmptySearch("No matching ports", text: $query, id: "ports")
+            }
+            ForEach(matches) { group in
+                Section {
+                    PortRows(host: group.host, ports: group.ports)
+                } header: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: group.host.profile.name).font(.headline)
+                        Text(verbatim: group.host.profile.accountLabel).font(.caption.monospaced())
+                            .lineLimit(2).truncationMode(.middle)
+                    }.textCase(nil)
+                }
+            }
+        }
+        .listFilter("Computer or port", text: $query, id: "ports", enabled: hasPorts)
+        .scrollDismissesKeyboard(.immediately)
+        .sheetTitle("Forwarded ports")
+    }
+}
+
+private struct PortRows: View {
+    let host: Computer
+    let ports: [PortForward]
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.theme) private var theme
+
+    // Snapshot exactly the listed forwards. If one expires or a new one
+    // reuses its port during confirmation, never close the replacement.
+    private struct Review: Identifiable {
+        let id = UUID()
+        let account: String
+        let ports: [PortForward]
+        let labels: [String]
+    }
+    @State private var review: Review?
+
+    var body: some View {
+        ForEach(ports, id: \.id) { forward in row(forward) }
+        if ports.count > 1 {
+            Button("Close listed ports", role: .destructive) {
+                review = Review(
+                    account: host.profile.name + " · " + host.profile.accountLabel,
+                    ports: ports, labels: ports.map { "127.0.0.1:\($0.localPort) → \($0.remotePort)" })
+            }
+            .accessibilityIdentifier("forward-close-listed")
+            .alert(item: $review) { target in
+                Alert(
+                    title: Text("Close these ports?"),
+                    message: Text(verbatim: ([target.account] + target.labels).joined(separator: "\n")),
+                    primaryButton: .destructive(Text("Close ports")) {
+                        for port in target.ports where host.forwards.contains(where: { $0 === port }) {
+                            port.close()
+                        }
+                    }, secondaryButton: .cancel())
+            }
+        }
+    }
+
+    private func row(_ forward: PortForward) -> some View {
+        let address = "127.0.0.1:" + String(forward.localPort)
+        let stacked = type >= .xxLarge
+        let layout =
+            stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: address).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
+                Label("Remote port \(String(forward.remotePort))", systemImage: "arrow.turn.down.right")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !host.online || !forward.active {
+                    Label("Port reserved", systemImage: "pause.circle").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !stacked { Spacer(minLength: 0) }
+            HStack(spacing: 8) {
+                Button("Copy address", systemImage: "doc.on.doc") { UIPasteboard.general.string = address }
+                    .accessibilityValue(Text(verbatim: address))
+                    .accessibilityIdentifier("forward-copy").foregroundStyle(theme.tint)
+                Button("Close port", systemImage: "xmark.circle", role: .destructive) {
+                    forward.close()
+                }.accessibilityValue(Text(verbatim: host.profile.name + " · " + address))
+                    .accessibilityIdentifier("forward-close").foregroundStyle(StatusInk.error.color)
+            }.buttonStyle(IconAction()).labelStyle(.iconOnly)
         }
     }
 }

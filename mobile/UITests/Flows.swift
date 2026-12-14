@@ -903,6 +903,74 @@ final class Flows: XCTestCase {
         capture("Invalid tunnel ports")
     }
 
+    func testFindServersFromCommands() throws {
+        try start()
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        let field = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        field.typeText("localhost\n")
+        XCTAssertTrue(button("running-server").label.contains("Python"))
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-menu").isHittable)
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.typeText("tailscale\n")
+        XCTAssertTrue(app.navigationBars["Find computers"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(button("lan-discover").exists)
+    }
+
+    func testManageOnlyListedPorts() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Commands").tap()
+        button("Port forwarding").tap()
+        let field = app.textFields["forward-remote"].firstMatch
+        for (index, port) in ["3000", "3010", "8080"].enumerated() {
+            if !field.isHittable { presentedContent().swipeUp() }
+            XCTAssertTrue(field.waitForExistence(timeout: 4))
+            field.tap()
+            field.typeText(port)
+            button("forward-start").tap()
+            let local = app.buttons.matching(identifier: "forward-copy").element(boundBy: index)
+            XCTAssertTrue(local.waitForExistence(timeout: 5), app.debugDescription)
+        }
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-menu").isHittable)
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        let search = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.typeText("close port\n")
+        XCTAssertTrue(app.navigationBars["Forwarded ports"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("Forwarded ports", fold: false)
+        button("ports-filter").tap()
+        let filter = app.descendants(matching: .any)["ports-field"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 4))
+        filter.typeText("studio remote:30\n")
+        XCTAssertTrue(app.staticTexts["Remote port 3000"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Remote port 8080"].exists)
+        visibleButton("forward-close-listed").tap()
+        let alert = app.alerts["Close these ports?"].firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Review listed ports", fold: false)
+        XCTAssertFalse(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS '→ 8080'")).firstMatch.exists)
+        alert.buttons["Cancel"].tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "forward-copy").count, 2)
+        visibleButton("forward-close-listed").tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        alert.buttons["Close ports"].tap()
+        visibleButton("ports-clear-search").tap()
+        XCTAssertTrue(app.staticTexts["Remote port 8080"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(identifier: "forward-copy").count, 1)
+        button("forward-close").tap()
+        XCTAssertTrue(app.staticTexts["No forwarded ports"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.buttons["ports-filter"].exists)
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-menu").isHittable)
+    }
+
     func testForwardPort() throws {
         try start()
         button("terminal-menu").tap()

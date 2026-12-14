@@ -224,7 +224,9 @@
 "Close Connection" = "Bağlantıyı kapat";
 "Close Window" = "Pencereyi kapat";
 "Close a browser tab to make room." = "Yer açmak için tarayıcı sekmelerinden birini kapat.";
-"Close all ports" = "Tüm portları kapat";
+"Close listed ports" = "Listelenen portları kapat";
+"Close these ports?" = "Bu portlar kapatılsın mı?";
+"Close ports" = "Portları kapat";
 "Close an SSH tab before opening another one." = "Yeni bir sekme açmak için önce bir SSH sekmesini kapat.";
 "Close find" = "Aramayı kapat";
 "Close now" = "Şimdi kapat";
@@ -1001,6 +1003,10 @@
 "Pointer Speed" = "İmleç hızı";
 "Port" = "Port";
 "Port forwarding" = "Port yönlendirme";
+"Forwarded ports" = "Yönlendirilen portlar";
+"No forwarded ports" = "Yönlendirilen port yok";
+"No matching ports" = "Eşleşen port yok";
+"Computer or port" = "Bilgisayar veya port";
 "Port reserved" = "Port ayrıldı";
 "Practice" = "Deneme alanı";
 "Preparing" = "Hazırlanıyor";
