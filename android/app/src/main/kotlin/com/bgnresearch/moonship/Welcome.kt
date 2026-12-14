@@ -174,11 +174,8 @@ internal fun Computer.indicator(): Color = when {
 internal fun Computers(fleet: Fleet, home: Boolean = false) {
     var query by remember { mutableStateOf("") }
     val allow = localNetwork()
-    val shown = fleet.saved.filter {
-        val p = it.profile
-        listOf(p.name, p.endpoint.account, p.alternate, p.mode.label, p.proxy?.host.orEmpty())
-            .any { item -> item.contains(query.trim(), ignoreCase = true) }
-    }
+    val search = remember(query) { ClientSearch(query) }
+    val shown = fleet.saved.filter { search.matches(it.profile, it.phase) }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Top(t(R.string.computers), leading = {
             if (home) Image(painterResource(R.drawable.moonship_mark), null, Modifier.size(50.dp))
@@ -200,7 +197,7 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                     allow { fleet.open(ServicesPage()) }
                 }
             }
-            if (fleet.saved.size > 2) Field(query, t(R.string.search), icon = G.Search) { query = it }
+            if (fleet.saved.size > 2 || query.isNotEmpty()) Field(query, t(R.string.search), Modifier.testTag("computer-filter"), icon = G.Search) { query = it }
             if (shown.isEmpty()) CopyText(t(if (fleet.saved.isEmpty()) R.string.no_computers else R.string.no_results))
             for (host in shown) key(host.id) {
                 val p = host.profile

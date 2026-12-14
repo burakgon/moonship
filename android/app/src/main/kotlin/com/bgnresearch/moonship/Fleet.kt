@@ -9,7 +9,9 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.PowerManager
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -45,7 +47,13 @@ internal sealed interface Panel {
     data object Activity : Panel
     class Manage(val host: Computer) : Panel
     class Diagnostics(val host: Computer) : Panel
-    class Terminals(val host: Computer) : Panel
+    class Terminals(val host: Computer) : Panel {
+        var query by mutableStateOf("")
+        val collapsed = mutableStateSetOf<Computer>()
+        val folded = mutableStateSetOf<Session>()
+        val scroll = LazyListState()
+        var positioned = false
+    }
 }
 
 internal sealed class TaskPanel : Panel, Closeable {
@@ -190,8 +198,11 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
         automatic()
     }
 
+    fun cancelPendingClose() = saved.forEach(Computer::cancelClose)
+
     fun open(value: Panel) {
         if (panel == value) return
+        cancelPendingClose()
         val previous = panel
         for (page in pages) if (page is PrivatePanel && (page === previous || page.keeps(previous)) && !page.keeps(value)) {
             page.hide()
@@ -201,6 +212,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun back() {
+        cancelPendingClose()
         if (pages.isNotEmpty()) {
             (pages.removeAt(pages.lastIndex) as? Closeable)?.close()
             return
@@ -215,6 +227,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun reset() {
+        cancelPendingClose()
         pages.asReversed().forEach { (it as? Closeable)?.close() }
         pages.clear()
     }

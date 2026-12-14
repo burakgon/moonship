@@ -3,10 +3,7 @@ package com.bgnresearch.moonship
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.core.net.toUri
-import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -37,71 +34,6 @@ internal fun Facts.searchable(): String {
     }
     return listOf(label, folder, program, name, title, kind, app, status, message, activity,
         if (needsAttention) "attention dikkat" else "").joinToString(" ")
-}
-
-@Composable
-internal fun Terminals(fleet: Fleet, host: Computer) {
-    var query by remember { mutableStateOf("") }
-    val filter = query.trim()
-    val number = filter.removePrefix("#").toIntOrNull()
-    Column(Modifier.fillMaxSize()) {
-        Top(t(R.string.start_sessions), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
-            Tool(G.LayoutGrid, t(R.string.terminal_overview)) { fleet.show(host); host.overview(true) }
-            Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) { fleet.show(host); host.newTerminal() }
-        }
-        Destinations(fleet, host, LaunchPoint.Sessions)
-        Field(query, t(R.string.terminal_filter), Modifier.padding(horizontal = 14.dp, vertical = 6.dp), icon = G.Search) {
-            query = it
-        }
-        val computers = fleet.saved.sortedBy { it !== host }
-        val matches = computers.mapNotNull { computer ->
-            val list = computer.sidebar.ordered.mapNotNull { computer.sessions[it] }.filter {
-                when {
-                    filter.isEmpty() -> true
-                    number != null -> it.id == number
-                    else -> (it.facts.searchable() + " " + computer.profile.name).contains(filter, ignoreCase = true)
-                }
-            }
-            if (computer !== host && list.isEmpty()) null else computer to list
-        }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
-            matches.forEach { (computer, sessions) ->
-                item("host-" + computer.id) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(computer.profile.name, Modifier.weight(1f), color = ink.muted, fontWeight = FontWeight.Medium)
-                        Tool(G.Settings, t(R.string.manage_computers)) { fleet.open(Panel.Manage(computer)) }
-                    }
-                    if (sessions.isEmpty()) CopyText(t(R.string.no_results), Modifier.padding(16.dp))
-                }
-                items(sessions, key = { computer.id + "/" + it.id }) { session ->
-                    val info = session.facts
-                    val folder = info.folder.ifEmpty { info.app.ifEmpty { info.program } }
-                    val helper = computer.sidebar.parents[session.id]
-                    val icon = when {
-                        info.needsAttention -> G.Bell
-                        session.id in computer.sidebar.pins -> G.Pin
-                        helper != null -> G.Bot
-                        else -> G.Terminal
-                    }
-                    val tone = when {
-                        info.needsAttention -> ink.warning
-                        session.active -> ink.tint
-                        else -> ink.quiet
-                    }
-                    Detail(
-                        "${session.id}  ${info.label}", subtitle = folder.ifEmpty { null }, icon = icon,
-                        modifier = Modifier.padding(start = if (helper == null) 0.dp else 24.dp).testTag("select-${session.id}"),
-                        tone = tone, hint = false,
-                        end = {
-                            if (session.active) Glyph(G.Check, tint = ink.good)
-                            else if (session.id in computer.sidebar.unseen) Glyph(G.CircleDot, tint = ink.tint, size = 14.dp)
-                        },
-                    ) { fleet.show(computer, session.id) }
-                    Rule()
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -302,7 +234,7 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
         }
         ToolLinks(state.fleet, host)
         Action(t(R.string.terminal_close), icon = G.X, danger = true, enabled = target.valid) {
-            dismiss(); state.closing = target
+            dismiss(); state.closing = CloseIntent(target)
         }
     }
 }
@@ -327,17 +259,7 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
             dismissButton = { TextButton(onClick = cancel) { Text(t(R.string.cancel)) } },
         )
     }
-    state.closing?.let { target ->
-        val helpers = remember(target) { host.sidebar.helpers(target.id) }
-        val body = if (helpers.isEmpty()) t(R.string.terminal_close_warn) else androidx.compose.ui.res.pluralStringResource(R.plurals.terminal_close_helpers, helpers.size, helpers.size)
-        Confirm(t(R.string.terminal_close_question, target.session.facts.label), body, t(R.string.close),
-            { state.closing = null }, danger = true) {
-            val accessible = context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
-            state.closing = null
-            if (!target.valid || helpers != host.sidebar.helpers(target.id)) host.notice = R.string.target_changed
-            else host.scheduleClose(target.id, helpers, accessible)
-        }
-    }
+    state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
     state.clear?.let { target ->
         Confirm(t(R.string.terminal_clear), t(R.string.terminal_clear_warn, target.session.facts.label), t(R.string.clear),
             { state.clear = null }, danger = true) {

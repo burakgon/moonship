@@ -129,6 +129,9 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
     val waiting = session.waitingForGrid
     val enabled = session.acceptsInput || waiting
     val selected = session.active
+    // A pause and an undo can both happen before the next Android frame.
+    // Bind on the new input epoch even when the final Boolean is unchanged.
+    val epoch = session.inputEpoch
     val keyboard = session.keyboard
     val screen = session.screen
     val label = t(R.string.terminal_access, session.id, session.facts.label)
@@ -144,7 +147,8 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
             session.unbind(it)
             it.release()
         },
-        update = { view ->
+        update = update@{ view ->
+            if (session.inputEpoch != epoch) return@update
             session.bind(view)
             if (!enabled) view.inputEnabled = false
             view.style = style
@@ -157,8 +161,8 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
             view.modifiers = session.modifiers
         },
     )
-    LaunchedEffect(session, selected, keyboard, enabled) {
-        if (selected && enabled) {
+    LaunchedEffect(session, selected, keyboard, enabled, epoch) {
+        if (selected && enabled && session.inputEpoch == epoch) {
             val target = session.view
             if (keyboard) target?.requestKeyboard() else target?.requestFocus()
         }

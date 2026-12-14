@@ -139,7 +139,8 @@ internal class Computer(
     private var requestedSelection: Int? = null
     private var previews = emptySet<Int>()
     private var visibleViews = emptySet<Int>()
-    private val closeQueue = mutableStateMapOf<Int, PendingClose>()
+    var pendingClose by mutableStateOf<PendingClose?>(null)
+        private set
     private var retired = false
 
     val selectedSession get() = selected?.let(sessions::get)
@@ -157,7 +158,6 @@ internal class Computer(
             val tree = sidebar.rows.firstOrNull { id in it.ids } ?: return Pane.Terminal(id)
             return tree.groupFor(id)
         }
-    val pendingClose get() = closeQueue.values.sortedBy { it.due }
     val needsLogin get() = !hasLogin && (profile.access == null || profile.route == Route.SSH)
 
     private fun now() = SystemClock.elapsedRealtime()
@@ -454,7 +454,7 @@ internal class Computer(
             profile.access == expected.access && profile.directAddresses == expected.directAddresses &&
             target === selectedSession && target.inputEpoch == input && target.acceptsInput && target.view?.inputEnabled == true &&
             layout == sidebar.rows && active == visibleViews && target.id in active &&
-            active.all { sessions[it]?.canSwitch == true } && closeQueue.isEmpty()
+            active.all { sessions[it]?.canSwitch == true } && pendingClose == null
         if (!current()) return
         val routes = directRetry.begin(expected.directAddresses, now(), constrained)
         if (routes.isEmpty()) return
@@ -489,7 +489,7 @@ internal class Computer(
         focused = null
         liveSince = null
         requestedSelection = null
-        closeQueue.keys.toList().forEach(::undoClose)
+        cancelClose()
         link = null
         sessions.values.toList().forEach(Session::detach)
         if (source.login != null && next.direct != null) {
@@ -557,7 +557,6 @@ internal class Computer(
         for (id in sessions.keys.toList()) if (id !in ids) {
             sessions.remove(id)?.close()
             facts.remove(id)
-            undoClose(id)
         }
         for (id in ids) if (id !in sessions) sessions[id] = Session(this, id)
         val wanted = requestedSelection
@@ -571,6 +570,7 @@ internal class Computer(
                 if (online) saveSelection()
             }
         }
+        if (pendingClose?.valid == false) cancelClose()
         if (ids.isEmpty()) lostAt = null
         reconcile()
         if (first) selectedSession?.takeIf { it.ready }?.let { firstScreen(it.id) }
@@ -647,6 +647,7 @@ internal class Computer(
         if (overview == value) return
         overview = value
         if (value) {
+            cancelClose()
             selectedSession?.cancelInput()
             selectedSession?.keyboard = false
         } else previews = emptySet()
@@ -714,7 +715,7 @@ internal class Computer(
         if (!value) {
             upgrade?.cancel()
             browser.pause()
-            closeQueue.keys.toList().forEach(::undoClose)
+            cancelClose()
             if (link == null) connection?.cancel()
             selectedSession?.cancelInput()
             overview(false)
@@ -840,43 +841,79 @@ internal class Computer(
         reconcile()
     }
 
+    /** The whole confirmed group pauses together. A new child, a moved
+     * helper or a replaced process invalidates the entire confirmation. */
     inner class PendingClose(
-        val session: Session, val helpers: List<Int>, val due: Long, val token: Long, val job: Job,
-    )
+        val originals: List<Session>, val duration: Long, private val visible: () -> Boolean,
+    ) {
+        val session = originals.first()
+        val helpers = originals.drop(1).map { it.id }
+        val due = now() + duration
+        private val token = connectionId
+        var job: Job? = null
+        val valid get() = interactive && token == connectionId && visible() &&
+            originals.all { it.closing && sessions[it.id] === it } && sidebar.helpers(session.id) == helpers
 
-    fun scheduleClose(id: Int, helpers: List<Int>, accessible: Boolean) {
-        val session = sessions[id] ?: return
-        if (!interactive || id in closeQueue || sidebar.helpers(id) != helpers) return
-        val wait = if (accessible) 20_000L else 8_000L
-        session.closing = true
-        session.cancelInput()
-        val job = scope.launch { delay(wait); finishClose(id) }
-        closeQueue[id] = PendingClose(session, helpers, now() + wait, connectionId, job)
+        fun pause() {
+            originals.forEach {
+                it.closing = true
+                it.keyboard = false
+                it.cancelInput()
+            }
+        }
+
+        fun release() { originals.forEach { it.closing = false } }
+    }
+
+    fun scheduleClose(id: Int, helpers: List<Int>, accessible: Boolean, visible: () -> Boolean = { true }): Boolean {
+        val ids = listOf(id) + helpers
+        if (!interactive || !visible() || ids.distinct().size != ids.size || sidebar.helpers(id) != helpers) return false
+        val originals = ids.map { sessions[it] ?: return false }
+        if (originals.any { it.closing }) return false
+        cancelClose()
+        val ticket = PendingClose(originals, if (accessible) 20_000L else 8_000L, visible)
+        pendingClose = ticket
+        ticket.pause()
+        ticket.job = scope.launch {
+            delay(ticket.duration)
+            if (pendingClose === ticket) {
+                if (now() > ticket.due + 1_000L) cancelClose() else finishClose(id)
+            }
+        }
+        return true
     }
 
     fun undoClose(id: Int) {
-        val item = closeQueue.remove(id) ?: return
-        item.job.cancel()
-        item.session.closing = false
+        if (pendingClose?.session?.id == id) cancelClose()
+    }
+
+    fun cancelClose() {
+        val ticket = pendingClose ?: return
+        pendingClose = null
+        ticket.job?.cancel()
+        ticket.release()
     }
 
     fun finishClose(id: Int) {
-        val item = closeQueue.remove(id) ?: return
-        item.job.cancel()
-        val confirmed = interactive && item.token == connectionId && item.session === sessions[id] &&
-            item.helpers == sidebar.helpers(id)
-        if (!confirmed) {
-            item.session.closing = false
+        val ticket = pendingClose?.takeIf { it.session.id == id } ?: return
+        if (!ticket.valid) {
+            cancelClose()
             notice = R.string.target_changed
             return
         }
-        if (!profile.isBridge) closeShell(id)
-        else bridge?.submit(Request.close(id, item.helpers)) { result ->
-            if (result.isFailure && sessions[id] === item.session) {
-                item.session.closing = false
-                notice = R.string.failure_conflict
+        pendingClose = null
+        ticket.job?.cancel()
+        val current = bridge
+        if (!profile.isBridge) {
+            closeShell(id)
+            ticket.release()
+        } else if (current != null) {
+            current.submit(Request.close(id, ticket.helpers)) { result ->
+                ticket.release()
+                if (bridge === current && result.isFailure && sessions[id] === ticket.session)
+                    notice = R.string.failure_conflict
             }
-        }
+        } else ticket.release()
     }
 
     /** A separate login used by tools must prove the same installation and
@@ -1007,7 +1044,7 @@ internal class Computer(
         focused = null
         liveSince = null
         requestedSelection = null
-        closeQueue.keys.toList().forEach(::undoClose)
+        cancelClose()
         sessions.values.toList().forEach(Session::detach)
         val current = link
         link = null

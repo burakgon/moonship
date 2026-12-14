@@ -148,6 +148,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     val message = notice?.let { t(it) }
     LaunchedEffect(notice, message, messages) {
         if (notice != null && message != null) {
+            fleet.cancelPendingClose()
             showing = message
             if (fleet.notice == notice) fleet.notice = null
             if (host?.notice == notice) host.notice = null
@@ -179,7 +180,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             Panel.Activity -> ActivityScreen(fleet)
                             is Panel.Manage -> Manage(fleet, page.host)
                             is Panel.Diagnostics -> Diagnostics(fleet, page.host)
-                            is Panel.Terminals -> Terminals(fleet, page.host)
+                            is Panel.Terminals -> Terminals(fleet, page)
                             is Address -> AddressForm(fleet, page)
                             is SignIn -> LoginForm(fleet, page)
                             is Pairing -> PairForm(fleet, page)

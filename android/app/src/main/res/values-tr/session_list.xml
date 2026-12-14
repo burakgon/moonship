@@ -1,0 +1,12 @@
+<resources>
+    <string name="list_show_computer">%1$s oturumlarını göster</string>
+    <string name="list_hide_computer">%1$s oturumlarını gizle</string>
+    <string name="list_show_helpers">%1$s yardımcılarını göster</string>
+    <string name="list_hide_helpers">%1$s yardımcılarını gizle</string>
+    <string name="list_unread">Okunmamış çıktı</string>
+    <string name="list_pinned">Sabitlenmiş</string>
+    <string name="list_helper">Yardımcı</string>
+    <string name="list_none">Açık oturum yok</string>
+    <string name="list_close">%1$s oturumunu kapat</string>
+    <string name="list_label">%2$s · %1$s</string>
+</resources>

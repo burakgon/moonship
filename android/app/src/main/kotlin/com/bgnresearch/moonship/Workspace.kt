@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -38,6 +39,7 @@ import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 internal data class LinkTarget(val target: Target, val url: String)
 internal data class PasteTarget(val target: Target, val text: String)
@@ -46,7 +48,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     val touch = WorkspaceTouch(this)
     var actions by mutableStateOf<Target?>(null)
     var rename by mutableStateOf<Target?>(null)
-    var closing by mutableStateOf<Target?>(null)
+    var closing by mutableStateOf<CloseIntent?>(null)
     var clear by mutableStateOf<Target?>(null)
     var paste by mutableStateOf<PasteTarget?>(null)
     var link by mutableStateOf<LinkTarget?>(null)
@@ -82,7 +84,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
             KeyEvent.KEYCODE_P -> actions = Target(terminal)
             KeyEvent.KEYCODE_B -> fleet.open(Panel.Terminals(host))
             KeyEvent.KEYCODE_T -> if (host.interactive) host.newTerminal()
-            KeyEvent.KEYCODE_W -> closing = Target(terminal)
+            KeyEvent.KEYCODE_W -> closing = CloseIntent(Target(terminal))
             KeyEvent.KEYCODE_D -> if (host.interactive && host.profile.isBridge) host.perform(
                 Request.beside(terminal.id, if (event.isAltPressed) Side.Down else Side.Right, terminal.facts.folder),
             )
@@ -155,7 +157,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
                 } else NoTerminal(fleet, host)
             }
             if (active != null) {
-                val pending = host.pendingClose.firstOrNull()
+                val pending = host.pendingClose
                 if (pending != null) Closing(host, pending)
                 val code = active.facts.exitStatus
                 when {
@@ -170,7 +172,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
                         if (code == null) t(R.string.ended) else t(R.string.terminal_end, code),
                         icon = G.CircleStop, end = {
                             Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) { host.newTerminal() }
-                            Tool(G.X, t(R.string.close), enabled = host.interactive) { state.closing = Target(active) }
+                            Tool(G.X, t(R.string.close), enabled = host.interactive) { state.closing = CloseIntent(Target(active)) }
                         },
                     )
                     state.finding?.session === active -> FindBar(state, active)
@@ -180,6 +182,9 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
             }
         }
         if (host.overview) Overview(state)
+    }
+    if (host.pendingClose != null && (!state.keyBarAvailable || active?.clipboard != null)) {
+        SideEffect { host.cancelClose() }
     }
     WorkspaceDialogs(state)
 }
@@ -309,16 +314,26 @@ private fun NoTerminal(fleet: Fleet, host: Computer) {
 }
 
 @Composable
-private fun Closing(host: Computer, item: Computer.PendingClose) {
-    Row(
-        Modifier.fillMaxWidth().background(ink.raised).padding(start = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val session = item.session
-        Text(t(R.string.terminal_closing, session.facts.label), Modifier.weight(1f), maxLines = 1,
-            overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-        TextButton(onClick = { host.undoClose(session.id) }) { Text(t(R.string.undo)) }
-        Tool(G.X, t(R.string.terminal_now), color = ink.danger) { host.finishClose(session.id) }
+internal fun Closing(host: Computer, item: Computer.PendingClose) {
+    val session = item.session
+    val remaining by produceState(1f, item) {
+        while (host.pendingClose === item) {
+            value = ((item.due - SystemClock.elapsedRealtime()).toFloat() / item.duration).coerceIn(0f, 1f)
+            delay(125)
+        }
+    }
+    Column(Modifier.fillMaxWidth().background(ink.raised)) {
+        LinearProgressIndicator(progress = { remaining }, modifier = Modifier.fillMaxWidth(), color = ink.warning)
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val label = t(R.string.list_label, "#${session.id} " + session.facts.label, host.profile.name)
+            Text(t(R.string.terminal_closing, label), Modifier.weight(1f), maxLines = 2,
+                overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp)
+            TextButton(onClick = { if (host.pendingClose === item) host.cancelClose() },
+                Modifier.testTag("undo-close-${session.id}")) { Text(t(R.string.undo)) }
+            Tool(G.X, t(R.string.terminal_now), Modifier.testTag("finish-close-${session.id}"), color = ink.danger) {
+                if (host.pendingClose === item) host.finishClose(session.id)
+            }
+        }
     }
 }
 
@@ -431,7 +446,7 @@ private fun Overview(state: WorkspaceState) {
                         if (id in host.sidebar.pins) Glyph(G.Pin, tint = ink.quiet, size = 14.dp)
                         if (host.interactive && !state.selectPreview) {
                             IconButton(
-                                onClick = { state.closing = Target(terminal) },
+                                onClick = { state.closing = CloseIntent(Target(terminal)) },
                                 modifier = Modifier.size(34.dp).semantics { contentDescription = closeLabel },
                             ) { Glyph(G.X, tint = ink.quiet, size = 17.dp) }
                         }
