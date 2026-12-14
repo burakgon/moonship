@@ -304,6 +304,25 @@ struct AgentInboxTests {
 }
 
 extension AgentInboxTests {
+    @Test func aFoldCannotReplaceTheReadersLastGestureWithAZeroLengthPage() {
+        var saved = AgentFormScroll()
+        let cover = AgentFormScroll.Layout(width: 340, height: 570, content: 2050)
+        let book = AgentFormScroll.Layout(width: 410, height: 540, content: 1560)
+        let flat = AgentFormScroll.Layout(width: 640, height: 790, content: 780)
+        #expect(saved.offset(in: cover) == nil)
+        saved.remember(y: 1110, in: cover)
+        for _ in 0..<8 {
+            #expect(saved.offset(in: book) == 765)
+            saved.remember(y: 0, in: flat)
+            #expect(saved.offset(in: flat) == nil)
+            #expect(saved.offset(in: cover) == 1110)
+        }
+        saved.remember(y: 5000, in: book)
+        #expect(saved.offset(in: cover) == 1480)
+        saved.remember(y: -32, in: cover)
+        #expect(saved.offset(in: book) == 0)
+    }
+
     @Test func aTabRequestBindsHostFolderAndPermissionChoicesEvenWhenTheResponseIsLost() throws {
         let fleet = system()
         let first = host(fleet)

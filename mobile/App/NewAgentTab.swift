@@ -71,6 +71,42 @@ struct AgentTabLink: View {
     }
 }
 
+/// Keep the reader's last scroll across intermediate window sizes during a fold.
+/// Layout changes can briefly show the entire form. Only a new gesture should
+/// replace the saved position, including an intentional return to the top.
+struct AgentFormScroll {
+    struct Layout: Equatable {
+        let width: CGFloat
+        let height: CGFloat
+        let content: CGFloat
+        var travel: CGFloat { max(0, content - height) }
+
+        init(width: CGFloat, height: CGFloat, content: CGFloat) {
+            self.width = width
+            self.height = height
+            self.content = content
+        }
+
+        init(_ g: ScrollGeometry) {
+            self.init(
+                width: g.containerSize.width,
+                height: g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom,
+                content: g.contentSize.height)
+        }
+    }
+    private var progress: CGFloat?
+
+    mutating func remember(y: CGFloat, in layout: Layout) {
+        guard y.isFinite, layout.travel > 1 else { return }
+        progress = min(1, max(0, y / layout.travel))
+    }
+
+    func offset(in layout: Layout) -> CGFloat? {
+        guard let progress, layout.width > 0, layout.height > 0, layout.travel > 1 else { return nil }
+        return progress * layout.travel
+    }
+}
+
 struct NewAgentTab: View {
     typealias Program = AgentSetup.Program
     let host: Computer
@@ -109,7 +145,9 @@ struct NewAgentTab: View {
         return items.isEmpty ? String(localized: "No extra access") : items.joined(separator: " + ")
     }
     private enum Row: Hashable { case destination, programs, questions, review, browser, command, action }
-    @State private var visible: Row?
+    @State private var scroll = AgentFormScroll()
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var scrolling = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -153,15 +191,26 @@ struct NewAgentTab: View {
                         action.id(Row.action)
                     }
                 }
-                .scrollTargetLayout()
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 16)
                 .frame(maxWidth: 660, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .scrollPosition(id: $visible, anchor: .center)
+            .scrollPosition($position)
             .scrollBounceBehavior(.basedOnSize)
+            .onScrollPhaseChange { old, phase, context in
+                scrolling = phase == .interacting || phase == .decelerating || phase == .tracking
+                guard phase == .idle, old == .interacting || old == .decelerating else { return }
+                let g = context.geometry
+                scroll.remember(y: g.contentOffset.y + g.contentInsets.top, in: .init(g))
+            }
+            .onScrollGeometryChange(for: AgentFormScroll.Layout.self, of: AgentFormScroll.Layout.init) { old, layout in
+                guard !scrolling, old.width != layout.width || old.height != layout.height,
+                    let y = scroll.offset(in: layout)
+                else { return }
+                position.scrollTo(y: y)
+            }
             if current && !scrollAction && source.chosen != nil {
                 Divider()
                 action.padding(.vertical, 8).padding(.horizontal)
@@ -187,6 +236,7 @@ struct NewAgentTab: View {
         }
         .task(id: reload) { await discover(reload) }
         .onChange(of: source.command) { _, _ in copied = false }
+        .onChange(of: source.chosen) { _, _ in scroll = AgentFormScroll() }
         .onAppear { owner = UUID() }
         .onDisappear { owner = nil }
         .onChange(of: current) { _, value in
@@ -253,12 +303,22 @@ struct NewAgentTab: View {
         .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 16))
     }
 
+    /// In very large type, wrap at complete argument boundaries. The
+    /// clipboard and VoiceOver always use the single-line command.
+    private var displayedCommand: String {
+        if size.isAccessibilitySize {
+            return source.command.split(separator: " ").joined(separator: "\n")
+        }
+        return source.command
+    }
+
     private var other: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Connect with MCP").font(.headline).accessibilityAddTraits(.isHeader)
-            Text("Choose stdio. If your client asks for arguments, enter each word after moonship separately.")
+            Text("Choose stdio. Enter moonship as the command and each following word as a separate argument.")
             HStack(spacing: 8) {
-                Text(verbatim: source.command).font(.body.monospaced())
+                Text(verbatim: displayedCommand).font(.callout.monospaced())
+                    .accessibilityLabel(Text(verbatim: source.command))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("agent-tab-command")
                 Spacer(minLength: 0)

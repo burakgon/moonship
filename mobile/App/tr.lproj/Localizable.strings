@@ -1954,8 +1954,8 @@
 "Questions on" = "Sorular açık";
 "Report requests from supported question tools in Pi." = "Pi’nin desteklenen soru araçlarından gelen istekleri göster.";
 "Retry this tab" = "Aynı sekmeyi tekrar dene";
-"Share browser tools" = "Tarayıcı araçlarını paylaş";
-"Show questions in Inbox" = "Soruları gelen kutusunda göster";
+"Share browser tools" = "Tarayıcı izni";
+"Show questions in Inbox" = "Soru bildirimleri";
 "Start your client in a Moonship terminal on this computer. Ask it to list the tools it can use." = "İstemcini bu bilgisayardaki bir Moonship terminalinde başlat. Kullanabildiği araçları listelemesini iste.";
 "The computer or folder changed. Check your tabs before starting again." = "Bilgisayar veya klasör değişti. Yeniden başlatmadan önce sekmelerini kontrol et.";
 "Update Moonship on this computer to open agent tabs." = "Ajan sekmesi açmak için bu bilgisayardaki Moonship’i güncelle.";
@@ -1975,9 +1975,9 @@
 
 "Git" = "Git";
 "Questions" = "Sorular";
-"Share Git changes" = "Git değişikliklerini paylaş";
+"Share Git changes" = "Git incelemesi";
 "Read-only access to this project’s diffs, history, branches and worktree names." = "Ajan bu projenin değişikliklerini, geçmişini, dallarını ve çalışma ağacı adlarını yalnızca okuyabilir.";
 "View and control this tab’s pages, including signed-in sites." = "Ajan bu sekmedeki sayfaları görüp yönetebilir. Açık oturumlar da buna dahil.";
-"Choose stdio. If your client asks for arguments, enter each word after moonship separately." = "stdio’yu seç. Uygulama parametre isterse moonship’ten sonraki her kelimeyi ayrı gir.";
+"Choose stdio. Enter moonship as the command and each following word as a separate argument." = "stdio’yu seç. Komut olarak moonship yaz. Sonraki her kelimeyi ayrı parametre olarak gir.";
 "Start your client in a Moonship terminal. If you save this command, these options apply each time." = "İstemcini bir Moonship terminalinde başlat. Komutu kaydedersen bu izinler her çalıştırdığında geçerli olur.";
 "Update Moonship on the selected computer to use Git review." = "Git incelemesini kullanmak için seçtiğin bilgisayarda Moonship’i güncelle.";

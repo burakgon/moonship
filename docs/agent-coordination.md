@@ -227,7 +227,7 @@ Bu vakada hem görevlendirme yolu hem takip disiplini eksikti. Bir dış aracın
 
 ### J09 ve J12 için proje incelemesi
 
-Moonship 0.13 ile **Git değişikliklerini paylaş** seçimi, tarayıcı ve soru bildirimlerinden bağımsız olarak yeni ajan sekmesinde yapılır. Özel istemcilerde **Diğer** bölümündeki komut bu seçime göre değişir. İstemci komutu kaydederse sonraki başlatmalarda da aynı seçenekleri kullanır. Bu seçim MCP listesini belirler. Ajanın kendi kabuk erişimi ve ayarları ayrı kalır.
+Moonship 0.13 ile **Git incelemesi** seçimi, tarayıcı ve soru bildirimlerinden bağımsız olarak yeni ajan sekmesinde yapılır. Özel istemcilerde **Diğer** bölümündeki komut bu seçime göre değişir. İstemci komutu kaydederse sonraki başlatmalarda da aynı seçenekleri kullanır. Bu seçim MCP listesini belirler. Ajanın kendi kabuk erişimi ve ayarları ayrı kalır.
 
 | Sınama | Beklenen sonuç |
 |---|---|
