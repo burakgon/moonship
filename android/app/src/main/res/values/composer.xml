@@ -1,6 +1,6 @@
 <resources>
-    <string name="prompt_ask">Ask a question</string>
-    <string name="prompt_task">Assign a task</string>
+    <string name="prompt_ask">Ask</string>
+    <string name="prompt_task">Assign task</string>
     <string name="prompt_ask_hint">Ask a question</string>
     <string name="prompt_task_hint">Describe the task</string>
     <string name="prompt_ask_guide">The agent can read your files. Assign a task to allow edits.</string>
@@ -24,4 +24,20 @@
     <string name="prompt_current">Working in %1$s</string>
     <string name="prompt_layout">Show the reply in a separate terminal tab</string>
     <string name="prompt_send_question">Send question</string>
+    <string name="prompt_missing_model">This model or reasoning level is unavailable. Choose another before sending.</string>
+    <string name="prompt_review_model">Choose another model</string>
+    <string name="prompt_default_model">Default model</string>
+    <string name="prompt_change_provider">Switching agents resets this message to a question. Choose Assign a task again to allow edits.</string>
+    <string name="prompt_selection_label">%1$s. %2$s. %3$s.</string>
+    <string name="prompt_compact_read">The agent can read files.</string>
+    <string name="prompt_compact_edit">Edits require your confirmation.</string>
+    <string name="prompt_model_default_effort">Default (%1$s)</string>
+    <string name="prompt_effort_none">None</string>
+    <string name="prompt_effort_minimal">Minimal</string>
+    <string name="prompt_effort_low">Low</string>
+    <string name="prompt_effort_medium">Medium</string>
+    <string name="prompt_effort_high">High</string>
+    <string name="prompt_effort_xhigh">Very high</string>
+    <string name="prompt_effort_max">Maximum</string>
+    <string name="prompt_effort_auto">Automatic</string>
 </resources>

@@ -18,6 +18,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+internal data class ModelSummary(val title: String, val effort: String)
+
 internal data class AgentDelivery(
     val message: AgentMessage,
     val link: Long,
@@ -27,6 +29,7 @@ internal data class AgentDelivery(
     val source: Session,
     val destination: Session?,
     val answering: Turn?,
+    val modelSummary: ModelSummary?,
 )
 
 internal enum class TurnAction { Stop, Recall, Resume, Collect }
@@ -94,13 +97,15 @@ internal class AgentPage(
     val program get() = if (isNew) draft.program else history.firstOrNull()?.agent
         ?: preview?.agent ?: shown?.facts?.app.orEmpty()
     val model get() = options.models.firstOrNull { it.id == draft.model.id }
+    val modelSummary get() = if (!isNew) null else model?.let { ModelSummary(it.title, draft.model.effort) }
+    val missingModel get() = isNew && !fetching && draft.model.validate(options.models) != draft.model
     val modern get() = book.modern == true
     val rows get() = if (modern) book.previews else legacy
     val available get() = live && book.fresh && loaded == stamp() && !loading && !busy
     val ready get() = available && !draft.sending && parent?.let { !it.closing && !it.ended && it.facts.exitStatus == null } == true &&
         (isNew || shown?.let { !it.closing && !it.ended && it.facts.exitStatus == null } == true)
     val canSend get() = !sourceChanged && ready && (draft.editable || draft.uncertain) && !draft.stale(waiting) &&
-        (!isNew || !options.signIn && !fetching && program in host.programs && (draft.model.id.isBlank() || model != null)) &&
+        (!isNew || !options.signIn && !fetching && program in host.programs && !missingModel) &&
         draft.text.isNotBlank() && draft.size <= AgentMessage.MAX_BYTES && '\u0000' !in draft.text
 
     init {
@@ -202,8 +207,9 @@ internal class AgentPage(
             try {
                 val rows = book.api.models(key.program)
                 if (!isNew || key.program != program || !live || host.connectionId != key.link) return@collectLatest
+                // Keep an explicit choice even when a refresh no longer lists it.
+                // The user can review a replacement before anything is sent.
                 options = rows
-                if (startDraft.editable) startDraft.model = startDraft.model.validate(rows.models)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -241,8 +247,10 @@ internal class AgentPage(
         revision++
     }
 
-    fun selectModel(name: String, pick: ModelPick, catalog: ModelCatalog, link: Long) {
-        if (!isNew || !draft.editable || name !in host.programs || !live || link != host.connectionId || sourceChanged) {
+    fun selectModel(name: String, pick: ModelPick, catalog: ModelCatalog, link: Long, failed: Boolean) {
+        if (!isNew || !draft.editable || name !in host.programs || !live || link != host.connectionId ||
+            sourceChanged || catalog.signIn || pick.validate(catalog.models) != pick
+        ) {
             dialog = null
             problem = R.string.agent_changed
             return
@@ -251,10 +259,10 @@ internal class AgentPage(
             // A different provider needs fresh consent and its own model list.
             draft.task = false
             draft.program = name
-            options = catalog
-            modelError = false
         }
-        draft.model = pick.validate(catalog.models)
+        options = catalog
+        modelError = failed
+        draft.model = pick
         book.models[name] = draft.model
         dialog = null
     }
@@ -298,7 +306,7 @@ internal class AgentPage(
             attempt != null && (message != attempt.message || draft.start != start)
         ) return null
         return AgentDelivery(message, host.connectionId, reply?.folder?.ifEmpty { folder } ?: folder, start, draft,
-            this.parent ?: return null, shown, reply)
+            this.parent ?: return null, shown, reply, modelSummary)
     }
 
     fun submit(fleet: Fleet, requested: AgentDelivery) {

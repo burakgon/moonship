@@ -24,4 +24,20 @@
     <string name="prompt_current">Çalışma klasörü %1$s</string>
     <string name="prompt_layout">Yanıtı ayrı bir terminal sekmesinde göster</string>
     <string name="prompt_send_question">Soruyu gönder</string>
+    <string name="prompt_missing_model">Bu model veya akıl yürütme düzeyi kullanılamıyor. Göndermeden önce yenisini seçin.</string>
+    <string name="prompt_review_model">Başka model seç</string>
+    <string name="prompt_default_model">Varsayılan model</string>
+    <string name="prompt_change_provider">Ajanı değiştirince Soru sor seçilir. Dosya düzenlemesi için tekrar Görev ver’i seçin.</string>
+    <string name="prompt_selection_label">%1$s. %2$s. %3$s.</string>
+    <string name="prompt_compact_read">Ajan dosyaları okuyabilir.</string>
+    <string name="prompt_compact_edit">Düzenleme için onayınız gerekir.</string>
+    <string name="prompt_model_default_effort">Varsayılan (%1$s)</string>
+    <string name="prompt_effort_none">Kapalı</string>
+    <string name="prompt_effort_minimal">En düşük</string>
+    <string name="prompt_effort_low">Düşük</string>
+    <string name="prompt_effort_medium">Orta</string>
+    <string name="prompt_effort_high">Yüksek</string>
+    <string name="prompt_effort_xhigh">Çok yüksek</string>
+    <string name="prompt_effort_max">En yüksek</string>
+    <string name="prompt_effort_auto">Otomatik</string>
 </resources>

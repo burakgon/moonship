@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -17,6 +18,7 @@ import androidx.window.layout.FoldingFeature
 @Composable
 internal fun TwoPanes(
     showDetail: Boolean,
+    allowSideBySide: Boolean = true,
     master: @Composable (expanded: Boolean) -> Unit,
     detail: @Composable (expanded: Boolean) -> Unit,
 ) {
@@ -40,20 +42,38 @@ internal fun TwoPanes(
                 else -> (maxWidth * 0.4f).coerceAtMost(480.dp)
             }
         }
-        when {
-            horizontal && start >= 224.dp && maxHeight - gap - start >= 200.dp -> Column {
-                Box(Modifier.fillMaxWidth().height(start)) { master(true) }
-                HorizontalDivider(thickness = gap, color = ink.hairline)
-                Box(Modifier.weight(1f)) { detail(true) }
+        val stacked = horizontal && start >= 224.dp && maxHeight - gap - start >= 200.dp
+        val roomy = maxWidth >= if (largeText) 930.dp else 800.dp
+        val side = (vertical || !horizontal && allowSideBySide && roomy) &&
+            start >= 300.dp && maxWidth - gap - start >= 320.dp
+        val dual = stacked || side
+        // A keyboard may cover the lower display completely. Keep a single
+        // pane on the larger visible side of a separating hinge in that case.
+        val leading = Modifier.align(AbsoluteAlignment.TopLeft)
+        val trailing = Modifier.align(AbsoluteAlignment.BottomRight)
+        val first = when {
+            stacked -> leading.fillMaxWidth().height(start)
+            side -> leading.fillMaxHeight().width(start)
+            horizontal && start in 0.dp..maxHeight -> {
+                val bottom = (maxHeight - start - gap).coerceAtLeast(0.dp)
+                if (start >= bottom) leading.fillMaxWidth().height(start) else trailing.fillMaxWidth().height(bottom)
             }
-            (vertical || maxWidth >= if (largeText) 930.dp else 800.dp) &&
-                start >= 300.dp && maxWidth - gap - start >= 320.dp -> Row {
-                Box(Modifier.width(start).fillMaxHeight()) { master(true) }
-                VerticalDivider(thickness = gap, color = ink.hairline)
-                Box(Modifier.weight(1f)) { detail(true) }
+            vertical && start in 0.dp..maxWidth -> {
+                val right = (maxWidth - start - gap).coerceAtLeast(0.dp)
+                if (start >= right) leading.fillMaxHeight().width(start) else trailing.fillMaxHeight().width(right)
             }
-            showDetail -> detail(false)
-            else -> master(false)
+            else -> Modifier.fillMaxSize()
         }
+        val second = when {
+            stacked -> trailing.fillMaxWidth().height(maxHeight - gap - start)
+            side -> trailing.fillMaxHeight().width(maxWidth - gap - start)
+            else -> first
+        }
+        // Keep each subtree at the same composition location. Moving a focused
+        // editor between separate Row/Column branches dismisses its IME.
+        if (dual || !showDetail) Box(first) { master(dual) }
+        if (stacked) HorizontalDivider(leading.absoluteOffset(y = start), thickness = gap, color = ink.hairline)
+        if (side) VerticalDivider(leading.absoluteOffset(x = start), thickness = gap, color = ink.hairline)
+        if (dual || showDetail) Box(second) { detail(dual) }
     }
 }
