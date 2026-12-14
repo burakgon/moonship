@@ -79,6 +79,80 @@ class TerminalLinkTest {
         }
     }
 
+    @Test fun aLongLocalAddressCanCrossMoreThanThirtyTwoTinyViewports() = onMain {
+        val target = "https://sample.test/callback?signature=" + "Ay8o%2F09Z".repeat(96) + "&lang=tr"
+        for ((w, h) in listOf(6 to 1, 10 to 2, 14 to 3)) {
+            TerminalScreen(w, h, history = TerminalHistory.FULL).use { screen ->
+                screen.feed(("start\r\ngo " + target + "\r\n\r\nend").encodeToByteArray())
+                val view = terminalView(screen, Events())
+                val last = (target.length + 2) / w + 1L
+                for (row in listOf(1L, 2L, last / 2, last - 1, last)) {
+                    view.scrollToRow(row)
+                    val top = view.historyPosition?.top ?: screen.first
+                    val at = (row - top).toInt()
+                    val hit = GridHit(at, if (row == 1L) 3 else 0, 0, 0)
+                    assertEquals("row=$row size=$w x $h", target, view.pages.link(hit, at + 0.5f))
+                }
+                view.release()
+            }
+        }
+    }
+
+    @Test fun aSplitAuthorityAndAnIncompleteSchemeAtTheBottomCanUseTheNextRows() = onMain {
+        val target = "https://example.org/some/path"
+        for (width in 4..18) {
+            TerminalScreen(width, 2, history = TerminalHistory.FULL).use { screen ->
+                screen.feed(("top\r\n" + target + "\r\n\r\nend").encodeToByteArray())
+                val view = terminalView(screen, Events())
+                view.scrollToTop()
+                assertEquals("width=$width", target, view.pages.link(GridHit(1, 0, 0, 0), 1.5f))
+                view.release()
+            }
+        }
+    }
+
+    @Test fun reachingTheLocalContextBoundNeverOffersAPartialAddress() = onMain {
+        val target = "https://sample.test/" + "z9".repeat(2000)
+        TerminalScreen(8, 2, history = TerminalHistory.FULL).use { screen ->
+            screen.feed(target.encodeToByteArray())
+            val events = Events()
+            val view = terminalView(screen, events)
+            view.scrollToTop()
+            view.tapAt(1f, 1f)
+            assertTrue(events.links.isEmpty())
+            assertTrue(events.requests.isEmpty())
+            assertTrue(events.writes.isEmpty())
+            view.release()
+        }
+    }
+
+    @Test fun movingTheReadingCursorCancelsARequestedDestination() = onMain {
+        val target = "https://example.org/abcdefghijklmnopqrstuvwxyz"
+        TerminalScreen(12, 3, history = TerminalHistory.FULL).use { host ->
+            host.feed((target + "\r\n\r\n" + "tail\r\n".repeat(6)).encodeToByteArray())
+            TerminalScreen(12, 3, host.first, host.viewport(host.first)).use { screen ->
+                val events = Events()
+                val view = terminalView(screen, events)
+                view.scrollToTop()
+                events.requests.single().second(TerminalPage(0, 0, host.first, host.viewport(0)))
+                fun select(at: Int) = view.performAccessibilityAction(Node.ACTION_SET_SELECTION, Bundle().apply {
+                    putInt(Node.ACTION_ARGUMENT_SELECTION_START_INT, at)
+                    putInt(Node.ACTION_ARGUMENT_SELECTION_END_INT, at)
+                })
+                assertTrue(select(2))
+                assertTrue(view.performAccessibilityAction(R.id.terminal_open_link, null))
+                assertEquals(2, events.requests.size)
+                assertTrue(select(10))
+                val (top, answer) = events.requests.last()
+                answer(TerminalPage(top, 0, host.first, host.viewport(top)))
+                assertTrue(events.links.isEmpty())
+                assertEquals(0, events.activated)
+                assertTrue(events.writes.isEmpty())
+                view.release()
+            }
+        }
+    }
+
     @Test fun splitSchemeAndFinalFragmentAlongsideProseKeepTheirCellBoundaries() = onMain {
         val target = "https://example.org/a/cell"
         TerminalScreen(8, 2, history = TerminalHistory.FULL).use { screen ->

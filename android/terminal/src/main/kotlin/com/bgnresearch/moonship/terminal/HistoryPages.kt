@@ -479,6 +479,7 @@ internal class HistoryPages(private val view: TerminalView) {
         if (screen.alternate || source.first == screen.first && (direct != null || screen.first == start))
             return direct
         val window = LinkWindow.start(source, row, hit.col, direct) ?: return direct
+        if (window.resolveRetained(screen)) return window.result
         advance(window)
         if (window.request != null) {
             missing?.invoke(window)

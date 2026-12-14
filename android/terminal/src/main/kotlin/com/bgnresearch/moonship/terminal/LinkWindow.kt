@@ -17,7 +17,10 @@ internal class LinkWindow private constructor(
     private var above: Boolean,
 ) {
     private class Part(val first: Long, val lines: List<String>, val bytes: ByteArray) {
-        fun namesDestination(url: String) = bytes.decodeToString().contains("\u001b]8;;" + url + "\u001b\\")
+        // The viewport writer canonicalizes OSC 8 with an empty ID.
+        val hasLinks get() = bytes.indexOf(']'.code.toByte()) >= 0 && bytes.decodeToString().contains("\u001b]8;;")
+        fun namesDestination(url: String) = bytes.indexOf(']'.code.toByte()) >= 0 &&
+            bytes.decodeToString().contains("\u001b]8;;" + url + "\u001b\\")
     }
     private val parts = ArrayDeque<Part>().apply { add(original) }
     private val step = maxOf(1, rows - 1)
@@ -34,6 +37,37 @@ internal class LinkWindow private constructor(
         original.lines.take((tap - original.first).toInt() + 1).any { line ->
             line.any { it in "/?&=#%" } && (possibleFragment(line) || hasScheme(line))
         }
+
+    /**
+     * A single-row viewport cannot serialize its trailing soft wrap, and a
+     * long token can cross dozens of small pages. For fully retained history,
+     * copy the logical lines once. VT removes only its own soft newlines
+     * (including wide-glyph spacers). Replay plain text at the same width
+     * and require the tapped page to match before using the engine's URL.
+     */
+    fun resolveRetained(screen: TerminalScreen): Boolean {
+        if (screen.history != TerminalHistory.FULL || rows > 8 || screen.first > Long.MAX_VALUE - rows ||
+            screen.synchronizedDrawing || original.first < screen.start ||
+            original.hasLinks) return false
+        val reach = minOf(255, 16_384 / columns)
+        if (reach < rows) return false
+        val end = screen.first + rows - 1
+        if (tap > end) return false
+        val first = maxOf(screen.start, tap - reach)
+        val last = tap + minOf(end - tap, reach.toLong())
+        val height = (last - first + 1).toInt()
+        if (height <= rows) return false
+        val text = screen.copyText(TerminalPosition(first, 0), TerminalPosition(last, columns - 1))
+        if (text.length > MAX_BYTES || text.any { it != '\n' && it.isISOControl() }) return false
+        val bytes = text.replace("\n", "\r\n").encodeToByteArray()
+        if (bytes.size > MAX_BYTES) return false
+        TerminalScreen(columns, height, initial = bytes, history = TerminalHistory.NONE).use { grid ->
+            val lines = matchingLines(grid, first) ?: return false
+            val url = grid.link((tap - first).toInt(), col)
+            link = url?.takeIf { (direct == null || it.startsWith(direct)) && (last == end || !needsMore(lines, it)) }
+            return true
+        }
+    }
 
     fun advance(start: Long, end: Long, local: (Long) -> TerminalScreen?) {
         request = null
@@ -87,6 +121,14 @@ internal class LinkWindow private constructor(
         return true
     }
 
+    private fun matchingLines(grid: TerminalScreen, first: Long): List<String>? {
+        if (grid.first != 0L) return null
+        val lines = grid.text.split('\n')
+        val start = (original.first - first).toInt()
+        if (original.lines.indices.any { lines.getOrNull(start + it) != original.lines[it] }) return null
+        return lines
+    }
+
     private fun resolve(): String? {
         if (parts.size == 1) return direct
         val first = parts.first().first
@@ -100,9 +142,7 @@ internal class LinkWindow private constructor(
                 grid.feed(("\u001b[" + origin + ";" + height + "r\u001b[?6h").encodeToByteArray())
                 grid.feed(part.bytes)
             }
-            val lines = grid.text.split('\n')
-            val start = (original.first - first).toInt()
-            if (grid.first != 0L || original.lines.indices.any { lines.getOrNull(start + it) != original.lines[it] }) {
+            if (matchingLines(grid, first) == null) {
                 done = true
                 return null
             }
