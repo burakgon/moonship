@@ -80,6 +80,41 @@ internal fun TerminalView.render(): Bitmap = Bitmap.createBitmap(width, height, 
 
 @RunWith(AndroidJUnit4::class)
 class TerminalViewTest {
+    @Test fun synchronousShortcutRebindingNeverForwardsTheOriginalPress() = onMain {
+        TerminalScreen(24, 3).use { a ->
+            TerminalScreen(24, 3).use { b ->
+                val next = Events()
+                lateinit var view: TerminalView
+                val events = object : Events() {
+                    override fun onShortcut(event: KeyEvent): Boolean {
+                        view.screen = b
+                        view.callbacks = next
+                        return false
+                    }
+                }
+                view = terminalView(a, events)
+                val press = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z)
+                assertTrue(view.onKeyDown(press.keyCode, press))
+                view.onKeyDown(press.keyCode, KeyEvent.changeTimeRepeat(press, press.eventTime + 10, 1))
+                view.onKeyUp(press.keyCode, KeyEvent.changeAction(press, KeyEvent.ACTION_UP))
+                assertTrue(events.writes.isEmpty())
+                assertTrue(next.writes.isEmpty())
+            }
+        }
+    }
+
+    @Test fun staleHardwareReleaseCannotCancelANewerPress() = onMain {
+        TerminalScreen(30, 5).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val code = KeyEvent.KEYCODE_DEL
+            val newer = KeyEvent(25, 25, KeyEvent.ACTION_DOWN, code, 0)
+            view.onKeyDown(code, newer)
+            view.onKeyUp(code, KeyEvent(12, 26, KeyEvent.ACTION_UP, code, 0))
+            view.onKeyDown(code, KeyEvent.changeTimeRepeat(newer, 35, 1))
+            assertEquals(listOf("\u007f", "\u007f"), events.writes)
+        }
+    }
     @Test fun previewNeverClaimsSendsOrStealsFocus() = onMain {
         TerminalScreen(80, 24, first = 100, history = TerminalHistory.RECENT).use { screen ->
             val events = Events()

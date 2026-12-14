@@ -34,7 +34,10 @@ class TerminalView @JvmOverloads constructor(
     private val access = TerminalAccessibility(this)
     private val selectionUi = SelectionControls(this)
     private val caretBounds = RectF()
-    private var inputGeneration = 0L
+    internal var inputGeneration = 0L
+        private set
+    private var detached = false
+    private var releasing = false
     private var lastSize: TerminalSize? = null
     private var lastPosition: TerminalHistoryPosition? = null
     private var blink = true
@@ -52,12 +55,24 @@ class TerminalView @JvmOverloads constructor(
         access.contentChanged()
     }
 
-    var callbacks: TerminalCallbacks = object : TerminalCallbacks {}
+    private object Unbound : TerminalCallbacks
+
+    /** Keep a stable instance for each pane. Changing the owner ends its input session. */
+    var callbacks: TerminalCallbacks = Unbound
         set(value) {
             if (field === value) return
-            if (awaitingScreen && firstGrid.pending) cancelInput()
+            checkTerminalThread()
+            if (field !== Unbound && !releasing) {
+                discardState()
+                lastPosition = null
+                lastSize = null
+            }
             field = value
-            if (lastSize == null) reportSize()
+            if (!releasing) {
+                reportSize()
+                restartEditor()
+                invalidate()
+            }
         }
 
     var style: TerminalStyle = TerminalStyle()
@@ -85,7 +100,7 @@ class TerminalView @JvmOverloads constructor(
             val handoff = awaitingScreen && inputEnabled && !previewOnly && value != null
             discardState(keepInput = handoff)
             field = value
-            value?.observe(observer, true)
+            if (!detached) value?.observe(observer, true)
             updateProjection()
             if (restore != null && !previewOnly) pages.seek(restore)
             historyChanged()
@@ -187,7 +202,8 @@ class TerminalView @JvmOverloads constructor(
     val historyPosition get() = pages.position
     val readingHistory get() = pages.reading
     internal val pageStep get() = maxOf(1, (screen?.rows ?: 1) - 2)
-    internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && (awaitingScreen || screen?.isClosed == false)
+    internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && !detached && !releasing &&
+        (awaitingScreen || screen?.isClosed == false)
     internal val acceptsPointer get() = acceptsInput && !awaitingScreen
     internal val density get() = resources.displayMetrics.density
 
@@ -241,7 +257,8 @@ class TerminalView @JvmOverloads constructor(
 
     internal fun reportSize() {
         val size = terminalSize ?: return
-        if (previewOnly || readingHistory || touch.navigating || lastSize == size) return
+        if (detached || releasing || callbacks === Unbound || previewOnly ||
+            readingHistory || touch.navigating || lastSize == size) return
         lastSize = size
         callbacks.onSize(size)
     }
@@ -351,14 +368,47 @@ class TerminalView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (detached) {
+            detached = false
+            if (screen?.isClosed == true) screen = null else screen?.observe(observer, true)
+        }
         updateProjection()
         invalidate()
     }
 
     override fun onDetachedFromWindow() {
+        detached = true
+        screen?.observe(observer, false)
         discardState()
         lastSize = null
+        lastPosition = null
         super.onDetachedFromWindow()
+    }
+
+    /** Clear a Compose AndroidView binding. The transport still owns its screen. */
+    fun release() {
+        checkTerminalThread()
+        if (releasing) return
+        releasing = true
+        try {
+            pages.reset(notify = false)
+            inputEnabled = false
+            awaitingScreen = false
+            if (screen != null) screen = null else discardState()
+            callbacks = Unbound
+            lastSize = null
+            lastPosition = null
+        } finally {
+            releasing = false
+        }
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        if (enabled == isEnabled) return
+        super.setEnabled(enabled)
+        if (inputEnabled) {
+            if (!enabled) cancelInput() else restartEditor()
+        }
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
@@ -390,7 +440,8 @@ class TerminalView @JvmOverloads constructor(
     }
 
     private fun restartEditor() {
-        if (isAttachedToWindow && isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+        if (!detached && !releasing && isAttachedToWindow && isFocused)
+            context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
     fun cancelInput() {
@@ -455,11 +506,12 @@ class TerminalView @JvmOverloads constructor(
         if (bytes.isEmpty()) return true
         val ticket = inputGeneration
         val owner = callbacks
+        val destination = screen
         if (!wheel) {
             touch.stop()
             if (readingHistory) pages.bottom()
             clearSelection()
-            if (ticket != inputGeneration || owner !== callbacks || !acceptsInput) return false
+            if (ticket != inputGeneration || owner !== callbacks || destination !== screen || !acceptsPointer) return false
             blink = true
         }
         val accepted = owner.onWrite(bytes, wheel)

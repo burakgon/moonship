@@ -52,6 +52,34 @@ class TerminalTestActivity : Activity() {
 
 @RunWith(AndroidJUnit4::class)
 class TerminalWindowTest {
+    @Test fun detachedViewRejectsInputAndReattachesToTheLatestScreen() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                val view = it.top
+                val screen = requireNotNull(view.screen)
+                val root = view.parent as ViewGroup
+                val params = view.layoutParams
+                val old = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+                root.removeView(view)
+                assertFalse(view.sendKey(TerminalKey.ENTER))
+                assertNull(view.onCreateInputConnection(EditorInfo()))
+                assertFalse(old.commitText("stale", 1))
+                screen.resize(27, 9)
+                screen.feed("updated".encodeToByteArray())
+                root.addView(view, 0, params)
+                assertEquals(27, view.projection?.columns)
+                assertTrue(view.visibleText.contains("updated"))
+                assertTrue(view.sendKey(TerminalKey.TAB))
+                assertEquals(listOf("\t"), it.topEvents.writes)
+                root.removeView(view)
+                screen.close()
+                root.addView(view, 0, params)
+                assertNull(view.screen)
+                assertFalse(view.onCheckIsTextEditor())
+            }
+        }
+    }
+
     @Test fun keyboardTransferCannotLeakCompositionOrStealPaneFocus() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
             scenario.onActivity {

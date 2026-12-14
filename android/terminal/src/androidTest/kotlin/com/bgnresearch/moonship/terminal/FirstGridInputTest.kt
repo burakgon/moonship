@@ -74,7 +74,7 @@ class FirstGridInputTest {
     }
 
     @Test fun cancellationDisconnectAndOwnerReplacementDiscardExactlyOnce() = onMain {
-        for (reason in 0..4) {
+        for (reason in 0..5) {
             val events = Events()
             val other = Events()
             val view = waiting(events)
@@ -87,6 +87,7 @@ class FirstGridInputTest {
                 2 -> view.previewOnly = true
                 3 -> view.callbacks = other
                 4 -> view.awaitingScreen = false
+                5 -> { view.isEnabled = false; view.isEnabled = true }
             }
             assertEquals("reason $reason", 1, events.rejected)
             view.cancelInput()
@@ -100,6 +101,23 @@ class FirstGridInputTest {
                 assertEquals(1, events.rejected)
                 assertEquals(0, other.rejected)
             }
+        }
+    }
+
+    @Test fun ownerChangeInvalidatesEvenAnUncommittedPreedit() = onMain {
+        val original = Events()
+        val other = Events()
+        val view = waiting(original)
+        val old = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        assertTrue(old.setComposingText("only for first target", 1))
+        view.callbacks = other
+        TerminalScreen(10, 4).use { next ->
+            view.screen = next
+            view.awaitingScreen = false
+            assertFalse(old.finishComposingText())
+            assertFalse(old.commitText("stale", 1))
+            assertTrue(original.writes.isEmpty())
+            assertTrue(other.writes.isEmpty())
         }
     }
 
@@ -185,6 +203,36 @@ class FirstGridInputTest {
                 assertEquals(1, it.topEvents.rejected)
                 assertTrue(it.topEvents.writes.isEmpty())
             }
+        }
+    }
+
+    @Test fun composeReleaseIsIdempotentAndNeverClosesHostScreensOrReplaysInput() = onMain {
+        val events = Events()
+        val next = Events()
+        val view = waiting(events)
+        val old = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        assertTrue(old.commitText("for old pane", 1))
+        view.release()
+        view.release()
+        assertEquals(1, events.rejected)
+        assertFalse(view.inputEnabled)
+        assertFalse(view.awaitingScreen)
+        TerminalScreen(20, 4, 120).use { screen ->
+            view.callbacks = next
+            view.screen = screen
+            view.inputEnabled = true
+            assertFalse(old.commitText("orphan", 1))
+            assertTrue(view.paste("new"))
+            view.scrollToRow(60)
+            val late = next.requests.single().second
+            view.release()
+            late(TerminalPage(60, 0, 120, "late".encodeToByteArray()))
+            screen.feed("still usable".encodeToByteArray())
+            assertNull(view.screen)
+            assertFalse(view.readingHistory)
+            assertTrue(screen.text.startsWith("still usable"))
+            assertTrue(events.writes.isEmpty())
+            assertEquals(listOf("new"), next.writes)
         }
     }
 }

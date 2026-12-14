@@ -236,8 +236,10 @@ internal class TerminalInput(private val view: TerminalView) {
         val keyCode = event.keyCode
         val id = (event.deviceId.toLong() shl 32) or (keyCode.toLong() and 0xffffffffL)
         if (event.action == KeyEvent.ACTION_UP) {
-            val previous = held.remove(id) ?: return false
-            if (!event.isCanceled && view.acceptsInput && previous.downTime == event.downTime)
+            val previous = held[id] ?: return false
+            if (previous.downTime != event.downTime) return true
+            held.remove(id)
+            if (!event.isCanceled && view.acceptsInput)
                 view.sendStroke(previous.code, previous.modifiers, previous.text, TerminalKey.RELEASE)
             return true
         }
@@ -254,7 +256,9 @@ internal class TerminalInput(private val view: TerminalView) {
         }
         held.remove(id)
         if (view.previewOnly) return false
-        if (view.callbacks.onShortcut(event)) return true
+        val generation = view.inputGeneration
+        if (view.acceptsInput && view.callbacks.onShortcut(event)) return true
+        if (generation != view.inputGeneration) return true
         val command = event.isMetaPressed || event.isCtrlPressed && event.isShiftPressed
         when {
             (command && keyCode == KeyEvent.KEYCODE_C || keyCode == KeyEvent.KEYCODE_COPY) && view.selection != null ->
