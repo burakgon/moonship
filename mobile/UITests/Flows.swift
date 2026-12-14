@@ -337,38 +337,89 @@ final class Flows: XCTestCase {
     }
 
     func testHoldingBackspaceDeletesMoreThanOneCharacterAndStopsOnRelease() throws {
-        try start()
+        try holdBackspace(turkish: false)
+    }
+
+    func testHoldingBackspaceInTurkish() throws {
+        try holdBackspace(turkish: true)
+    }
+
+    private func holdBackspace(turkish: Bool) throws {
+        try start(turkish: turkish)
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
         // The split keyboard on a Duo can publish a key for each display.
         // Only the key under a real touch on the active screen is useful.
         let keys = app.keyboards.keys.matching(identifier: "delete")
-        _ = keys.firstMatch.waitForExistence(timeout: 4)
-        let bounds = app.windows.firstMatch.frame
-        let backspace = try XCTUnwrap(
-            keys.allElementsBoundByIndex.first(where: { key in
-                let rect = key.frame
-                return !rect.isEmpty && bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) && key.isHittable
-            }),
-            "Need a visible delete key in \(bounds). Keys \(keys.allElementsBoundByIndex.map(\.frame)). \(app.debugDescription)"
-        )
+        func visibleDelete() throws -> XCUIElement {
+            // iOS publishes the key before the keyboard has moved on screen.
+            // Re-query after each transition, including a split keyboard change.
+            let deadline = ContinuousClock.now + .seconds(5)
+            var visible: XCUIElement?
+            // A fresh Simulator can present the keyboard's QuickPath tutorial
+            // instead of the keys. Never dismiss an unrelated system prompt.
+            if app.staticTexts["Speed up your typing by sliding your finger across the letters to compose a word."]
+                .firstMatch.exists
+            {
+                button("Continue").tap()
+            }
+            repeat {
+                let bounds = app.windows.firstMatch.frame
+                visible = keys.allElementsBoundByIndex.first(where: { candidate in
+                    let rect = candidate.frame
+                    return !rect.isEmpty && bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) && candidate.isHittable
+                })
+                if visible != nil { break }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            } while ContinuousClock.now < deadline
+            return try XCTUnwrap(
+                visible,
+                "Need a visible delete key. Keys \(keys.allElementsBoundByIndex.map(\.frame)). \(app.debugDescription)")
+        }
         // A harmless shell comment keeps the fixture clean for the next
         // launch. A marker after release detects lingering repeats.
         app.typeText(": #q" + String(repeating: "z", count: 24))
         // typeText temporarily attaches a hardware keyboard. Wait for
         // the key to return on screen before sending an actual touch.
-        let onscreen = NSPredicate { element, _ in
-            guard let key = element as? XCUIElement else { return false }
-            return MainActor.assumeIsolated {
-                guard key.exists && key.isHittable else { return false }
-                let rect = key.frame
-                return !rect.isEmpty && bounds.contains(CGPoint(x: rect.midX, y: rect.midY))
-            }
-        }
-        wait(for: [expectation(for: onscreen, evaluatedWith: backspace)], timeout: 5)
+        let backspace = try visibleDelete()
         capture("Delete before hold")
         backspace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.5)
         capture("Delete after hold")
+        try finishDeleteHold()
+    }
+
+    func testHoldingBackspaceOnKeyBar() throws {
+        try start()
+        button("more-keys").tap()
+        button("edit-key-bar").tap()
+        button("bar-group").tap()
+        button("Navigation").tap()
+        let item = visibleButton("bar-add-key-4")
+        if item.isSelected { item.tap() }
+        item.tap()
+        XCTAssertTrue(item.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        button("Close").tap()
+        let key = button("strip-key-4")
+        // The newly added key must be visible even when the cover fits only three keys.
+        XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        app.typeText(": #q" + String(repeating: "z", count: 24))
+        XCTAssertTrue(key.isHittable, app.debugDescription)
+        capture("Backspace on key bar")
+        key.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 1.5)
+        capture("Key bar after hold")
+        try finishDeleteHold()
+        button("more-keys").tap()
+        button("edit-key-bar").tap()
+        button("bar-reset").tap()
+        button("Reset keys").tap()
+        button("Close").tap()
+        XCTAssertFalse(app.buttons["strip-key-4"].exists)
+        XCTAssertTrue(button("strip-key-1").isHittable, app.debugDescription)
+    }
+
+    private func finishDeleteHold() throws {
         app.typeText("r\n")
         button("keyboard").tap()
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch

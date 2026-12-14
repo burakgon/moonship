@@ -317,8 +317,11 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   Release it to stop. Switching panes cancels the repeat. When composing
   a character, Backspace edits that composition first.
 - Open **Key bar** from the keyboard’s + menu or Settings. Choose keys
-  for each side of the hinge, change their order and adjust repeat speed.
-  The two sets scroll together on the cover. Enable **Keep keyboard when
+  for each side of the hinge, change their order and adjust arrow repeat
+  speed. To keep Backspace handy, choose **Navigation → Backspace**.
+  The bar scrolls to the new key. Press and hold it to keep deleting,
+  even with the system keyboard hidden. The two sets scroll together
+  on the cover. Enable **Keep keyboard when
   switching panes** to type across terminals without reopening the keyboard.
 - Drag over terminal output to read at your own pace. Flick to coast
   and touch to stop. A partial row stays in place in scrollback. In

@@ -92,6 +92,16 @@ struct KeyBarLayout: Equatable, Codable {
         (leftSide ? left : right).compactMap(StripKey.named)
     }
 
+    /// Reveal the added key on its destination side, including a move
+    /// across the hinge. A settings or timing change must not scroll.
+    func reveal(after previous: Self) -> String? {
+        guard left != previous.left || right != previous.right else { return nil }
+        if left == Self.standard.left && right == Self.standard.right { return left.first }
+        if left.count > previous.left.count { return left.last }
+        if right.count > previous.right.count { return right.last }
+        return nil
+    }
+
     /// A malformed or older layout can't manufacture keystrokes, duplicate
     /// IDs or leave either half of the keyboard permanently empty.
     func validated() -> Self {

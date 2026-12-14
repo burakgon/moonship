@@ -48,7 +48,7 @@ struct MainArea: View {
                             && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
                                 || terminal.showingHistory)
                         {
-                            InputBar(host: host, terminal: terminal).id(terminal.id)
+                            InputBar(host: host, terminal: terminal).id(ObjectIdentifier(terminal))
                                 .modifier(TerminalControlsReveal(zoom: zoom))
                         }
                     }
