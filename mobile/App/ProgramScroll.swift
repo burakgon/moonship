@@ -4,8 +4,19 @@ import UIKit
 /// is local, while only whole wheel notches travel on the wire.
 @MainActor
 final class ProgramScroll {
+    /// Retain only the range of rows that actually moved, never the text
+    /// or a stale picture. A fresh gesture must still earn its own coast.
+    struct Band {
+        fileprivate weak var grid: Screen?
+        fileprivate let columns, lines: UInt16
+        fileprivate let rows: Range<Int>
+        fileprivate let generation, input: UInt64
+        fileprivate let deadline: CFTimeInterval
+    }
+    private(set) var settledBand: Band?
+    private let columns, lines: UInt16
     private let grid: Screen
-    private let point: GridProjection.Hit
+    private var point: GridProjection.Hit
     private let painter: GridPainter
     private let area: CGRect
     private let scale: CGFloat
@@ -32,6 +43,7 @@ final class ProgramScroll {
     private var dragDistance: CGFloat = 0
     private var distance: CGFloat = 0
     private(set) var presenting = false
+    var displayedOffset: CGFloat { region == nil ? 0 : frames.offset }
 
     init?(
         _ terminal: Terminal, grid: Screen, hit: GridProjection.Hit,
@@ -42,6 +54,8 @@ final class ProgramScroll {
             grid.tracksMouse
         else { return nil }
         self.grid = grid
+        columns = grid.columns
+        lines = grid.rows
         self.painter = painter
         self.area = area
         self.scale = scale
@@ -67,8 +81,34 @@ final class ProgramScroll {
 
     func outputChanged() { isDirty = true }
 
+    func use(_ band: Band, now: CFTimeInterval = CACurrentMediaTime()) {
+        guard band.grid === grid, band.input == sent, band.generation == generation,
+            band.lines == lines, band.columns == columns, now < band.deadline,
+            band.rows.contains(Int(point.cell.row)), !isDirty, !presenting
+        else { return }
+        region = band.rows
+    }
+
+    /// A second drag can overtake the replies to the first one.
+    /// Keep the visible frame pair, but use the new gesture's cell, speed
+    /// and travel. No extra wheel input is sent at the transition.
+    func continueDrag(at hit: GridProjection.Hit) -> Bool {
+        guard released != nil, !reduceMotion, motion.confirmed, presenting,
+            let region, region.contains(Int(hit.cell.row)), frames.previous != nil
+        else { return false }
+        point = hit
+        motion.resume(at: frames.offset)
+        stopping = false
+        released = nil
+        velocity = ScrollVelocity(speed: 0)
+        distance = 0
+        dragDistance = 0
+        return true
+    }
+
     func valid(for terminal: Terminal, painter: GridPainter?, area: CGRect) -> Bool {
-        grid === terminal.live && self.painter === painter && self.area == area && terminal.canType
+        grid === terminal.live && grid.rows == lines && grid.columns == columns
+            && self.painter === painter && self.area == area && terminal.canType
             && terminal.inputGeneration == sent && terminal.scrollGeneration == generation
             && terminal.host?.selectedTerminal === terminal && terminal.selection == nil
             && !terminal.showingHistory && !terminal.isFinding && !terminal.drawing && grid.alternate == alternate
@@ -99,7 +139,7 @@ final class ProgramScroll {
     /// requested rows are arriving, so a tap cannot expose the live grid
     /// several rows ahead of what was on screen.
     func stopSending() -> Bool {
-        guard released != nil, !reduceMotion, latency > 0.075 else { return false }
+        guard released != nil, !reduceMotion, latency > 0.075 || abs(displayedOffset) > 0.35 else { return false }
         stopping = true
         velocity = ScrollVelocity(speed: 0)
         return true
@@ -109,9 +149,11 @@ final class ProgramScroll {
         isDirty = false
         guard grid.tracksMouse else { return false }
         let next = grid.text.split(separator: "\n", omittingEmptySubsequences: false)
-        // A menu can change only its highlight while the wheel is held.
-        // Keep it live without exposing a partially drawn terminal.
-        guard next != text || region == nil else { return true }
+        // Highlight and cursor changes can leave the text unchanged.
+        if next == text, region != nil {
+            pixels = ScrollPixels.make(grid, painter: painter, size: area.size, scale: scale, cursor: true)
+            return true
+        }
         let expected = motion.pending == 0 ? motion.direction : motion.pending
         if let translation = RowTranslation.measure(text, next, direction: expected) {
             region = translation.rows
@@ -119,6 +161,9 @@ final class ProgramScroll {
             if !motion.confirmed, let firstRequest { allowResponse(after: now - firstRequest) }
             motion.accept(translation.distance)
             lastResponse = now
+        } else if !motion.confirmed {
+            // A changed prompt or menu has no established scrolling rows.
+            region = nil
         }
         text = next
         pixels = ScrollPixels.make(grid, painter: painter, size: area.size, scale: scale, cursor: true)
@@ -149,11 +194,18 @@ final class ProgramScroll {
                 settling = true
             }
         }
-        motion.constrain()
+        motion.constrain(overlap: frames.overlap)
         frames.position(
             finger: motion.offset, coasting: released != nil && !reduceMotion, latency: latency, dt: dt,
             stopping: stopping)
-        if settling && abs(frames.offset) * height * scale < 0.5 { return false }
+        if settling && abs(frames.offset) * height * scale < 0.5 {
+            if !reduceMotion, motion.confirmed, motion.pending == 0, let region {
+                settledBand = Band(
+                    grid: grid, columns: columns, lines: lines, rows: region, generation: generation,
+                    input: sent, deadline: now + 1.5)
+            }
+            return false
+        }
         guard let pixels else { return false }
         presenting = true
         guard let region else {

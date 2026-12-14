@@ -330,7 +330,10 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   follows the rows that move, keeping fixed controls in place. A tap
   stops new wheel events immediately. On a slow connection a program
   may still return rows requested before that tap. The phone spreads
-  those updates across display frames.
+  those updates across display frames. Drag again to continue from the
+  rows on screen. Rest your finger briefly before lifting to finish a
+  precise move without a fling. Until a program shows which rows can
+  scroll, the first movement depends on its reply.
 - Scroll into history or choose **+ → Terminal history → Earliest output**
   (⌘↑). The timeline takes the place of the key bar so every line stays
   visible. Drag to an earlier point and release to fetch that screen. Use

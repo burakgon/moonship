@@ -275,16 +275,36 @@ final class TerminalInput: UITextView, UITextViewDelegate {
 /// original contact so a drag out and back ends on the original row.
 private final class GridPan: UIPanGestureRecognizer {
     private(set) var contact: CGPoint?
+    private var vertical = VerticalRelease()
+    private(set) var rested = false
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if numberOfTouches == 0, touches.count == 1, let touch = touches.first, touch.type == .direct {
-            contact = touch.location(in: view)
+            let start = touch.location(in: view)
+            contact = start
+            vertical.sample(y: start.y, at: touch.timestamp)
         }
         super.touchesBegan(touches, with: event)
     }
 
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if contact != nil, let touch = touches.first {
+            vertical.sample(y: touch.location(in: view).y, at: touch.timestamp)
+        }
+        super.touchesMoved(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if contact != nil, let touch = touches.first {
+            rested = vertical.held(y: touch.location(in: view).y, at: touch.timestamp)
+        }
+        super.touchesEnded(touches, with: event)
+    }
+
     override func reset() {
         super.reset()
+        vertical = VerticalRelease()
+        rested = false
         contact = nil
     }
 }
@@ -313,6 +333,7 @@ final class GridView: UIView {
     private let historyImages = HistoryImages()
     private let scrollSurface = ScrollSurface()
     private var program: ProgramScroll?
+    private var recentBand: ProgramScroll.Band?
     private var clock: CADisplayLink?
     private var velocity = ScrollVelocity(speed: 0)
     private var dragging = false
@@ -397,6 +418,7 @@ final class GridView: UIView {
         }
         terminal.observe(self) { [weak self, weak terminal] in
             guard let self else { return }
+            recentBand = nil
             program?.outputChanged()
             if program == nil && terminal?.pages.active != true { setNeedsDisplay() }
         }
@@ -436,6 +458,7 @@ final class GridView: UIView {
     func releaseInput(keepingKeyboard: Bool = false) {
         cancelGlide(settle: true)
         turningPage = false
+        recentBand = nil
         historyImages.reset()
         scrollSurface.clear()
         wantsKeyboard = false
@@ -663,11 +686,13 @@ final class GridView: UIView {
             1.0 / 20, lastFrame == 0 ? link.targetTimestamp - link.timestamp : link.targetTimestamp - lastFrame)
         lastFrame = link.targetTimestamp
         if let program {
-            guard active, acceptsWheel, program.valid(for: terminal, painter: painter, area: area),
-                program.frame(on: self, surface: scrollSurface, terminal: terminal, dt: dt)
-            else {
+            guard active, acceptsWheel, program.valid(for: terminal, painter: painter, area: area) else {
                 cancelGlide(settle: false)
                 return
+            }
+            if !program.frame(on: self, surface: scrollSurface, terminal: terminal, dt: dt) {
+                recentBand = program.settledBand
+                cancelGlide(settle: false)
             }
             return
         }
@@ -719,7 +744,12 @@ final class GridView: UIView {
         case .began:
             if !active { activate?() }
             terminal.reclaimSize()
-            cancelGlide(settle: false)
+            let point = hit(at: pan.contact ?? pan.location(in: self))
+            let continuing =
+                active && acceptsWheel && !reduceMotion
+                && program?.valid(for: terminal, painter: painter, area: area) == true
+                && point.map { program?.continueDrag(at: $0) == true } == true
+            if !continuing { cancelGlide(settle: false) }
             interrupted = false
             if let contact = pan.contact {
                 let p = pan.location(in: self)
@@ -727,12 +757,15 @@ final class GridView: UIView {
             }
             lastRow = 0
             if terminal.selection != nil { terminal.selection = nil }
-            if screen.tracksMouse && !terminal.showingHistory, let painter,
-                let point = hit(at: pan.contact ?? pan.location(in: self)),
+            if continuing {
+                dragging = true
+            } else if screen.tracksMouse && !terminal.showingHistory, let painter, let point,
                 let scroll = ProgramScroll(
                     terminal, grid: screen, hit: point, painter: painter, area: area, scale: scale, rowHeight: rowHeight
                 )
             {
+                if !reduceMotion, let recentBand { scroll.use(recentBand) }
+                recentBand = nil
                 program = scroll
                 dragging = true
                 tick()
@@ -779,7 +812,7 @@ final class GridView: UIView {
                     return
                 }
                 dragging = false
-                let speed = pan.velocity(in: self).y
+                let speed = pan.rested ? 0 : pan.velocity(in: self).y
                 program.release(speed: speed, reduceMotion: reduceMotion)
                 return
             }
@@ -789,7 +822,8 @@ final class GridView: UIView {
                 showHistory(terminal)
             }
             dragging = false
-            let speed = ScrollRelease.speed(-pan.velocity(in: self).y, displacement: -delta.y, row: rowHeight)
+            let speed =
+                pan.rested ? 0 : ScrollRelease.speed(-pan.velocity(in: self).y, displacement: -delta.y, row: rowHeight)
             velocity = ScrollVelocity(
                 speed: reduceMotion ? 0 : speed,
                 rate: UIScrollView.DecelerationRate.normal.rawValue)
