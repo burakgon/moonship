@@ -79,6 +79,7 @@ private fun DeviceList(fleet: Fleet, page: SimulatorPage, expanded: Boolean) {
     Page(t(R.string.simulators), fleet::back, host.profile.name, tools = {
         Tool(G.RefreshCw, t(R.string.refresh), Modifier.testTag("sim-scan"), enabled = idle) { page.scan() }
     }) {
+        if (host.canReadVideo) Group { LiveLink(fleet, host, ScreenKind.Simulator) }
         if (!page.available) {
             ErrorNote(t(if (host.canUseSSH) R.string.target_changed else R.string.sim_ssh))
             Action(t(R.string.manage_computers), icon = G.Laptop) { fleet.open(Panel.Manage(host)) }

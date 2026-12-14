@@ -214,6 +214,10 @@ private fun WebTools(fleet: Fleet, page: BrowserPage, tab: WebTab, close: () -> 
                     DesktopTabsLink(fleet, source, close)
                     Rule()
                 }
+                if (host.canReadVideo) {
+                    LiveLink(fleet, host, com.bgnresearch.moonship.bridge.ScreenKind.Browser, close)
+                    Rule()
+                }
                 Detail(t(R.string.web_apps), Modifier.testTag("web-services"), icon = G.Radio,
                     enabled = host.canReadServices) { close(); fleet.open(ServicesPage(host)) }
                 Rule()

@@ -62,10 +62,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val fold by posture.collectAsStateWithLifecycle(null)
-            MoonTheme(fleet.settings) {
+            MoonTheme(fleet.settings, cinema = (fleet.panel as? LivePage)?.playback != null) {
                 val dark = ink.dark
                 val secret = fleet.panel is SignIn || fleet.panel is Pairing || fleet.panel is Address
-                val secure = fleet.settings.locked || secret || Build.VERSION.SDK_INT < 33
+                val secure = fleet.settings.locked || secret || fleet.panel is LivePage || Build.VERSION.SDK_INT < 33
                 DisposableEffect(dark, secure) {
                     val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                     enableEdgeToEdge(style, style)
@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        (fleet.panel as? LivePage)?.playback?.stopControl(interrupted = true)
         BrowserDebugging.owner?.takeIf { it.browser.host in fleet.saved }?.let(BrowserDebugging::disable)
         super.onPause()
     }
@@ -191,6 +192,7 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             is BrowserPage -> BrowserScreen(fleet, page)
                             is DesktopPage -> DesktopScreen(fleet, page)
                             is SimulatorPage -> SimulatorScreen(fleet, page)
+                            is LivePage -> LiveScreens(fleet, page)
                             is MarkupPage -> MarkupScreen(fleet, page)
                             is MoviePage -> MovieScreen(fleet, page)
                             is ServicesPage -> ServicesScreen(fleet, page)

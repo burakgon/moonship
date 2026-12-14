@@ -104,6 +104,20 @@ class AppModelTest {
         assertEquals(Failure.Identity, failure.failure)
     }
 
+    @Test fun rejectedVideoGrantStopsTheRaceBeforeAnyCapture() {
+        var closed = false
+        val error = assertThrows(LinkException::class.java) {
+            runBlocking {
+                firstRoute<Closeable>(listOf("a", "b"), 0, stopOnRejection = true) { host ->
+                    if (host == "a") throw LinkException(Failure.Identity)
+                    Closeable { closed = true }
+                }
+            }
+        }
+        assertEquals(Failure.Identity, error.failure)
+        assertTrue(closed)
+    }
+
     @Test fun pageEveryLeafAtMostTwelveAtATime() {
         val all = (1..37).map { Pane.Terminal(it) }
         val tree = Pane.Split(true, all, List(all.size) { it + 1L })

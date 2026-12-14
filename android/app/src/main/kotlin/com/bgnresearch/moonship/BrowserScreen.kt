@@ -266,7 +266,7 @@ private fun PageSurface(tab: WebTab, foreground: Boolean) {
 }
 
 @Composable
-private fun DraggableOverlay(top: Boolean = false, content: @Composable (Modifier, (Offset) -> Unit) -> Unit) {
+internal fun DraggableOverlay(top: Boolean = false, content: @Composable (Modifier, (Offset) -> Unit) -> Unit) {
     var position by remember { mutableStateOf<Offset?>(null) }
     var controls by remember { mutableStateOf(IntSize.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp)) {

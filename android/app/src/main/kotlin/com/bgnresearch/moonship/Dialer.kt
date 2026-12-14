@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 internal suspend fun <T : Closeable> firstRoute(
     hosts: List<String>,
     delayMillis: Long = 65,
+    stopOnRejection: Boolean = false,
     connect: suspend (String) -> T,
 ): T {
     if (hosts.isEmpty()) throw LinkException(Failure.Offline)
@@ -51,6 +52,7 @@ internal suspend fun <T : Closeable> firstRoute(
                         break
                     }
                     val issue = result.exceptionOrNull()!!
+                    if (stopOnRejection && !issue.failure().retryable) throw issue
                     if (failure == null || !issue.failure().retryable) failure = issue
                 }
                 if (winner == null) throw failure ?: LinkException(Failure.Offline)

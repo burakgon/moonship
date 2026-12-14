@@ -1,0 +1,22 @@
+<resources>
+    <string name="live_open">View a display or window</string>
+    <string name="live_intro">Choose a window to see one app. A display shares everything visible on it.</string>
+    <string name="live_secure">Direct · Encrypted over QUIC</string>
+    <string name="live_control_allowed">Start in view only, then take control if permitted</string>
+    <string name="live_view_only">View only</string>
+    <string name="live_need_direct">Pair with Moonship Direct</string>
+    <string name="live_need_direct_body">Pair this computer with Direct to view a shared screen or an individual window.</string>
+    <string name="live_no_response">Couldn’t get the screen list</string>
+    <string name="live_no_response_body">Check Moonship Direct on the computer and refresh the list.</string>
+    <string name="live_off">Screen sharing is off</string>
+    <string name="live_off_body">On the Mac, open Moonship Direct and turn on screen sharing.</string>
+    <string name="live_permission">Allow screen recording on the Mac</string>
+    <string name="live_permission_body">In System Settings, open Privacy &amp; Security → Screen &amp; System Audio Recording and allow Moonship Direct. Moonship captures no audio.</string>
+    <string name="live_loading">Looking for screens…</string>
+    <string name="live_empty">No shared windows are available. Open a window on the Mac and refresh.</string>
+    <string name="live_filter">Search displays and windows</string>
+    <string name="live_displays">Displays</string>
+    <string name="live_windows">App windows</string>
+    <string name="live_browsers">Browser windows</string>
+    <string name="live_simulators">Simulators</string>
+</resources>

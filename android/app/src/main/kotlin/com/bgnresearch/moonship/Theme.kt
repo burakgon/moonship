@@ -88,8 +88,8 @@ internal val largeText: Boolean @Composable get() = LocalDensity.current.fontSca
     if (values.isEmpty()) stringResource(key) else stringResource(key, *values)
 
 @Composable
-internal fun MoonTheme(settings: Preferences, content: @Composable () -> Unit) {
-    val palette = when (settings.theme) {
+internal fun MoonTheme(settings: Preferences, cinema: Boolean = false, content: @Composable () -> Unit) {
+    val palette = if (cinema) black else when (settings.theme) {
         "light" -> day
         "dark" -> night
         "oled" -> black
