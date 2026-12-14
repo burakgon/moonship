@@ -21,6 +21,114 @@ struct Connections: View {
         }
     }
 
+    @Environment(\.theme) private var theme
+
+    // Keep discovery visible when the list contains computers. A full-width
+    // form row for every shortcut pushed Connect below the sheet on iPad.
+    private func shortcut(
+        _ title: LocalizedStringKey, _ fullTitle: LocalizedStringKey, _ icon: String, id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            if type >= .xxLarge {
+                Label(fullTitle, systemImage: icon).labelStyle(FormActionLabel())
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14)
+                    .contentShape(.rect)
+            } else {
+                VStack(spacing: 6) {
+                    Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(theme.tint)
+                    Text(title).font(.footnote.weight(.medium)).foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 64).contentShape(.rect)
+            }
+        }
+        .buttonStyle(.plain).accessibilityLabel(Text(fullTitle)).accessibilityIdentifier(id)
+        .accessibilityShowsLargeContentViewer { Label(fullTitle, systemImage: icon) }
+    }
+
+    private var shortcuts: some View {
+        let vertical = type >= .xxLarge
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            shortcut("Scan code", "Scan pairing code", "qrcode.viewfinder", id: "computer-pair") {
+                fleet.panel = .pairing
+            }
+            shortcut("Find", "Find computers", "dot.radiowaves.left.and.right", id: "discover-computers") {
+                fleet.panel = .discover
+            }
+            if fleet.computers.contains(where: { $0.canInspectServices }) {
+                shortcut("Servers", "Find development servers", "server.rack", id: "computer-servers") {
+                    fleet.panel = .servers(fleet.computers.filter { $0.canInspectServices }.map(\.id))
+                }
+            }
+        }
+        .padding(.vertical, vertical ? 10 : 4)
+        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+    }
+
+    @ViewBuilder
+    private func primaryAction(_ host: Computer) -> some View {
+        switch host.state {
+        case .idle, .stopped, .login:
+            Button {
+                fleet.connect(host)
+            } label: {
+                let title: LocalizedStringKey = host.state == .login ? "Sign in" : "Connect"
+                Text(title).font(.subheadline.weight(.semibold)).fixedSize()
+                    .padding(.horizontal, 16).frame(minHeight: 44).foregroundStyle(.white)
+                    .background(Color.commandAccent, in: .capsule).contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+        case .dialing, .suspended:
+            Button("Disconnect", systemImage: "power") { host.disconnect() }
+                .labelStyle(.iconOnly).frame(width: 44, height: 44).buttonStyle(.borderless)
+        case .verify, .replaced, .online: EmptyView()
+        }
+    }
+
+    private func summary(_ host: Computer) -> some View {
+        let layout =
+            type >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Button {
+                    fleet.show(host)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Text(verbatim: host.profile.name).font(.headline)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary).accessibilityHidden(true)
+                        }
+                        HStack(spacing: 4) {
+                            StatusDot(color: host.statusColor).accessibilityHidden(true)
+                            Text(host.statusLabel)
+                            Text("·").accessibilityHidden(true)
+                            Text(verbatim: host.profile.mode.rawValue)
+                        }.font(.subheadline).foregroundStyle(theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                }.buttonStyle(.plain).accessibilityHint("View computer")
+                Text(verbatim: "\(host.profile.endpoint.user)@\(host.profile.endpoint.host)")
+                    .font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .accessibilityLabel("Computer")
+                    .accessibilityValue(
+                        Text(
+                            verbatim: [
+                                String(localized: "Username"), host.profile.endpoint.user,
+                                String(localized: "Hostname or IP address"), host.profile.endpoint.host,
+                            ].joined(separator: ", ")))
+            }
+            primaryAction(host)
+        }.padding(.vertical, 6)
+    }
+
     var body: some View {
         List {
             if fleet.computers.isEmpty {
@@ -37,59 +145,25 @@ struct Connections: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 12)
                 }.listRowBackground(Color.clear)
-            }
-            Section {
-                Button("Scan pairing code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
-                    .labelStyle(FormActionLabel()).accessibilityIdentifier("computer-pair")
-                Button {
-                    fleet.panel = .discover
-                } label: {
-                    Label("Find computers", systemImage: "dot.radiowaves.left.and.right").labelStyle(FormActionLabel())
-                }.accessibilityIdentifier("discover-computers")
-                if fleet.computers.isEmpty {
+                Section {
+                    Button("Scan pairing code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
+                        .labelStyle(FormActionLabel()).accessibilityIdentifier("computer-pair")
+                    Button("Find computers", systemImage: "dot.radiowaves.left.and.right") { fleet.panel = .discover }
+                        .labelStyle(FormActionLabel()).accessibilityIdentifier("discover-computers")
                     Button("Add computer", systemImage: "plus") { fleet.panel = .computer(nil) }
                 }
-                if fleet.computers.contains(where: { $0.canInspectServices }) {
-                    Button {
-                        fleet.panel = .servers(fleet.computers.filter { $0.canInspectServices }.map(\.id))
-                    } label: {
-                        Label("Find development servers", systemImage: "server.rack").labelStyle(FormActionLabel())
-                    }.accessibilityIdentifier("computer-servers")
-                }
+            } else {
+                Section { shortcuts }
             }
             ForEach(fleet.computers) { host in
                 Section {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Button {
-                            fleet.show(host)
-                            dismiss()
-                        } label: {
-                            let layout =
-                                type.isAccessibilitySize
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                : AnyLayout(HStackLayout())
-                            layout {
-                                HStack {
-                                    StatusDot(color: host.statusColor)
-                                    Text(verbatim: host.profile.name).font(.headline)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                if !type.isAccessibilitySize { Spacer() }
-                                Text(host.statusLabel).font(.caption).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                        }.buttonStyle(.plain).accessibilityHint("View computer")
-                        Text(verbatim: "\(host.profile.endpoint.user)@\(host.profile.endpoint.host)")
-                            .font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary).textSelection(
-                                .enabled
-                            )
-                            .accessibilityLabel("Computer")
-                            .accessibilityValue(
-                                Text(
-                                    verbatim: [
-                                        String(localized: "Username"), host.profile.endpoint.user,
-                                        String(localized: "Hostname or IP address"), host.profile.endpoint.host,
-                                    ].joined(separator: ", ")))
-                    }.padding(.vertical, 4)
+                    summary(host)
+                    if case .replaced = host.state {
+                        Button("Review new terminals") { host.resumeNewKeeper() }
+                    }
+                    if !host.online, let detail = host.detail {
+                        Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                     if case .verify(let key) = host.state { Verification(host: host, key: key) }
                     if host.profile.mode == .moonship && host.profile.route == nil {
                         NavigationLink {
@@ -160,24 +234,8 @@ struct Connections: View {
                                 }
                             }
                         }.accessibilityIdentifier("connection-details")
-                    } else {
-                        if !host.forwards.isEmpty {
-                            portForwarding(host)
-                        }
-                        if let detail = host.detail {
-                            Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
-                        }
-                        switch host.state {
-                        case .replaced: Button("Review new terminals") { host.resumeNewKeeper() }
-                        case .login: Button("Sign in", systemImage: "key") { fleet.panel = .login(host.id) }
-                        case .verify: EmptyView()
-                        case .dialing, .suspended: Button("Disconnect", systemImage: "power") { host.disconnect() }
-                        default:
-                            Button("Connect", systemImage: "power") {
-                                fleet.show(host)
-                                host.connect()
-                            }
-                        }
+                    } else if !host.forwards.isEmpty {
+                        portForwarding(host)
                     }
                     Button("Edit computer", systemImage: "pencil") { fleet.panel = .computer(host.id) }
                     if host.state != .login {
@@ -186,8 +244,6 @@ struct Connections: View {
                     if host.online {
                         Button("Disconnect", systemImage: "power") { host.disconnect() }
                     }
-                } header: {
-                    Text(verbatim: host.profile.mode.rawValue)
                 }
             }
         }.sheetTitle("Computers")

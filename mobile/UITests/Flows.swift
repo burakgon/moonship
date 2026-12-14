@@ -1025,6 +1025,40 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("keyboard").isEnabled)
     }
 
+    func testSavedComputerQuickActions() throws { try checkSavedComputer(turkish: false) }
+
+    func testSavedComputerQuickActionsInTurkish() throws { try checkSavedComputer(turkish: true) }
+
+    private func checkSavedComputer(turkish: Bool) throws {
+        try start(turkish: turkish)
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        let title = app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let suffix = turkish ? " TR" : ""
+        capture("Saved computer" + suffix, fold: false)
+        let disconnect = visibleButton(turkish ? "Bağlantıyı kes" : "Disconnect")
+        disconnect.tap()
+        let connect = app.buttons[turkish ? "Bağlan" : "Connect"].firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), app.debugDescription)
+        button(turkish ? "Kapat" : "Close").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        capture("Connect again" + suffix, fold: false)
+        for action in [connect, app.buttons["computer-pair"].firstMatch, app.buttons["discover-computers"].firstMatch] {
+            XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 3), action.description)
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+        }
+        connect.tap()
+        // The fixture signs in once without saving its SSH identity.
+        // Connecting after a deliberate disconnect must present the form.
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Studio"].exists)
+        XCTAssertFalse(app.buttons["keyboard"].firstMatch.exists)
+    }
+
     private func directSettings(turkish: Bool = false) {
         let settings = app.buttons["direct-settings"].firstMatch
         for _ in 0..<4 where !settings.exists || !settings.isHittable { presentedContent().swipeUp() }
@@ -1281,8 +1315,13 @@ final class Flows: XCTestCase {
             app.buttons["Disconnected, Read only"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["keyboard"].firstMatch.exists)
         app.typeKey("k", modifierFlags: [.command, .shift])
-        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        capture("After paired preview", fold: false)
+        let connect = app.buttons["Connect"].firstMatch
+        XCTAssertTrue(connect.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["Disconnect"].firstMatch.exists)
+        connect.tap()
+        XCTAssertTrue(app.buttons["keyboard"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["terminal-overview"].label.contains("Studio"))
     }
 
     private func useDirectOnly(turkish: Bool = false) throws {
@@ -1352,7 +1391,9 @@ final class Flows: XCTestCase {
         let bar = app.buttons["Disconnected, Read only"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
         bar.tap()
-        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        capture("After remote desktop", fold: false)
+        XCTAssertTrue(
+            app.buttons["Connect"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
     }
 
     func testLiveOptionsDuringFrameUpdates() throws {

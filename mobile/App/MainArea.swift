@@ -509,7 +509,7 @@ struct ComputerState: View {
                         if case .stopped(let error) = host.state {
                             Text(verbatim: error).font(.footnote).foregroundStyle(theme.muted).textSelection(.enabled)
                         }
-                        Button("Connect") { host.connect() }.prominentAction()
+                        Button("Connect") { fleet.connect(host) }.prominentAction()
                         Button("Edit computer") { fleet.panel = .computer(host.id) }
                     }
                 }

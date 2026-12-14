@@ -323,7 +323,7 @@ struct TerminalList: View {
                                     }
                                 } else if !host.online {
                                     Button {
-                                        go(host)
+                                        fleet.connect(host)
                                     } label: {
                                         HStack {
                                             StatusDot(color: host.statusColor)
@@ -397,15 +397,6 @@ struct TerminalList: View {
             } label: {
                 ToolIcon(name: "gearshape", label: "Settings")
             }.buttonBorderShape(.circle)
-        }
-    }
-
-    private func go(_ host: Computer) {
-        fleet.show(host)
-        switch host.state {
-        case .login: fleet.panel = .login(host.id)
-        case .idle, .suspended: host.connect()
-        default: break
         }
     }
 
@@ -495,10 +486,7 @@ struct ComputerHeading: View {
                     }
                     Button("Disconnect", systemImage: "power") { host.disconnect() }
                 } else {
-                    Button("Connect", systemImage: "power") {
-                        fleet.show(host)
-                        host.connect()
-                    }
+                    Button("Connect", systemImage: "power") { fleet.connect(host) }
                 }
                 Button("Edit computer", systemImage: "pencil") { fleet.panel = .computer(host.id) }
             } label: {

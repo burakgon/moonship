@@ -347,6 +347,23 @@ final class Fleet {
         compactColumn = .detail
     }
 
+    // An explicit Connect from a sheet, the sidebar or an empty workspace
+    // must complete the same handoff. Temporary SSH credentials are cleared
+    // on Disconnect. In that case continue directly to sign-in.
+    func connect(_ host: Computer) {
+        guard !finished, computers.contains(where: { $0 === host }) else { return }
+        show(host)
+        switch host.state {
+        case .idle, .suspended, .stopped: host.connect()
+        case .online, .dialing, .login, .verify, .replaced: break
+        }
+        switch host.state {
+        case .login: panel = .login(host.id)
+        case .verify, .replaced, .stopped: panel = .connections
+        default: panel = nil
+        }
+    }
+
     func select(_ host: Computer, _ id: TerminalID) {
         if host.overview.visible { host.overview.interrupt(host: host) }
         if host.terminals[id] != nil {
