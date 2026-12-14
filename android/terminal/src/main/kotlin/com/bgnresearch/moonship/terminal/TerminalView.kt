@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
@@ -15,6 +16,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -304,6 +306,7 @@ class TerminalView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        input.drawn()
         val grid = projection
         val live = screen
         if (live == null || live.isClosed || grid == null || grid.scale <= 0f) {
@@ -334,7 +337,7 @@ class TerminalView @JvmOverloads constructor(
         val showCaret = !readingHistory && !previewOnly && !awaitingScreen && selection == null && !touch.programMoving
         val blinkCaret = showCaret && style.blinkCursor && frame.cursor != 0 && hasFocus()
         if (showCaret && (noMotion || !blinkCaret || blink || input.composing.isNotEmpty())) {
-            painter.caret(canvas, frame, input.composing, caretBounds)
+            painter.caret(canvas, frame, input.composing, caretBounds, input.cursor)
         }
         canvas.restoreToCount(checkpoint)
         if (!previewOnly) selectionUi.draw(canvas, grid)
@@ -418,6 +421,29 @@ class TerminalView @JvmOverloads constructor(
     }
 
     override fun onCheckIsTextEditor(): Boolean = acceptsInput
+
+    /** Use the exact grid-to-window transform used for drawing the preedit. */
+    internal fun imeAnchor(start: Int, end: Int, marked: Int, text: String): CursorAnchorInfo {
+        val grid = projection
+        val frame = screen?.takeUnless { it.isClosed || readingHistory || awaitingScreen }?.frame
+        val builder = CursorAnchorInfo.Builder().setSelectionRange(start, end)
+        if (text.isNotEmpty()) builder.setComposingText(marked, text)
+        if (grid != null && frame != null) {
+            val location = IntArray(2)
+            getLocationOnScreen(location)
+            builder.setMatrix(Matrix().apply {
+                setScale(grid.scale, grid.scale)
+                postTranslate((location[0] + grid.left).toFloat(), (location[1] + grid.top).toFloat())
+            })
+            val x = painter.insertionX(frame, input.composing, input.cursor)
+            val y = (frame.cursorRow * painter.cellHeight).toFloat()
+            val shown = selection == null && (frame.cursor != 0 || input.composing.isNotEmpty())
+            builder.setInsertionMarkerLocation(x, y, y + painter.baseline, y + painter.cellHeight,
+                if (shown) CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION else CursorAnchorInfo.FLAG_HAS_INVISIBLE_REGION)
+        }
+        return builder.build()
+    }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? = input.connect(outAttrs)
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = input.key(event) || super.onKeyDown(keyCode, event)
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = input.key(event) || super.onKeyUp(keyCode, event)

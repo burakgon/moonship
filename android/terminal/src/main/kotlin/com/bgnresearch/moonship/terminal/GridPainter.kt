@@ -37,7 +37,7 @@ internal class GridPainter(
     private val fm = fonts[0].fontMetrics
     val cellWidth = max(1, fonts[0].measureText("M").roundToInt())
     val cellHeight = ceil((fm.descent - fm.ascent) * style.lineSpacing.coerceIn(0.8f, 3f)).toInt().coerceAtLeast(1)
-    private val baseline = ((cellHeight - (fm.descent - fm.ascent)) * 0.5f - fm.ascent).roundToInt()
+    val baseline = ((cellHeight - (fm.descent - fm.ascent)) * 0.5f - fm.ascent).roundToInt()
     private val stroke = max(1, (pixels / 15).roundToInt())
     private val fill = Paint()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke.toFloat() }
@@ -203,20 +203,34 @@ internal class GridPainter(
         }
     }
 
-    fun caret(canvas: Canvas, f: TerminalFrame, composing: String, bounds: RectF) {
+    private fun preeditLeft(f: TerminalFrame, text: String, cursor: Int): Float {
+        val extent = (cellWidth * f.columns).toFloat()
+        val width = fonts[0].measureText(text)
+        if (width <= extent) return min((f.cursorCol * cellWidth).toFloat(), extent - width)
+        val advance = fonts[0].measureText(text, 0, cursor)
+        return (extent - advance - stroke).coerceIn(extent - width, 0f)
+    }
+
+    fun insertionX(f: TerminalFrame, text: String, cursor: Int): Float =
+        if (text.isEmpty()) (f.cursorCol * cellWidth).toFloat()
+        else preeditLeft(f, text, cursor) + fonts[0].measureText(text, 0, cursor)
+
+    fun caret(canvas: Canvas, f: TerminalFrame, composing: String, bounds: RectF, at: Int = composing.length) {
         val x = (cellWidth * f.cursorCol).toFloat()
         val y = (cellHeight * f.cursorRow).toFloat()
         bounds.set(x, y, x + cellWidth, y + cellHeight)
         if (composing.isNotEmpty()) {
             val paint = fonts[0]
-            val width = paint.measureText(composing).coerceAtMost((cellWidth * f.columns).toFloat())
-            val left = min(x, f.columns * cellWidth - width)
+            val width = paint.measureText(composing)
+            val left = preeditLeft(f, composing, at)
             fill.color = background
             canvas.drawRect(left, y, left + width, y + cellHeight, fill)
             paint.color = fg
             canvas.drawText(composing, left, y + baseline, paint)
             fill.color = cursor
             canvas.drawRect(left, bounds.bottom - stroke, left + width, bounds.bottom, fill)
+            val marker = (left + paint.measureText(composing, 0, at)).coerceAtMost(f.columns * cellWidth - stroke.toFloat())
+            canvas.drawRect(marker, y, marker + stroke, bounds.bottom, fill)
             return
         }
         val shape = when (f.cursor) {

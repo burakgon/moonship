@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship.terminal
 
 import android.icu.text.BreakIterator
+import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
@@ -8,11 +9,14 @@ import android.text.SpannableStringBuilder
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.TextAttribute
+import androidx.annotation.RequiresApi
 import java.util.Locale
 
 /**
@@ -27,6 +31,9 @@ internal class TerminalInput(private val view: TerminalView) {
     private val graphemes by lazy { BreakIterator.getCharacterInstance(Locale.ROOT) }
     var composing = ""
         private set
+    val cursor get() = current?.cursor ?: composing.length
+
+    fun drawn() = current?.updateCursor()
 
     fun cancel() {
         current?.retire()
@@ -49,7 +56,7 @@ internal class TerminalInput(private val view: TerminalView) {
         current?.retire()
         info.initialSelStart = 1 + composing.length
         info.initialSelEnd = info.initialSelStart
-        return Connection().also { current = it }
+        return (if (Build.VERSION.SDK_INT >= 34) ModernConnection() else Connection()).also { current = it }
     }
 
     private fun type(value: String): Boolean {
@@ -72,12 +79,45 @@ internal class TerminalInput(private val view: TerminalView) {
         }
     }
 
-    private inner class Connection : BaseInputConnection(view, true) {
+    @RequiresApi(34)
+    private inner class ModernConnection : Connection() {
+        override fun replaceText(
+            start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?,
+        ): Boolean {
+            if (text.isEmpty() && composing.isEmpty() && minOf(start, end) == 0 && maxOf(start, end) == 1)
+                return deleteSurroundingText(1, 0)
+            return setComposingRegion(start, end) && commitText(text, newCursorPosition)
+        }
+    }
+
+    private open inner class Connection : BaseInputConnection(view, true) {
         private val buffer = SpannableStringBuilder("\u200b").apply {
             append(composing)
             Selection.setSelection(this, length)
         }
         private val valid get() = current === this && view.acceptsInput
+        val cursor get() = (Selection.getSelectionEnd(buffer) - 1).coerceIn(0, composing.length)
+        // Indices include the disposable boundary at 0. Mark only text we
+        // still own. A keyboard cannot replace previously submitted output.
+        private var markStart = 1
+        private var markEnd = buffer.length
+        private var cursorMode = 0
+        private var cursorPosted = false
+        private var lastAnchor: CursorAnchorInfo? = null
+        private val publishCursor = Runnable {
+            cursorPosted = false
+            if (!valid || cursorMode == 0 || !view.isAttachedToWindow) return@Runnable
+            val marker = view.imeAnchor(
+                Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer),
+                markStart, buffer.substring(markStart, markEnd),
+            )
+            val immediate = cursorMode and InputConnection.CURSOR_UPDATE_IMMEDIATE != 0
+            cursorMode = cursorMode and InputConnection.CURSOR_UPDATE_MONITOR
+            if (immediate || lastAnchor != marker) {
+                lastAnchor = marker
+                view.context.getSystemService(InputMethodManager::class.java)?.updateCursorAnchorInfo(view, marker)
+            }
+        }
         private var depth = 0
         private var pendingUpdate = false
         private var posted = false
@@ -86,15 +126,40 @@ internal class TerminalInput(private val view: TerminalView) {
             if (valid && view.isAttachedToWindow) {
                 view.context.getSystemService(InputMethodManager::class.java)?.updateSelection(
                     view, Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer),
-                    if (composing.isEmpty()) -1 else 1, if (composing.isEmpty()) -1 else buffer.length,
+                    if (markStart == markEnd) -1 else markStart, if (markStart == markEnd) -1 else markEnd,
                 )
             }
         }
 
         fun retire() {
             if (posted) view.removeCallbacks(publishSelection)
+            if (cursorPosted) view.removeCallbacks(publishCursor)
+            cursorPosted = false
+            cursorMode = 0
+            lastAnchor = null
             posted = false
             buffer.clear()
+        }
+
+        fun updateCursor() {
+            if (cursorMode != 0 && !cursorPosted && valid && depth == 0 && view.isAttachedToWindow)
+                cursorPosted = view.post(publishCursor)
+        }
+
+        override fun requestCursorUpdates(cursorUpdateMode: Int, cursorUpdateFilter: Int): Boolean {
+            if (Build.VERSION.SDK_INT < 33 ||
+                cursorUpdateFilter and InputConnection.CURSOR_UPDATE_FILTER_INSERTION_MARKER.inv() != 0
+            ) return false
+            return requestCursorUpdates(cursorUpdateMode)
+        }
+
+        override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean {
+            if (!valid) return false
+            val supported = InputConnection.CURSOR_UPDATE_IMMEDIATE or InputConnection.CURSOR_UPDATE_MONITOR
+            if (cursorUpdateMode and supported.inv() != 0) return false
+            cursorMode = cursorUpdateMode
+            if (cursorMode == 0) lastAnchor = null else updateCursor()
+            return true
         }
 
         override fun getEditable(): Editable = buffer
@@ -129,21 +194,47 @@ internal class TerminalInput(private val view: TerminalView) {
             if (!posted && view.isAttachedToWindow) posted = view.post(publishSelection)
         }
 
-        private fun replace(text: String, cursor: Int) {
+        private fun replace(text: String, at: Int, start: Int = 1, end: Int = text.length + 1) {
             composing = text
             buffer.replace(1, buffer.length, text)
-            val at = if (cursor > 0) buffer.length else 1
-            Selection.setSelection(buffer, at)
+            markStart = start
+            markEnd = end
+            Selection.setSelection(buffer, boundary(at.coerceIn(1, buffer.length), true))
             update()
+        }
+
+        private fun replaceMarked(value: String) = composing.replaceRange(markStart - 1, markEnd - 1, value)
+
+        private fun boundary(index: Int, forward: Boolean): Int {
+            val point = maxOf(1, index) - 1
+            if (point == 0 || point == composing.length) return point + 1
+            graphemes.setText(composing)
+            val at = when {
+                graphemes.isBoundary(point) -> point
+                forward -> graphemes.following(point)
+                else -> graphemes.preceding(point)
+            }
+            graphemes.setText("")
+            return 1 + at
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
             if (!valid) return false
-            replace(text?.toString().orEmpty(), newCursorPosition)
+            val inserted = text?.toString().orEmpty()
+            val next = replaceMarked(inserted)
+            val end = markStart + inserted.length
+            val target = if (newCursorPosition > 0) end.toLong() + newCursorPosition - 1
+                else markStart.toLong() + newCursorPosition
+            replace(next, target.coerceIn(1, next.length + 1L).toInt(), markStart, end)
             return true
         }
-        override fun setComposingRegion(start: Int, end: Int): Boolean =
-            valid && start in 0..buffer.length && end in 0..buffer.length
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            if (!valid || start !in 0..buffer.length || end !in 0..buffer.length) return false
+            markStart = boundary(minOf(start, end), start == end)
+            markEnd = boundary(maxOf(start, end), true)
+            update()
+            return true
+        }
 
         override fun finishComposingText(): Boolean {
             if (!valid) return false
@@ -154,13 +245,13 @@ internal class TerminalInput(private val view: TerminalView) {
         }
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             if (!valid) return false
-            val value = text?.toString().orEmpty()
+            val value = replaceMarked(text?.toString().orEmpty())
             replace("", 1)
             return valid && type(value)
         }
         override fun setSelection(start: Int, end: Int): Boolean {
             if (!valid || start !in 0..buffer.length || end !in 0..buffer.length) return false
-            Selection.setSelection(buffer, start.coerceAtLeast(1), end.coerceAtLeast(1))
+            Selection.setSelection(buffer, boundary(start, start >= end), boundary(end, end >= start))
             update()
             return true
         }
@@ -183,20 +274,26 @@ internal class TerminalInput(private val view: TerminalView) {
 
         private fun delete(beforeLength: Int, afterLength: Int, codePoints: Boolean): Boolean {
             if (!valid || beforeLength < 0 || afterLength < 0) return false
+            if (beforeLength == 0 && afterLength == 0) return true
             var before = beforeLength.coerceAtMost(256)
             var after = afterLength.coerceAtMost(256)
             if (composing.isNotEmpty()) {
                 val value = composing
-                val point = (Selection.getSelectionStart(buffer) - 1).coerceIn(0, value.length)
-                val prior = if (codePoints) value.codePointCount(0, point) else point
-                val later = if (codePoints) value.codePointCount(point, value.length) else value.length - point
-                val a = if (codePoints) value.offsetByCodePoints(point, -minOf(prior, before)) else maxOf(0, point - before)
-                val b = if (codePoints) value.offsetByCodePoints(point, minOf(later, after)) else minOf(value.length, point + after)
-                graphemes.setText(value)
-                val start = if (graphemes.isBoundary(a)) a else graphemes.preceding(a)
-                val end = if (graphemes.isBoundary(b)) b else graphemes.following(b)
-                graphemes.setText("")
-                replace(value.removeRange(start, end), 1)
+                val anchor = (Selection.getSelectionStart(buffer) - 1).coerceIn(0, value.length)
+                val point = cursor
+                val left = minOf(anchor, point)
+                val right = maxOf(anchor, point)
+                val prior = if (codePoints) value.codePointCount(0, left) else left
+                val later = if (codePoints) value.codePointCount(right, value.length) else value.length - right
+                val a = if (codePoints) value.offsetByCodePoints(left, -minOf(prior, before)) else maxOf(0, left - before)
+                val b = if (codePoints) value.offsetByCodePoints(right, minOf(later, after)) else minOf(value.length, right + after)
+                val start = boundary(1 + a, false) - 1
+                val end = boundary(1 + b, true) - 1
+                // deleteSurroundingText excludes the selected range.
+                val next = value.removeRange(right, end).removeRange(start, left)
+                val removed = left - start
+                replace(next, 1 + point - removed)
+                if (anchor != point) Selection.setSelection(buffer, 1 + anchor - removed, 1 + point - removed)
                 before = maxOf(0, before - prior)
                 after = maxOf(0, after - later)
             }
@@ -218,8 +315,10 @@ internal class TerminalInput(private val view: TerminalView) {
 
         override fun sendKeyEvent(event: KeyEvent): Boolean {
             if (!valid) return false
-            if (event.keyCode == KeyEvent.KEYCODE_DEL && composing.isNotEmpty()) {
-                return event.action != KeyEvent.ACTION_DOWN || delete(1, 0, codePoints = true)
+            if (composing.isNotEmpty() && (event.keyCode == KeyEvent.KEYCODE_DEL || event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL)) {
+                if (event.action != KeyEvent.ACTION_DOWN) return true
+                return if (event.keyCode == KeyEvent.KEYCODE_DEL) delete(1, 0, codePoints = true)
+                    else delete(0, 1, codePoints = true)
             }
             if (event.action == KeyEvent.ACTION_DOWN && composing.isNotEmpty() &&
                 !KeyEvent.isModifierKey(event.keyCode) && !finishComposingText()
