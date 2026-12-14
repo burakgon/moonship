@@ -29,6 +29,7 @@ internal class TerminalInput(private val view: TerminalView) {
         private set
 
     fun cancel() {
+        current?.retire()
         current = null
         held.clear()
         accent = 0
@@ -45,9 +46,9 @@ internal class TerminalInput(private val view: TerminalView) {
         info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
             EditorInfo.IME_FLAG_NO_ENTER_ACTION
-        info.initialSelStart = 1
-        info.initialSelEnd = 1
-        composing = ""
+        current?.retire()
+        info.initialSelStart = 1 + composing.length
+        info.initialSelEnd = info.initialSelStart
         return Connection().also { current = it }
     }
 
@@ -72,10 +73,29 @@ internal class TerminalInput(private val view: TerminalView) {
     }
 
     private inner class Connection : BaseInputConnection(view, true) {
-        private val buffer = SpannableStringBuilder("\u200b").apply { Selection.setSelection(this, 1) }
+        private val buffer = SpannableStringBuilder("\u200b").apply {
+            append(composing)
+            Selection.setSelection(this, length)
+        }
         private val valid get() = current === this && view.acceptsInput
         private var depth = 0
         private var pendingUpdate = false
+        private var posted = false
+        private val publishSelection = Runnable {
+            posted = false
+            if (valid && view.isAttachedToWindow) {
+                view.context.getSystemService(InputMethodManager::class.java)?.updateSelection(
+                    view, Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer),
+                    if (composing.isEmpty()) -1 else 1, if (composing.isEmpty()) -1 else buffer.length,
+                )
+            }
+        }
+
+        fun retire() {
+            if (posted) view.removeCallbacks(publishSelection)
+            posted = false
+            buffer.clear()
+        }
 
         override fun getEditable(): Editable = buffer
         override fun beginBatchEdit(): Boolean {
@@ -96,6 +116,7 @@ internal class TerminalInput(private val view: TerminalView) {
                 composing = ""
                 view.invalidate()
             }
+            retire()
             super.closeConnection()
         }
 
@@ -103,11 +124,9 @@ internal class TerminalInput(private val view: TerminalView) {
             pendingUpdate = depth > 0
             if (pendingUpdate || !valid) return
             view.invalidate()
-            if (!view.isAttachedToWindow) return
-            view.context.getSystemService(InputMethodManager::class.java)?.updateSelection(
-                view, Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer),
-                if (composing.isEmpty()) -1 else 1, if (composing.isEmpty()) -1 else buffer.length,
-            )
+            // updateSelection may synchronously replace this connection during a
+            // focus handoff. Finish the current edit before notifying the IME.
+            if (!posted && view.isAttachedToWindow) posted = view.post(publishSelection)
         }
 
         private fun replace(text: String, cursor: Int) {
